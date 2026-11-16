@@ -1,0 +1,2328 @@
+{
+  "iteration": 0,
+  "conventions": [
+    {
+      "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
+      "key": "pages/layers/L13-page-roots.md",
+      "offset": 2,
+      "anchor": "l13slice0"
+    },
+    {
+      "label": "L19 (Project Type Capabilities) — implementor M57",
+      "key": "pages/layers/L19-project-type-capabilities.md",
+      "offset": 2,
+      "anchor": "5r0h4h6i"
+    },
+    {
+      "label": "L20 (Project Type) — implementor M57",
+      "key": "pages/layers/L20-project-type.md",
+      "offset": 2,
+      "anchor": "0ws3sjd4"
+    },
+    {
+      "label": "L7 (File Change Reactions) — implementor M40",
+      "key": "pages/layers/L7-file-change-reactions.md",
+      "offset": 3,
+      "anchor": "3nzulmvf"
+    },
+    {
+      "label": "User jobs table, for the system verifier (embeds spreadsheet moduly-feature only — no job rows)",
+      "key": "pages/SKILL.md",
+      "offset": 13,
+      "anchor": "oq23nb0j"
+    }
+  ],
+  "waves": [
+    {
+      "n": 1,
+      "units": [
+        "root-kinds",
+        "watch-exclusions",
+        "host-api-2-3",
+        "sandbox-required"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 2,
+      "units": [
+        "pages-capability"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 3,
+      "units": [
+        "workspace-activation",
+        "git-multi-root"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 4,
+      "units": [
+        "code-root"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 5,
+      "units": [
+        "code-reader-context"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 6,
+      "units": [
+        "code-reader-prompt"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 7,
+      "units": [
+        "codebase-type"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 8,
+      "units": [
+        "ask-codebase",
+        "codebase-ui"
+      ],
+      "startCommit": null
+    }
+  ],
+  "units": [
+    {
+      "id": "root-kinds",
+      "goal": "Rejestr korzeni rozróżnia rodzaje po źródle katalogu i po tym, czy wolno do nich pisać. Zapis do korzenia rodzaju tylko do odczytu zostaje odrzucony, a plik się nie zmienia. Świeży bootstrap tworzy stałe katalogi korzeni ze źródłem w kodzie, z wyjątkiem korzenia, którego katalogiem jest katalog projektu. Pojawia się deklaracja rodzaju `sources`, a drzewo stron oznacza wpisy tekstowe jako pliki kodu. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m02-pages.md",
+            "change": {
+              "offset": 2,
+              "limit": 1,
+              "anchors": [
+                "e16qvg1n"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "change": {
+              "offset": 4,
+              "limit": 4,
+              "anchors": [
+                "m02l13001",
+                "fjkog8wx",
+                "l13model0",
+                "m02multidir"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "context": {
+              "offset": 1,
+              "limit": 3,
+              "anchors": [
+                "487vmesk",
+                "lzt9r2fu",
+                "6o9jy3sm"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "context": {
+              "offset": 41,
+              "limit": 4,
+              "anchors": [
+                "m02l13001",
+                "fjkog8wx",
+                "l13model0",
+                "m02multidir"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 18,
+              "limit": 2,
+              "anchors": [
+                "m62l13rt",
+                "fxwttx2v"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "change": {
+              "offset": 2,
+              "limit": 1,
+              "anchors": [
+                "q1txzrf0"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m17-snapshots-releases/m17-snapshots-releases.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "1dufnk2n"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "bcpvtk7p"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m23-patches.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m29-entity-store.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m52-spec-skills.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "i5frb6it"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "page-root-runtime-construction"
+            ]
+          },
+          {
+            "type": "dto",
+            "slugs": [
+              "page-node"
+            ]
+          },
+          {
+            "type": "spec-operation",
+            "slugs": [
+              "create-page",
+              "update-page",
+              "move-page",
+              "delete-page"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m02-requires-m62"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-zapis-do-korzenia-rodzaju-z-flaga-zap",
+              "ac-swiezy-bootstrap-tworzy-katalogi-wszy",
+              "ac-wezel-drzewa-dla-wpisu-mapy-w-formaci"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 1
+    },
+    {
+      "id": "watch-exclusions",
+      "goal": "Obserwacja plików respektuje wykluczenia mountu. Katalog wykluczony nie zajmuje zasobu obserwacji systemu i nie daje zdarzeń, a wykluczenia mogą pochodzić z `.gitignore` korzenia. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m40-file-watch-runtime.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m40-file-watch-runtime.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "21j8a8rx",
+                "lezr5lgy"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m40-file-watch-runtime.md",
+            "context": {
+              "offset": 6,
+              "limit": 4,
+              "anchors": [
+                "t4euqrks",
+                "vfyffo9a",
+                "q2hagghy",
+                "tuy3l3eu"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m40-file-watch-runtime.md",
+            "context": {
+              "offset": 21,
+              "limit": 1,
+              "anchors": [
+                "ab9r853x"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-katalog-wykluczony-z-mountu-nie-zajmu",
+              "ac-zmiana-pliku-w-katalogu-wykluczonym-z"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 1
+    },
+    {
+      "id": "host-api-2-3",
+      "goal": "Host zgłasza Host API `2.3.0`, którego zbiór `ContextType` zawiera `code_reader`. Skill pluginu bez jawnych `contextTypes` trafia do `code_reader` tylko wtedy, gdy plugin deklaruje wersję, która tę wartość zna. Walidacja wkładu skillowego i powierzchnia wersji pluginów idą za nową wersją. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m33-plugin-loader/m33-plugin-loader.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m33-plugin-loader/m33-plugin-loader.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m33purp01",
+                "m33deps01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m33-plugin-loader/m33-plugin-loader.md",
+            "context": {
+              "offset": 4,
+              "limit": 4,
+              "anchors": [
+                "m33load01",
+                "b99k5iyl",
+                "d8s64jvt",
+                "9xb1vi8i"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m33-plugin-loader/m33-plugin-loader.md",
+            "context": {
+              "offset": 36,
+              "limit": 1,
+              "anchors": [
+                "fj5caix0"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m33-plugin-loader/m33-plugin-loader.md",
+            "context": {
+              "offset": 57,
+              "limit": 1,
+              "anchors": [
+                "emco4ju2"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m37cel01",
+                "m37dep01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 10,
+              "limit": 1,
+              "anchors": [
+                "ddj327uy"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 21,
+              "limit": 3,
+              "anchors": [
+                "m37attach",
+                "23cclkh2",
+                "fs6xai8n"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 41,
+              "limit": 1,
+              "anchors": [
+                "d015saim"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "change": {
+              "offset": 0,
+              "limit": 2,
+              "anchors": [
+                "m18788k3",
+                "irsmg4jn"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m13cel00",
+                "m13dep00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "context": {
+              "offset": 136,
+              "limit": 5,
+              "anchors": [
+                "m13l11sc",
+                "ai5gli9b",
+                "06orrskb",
+                "m18788k3",
+                "g2q8gg1v"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "context": {
+              "offset": 143,
+              "limit": 1,
+              "anchors": [
+                "irsmg4jn"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-host-zglasza-host-api-version-rowne-2",
+              "ac-skill-pluginu-z-hostapiversion-2-2-0",
+              "ac-skill-pluginu-z-hostapiversion-2-3-0",
+              "ac-skill-ui-view-mockup-generator-trafia"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 1
+    },
+    {
+      "id": "sandbox-required",
+      "goal": "Tura, w której baza projektu stoi na liście odmów zakresu plików, wymaga twardego sandboxa plików. Na architekturze bez natywnego sandboxa tura kończy się błędem, zanim otworzy strumień. Ostrzeżenie o spadku sandboxa w trakcie tury też ją kończy, a composer pokazuje komunikat o wymaganym sandboxie. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "change": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "nn4361ab",
+                "lr7b5blv"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "change": {
+              "offset": 4,
+              "limit": 1,
+              "anchors": [
+                "5xehv8t2"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "iv1lmc33",
+                "t3fsdybv"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 47,
+              "limit": 6,
+              "anchors": [
+                "2ul6pt65",
+                "nn4361ab",
+                "lr7b5blv",
+                "25mntsy2",
+                "qf9ef1jb",
+                "iki42i1e"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 82,
+              "limit": 3,
+              "anchors": [
+                "m26agsec",
+                "5xehv8t2",
+                "8lk6hpxp"
+              ]
+            }
+          },
+          {
+            "key": "pages/external/inharness-packages.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "change": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "ie5g78h8"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "xahm7clt",
+                "wyy261s4"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 6,
+              "limit": 1,
+              "anchors": [
+                "impolq96"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "9mpdavj8"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 11,
+              "limit": 1,
+              "anchors": [
+                "ie5g78h8"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-tura-z-baza-projektu-na-liscie-odmow",
+              "ac-ostrzezenie-o-spadku-sandboxa-w-turze",
+              "ac-tura-zakonczona-bledem-sandbox-requir"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 1
+    },
+    {
+      "id": "pages-capability",
+      "goal": "Możliwość `pages` staje się warunkiem pracy modułów, które ją deklarują jako wymaganą, a każdy z nich czyta zbiór możliwości projektu i bez niej się nie montuje. Rejestr typów przy starcie sprawdza zgodność możliwości `pages` z szablonem zawartości startowej. Bootstrap projektu bez `pages` nie zapisuje klucza korzeni w konfiguracji, a onboarding takiego projektu ma tylko kroki nazwy i języków. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m02-pages.md",
+            "change": {
+              "offset": 0,
+              "limit": 2,
+              "anchors": [
+                "6h6zkenb",
+                "rmykknrt"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "change": {
+              "offset": 3,
+              "limit": 1,
+              "anchors": [
+                "66se825m"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "change": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "9xaljfem"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "487vmesk",
+                "lzt9r2fu"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "context": {
+              "offset": 33,
+              "limit": 2,
+              "anchors": [
+                "fws33efb",
+                "66se825m"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "context": {
+              "offset": 51,
+              "limit": 3,
+              "anchors": [
+                "9xaljfem",
+                "6h6zkenb",
+                "rmykknrt"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m57-project-types.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m57-project-types.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "eha441w3",
+                "iasbaxgz"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m57-project-types.md",
+            "context": {
+              "offset": 4,
+              "limit": 1,
+              "anchors": [
+                "gd3ct7xo"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m57-project-types.md",
+            "context": {
+              "offset": 14,
+              "limit": 9,
+              "anchors": [
+                "kn2ip5cs",
+                "wd9engvy",
+                "rgkqgr2b",
+                "rdztxzb8",
+                "4cvc2ecm",
+                "f5efkaxi",
+                "5j5aunoy",
+                "91ci7cqx",
+                "y7od19e7"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m01-project.md",
+            "change": {
+              "offset": 7,
+              "limit": 2,
+              "anchors": [
+                "9t587fj1",
+                "hbib9dy0"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m01-project.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "85hp4f2v",
+                "cri3lyli"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m01-project.md",
+            "context": {
+              "offset": 36,
+              "limit": 4,
+              "anchors": [
+                "qn6oge0s",
+                "9t587fj1",
+                "hbib9dy0",
+                "u6mmds6k"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "change": {
+              "offset": 2,
+              "limit": 2,
+              "anchors": [
+                "btrsmaos",
+                "pmm7cm4c"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m13cel00",
+                "m13dep00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m13-entity-framework.md",
+            "context": {
+              "offset": 151,
+              "limit": 3,
+              "anchors": [
+                "qkv5khcv",
+                "btrsmaos",
+                "pmm7cm4c"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "change": {
+              "offset": 5,
+              "limit": 1,
+              "anchors": [
+                "9nf8klq0"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "change": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "xb00jvp3"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "change": {
+              "offset": 3,
+              "limit": 1,
+              "anchors": [
+                "ztrtgj0x"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m17-snapshots-releases/m17-snapshots-releases.md",
+            "change": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "tutwwt5x"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "change": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "dcagtfpe"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m52-spec-skills.md",
+            "change": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "0ay8qh6u"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m46-transagent.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "tu1lzvra"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m06-sections.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m08-todos.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m12-external-mcp.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m14-page-links.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m15-writing-styles.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m16-onboarding.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m19-references.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m20-editor-tiptap.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m26-project-settings.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m30-static-html.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m36-chat-artifacts/m36-chat-artifacts.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m39-discovery-core/m39-discovery-core.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m58-project-type-spec.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m59-project-type-skill.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m60-project-type-writing-style.md",
+            "change": "all"
+          }
+        ],
+        "entities": [
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m11-requires-m02",
+              "m12-requires-m02",
+              "m13-requires-m02",
+              "m15-requires-m02",
+              "m16-requires-m02",
+              "m19-requires-m02",
+              "m22-requires-m02",
+              "m26-requires-m02",
+              "m46-requires-m02",
+              "m48-requires-m02",
+              "m50-requires-m02",
+              "m53-requires-m02",
+              "m56-requires-m02",
+              "m57-requires-m02"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-wpis-typu-bez-mozliwosci-pages-z-szab",
+              "ac-wpis-typu-z-mozliwoscia-pages-bez-sza",
+              "ac-bootstrap-projektu-bez-mozliwosci-pag",
+              "ac-kreator-onboardingu-projektu-bez-mozl"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "root-kinds",
+          "why": "pominięcie korzeni w konfiguracji i odczyt możliwości korzeni opierają się na nowym modelu rejestru korzeni"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 2
+    },
+    {
+      "id": "workspace-activation",
+      "goal": "Rejestr workspace'u odrzuca projekt zagnieżdżony w katalogu innego projektu albo taki, który katalog innego projektu zawiera, także przy aktywacji wpisu dodanego ręcznie. Projekt bez pliku konfiguracyjnego, np. na gałęzi bez tego pliku, dostaje przy aktywacji typ z kopii w rekordzie rejestru zamiast typu domyślnego. Walidacja korzeni i model projektu uwzględniają nowe rodzaje korzeni. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m01-project.md",
+            "change": {
+              "offset": 0,
+              "limit": 7,
+              "anchors": [
+                "7yzhxgmw",
+                "dklcl4nf",
+                "cfg0gitw",
+                "dsh8ezbz",
+                "kt5gesnm",
+                "m26psec",
+                "m01rootsval"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m01-project.md",
+            "context": {
+              "offset": 1,
+              "limit": 4,
+              "anchors": [
+                "85hp4f2v",
+                "cri3lyli",
+                "cjx6s5bd",
+                "7yzhxgmw"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m01-project.md",
+            "context": {
+              "offset": 14,
+              "limit": 2,
+              "anchors": [
+                "dsh8ezbz",
+                "qi8w2tmj"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m01-project.md",
+            "context": {
+              "offset": 30,
+              "limit": 2,
+              "anchors": [
+                "m01l13rt",
+                "m01rootsval"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m31purp01",
+                "m31deps01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 11,
+              "limit": 1,
+              "anchors": [
+                "4y64rsxf"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 20,
+              "limit": 2,
+              "anchors": [
+                "zovs1ohc",
+                "bzgfftsf"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 33,
+              "limit": 1,
+              "anchors": [
+                "m31boot01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 38,
+              "limit": 2,
+              "anchors": [
+                "ssn335r8",
+                "m31ctx001"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "endpoint",
+            "slugs": [
+              "post-api-workspace-projects"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m01-requires-m31"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-aktywacja-projektu-wpisanego-recznie",
+              "ac-rejestracja-katalogu-ktory-zawiera-ka",
+              "ac-rejestracja-katalogu-lezacego-wewnatr",
+              "ac-projekt-zarejestrowany-ktory-nie-ma-c"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "root-kinds",
+          "why": "walidacja korzeni w projekcie i bootstrap katalogów"
+        },
+        {
+          "unit": "pages-capability",
+          "why": "aktywacja i plik konfiguracyjny zależą od zbioru możliwości typu"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 3
+    },
+    {
+      "id": "git-multi-root",
+      "goal": "Wykrywanie repozytorium obejmuje każdy korzeń objęty `detect()`, także rodzaju `sources`, a status gita mówi, czy którykolwiek z nich leży w worktree. Prymitywy odczytu historii działają przy wyłączonej integracji git, o ile repozytorium jest wykryte. Przełącznik gałęzi w slocie Nagłówek w projekcie bez `pages` działa niezależnie od przełącznika integracji, a w projekcie z `pages` znika, gdy integracja jest wyłączona albo repozytorium niewykryte. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 1,
+              "limit": 5,
+              "anchors": [
+                "incf3qhp",
+                "dj6r1sam",
+                "snn15dck",
+                "eu1rffp6",
+                "43k2laa1"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 23,
+              "limit": 1,
+              "anchors": [
+                "ja538czb"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 44,
+              "limit": 1,
+              "anchors": [
+                "8i5qf0xx"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "git-service-contract"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m28-requires-m62"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-detect-wykrywa-repozytorium-gdy-w-wor",
+              "ac-gdy-pagesdir-le-y-w-worktree-git-get-a",
+              "ac-gdy-zaden-korzen-objety-detect-nie-le",
+              "ac-prymitywy-odczytu-historii-log-showco",
+              "ac-gitstatusbadge-w-naglowku-sidebara-widoc",
+              "ac-interaktywny-gitstatusbadge-po-kliknie",
+              "ac-w-projekcie-bez-mozliwosci-pages-badg",
+              "ac-w-projekcie-bez-pages-przy-git-enable"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "root-kinds",
+          "why": "wykrywanie musi znać rodzaj `sources`"
+        },
+        {
+          "unit": "pages-capability",
+          "why": "zachowanie przełącznika zależy od możliwości `pages` projektu"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 3
+    },
+    {
+      "id": "code-root",
+      "goal": "Pojawia się moduł korzenia kodu z serwerem `code-tools`: osiem operacji tylko do odczytu (drzewo, plik, wyszukiwanie, refy, commity, commit, diff, blame) nad katalogiem kodu. Operacje pilnują granic korzenia (`..`, symlinki, ścieżki wykluczone), czytają plik z innego refa bez ruszania drzewa roboczego i stronicują długie pliki. Działają też bez repozytorium, a wtedy odmawiają tylko operacji historii. Drzewo pomija `node_modules`, ścieżki z `.gitignore` i zagnieżdżone `.claude4spec`, pokazuje `.github` i przelicza się po zmianie `.gitignore`. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 0,
+              "limit": 6,
+              "anchors": [
+                "qz0la92c",
+                "w6hgtxu0",
+                "perniqpr",
+                "n6p5vxcx",
+                "bo0doz5l",
+                "56jbdmmg"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 8,
+              "limit": 4,
+              "anchors": [
+                "hi30kf0r",
+                "k5oiyjgd",
+                "yb90lftd",
+                "m62l3ops"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 15,
+              "limit": 3,
+              "anchors": [
+                "bl4nyc3v",
+                "tu2ab39p",
+                "axrou8bs"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 20,
+              "limit": 2,
+              "anchors": [
+                "dntcorie",
+                "5mcfclob"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 26,
+              "limit": 6,
+              "anchors": [
+                "nkofx20w",
+                "j7nknjc9",
+                "7ll5juzi",
+                "61fgtw04",
+                "1giw9mje",
+                "dz0n7aoi"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "zpvxirvp",
+                "gkugsry5"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 4,
+              "limit": 6,
+              "anchors": [
+                "l3admit0",
+                "rddb796n",
+                "hueys3ol",
+                "7i59cujv",
+                "zau5ksd1",
+                "qjs6xw1o"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 25,
+              "limit": 1,
+              "anchors": [
+                "k0ddfllq"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 31,
+              "limit": 2,
+              "anchors": [
+                "l3route0",
+                "p3th8bt4"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "spec-operation",
+            "slugs": [
+              "list-code-tree",
+              "get-code-file",
+              "search-code",
+              "list-code-refs",
+              "list-code-commits",
+              "get-code-commit",
+              "get-code-diff",
+              "get-code-blame"
+            ]
+          },
+          {
+            "type": "mcp-tool",
+            "slugs": [
+              "code-tools-list-code-tree",
+              "code-tools-get-code-file",
+              "code-tools-search-code",
+              "code-tools-list-code-refs",
+              "code-tools-list-code-commits",
+              "code-tools-get-code-commit",
+              "code-tools-get-code-diff",
+              "code-tools-get-code-blame"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m62-requires-m02",
+              "m62-requires-m28",
+              "m62-requires-m43"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-get-code-file-dla-pliku-dluzszego-niz",
+              "ac-get-code-file-dla-sciezki-wykluczonej",
+              "ac-get-code-file-dla-symlinku-prowadzace",
+              "ac-get-code-file-ze-sciezka-zawierajaca",
+              "ac-get-code-file-z-nieznanym-ref-odmawia",
+              "ac-get-code-file-z-ref-innej-galezi-zwra",
+              "ac-get-code-file-z-ref-nie-zmienia-drzew",
+              "ac-w-katalogu-kodu-bez-repozytorium-git",
+              "ac-w-katalogu-kodu-bez-repozytorium-git-2",
+              "ac-katalog-claude4spec-lezacy-w-podkatal",
+              "ac-drzewo-korzenia-kodu-nie-pokazuje-kat",
+              "ac-drzewo-korzenia-kodu-nie-pokazuje-sci",
+              "ac-drzewo-korzenia-kodu-pokazuje-katalog",
+              "ac-po-dopisaniu-wzorca-do-gitignore-pasu",
+              "ac-zmiana-pliku-gitignore-korzenia-ktore"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "root-kinds",
+          "why": "rodzaj `sources` i model korzenia"
+        },
+        {
+          "unit": "watch-exclusions",
+          "why": "wykluczenia mountu i reakcja na zmianę `.gitignore`"
+        },
+        {
+          "unit": "git-multi-root",
+          "why": "prymitywy historii przy wyłączonej integracji"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 4
+    },
+    {
+      "id": "code-reader-context",
+      "goal": "Rejestr kontekstów dostaje wartość `code_reader` z pulą `code-tools` i posturą trybu planowania „niedostępna”. Prośba o tryb planu w takim wątku zostaje odrzucona, a flaga wątku się nie zmienia. W wątku `code_reader` popover ustawień modelu nie ma przełącznika planu, a w wątkach znających tryb planu toggle czeka na sondę egzekwowalności. Sonda przed dispatchem odmawia tury, której nieegzekwowalną grupę odbiera tylko kolumna grup wbudowanych. Natywny subagent w turze `code_reader` nie pisze do projektu. Rejestr projektu Specyfikacji zostaje bez zmian. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m44-context-types.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m44-context-types.md",
+            "context": {
+              "offset": 1,
+              "limit": 5,
+              "anchors": [
+                "x91ni6uh",
+                "uovohiu4",
+                "kegqwiy9",
+                "zvy49ysg",
+                "tug9fzdn"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m44-context-types.md",
+            "context": {
+              "offset": 11,
+              "limit": 1,
+              "anchors": [
+                "3f5ej79s"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "yazwev1g"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "change": {
+              "offset": 3,
+              "limit": 1,
+              "anchors": [
+                "iatop5pj"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "iv1lmc33",
+                "t3fsdybv"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 45,
+              "limit": 2,
+              "anchors": [
+                "yazwev1g",
+                "6k0a2os9"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 73,
+              "limit": 1,
+              "anchors": [
+                "iatop5pj"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "c3hwlb57"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "change": {
+              "offset": 2,
+              "limit": 3,
+              "anchors": [
+                "fpo8oq66",
+                "64xb1u7b",
+                "3mwct6uz"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "xahm7clt",
+                "wyy261s4"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 13,
+              "limit": 1,
+              "anchors": [
+                "fpo8oq66"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 37,
+              "limit": 1,
+              "anchors": [
+                "64xb1u7b"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m53-agent-chat-shell.md",
+            "context": {
+              "offset": 39,
+              "limit": 2,
+              "anchors": [
+                "3mwct6uz",
+                "c3hwlb57"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m46-transagent.md",
+            "change": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "20ik4oi7"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "85oghrzh"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 22,
+              "limit": 1,
+              "anchors": [
+                "m62ctxreg"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "w6hgtxu0",
+                "perniqpr"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "dto",
+            "slugs": [
+              "chat-request",
+              "chat-thread",
+              "patch-thread-request"
+            ]
+          },
+          {
+            "type": "endpoint",
+            "slugs": [
+              "post-api-chat",
+              "patch-api-threads-id"
+            ]
+          },
+          {
+            "type": "mcp-tool",
+            "slugs": [
+              "transagent-tools-runtransagent"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m62-requires-m44",
+              "m62-requires-m05",
+              "m62-requires-m53"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-planmode-true-w-watku-wartosci-o-post",
+              "ac-popover-ustawien-modelu-pokazuje-togg",
+              "ac-gdy-activethread-lastsessionid-null-k",
+              "ac-w-watku-wartosci-code-reader-popover",
+              "ac-sonda-egzekwowalnosci-przed-dispatche",
+              "ac-rejestr-projektu-specyfikacji-ma-te-s",
+              "ac-natywny-subagent-w-turze-code-reader",
+              "ac-gdy-czlowiek-przelaczy-galaz-w-trakci"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "host-api-2-3",
+          "why": "wartość `code_reader` musi istnieć w `ContextType`"
+        },
+        {
+          "unit": "sandbox-required",
+          "why": "nadpisywanie zakresu i zakaz zapisu w turze opierają się na twardym sandboxie"
+        },
+        {
+          "unit": "code-root",
+          "why": "wiersz wartości wskazuje serwer `code-tools`"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 5
+    },
+    {
+      "id": "code-reader-prompt",
+      "goal": "Prompt wątku `code_reader` ma własną kompozycję. Zaczyna się od `<interaction_context type=\"code_reader\">` z regułami trybu, niesie linię `code-tools` w `<tooling>` oraz blok `<project_type>`, a pomija tożsamość claude4spec, `<discovery_and_impact>` i `<agent_path_scope>`. Nic nie jest usuwane z kompozycji innych wartości.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m48-system-prompt-composition.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m48-system-prompt-composition.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "xdnw931t",
+                "603o6bq9"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m48-system-prompt-composition.md",
+            "context": {
+              "offset": 4,
+              "limit": 1,
+              "anchors": [
+                "kxlokl31"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m48-system-prompt-composition.md",
+            "context": {
+              "offset": 12,
+              "limit": 8,
+              "anchors": [
+                "qkyoa82c",
+                "wpgmam5d",
+                "mfh3nr8c",
+                "qmgir386",
+                "mn7vdy4a",
+                "4lu5119g",
+                "dkw9n1cn",
+                "y6n9tgta"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 6,
+              "limit": 2,
+              "anchors": [
+                "z88ybqlk",
+                "w0mos7e2"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 23,
+              "limit": 3,
+              "anchors": [
+                "m62l16pc",
+                "m62l16ic",
+                "fquip4c8"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "w6hgtxu0",
+                "perniqpr"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "szablon-interaction-context-code-reader",
+              "szablon-tooling-code-tools"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m62-requires-m48"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-prompt-watku-code-reader-zaczyna-sie",
+              "ac-prompt-watku-code-reader-zawiera-blok",
+              "ac-prompt-watku-code-reader-nie-zawiera",
+              "ac-prompt-watku-code-reader-nie-zawiera-2",
+              "ac-prompt-watku-code-reader-nie-zawiera-3"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "code-reader-context",
+          "why": "kompozycja jest kluczowana wartością `code_reader` rejestru"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 6
+    },
+    {
+      "id": "codebase-type",
+      "goal": "Rejestr typów dostaje typ `codebase` (bez `pages`, bez zawartości startowej), na liście bezpośrednio za typem `skill`. Strona tworzenia projektu go oferuje, a aktywacja nie zapisuje strony startowej. Rejestr kontekstów takiego projektu ma jedną wartość, `code_reader`, i ją dostaje każdy wątek założony bez typu kontekstu. Prompt niesie opis typu Codebase w `<project_type>`. Indeks modułów zyskuje M61 i M62. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m61-project-type-codebase.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/SKILL.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "45yst8co"
+              ]
+            }
+          },
+          {
+            "key": "pages/SKILL.md",
+            "context": {
+              "offset": 12,
+              "limit": 2,
+              "anchors": [
+                "45yst8co",
+                "oq23nb0j"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "opis-typu-codebase-do-promptu"
+            ]
+          },
+          {
+            "type": "ui-view",
+            "slugs": [
+              "create-project-page"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m61-requires-m62"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-typ-codebase-stoi-na-liscie-typow-pro",
+              "ac-aktywacja-projektu-typu-codebase-nie",
+              "ac-rejestr-projektu-typu-codebase-ma-dok",
+              "ac-watek-zalozony-bez-wskazania-typu-kon",
+              "ac-blok-project-type-w-prompcie-projektu"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "pages-capability",
+          "why": "typ bez `pages` musi przejść walidację rejestru"
+        },
+        {
+          "unit": "workspace-activation",
+          "why": "aktywacja projektu tego typu"
+        },
+        {
+          "unit": "code-reader-prompt",
+          "why": "blok `<project_type>` i kompozycja wartości jedynej w rejestrze"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 7
+    },
+    {
+      "id": "ask-codebase",
+      "goal": "Konsultacja `ask` projektu Codebase biegnie w wartości `code_reader` i zwraca odpowiedź bez linii planu. Gdy tura peera kończy się błędem wymaganego sandboxa, `c4s ask` zwraca ten kod zamiast odpowiedzi. Komenda agenta w CLI idzie za tymi regułami. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m11cel00",
+                "m11dep00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 10,
+              "limit": 3,
+              "anchors": [
+                "m11askrul",
+                "onjle434",
+                "af4wppr1"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 28,
+              "limit": 2,
+              "anchors": [
+                "bt2ma9hn",
+                "3ka5h2zq"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 37,
+              "limit": 4,
+              "anchors": [
+                "6exnmup9",
+                "oq1fie8m",
+                "er527xn7",
+                "a7zic53k"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "mcp-tool",
+            "slugs": [
+              "c4s-tools-ask"
+            ]
+          },
+          {
+            "type": "cli-command",
+            "slugs": [
+              "agent"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-konsultacja-projektu-codebase-biegnie",
+              "ac-konsultacja-projektu-typu-codebase-zw",
+              "ac-gdy-tura-peera-konczy-sie-bledem-sand"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "codebase-type",
+          "why": "projekt Codebase i jego jedyna wartość rejestru"
+        },
+        {
+          "unit": "sandbox-required",
+          "why": "kod błędu sandboxa przenoszony do wołającego"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 8
+    },
+    {
+      "id": "codebase-ui",
+      "goal": "Pasek boczny projektu Codebase ma akordeon `Code` z drzewem katalogu kodu, bez sekcji ELEMENTS i bez linku OTHERS. Landing projektu bez `pages` otwiera ostatnio otwarty plik korzenia z fasadą. Podgląd kodu jest tylko do odczytu, pokazuje stan `binary` dla plików binarnych i ładuje plik przez endpoint plików kodu. Po przełączeniu gałęzi poza C4S drzewo i otwarty podgląd pokazują stan gałęzi docelowej bez przeładowania strony. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m50-app-shell.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m50-app-shell.md",
+            "context": {
+              "offset": 1,
+              "limit": 5,
+              "anchors": [
+                "2gxohenh",
+                "bdmt5qsw",
+                "pqxnmscd",
+                "sn7eu7b8",
+                "8h2a734u"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m50-app-shell.md",
+            "context": {
+              "offset": 9,
+              "limit": 1,
+              "anchors": [
+                "l5editor"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m50-app-shell.md",
+            "context": {
+              "offset": 30,
+              "limit": 2,
+              "anchors": [
+                "t11w5n3i",
+                "0p15a2js"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 12,
+              "limit": 3,
+              "anchors": [
+                "o8822o99",
+                "uyjyjg68",
+                "ppy5esvs"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "change": {
+              "offset": 32,
+              "limit": 1,
+              "anchors": [
+                "kerdl3xv"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m62-code-root.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "w6hgtxu0",
+                "perniqpr"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m02-pages.md",
+            "context": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "4dcvgivu"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "endpoint",
+            "slugs": [
+              "get-api-code-files"
+            ]
+          },
+          {
+            "type": "dto",
+            "slugs": [
+              "code-file-response"
+            ]
+          },
+          {
+            "type": "ui-view",
+            "slugs": [
+              "code-viewer",
+              "page-editor",
+              "home-redirect-empty-state"
+            ]
+          },
+          {
+            "type": "spreadsheet",
+            "slugs": [
+              "moduly-feature",
+              "warstwy"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m50-requires-m62",
+              "m62-requires-m30"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-pasek-boczny-projektu-codebase-ma-ako",
+              "ac-pasek-boczny-projektu-codebase-nie-ma",
+              "ac-pasek-boczny-projektu-codebase-nie-ma-2",
+              "ac-landing-w-projekcie-bez-mozliwosci-pa",
+              "ac-otwarcie-pliku-binarnego-korzenia-kod",
+              "ac-podglad-kodu-nie-ma-zadnej-kontrolki",
+              "ac-po-przelaczeniu-galezi-poza-c4s-drzew",
+              "ac-po-przelaczeniu-galezi-poza-c4s-otwar"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "code-root",
+          "why": "drzewo i treść plików korzenia kodu"
+        },
+        {
+          "unit": "codebase-type",
+          "why": "kształt powłoki zależy od typu projektu"
+        }
+      ],
+      "jobs": [],
+      "status": "pending",
+      "blockedBy": null,
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "wave": 8
+    }
+  ],
+  "entityTypes": [
+    {
+      "type": "ac",
+      "role": "criteria",
+      "checks": "verifies",
+      "observedIn": "per-criterion",
+      "links": [
+        "verifies"
+      ],
+      "inactive": "status = deprecated",
+      "version": 3
+    },
+    {
+      "type": "endpoint",
+      "role": "built",
+      "inCode": "an Express route handler (src/server/routes/ for project-scoped routes, src/server/workspace/routes.ts for /api/workspace/*) with the endpoint's method, path, status codes and linked request/response/error DTOs",
+      "verify": "a supertest test (src/server/routes/<name>.route.test.ts or the workspace routes test) hitting method+path and asserting the status codes and response shape named by the endpoint",
+      "links": [
+        "linkedDtos"
+      ],
+      "version": 3
+    },
+    {
+      "type": "dto",
+      "role": "built",
+      "inCode": "a TypeScript type in src/shared/ (request/response shape shared by server and client) plus the route's input validation for request DTOs",
+      "verify": "the route supertest asserts the response body has exactly the DTO's fields (required ones present) and that a request violating a request DTO's field rules is rejected",
+      "version": 2
+    },
+    {
+      "type": "code-snippet",
+      "role": "built",
+      "inCode": "the snippet's text verbatim in code: system-prompt block templates in src/server/services/system-prompt/blocks/ (szablon-*), project-type prompt descriptions (opis-typu-*-do-promptu) in the project-type registry entries, contracts (git-service-contract on GitService, page-root-runtime-construction in the root-registry runtime)",
+      "verify": "a unit test next to the block/registry/contract asserting the rendered block equals the snippet's `code` (placeholders filled), or that the contract's members exist with the snippet's shape",
+      "version": 1
+    },
+    {
+      "type": "ui-view",
+      "role": "built",
+      "inCode": "a React screen component under src/client/components/ rendering the view's url params, elements and alternative states",
+      "verify": "a render test src/client/components/<View>.*.render.test.ts asserting the view's elements and each of its `states`",
+      "version": 4
+    },
+    {
+      "type": "spec-operation",
+      "role": "built",
+      "inCode": "the operation record in src/server/operations/core-operations.ts (name, scope, mediation, internal/cli/mcp/rest channels, effects, idempotency, rules, error codes) and its behaviour in the handler it renders",
+      "verify": "an `[entity:<slug>]` test in src/server/operations/catalog.test.ts asserting the record's fields, plus a behaviour test of the handler",
+      "links": [
+        "mcpTools",
+        "internalTools",
+        "cliCommands",
+        "restEndpoints"
+      ],
+      "version": 2
+    },
+    {
+      "type": "mcp-tool",
+      "role": "built",
+      "inCode": "a tool definition in the owning MCP server src/server/mcp/<server>.ts: name, description, params schema, returns and the read-only/destructive/idempotent/open-world hints, verbatim from the record",
+      "verify": "the server's src/server/mcp/<server>.test.ts asserting the tool's name, params (required/default) and hints, and its logic",
+      "version": 1
+    },
+    {
+      "type": "cli-command",
+      "role": "built",
+      "inCode": "a leaf command of the c4s binary: src/bin/c4s/commands/<name>.ts registered in the c4s command registry, with the record's name, mode, args, flags, input, aliasOf, returns and errorCodes",
+      "verify": "src/bin/c4s/commands/<name>.test.ts asserting flag/arg parsing, rejected flags, error codes and the delegated request",
+      "version": 1
+    },
+    {
+      "type": "module-dependency",
+      "role": "context",
+      "version": 1
+    },
+    {
+      "type": "spreadsheet",
+      "role": "per-entity",
+      "version": 3
+    }
+  ],
+  "entityParts": [
+    {
+      "slug": "moduly-feature",
+      "type": "spreadsheet",
+      "why": "the specification's module index (number, name, description); a new M61/M62 row has no counterpart in code — the modules themselves are built by their units",
+      "parts": [
+        {
+          "role": "context",
+          "items": "all rows",
+          "key": "column `#` (module number)"
+        }
+      ]
+    },
+    {
+      "slug": "warstwy",
+      "type": "spreadsheet",
+      "why": "the specification's layer index; layers are built through the modules that fill them",
+      "parts": [
+        {
+          "role": "context",
+          "items": "all rows",
+          "key": "column `Warstwa`"
+        }
+      ]
+    }
+  ],
+  "errors": 0,
+  "systemVerified": false
+}
