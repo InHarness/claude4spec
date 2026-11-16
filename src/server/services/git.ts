@@ -619,7 +619,8 @@ export class GitService {
     const targets: string[] = [];
     for (const p of new Set([
       ...this.pageRootDirs,
-      ...SYSTEM_ROOTS.map((r) => path.resolve(this.cwd, r.dir)),
+      // 2.1.89 (L13 `zapis`): only the roots of kinds with `zapis = tak` are staged.
+      ...SYSTEM_ROOTS.filter((r) => KIND_DECLARATIONS[r.kind].flags.zapis).map((r) => path.resolve(this.cwd, r.dir)),
       configPath(this.cwd),
     ])) {
       let real: string;

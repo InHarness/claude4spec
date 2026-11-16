@@ -1243,7 +1243,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
   const required = (name: string, key: string): boolean =>
     !(CATALOG.require(name).inputSchema[key] as unknown as { isOptional(): boolean }).isOptional();
 
-  it('[entity:create-page] create_page: project, direct, all four channels direct, file/db/ui-notify, not idempotent, literal, codes PAGE_EXISTS, ROOT_NOT_FOUND, INVALID_ARGUMENT, VALIDATION, rendered by page-tools · create_page, addressed by (rootId, path), no guard', () => {
+  it('[entity:create-page] create_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, not idempotent, literal, codes PAGE_EXISTS, ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, INVALID_ARGUMENT, VALIDATION, rendered by page-tools · create_page, addressed by (rootId, path), no guard', () => {
     expectRecordRow({
       nazwa: 'create_page',
       opClass: 'write',
@@ -1251,7 +1251,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
       efekty: PAGE_EFFECTS,
       idempotencja: false,
       opisTresci: 'literal',
-      kodyBledow: ['PAGE_EXISTS', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'VALIDATION'],
+      kodyBledow: ['PAGE_EXISTS', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'VALIDATION'],
       narzedzia: { internal: ['page-tools-create-page'], mcp: ['page-tools-create-page'] },
     });
     expect(Object.keys(CATALOG.require('create_page').inputSchema).sort()).toEqual(['content', 'path', 'rootId', 'title']);
@@ -1260,7 +1260,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
     expect(CATALOG.require('create_page').inputSchema).not.toHaveProperty('expectedHash');
   });
 
-  it('[entity:update-page] update_page: project, direct, all four channels direct, file/db/ui-notify, conditionally idempotent, literal+diff, codes PAGE_CONFLICT, ROOT_NOT_FOUND, INVALID_ARGUMENT, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, ANCHOR_LOSS, VALIDATION, rendered by page-tools · update_page, required guard', () => {
+  it('[entity:update-page] update_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, conditionally idempotent, literal+diff, codes PAGE_CONFLICT, ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, INVALID_ARGUMENT, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, ANCHOR_LOSS, VALIDATION, rendered by page-tools · update_page, required guard', () => {
     expectRecordRow({
       nazwa: 'update_page',
       opClass: 'write',
@@ -1268,7 +1268,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
       efekty: PAGE_EFFECTS,
       idempotencja: 'conditional',
       opisTresci: 'literal+diff',
-      kodyBledow: ['PAGE_CONFLICT', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'ANCHOR_LOSS', 'VALIDATION'],
+      kodyBledow: ['PAGE_CONFLICT', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'ANCHOR_LOSS', 'VALIDATION'],
       narzedzia: { internal: ['page-tools-update-page'], mcp: ['page-tools-update-page'] },
     });
     expect(required('update_page', 'rootId') && required('update_page', 'path')).toBe(true);
@@ -1277,7 +1277,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
     for (const key of ['body', 'frontmatter', 'textEdits']) expect(required('update_page', key), key).toBe(false);
   });
 
-  it('[entity:delete-page] delete_page: project, direct, all four channels direct, file/db/ui-notify, idempotent, no content input, codes ROOT_NOT_FOUND, PAGE_CONFLICT, VALIDATION, rendered by page-tools · delete_page, optional guard', () => {
+  it('[entity:delete-page] delete_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, idempotent, no content input, codes ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, PAGE_CONFLICT, VALIDATION, rendered by page-tools · delete_page, optional guard', () => {
     expectRecordRow({
       nazwa: 'delete_page',
       opClass: 'write',
@@ -1285,7 +1285,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
       efekty: PAGE_EFFECTS,
       idempotencja: true,
       opisTresci: 'n/a',
-      kodyBledow: ['ROOT_NOT_FOUND', 'PAGE_CONFLICT', 'VALIDATION'],
+      kodyBledow: ['ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'PAGE_CONFLICT', 'VALIDATION'],
       narzedzia: { internal: ['page-tools-delete-page'], mcp: ['page-tools-delete-page'] },
     });
     expect(Object.keys(CATALOG.require('delete_page').inputSchema).sort()).toEqual(['expectedHash', 'path', 'rootId']);
@@ -1293,7 +1293,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
     expect(required('delete_page', 'expectedHash')).toBe(false);
   });
 
-  it('[entity:move-page] move_page: project, direct, all four channels direct, file/db/ui-notify, not idempotent, no content input, codes PAGE_CONFLICT, PAGE_EXISTS, NOT_FOUND, ROOT_NOT_FOUND, INVALID_ARGUMENT, NOT_IMPLEMENTED, rendered by page-tools · move_page, addressed by (rootId, from → to), required guard', () => {
+  it('[entity:move-page] move_page: project, direct, internal/mcp/rest direct and cli n/a, file/db/ui-notify, not idempotent, no content input, codes PAGE_CONFLICT, PAGE_EXISTS, NOT_FOUND, ROOT_NOT_FOUND, ROOT_NOT_WRITABLE, INVALID_ARGUMENT, NOT_IMPLEMENTED, rendered by page-tools · move_page, addressed by (rootId, from → to), required guard', () => {
     expectRecordRow({
       nazwa: 'move_page',
       opClass: 'write',
@@ -1301,7 +1301,7 @@ describe('the page, TODO, page-link and static-file rows as their 2.1.26 records
       efekty: PAGE_EFFECTS,
       idempotencja: false,
       opisTresci: 'n/a',
-      kodyBledow: ['PAGE_CONFLICT', 'PAGE_EXISTS', 'NOT_FOUND', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_IMPLEMENTED'],
+      kodyBledow: ['PAGE_CONFLICT', 'PAGE_EXISTS', 'NOT_FOUND', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'NOT_IMPLEMENTED'],
       narzedzia: { internal: ['page-tools-move-page'], mcp: ['page-tools-move-page'] },
     });
     expect(Object.keys(CATALOG.require('move_page').inputSchema).sort()).toEqual(['expectedHash', 'from', 'rootId', 'to']);

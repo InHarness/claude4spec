@@ -649,8 +649,15 @@ async function buildInner(
   // holds exactly them, so the page routes and page-tools address only them).
   // Reactions are bound further down (`bindRegistryReactions`), once the
   // services exist: mount → bind is a contract per source.
-  const { rootRuntimes, artifactMounts, sourceByRootId, storeByRootId, writerByRootId, serializerByRootId } =
-    await mountRegistryRoots({ cwd, registry: rootRegistry, userRoots: effectiveRoots, w });
+  const {
+    rootRuntimes,
+    artifactMounts,
+    sourceByRootId,
+    storeByRootId,
+    writerByRootId,
+    serializerByRootId,
+    namespaceByRootId,
+  } = await mountRegistryRoots({ cwd, registry: rootRegistry, userRoots: effectiveRoots, w });
   deps.signal?.throwIfAborted();
   const rootById = new Map(rootRuntimes.map((rt) => [rt.root.id, rt]));
   // The BASE root's runtime backs the many single-root consumers that still take
@@ -1923,7 +1930,7 @@ async function buildInner(
   });
   // Each binding carries the registry entry's id as the reaction's input — the
   // `rootId` the reactions key their state `(rootId, path)` on.
-  bindRegistryReactions(rootRegistry, sourceByRootId, reactionBinder);
+  bindRegistryReactions(rootRegistry, sourceByRootId, reactionBinder, namespaceByRootId);
   // 2.1.9: the reducer roots' full rebuild — "budowa ProjectContext". It does not
   // block the project: until it lands, a reducer root is served the `accordion`
   // fallback; a result differing from the predecessor context's array emits

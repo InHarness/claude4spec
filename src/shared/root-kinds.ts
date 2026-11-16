@@ -2,7 +2,7 @@
  * 2.1.8 — the ROOT REGISTRY's vocabulary: root kinds and their declarations.
  *
  * There is one registry of roots. Every entry has a KIND, and the kind alone
- * decides how a file under that root behaves — its file map, four policy flags
+ * decides how a file under that root behaves — its file map, five policy flags
  * and the reactions that run on it. Nothing is decided by a directory or by an
  * identifier: the base root is recognised by `builtin`, a system root by `kind`.
  *
@@ -28,9 +28,10 @@ import { hasDotSegment } from './page-files.js';
 
 /**
  * Kinds contributed by the modules: M02 (pages), M10 (plans), M21 (briefs), M23
- * (patches), M29 (entities), M17 (releases), M52 (skills — 2.1.9, `i5frb6it`).
+ * (patches), M29 (entities), M17 (releases), M52 (skills — 2.1.9, `i5frb6it`),
+ * M62 (sources — 2.1.89, `fxwttx2v`).
  */
-export type RootKind = 'pages' | 'plans' | 'briefs' | 'patches' | 'entities' | 'releases' | 'skills';
+export type RootKind = 'pages' | 'plans' | 'briefs' | 'patches' | 'entities' | 'releases' | 'skills' | 'sources';
 
 /** The kind every `config.roots[]` entry has. */
 export const PAGES_KIND = 'pages' as const;
@@ -64,7 +65,12 @@ export interface HeaderContract {
   mutable: readonly string[];
 }
 
-export type FileFormat = 'markdown' | 'json' | 'raw';
+/**
+ * 2.1.89 (L13 `l13slice0`): `text` — a text file read by lines, with no parser
+ * and no change contract (the `sources` kind's catch-all entry). A tree node of
+ * a `text` entry is `fileType: 'code'` (M02 `e16qvg1n`).
+ */
+export type FileFormat = 'markdown' | 'json' | 'raw' | 'text';
 export type VersionTrack = 'file_version' | 'entity_version' | 'HEAD' | 'none';
 
 /** One `pattern → format` line of a kind's ordered file map (first match wins). */
@@ -85,6 +91,15 @@ export interface KindFlags {
   gitignore: boolean;
   /** `false` excludes the root's dir from the agent's direct file access (Read/Write/Edit/Bash). */
   agentDirectFs: boolean;
+  /**
+   * 2.1.89 (L13 `zapis`, M02 `m02l13001`) — the root's files accept writes through
+   * the content operations. `false` makes the root's facade read-only: every
+   * page write (`create_page`, `update_page`, `delete_page`, `move_page`) refuses
+   * `ROOT_NOT_WRITABLE` before it touches a file, and the commit staging set
+   * covers only the roots of kinds with `zapis = true`. Named as the spec names
+   * it, like the other four flags.
+   */
+  zapis: boolean;
 }
 
 /**
@@ -124,8 +139,32 @@ export type SidebarDeclaration = 'hidden' | 'accordion' | SidebarReducer;
 
 export interface KindDeclaration {
   kind: RootKind;
-  /** `config` = N user roots from `config.roots[]`; `code` = exactly one root at `.claude4spec/<kind>`. */
+  /**
+   * `config` = N user roots from `config.roots[]`; `code` = exactly one root at
+   * the kind's fixed directory ({@link KindDeclaration.dir}).
+   */
   source: 'config' | 'code';
+  /**
+   * 2.1.89 (M02 `l13model0`) — the fixed directory of a `code` kind's root:
+   * `.claude4spec/<kind>` when omitted, or `.` — the whole project directory
+   * (the `sources` kind). Never read for a `config` kind.
+   */
+  dir?: '.';
+  /**
+   * 2.1.89 — the capability of the project type without which the kind and its
+   * root do not exist (M62 `61fgtw04`: `code-root` brings the `sources` kind
+   * with its root). A kind with a capability is outside {@link SYSTEM_ROOTS};
+   * its root enters the registry only through {@link codeRootsFor}.
+   */
+  capability?: string;
+  /**
+   * 2.1.89 (M02 `l13model0`, L13 `wykluczenia`) — path patterns relative to
+   * `dir` excluded from the namespace of the kind's roots; `.gitignore` adds the
+   * patterns of the root's `.gitignore` files. Omitted = the dot rule. Applied
+   * by the registry loop (`namespaceExclusions` in `server/roots/namespace.ts`)
+   * to the M40 mount, the root's store (walker, content operations) and its tree.
+   */
+  exclusions?: readonly string[];
   /**
    * How the kind's roots enter the sidebar's page tree. Any value other than
    * `hidden` also gives every root of the kind a `PagesService` facade.
@@ -211,7 +250,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: '**/*.{md,mdx}', format: 'markdown', track: 'file_version' },
       { pattern: '**/*.html', format: 'raw', track: 'none' },
     ],
-    flags: { release: true, references: true, gitignore: false, agentDirectFs: true },
+    flags: { release: true, references: true, gitignore: false, agentDirectFs: true, zapis: true },
     reactions: [
       'm06-anchor-injection',
       'm06-section-indexer',
@@ -228,7 +267,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PLAN_HEADER }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
     reactions: ['m06-anchor-injection', 'm02-frontmatter-indexer', 'm17-capture', 'm10-plan-updated'],
   },
   // M21 (bcpvtk7p) — one root, reserved id `briefs`, fixed dir `.claude4spec/briefs`
@@ -241,7 +280,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: BRIEF_HEADER }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
     reactions: ['m02-frontmatter-indexer', 'm17-capture'],
   },
   // M23 (yp20j51v) — one root, reserved id `patches`, fixed dir
@@ -253,7 +292,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PATCH_HEADER }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
     reactions: ['m02-frontmatter-indexer', 'm17-capture'],
   },
   // M29 (f952122v) — two entries, first match wins: `tags.json` (tag
@@ -270,7 +309,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: 'tags.json', format: 'json', track: 'HEAD' },
       { pattern: '*/*.json', format: 'json', track: 'entity_version' },
     ],
-    flags: { release: true, references: false, gitignore: false, agentDirectFs: false },
+    flags: { release: true, references: false, gitignore: false, agentDirectFs: false, zapis: true },
     reactions: ['m29-entity-indexer'],
   },
   // M17 (1dufnk2n) — exactly one root, reserved id `releases`, fixed dir
@@ -285,7 +324,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
     reactions: ['m29-release-cache'],
   },
   // M52 (i5frb6it) — one root, reserved id `skills`, fixed dir
@@ -305,43 +344,98 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: '*/**/*', format: 'raw', track: 'none' },
       { pattern: '*', format: 'raw', track: 'none' },
     ],
-    flags: { release: false, references: true, gitignore: false, agentDirectFs: true },
+    flags: { release: false, references: true, gitignore: false, agentDirectFs: true, zapis: true },
     reactions: ['m17-capture'],
+  },
+  // M62 (fxwttx2v) — one root, reserved id `sources`, dir `.` (the whole project
+  // directory), only with the `code-root` capability. One `Code` accordion with
+  // the tree. Images are raw (the raw preview), everything else is text (the
+  // code preview); both unversioned. Every flag `nie` — `zapis = nie` makes the
+  // facade read-only, which (with the `.claude4spec` exclusion) is what lets a
+  // root at `.` stay disjoint from the other roots (L13 `l13slice0`). No
+  // reactions; the implementor adds the base one.
+  sources: {
+    kind: 'sources',
+    source: 'code',
+    dir: '.',
+    capability: 'code-root',
+    sidebar: 'accordion',
+    fileMap: [
+      { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'none' },
+      { pattern: '**/*', format: 'text', track: 'none' },
+    ],
+    exclusions: ['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore'],
+    flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
+    reactions: [],
   },
 };
 
 /**
- * The kinds whose single root is registered in code — every declaration with
- * `source: 'code'`, in the order the kinds are declared (registration order).
- * Derived, so a module adding such a kind adds its root, its reserved id and its
- * fixed directory in one place.
+ * Every kind whose single root is registered in code — every declaration with
+ * `source: 'code'`, in the order the kinds are declared (registration order),
+ * the capability-gated ones included.
  */
-export const SYSTEM_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
+export const CODE_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
   (kind): kind is SystemRootKind => KIND_DECLARATIONS[kind].source === 'code',
 );
 
-/** The fixed directory of a system root, relative to the project. */
+/**
+ * The kinds whose single root is registered in code in EVERY project — the
+ * `code` kinds that need no capability (2.1.89: all but `sources`). Derived, so
+ * a module adding such a kind adds its root, its reserved id and its fixed
+ * directory in one place.
+ */
+export const SYSTEM_ROOT_KINDS: readonly SystemRootKind[] = CODE_ROOT_KINDS.filter(
+  (kind) => KIND_DECLARATIONS[kind].capability === undefined,
+);
+
+/**
+ * The fixed directory of a system root, relative to the project — the kind
+ * declaration's (2.1.89: `.` for `sources`), `.claude4spec/<kind>` by default.
+ */
 export function systemRootDir(kind: SystemRootKind): string {
-  return `.claude4spec/${kind}`;
+  return KIND_DECLARATIONS[kind].dir ?? `.claude4spec/${kind}`;
 }
 
-/** The system roots — one per kind with source `code`, `id = kind`, `name` = the kind capitalised. */
-export const SYSTEM_ROOTS: readonly RegistryRoot[] = SYSTEM_ROOT_KINDS.map((kind) => ({
-  id: kind,
-  name: kind.charAt(0).toUpperCase() + kind.slice(1),
-  dir: systemRootDir(kind),
-  kind,
-  builtin: false,
-}));
+function codeRootOf(kind: SystemRootKind): RegistryRoot {
+  return {
+    id: kind,
+    name: kind.charAt(0).toUpperCase() + kind.slice(1),
+    dir: systemRootDir(kind),
+    kind,
+    builtin: false,
+  };
+}
+
+/** The system roots — one per kind with source `code` and no capability, `id = kind`, `name` = the kind capitalised. */
+export const SYSTEM_ROOTS: readonly RegistryRoot[] = SYSTEM_ROOT_KINDS.map(codeRootOf);
+
+/**
+ * 2.1.89 — the code-source roots of a project whose type carries
+ * `capabilities`: the {@link SYSTEM_ROOTS} plus the root of every kind whose
+ * `capability` is in the set (M62 `61fgtw04`: `code-root` → `sources`), in
+ * registration order.
+ */
+export function codeRootsFor(capabilities: ReadonlySet<string> | undefined): RegistryRoot[] {
+  return CODE_ROOT_KINDS.filter((kind) => {
+    const cap = KIND_DECLARATIONS[kind].capability;
+    return cap === undefined || (capabilities?.has(cap) ?? false);
+  }).map(codeRootOf);
+}
 
 /**
  * The registry list: the user roots (always kind `pages`, `roots[]` order),
- * then the system roots. Shared by the server's `RootRegistry` and the client.
+ * then the code-source roots — {@link SYSTEM_ROOTS}, plus the capability-gated
+ * ones when the project's `capabilities` are given. Shared by the server's
+ * `RootRegistry` and the client.
  */
-export function registryList(userRoots: ReadonlyArray<{ id: string; name: string; dir: string; builtin: boolean }>): RegistryRoot[] {
+export function registryList(
+  userRoots: ReadonlyArray<{ id: string; name: string; dir: string; builtin: boolean }>,
+  capabilities?: ReadonlySet<string>,
+): RegistryRoot[] {
   return [
     ...userRoots.map((r) => ({ id: r.id, name: r.name, dir: r.dir, kind: PAGES_KIND, builtin: r.builtin }) as RegistryRoot),
-    ...SYSTEM_ROOTS,
+    ...(capabilities ? codeRootsFor(capabilities) : SYSTEM_ROOTS),
   ];
 }
 
@@ -410,6 +504,14 @@ export function kindHasMarkdown(kind: RootKind): boolean {
  */
 export function kindHasFacade(kind: RootKind): boolean {
   return KIND_DECLARATIONS[kind].sidebar !== 'hidden';
+}
+
+/**
+ * 2.1.89 — does a root of this kind accept writes through the content
+ * operations (the kind's `zapis` flag)? `false` = a read-only facade.
+ */
+export function kindIsWritable(kind: RootKind): boolean {
+  return KIND_DECLARATIONS[kind].flags.zapis;
 }
 
 /** The kind's sidebar reducer, when its `sidebar` field declares one (not `hidden` / `accordion`). */

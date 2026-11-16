@@ -84,7 +84,7 @@ describe('M10 — the `plans` root kind (2.1.8)', () => {
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PLAN_HEADER }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
       reactions: ['m06-anchor-injection', 'm02-frontmatter-indexer', 'm17-capture', 'm10-plan-updated'],
     });
     expect(PLAN_HEADER.mutable).toEqual(['title', 'applied']);

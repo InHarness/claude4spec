@@ -1,0 +1,13 @@
+page-root-runtime-construction → src/server/workspace/root-registry-runtime.ts
+page-node → src/shared/types.ts
+page-node → src/server/services/pages.ts
+create-page → src/server/operations/core-operations.ts
+create-page → src/server/services/page-write.ts
+update-page → src/server/operations/core-operations.ts
+update-page → src/server/services/page-write.ts
+delete-page → src/server/operations/core-operations.ts
+delete-page → src/server/services/page-write.ts
+move-page → src/server/operations/core-operations.ts
+move-page → src/server/services/page-write.ts
+page-root-runtime-construction → src/server/roots/namespace.ts
+page-root-runtime-construction → src/server/services/markdown-file-store.ts

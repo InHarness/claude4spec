@@ -1,4 +1,4 @@
-import { RootRegistry } from '../roots/registry.js';
+import { RootRegistry, type RegistryRoot } from '../roots/registry.js';
 import { PAGES_KIND } from '../../shared/root-kinds.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -244,14 +244,38 @@ export function backgroundActivationSteps(
   if (errors.length > 0) throw new Error(errors[0]);
   const multiRoot = multiRootViolation(config.roots, type.capabilities);
   if (multiRoot) throw new Error(multiRoot);
-  for (const root of new RootRegistry(config.roots).list()) {
-    if (root.kind === 'entities' && !type.capabilities.has(ENTITIES)) continue;
-    // 2.1.77 (M21 `dcagtfpe`, M23 `iifnvhtu`): without `briefs` no brief or patch root.
-    if ((root.kind === 'briefs' || root.kind === 'patches') && !type.capabilities.has(BRIEFS)) continue;
-    const abs = path.resolve(cwd, root.dir);
-    if (!fs.existsSync(abs)) fs.mkdirSync(abs, { recursive: true });
-  }
+  createRegistryRootDirs(cwd, new RootRegistry(config.roots, { capabilities: type.capabilities }).list(), type.capabilities);
   return { state: 'ready', config };
+}
+
+/**
+ * 2.1.8 (M31 bootstrap) — create the directory of every registry root, the
+ * code-source roots included (none of them is written to `config.json`).
+ * Returns the ids of the roots whose directory this call created.
+ *
+ * Skipped: 2.1.77 (M01 `hbib9dy0`, step 8) the entity store without
+ * `entities`; (M21 `dcagtfpe`, M23 `iifnvhtu`) the brief and patch roots
+ * without `briefs`; and 2.1.89 (`ac-swiezy-bootstrap-tworzy-katalogi-wszy`) a
+ * root whose `dir` is the project directory itself (`.`, the `sources` kind) —
+ * the project directory is not a fixed directory a bootstrap creates.
+ */
+export function createRegistryRootDirs(
+  cwd: string,
+  roots: readonly RegistryRoot[],
+  capabilities: ReadonlySet<string>,
+): string[] {
+  const created: string[] = [];
+  const project = path.resolve(cwd);
+  for (const root of roots) {
+    if (root.kind === 'entities' && !capabilities.has(ENTITIES)) continue;
+    if ((root.kind === 'briefs' || root.kind === 'patches') && !capabilities.has(BRIEFS)) continue;
+    const abs = path.resolve(cwd, root.dir);
+    if (abs === project) continue;
+    if (fs.existsSync(abs)) continue;
+    fs.mkdirSync(abs, { recursive: true });
+    created.push(root.id);
+  }
+  return created;
 }
 
 /** What a background build of one project ends in, short of an error (which rejects). */
@@ -350,22 +374,15 @@ export function activateProjectDir(
   const multiRoot = multiRootViolation(config.roots, type.capabilities);
   if (multiRoot) throw new Error(multiRoot);
 
-  const rootRegistry = new RootRegistry(config.roots);
+  const rootRegistry = new RootRegistry(config.roots, { capabilities: type.capabilities });
   ensureGitignore(cwd, { roots: rootRegistry.list(), gitEnabled: config.git.enabled });
   // 2.1.8 (M31 bootstrap): activation creates the directory of EVERY registry
   // root — the user roots (`kind: pages`) and the system roots, none of the
   // latter written to `config.json`. 2.1.9: which roots are system roots is the
   // registry's answer. The context build mkdirs again (idempotent) for roots
   // added later. `tags.json` stays lazy.
-  let baseDir: string | null = null;
-  for (const root of rootRegistry.list()) {
-    if (root.kind === PAGES_KIND && root.builtin) baseDir = root.dir;
-    // 2.1.77 (M01 `hbib9dy0`, step 8): a project without `entities` gets no entity store.
-    if (root.kind === 'entities' && !type.capabilities.has(ENTITIES)) continue;
-    // 2.1.77 (M21 `dcagtfpe`, M23 `iifnvhtu`): without `briefs` no brief or patch root.
-    if ((root.kind === 'briefs' || root.kind === 'patches') && !type.capabilities.has(BRIEFS)) continue;
-    fs.mkdirSync(path.resolve(cwd, root.dir), { recursive: true });
-  }
+  const baseDir: string | null = rootRegistry.list().find((r) => r.kind === PAGES_KIND && r.builtin)?.dir ?? null;
+  createRegistryRootDirs(cwd, rootRegistry.list(), type.capabilities);
   // M01 activation, step 6: the type entry's starter content, only once
   // onboarding has closed. A fresh file says it has not (onboarding writes the
   // page when it closes); a file without the field — a project from before

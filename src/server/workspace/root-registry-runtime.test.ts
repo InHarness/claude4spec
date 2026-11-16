@@ -24,7 +24,14 @@ import { registerCoreReactions, type CoreReactionContext } from './core-reaction
 import { ProjectContextCache } from './context-cache.js';
 import type { ProjectContext } from './project-context.js';
 import type { ProjectRecord } from './types.js';
-import { bindRegistryReactions, mountRegistryRoots } from './root-registry-runtime.js';
+import {
+  NAMESPACE_REMOUNT_ID,
+  bindRegistryReactions,
+  mountRegistryRoots,
+  remountRootNamespace,
+} from './root-registry-runtime.js';
+import { gitignoreGlobs, namespaceExclusions } from '../roots/namespace.js';
+import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { RootSet } from '../discovery/roots.js';
 import { ReleaseFileStore } from '../services/release-store.js';
 
@@ -428,7 +435,7 @@ describe('2.1.8 — root-registry runtime per ProjectContext (M02 m02multidir, L
         validateKindRequirements({
           ...KIND_DECLARATIONS.entities,
           reactions: [id],
-          flags: { release: false, references: false, gitignore: false, agentDirectFs: false },
+          flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: true },
         }),
       ).not.toThrow();
     }
@@ -523,5 +530,162 @@ describe('2.1.8 — event sources of the `entities` and `releases` roots (M02 m0
       expect.arrayContaining(['pages', 'adr', 'plans', 'briefs', 'patches', 'entities', 'releases']),
     );
     expect(fileChanged(events)).toEqual(expected);
+  });
+});
+
+describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtime-construction)', () => {
+  it('[entity:page-root-runtime-construction] 2.1.89: `hasMarkdown || hasFacade` builds the store — a kind with a facade but no markdown entry (`sources`, dir `.`) gets the store and a facade with `readOnly: !kind.flags.zapis`; its source is the kind name; only the base reaction is bound on it', async () => {
+    const cwd = tmp();
+    const w = runtime().scoped('context:sources#1');
+    const userRoots: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    // Without the `code-root` capability the kind has no root (M62 `61fgtw04`).
+    expect(new RootRegistry(userRoots).list().some((r) => r.kind === 'sources')).toBe(false);
+    const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
+    expect(registry.system('sources')).toEqual({ id: 'sources', name: 'Sources', dir: '.', kind: 'sources', builtin: false });
+    const decl = kindDeclaration('sources');
+    expect(decl.fileMap.some((e) => e.format === 'markdown')).toBe(false);
+    expect(decl.sidebar).not.toBe('hidden');
+
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots, w });
+    const store = mounted.storeByRootId.get('sources');
+    expect(store).toBeInstanceOf(MarkdownFileStore);
+    expect(store!.root).toBe(path.resolve(cwd, '.'));
+    const rt = mounted.rootRuntimes.find((r) => r.root.id === 'sources')!;
+    expect(rt.kind).toBe('sources');
+    expect(rt.pages).toBeInstanceOf(PagesService);
+    expect(rt.pages.store).toBe(store);
+    // readOnly = !kind.flags.zapis — per root, from the kind's flag.
+    for (const r of mounted.rootRuntimes) {
+      expect(r.pages.readOnly, r.root.id).toBe(!kindDeclaration(r.kind).flags.zapis);
+    }
+    expect(rt.pages.readOnly).toBe(true);
+    expect(mounted.sourceByRootId.get('sources')).toBe('sources');
+    expect(mounted.artifactMounts.size).toBe(3);
+
+    const calls: Array<[string, string]> = [];
+    const recorder = {
+      bindReaction: (id: string, _source: string, _kind: string, input: { rootId: string }) => void calls.push([input.rootId, id]),
+    } as unknown as ReactionBinder<CoreReactionContext>;
+    bindRegistryReactions(registry, mounted.sourceByRootId, recorder);
+    expect(calls.filter(([rootId]) => rootId === 'sources').map(([, id]) => id)).toEqual(['m02-file-changed']);
+  });
+
+  it('[entity:page-root-runtime-construction] 2.1.89: `const exclude = namespaceExclusions(kind, root)` goes to `mountSource({ source, dir, scope, exclude })` and to `new MarkdownFileStore({ rootId, dir, exclude })`: the kind\'s exclusions (+ the root\'s .gitignore) for `sources`, the dot rule for a kind without them', async () => {
+    const cwd = tmp();
+    const write = (rel: string, text = 'x\n') => {
+      const abs = path.join(cwd, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, text);
+    };
+    write('.gitignore', '# build output\nout/\n/secret.txt\n*.log\n');
+    write('src/main.ts');
+    write('.github/workflows/ci.yml');
+    write('node_modules/pkg/index.js');
+    write('.git/HEAD');
+    write('.claude4spec/plans/p.md', '# P\n');
+    write('out/bundle.js');
+    write('secret.txt');
+    write('logs/app.log');
+    write('pages/.hidden/x.md', '# X\n');
+    write('pages/doc.md', '# Doc\n');
+
+    const w = runtime().scoped('context:sources-exclude#1');
+    const mountSpy = vi.spyOn(w, 'mountSource');
+    const userRoots: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots, w });
+
+    // The namespace of `sources`: the kind's list replaces the dot rule; `.gitignore` adds the file's patterns.
+    const ns = mounted.namespaceByRootId.get('sources')!.namespace;
+    expect(ns.followsGitignore).toBe(true);
+    for (const rel of ['.git/HEAD', '.claude4spec/plans/p.md', 'node_modules/pkg/index.js', 'out/bundle.js', 'secret.txt', 'logs/app.log']) {
+      expect(ns.excludes(rel), rel).toBe(true);
+    }
+    for (const rel of ['src/main.ts', '.github/workflows/ci.yml', '.gitignore']) expect(ns.excludes(rel), rel).toBe(false);
+    // A kind without `exclusions` keeps the dot rule.
+    expect(mounted.namespaceByRootId.get('pages')!.namespace.excludes('.hidden/x.md')).toBe(true);
+    expect(mounted.namespaceByRootId.get('pages')!.namespace.followsGitignore).toBe(false);
+
+    // 1. the mount gets `exclude`: the namespace predicate for `sources`, the dot rule (+ heavy dirs) for the others.
+    const mountOf = (source: string) => mountSpy.mock.calls.find(([o]) => o.source === source)![0];
+    const sourcesExclude = mountOf('sources').exclude!;
+    expect(mountOf('sources').dir).toBe(path.resolve(cwd, '.'));
+    expect(sourcesExclude('node_modules')).toBe(true);
+    expect(sourcesExclude('.git')).toBe(true);
+    expect(sourcesExclude('out')).toBe(true);
+    expect(sourcesExclude('.github')).toBe(false);
+    expect(sourcesExclude('src/main.ts')).toBe(false);
+    expect(mountOf('pages:pages').exclude).toBe(isExcludedSubtree);
+
+    // 2. the store gets the same `exclude`: tree, walker and content operations.
+    const store = mounted.storeByRootId.get('sources')!;
+    expect(store.excludes('node_modules/pkg/index.js')).toBe(true);
+    const rt = mounted.rootRuntimes.find((r) => r.root.id === 'sources')!;
+    const tree = await rt.pages.listTree();
+    const names = tree.map((n) => n.name).sort();
+    expect(names).toEqual(['.github', '.gitignore', 'logs', 'pages', 'src']);
+    const logs = tree.find((n) => n.name === 'logs')!;
+    expect(logs.type === 'folder' ? logs.children : null).toEqual([]);
+    const pagesStore = mounted.storeByRootId.get('pages')!;
+    expect(await pagesStore.listMarkdownFiles()).toEqual(['doc.md']);
+  });
+
+  it('[entity:page-root-runtime-construction] 2.1.89: a change of the root\'s .gitignore (its kind\'s exclusions list `.gitignore`) re-computes the namespace and re-mounts — unmountSource + mountSource — and binds the root again', async () => {
+    const cwd = tmp();
+    fs.writeFileSync(path.join(cwd, '.gitignore'), 'out/\n');
+    fs.mkdirSync(path.join(cwd, 'tmp'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'tmp/a.txt'), 'a\n');
+    const w = runtime().scoped('context:sources-remount#1');
+    const userRoots: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots, w });
+    const events: WsEvent[] = [];
+    const binder = new ReactionBinder(w, coreCtx(events));
+    const subscribeSpy = vi.spyOn(w, 'subscribe');
+    bindRegistryReactions(registry, mounted.sourceByRootId, binder, mounted.namespaceByRootId);
+    // The `.gitignore` watch is subscribed only on the root whose kind's exclusions list `.gitignore`.
+    expect(subscribeSpy.mock.calls.filter(([, , o]) => o.id === NAMESPACE_REMOUNT_ID).map(([src, , o]) => [src, o.filter])).toEqual([
+      ['sources', '.gitignore'],
+    ]);
+    const ns = mounted.namespaceByRootId.get('sources')!;
+    const store = mounted.storeByRootId.get('sources')!;
+    expect(store.excludes('tmp/a.txt')).toBe(false);
+
+    const mountSpy = vi.spyOn(w, 'mountSource');
+    const unmountSpy = vi.spyOn(w, 'unmountSource');
+    // Unchanged .gitignore → no re-mount.
+    expect(await remountRootNamespace(registry.system('sources')!, 'sources', binder, ns)).toBe(false);
+    expect(unmountSpy).not.toHaveBeenCalled();
+
+    // The .gitignore changes → the event re-computes the namespace and re-mounts.
+    fs.writeFileSync(path.join(cwd, '.gitignore'), 'out/\ntmp/\n');
+    await w.flush('sources', '.gitignore', 'change');
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    expect(unmountSpy.mock.calls.map(([src]) => src)).toEqual(['sources']);
+    expect(mountSpy.mock.calls.map(([o]) => o.source)).toEqual(['sources']);
+    expect(mountSpy.mock.calls[0]![0].exclude!('tmp')).toBe(true);
+    expect(store.excludes('tmp/a.txt')).toBe(true);
+    expect(w.isMounted('sources')).toBe(true);
+
+    // Bound again after the re-mount: a file change in the root still emits file:changed.
+    fs.writeFileSync(path.join(cwd, 'logo.png'), 'png');
+    await w.flush('sources', 'logo.png', 'change');
+    expect(fileChanged(events)).toContainEqual(['sources', 'logo.png']);
+  });
+
+  it('[entity:page-root-runtime-construction] namespaceExclusions: .gitignore lines become globs (unanchored at any depth, leading / anchored, trailing / directory only)', () => {
+    expect(gitignoreGlobs('# c\n\nout/\n/secret.txt\n*.log\n!keep.log\na/b\n')).toEqual([
+      '**/out/**',
+      'secret.txt',
+      'secret.txt/**',
+      '**/*.log',
+      '**/*.log/**',
+      'a/b',
+      'a/b/**',
+    ]);
+    const dotRule = namespaceExclusions({}, { id: 'pages', dir: 'pages' }, tmp());
+    expect(dotRule.excludes('.x/y.md')).toBe(true);
+    expect(dotRule.excludes('y.md')).toBe(false);
   });
 });

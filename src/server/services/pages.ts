@@ -2,12 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import matter from 'gray-matter';
 import type { PageContent, PageDetail, PageNode, PageWriteInput, PageSearchHit } from '../../shared/types.js';
-import { hasDotSegment } from '../../shared/page-files.js';
 import { PAGES_KIND, fileMapEntryOf } from '../../shared/root-kinds.js';
 import type { RecordStore } from '../fs/record-store.js';
 import type { MarkdownRecord } from '../fs/record-adapters.js';
 import type { MultiFileOperation } from '../fs/multi-file-operation.js';
 import { MarkdownFileStore } from './markdown-file-store.js';
+import { DomainError } from './tags.js';
 
 export { MarkdownFileStore } from './markdown-file-store.js';
 
@@ -55,10 +55,20 @@ export class PagesService {
   readonly root: string;
   /** Registry id of the root (with a facade) this facade serves. */
   readonly rootId: string;
+  /**
+   * 2.1.89 (M02 `m02multidir`) — the facade of a root whose kind has
+   * `zapis = nie`: it gives the tree and the file reads, and every write through
+   * it refuses `ROOT_NOT_WRITABLE` before it touches a file.
+   */
+  readonly readOnly: boolean;
 
-  constructor(opts: { root: PagesRootRef; store: MarkdownFileStore });
+  constructor(opts: { root: PagesRootRef; store: MarkdownFileStore; readOnly?: boolean });
   constructor(cwd: string, pagesDir: string, rootId: string);
-  constructor(a: string | { root: PagesRootRef; store: MarkdownFileStore }, pagesDir?: string, rootId?: string) {
+  constructor(
+    a: string | { root: PagesRootRef; store: MarkdownFileStore; readOnly?: boolean },
+    pagesDir?: string,
+    rootId?: string,
+  ) {
     // 0.2.101: no `'pages'` defaults — a service constructed without an explicit
     // root would serve whatever directory that literal happens to name today.
     if (typeof a === 'string') {
@@ -71,6 +81,22 @@ export class PagesService {
     }
     this.root = this.store.root;
     this.rootId = this.store.rootId;
+    this.readOnly = typeof a === 'string' ? false : a.readOnly === true;
+  }
+
+  /**
+   * 2.1.89 — `ROOT_NOT_WRITABLE` on a read-only facade. The page write
+   * operations call it before anything reads or writes the file; the facade's
+   * own `write` / `remove` call it too, so no write path gets around it.
+   */
+  assertWritable(): void {
+    if (this.readOnly) {
+      throw new DomainError(
+        'ROOT_NOT_WRITABLE',
+        `root '${this.rootId}' is read-only — its kind does not accept writes`,
+        'the files of this root are only read; write pages in a root of kind pages',
+      );
+    }
   }
 
   /** The M42 record store the primitive writes through (see `MarkdownFileStore.records`). */
@@ -92,6 +118,12 @@ export class PagesService {
 
   get kind(): MarkdownFileStore['kind'] {
     return this.store.kind;
+  }
+  get exclude(): MarkdownFileStore['exclude'] {
+    return this.store.exclude;
+  }
+  excludes(relPath: string, isDir = false): boolean {
+    return this.store.excludes(relPath, isDir);
   }
   servesPath(relPath: string): boolean {
     return this.store.servesPath(relPath);
@@ -117,11 +149,13 @@ export class PagesService {
   stat(relPath: string): Promise<{ size: number; mtimeMs: number }> {
     return this.store.stat(relPath);
   }
-  write(relPath: string, input: PageWriteInput, op?: MultiFileOperation): Promise<PageContent> {
-    return this.store.write(relPath, input, op);
+  async write(relPath: string, input: PageWriteInput, op?: MultiFileOperation): Promise<PageContent> {
+    this.assertWritable();
+    return await this.store.write(relPath, input, op);
   }
-  remove(relPath: string): Promise<void> {
-    return this.store.remove(relPath);
+  async remove(relPath: string): Promise<void> {
+    this.assertWritable();
+    await this.store.remove(relPath);
   }
   search(query: string, limit = 50): Promise<PageSearchHit[]> {
     return this.store.search(query, limit);
@@ -141,10 +175,13 @@ export class PagesService {
     // rigs, which carry no kind), not a hard-coded extension list — a markdown entry is
     // `fileType='markdown'`, the raw entry (`.html`, track `none`) is
     // `fileType='html'`: shown in the tree, previewed by M30, never a page.
+    // 2.1.89: a `text` entry (the `sources` kind's catch-all) is
+    // `fileType='code'` — the read-only code preview.
     const items: { node: PageNode; order: number }[] = [];
     for (const entry of entries) {
-      if (hasDotSegment(entry.name)) continue;
       const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      // 2.1.89 — the root's namespace: the kind's exclusions, else the dot rule.
+      if (this.store.excludes(rel, entry.isDirectory())) continue;
       if (entry.isDirectory()) {
         const children = await this.walk(path.join(dir, entry.name), rel);
         items.push({ node: { type: 'folder', name: entry.name, path: rel, children }, order: Infinity });
@@ -160,6 +197,8 @@ export class PagesService {
         // ASSUMPTION:dev-0501 — a raw entry that is not `.html` (2.1.9: a file
         // inside a `skills` package, or loose in that root) is listed the same way.
         items.push({ node: { type: 'file', name: entry.name, path: rel, fileType: 'html' }, order: Infinity });
+      } else if (mapEntry?.format === 'text') {
+        items.push({ node: { type: 'file', name: entry.name, path: rel, fileType: 'code' }, order: Infinity });
       }
     }
     items.sort((a, b) =>

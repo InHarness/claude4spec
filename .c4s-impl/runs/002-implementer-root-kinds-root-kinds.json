@@ -1,0 +1,23 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "root-kinds",
+  "portion": "root-kinds",
+  "claimed": [
+    "page-root-runtime-construction",
+    "page-node",
+    "create-page",
+    "update-page",
+    "move-page",
+    "delete-page",
+    "m02-requires-m62",
+    "ac-zapis-do-korzenia-rodzaju-z-flaga-zap",
+    "ac-swiezy-bootstrap-tworzy-katalogi-wszy",
+    "ac-wezel-drzewa-dla-wpisu-mapy-w-formaci"
+  ],
+  "deviations": ["dev-0891"],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

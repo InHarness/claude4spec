@@ -1,0 +1,12 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "root-kinds",
+  "portion": "root-kinds",
+  "claimed": ["page-root-runtime-construction"],
+  "deviations": ["dev-0892"],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

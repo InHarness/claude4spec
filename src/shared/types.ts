@@ -1,15 +1,20 @@
 import type { ProjectionScope, ProjectionState } from './projection-status.js';
 export type PageNodeType = 'file' | 'folder';
 
-/** M30: discriminator for a `type='file'` node. Missing ⇒ `'markdown'` (backward compatible). */
-export type PageFileType = 'markdown' | 'html';
+/**
+ * M30: discriminator for a `type='file'` node. Missing ⇒ `'markdown'` (backward
+ * compatible). It follows the FORMAT of the root kind's file-map entry, not the
+ * extension: markdown → `'markdown'`, raw → `'html'` (the read-only preview),
+ * 2.1.89 text → `'code'` (the read-only code preview, M02 `e16qvg1n`).
+ */
+export type PageFileType = 'markdown' | 'html' | 'code';
 
 export interface PageNode {
   type: PageNodeType;
   name: string;
   path: string;
   children?: PageNode[];
-  /** M30: only for `type='file'`. `.html` files are read-only previews, excluded from indexing/versioning. */
+  /** M30: only for `type='file'`. Raw (`'html'`) and text (`'code'`) entries are read-only previews, excluded from indexing/versioning. */
   fileType?: PageFileType;
 }
 

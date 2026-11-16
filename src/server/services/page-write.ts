@@ -605,6 +605,10 @@ export async function createPage(
 ): Promise<CreatePageResult> {
   const relPath = input.path;
   if (!relPath) throw new DomainError('VALIDATION', 'path required');
+  // 2.1.89 — a root of a kind with `zapis = nie` refuses before the file is
+  // touched — and before the path check, whose markdown-only rule would
+  // otherwise answer INVALID_ARGUMENT for a file of a read-only root.
+  target.pages.assertWritable();
   assertInsideRoot(target, relPath);
   if (await target.pages.exists(relPath)) {
     throw new DomainError(
@@ -672,6 +676,10 @@ export async function updatePage(
 ): Promise<UpdatePageResult> {
   const relPath = input.path;
   if (!relPath) throw new DomainError('VALIDATION', 'path required');
+  // 2.1.89 — a root of a kind with `zapis = nie` refuses before the file is
+  // touched — and before the path check, whose markdown-only rule would
+  // otherwise answer INVALID_ARGUMENT for a file of a read-only root.
+  target.pages.assertWritable();
   assertInsideRoot(target, relPath);
 
   /**
@@ -923,6 +931,8 @@ export async function deletePage(
 ): Promise<{ ok: true; deleted: boolean }> {
   const relPath = input.path;
   if (!relPath) throw new DomainError('VALIDATION', 'path required');
+  // 2.1.89 — a root of a kind with `zapis = nie` refuses before the file is touched.
+  target.pages.assertWritable();
   /**
    * Deleting a page that is not there is a SUCCESS, and `deleted: false` says
    * so.
@@ -1027,6 +1037,8 @@ export async function movePage(
    */
   facadeRootIds?: () => string[],
 ): Promise<MovePageResult> {
+  // 2.1.89 — a root of a kind with `zapis = nie` refuses before the file is touched.
+  target.pages.assertWritable();
   const records = target.pages.records;
   if (!records) {
     throw new DomainError('NOT_IMPLEMENTED', 'this root has no record store — a move needs the write primitive');

@@ -27,8 +27,13 @@ export class RootRegistry {
   private readonly roots: readonly RegistryRoot[];
   private readonly byId: ReadonlyMap<string, RegistryRoot>;
 
-  constructor(userRoots: readonly Root[]) {
-    this.roots = registryList(userRoots);
+  /**
+   * 2.1.89 — `capabilities` (the project type's set) admits the roots of the
+   * capability-gated code kinds (`sources` with `code-root`, M62 `61fgtw04`);
+   * omitted, the registry holds the system roots every project has.
+   */
+  constructor(userRoots: readonly Root[], opts: { capabilities?: ReadonlySet<string> } = {}) {
+    this.roots = registryList(userRoots, opts.capabilities);
     this.byId = new Map(this.roots.map((r) => [r.id, r]));
   }
 

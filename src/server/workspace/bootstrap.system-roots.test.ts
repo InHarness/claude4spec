@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceRegistry } from './registry.js';
 import { bootstrapFixture } from '../../../tests/helpers/bootstrap-fixture.js';
 import { RootRegistry } from '../roots/registry.js';
-import { KIND_DECLARATIONS, SYSTEM_ROOTS, type RootKind } from '../../shared/root-kinds.js';
+import { KIND_DECLARATIONS, SYSTEM_ROOTS, systemRootDir, type RootKind, type SystemRootKind } from '../../shared/root-kinds.js';
+import { createRegistryRootDirs } from './bootstrap.js';
 
 /**
  * 2.1.8 — activation creates the directory of every registry root, the five
@@ -28,10 +29,13 @@ describe('bootstrapProject — system roots', () => {
     return bootstrapFixture(registry, ws, cwd);
   };
 
-  it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] a fresh bootstrap creates `.claude4spec/<kind>` for every root of a kind with source `code` in the root registry', () => {
+  it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] a fresh bootstrap creates the fixed directory from the kind declaration of every root with source `code` in the root registry', () => {
     // The set comes from the registry — the kinds whose declaration says
-    // `source: 'code'` — not from a list kept by bootstrap or by this test.
-    const codeKinds = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter((k) => KIND_DECLARATIONS[k].source === 'code');
+    // `source: 'code'` (and needs no capability) — not from a list kept by
+    // bootstrap or by this test.
+    const codeKinds = (Object.keys(KIND_DECLARATIONS) as RootKind[]).filter(
+      (k) => KIND_DECLARATIONS[k].source === 'code' && KIND_DECLARATIONS[k].capability === undefined,
+    );
     const codeRoots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]).codeRoots();
     expect(codeRoots.map((r) => r.kind)).toEqual(codeKinds);
     expect(codeRoots.map((r) => r.id)).toEqual(SYSTEM_ROOTS.map((r) => r.id));
@@ -45,6 +49,39 @@ describe('bootstrapProject — system roots', () => {
     for (const root of codeRoots) {
       expect(fs.statSync(path.join(cwd, '.claude4spec', root.kind)).isDirectory(), root.kind).toBe(true);
     }
+  });
+
+  it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] 2.1.89: every code root\'s fixed directory comes from its kind declaration and is created — except the root whose `dir` is the project directory (`sources`, dir `.`)', () => {
+    // A registry with the `code-root` capability holds the `sources` root at `.` (M62 `fxwttx2v`).
+    const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
+      capabilities: new Set(['code-root', 'entities', 'briefs']),
+    });
+    const codeRoots = registry.codeRoots();
+    for (const root of codeRoots) expect(root.dir, root.kind).toBe(systemRootDir(root.kind as SystemRootKind));
+    expect(codeRoots.find((r) => r.kind === 'sources')?.dir).toBe('.');
+    const fresh = path.join(dir, 'fresh');
+    fs.mkdirSync(fresh);
+    const mkdirs: string[] = [];
+    const real = fs.mkdirSync;
+    const spy = vi.spyOn(fs, 'mkdirSync').mockImplementation(((p: fs.PathLike, o?: fs.MakeDirectoryOptions) => {
+      mkdirs.push(path.resolve(String(p)));
+      return real(p, o);
+    }) as typeof fs.mkdirSync);
+    let created: string[];
+    try {
+      created = createRegistryRootDirs(fresh, registry.list(), new Set(['code-root', 'entities', 'briefs']));
+    } finally {
+      spy.mockRestore();
+    }
+    // Every code root but `sources` got its fixed `.claude4spec/<kind>` directory …
+    expect(created).toEqual(['pages', ...codeRoots.filter((r) => r.dir !== '.').map((r) => r.id)]);
+    for (const root of codeRoots.filter((r) => r.dir !== '.')) {
+      expect(fs.statSync(path.join(fresh, root.dir)).isDirectory(), root.kind).toBe(true);
+    }
+    // … and the project directory itself was never a mkdir target.
+    expect(created).not.toContain('sources');
+    expect(mkdirs).toContain(path.resolve(fresh, '.claude4spec/plans'));
+    expect(mkdirs).not.toContain(path.resolve(fresh));
   });
 
   it('[ac:ac-swiezy-bootstrap-nie-zapisuje-w-confi] a fresh bootstrap writes no system root into config.json — neither as roots[] entries nor as separate keys', () => {

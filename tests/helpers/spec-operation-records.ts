@@ -5,7 +5,8 @@
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
  * `narzedzia` (mcp-tool slugs per agentic channel). 2.1.27 changed two of them:
  * `create-page` gained INVALID_ARGUMENT, `move-page` swapped VALIDATION for
- * NOT_IMPLEMENTED. The whole-catalogue tests in
+ * NOT_IMPLEMENTED. 2.1.89 added ROOT_NOT_WRITABLE to `create-page`, `update-page`,
+ * `delete-page` and `move-page` (a root of a kind with `zapis = nie`). The whole-catalogue tests in
  * `src/server/operations/catalog.test.ts` hold every row against this list.
  *
  * `CATALOGUE_TOOL_RECORDS` resolves every slug a record's `narzedzia` names to
@@ -195,7 +196,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'nie',
     opisTresci: 'dosłowny',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'operation-only-write' }],
-    kodyBledow: ['PAGE_EXISTS', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'VALIDATION'],
+    kodyBledow: ['PAGE_EXISTS', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'VALIDATION'],
     narzedzia: { internal: ['page-tools-create-page'], mcp: ['page-tools-create-page'] },
   },
   {
@@ -297,7 +298,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
-    kodyBledow: ['ROOT_NOT_FOUND', 'PAGE_CONFLICT', 'VALIDATION'],
+    kodyBledow: ['ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'PAGE_CONFLICT', 'VALIDATION'],
     narzedzia: { internal: ['page-tools-delete-page'], mcp: ['page-tools-delete-page'] },
   },
   {
@@ -961,7 +962,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'nie',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
-    kodyBledow: ['PAGE_CONFLICT', 'PAGE_EXISTS', 'NOT_FOUND', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_IMPLEMENTED'],
+    kodyBledow: ['PAGE_CONFLICT', 'PAGE_EXISTS', 'NOT_FOUND', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'NOT_IMPLEMENTED'],
     narzedzia: { internal: ['page-tools-move-page'], mcp: ['page-tools-move-page'] },
   },
   {
@@ -1328,7 +1329,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'warunkowa',
     opisTresci: 'obydwa',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }, { id: 'literal-match' }, { id: 'match-count-declared' }, { id: 'edit-set-not-procedure' }, { id: 'replacements-returned' }, { id: 'diff-field-names' }],
-    kodyBledow: ['PAGE_CONFLICT', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'ANCHOR_LOSS', 'VALIDATION'],
+    kodyBledow: ['PAGE_CONFLICT', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'ANCHOR_LOSS', 'VALIDATION'],
     narzedzia: { internal: ['page-tools-update-page'], mcp: ['page-tools-update-page'] },
   },
   {

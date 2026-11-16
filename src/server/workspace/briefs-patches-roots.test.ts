@@ -167,7 +167,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: BRIEF_HEADER }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
       reactions: ['m02-frontmatter-indexer', 'm17-capture'],
     });
     expect(BRIEF_HEADER).toEqual({
@@ -199,7 +199,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PATCH_HEADER }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false },
+      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
       reactions: ['m02-frontmatter-indexer', 'm17-capture'],
     });
     expect(PATCH_HEADER).toEqual({

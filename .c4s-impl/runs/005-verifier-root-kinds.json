@@ -1,0 +1,84 @@
+{
+  "role": "verifier",
+  "scope": {
+    "kind": "unit",
+    "id": "root-kinds"
+  },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "page-root-runtime-construction",
+      "type": "code-snippet",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/workspace/root-registry-runtime.ts:171 `namespaceExclusions(kindDeclaration(root.kind), root, cwd)` (src/server/roots/namespace.ts:70) -> :176 `w.mountSource({ source, dir: abs, exclude })` and :190 `new MarkdownFileStore({ ..., exclude: (relPath, isDir) => namespace.excludes(relPath, isDir) })`; :184-185 hasMarkdown || hasFacade; :202 `readOnly: !kindIsWritable(root.kind)`; .gitignore re-mount :271-305 (unmountSource + mount + bindRoot). Tests root-registry-runtime.test.ts:537,573,633,677 (`expect(sourcesExclude('node_modules')).toBe(true)`, `expect(unmountSpy.mock.calls.map(([src]) => src)).toEqual(['sources'])`); `-t \"entity:page-root-runtime-construction]\"` 5 passed"
+    },
+    {
+      "slug": "page-node",
+      "type": "dto",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/shared/types.ts:10 `PageFileType = 'markdown' | 'html' | 'code'`; src/server/services/pages.ts:194 text entry -> fileType 'code'; src/server/routes/pages-root-kinds.route.test.ts:192 asserts exact keys ['fileType','name','path','type'] / ['children','name','path','type'] and `expect([...types].sort()).toEqual(['code', 'html', 'markdown'])`; 1 passed; round 2 walker now filters by store.excludes (pages.ts:184), test still passes"
+    },
+    {
+      "slug": "create-page",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/operations/core-operations.ts:1236 kodyBledow incl. ROOT_NOT_WRITABLE; cli n/a with powody in tests/helpers/spec-operation-records.ts:191-194; handler src/server/services/page-write.ts:611 assertWritable before path check; catalog.test.ts:1246 + behaviour pages-root-kinds.route.test.ts:137; `-t \"entity:create-page]\"` 3 passed"
+    },
+    {
+      "slug": "update-page",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "core-operations.ts:1272 kodyBledow incl. ROOT_NOT_WRITABLE; page-write.ts:682 assertWritable; catalog.test.ts:1263; behaviour pages-root-kinds.route.test.ts:108/137 (PUT and PATCH -> 403 ROOT_NOT_WRITABLE); `-t \"entity:update-page]\"` 6 passed"
+    },
+    {
+      "slug": "delete-page",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "core-operations.ts:1298 kodyBledow ['ROOT_NOT_FOUND','ROOT_NOT_WRITABLE','PAGE_CONFLICT','VALIDATION']; page-write.ts:935 assertWritable; catalog.test.ts:1280; `-t \"entity:delete-page]\"` 3 passed"
+    },
+    {
+      "slug": "move-page",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "core-operations.ts:1324 kodyBledow incl. ROOT_NOT_WRITABLE; page-write.ts:1041 assertWritable first; catalog.test.ts:1296; `-t \"entity:move-page]\"` 6 passed"
+    },
+    {
+      "slug": "ac-zapis-do-korzenia-rodzaju-z-flaga-zap",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/pages-root-kinds.route.test.ts:108 and :137 — `expect(res.status).toBe(403); expect(res.body.error.code).toBe('ROOT_NOT_WRITABLE')` for create/put/patch/delete/move, and `expect((err as DomainError).code).toBe('ROOT_NOT_WRITABLE')` for the four operations, both halves with `expect(snapshot(cwd)).toEqual(before)`; 2 passed"
+    },
+    {
+      "slug": "ac-swiezy-bootstrap-tworzy-katalogi-wszy",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/workspace/bootstrap.system-roots.test.ts:32 (every code root's fixed dir created on boot) and :54 (`expect(created).toEqual(['pages', ...codeRoots.filter((r) => r.dir !== '.').map((r) => r.id)])`, sources at '.' excluded); bootstrap.ts createRegistryRootDirs `if (abs === project) continue`; 2 passed"
+    },
+    {
+      "slug": "ac-wezel-drzewa-dla-wpisu-mapy-w-formaci",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/pages-root-kinds.route.test.ts:172 — GET /api/pages/sources: `expect(files['src/main.ts']).toBe('code')`, README.md and Makefile 'code', logo.png 'html'; 1 passed"
+    },
+    {
+      "slug": "goal:root-kinds",
+      "level": 2,
+      "status": "covered",
+      "evidence": "Kinds told apart by dir source (src/shared/root-kinds.ts KindDeclaration.dir '.' / systemRootDir) and zapis flag (KindFlags.zapis, all kinds tak, sources nie); read-only refusal src/server/services/pages.ts assertWritable + page-write.ts; staging filtered by zapis src/server/services/git.ts:623; bootstrap skips dir '.' src/server/workspace/bootstrap.ts createRegistryRootDirs; `sources` declaration root-kinds.ts:357-370; tree text -> 'code' pages.ts:194; nothing removed (SYSTEM_ROOT_KINDS/SYSTEM_ROOTS kept, CODE_ROOT_KINDS added)"
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  708 passed (708)\n      Tests  8516 passed (8516)\n   Duration  113.11s"
+  }
+}

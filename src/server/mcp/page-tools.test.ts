@@ -450,8 +450,8 @@ describe('page-tools', () => {
     );
     // ASSUMPTION:dev-0101 — an unknown root is ROOT_NOT_FOUND on every channel, where the row says NOT_FOUND.
     expect(op.errorCodes).toContain('ROOT_NOT_FOUND');
-    // ASSUMPTION:m02u-dev-0001 — ROOT_NOT_WRITABLE has no producer anywhere in the page write path, so it is not declared.
-    expect(op.errorCodes).not.toContain('ROOT_NOT_WRITABLE');
+    // 2.1.89 — ROOT_NOT_WRITABLE has its producer: a root of a kind with `zapis = nie` (the `update-page` record).
+    expect(op.errorCodes).toContain('ROOT_NOT_WRITABLE');
 
     // The MCP rendering: same addressing, same field names (`diff-field-names`), `destructive-declared`.
     const { tools } = await client.listTools();

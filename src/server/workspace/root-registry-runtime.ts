@@ -6,6 +6,7 @@ import {
   kindDeclaration,
   kindHasFacade,
   kindHasMarkdown,
+  kindIsWritable,
   sidebarReducerOf,
   type RootKind,
 } from '../../shared/root-kinds.js';
@@ -26,6 +27,7 @@ import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { RecordStore, RecordPathError } from '../fs/record-store.js';
 import { markdownAdapter, type MarkdownRecord } from '../fs/record-adapters.js';
 import { rootDirAbs, type RegistryRoot, type RootRegistry } from '../roots/registry.js';
+import { GITIGNORE_EXCLUSION, namespaceExclusions, type RootNamespace } from '../roots/namespace.js';
 
 /**
  * 2.1.8 — the build hook of the L13 implementor (M02), run by M31 while a
@@ -86,7 +88,25 @@ export interface MountedRegistry {
   storeByRootId: Map<string, MarkdownFileStore>;
   writerByRootId: Map<string, SelfWriteMarker>;
   serializerByRootId: Map<string, FileSerializer>;
+  /**
+   * 2.1.89 — every registry root → its namespace (`namespaceExclusions(kind,
+   * root)`) and the mount that observes it, so a `.gitignore` change of a root
+   * whose kind's exclusions list `.gitignore` can re-compute it and re-mount.
+   */
+  namespaceByRootId: Map<string, RootNamespaceMount>;
 }
+
+/** A registry root's namespace and its M40 mount (see {@link MountedRegistry.namespaceByRootId}). */
+export interface RootNamespaceMount {
+  namespace: RootNamespace;
+  /** The scope the source is mounted in. */
+  w: ScopedWatchRegistrar;
+  /** `mountSource({ source, dir, exclude })` of this root — run again by the re-mount. */
+  mount(): void;
+}
+
+/** Subscription id of the `.gitignore` watch that re-mounts a root (not a reaction of the catalogue). */
+export const NAMESPACE_REMOUNT_ID = 'm02-namespace-remount';
 
 /**
  * One M42 record store per markdown mount.
@@ -133,6 +153,7 @@ export async function mountRegistryRoots(opts: {
     storeByRootId: new Map(),
     writerByRootId: new Map(),
     serializerByRootId: new Map(),
+    namespaceByRootId: new Map(),
   };
   for (const root of registry.list()) {
     // The acceptance requirements of the reactions the kind selects come first:
@@ -144,27 +165,47 @@ export async function mountRegistryRoots(opts: {
     // A dir missing at mount time is observed as empty — mkdir before the mount.
     await fs.promises.mkdir(abs, { recursive: true });
     // 2.1.60 — the owner declares the excluded subtrees: everything outside the
-    // root's namespace (M02 `l13model0`).
-    w.mountSource({ source, dir: abs, exclude: isExcludedSubtree });
+    // root's namespace (M02 `l13model0`). 2.1.89: `namespaceExclusions(kind,
+    // root)` — the kind's exclusions (+ the root's `.gitignore`), or the dot
+    // rule; a dot-rule kind keeps the heavy dirs on top (ASSUMPTION:dev-0001).
+    const namespace = namespaceExclusions(kindDeclaration(root.kind), root, cwd);
+    const exclude =
+      kindDeclaration(root.kind).exclusions === undefined
+        ? isExcludedSubtree
+        : (relPath: string) => namespace.excludes(relPath, true);
+    const mount = () => w.mountSource({ source, dir: abs, exclude });
+    mount();
     out.sourceByRootId.set(root.id, source);
+    out.namespaceByRootId.set(root.id, { namespace, w, mount });
 
     // 2. the root's file store: the primitive for every kind with markdown
     //    entries; the facade on top of it for every kind whose `sidebar` is not
     //    `hidden` — gated on the kind's declaration, never on the kind's name.
-    if (kindHasMarkdown(root.kind)) {
-      const store = new MarkdownFileStore({ cwd, rootId: root.id, dir: root.dir, kind: root.kind });
+    //    2.1.89 (M02 `m02multidir`): a kind with a facade gets one also without
+    //    a markdown entry (so the store too), and with `zapis = nie` the facade
+    //    is read-only.
+    const hasMarkdown = kindHasMarkdown(root.kind);
+    const hasFacade = kindHasFacade(root.kind);
+    if (hasMarkdown || hasFacade) {
+      const store = new MarkdownFileStore({
+        cwd,
+        rootId: root.id,
+        dir: root.dir,
+        kind: root.kind,
+        exclude: (relPath, isDir) => namespace.excludes(relPath, isDir),
+      });
       store.records = markdownRecordStore(w, source, store.root);
       const writer = boundWriter(w, source);
       const serializer = new FileSerializer(store);
       out.storeByRootId.set(root.id, store);
       out.writerByRootId.set(root.id, writer);
       out.serializerByRootId.set(root.id, serializer);
-      if (kindHasFacade(root.kind)) {
+      if (hasFacade) {
         const record = rootRecordOf(root, userRoots);
         out.rootRuntimes.push({
           root: record,
           kind: root.kind,
-          pages: new PagesService({ root: record, store }),
+          pages: new PagesService({ root: record, store, readOnly: !kindIsWritable(root.kind) }),
           staticHtml: new StaticHtmlService(cwd, root.dir),
           source,
           writer,
@@ -207,13 +248,58 @@ export function bindRegistryReactions<C>(
   registry: RootRegistry,
   sourceByRootId: ReadonlyMap<string, string>,
   binder: ReactionBinder<C>,
+  namespaceByRootId?: ReadonlyMap<string, RootNamespaceMount>,
 ): void {
   for (const root of registry.list()) {
     const source = sourceByRootId.get(root.id);
     if (!source) throw new Error(`[l13] registry root '${root.id}' has no mounted source`);
-    const input = { rootId: root.id };
-    for (const id of kindDeclaration(root.kind).reactions) binder.bindReaction(id, source, root.kind, input);
-    binder.bindReaction(BASE_REACTION_ID, source, root.kind, input);
-    if (sidebarReducerOf(root.kind)) binder.bindReaction(SIDEBAR_REDUCER_ID, source, root.kind, input);
+    bindRoot(root, source, binder, namespaceByRootId?.get(root.id));
   }
+}
+
+function bindRoot<C>(
+  root: RegistryRoot,
+  source: string,
+  binder: ReactionBinder<C>,
+  ns: RootNamespaceMount | undefined,
+): void {
+  const input = { rootId: root.id };
+  for (const id of kindDeclaration(root.kind).reactions) binder.bindReaction(id, source, root.kind, input);
+  binder.bindReaction(BASE_REACTION_ID, source, root.kind, input);
+  if (sidebarReducerOf(root.kind)) binder.bindReaction(SIDEBAR_REDUCER_ID, source, root.kind, input);
+  // 2.1.89 (snippet `page-root-runtime-construction`) — a change of the root's
+  // `.gitignore`, when the kind's exclusions list it, re-computes the namespace
+  // and re-mounts the source (unmountSource + mountSource); the re-mount drops
+  // the source's subscriptions, so the root is bound again.
+  if (ns?.namespace.followsGitignore) {
+    const onGitignore = () => {
+      // Out of the dispatch that delivered the event: the re-mount closes this mount.
+      setImmediate(() => void remountRootNamespace(root, source, binder, ns));
+    };
+    ns.w.subscribe(
+      source,
+      { onChange: onGitignore, onUnlink: onGitignore },
+      { id: NAMESPACE_REMOUNT_ID, phase: 'reload', filter: GITIGNORE_EXCLUSION },
+    );
+  }
+}
+
+/**
+ * The `.gitignore` re-mount of one root: re-read the namespace; when it changed,
+ * `unmountSource` + `mountSource` with the new exclusions and bind the root
+ * again. Returns whether it re-mounted. A source no longer mounted (the context
+ * was disposed meanwhile) is left alone.
+ */
+export async function remountRootNamespace<C>(
+  root: RegistryRoot,
+  source: string,
+  binder: ReactionBinder<C>,
+  ns: RootNamespaceMount,
+): Promise<boolean> {
+  if (!ns.w.isMounted(source)) return false;
+  if (!ns.namespace.reload()) return false;
+  await ns.w.unmountSource(source);
+  ns.mount();
+  bindRoot(root, source, binder, ns);
+  return true;
 }

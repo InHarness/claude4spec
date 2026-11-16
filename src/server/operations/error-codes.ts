@@ -105,6 +105,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   PAGE_EXISTS: 409,
   ROOT_NOT_FOUND: 404,
   /**
+   * 2.1.89 (L13 `zapis`) — a page write addressed a root whose kind has
+   * `zapis = nie` (a read-only facade). Deterministic, so a 4xx, and 403 rather
+   * than 400: the request is well-formed, the root does not accept writes.
+   * ASSUMPTION:dev-0891 — the specification names the code, not its HTTP status.
+   */
+  ROOT_NOT_WRITABLE: 403,
+  /**
    * 0.2.17 (M06) — `update_sections` would destroy an anchor something cites.
    *
    * 400 and not 409, sitting one line from `PAGE_CONFLICT` which IS 409, because

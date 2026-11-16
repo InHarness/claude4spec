@@ -1232,7 +1232,8 @@ export function registerCoreOperations(): void {
       false,
       // 2.1.27 — a path that leaves the root is INVALID_ARGUMENT, its own code
       // beside the empty path's VALIDATION.
-      ['PAGE_EXISTS', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'VALIDATION'],
+      // 2.1.89 — ROOT_NOT_WRITABLE: a root of a kind with `zapis = nie`.
+      ['PAGE_EXISTS', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'VALIDATION'],
       // There is nothing on the page yet to substitute fragments of.
       'literal',
     ),
@@ -1266,9 +1267,9 @@ export function registerCoreOperations(): void {
       },
       'conditional',
       // ASSUMPTION:dev-0101 — an unknown root is ROOT_NOT_FOUND (the row: NOT_FOUND).
-      // ASSUMPTION:m02u-dev-0001 — the row's ROOT_NOT_WRITABLE has no producer in the page write path.
+      // 2.1.89 — ROOT_NOT_WRITABLE has its producer: a root of a kind with `zapis = nie`.
       // No NOT_FOUND for a missing page: the literal mode creates it (2.1.14; the record's `zachowanie` since 2.1.27).
-      ['PAGE_CONFLICT', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'ANCHOR_LOSS', 'VALIDATION'],
+      ['PAGE_CONFLICT', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'FIND_NOT_FOUND', 'MATCH_COUNT_MISMATCH', 'ANCHOR_LOSS', 'VALIDATION'],
       'literal+diff',
     ),
   );
@@ -1294,7 +1295,7 @@ export function registerCoreOperations(): void {
           .describe('Optional. sha256 of the file as last read; a mismatch → PAGE_CONFLICT carrying the current hash.'),
       },
       true,
-      ['ROOT_NOT_FOUND', 'PAGE_CONFLICT', 'VALIDATION'],
+      ['ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'PAGE_CONFLICT', 'VALIDATION'],
       // A delete names a page and carries no content at all.
       'n/a',
     ),
@@ -1320,7 +1321,7 @@ export function registerCoreOperations(): void {
       false,
       // 2.1.27 — the record declares NOT_IMPLEMENTED (a root without a record
       // store) and no longer VALIDATION: an empty `from`/`to` is INVALID_ARGUMENT.
-      ['PAGE_CONFLICT', 'PAGE_EXISTS', 'NOT_FOUND', 'ROOT_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_IMPLEMENTED'],
+      ['PAGE_CONFLICT', 'PAGE_EXISTS', 'NOT_FOUND', 'ROOT_NOT_FOUND', 'ROOT_NOT_WRITABLE', 'INVALID_ARGUMENT', 'NOT_IMPLEMENTED'],
       'n/a',
     ),
   );

@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 7,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -41,7 +41,7 @@
         "host-api-2-3",
         "sandbox-required"
       ],
-      "startCommit": null
+      "startCommit": "e59a7255bc174379483f6896c6a3bed3bdac128b"
     },
     {
       "n": 2,
@@ -249,16 +249,42 @@
       },
       "dependsOn": [],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "root-kinds",
+          "layers": [
+            "L13"
+          ],
+          "slugs": [
+            "page-root-runtime-construction",
+            "page-node",
+            "create-page",
+            "update-page",
+            "move-page",
+            "delete-page",
+            "m02-requires-m62",
+            "ac-zapis-do-korzenia-rodzaju-z-flaga-zap",
+            "ac-swiezy-bootstrap-tworzy-katalogi-wszy",
+            "ac-wezel-drzewa-dla-wpisu-mapy-w-formaci"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "e59a7255bc174379483f6896c6a3bed3bdac128b",
+      "baseCommit": "e59a7255bc174379483f6896c6a3bed3bdac128b",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
-      "wave": 1
+      "wave": 1,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "watch-exclusions",
@@ -2324,5 +2350,6 @@
     }
   ],
   "errors": 0,
-  "systemVerified": false
+  "systemVerified": false,
+  "baselineGreen": true
 }

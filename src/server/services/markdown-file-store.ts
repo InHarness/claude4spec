@@ -39,6 +39,14 @@ export interface MarkdownFileStoreOptions {
    * by the hand-rolled rigs: every `.md` / `.mdx` path under the dir.
    */
   kind?: RootKind;
+  /**
+   * 2.1.89 (snippet `page-root-runtime-construction`) — the root's namespace
+   * exclusions (`namespaceExclusions(kind, root)`): true when `relPath` lies
+   * outside the namespace; `isDir` for a directory. Applied by the walker, the
+   * tree and the content operations (an excluded path reads as absent).
+   * Omitted = the dot rule.
+   */
+  exclude?: (relPath: string, isDir?: boolean) => boolean;
 }
 
 export class MarkdownFileStore {
@@ -47,6 +55,8 @@ export class MarkdownFileStore {
   readonly rootId: string;
   /** The root's kind, when the store was built for a registry root (see the option). */
   readonly kind: RootKind | undefined;
+  /** The root's namespace exclusions given at construction, if any (see the option). */
+  readonly exclude: ((relPath: string, isDir?: boolean) => boolean) | undefined;
   /**
    * 0.2.76 — the M42 record store this root writes through. Set after
    * construction because the mount this store is bound to is claimed by the
@@ -59,10 +69,17 @@ export class MarkdownFileStore {
     this.root = path.join(opts.cwd, opts.dir);
     this.rootId = opts.rootId;
     this.kind = opts.kind;
+    this.exclude = opts.exclude;
   }
 
-  /** Is `relPath` a markdown entry of this root's kind's file map? Always true without a kind. */
+  /** Is `relPath` outside the root's namespace? The given exclusions, else the dot rule. */
+  excludes(relPath: string, isDir = false): boolean {
+    return this.exclude ? this.exclude(relPath, isDir) : hasDotSegment(relPath);
+  }
+
+  /** Is `relPath` a markdown entry of this root's kind's file map (inside the namespace)? Always true without a kind. */
   servesPath(relPath: string): boolean {
+    if (this.exclude?.(relPath.replace(/\\/g, '/'))) return false;
     return this.kind === undefined || fileMapEntryOf(this.kind, relPath)?.format === 'markdown';
   }
 
@@ -82,7 +99,7 @@ export class MarkdownFileStore {
    */
   async listMarkdownFiles(): Promise<string[]> {
     await this.ensureRoot();
-    return (await collectMarkdown(this.root, '')).filter((rel) => this.servesPath(rel));
+    return (await collectMarkdown(this.root, '', this)).filter((rel) => this.servesPath(rel));
   }
 
   /**
@@ -92,7 +109,7 @@ export class MarkdownFileStore {
    */
   async listMarkdownFilesReadonly(): Promise<string[]> {
     try {
-      return (await collectMarkdown(this.root, '')).filter((rel) => this.servesPath(rel));
+      return (await collectMarkdown(this.root, '', this)).filter((rel) => this.servesPath(rel));
     } catch (err) {
       if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ENOENT') return [];
       throw err;
@@ -318,15 +335,18 @@ function resolveServed(store: MarkdownFileStore, relPath: string): string {
   return abs;
 }
 
-/** Dot-segment subtrees are outside the root's namespace (L13). */
-async function collectMarkdown(dir: string, prefix: string): Promise<string[]> {
+/**
+ * Subtrees outside the root's namespace are never visited (L13 `l13model0`):
+ * the kind's exclusions, else the dot rule.
+ */
+async function collectMarkdown(dir: string, prefix: string, store: MarkdownFileStore): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
   const out: string[] = [];
   for (const entry of entries) {
-    if (hasDotSegment(entry.name)) continue;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (store.excludes(rel, entry.isDirectory())) continue;
     if (entry.isDirectory()) {
-      out.push(...(await collectMarkdown(path.join(dir, entry.name), rel)));
+      out.push(...(await collectMarkdown(path.join(dir, entry.name), rel, store)));
     } else if (entry.isFile() && isMarkdownPath(entry.name)) {
       out.push(rel);
     }
