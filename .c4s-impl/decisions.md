@@ -26,3 +26,8 @@
 ## Orchestrator — first review reads the whole unit
 
 - A reopen after a unit-verifier round (not after a review) does not narrow the first review: until a unit has had a review round, the reviewer's diff starts at `baseCommit`. Only a reopen from blocking review findings moves `startCommit`, so a later review reads just the fix.
+
+## watch-exclusions — exclusions of the mount
+
+- The mechanism was already in place (2.1.60 `exclude` predicate of `mountSource`, `DirWatch` skipping excluded children; root-kinds round 2 wiring `namespaceExclusions` + the `.gitignore` re-mount). This unit adds the criterion tests and one seam: `DirWatchOptions.mode` (`recursive` | `per-directory`, default = the system's), so the directory variant — the one where "an excluded dir holds no observation" is observable — is tested on every system, macOS included.
+- Resource measure: `process.getActiveResourcesInfo()` `FSEventWrap` handles (as the 2.1.60 1000-files test). In the directory variant the delta is exactly one per non-excluded dir; in the recursive variant an excluded dir that grows adds none.

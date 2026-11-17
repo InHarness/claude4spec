@@ -1,0 +1,15 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "watch-exclusions",
+  "portion": "watch-exclusions",
+  "claimed": [
+    "ac-katalog-wykluczony-z-mountu-nie-zajmu",
+    "ac-zmiana-pliku-w-katalogu-wykluczonym-z"
+  ],
+  "deviations": [],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

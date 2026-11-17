@@ -2,8 +2,9 @@ import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DirWatch, type DirWatchEvent } from './dir-watch.js';
+import { DirWatch, type DirWatchEvent, type DirWatchMode } from './dir-watch.js';
 import { isExcludedSubtree } from './watch-ignore.js';
+import { namespaceExclusions } from '../roots/namespace.js';
 
 /**
  * M40 2.1.60 (`vfyffo9a`) — the fs provider of a mount, against a real
@@ -21,12 +22,13 @@ function tmp(): string {
   return d;
 }
 
-function watch(dir: string, exclude?: (rel: string) => boolean): string[] {
+function watch(dir: string, exclude?: (rel: string) => boolean, mode?: DirWatchMode): string[] {
   const log: string[] = [];
   watches.push(
     new DirWatch({
       dir,
       exclude,
+      mode,
       onEvent: (event: DirWatchEvent, rel: string) => void log.push(`${event}:${rel}`),
       onError: (err) => {
         throw err;
@@ -165,5 +167,97 @@ describe('M40 2.1.60 — the mount observes its whole subtree', () => {
     expect(await until(() => log.includes('add:kept.md'))).toBe(true);
     await sleep(300);
     expect(log).toEqual(['add:kept.md']);
+  });
+});
+
+/** System observations the process holds (`fs.watch` handles). */
+function watchHandles(): number {
+  return process.getActiveResourcesInfo().filter((r) => r === 'FSEventWrap').length;
+}
+
+function mkfile(dir: string, rel: string, text = 'x\n'): void {
+  const abs = path.join(dir, ...rel.split('/'));
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, text);
+}
+
+describe('M40 2.1.89 — exclusions of the mount (`vfyffo9a`, `tuy3l3eu`)', () => {
+  it('[ac-katalog-wykluczony-z-mountu-nie-zajmu] directory variant: an excluded directory is not descended into, so it holds no system observation — neither at mount nor when it grows', async () => {
+    const dir = tmp();
+    mkfile(dir, 'kept/a.md');
+    for (let i = 0; i < 10; i++) mkfile(dir, `node_modules/pkg${i}/lib/index.js`);
+    mkfile(dir, 'out/deep/x/bundle.js');
+    // The owner's exclusion: the heavy dirs + `out/` (a `.gitignore`-style pattern).
+    const exclude = (rel: string) => isExcludedSubtree(rel) || rel === 'out' || rel.startsWith('out/');
+
+    await sleep(200); // handles closed by an earlier test finish draining
+    const before = watchHandles();
+    const log = watch(dir, exclude, 'per-directory');
+    await waitLive(dir, log);
+    // One observation per NON-excluded directory: the mount dir and `kept`. The
+    // 10×2 dirs under node_modules and the 3 under out hold none.
+    expect(watchHandles() - before).toBe(2);
+
+    // The excluded dirs grow by 20 subdirectories: still no observation for them…
+    for (let i = 0; i < 20; i++) mkfile(dir, `node_modules/new${i}/index.js`);
+    mkfile(dir, 'out/more/y.js');
+    await sleep(400);
+    expect(watchHandles() - before).toBe(2);
+    // …while a new NON-excluded dir does get one (the counter measures the mount).
+    mkfile(dir, 'kept/sub/b.md');
+    expect(await until(() => log.includes('add:kept/sub/b.md'))).toBe(true);
+    expect(watchHandles() - before).toBe(3);
+  });
+
+  it('[ac-katalog-wykluczony-z-mountu-nie-zajmu] system variant: an excluded directory that grows adds no system observation to the mount', async () => {
+    const dir = tmp();
+    mkfile(dir, 'kept/a.md');
+    const log = watch(dir, isExcludedSubtree);
+    await waitLive(dir, log);
+    const before = watchHandles();
+    expect(before).toBeGreaterThan(0);
+
+    for (let i = 0; i < 30; i++) mkfile(dir, `node_modules/pkg${i}/lib/index.js`);
+    await sleep(400);
+    expect(watchHandles()).toBeLessThanOrEqual(before);
+    expect(log).toEqual([]);
+  });
+
+  it('[ac-zmiana-pliku-w-katalogu-wykluczonym-z] a change, add or delete of a file in an excluded directory gives no event — in both variants — while the same change outside it does', async () => {
+    for (const mode of ['per-directory', 'recursive'] as const) {
+      const dir = tmp();
+      mkfile(dir, 'node_modules/pkg/index.js', 'v1\n');
+      mkfile(dir, 'kept/a.md', 'v1\n');
+      const log = watch(dir, isExcludedSubtree, mode);
+      await waitLive(dir, log);
+
+      fs.writeFileSync(path.join(dir, 'node_modules', 'pkg', 'index.js'), 'v2 changed\n');
+      mkfile(dir, 'node_modules/pkg/added.js');
+      mkfile(dir, 'node_modules/fresh/deep/new.js');
+      fs.rmSync(path.join(dir, 'node_modules', 'pkg', 'added.js'));
+      fs.writeFileSync(path.join(dir, 'kept', 'a.md'), 'v2 changed\n');
+
+      expect(await until(() => log.includes('change:kept/a.md')), mode).toBe(true);
+      await sleep(300);
+      expect(log, mode).toEqual(['change:kept/a.md']);
+    }
+  });
+
+  it("[ac-zmiana-pliku-w-katalogu-wykluczonym-z] exclusions from the root's .gitignore: a change of a file in a directory it ignores gives no event", async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'build-out/\n');
+    mkfile(dir, 'build-out/app.js', 'v1\n');
+    mkfile(dir, 'src/main.ts', 'v1\n');
+    const ns = namespaceExclusions({ exclusions: ['**/node_modules/**', '.gitignore'] }, { id: 'sources', dir: '.' }, dir);
+    const log = watch(dir, (rel) => ns.excludes(rel, true), 'per-directory');
+    await waitLive(dir, log);
+
+    fs.writeFileSync(path.join(dir, 'build-out', 'app.js'), 'v2 changed\n');
+    mkfile(dir, 'build-out/chunk.js');
+    fs.writeFileSync(path.join(dir, 'src', 'main.ts'), 'v2 changed\n');
+
+    expect(await until(() => log.includes('change:src/main.ts'))).toBe(true);
+    await sleep(300);
+    expect(log).toEqual(['change:src/main.ts']);
   });
 });

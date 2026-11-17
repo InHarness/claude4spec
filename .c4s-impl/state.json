@@ -1,5 +1,5 @@
 {
-  "iteration": 7,
+  "iteration": 13,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -342,16 +342,35 @@
       },
       "dependsOn": [],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "watch-exclusions",
+          "slugs": [
+            "ac-katalog-wykluczony-z-mountu-nie-zajmu",
+            "ac-zmiana-pliku-w-katalogu-wykluczonym-z"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L7",
+            "L13"
+          ]
+        }
+      ],
+      "startCommit": "63f2a4c7a3cc2f063b6a3eb89617edb1488f1df8",
+      "baseCommit": "63f2a4c7a3cc2f063b6a3eb89617edb1488f1df8",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "wave": 1
+      "wave": 1,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "host-api-2-3",

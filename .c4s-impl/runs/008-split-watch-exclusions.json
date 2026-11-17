@@ -1,0 +1,16 @@
+{
+  "role": "implementer",
+  "unit": "watch-exclusions",
+  "packetBytes": 31361,
+  "portions": [
+    {
+      "name": "watch-exclusions",
+      "layers": ["L7", "L13"],
+      "slugs": [
+        "ac-katalog-wykluczony-z-mountu-nie-zajmu",
+        "ac-zmiana-pliku-w-katalogu-wykluczonym-z"
+      ]
+    }
+  ],
+  "deviations": []
+}

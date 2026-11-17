@@ -334,3 +334,42 @@ describe('M40 2.1.60 — the cost of a mount does not grow with the number of fi
     expect(watchHandles()).toBeLessThanOrEqual(before);
   }, 40_000);
 });
+
+describe('M40 2.1.89 — mountSource({ source, dir, scope, exclude }) (`tuy3l3eu`)', () => {
+  it('[ac-zmiana-pliku-w-katalogu-wykluczonym-z] a change of a file in a directory the owner excluded at mount dispatches to no subscriber; the same change outside it does', async () => {
+    const dir = tmp();
+    fs.mkdirSync(path.join(dir, 'vendor', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'vendor', 'lib', 'x.md'), 'v1\n');
+    fs.writeFileSync(path.join(dir, 'kept.md'), 'v1\n');
+    const r = runtime();
+    r.mountSource({
+      source: 'pages:pages',
+      dir,
+      scope: CTX,
+      exclude: (rel) => rel === 'vendor' || rel.startsWith('vendor/'),
+    });
+    const seen: string[] = [];
+    r.subscribe(
+      'pages:pages',
+      { onChange: (_s, _src, rel) => void seen.push(rel), onUnlink: (_s, _src, rel) => void seen.push(`unlink:${rel}`) },
+      { id: 'm06-index', phase: 'projection', scope: CTX },
+    );
+    const probe = path.join(dir, 'probe.md');
+    let live = false;
+    for (let n = 0; n < 10 && !live; n++) {
+      fs.writeFileSync(probe, `probe ${n}\n`);
+      live = await until(() => seen.includes('probe.md'), 1000);
+    }
+    expect(live).toBe(true);
+    await new Promise((res) => setTimeout(res, 500));
+    seen.length = 0;
+
+    fs.writeFileSync(path.join(dir, 'vendor', 'lib', 'x.md'), 'v2 changed\n');
+    fs.writeFileSync(path.join(dir, 'vendor', 'lib', 'y.md'), 'new\n');
+    fs.writeFileSync(path.join(dir, 'kept.md'), 'v2 changed\n');
+
+    expect(await until(() => seen.includes('kept.md'))).toBe(true);
+    await new Promise((res) => setTimeout(res, 500));
+    expect(seen).toEqual(['kept.md']);
+  });
+});

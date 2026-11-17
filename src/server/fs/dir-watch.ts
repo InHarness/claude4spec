@@ -46,7 +46,16 @@ export interface DirWatchOptions {
   onEvent: (event: DirWatchEvent, relPath: string) => void;
   /** A watch failure. Logged by the runtime; never fatal. */
   onError: (err: unknown) => void;
+  /**
+   * The observation variant. Defaults to the system's: `recursive` (one native
+   * stream for the subtree) where the system has it, `per-directory` (one
+   * observation per directory) elsewhere. Overridden only by tests, which must
+   * exercise the directory variant on every system.
+   */
+  mode?: DirWatchMode;
 }
+
+export type DirWatchMode = 'recursive' | 'per-directory';
 
 /** Systems whose `fs.watch({ recursive: true })` is ONE native stream, not a watch per file. */
 const NATIVE_RECURSIVE = process.platform === 'darwin' || process.platform === 'win32';
@@ -121,11 +130,13 @@ export class DirWatch {
   private readonly scanning = new Set<string>();
   private readonly rescanDirty = new Set<string>();
   private closed = false;
+  private readonly recursive: boolean;
 
   constructor(private readonly opts: DirWatchOptions) {
+    this.recursive = (opts.mode ?? (NATIVE_RECURSIVE ? 'recursive' : 'per-directory')) === 'recursive';
     // The observation goes up BEFORE the first listing, so nothing created in
     // between is lost; the first listing records what exists without emitting.
-    if (NATIVE_RECURSIVE && !this.attach('', true)) return;
+    if (this.recursive && !this.attach('', true)) return;
     void this.scanDir('', false);
   }
 
@@ -250,7 +261,9 @@ export class DirWatch {
     this.addEntry(rel, 'dir');
     // Per-directory mode: observe the dir BEFORE listing it, so a file created
     // in it right after it appeared is either listed or reported.
-    if (!NATIVE_RECURSIVE) this.attach(rel, false);
+    // An excluded dir is never listed (its parent skips it), so it is never
+    // attached: in this variant it costs no observation (M40 2.1.89 `vfyffo9a`).
+    if (!this.recursive) this.attach(rel, false);
     let dirents: fs.Dirent[];
     try {
       dirents = await fs.promises.readdir(this.abs(rel), { withFileTypes: true });
