@@ -209,15 +209,15 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
 
 describe('context-type registry rows (M44 2.1.88)', () => {
   it('[ac:ac-wartosc-wymagajaca-mozliwosci-nieobec] a value requiring a capability the project lacks is not in that project\'s registry', () => {
-    // 2.1.89: `chat` requires `pages` (M05 `iatop5pj`), `code_reader` inherits M62's `code-root`.
+    // 2.1.89: `chat` and `ask` require `pages` (M05 `iatop5pj`, M11 `6exnmup9`), `code_reader` inherits M62's `code-root`.
     const without = projectContextTypeRows(new Set<string>()).map((r) => r.value);
-    expect(without).toEqual(['ask']);
+    expect(without).toEqual([]);
     const withPages = projectContextTypeRows(new Set(['pages'])).map((r) => r.value);
     expect(withPages).toEqual(['chat', 'ask']);
     const withBriefs = projectContextTypeRows(new Set(['pages', 'briefs'])).map((r) => r.value);
     expect(withBriefs).toEqual(['chat', 'brief', 'patch', 'ask']);
     const withCodeRoot = projectContextTypeRows(new Set(['code-root'])).map((r) => r.value);
-    expect(withCodeRoot).toEqual(['ask', 'code_reader']);
+    expect(withCodeRoot).toEqual(['code_reader']);
     const extra: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, value: 'chat', entry: [], requiresCapabilities: ['multi-root'] };
     expect(projectContextTypeRows(new Set(['briefs']), [extra])).toEqual([]);
     expect(projectContextTypeRows(new Set(['multi-root']), [extra])).toEqual([extra]);

@@ -447,6 +447,7 @@ export class TransagentDispatcher {
       architectureConfig: this.opts.architectureConfig,
       cwd: this.deps.cwd,
       roots: this.deps.roots,
+      capabilities: this.deps.capabilities,
     });
     if (lock) {
       const fields = lock.error.violations.map((v) => v.path).join(', ');

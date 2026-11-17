@@ -24,10 +24,12 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     expect(moduleMounted(none, 'M05')).toBe(true);
   });
 
-  it('every host project type carries `pages`, so every requiring module is mounted in each of them', () => {
+  it('every host project type with `pages` mounts every requiring module; the Codebase type (M61, no `pages`) mounts none of them', () => {
     for (const entry of hostProjectTypeRegistry().list()) {
       const caps = projectCapabilitySet(entry.capabilities);
-      for (const m of Object.keys(MODULE_REQUIREMENTS)) expect(moduleMounted(caps, m), `${entry.slug}/${m}`).toBe(true);
+      const mounted = entry.slug !== 'codebase';
+      expect(caps.has('pages'), entry.slug).toBe(mounted);
+      for (const m of Object.keys(MODULE_REQUIREMENTS)) expect(moduleMounted(caps, m), `${entry.slug}/${m}`).toBe(mounted);
     }
   });
 

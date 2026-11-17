@@ -1,0 +1,14 @@
+{
+  "role": "reviewer",
+  "scope": { "kind": "unit", "id": "codebase-type", "base": "b6d47ee9ba3dbe372a256e8ed7adba0775d94290" },
+  "findings": [
+    {
+      "id": "rev-0002",
+      "file": "src/server/routes/config.ts",
+      "line": 321,
+      "blocking": false,
+      "reason": "Carried over from round 2 and still unaddressed. decisions.md puts it outside that run's `only`. When `deps.capabilities` is absent, `configRouter` falls back to `projectCapabilitySet(hostCapabilityRegistry().names())`, and that set includes `code-root`. A mount with no capability set (tests, rigs) therefore reports a `sources` root and `hardSandbox.required: true`, a Codebase posture. Everywhere else, the absent case now means the ungated roots only (`ResolveAgentExecutionScopeInput.capabilities` doc). Production always passes the set (project-context.ts:1495), so only mounts without it are affected. Consider falling back to `undefined` there to match.",
+      "portion": "codebase-type"
+    }
+  ]
+}

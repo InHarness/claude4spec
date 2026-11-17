@@ -262,6 +262,7 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
         architectureConfig,
         cwd: deps.cwd,
         roots: deps.roots,
+        capabilities: deps.capabilities,
       });
       if (resumeLock) return res.status(409).json(resumeLock);
 

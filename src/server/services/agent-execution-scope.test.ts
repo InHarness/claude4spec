@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  baseOnDenyList,
   normalizeResumePathScope,
   resolveAgentExecutionScope,
   resolveAgentTurnScope,
@@ -31,7 +32,7 @@ describe('resolveAgentExecutionScope', () => {
   });
 
   it('always denies the artifact dirs, even with no config file at all', () => {
-    const scope = resolveAgentExecutionScope({ cwd, roots: [] });
+    const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     for (const dir of ['plans', 'briefs', 'patches', 'entities', 'releases']) {
       expect(scope.disallowedPaths).toContain(path.join(cwd, '.claude4spec', dir));
     }
@@ -42,7 +43,7 @@ describe('resolveAgentExecutionScope', () => {
 
   it('folds the user lists in and exposes them raw for the prompt layer', () => {
     writeConfig({ agent: { allowedPaths: ['src'], disallowedPaths: ['secrets'] } });
-    const scope = resolveAgentExecutionScope({ cwd, roots: [] });
+    const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(scope.allowedPaths).toContain(path.join(cwd, 'src'));
     expect(scope.disallowedPaths).toContain(path.join(cwd, 'secrets'));
     // The soft (prompt) layer renders the config lists verbatim, not the resolved ones.
@@ -52,17 +53,17 @@ describe('resolveAgentExecutionScope', () => {
 
   it('re-reads config on every call (hot-reload, no start-up cache)', () => {
     writeConfig({ agent: { allowedPaths: ['before'] } });
-    const first = resolveAgentExecutionScope({ cwd, roots: [] });
+    const first = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(first.allowedPaths).toEqual([path.join(cwd, 'before')]);
 
     writeConfig({ agent: { allowedPaths: ['after'] } });
-    const second = resolveAgentExecutionScope({ cwd, roots: [] });
+    const second = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(second.allowedPaths).toEqual([path.join(cwd, 'after')]);
   });
 
   it('2.1.8: ignores legacy artifact dir keys in config — the deny-set stays the fixed .claude4spec/<kind> dirs', () => {
     writeConfig({ briefsDir: 'docs/briefs', plansDir: 'docs/plans' });
-    const scope = resolveAgentExecutionScope({ cwd, roots: [] });
+    const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(scope.artifactDenyDirs).toEqual(
       ['plans', 'briefs', 'patches', 'entities', 'releases'].map((k) => path.join(cwd, '.claude4spec', k)),
     );
@@ -71,7 +72,7 @@ describe('resolveAgentExecutionScope', () => {
   });
 
   it('2.1.8: page roots passed in become pageRootDirs; system roots never do', () => {
-    const scope = resolveAgentExecutionScope({
+    const scope = resolveAgentExecutionScope({ capabilities: undefined,
       cwd,
       roots: [
         { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
@@ -94,7 +95,7 @@ describe('resolveAgentExecutionScope', () => {
         allowedPaths: ['.claude4spec/plans', '.claude4spec/entities'],
       },
     });
-    const open = resolveAgentTurnScope({ cwd, roots: [] });
+    const open = resolveAgentTurnScope({ capabilities: undefined, cwd, roots: [] });
     // The built-in write/shell channel is present (no file/shell group denied)…
     for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(open.disallowedToolGroups).not.toContain(g);
     // …and the sandbox still denies read AND write on every such dir: the implicit deny-set
@@ -109,13 +110,13 @@ describe('resolveAgentExecutionScope', () => {
 
     // Flag on: the built-in file and shell tools are removed from the catalog — nothing to gate.
     writeConfig({ agent: { disableDirectFilesystemAccess: true } });
-    const closed = resolveAgentTurnScope({ cwd, roots: [] });
+    const closed = resolveAgentTurnScope({ capabilities: undefined, cwd, roots: [] });
     for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(closed.disallowedToolGroups).toContain(g);
   });
 
   it('derives claude_sandbox from the same resolved lists', () => {
     writeConfig({ agent: { allowedPaths: ['src'], disallowedPaths: ['secrets'] } });
-    const scope = resolveAgentExecutionScope({ cwd, roots: [] });
+    const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(scope.claudeSandbox).toEqual({
       enabled: true,
       filesystem: {
@@ -140,5 +141,49 @@ describe('normalizeResumePathScope', () => {
 
   it('leaves an empty list empty', () => {
     expect(normalizeResumePathScope([])).toEqual([]);
+  });
+});
+
+/**
+ * 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`, M05 `nn4361ab`): BOTH resolvers take the
+ * project's capability set and resolve against it. A Codebase project (`code-root`)
+ * registers the `sources` root (dir `.`, `agentDirectFs: nie`), so the project base is on
+ * the turn's deny-list and the hard-sandbox requirement applies. `resolveAgentTurnScope`
+ * is the plugin envelope's door (`MountContext.agentScope`); it used to drop the set.
+ */
+describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase capability set (2.1.89)', () => {
+  let cwd: string;
+  const CODEBASE = new Set(['code-root']);
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-exec-scope-codebase-')));
+  });
+  afterEach(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('[goal:codebase-type] resolveAgentExecutionScope with code-root puts the project base (the sources root) on the deny-list', () => {
+    const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: CODEBASE });
+    expect(scope.disallowedPaths).toContain(cwd);
+    expect(scope.claudeSandbox.filesystem.denyRead).toContain(cwd);
+    expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(true);
+    // Without the set the gated root is not registered — the gap the key guards against.
+    const without = resolveAgentExecutionScope({ cwd, roots: [], capabilities: undefined });
+    expect(baseOnDenyList(without.disallowedPaths, cwd)).toBe(false);
+  });
+
+  it('[goal:codebase-type] resolveAgentTurnScope forwards the capability set: a Codebase turn scope denies the base', () => {
+    const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: CODEBASE });
+    expect(scope.disallowedPaths).toContain(cwd);
+    expect(scope.architectureConfig.claude_sandbox.filesystem.denyRead).toContain(cwd);
+    expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(true);
+    // Same lists as the execution scope the chat turn resolves.
+    const exec = resolveAgentExecutionScope({ cwd, roots: [], capabilities: CODEBASE });
+    expect(scope.disallowedPaths).toEqual(exec.disallowedPaths);
+    expect(scope.allowedPaths).toEqual(exec.allowedPaths);
+  });
+
+  it('[goal:codebase-type] a spec-like set (pages, no code-root) keeps the base off the deny-list', () => {
+    const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: new Set(['pages']) });
+    expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(false);
   });
 });

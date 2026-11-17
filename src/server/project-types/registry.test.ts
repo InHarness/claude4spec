@@ -50,7 +50,7 @@ function refusal(fn: () => unknown): ProjectTypeRegistryError {
 }
 
 describe('M57 L20 — the host project-type registry (2.1.77)', () => {
-  it('holds the entries of M58, M60, M59 ascending by position with their identity and capability sets (2.1.86)', () => {
+  it('holds the entries of M58, M60, M59, M61 ascending by position with their identity and capability sets (2.1.86, 2.1.89)', () => {
     const reg = hostProjectTypeRegistry();
     expect(reg.list().map((e) => [e.slug, e.name, e.description, e.capabilities])).toEqual([
       [
@@ -71,8 +71,14 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Write one package of instructions for agents and expose it to the other projects of this workspace.',
         ['pages', 'skill-exposure'],
       ],
+      [
+        'codebase',
+        'Codebase',
+        'Browse a code directory read-only and let agents of other projects ask about it.',
+        ['code-root'],
+      ],
     ]);
-    expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30]);
+    expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40]);
     // The config default names a registered type.
     expect(reg.has(DEFAULT_PROJECT_TYPE)).toBe(true);
     expect(reg.get('spec')!.onboarding).toBeNull();
@@ -145,7 +151,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     const forward = buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, deps());
     const reversed = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES].reverse(), deps());
     expect(reversed.cards()).toEqual(forward.cards());
-    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'writing-style', 'skill']);
+    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase']);
     const custom = buildProjectTypeRegistry(
       [entry({ slug: 'c', position: 30 }), entry({ slug: 'a', position: 10 }), entry({ slug: 'b', position: 15 })],
       deps(),
@@ -325,8 +331,13 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     ).not.toThrow();
   });
 
-  it('the host entries all carry `pages` (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template (2.1.89)', () => {
+  it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) has neither (2.1.89)', () => {
     for (const e of hostProjectTypeRegistry().list()) {
+      if (e.slug === 'codebase') {
+        expect(e.capabilities).toEqual(['code-root']);
+        expect(e.starterContent).toBeNull();
+        continue;
+      }
       expect(e.capabilities[0]).toBe('pages');
       expect(e.starterContent).not.toBeNull();
     }

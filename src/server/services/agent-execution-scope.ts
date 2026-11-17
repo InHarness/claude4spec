@@ -102,8 +102,12 @@ export interface ResolveAgentExecutionScopeInput {
    * `agentDirectFs: nie`) join the registry only with it, so the project base lands
    * on the deny-list and the turn needs the hard sandbox. Absent = the ungated
    * system roots only (rigs, call-sites without a project).
+   *
+   * The key is REQUIRED (the value may be `undefined`): every caller has to say
+   * which set it resolves against. Twice a call site built a scope without it and
+   * a Codebase turn lost its `sources` deny entry; the compiler now catches that.
    */
-  capabilities?: ReadonlySet<string>;
+  capabilities: ReadonlySet<string> | undefined;
 }
 
 export function resolveAgentExecutionScope(
@@ -210,9 +214,11 @@ export interface AgentTurnScope {
 export function resolveAgentTurnScope(input: {
   cwd: string;
   roots: Root[];
+  /** 2.1.89 (M62 `m62ctxreg`): the project's capability set, forwarded — see `ResolveAgentExecutionScopeInput.capabilities`. */
+  capabilities: ReadonlySet<string> | undefined;
   planMode?: boolean;
 }): AgentTurnScope {
-  const scope = resolveAgentExecutionScope({ cwd: input.cwd, roots: input.roots });
+  const scope = resolveAgentExecutionScope({ cwd: input.cwd, roots: input.roots, capabilities: input.capabilities });
   return {
     allowedPaths: scope.allowedPaths,
     disallowedPaths: scope.disallowedPaths,

@@ -68,6 +68,17 @@ export const SKILL_EXPOSURE_CAPABILITY: CapabilityDeclaration = {
   dependsOn: ['pages'],
 };
 
+/**
+ * 2.1.89 — M62 (`Wnoszone możliwości`): the `sources` kind with its root, the
+ * code reads with the `code-tools` server and `/api/code`, the code viewer and
+ * the `code_reader` value. `Zależy od: —`. Carried by the Codebase type (M61).
+ */
+export const CODE_ROOT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
+  name: 'code-root',
+  owner: 'M62',
+  dependsOn: [],
+};
+
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   PAGES_CAPABILITY,
@@ -75,6 +86,7 @@ export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   BRIEFS_CAPABILITY,
   MULTI_ROOT_CAPABILITY,
   SKILL_EXPOSURE_CAPABILITY,
+  CODE_ROOT_CAPABILITY_DECLARATION,
 ];
 
 /** The validated capability registry. Immutable after construction. */

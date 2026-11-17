@@ -1,0 +1,12 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "codebase-type",
+  "portion": "codebase-type",
+  "claimed": ["ac-watek-zalozony-bez-wskazania-typu-kon"],
+  "deviations": [],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

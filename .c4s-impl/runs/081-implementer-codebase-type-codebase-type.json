@@ -1,0 +1,20 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "codebase-type",
+  "portion": "codebase-type",
+  "claimed": [
+    "opis-typu-codebase-do-promptu",
+    "create-project-page",
+    "ac-typ-codebase-stoi-na-liscie-typow-pro",
+    "ac-aktywacja-projektu-typu-codebase-nie",
+    "ac-rejestr-projektu-typu-codebase-ma-dok",
+    "ac-watek-zalozony-bez-wskazania-typu-kon",
+    "ac-blok-project-type-w-prompcie-projektu"
+  ],
+  "deviations": [],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

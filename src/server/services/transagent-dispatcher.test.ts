@@ -10,6 +10,7 @@ import { buildTransagentToolsServer } from '../mcp/transagent-tools.js';
 import { CONTEXT_TYPE_REGISTRY, CONTEXT_TYPE_ROWS } from './context-types/registry.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
+import { normalizeResumePathScope, resolveAgentExecutionScope } from './agent-execution-scope.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 
 /**
@@ -765,7 +766,9 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     return banka.id;
   };
 
-  const makeDispatcher = (opts: { model?: string; toolUseId?: string } = {}): TransagentDispatcher => {
+  const makeDispatcher = (
+    opts: { model?: string; toolUseId?: string; capabilities?: ReadonlySet<string> } = {},
+  ): TransagentDispatcher => {
     const artifact = (kind: string) => async (p: string) => {
       if (missingArtifacts.has(p)) throw new DomainError('NOT_FOUND', `${kind} '${p}' not found`);
       return {};
@@ -778,6 +781,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
       pendingInputs: new Map(),
       cwd,
       roots: [],
+      ...(opts.capabilities ? { capabilities: opts.capabilities } : {}),
     } as unknown as AgentTurnDeps;
     return new TransagentDispatcher(deps, {
       model: (opts.model ?? 'claude-opus-5') as never,
@@ -794,7 +798,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     parentThreadId: string,
     threadId: string,
     extra: Partial<TransagentRunInput> = {},
-    dispatcherOpts: { model?: string; toolUseId?: string } = {},
+    dispatcherOpts: { model?: string; toolUseId?: string; capabilities?: ReadonlySet<string> } = {},
   ) =>
     makeDispatcher(dispatcherOpts).run({
       parentThreadId,
@@ -997,6 +1001,28 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
       const violations = (err as { violations?: Array<{ path: string; reason: string }> }).violations;
       expect(violations?.some((v) => v.path === 'model' && typeof v.reason === 'string')).toBe(true);
       expect(threadCount()).toBe(before);
+    });
+
+    // 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`): the third guard entry point resolves
+    // the current scope with the project's capability set (`deps.capabilities`). A
+    // Codebase banka's session recorded the `sources` root (the base) on its deny-list.
+    it('[goal:codebase-type] the resume guard of a continuation resolves the scope with the project capabilities (sources root on the deny-list)', async () => {
+      const codebase = new Set(['code-root']);
+      const recorded = resolveAgentExecutionScope({ cwd, roots: [], capabilities: codebase });
+      expect(recorded.disallowedPaths).toContain(path.resolve(cwd));
+      const legacy = {
+        ...SNAPSHOT,
+        allowedPaths: normalizeResumePathScope(recorded.allowedPaths),
+        disallowedPaths: normalizeResumePathScope(recorded.disallowedPaths),
+      };
+      const caller = seedCaller();
+      const banka = seedBanka(caller, { snapshot: legacy });
+      await expect(cont(caller, banka, {}, { capabilities: codebase })).resolves.toMatchObject({ summary: 'continued' });
+      // Resolved without the set, the same snapshot differs on disallowedPaths.
+      const other = seedBanka(caller, { snapshot: legacy, sessionId: 'sess-2', toolUseId: 'tu_spawn_2' });
+      const err = await cont(caller, other).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'RESUME_CONFIG_LOCKED' });
+      expect((err as { violations?: Array<{ path: string }> }).violations?.map((v) => v.path)).toContain('disallowedPaths');
     });
 
     it('[ac:ac-odmowa-kontynuacji-nie-zaklada-wiersz] refuses in the documented order: contextType before artifact before stream before config', async () => {

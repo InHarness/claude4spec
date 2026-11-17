@@ -1,0 +1,22 @@
+{
+  "role": "reviewer",
+  "scope": { "kind": "unit", "id": "codebase-type", "base": "16bf6088c473f8f63eb72e4cb0b1c9d56b8f32d8" },
+  "findings": [
+    {
+      "id": "rev-0001",
+      "file": "src/server/workspace/project-context.ts",
+      "line": 1135,
+      "blocking": true,
+      "reason": "rev-0001 (round 1) asked for every registry construction that feeds a turn to get the capability set, the `agent-execution-scope` caller included. One turn path is still missing it. The plugin envelope's `agentScope` calls `resolveAgentTurnScope({ cwd, roots: effectiveRoots, planMode })`, and `resolveAgentTurnScope` (src/server/services/agent-execution-scope.ts:210-215) neither takes nor forwards `capabilities`. It calls `resolveAgentExecutionScope({ cwd, roots })`. On a Codebase project, an envelope LLM turn therefore resolves its scope without the `sources` root: the project directory is not on its deny-list, `baseOnDenyList` is false, and the hard-sandbox requirement (`nn4361ab`) never applies. That turn gets direct filesystem access to the code that the chat turn of the same project is denied. decisions.md lists the other call sites but misses this one. Add `capabilities?` to `resolveAgentTurnScope`, forward it, and pass `capabilities` at line 1135.",
+      "portion": "codebase-type"
+    },
+    {
+      "id": "rev-0002",
+      "file": "src/server/routes/config.ts",
+      "line": 320,
+      "blocking": false,
+      "reason": "`configResponse` and `hardSandboxState` now always receive `capabilities`. When `deps.capabilities` is absent, this falls back to `projectCapabilitySet(hostCapabilityRegistry().names())`, which now includes `code-root`. A `configRouter` mounted without a capability set, as in tests, therefore reports a `sources` root in the path-scope badge and `hardSandbox.required: true` (the base is on the deny-list). A pages-only project would never report that. Production passes the set (project-context.ts:1495), so this only affects mounts without it. Consider falling back to no gated roots there, so the badge does not describe a Codebase posture for a project with no declared type.",
+      "portion": "codebase-type"
+    }
+  ]
+}

@@ -109,6 +109,8 @@ export const PROJECT_TYPE_ONBOARDING: Readonly<Record<string, ProjectTypeOnboard
   spec: null,
   skill: SKILL_ONBOARDING,
   'writing-style': WRITING_STYLE_ONBOARDING,
+  // M61 `wxblih36` (2.1.89): `— brak`.
+  codebase: null,
 };
 
 /** One step of the composed wizard. */

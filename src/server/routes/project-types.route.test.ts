@@ -27,7 +27,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
       .list()
       .map((e) => ({ slug: e.slug, name: e.name, description: e.description }));
     expect(res.body).toEqual({ types: expected });
-    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill']);
+    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase']);
   });
 
   it('[endpoint:get-api-workspace-project-types] answers 200 with exactly the ProjectTypeListResponse fields, in registry order', async () => {
@@ -37,7 +37,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
     // DTO `project-type-list-response`: `types` (required) and nothing else …
     expect(Object.keys(res.body)).toEqual(['types']);
     expect(Array.isArray(res.body.types)).toBe(true);
-    expect(res.body.types.length).toBe(3);
+    expect(res.body.types.length).toBe(4);
     // … and each card carries exactly slug, name, description — all strings;
     // no prompt description, no capability set.
     for (const card of res.body.types as Array<Record<string, unknown>>) {
@@ -47,7 +47,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
       expect(typeof card.name).toBe('string');
       expect(typeof card.description).toBe('string');
     }
-    expect(res.body.types.map((t: { name: string }) => t.name)).toEqual(['Specification', 'Writing Style', 'Skill']);
+    expect(res.body.types.map((t: { name: string }) => t.name)).toEqual(['Specification', 'Writing Style', 'Skill', 'Codebase']);
   });
 
   it('takes no parameters: a query string changes nothing', async () => {
@@ -66,7 +66,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
     app.use('/api/workspace/project-types', projectTypesRouter({ types: reversed }));
     const res = await request(app).get('/api/workspace/project-types');
     expect(res.status).toBe(200);
-    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill']);
+    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase']);
     const plain = await request(appWithoutProject()).get('/api/workspace/project-types');
     expect(res.body).toEqual(plain.body);
     for (const card of res.body.types as Array<Record<string, unknown>>) expect(card).not.toHaveProperty('position');

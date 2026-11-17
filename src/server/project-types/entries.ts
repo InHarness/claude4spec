@@ -22,6 +22,10 @@ export const SKILL_PROMPT_DESCRIPTION =
 export const WRITING_STYLE_PROMPT_DESCRIPTION =
   "This project is a Writing Style: its pages are, as a whole, one writing style that other projects of the workspace can select as binding on everything their agent writes. The entry page is what an agent reads first when the style is active; every other page is a subfile of the style — a workflow, a template, a checklist — that the entry page routes to. Write each page as a rule an agent will follow in someone else's specification. The project has no entities and no briefs.";
 
+/** M61 `noxcjuor` — code-snippet `opis-typu-codebase-do-promptu`, verbatim. */
+export const CODEBASE_PROMPT_DESCRIPTION =
+  'This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code and its git history and answers; it changes nothing.';
+
 /**
  * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),
  * verbatim: the Specification's starter page. No placeholders.
@@ -166,9 +170,27 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
   },
 };
 
+/**
+ * 2.1.89 — M61 — Project Type: Codebase (`lirtv2ee`): one code directory, browsed
+ * read-only. Its only capability is `code-root` (M62, `ed29txvc`) — no `pages`,
+ * so the starter content is `— brak` (`04pej948`) and the onboarding is the
+ * common steps only (`wxblih36`). Position 40: right after Skill (30).
+ */
+export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
+  slug: 'codebase',
+  name: 'Codebase',
+  description: 'Browse a code directory read-only and let agents of other projects ask about it.',
+  position: 40,
+  promptDescription: CODEBASE_PROMPT_DESCRIPTION,
+  capabilities: ['code-root'],
+  onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
+  starterContent: null,
+};
+
 /** The host's entries; the registry orders them by `position`, not by this list. */
 export const HOST_PROJECT_TYPE_ENTRIES: readonly ProjectTypeEntry[] = [
   SPEC_PROJECT_TYPE,
   SKILL_PROJECT_TYPE,
   WRITING_STYLE_PROJECT_TYPE,
+  CODEBASE_PROJECT_TYPE,
 ];

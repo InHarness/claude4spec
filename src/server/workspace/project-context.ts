@@ -486,8 +486,12 @@ async function buildInner(
   // 2.1.8: the ROOT REGISTRY — the user roots above (kind `pages`) plus the five
   // system roots registered in code (plans, briefs, patches, entities, releases),
   // each at its fixed `.claude4spec/<kind>`. No directory is read from a config key.
+  // 2.1.89 (M62 `m62ctxreg`, rev-0001): the capability-gated system roots
+  // (`sources` with `code-root`) join the registry only with the project's
+  // capability set — without it a Codebase project has no `sources` root and no
+  // `code-tools` factory below.
   registerCoreReactions();
-  const rootRegistry = new RootRegistry(effectiveRoots);
+  const rootRegistry = new RootRegistry(effectiveRoots, { capabilities });
   // 2.1.9 (M52 `1v62dbhb`): the `project-rooted` skill source — per context
   // instance, over the root of kind `skills`, registered before anything reads
   // the registry (the writing-style check at start included: a project-rooted
@@ -1128,7 +1132,7 @@ async function buildInner(
      * matching the chat turn's own boot-time `deps.roots`.
      */
     agentScope: (opts) =>
-      resolveAgentTurnScope({ cwd, roots: effectiveRoots, planMode: opts?.planMode }),
+      resolveAgentTurnScope({ cwd, roots: effectiveRoots, capabilities, planMode: opts?.planMode }),
     cwd,
     roots: effectiveRoots,
     ws,

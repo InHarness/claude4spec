@@ -1,0 +1,259 @@
+/**
+ * 2.1.89 — M61 — Project Type: Codebase (unit `codebase-type`). The type entry
+ * (`lirtv2ee` identity, `ed29txvc` the one capability `code-root`, `wxblih36`
+ * no type steps, `04pej948` no starter content), its place in the registry
+ * (position 40, right after Skill), its activation (no starter page), its
+ * context-type registry (`code_reader` alone, the `domyślny` value) and its
+ * `<project_type>` prompt block (`opis-typu-codebase-do-promptu`).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import request from 'supertest';
+import Database from 'better-sqlite3';
+import { hostProjectTypeRegistry } from './registry.js';
+import { CODEBASE_PROJECT_TYPE, CODEBASE_PROMPT_DESCRIPTION, HOST_PROJECT_TYPE_ENTRIES } from './entries.js';
+import { hostCapabilityRegistry } from './capabilities.js';
+import { projectTypesRouter } from '../workspace/routes.js';
+import { WorkspaceRegistry } from '../workspace/registry.js';
+import { activateProjectDir, writeStarterContent } from '../workspace/bootstrap.js';
+import { configRouter } from '../routes/config.js';
+import type { SkillRegistry } from '../services/skill-registry.js';
+import { contextTypesFor } from '../services/chat-context.js';
+import {
+  defaultContextType,
+  projectContextTypeRows,
+  validateContextTypeRegistry,
+} from '../services/context-types/registry.js';
+import { buildProjectTypeBlock } from '../services/system-prompt/blocks/m57-project-types.js';
+import { buildSystemPrompt, type SystemPromptInput } from '../services/chat-context.js';
+import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
+import type { ProjectPluginHost } from '../core/plugin-host/types.js';
+import { ChatService } from '../services/chat.js';
+import { runMigrations } from '../db/migrate.js';
+import { threadsRouter } from '../routes/threads.js';
+import { chatRouter } from '../routes/chat.js';
+import { errorHandler } from '../routes/errors.js';
+import type { ActiveAdapter, AgentTurnDeps, AgentTurnInput, PendingInput } from '../routes/agent-turn.js';
+
+const rig = vi.hoisted(() => ({ turns: 0 }));
+vi.mock('../routes/agent-turn.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../routes/agent-turn.js')>();
+  return {
+    ...actual,
+    runAgentTurn: vi.fn(async (_deps: unknown, input: AgentTurnInput) => {
+      rig.turns += 1;
+      input.onEvent({ type: 'result', sessionId: 's1' } as never);
+      input.onEvent({ type: 'done' } as never);
+      return { threadId: input.thread.id, answer: '', messages: [] };
+    }),
+  };
+});
+
+/** code-snippet `opis-typu-codebase-do-promptu`, the record's `code` verbatim. */
+const SNIPPET =
+  'This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code and its git history and answers; it changes nothing.';
+
+const codebaseCaps = () => new Set(CODEBASE_PROJECT_TYPE.capabilities);
+
+describe('M61 — the Codebase type entry (2.1.89)', () => {
+  it('[section:lirtv2ee] [section:ed29txvc] [section:wxblih36] [section:04pej948] the entry: slug, name, user description, position 40, capabilities [code-root], no type steps, no starter content', () => {
+    const entry = hostProjectTypeRegistry().get('codebase')!;
+    expect(entry).toBeDefined();
+    expect(entry.slug).toBe('codebase');
+    expect(entry.name).toBe('Codebase');
+    expect(entry.description).toBe('Browse a code directory read-only and let agents of other projects ask about it.');
+    expect(entry.position).toBe(40);
+    expect(entry.capabilities).toEqual(['code-root']);
+    expect(entry.capabilities).not.toContain('pages');
+    expect(entry.onboarding).toBeNull();
+    expect(entry.starterContent).toBeNull();
+    // `code-root` is a declared capability (owner M62), so the entry passes the start check.
+    expect(hostCapabilityRegistry().get('code-root')).toEqual({ name: 'code-root', owner: 'M62', dependsOn: [] });
+  });
+
+  it('[ac:ac-typ-codebase-stoi-na-liscie-typow-pro] the `codebase` type stands on the project-type list directly after `skill` — in the registry and in GET /api/workspace/project-types', async () => {
+    const slugs = hostProjectTypeRegistry()
+      .cards()
+      .map((c) => c.slug);
+    expect(slugs.indexOf('codebase')).toBe(slugs.indexOf('skill') + 1);
+
+    const app = express().use('/api/workspace/project-types', projectTypesRouter({ types: hostProjectTypeRegistry() }));
+    const res = await request(app).get('/api/workspace/project-types');
+    expect(res.status).toBe(200);
+    const listed = (res.body.types as Array<{ slug: string; name: string; description: string }>).map((t) => t.slug);
+    expect(listed.indexOf('skill')).toBeGreaterThanOrEqual(0);
+    expect(listed[listed.indexOf('skill') + 1]).toBe('codebase');
+    expect(res.body.types[listed.indexOf('codebase')]).toEqual({
+      slug: 'codebase',
+      name: 'Codebase',
+      description: 'Browse a code directory read-only and let agents of other projects ask about it.',
+    });
+  });
+});
+
+describe('M61 — activation of a Codebase project (2.1.89)', () => {
+  let dir: string;
+  let cwd: string;
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-codebase-act-')));
+    cwd = path.join(dir, 'repo');
+    fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'src', 'main.ts'), 'export const x = 1;\n');
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-aktywacja-projektu-typu-codebase-nie] the activation of a Codebase project writes no starter page — neither at activation nor when its onboarding closes', async () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    const result = activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });
+    expect(result.configCreated).toBe(true);
+    expect(result.type.entry.slug).toBe('codebase');
+    expect(result.type.capabilities.has('pages')).toBe(false);
+    const raw = JSON.parse(fs.readFileSync(path.join(cwd, '.claude4spec', 'config.json'), 'utf8')) as Record<string, unknown>;
+    expect(raw.projectType).toBe('codebase');
+    expect('roots' in raw).toBe(false);
+    expect(noPageWritten()).toBe(true);
+
+    // Step 6 runs when onboarding closes: wired as project-context.ts wires it.
+    const app = express()
+      .use(express.json())
+      .use(
+        configRouter({
+          cwd,
+          skillRegistry: { isSelectable: () => true, unselectableReason: () => '' } as unknown as SkillRegistry,
+          capabilities: result.type.capabilities,
+          onOnboardingCompleted: (baseDir) => writeStarterContent(cwd, baseDir, result.type.entry),
+        }),
+      );
+    const closed = await request(app).patch('/config').send({ name: 'shop-backend', onboardingCompleted: true });
+    expect(closed.status).toBe(200);
+    expect(noPageWritten()).toBe(true);
+    // A later activation of the closed project writes none either.
+    activateProjectDir(registry, ws, cwd, {});
+    expect(noPageWritten()).toBe(true);
+    expect(raw.skill).toBeUndefined();
+    // The code directory is left as it was.
+    expect(fs.readdirSync(path.join(cwd, 'src'))).toEqual(['main.ts']);
+
+    // Contrast: the same step for a type with starter content (spec) writes its page.
+    writeStarterContent(cwd, 'pages', hostProjectTypeRegistry().get('spec')!);
+    expect(fs.existsSync(path.join(cwd, 'pages', 'index.md'))).toBe(true);
+  });
+
+  /** No page file anywhere in the directory (the bootstrap set — `.claude4spec/`, `.gitignore` — is not a page). */
+  function noPageWritten(): boolean {
+    const files = (d: string): string[] =>
+      fs
+        .readdirSync(d, { withFileTypes: true })
+        .flatMap((e) => (e.isDirectory() ? files(path.join(d, e.name)) : [path.join(d, e.name)]));
+    return (
+      files(cwd).every((f) => !f.endsWith('.md')) &&
+      !fs.existsSync(path.join(cwd, 'pages')) &&
+      fs.readdirSync(cwd).filter((n) => !n.startsWith('.')).join(',') === 'src'
+    );
+  }
+});
+
+describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)', () => {
+  it('[ac:ac-rejestr-projektu-typu-codebase-ma-dok] the registry of a Codebase project has exactly one value: `code_reader`', () => {
+    expect(contextTypesFor(codebaseCaps())).toEqual(['code_reader']);
+    expect(projectContextTypeRows(codebaseCaps()).map((r) => r.value)).toEqual(['code_reader']);
+    // The start-up invariants hold for every host type, Codebase included.
+    expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
+  });
+
+  describe('threads opened without a context type', () => {
+    let dir: string;
+    let db: Database.Database;
+    let chat: ChatService;
+    const app = () => {
+      const deps = {
+        chatService: chat,
+        agentCredentialService: { getDecrypted: () => null },
+        activeAdapters: new Map<string, ActiveAdapter>(),
+        pendingInputs: new Map<string, PendingInput>(),
+        cwd: dir,
+        roots: [],
+        // What `project-context.ts` hands a Codebase project: `contextTypesFor(capabilities)`.
+        contextTypes: contextTypesFor(codebaseCaps()),
+      } as unknown as AgentTurnDeps;
+      return express()
+        .use(express.json())
+        .use('/api/chat', chatRouter(deps))
+        .use('/api/threads', threadsRouter(deps))
+        .use(errorHandler);
+    };
+    beforeEach(() => {
+      rig.turns = 0;
+      dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-codebase-thr-')));
+      db = new Database(':memory:');
+      db.pragma('foreign_keys = ON');
+      runMigrations(db);
+      chat = new ChatService(db);
+    });
+    afterEach(() => {
+      db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('[ac:ac-watek-zalozony-bez-wskazania-typu-kon] a thread founded without a context type in a Codebase project gets `code_reader`', async () => {
+      expect(defaultContextType(codebaseCaps())).toBe('code_reader');
+
+      // POST /api/threads without `context_type`.
+      const created = await request(app()).post('/api/threads').send({ title: 'question' });
+      expect(created.status).toBe(201);
+      expect(created.body.data.contextType).toBe('code_reader');
+      expect(chat.getThreadMeta(created.body.data.id)?.contextType).toBe('code_reader');
+
+      // POST /api/chat without `threadId` founds the thread on the same value.
+      const turn = await request(app()).post('/api/chat').send({ prompt: 'where is main?' });
+      expect(turn.status).toBe(200);
+      expect(rig.turns).toBe(1);
+      const rows = db.prepare('SELECT context_type FROM chat_thread ORDER BY rowid').all() as Array<{ context_type: string }>;
+      expect(rows.map((r) => r.context_type)).toEqual(['code_reader', 'code_reader']);
+    });
+  });
+});
+
+describe('M61 — the `<project_type>` block of a Codebase project (2.1.89)', () => {
+  it('[entity:opis-typu-codebase-do-promptu] the entry carries the snippet verbatim as its prompt description', () => {
+    expect(CODEBASE_PROMPT_DESCRIPTION).toBe(SNIPPET);
+    expect(hostProjectTypeRegistry().get('codebase')!.promptDescription).toBe(SNIPPET);
+  });
+
+  it('[ac:ac-blok-project-type-w-prompcie-projektu] [entity:opis-typu-codebase-do-promptu] the `<project_type>` block in the prompt of a Codebase project carries the Codebase type description', () => {
+    const block = `<project_type>\n${SNIPPET}\n</project_type>`;
+    expect(buildProjectTypeBlock('codebase')).toBe(block);
+
+    // The prompt of the project's only value (`code_reader`, own composition) carries it.
+    const input: SystemPromptInput = {
+      host: { listEntities: () => [] } as unknown as ProjectPluginHost,
+      projectName: 'shop-backend',
+      cwd: '/w/shop-backend',
+      roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as SystemPromptInput['roots'],
+      currentPagePath: null,
+      currentPageBody: null,
+      contextType: 'code_reader',
+      interactionRules: CONTEXT_TYPE_REGISTRY.code_reader.interactionRules,
+      pages: false,
+      entities: false,
+      projectType: 'codebase',
+      mcpInventory: [],
+      availableSkills: [],
+      specLanguage: 'English',
+      conversationalLanguage: 'English',
+      planMode: false,
+    } as SystemPromptInput;
+    const prompt = buildSystemPrompt(input);
+    expect(prompt).toContain(block);
+    // … and no other type's description.
+    for (const other of HOST_PROJECT_TYPE_ENTRIES.filter((e) => e.slug !== 'codebase')) {
+      expect(prompt).not.toContain(other.promptDescription);
+    }
+  });
+});

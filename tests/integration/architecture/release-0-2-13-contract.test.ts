@@ -705,7 +705,7 @@ describe('a page is written by an operation, not by a file tool', () => {
         path.join(cwd, '.claude4spec/config.json'),
         JSON.stringify({ $schemaVersion: 4, name: 'p', entities: [] }),
       );
-      const scope = resolveAgentExecutionScope({
+      const scope = resolveAgentExecutionScope({ capabilities: undefined,
         cwd,
         roots: [
           { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },

@@ -110,3 +110,11 @@ ac-prompt-watku-code-reader-zawiera-blok → src/server/services/system-prompt/c
 ac-prompt-watku-code-reader-nie-zawiera → src/server/services/system-prompt/compositions/code-reader.ts
 ac-prompt-watku-code-reader-nie-zawiera-2 → src/server/services/system-prompt/compositions/code-reader.ts
 ac-prompt-watku-code-reader-nie-zawiera-3 → src/server/services/system-prompt/compositions/code-reader.ts
+## codebase-type
+opis-typu-codebase-do-promptu → src/server/project-types/entries.ts
+create-project-page → src/client/components/CreateProjectPage.tsx
+ac-typ-codebase-stoi-na-liscie-typow-pro → src/server/project-types/entries.ts
+ac-aktywacja-projektu-typu-codebase-nie → src/server/project-types/entries.ts
+ac-rejestr-projektu-typu-codebase-ma-dok → src/server/services/context-types/rows/ask.ts
+ac-watek-zalozony-bez-wskazania-typu-kon → src/server/routes/threads.ts
+ac-blok-project-type-w-prompcie-projektu → src/server/services/system-prompt/blocks/m57-project-types.ts

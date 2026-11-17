@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { checkResumeConfigLock } from './resume-lock.js';
+import { normalizeResumePathScope, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 
 /**
  * The guard used to be two byte-identical copies, in `POST /api/chat` and in
@@ -18,7 +19,7 @@ describe('checkResumeConfigLock', () => {
     fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify(cfg));
   };
   const check = (snapshot: Record<string, unknown> | null, overrides: Record<string, unknown> = {}) =>
-    checkResumeConfigLock({
+    checkResumeConfigLock({ capabilities: undefined,
       snapshotJson: snapshot === null ? null : JSON.stringify(snapshot),
       lastSessionId: 'sess-1',
       model: 'opus-5',
@@ -130,7 +131,7 @@ describe('checkResumeConfigLock — declared locked fields (0.2.113)', () => {
     'agent.disableDirectFilesystemAccess': true,
   };
   const check = (lockedConfig: Record<string, unknown> = locked) =>
-    checkResumeConfigLock({
+    checkResumeConfigLock({ capabilities: undefined,
       snapshotJson: JSON.stringify({
         model: 'opus-5',
         architectureConfig: {},
@@ -198,7 +199,7 @@ describe('checkResumeConfigLock — declared locked fields (0.2.113)', () => {
   it('does not refuse a resume after roots[] changed — roots are not a locked field', () => {
     writeConfig({});
     // A root outside cwd widens the resolved scope; before 0.2.113 that alone was a 409.
-    const res = checkResumeConfigLock({
+    const res = checkResumeConfigLock({ capabilities: undefined,
       snapshotJson: JSON.stringify({ model: 'opus-5', architectureConfig: {}, allowedPaths: [], lockedConfig: locked }),
       lastSessionId: 'sess-1',
       model: 'opus-5',
@@ -207,5 +208,42 @@ describe('checkResumeConfigLock — declared locked fields (0.2.113)', () => {
       roots: [{ id: 'far', name: 'Far', dir: '../far-away' } as never],
     });
     expect(res).toBeNull();
+  });
+});
+
+/**
+ * 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`): the shared guard of the three resume
+ * entry points (`POST /api/chat`, `POST /api/threads/:id/ask`, the transagent
+ * continuation) recomputes a legacy snapshot's scope with the given capability set.
+ */
+describe('checkResumeConfigLock — the project capability set (2.1.89)', () => {
+  let cwd: string;
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-resume-lock-caps-')));
+  });
+  afterEach(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('[goal:codebase-type] a Codebase legacy snapshot (sources root on the deny-list) passes only with the code-root set', () => {
+    const codebase = new Set(['code-root']);
+    const recorded = resolveAgentExecutionScope({ cwd, roots: [], capabilities: codebase });
+    expect(recorded.disallowedPaths).toContain(cwd);
+    const input = {
+      snapshotJson: JSON.stringify({
+        model: 'opus-5',
+        architectureConfig: {},
+        allowedPaths: normalizeResumePathScope(recorded.allowedPaths),
+        disallowedPaths: normalizeResumePathScope(recorded.disallowedPaths),
+      }),
+      lastSessionId: 'sess-1',
+      model: 'opus-5',
+      architectureConfig: {},
+      cwd,
+      roots: [],
+    };
+    expect(checkResumeConfigLock({ ...input, capabilities: codebase })).toBeNull();
+    const without = checkResumeConfigLock({ ...input, capabilities: undefined });
+    expect(without?.error.violations.map((v) => v.path)).toContain('disallowedPaths');
   });
 });

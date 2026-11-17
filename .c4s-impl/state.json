@@ -1,5 +1,5 @@
 {
-  "iteration": 78,
+  "iteration": 92,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -84,7 +84,7 @@
       "units": [
         "codebase-type"
       ],
-      "startCommit": null
+      "startCommit": "6caabd300c47ea27e9daf31df5797211b86cd832"
     },
     {
       "n": 8,
@@ -2229,16 +2229,42 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "codebase-type",
+          "slugs": [
+            "opis-typu-codebase-do-promptu",
+            "create-project-page",
+            "m61-requires-m62",
+            "moduly-feature",
+            "ac-typ-codebase-stoi-na-liscie-typow-pro",
+            "ac-aktywacja-projektu-typu-codebase-nie",
+            "ac-rejestr-projektu-typu-codebase-ma-dok",
+            "ac-watek-zalozony-bez-wskazania-typu-kon",
+            "ac-blok-project-type-w-prompcie-projektu"
+          ],
+          "status": "implemented",
+          "rounds": 3,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L19",
+            "L20"
+          ]
+        }
+      ],
+      "startCommit": "b6d47ee9ba3dbe372a256e8ed7adba0775d94290",
+      "baseCommit": "6caabd300c47ea27e9daf31df5797211b86cd832",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 3
       },
-      "wave": 7
+      "wave": 7,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "ask-codebase",

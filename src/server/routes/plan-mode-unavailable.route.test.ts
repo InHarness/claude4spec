@@ -155,8 +155,8 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
     const spec = HOST_PROJECT_TYPE_ENTRIES.find((t) => t.slug === 'spec')!;
     expect(spec).toBeDefined();
     expect(contextTypesFor(new Set(spec.capabilities))).toEqual(['chat', 'brief', 'patch', 'ask']);
-    // No host type carries `code-root` yet, so every host registry stays without `code_reader`.
-    for (const type of HOST_PROJECT_TYPE_ENTRIES) {
+    // 2.1.89: only the Codebase type (M61) carries `code-root`; every other host registry stays without `code_reader`.
+    for (const type of HOST_PROJECT_TYPE_ENTRIES.filter((t) => t.slug !== 'codebase')) {
       expect(contextTypesFor(new Set(type.capabilities)), type.slug).not.toContain('code_reader');
     }
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();

@@ -47,6 +47,12 @@ export interface ResumeLockInput {
   architectureConfig: Record<string, unknown>;
   cwd: string;
   roots: Root[];
+  /**
+   * 2.1.89 (M62 `m62ctxreg`): the project's capability set — the `sources` root joins the
+   * scope with `code-root`. Required key (value may be `undefined` for rigs), so no entry
+   * point recomputes the scope without it.
+   */
+  capabilities: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -91,7 +97,11 @@ export function checkResumeConfigLock(input: ResumeLockInput): ResumeConfigLockE
     return violations.length === 0 ? null : lockedError(violations);
   }
 
-  const scope = resolveAgentExecutionScope({ cwd: input.cwd, roots: input.roots });
+  const scope = resolveAgentExecutionScope({
+    cwd: input.cwd,
+    roots: input.roots,
+    capabilities: input.capabilities,
+  });
   const violations = findResumeViolations('claude-code', snapshot, {
     model: input.model,
     architectureConfig: input.architectureConfig,

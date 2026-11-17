@@ -267,6 +267,49 @@ describe('create-project-page (/create-project)', () => {
     expect(nav.hrefs).toEqual([]);
   });
 
+  it('[entity:create-project-page] state `directory-error` (2.1.89): PROJECT_NESTED stands inline under the list as `This directory is inside another project or contains one.`, on both paths, and the type choice stays', async () => {
+    await render();
+    await click(card('Skill'));
+    await enter('fresh');
+    postAnswer = { status: 409, body: { error: { code: 'PROJECT_NESTED', message: 'server wording' } } };
+    await click(button('Create project'));
+    expect(dirErrors()).toEqual(['This directory is inside another project or contains one.']);
+    expect(card('Skill').getAttribute('aria-checked')).toBe('true');
+    await click(tab('Add existing directory'));
+    await click(button('Add project'));
+    expect(dirErrors()).toEqual(['This directory is inside another project or contains one.']);
+    expect(toasts).toEqual([]);
+    expect(nav.hrefs).toEqual([]);
+  });
+
+  it('[entity:create-project-page] the page lists the type registry: the Codebase type (M61) shows up as a card right after Skill, and Create project sends its slug', async () => {
+    typesAnswer = {
+      status: 200,
+      body: {
+        // The registry order (GET /api/workspace/project-types): spec 10, writing-style 20, skill 30, codebase 40.
+        types: [
+          TYPES[0],
+          TYPES[2],
+          TYPES[1],
+          {
+            slug: 'codebase',
+            name: 'Codebase',
+            description: 'Browse a code directory read-only and let agents of other projects ask about it.',
+          },
+        ],
+      },
+    };
+    await render();
+    const names = cards().map((c) => c.textContent ?? '');
+    const at = names.findIndex((n) => n.includes('Codebase'));
+    expect(at).toBe(names.findIndex((n) => n.includes('Skill')) + 1);
+    expect(names[at]).toContain('Browse a code directory read-only and let agents of other projects ask about it.');
+    await click(card('Codebase'));
+    await enter('repo');
+    await click(button('Create project'));
+    expect(posts().at(-1)!.body).toEqual({ cwd: '/home/u/repo', projectType: 'codebase' });
+  });
+
   it('[ac:ac-dodanie-z-modala-sciezki-nieistniejac-2] a refused path on /create-project leaves the workspace as it was: nothing navigates to a new project, no success toast, the page stays for a correction', async () => {
     await render();
     await click(tab('Add existing directory'));

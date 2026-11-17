@@ -104,7 +104,7 @@ function configResponse(
   registry?: FieldRegistry,
   capabilities?: ProjectCapabilities,
 ) {
-  const body = baseConfigResponse(c, cwd, skillRegistry);
+  const body = baseConfigResponse(c, cwd, skillRegistry, capabilities);
   // 2.1.77 (M26 `ournm78e`): the read answers ACTIVE keys only — a key of a
   // capability the project lacks is not returned, even though it lies in the file.
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
@@ -153,8 +153,12 @@ export function stripInactiveKeys(
   for (const key of inactiveKeys) deletePath(body, responsePath(key, registry));
 }
 
-function hardSandboxState(c: NormalizedConfig, cwd: string): { required: boolean; refused: boolean } {
-  const scope = resolveAgentExecutionScope({ cwd, roots: c.roots });
+function hardSandboxState(
+  c: NormalizedConfig,
+  cwd: string,
+  capabilities?: ProjectCapabilities,
+): { required: boolean; refused: boolean } {
+  const scope = resolveAgentExecutionScope({ cwd, roots: c.roots, capabilities });
   if (!baseOnDenyList(scope.disallowedPaths, cwd)) return { required: false, refused: false };
   const refused =
     !architectureCapabilities('claude-code').pathScope ||
@@ -167,7 +171,12 @@ function hardSandboxState(c: NormalizedConfig, cwd: string): { required: boolean
   return { required: true, refused };
 }
 
-function baseConfigResponse(c: NormalizedConfig, cwd: string, skillRegistry: SkillRegistry) {
+function baseConfigResponse(
+  c: NormalizedConfig,
+  cwd: string,
+  skillRegistry: SkillRegistry,
+  capabilities?: ProjectCapabilities,
+) {
   // 0.2.8 (C23): `readConfig` normalizes every branch below — no `??` here.
   const agentAllowedPaths = c.agent.allowedPaths;
   const agentDisallowedPaths = c.agent.disallowedPaths;
@@ -184,7 +193,7 @@ function baseConfigResponse(c: NormalizedConfig, cwd: string, skillRegistry: Ski
         cwd,
         ...resolveAgentPathScope({
           cwd,
-          roots: new RootRegistry(c.roots).list(),
+          roots: new RootRegistry(c.roots, capabilities ? { capabilities } : {}).list(),
           allowedPaths: agentAllowedPaths,
           disallowedPaths: agentDisallowedPaths,
         }),
@@ -251,7 +260,7 @@ function baseConfigResponse(c: NormalizedConfig, cwd: string, skillRegistry: Ski
        * `refused`: this architecture (static capability) or host (probe) has
        * none, so its turns are refused with SANDBOX_REQUIRED.
        */
-      hardSandbox: hardSandboxState(c, cwd),
+      hardSandbox: hardSandboxState(c, cwd, capabilities),
       disableDirectFilesystemAccess: c.agent.disableDirectFilesystemAccess,
       /**
        * 0.2.53: what the deny-groups will ACTUALLY buy on this host, probed here
@@ -456,7 +465,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
       if ('git' in patch) {
         try {
           ensureGitignore(cwd, {
-            roots: new RootRegistry(updated.roots).list(),
+            roots: new RootRegistry(updated.roots, { capabilities }).list(),
             gitEnabled: updated.git.enabled,
           });
         } catch (err) {

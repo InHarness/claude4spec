@@ -55,6 +55,14 @@ const WRONG_PATH: Record<string, { message: string; switchTo: CreateProjectPath;
   },
 };
 
+/**
+ * 2.1.89 — the `directory-error` refusals whose inline text is fixed by the
+ * view rather than taken from the server's message (`PROJECT_NESTED`).
+ */
+const DIRECTORY_ERROR_MESSAGE: Record<string, string> = {
+  PROJECT_NESTED: 'This directory is inside another project or contains one.',
+};
+
 export function CreateProjectPage() {
   const [path, setPath] = useState<CreateProjectPath>('new');
   const [projectType, setProjectType] = useState<string | null>(null);
@@ -94,7 +102,7 @@ export function CreateProjectPage() {
       if (!res.ok || !answer?.projectId) {
         const code = answer?.error?.code;
         if (code && WRONG_PATH[code]) setWrongPath(code);
-        else setDirectoryError(answer?.error?.message ?? `HTTP ${res.status}`);
+        else setDirectoryError((code && DIRECTORY_ERROR_MESSAGE[code]) ?? answer?.error?.message ?? `HTTP ${res.status}`);
         setSubmitting(false);
         return;
       }

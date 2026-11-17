@@ -12,6 +12,7 @@ import Database from 'better-sqlite3';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { CONTEXT_TYPE_ROWS, defaultContextType } from '../services/context-types/registry.js';
+import { normalizeResumePathScope, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 
 // 0.1.107: threads.ts's `POST /:id/ask` now branches on model adaptivity (mirrors
 // the client's `thinkingToConfig`) instead of only setting `claude_effort`.
@@ -70,7 +71,7 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const app = () => {
+  const app = (capabilities?: ReadonlySet<string>) => {
     const deps = {
       chatService: {
         getThreadMeta: (id: string) => (id === thread.id ? thread : null),
@@ -83,6 +84,7 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
       // 0.2.8 (C15): the resume guard resolves the turn's FS scope, which folds in the
       // page roots. No roots configured in this fixture — the artifact deny-set alone.
       roots: [],
+      ...(capabilities ? { capabilities } : {}),
     } as unknown as AgentTurnDeps;
     const router = threadsRouter(deps);
     return express().use(express.json()).use('/threads', router);
@@ -351,6 +353,32 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
         .send({ message: 'hi', model: 'opus-5.5' });
       expect(res.status).toBe(200);
       expect(runAgentTurnMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 2.1.89 (rev-0001, round 3; M62 `m62ctxreg`): the guard recomputes the scope with the
+    // project's capability set (`deps.capabilities`), as `POST /api/chat` does. A
+    // Codebase session recorded the `sources` root (the base) on its deny-list; resolved
+    // without the set the current scope would lack it and every resume would be a 409.
+    it('[goal:codebase-type] a Codebase session resumes: the guard resolves the scope with the project capabilities (sources root on the deny-list)', async () => {
+      writeConfig({});
+      const codebase = new Set(['code-root']);
+      const recorded = resolveAgentExecutionScope({ cwd: dir, roots: [], capabilities: codebase });
+      expect(recorded.disallowedPaths).toContain(path.resolve(dir));
+      initialArchitectureConfigSnapshot = snapshotWith({
+        allowedPaths: normalizeResumePathScope(recorded.allowedPaths),
+        disallowedPaths: normalizeResumePathScope(recorded.disallowedPaths),
+      });
+      const ok = await request(app(codebase))
+        .post(`/threads/${thread.id}/ask`)
+        .send({ message: 'hi', model: 'opus-5.5' });
+      expect(ok.status).toBe(200);
+      expect(runAgentTurnMock).toHaveBeenCalledTimes(1);
+      // The same snapshot against a scope resolved without the set differs on disallowedPaths.
+      const without = await request(app())
+        .post(`/threads/${thread.id}/ask`)
+        .send({ message: 'hi', model: 'opus-5.5' });
+      expect(without.status).toBe(409);
+      expect(without.body.error.violations.map((v: { path: string }) => v.path)).toContain('disallowedPaths');
     });
   });
 });

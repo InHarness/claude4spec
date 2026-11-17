@@ -14,7 +14,9 @@ export const ASK_ROW: ContextTypeRow = {
   value: 'ask',
   owner: 'M11',
   moduleRequires: [],
-  requiresCapabilities: [],
+  // M11 `6exnmup9` (2.1.89): `Wymaga możliwości: pages` — in a project without
+  // pages the consultation runs in that project's `konsultacja` value (M44).
+  requiresCapabilities: ['pages'],
   entry: ['new-thread', 'consultation'],
   servers: [POOL, 'plan-tools'],
   uiChrome: 'overlay',
