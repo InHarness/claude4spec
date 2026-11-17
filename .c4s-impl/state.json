@@ -79,7 +79,7 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "in-progress",
+      "status": "verified",
       "portions": [
         {
           "name": "u1-m26-config-identity/p1-l4-l17",
@@ -368,7 +368,7 @@
       "anchor": "oq23nb0j"
     }
   ],
-  "iteration": 18,
+  "iteration": 19,
   "entityTypes": [
     {
       "type": "ac",
