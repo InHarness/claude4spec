@@ -440,7 +440,7 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   const cache: ProjectContextCache = new ProjectContextCache(
     activatingBuild(registry, workspace, (project, signal) => buildContext(project, 'allowed', signal), activated),
     {
-      background: backgroundBuild(registry, (project, mode) => buildContext(project, mode.projectWrites, mode.signal)),
+      background: backgroundBuild(registry, (project, mode) => buildContext(project, mode.projectWrites, mode.signal), workspace),
     },
   );
   // M31 `m31ctx001` (2.1.67): a machine-local consent written in THIS process —

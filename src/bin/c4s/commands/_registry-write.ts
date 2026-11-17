@@ -1,5 +1,5 @@
 import { CliError } from '../errors.js';
-import { RegisterHomeError, RegistryMigrationPendingError } from '../../../server/workspace/registry.js';
+import { ProjectNestedError, RegisterHomeError, RegistryMigrationPendingError } from '../../../server/workspace/registry.js';
 import { WorkspaceSelectionError } from '../../../server/workspace/start-selection.js';
 import { TrustPluginsError } from '../../../server/workspace/trust-plugins.js';
 
@@ -46,5 +46,9 @@ export function registryWriteCliError(err: unknown): CliError | null {
     );
   }
   if (err instanceof WorkspaceSelectionError) return new CliError(err.code, err.message, err.hint);
+  // 2.1.89 (M31 `bzgfftsf`): `trust-plugins` registers through the same core.
+  if (err instanceof ProjectNestedError) {
+    return new CliError(err.code, err.message, 'run the command for the directory of the project itself, not one inside or around it');
+  }
   return null;
 }

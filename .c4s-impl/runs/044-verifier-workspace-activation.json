@@ -1,0 +1,53 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "workspace-activation" },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "post-api-workspace-projects",
+      "type": "endpoint",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md:30-32; src/server/workspace/routes.ts:212 `err instanceof ProjectPathError || err instanceof ProjectNestedError` → 400 {error:{code,message}}; core refusal before write registry.ts:788 (registry), registry.ts:833 (workspace.json), bootstrap.ts:559; linkedDtos unchanged (add-project-request/response). src/server/routes/workspace-nesting.route.test.ts:24 `[entity:post-api-workspace-projects]` POST /api/workspace/projects on both paths: `expect(asNew.status).toBe(400)`, `expect(asNew.body.error.code).toBe('PROJECT_NESTED')`, `expect(snapshot()).toEqual(before)`; existing 201 {projectId} contract in workspace.route.test.ts:163; files run: 4 files, 44 passed"
+    },
+    {
+      "slug": "ac-aktywacja-projektu-wpisanego-recznie",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/workspace-nesting.route.test.ts:201 hand-written workspace.json with 'outer/inner': `expect(() => activateProject(registry, view, project)).toThrow(expect.objectContaining({ code: 'PROJECT_NESTED' }))`, `expect(fs.existsSync(path.join(inner, '.claude4spec'))).toBe(false)`, same for backgroundActivationSteps; code bootstrap.ts:451, :252; filtered run: 1 passed"
+    },
+    {
+      "slug": "ac-rejestracja-katalogu-ktory-zawiera-ka",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/workspace-nesting.route.test.ts:130 (team and solo) POST parent of a registered child, new and existing paths: `expect(asNew.body.error.code).toBe('PROJECT_NESTED')`, `expect(asExisting.body.error.code).toBe('PROJECT_NESTED')`, `expect(snapshot()).toEqual(before)`; code registry.ts:151 relation 'contains'; filtered run: 2 passed"
+    },
+    {
+      "slug": "ac-rejestracja-katalogu-lezacego-wewnatr",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/workspace-nesting.route.test.ts:110 (team and solo) POST a dir inside a registered project, both paths: `expect(asNew.status).toBe(400)`, `expect(asNew.body.error.code).toBe('PROJECT_NESTED')`, nothing written; plus :152 equal dir = reuse, :163 canonical paths (symlink refused), :184 c4s trust-plugins → CliError PROJECT_NESTED; filtered run: 5 passed"
+    },
+    {
+      "slug": "ac-projekt-zarejestrowany-ktory-nie-ma-c",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/workspace-nesting.route.test.ts:225 record projectType 'skill', no config.json: `expect(result.type.entry.slug).toBe('skill')`, `expect(file.projectType).toBe('skill')`; :242 no copy → 'spec'; code resolve.ts:82 `fileType ?? inputType ?? input.copyType ?? DEFAULT_PROJECT_TYPE`; filtered run: 2 passed"
+    },
+    {
+      "slug": "goal:workspace-activation",
+      "level": 2,
+      "status": "covered",
+      "evidence": "nesting refused at registration (registry.ts:788, :833, bootstrap.ts:559, routes.ts:212, _registry-write.ts PROJECT_NESTED) and at activation of a hand-written entry (bootstrap.ts:451, :252); type from record copy without config.json (resolve.ts:82); roots validation/project model with new kinds: systemRootDir '.' for sources, rule 3 exclusion, rule 5 only with roots[], facade per non-hidden kind, language/roots require pages (project-model-root-kinds.test.ts, 5 passed), step 5 skips project-dir root (bootstrap.ts:297), staging set by zapis flag (services/git.ts:623); no deletions in the change reads (no lone <before_change>)"
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  718 passed (718)\n      Tests  8583 passed (8583)\n   Duration  117.42s"
+  }
+}

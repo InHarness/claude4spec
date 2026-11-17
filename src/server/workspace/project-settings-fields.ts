@@ -52,6 +52,9 @@ export const PROJECT_SETTINGS_FIELDS: FieldDeclaration[] = [
   {
     key: 'language',
     owner: 'project',
+    // 2.1.89 (M01 `kt5gesnm`, `Wymaga możliwości`): without `pages` GET /config
+    // does not return the key and PATCH skips it.
+    requires: ['pages'],
     type: 'string|null',
     default: null,
     validate: (value) =>
@@ -68,6 +71,8 @@ export const PROJECT_SETTINGS_FIELDS: FieldDeclaration[] = [
   {
     key: 'roots',
     owner: 'project',
+    // 2.1.89 (M01 `kt5gesnm`, `Wymaga możliwości`): the user roots exist only with `pages`.
+    requires: ['pages'],
     type: 'object',
     default: [],
     // Structural validation (types, path safety, unique and non-reserved ids,

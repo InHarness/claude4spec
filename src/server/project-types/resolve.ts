@@ -67,7 +67,8 @@ export interface ResolvedProjectType {
 
 /**
  * Step 3 of the activation: the file's key gives the type, a file without the
- * key gives `spec`, no file gives the input type, and no input `spec`. Then, in
+ * key gives `spec`, no file gives the input type, no input the copy in the
+ * workspace record, and without both `spec`. Then, in
  * this order: input ≠ file → `PROJECT_TYPE_CONFLICT`; outside the registry →
  * `PROJECT_TYPE_UNKNOWN` (no fallback to Specification); file ≠ copy →
  * `PROJECT_TYPE_MISMATCH`.
@@ -75,7 +76,10 @@ export interface ResolvedProjectType {
 export function resolveProjectType(input: ResolveProjectTypeInput): ResolvedProjectType {
   const types = input.types ?? hostProjectTypeRegistry();
   const { fileType, inputType } = input;
-  const slug = fileType ?? inputType ?? DEFAULT_PROJECT_TYPE;
+  // 2.1.89 (M01 `dsh8ezbz` step 3): no file and no input → the copy in the
+  // project's workspace record (a registered project on a branch without
+  // `config.json`); without either → Specification.
+  const slug = fileType ?? inputType ?? input.copyType ?? DEFAULT_PROJECT_TYPE;
   if (fileType !== undefined && inputType !== undefined && inputType !== fileType) {
     throw new ProjectTypeError(
       'PROJECT_TYPE_CONFLICT',

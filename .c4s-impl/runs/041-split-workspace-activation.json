@@ -1,0 +1,20 @@
+{
+  "role": "implementer",
+  "unit": "workspace-activation",
+  "packetBytes": 107655,
+  "portions": [
+    {
+      "name": "workspace-activation",
+      "layers": ["L10", "L13"],
+      "slugs": [
+        "post-api-workspace-projects",
+        "m01-requires-m31",
+        "ac-aktywacja-projektu-wpisanego-recznie",
+        "ac-rejestracja-katalogu-ktory-zawiera-ka",
+        "ac-rejestracja-katalogu-lezacego-wewnatr",
+        "ac-projekt-zarejestrowany-ktory-nie-ma-c"
+      ]
+    }
+  ],
+  "deviations": []
+}

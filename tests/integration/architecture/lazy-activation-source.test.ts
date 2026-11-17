@@ -135,7 +135,7 @@ describe('2.1.58 — no project is built before listen (source)', () => {
     ).toBe(true);
     expect(
       lines.some(({ text }) =>
-        /background: backgroundBuild\(registry, \(project, mode\) => buildContext\(project, mode\.projectWrites, mode\.signal\)\)/.test(text),
+        /background: backgroundBuild\(registry, \(project, mode\) => buildContext\(project, mode\.projectWrites, mode\.signal\), workspace\)/.test(text),
       ),
     ).toBe(true);
     // The queue gets the composition only AFTER the listen — last opened project first.

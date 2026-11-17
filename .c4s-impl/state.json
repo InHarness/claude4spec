@@ -1,5 +1,5 @@
 {
-  "iteration": 40,
+  "iteration": 50,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -56,7 +56,7 @@
         "workspace-activation",
         "git-multi-root"
       ],
-      "startCommit": null
+      "startCommit": "db525343d33e3dd309f822b184a667563f7eec7c"
     },
     {
       "n": 4,
@@ -1289,16 +1289,39 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "workspace-activation",
+          "slugs": [
+            "post-api-workspace-projects",
+            "m01-requires-m31",
+            "ac-aktywacja-projektu-wpisanego-recznie",
+            "ac-rejestracja-katalogu-ktory-zawiera-ka",
+            "ac-rejestracja-katalogu-lezacego-wewnatr",
+            "ac-projekt-zarejestrowany-ktory-nie-ma-c"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L10",
+            "L13"
+          ]
+        }
+      ],
+      "startCommit": "1bbad92f2f6de82d886eacd9eeba936818626b13",
+      "baseCommit": "db525343d33e3dd309f822b184a667563f7eec7c",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
-      "wave": 3
+      "wave": 3,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "git-multi-root",

@@ -229,7 +229,8 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     const steps = backgroundActivationSteps(registry, p);
     expect(steps.state).toBe('ready');
     if (steps.state === 'ready') expect(steps.config.name).toBe('From File');
-    expect(backgroundActivationSteps.length).toBe(2);
+    // 2.1.89: the third input is the workspace view (the nesting refusal of step 1).
+    expect(backgroundActivationSteps.length).toBe(3);
   });
 
   it('[section:dsh8ezbz] the activation with writes runs at the first request to a project whose background build ended in «needs activation» — after it, the background build is ready', async () => {

@@ -1,0 +1,5 @@
+{
+  "role": "reviewer",
+  "scope": { "kind": "unit", "id": "workspace-activation", "base": "1bbad92f2f6de82d886eacd9eeba936818626b13" },
+  "findings": []
+}

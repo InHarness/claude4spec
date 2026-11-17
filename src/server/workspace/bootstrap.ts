@@ -28,7 +28,7 @@ import {
 import type { ProjectTypeEntry } from '../project-types/registry.js';
 import { legacyDbToMove, migrateLegacyDbIfNeeded } from './db-migration.js';
 import { readRenameJournal, recoverPendingRootRename } from '../root-renames.js';
-import { findProjectByCwd, type WorkspaceRegistry } from './registry.js';
+import { assertNotNested, canonicalDirPath, findProjectByCwd, type WorkspaceRegistry } from './registry.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
 
 /** What the activation's file steps (M01 `dsh8ezbz` steps 1–6) leave behind. */
@@ -176,6 +176,41 @@ function refuseNonProjectDir(cwd: string): void {
 }
 
 /**
+ * rev-0001/rev-0002: the projects of the workspace AS STORED NOW, not as the
+ * view held by the caller saw them. The server keeps the view it opened at
+ * start, and a runtime removal (`DELETE /api/workspace/projects/:id`), a
+ * registration from another process (`c4s trust-plugins`) or a hand edit of
+ * `workspace.json` does not update it — the nesting check would compare against
+ * projects that are gone, or miss ones that were added. Falls back to the view
+ * when its stored entry is gone (the callers refuse that case on their own).
+ */
+function currentProjects(registry: WorkspaceRegistry, workspace: WorkspaceRecord): ProjectRecord[] {
+  return (registry.getWorkspace(workspace.name) ?? workspace).projects;
+}
+
+/**
+ * 2.1.89 (M01 `dsh8ezbz` step 1, M31 `bzgfftsf`): a registered project whose
+ * directory lies inside another project of the workspace, or contains one, is
+ * refused `PROJECT_NESTED` — the registration's own rule, called here and not
+ * repeated, because a hand edit of `workspace.json` bypasses the registration.
+ * The other projects are those of the workspace view with another `id` and
+ * another directory (ASSUMPTION:dev-0896 — the rule is symmetric, so both
+ * projects of a hand-nested pair are refused).
+ */
+function refuseNestedProject(
+  registry: WorkspaceRegistry,
+  workspace: WorkspaceRecord | undefined,
+  project: ProjectRecord,
+): void {
+  if (!workspace) return;
+  const self = canonicalDirPath(project.cwd);
+  const others = currentProjects(registry, workspace)
+    .filter((p) => p.id !== project.id && canonicalDirPath(p.cwd) !== self)
+    .map((p) => p.cwd);
+  assertNotNested(project.cwd, others);
+}
+
+/**
  * 2.1.60 (M01 `dsh8ezbz`, «Budowa w tle a aktywacja»): why a project's
  * background build stops at «needs activation» — each one a step that would
  * write into the project directory:
@@ -226,9 +261,12 @@ export type BackgroundStepsResult =
 export function backgroundActivationSteps(
   registry: WorkspaceRegistry,
   project: ProjectRecord,
+  /** 2.1.89: the workspace view the project belongs to — the nesting refusal of step 1. */
+  workspace?: WorkspaceRecord,
 ): BackgroundStepsResult {
   const cwd = project.cwd;
   refuseNonProjectDir(cwd);
+  refuseNestedProject(registry, workspace, project);
   const needs: ActivationNeed[] = [];
   if (!fs.existsSync(configPath(cwd))) needs.push('config-missing');
   else if (readRenameJournal(cwd) !== null || configMigrationPending(cwd)) needs.push('config-migration');
@@ -300,9 +338,10 @@ export type BackgroundBuildResult<T> =
 export function backgroundBuild<T>(
   registry: WorkspaceRegistry,
   build: (project: ProjectRecord, mode: { projectWrites: 'none'; signal?: AbortSignal }) => Promise<T>,
+  workspace?: WorkspaceRecord,
 ): (project: ProjectRecord, signal?: AbortSignal) => Promise<BackgroundBuildResult<T>> {
   return async (project, signal) => {
-    const steps = backgroundActivationSteps(registry, project);
+    const steps = backgroundActivationSteps(registry, project, workspace);
     if (steps.state === 'needs-activation') return steps;
     try {
       return { state: 'ready', context: await build(project, { projectWrites: 'none', signal }) };
@@ -424,6 +463,9 @@ export function activateProject(
   // 2.1.60 (step 1): a registered project's directory that no longer exists is
   // refused, not created.
   refuseNonProjectDir(project.cwd);
+  // 2.1.89 (step 1, M31 `bzgfftsf`): a project hand-written into `workspace.json`
+  // inside another project (or around one) → `PROJECT_NESTED`, nothing written.
+  refuseNestedProject(registry, workspace, project);
   // The record exists: its copy of the type (absent = `spec`) is the witness.
   const result = activateProjectDir(registry, workspace, project.cwd, { copyType: project.projectType ?? null });
   migrateLegacyDbIfNeeded(registry, workspace, project.cwd, project.id);
@@ -527,6 +569,12 @@ export function bootstrapProject(
   // `registerProject` re-checks under the registry lock for a racing detach.
   registry.assertStoredEntry(workspace);
   if (fs.existsSync(workspaceFilePath(cwd))) throw new WorkspaceHomeNotProjectError(cwd);
+  // 2.1.89 (M31 `bzgfftsf`, `m31boot01`): on both paths a directory inside
+  // another project of the workspace, or containing one, is refused
+  // `PROJECT_NESTED` before the file steps write anything; `registerProject`
+  // re-checks under the lock against the stored list. rev-0001: checked against
+  // the stored projects, not the (possibly stale) view's.
+  assertNotNested(cwd, currentProjects(registry, workspace).map((p) => p.cwd));
   // 2.1.77 (M31 `m31boot01`, `bzgfftsf`): the path is told by the presence of a
   // type; a directory that does not fit it — or an unknown type, or a type that
   // conflicts with the file (`settleProjectType` below) — is refused before any write.

@@ -51,6 +51,10 @@ export type CliErrorCode =
   // home, for a directory its `workspace.json` does not list. The CLI never
   // writes the committed file, so it refuses before any mutation.
   | 'PROJECT_NOT_IN_WORKSPACE_FILE'
+  // 2.1.89 (M31 `bzgfftsf`) — the registration core's nesting refusal, met by
+  // `c4s trust-plugins` for a directory inside or around another project. The
+  // generic exit 1.
+  | 'PROJECT_NESTED'
   // 2.1.0 — a registry-writing command (`c4s trust-plugins`) met a registry that
   // still carries pre-2.1.0 hash ids. Only the server migrates; start it once.
   | 'REGISTRY_MIGRATION_PENDING'

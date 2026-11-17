@@ -73,6 +73,8 @@ export const PROJECT_SETTINGS: SettingsContribution = {
       weight: 30,
       kind: 'select',
       owner: 'project',
+      // 2.1.89 (M01 `m26psec`, `Wymaga możliwości`): the spec language exists only with `pages`.
+      requires: ['pages'],
       configKey: ['language'],
       label: 'Spec language',
       nullOption: 'None',

@@ -136,7 +136,8 @@ describe('PATCH /config — roots[] without multi-root (2.1.77, M01 kt5gesnm)', 
 
   it('[ac:ac-zapis-roots-z-drugim-wpisem-w-projekc] a roots[] write with a second entry in a `skill` project ends in a validation error, the file unchanged', async () => {
     const before = fs.readFileSync(configPath(dir), 'utf8');
-    const res = await request(appWith(['skill-exposure']))
+    // 2.1.89: `skill` carries `pages` (M59), which `roots[]` requires (M01 `kt5gesnm`).
+    const res = await request(appWith(['pages', 'skill-exposure']))
       .patch('/config')
       .send({ roots: [base, { id: 'notes', name: 'Notes', dir: 'notes', builtin: false }] });
     expect(res.status).toBe(400);
@@ -144,12 +145,12 @@ describe('PATCH /config — roots[] without multi-root (2.1.77, M01 kt5gesnm)', 
     expect(res.body.error.details).toEqual({ field: 'roots' });
     expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(before);
     // The base root alone is still a valid write.
-    const ok = await request(appWith(['skill-exposure'])).patch('/config').send({ roots: [base] });
+    const ok = await request(appWith(['pages', 'skill-exposure'])).patch('/config').send({ roots: [base] });
     expect(ok.status).toBe(200);
   });
 
   it('GET /config answers the capability set the context factory passed', async () => {
-    const res = await request(appWith(['skill-exposure'])).get('/config');
-    expect(res.body.capabilities).toEqual(['skill-exposure']);
+    const res = await request(appWith(['pages', 'skill-exposure'])).get('/config');
+    expect(res.body.capabilities).toEqual(['pages', 'skill-exposure']);
   });
 });

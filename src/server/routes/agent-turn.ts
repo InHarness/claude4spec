@@ -1329,7 +1329,9 @@ export async function runAgentTurn(
       // M05 m05ctxreg dim 6 (0.2.19): domain rules of this interaction type, owned by
       // the genre's module and rendered verbatim as <interaction_context type="…">.
       interactionRules: ctx.interactionRules,
-      specLanguage: promptConfig.language ?? undefined,
+      // 2.1.89 (M01 `kt5gesnm`): `<spec_language>` goes away with the `language`
+      // key — a project without `pages` has no spec language.
+      specLanguage: !deps.capabilities || deps.capabilities.has('pages') ? (promptConfig.language ?? undefined) : undefined,
       conversationalLanguage: promptConfig.conversationalLanguage ?? undefined,
       // 0.1.90 soft layer: config-level lists drive the <agent_path_scope> block's
       // ALLOWED/DISALLOWED lines (rendered from the raw config lists). 0.1.130: the block

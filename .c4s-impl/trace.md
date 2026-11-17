@@ -26,3 +26,11 @@ ac-bootstrap-projektu-bez-mozliwosci-pag → src/server/workspace/bootstrap.ts
 ac-kreator-onboardingu-projektu-bez-mozl → src/shared/onboarding-steps.ts
 ac-kreator-onboardingu-projektu-bez-mozl → src/client/components/onboarding/OnboardingPage.tsx
 ac-kreator-onboardingu-projektu-bez-mozl → src/client/components/onboarding/onboardingFlow.ts
+## workspace-activation
+post-api-workspace-projects → src/server/workspace/routes.ts
+post-api-workspace-projects → src/server/workspace/registry.ts
+post-api-workspace-projects → src/server/workspace/bootstrap.ts
+ac-rejestracja-katalogu-lezacego-wewnatr → src/server/workspace/registry.ts
+ac-rejestracja-katalogu-ktory-zawiera-ka → src/server/workspace/registry.ts
+ac-aktywacja-projektu-wpisanego-recznie → src/server/workspace/bootstrap.ts
+ac-projekt-zarejestrowany-ktory-nie-ma-c → src/server/project-types/resolve.ts

@@ -95,6 +95,70 @@ export function isPathWithin(parent: string, child: string): boolean {
 }
 
 /**
+ * 2.1.89 (M31 `bzgfftsf`): a directory is compared by its CANONICAL path —
+ * symlinks resolved, and the letter case the file system itself reports
+ * (`realpath` of the OS), so on a case-insensitive volume `/a/Proj` and
+ * `/a/proj` are one directory and on a case-sensitive one two. A path that
+ * does not exist (a registered project whose directory is gone) is resolved
+ * through its nearest existing ancestor.
+ */
+export function canonicalDirPath(dir: string): string {
+  const abs = path.resolve(dir);
+  const tail: string[] = [];
+  let cur = abs;
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(cur), ...tail);
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return abs;
+      tail.unshift(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
+ * 2.1.89 (M31 `bzgfftsf`): the registration's nesting refusal. A project
+ * directory may neither lie inside the directory of another project of the
+ * registry nor contain one.
+ */
+export class ProjectNestedError extends Error {
+  readonly code = 'PROJECT_NESTED';
+  constructor(
+    readonly dir: string,
+    readonly other: string,
+    readonly relation: 'inside' | 'contains',
+  ) {
+    super(
+      relation === 'inside'
+        ? `${dir} lies inside the directory of another project of the workspace (${other})`
+        : `${dir} contains the directory of another project of the workspace (${other})`,
+    );
+    this.name = 'ProjectNestedError';
+  }
+}
+
+/**
+ * 2.1.89 (M31 `bzgfftsf`) — THE one definition of the nesting condition. The
+ * registration core calls it before any write (every path: a new project, an
+ * existing directory, `c4s trust-plugins`), and so does the first step of a
+ * registered project's activation (M01 `dsh8ezbz`), because a hand edit of
+ * `workspace.json` bypasses the registration. `projects` are the other
+ * projects' directories; one equal to `dir` is a reuse of that record, not a
+ * nesting. Throws {@link ProjectNestedError}.
+ */
+export function assertNotNested(dir: string, projects: readonly string[]): void {
+  const self = canonicalDirPath(dir);
+  for (const other of projects) {
+    const canon = canonicalDirPath(other);
+    if (canon === self) continue;
+    if (isPathWithin(canon, self)) throw new ProjectNestedError(path.resolve(dir), path.resolve(other), 'inside');
+    if (isPathWithin(self, canon)) throw new ProjectNestedError(path.resolve(dir), path.resolve(other), 'contains');
+  }
+}
+
+/**
  * Every `(workspace, project)` whose `id` equals `id` — 0 or 1 per workspace,
  * 0/1/N across workspaces. The only project selector (`--project <id>`).
  */
@@ -720,6 +784,8 @@ export class WorkspaceRegistry {
       const projects = (target.projects ??= []);
       let p = findProjectByCwd(projects, absCwd);
       if (!p) {
+        // 2.1.89 (M31 `bzgfftsf`): refused before the write, under the lock.
+        assertNotNested(absCwd, projects.map((x) => x.cwd));
         const live = new Set(projects.map((x) => x.id));
         const recovered = findSlotIdForCwd(wsDir, absCwd);
         const name = readPeerConfigSummary(absCwd).name;
@@ -763,6 +829,8 @@ export class WorkspaceRegistry {
       const { file, result } = mutateWorkspaceFile(home, (data) => {
         const existing = data.projects.find((p) => path.resolve(home, p.path) === absCwd);
         if (existing) return { next: null, result: existing.id };
+        // 2.1.89 (M31 `bzgfftsf`): refused before the write, under the file's lock.
+        assertNotNested(absCwd, data.projects.map((p) => path.resolve(home, p.path)));
         const name = readPeerConfigSummary(absCwd).name;
         const minted = mintProjectId(
           name && name.trim() !== '' ? name : path.basename(absCwd),

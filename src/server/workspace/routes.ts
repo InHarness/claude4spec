@@ -17,7 +17,7 @@ import { hostProjectTypeRegistry, type ProjectTypeRegistry } from '../project-ty
 
 const pexec = promisify(execFile);
 import type { ProjectContextCache } from './context-cache.js';
-import { WorkspaceEntryGoneError, type WorkspaceRegistry } from './registry.js';
+import { ProjectNestedError, WorkspaceEntryGoneError, type WorkspaceRegistry } from './registry.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
 
 export interface WorkspaceRoutesDeps {
@@ -206,7 +206,10 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       if (err instanceof ProjectPathModeError || err instanceof ProjectTypeError) {
         return res.status(400).json({ error: { code: err.code, message: err.message } });
       }
-      if (err instanceof ProjectPathError) {
+      // 2.1.89 (M31 `bzgfftsf`): inside another project, or around one — on both
+      // paths, before the registry is written (ASSUMPTION:dev-0602 — a 400 like
+      // the other path refusals).
+      if (err instanceof ProjectPathError || err instanceof ProjectNestedError) {
         return res.status(400).json({ error: { code: err.code, message: err.message } });
       }
       if (err instanceof WorkspaceEntryGoneError) return refuseEntryGone(res, err);

@@ -3219,6 +3219,28 @@ describe('runAgentTurn — no M10 / M15 prompt block without `pages` (2.1.89)', 
       fs.rmSync(cwd, { recursive: true, force: true });
     }
   });
+  it('[section:kt5gesnm] `<spec_language>` goes away with the `language` key: without `pages` the block is absent, with `pages` it renders', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const { writeConfig } = await import('../config.js');
+    const { projectCapabilitySet } = await import('../project-types/capabilities.js');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-lang-cap-turn-'));
+    try {
+      writeConfig(cwd, { language: 'Polish' });
+      const run = async (capabilities: ReadonlySet<string>) => {
+        hoisted.events = [{ type: 'result', sessionId: 's-lang' }];
+        const { deps } = makeDeps();
+        (deps as unknown as { cwd: string }).cwd = cwd;
+        (deps as unknown as { capabilities: ReadonlySet<string> }).capabilities = capabilities;
+        await runAgentTurn(deps, makeInput());
+        return String(hoisted.lastExecute?.systemPrompt);
+      };
+      expect(await run(projectCapabilitySet([]))).not.toContain('<spec_language>');
+      expect(await run(projectCapabilitySet(['pages']))).toContain('<spec_language>');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
 });
 
 /**

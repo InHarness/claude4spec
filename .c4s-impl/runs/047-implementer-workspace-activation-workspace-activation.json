@@ -1,0 +1,18 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "workspace-activation",
+  "portion": "workspace-activation",
+  "claimed": [
+    "post-api-workspace-projects",
+    "ac-aktywacja-projektu-wpisanego-recznie",
+    "ac-rejestracja-katalogu-ktory-zawiera-ka",
+    "ac-rejestracja-katalogu-lezacego-wewnatr",
+    "ac-projekt-zarejestrowany-ktory-nie-ma-c"
+  ],
+  "deviations": [],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}
