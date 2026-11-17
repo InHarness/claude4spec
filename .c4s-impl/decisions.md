@@ -194,3 +194,7 @@ Skipped / already done:
 - code-reader-context rev-0002: skipped — already fixed: `agentScope` passes `capabilities` to `resolveAgentTurnScope` (project-context.ts:1136, covered by context.codebase-agent-scope.route.test.ts).
 - codebase-type rev-0002 (`code-reader.ts:19`): skipped — already fixed in ask-codebase (the stale ASSUMPTION:dev-0900 note is gone).
 - codebase-type rev-0003 (rename of `CODE_ROOT_CAPABILITY_DECLARATION`): skipped — cosmetic; the literal is now shared, the declaration's name kept to avoid clashing with the string constant.
+
+## Orchestrator — system verification, round 1
+
+- The system verifier found 25 pre-window active criteria (not named by any unit's recipe) whose `verifies` points at an entity this window changed (`page-node`, `page-editor`, `chat-request`, `chat-thread`, `post-api-chat`, `c4s-tools-ask`) and that had no test on `main` either. No unit owns them, so `resume()` has none to reopen. Decision: one extra implementer run writes a `[ac-<slug>]` test per criterion (and fixes code if a test exposes a regression from this window); none is skiplisted. The system verifier then runs again.
