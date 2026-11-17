@@ -1,0 +1,3 @@
+
+## u1-m26-config-identity/p1-l4-l17 — AppConfigResponse wire type vs client view
+The DTO `app-config-response` is now the wire type in `src/shared/app-config.ts` (required: `name`, `configHash`, `onboarding`, `$schemaVersion`; `roots`, `writingStyle`, `language` optional — `pages`-gated). The server's `baseConfigResponse` is checked against it (`asAppConfigResponse`). The client keeps `ConfigResponse` (src/client/lib/api.ts) as its normalized view: `withRoots` fills the absent `pages`-gated keys (`roots` → `[]`, `writingStyle`/`writingStyleUnavailable`/`language` → `null`), so consumers keep their non-optional contract. `AppConfigResponse` in api.ts now re-exports the shared wire type instead of aliasing `ConfigResponse`.

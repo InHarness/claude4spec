@@ -12,6 +12,7 @@ import type {
 import type { PluginActivationState } from '../../shared/plugin-host/types.js';
 import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
+import type { AppConfigResponse } from '../../shared/app-config.js';
 import type { PluginMigrationInfo } from '../../shared/plugin-host/host-api.js';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
 import type {
@@ -305,8 +306,12 @@ export interface ConfigResponse {
   configHash: string;
 }
 
-/** 0.2.113: the spec's name for the `GET /api/config` shape. */
-export type AppConfigResponse = ConfigResponse;
+/**
+ * 0.2.113: the spec's name for the `GET /api/config` shape. 2.1.90: the wire
+ * contract lives in `src/shared/app-config.ts` (shared with the server);
+ * `ConfigResponse` is the client's view of it after `withRoots`.
+ */
+export type { AppConfigResponse };
 
 export interface ConfigPatch {
   name?: string;
@@ -383,16 +388,30 @@ export interface RenameRootResponse {
   configHash: string;
 }
 
-/** `ConfigResponse` as the server sends it: `roots` is a `pages`-gated key, stripped without `pages`. */
-type WireConfigResponse = Omit<ConfigResponse, 'roots'> & { roots?: Root[] };
+/** Keys of the response that depend on `pages` — optional in `AppConfigResponse`. */
+type PagesGatedKey = 'roots' | 'writingStyle' | 'writingStyleUnavailable' | 'language';
+
+/**
+ * `ConfigResponse` as the server sends it (2.1.90, `AppConfigResponse`): the
+ * `pages`-gated keys are stripped without `pages`.
+ */
+type WireConfigResponse = Omit<ConfigResponse, PagesGatedKey> & Pick<AppConfigResponse, PagesGatedKey>;
 
 /**
  * 2.1.89: a project without `pages` (e.g. `codebase`) gets no `roots` key — the
  * server strips it as inactive. The client reads it as "no user roots", so every
- * consumer keeps the `Root[]` contract.
+ * consumer keeps the `Root[]` contract. 2.1.90 (M26 `ournm78e`): the same holds
+ * for `writingStyle` and `language` (and the style's degraded-state signal) —
+ * absent reads as `null`, "no style" / "no language".
  */
 export function withRoots(body: WireConfigResponse): ConfigResponse {
-  return { ...body, roots: body.roots ?? [] };
+  return {
+    ...body,
+    roots: body.roots ?? [],
+    writingStyle: body.writingStyle ?? null,
+    writingStyleUnavailable: body.writingStyleUnavailable ?? null,
+    language: body.language ?? null,
+  };
 }
 
 export const configApi = {

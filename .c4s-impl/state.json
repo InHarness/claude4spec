@@ -79,13 +79,33 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u1-m26-config-identity/p1-l4-l17",
+          "layers": [
+            "L4",
+            "L10",
+            "L17"
+          ],
+          "slugs": [
+            "app-config-response",
+            "get-api-config",
+            "patch-api-config",
+            "ac-get-api-config-w-projekcie-typu-codeb"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "345f1f54f6c841c431de995169c33a27bcf31647",
+      "baseCommit": "345f1f54f6c841c431de995169c33a27bcf31647",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
@@ -241,7 +261,7 @@
         "u1-m26-config-identity",
         "u1-m31-prefix-middleware"
       ],
-      "startCommit": null
+      "startCommit": "345f1f54f6c841c431de995169c33a27bcf31647"
     },
     {
       "n": 2,
@@ -313,7 +333,7 @@
       "anchor": "oq23nb0j"
     }
   ],
-  "iteration": 0,
+  "iteration": 5,
   "entityTypes": [
     {
       "type": "ac",
@@ -345,5 +365,6 @@
       "version": 2
     }
   ],
-  "entityParts": []
+  "entityParts": [],
+  "baselineGreen": true
 }

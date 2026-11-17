@@ -4,11 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { configPath, loadOrCreateConfig, type Config } from '../config.js';
+import { configHash, configPath, loadOrCreateConfig, type Config } from '../config.js';
 import { resolveAgentPathScope } from '../services/agent-path-scope.js';
 import { RootRegistry } from '../roots/registry.js';
 import { configRouter } from './config.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
+import { WorkspaceRegistry } from '../workspace/registry.js';
+import { activateProjectDir } from '../workspace/bootstrap.js';
+import { CODEBASE_PROJECT_TYPE, SPEC_PROJECT_TYPE } from '../project-types/entries.js';
+import { projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
+import { APP_CONFIG_RESPONSE_FIELDS, APP_CONFIG_RESPONSE_REQUIRED } from '../../shared/app-config.js';
 
 // 0.1.103: deterministic stand-in for probePathScope so agent.pathScopeStrength
 // assertions don't depend on whether the CI/dev host actually has an OS sandbox
@@ -1083,5 +1088,98 @@ describe('GET /writing-styles — where a style comes from (0.2.57)', () => {
     expect([...new Set(sources)].filter((x) => !(SKILL_SOURCES as readonly string[]).includes(x))).toEqual([]);
     expect(sources).not.toContain('bundled');
     expect(res.body.active).toBe(STYLE);
+  });
+});
+
+/**
+ * 2.1.90 — M26 `ournm78e`, dto `app-config-response`: a key whose declarant requires
+ * no capability, the server-computed `configHash` and the file version `$schemaVersion`
+ * are in the GET/PATCH /config answer in EVERY project type; the capability-dependent
+ * keys (`roots`, `writingStyle`, `language` — all `pages`) are optional and absent
+ * where the project lacks the capability.
+ */
+describe('GET/PATCH /config — the identity fields in every project type (2.1.90, M26 ournm78e)', () => {
+  let dir: string;
+  let cwd: string;
+  let codebaseCaps: ProjectCapabilities;
+  const base = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+  const PAGES_GATED = ['roots', 'writingStyle', 'writingStyleUnavailable', 'language'] as const;
+
+  const appFor = (capabilities: ProjectCapabilities) =>
+    express()
+      .use(express.json())
+      .use(
+        configRouter({
+          cwd,
+          skillRegistry: { isSelectable: () => true, unselectableReason: () => '' } as unknown as SkillRegistry,
+          capabilities,
+        }),
+      );
+
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-identity-')));
+    cwd = path.join(dir, 'shop-backend');
+    fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
+    // A real Codebase activation: the file the server reads is the one it bootstrapped.
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    const result = activateProjectDir(registry, ws, cwd, { inputType: 'codebase' });
+    expect(result.type.entry.slug).toBe(CODEBASE_PROJECT_TYPE.slug);
+    codebaseCaps = result.type.capabilities;
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-get-api-config-w-projekcie-typu-codeb] GET /config in a Codebase project returns `name`, `$schemaVersion` and `configHash`', async () => {
+    expect(codebaseCaps.has('pages')).toBe(false);
+    const res = await request(appFor(codebaseCaps)).get('/config');
+    expect(res.status).toBe(200);
+    const raw = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { name: string; $schemaVersion: number };
+    expect(res.body.name).toBe(raw.name);
+    expect(typeof res.body.name).toBe('string');
+    expect(res.body.$schemaVersion).toBe(4);
+    expect(res.body.configHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(res.body.configHash).toBe(configHash(cwd));
+  });
+
+  it('[entity:get-api-config] [entity:app-config-response] GET /config answers 200 with the required AppConfigResponse fields in every project type; the `pages`-gated ones only with `pages`', async () => {
+    const codebase = await request(appFor(codebaseCaps)).get('/config');
+    expect(codebase.status).toBe(200);
+    for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in codebase.body, k).toBe(true);
+    expect(codebase.body.onboarding).toEqual({ completed: expect.any(Boolean) });
+    for (const k of PAGES_GATED) expect(k in codebase.body, k).toBe(false);
+
+    // The same router over a Spec project (`pages` present) answers the gated keys too.
+    fs.writeFileSync(
+      configPath(cwd),
+      JSON.stringify(
+        // `entities` and `elementsMenu` are answered as the file holds them — absent ⇒ omitted — so the file carries both.
+        { $schemaVersion: 4, name: 'demo', roots: [base], entities: ['endpoint'], elementsMenu: [{ type: 'endpoint' }] },
+        null,
+        2,
+      ) + '\n',
+    );
+    const spec = await request(appFor(projectCapabilitySet(SPEC_PROJECT_TYPE.capabilities))).get('/config');
+    expect(spec.status).toBe(200);
+    for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in spec.body, k).toBe(true);
+    for (const k of PAGES_GATED) expect(k in spec.body, k).toBe(true);
+    expect(spec.body.roots).toEqual([base]);
+    // Every DTO field is answered in a Spec project, which has every capability they need.
+    for (const k of APP_CONFIG_RESPONSE_FIELDS) expect(k in spec.body, k).toBe(true);
+  });
+
+  it('[entity:patch-api-config] [entity:app-config-response] PATCH /config in a Codebase project answers 200 with the required fields and without the `pages`-gated ones', async () => {
+    const res = await request(appFor(codebaseCaps)).patch('/config').send({ name: 'renamed', language: 'English' });
+    expect(res.status).toBe(200);
+    for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in res.body, k).toBe(true);
+    expect(res.body.name).toBe('renamed');
+    expect(res.body.$schemaVersion).toBe(4);
+    // The token is the post-write file's hash.
+    expect(res.body.configHash).toBe(configHash(cwd));
+    // `language` is not an active key here: skipped on write, absent in the answer.
+    for (const k of PAGES_GATED) expect(k in res.body, k).toBe(false);
+    const onDisk = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as Record<string, unknown>;
+    expect('language' in onDisk).toBe(false);
   });
 });

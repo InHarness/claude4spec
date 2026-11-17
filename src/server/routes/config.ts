@@ -24,6 +24,7 @@ import {
 import { indexStatusRouter } from './index-status.js';
 import type { ProjectionStatusRegistry } from '../services/projection-status.js';
 import type { ContextInvalidation, Root } from '../../shared/types.js';
+import type { AppConfigResponse } from '../../shared/app-config.js';
 import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { resolveAgentPathScope } from '../services/agent-path-scope.js';
@@ -182,6 +183,16 @@ function hardSandboxState(
   return { required: true, refused };
 }
 
+/**
+ * 2.1.90 (M26 `ournm78e`, dto `app-config-response`): the base body is checked
+ * against the response contract — its required fields (`name`, `onboarding`,
+ * `$schemaVersion`, `configHash`) are answered in every project type, since no
+ * capability gates them; the fields other modules add ride along untouched.
+ */
+function asAppConfigResponse<T extends AppConfigResponse>(body: T): T {
+  return body;
+}
+
 function baseConfigResponse(
   c: NormalizedConfig,
   cwd: string,
@@ -237,7 +248,7 @@ function baseConfigResponse(
     escapeSurfaces: [...new Set(gatingReports.flatMap((r) => r.escapeSurfaces))],
   };
 
-  return {
+  return asAppConfigResponse({
     name: c.name,
     // 2.1.77 (M57 `y47yl4xt`): the project's fixed type; absent in the file ⇒ `spec`.
     projectType: c.projectType,
@@ -309,7 +320,7 @@ function baseConfigResponse(
      * never accepted in a PATCH body.
      */
     configHash: configHash(cwd),
-  };
+  });
 }
 
 /** Structural equality of two JSON values (a `fixed` field's sent vs stored value). */
