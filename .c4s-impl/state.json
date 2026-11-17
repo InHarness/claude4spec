@@ -79,7 +79,7 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "verified",
+      "status": "in-progress",
       "portions": [
         {
           "name": "u1-m26-config-identity/p1-l4-l17",
@@ -94,14 +94,20 @@
             "patch-api-config",
             "ac-get-api-config-w-projekcie-typu-codeb"
           ],
-          "status": "implemented",
+          "status": "pending",
           "rounds": 1,
           "partial": 0,
-          "only": [],
-          "uncovered": []
+          "only": [
+            {
+              "slug": "patch-api-config"
+            }
+          ],
+          "uncovered": [
+            "patch-api-config"
+          ]
         }
       ],
-      "startCommit": "345f1f54f6c841c431de995169c33a27bcf31647",
+      "startCommit": "cff66d8b7b4bccffbeb1e5763b7920d1482035e3",
       "baseCommit": "345f1f54f6c841c431de995169c33a27bcf31647",
       "rounds": {
         "review": 0,
@@ -366,7 +372,7 @@
       "anchor": "oq23nb0j"
     }
   ],
-  "iteration": 15,
+  "iteration": 16,
   "entityTypes": [
     {
       "type": "ac",
