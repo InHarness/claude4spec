@@ -1,2 +1,0 @@
-# workspace-activation — non-blocking findings
-- **rev-0003** `src/server/workspace/registry.ts:151` — assertNotNested treats a canonically equal directory as 'a reuse of that record'. registerProject, however, looks up the reused record with findProjectByCwd / path.resolve, which is not canonical. A symlink alias of a registered project, or a different letter case on a case-insensitive volume, gets past both checks and mints a second record for the same directory. Either do the reuse lookup on canonical paths or make the comment match what the code does.
