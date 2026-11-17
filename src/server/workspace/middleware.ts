@@ -22,7 +22,9 @@ export function projectNotInWorkspaceMessage(ws: WorkspaceRecord, id: string): s
  *
  * - unknown id → 404 PROJECT_NOT_IN_WORKSPACE, before any handler — and the
  *   same refusal for a request that waited for a project detached meanwhile
- *   (M31 `xocjjal4`)
+ *   (M31 `xocjjal4`). 2.1.90: this envelope is what the health-check of every
+ *   `server-delegating` `c4s` command (M11 `euyb84yv`) reads as "the server
+ *   does not serve this project in this workspace" — keep its status and code.
  * - failed build → 500 PROJECT_BUILD_FAILED for that project only, the cause
  *   in the envelope's message; the process keeps serving the rest
  */

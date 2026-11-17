@@ -97,4 +97,18 @@ describe('M31 l4txpfx0 — the client composes the address by replacing /api/ wi
     // Not the config payload: no route behind the prefix answered.
     expect(res.body?.name).toBeUndefined();
   });
+
+  it('[section:l4txpfx0] a project-id outside this instance\'s workspace → 404 PROJECT_NOT_IN_WORKSPACE before any handler — the envelope the server-delegating health-check (M11) reads as «server does not serve this project in this workspace»', async () => {
+    const res = await request(app()).get('/api/projects/beta/config');
+    expect(res.status).toBe(404);
+    // The c4s error envelope, not an Express default 404 and not a config payload.
+    expect(res.body.error?.code).toBe('PROJECT_NOT_IN_WORKSPACE');
+    expect(res.body.error?.message).toContain("'beta'");
+    expect(res.body.error?.message).toContain('available ids: alpha');
+    expect(res.body?.name).toBeUndefined();
+    // The same id composed the way the client composes any project route answers alike.
+    const viaClient = await request(app()).get(await clientUrlFor('/api/config', 'beta'));
+    expect(viaClient.status).toBe(404);
+    expect(viaClient.body.error?.code).toBe('PROJECT_NOT_IN_WORKSPACE');
+  });
 });
