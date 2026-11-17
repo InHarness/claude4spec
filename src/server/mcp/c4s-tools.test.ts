@@ -222,7 +222,7 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
     // The entity's `description` goes into the tool definition word for word.
     expect(ask!.description).toBe(ASK_TOOL_DESCRIPTION);
     expect(ask!.description).toContain(
-      "The peer answers read-only: it never edits the peer's pages or entities. To get a change into the peer's specification — including a project you use as a skill — ask for it: the peer leaves a plan on its side and the answer names that plan's path; nothing changes until the peer's author applies it.",
+      "The peer answers read-only: it never edits the peer's pages or entities. To get a change into the peer's specification — including a project you use as a skill — ask for it: if the peer's consultation can plan, it leaves a plan on its side and the answer names that plan's path; a peer that cannot plan, such as a code project, only answers. Nothing changes on the peer's side until the peer's author applies a plan.",
     );
     // 2.1.8 told the caller not to ask the peer for any write; 2.1.9 sends a change request there.
     expect(ask!.description).not.toContain('do not reach for this tool to make the other side write');
@@ -337,7 +337,7 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
       expect(toolAdmittedByProfile('ask', write), write).toBe(false);
     }
     expect(INTERACTION_RULES.ask).toContain('A request to CHANGE this specification ends with a plan, never with an edit');
-    expect(ASK_TOOL_DESCRIPTION).toContain('the peer leaves a plan on its side');
+    expect(ASK_TOOL_DESCRIPTION).toContain('it leaves a plan on its side and the answer names that plan\'s path');
   });
 });
 

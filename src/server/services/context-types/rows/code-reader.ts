@@ -17,9 +17,10 @@
  *   so the turn runs under the hard sandbox (M05 `lr7b5blv`).
  * - `Zadania w tle: wyłączone` — no built-ins, so nothing starts background work.
  * - The consultation conditions of M44 `8rnqx0vu` hold: classes ⊆ {read, plan},
- *   no consultation server, posture `niedostępna`. ASSUMPTION:dev-0900 — `ask`
- *   (M11) carries no capability requirement, so a type with `code-root` and without
- *   `pages` would have two consultation values; no host type has `code-root` yet.
+ *   no consultation server, posture `niedostępna`. `ask` (M11) requires `pages`,
+ *   so in a project with `code-root` and without `pages` (Codebase) `code_reader`
+ *   is the one consultation value: a consultation of that project runs here and,
+ *   having no `plan` class, answers without a plan line (`routes/threads.ts`).
  */
 import { CODE_READER_COMPOSITION } from '../../system-prompt/compositions/code-reader.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';

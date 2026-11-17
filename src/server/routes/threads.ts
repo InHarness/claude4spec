@@ -13,17 +13,19 @@ import { checkSelectableModel, isAdaptiveAlias } from './models.js';
 import { assertKnownContextType } from '../services/chat-context.js';
 import {
   assertPlanModeAvailable,
+  CONTEXT_TYPE_REGISTRY,
   consultationRowOf,
   defaultRowOf,
   newThreadRowOf,
   opensNewThread,
+  rowOperationClasses,
   rowsOfRegistry,
 } from '../services/context-types/registry.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
 import { finalizeAskAnswer, plansLeftByTurn, snapshotPlans } from '../services/ask-answer.js';
 import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from './headless-user-input.js';
-import type { ChatThreadDetail } from '../../shared/entities.js';
+import type { ChatContextType, ChatThreadDetail } from '../../shared/entities.js';
 
 export function threadsRouter(deps: AgentTurnDeps): Router {
   const router = Router();
@@ -291,7 +293,13 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       // THREAD (`chat_thread.consultation`), not of a value — the same value
       // opened by a user gets its answer unchanged.
       const isConsultation = chat.isConsultationThread(thread.id);
-      const plansBefore = isConsultation ? snapshotPlans(deps.planService) : undefined;
+      // 2.1.89 (M11 `6exnmup9`, MCP `c4s-tools-ask`): only a consultation whose
+      // value can plan (`Klasy operacji` ∋ `plan`) reports a plan. A value that
+      // cannot — `code_reader`, the consultation of a Codebase project — only
+      // answers: no plan line, whatever the plans directory holds.
+      const threadRow = CONTEXT_TYPE_REGISTRY[thread.contextType as ChatContextType];
+      const consultationPlans = isConsultation && !!threadRow && rowOperationClasses(threadRow).has('plan');
+      const plansBefore = isConsultation ? snapshotPlans(consultationPlans ? deps.planService : undefined) : undefined;
 
       const result = await runAgentTurn(deps, {
         thread,
@@ -320,7 +328,7 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
         result.answer = finalizeAskAnswer({
           answer: result.answer,
           projectDir: deps.cwd,
-          plansRootDir: deps.planService?.rootDir,
+          plansRootDir: consultationPlans ? deps.planService?.rootDir : undefined,
           plansLeft: plansLeftByTurn(plansBefore, plansAfter),
         });
       }

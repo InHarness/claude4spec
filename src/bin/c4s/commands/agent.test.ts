@@ -273,3 +273,60 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
     expect(calls).toHaveLength(0);
   });
 });
+
+/**
+ * 2.1.89 (cli-command `agent`, M11 `vmyqprmc`) — the record speaks of the
+ * project's default value, not of `chat`, and `--plan` works only in a project
+ * with plans. The command reads no project type: in a project without plans
+ * (a Codebase project, M10 not mounted) the plan attach has no route, and the
+ * command ends with `NOT_FOUND` before any turn.
+ */
+describe('c4s agent — the default value and --plan in a project without plans (2.1.89)', () => {
+  const run = (argv: string[]) => runAgentCmd(parseArgs(argv));
+  const SERVER = ['--server', 'http://localhost:9999', '--project', 'peer'];
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('[entity:cli-command/agent] `--patch` without `--ct` (the default value) → INVALID_ARGS, fix: pass --ct patch, before any request', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    await expect(run(['agent', 'msg', '--patch', 'p.md'])).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+      message: expect.stringMatching(/needs --ct patch \(got the default value\)/),
+      hint: 'pass --ct patch',
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('[entity:cli-command/agent] `--plan` with a `--ct` other than the default value → INVALID_ARGS, also a value of a project without plans', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    for (const ct of ['code_reader', 'ask']) {
+      await expect(run(['agent', 'msg', '--plan', 'p.md', '--ct', ct])).rejects.toMatchObject({
+        code: 'INVALID_ARGS',
+        message: expect.stringMatching(new RegExp(`default value.*--ct ${ct} does not go with it`)),
+      });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('[entity:cli-command/agent] `--plan` in a project without plans ends with NOT_FOUND (no route), and no turn runs', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(String(url));
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        if (String(url).endsWith('/config')) return reply(200, { name: 'peer', roots: [], writingStyle: null, onboarding: {} });
+        // No plans in this project: the attach route is not mounted.
+        return reply(404, { error: { code: 'NOT_FOUND', message: 'no route' } });
+      }),
+    );
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await expect(run(['agent', 'msg', '--plan', 'p.md', ...SERVER])).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(urls.some((u) => /\/artifacts\/plan\/p\.md\/threads$/.test(u))).toBe(true);
+    expect(urls.some((u) => u.endsWith('/ask'))).toBe(false);
+  });
+});

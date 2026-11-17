@@ -18,8 +18,8 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  * before the final answer. Cienki wrapper nad `runAgent(...)`; warstwa CLI to
  * parsowanie flag, mapowanie kodow bledow na `CliError`, formatowanie outputu.
  *
- *   c4s agent "<msg>" --ct chat
- *   c4s agent "<msg>" --plan <planPath>        # new executor thread on an existing plan (—ct not needed)
+ *   c4s agent "<msg>"                          # a fresh thread of the default value (`Wejście: domyślny`)
+ *   c4s agent "<msg>" --plan <planPath>        # new executor thread on an existing plan, only in a project with plans (—ct not needed)
  *   c4s agent "<msg>" --ct patch --patch <path>  # new patch thread on an existing patch (2.1.74)
  *   c4s agent "<msg>" --ct ask                 # an `ask` thread opened directly (not a consultation)
  *   c4s agent "<msg>" --ct <value>             # any value of the project's context-type registry
@@ -35,7 +35,7 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
 export async function runAgentCmd(args: ParsedArgs): Promise<void> {
   const message = args.positional[0];
   if (!message || !message.trim()) {
-    throw new CliError('INVALID_ARGS', 'message is required: c4s agent "<msg>" --ct chat');
+    throw new CliError('INVALID_ARGS', 'message is required: c4s agent "<msg>"');
   }
 
   const threadId = optionalString(args, 'thread');
@@ -76,7 +76,7 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
   if (patchPath !== undefined) {
     // 2.1.74 — `--patch` founds a NEW patch thread on an existing patch: it is
     // one of four mutually exclusive ways to pick the thread, and needs
-    // `--ct patch` (the default `chat` does not do). `runAgent` re-checks.
+    // `--ct patch` (the project's default value does not do). `runAgent` re-checks.
     const others = [
       threadId ? '--thread' : null,
       briefPath !== undefined ? '--brief' : null,
@@ -92,14 +92,21 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
     if (ct !== 'patch') {
       throw new CliError(
         'INVALID_ARGS',
-        `--patch opens a patch thread; it needs --ct patch (got --ct ${ct ?? 'chat'})`,
+        `--patch opens a patch thread; it needs --ct patch (got ${ct !== undefined ? `--ct ${ct}` : 'the default value'})`,
         'pass --ct patch',
       );
     }
   } else if (planPath !== undefined) {
-    // Plan mode always creates a NEW chat thread, so continuation, a brief or
-    // another context make no sense with it. `runAgent` re-checks the same
-    // (it is the shared library); here only for the CLI-worded messages.
+    // Plan mode always creates a NEW thread of the default value, so
+    // continuation, a brief or another context make no sense with it. `runAgent`
+    // re-checks the same (it is the shared library); here only for the
+    // CLI-worded messages.
+    // 2.1.89 (M11 `vmyqprmc`, cli-command `agent`): `--plan` works only in a
+    // project with plans. The CLI reads no project type: a project without
+    // plans answers the attach with no route and no plan, `NOT_FOUND`. The value
+    // `--plan` founds is `Wejście: domyślny` of a project with plans, `chat` in
+    // every such registry (`PlanService.attachThreadToPlan` founds it). This is
+    // also the one `--ct` that goes with `--plan`.
     if (threadId) {
       throw new CliError(
         'INVALID_ARGS',
@@ -110,7 +117,10 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
       throw new CliError('INVALID_ARGS', '--plan does not go with --brief');
     }
     if (ct !== undefined && ct !== 'chat') {
-      throw new CliError('INVALID_ARGS', `--plan opens a chat thread; --ct ${ct} does not go with it`);
+      throw new CliError(
+        'INVALID_ARGS',
+        `--plan opens a thread of the default value (chat); --ct ${ct} does not go with it`,
+      );
     }
   } else if (!threadId) {
     // Early CLI-level validation (livelier hints) ograniczona do samego `--ct`.

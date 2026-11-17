@@ -1,5 +1,5 @@
 {
-  "iteration": 92,
+  "iteration": 99,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -92,7 +92,7 @@
         "ask-codebase",
         "codebase-ui"
       ],
-      "startCommit": null
+      "startCommit": "61c440c272f27fbdc8abb29622c5da27927ba1a7"
     }
   ],
   "units": [
@@ -2357,16 +2357,38 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "ask-codebase",
+          "slugs": [
+            "c4s-tools-ask",
+            "agent",
+            "ac-konsultacja-projektu-codebase-biegnie",
+            "ac-konsultacja-projektu-typu-codebase-zw",
+            "ac-gdy-tura-peera-konczy-sie-bledem-sand"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L15",
+            "L19"
+          ]
+        }
+      ],
+      "startCommit": "61c440c272f27fbdc8abb29622c5da27927ba1a7",
+      "baseCommit": "61c440c272f27fbdc8abb29622c5da27927ba1a7",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "wave": 8
+      "wave": 8,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "codebase-ui",

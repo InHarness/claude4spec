@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseArgs } from '../args.js';
 import { runAsk_cli } from './ask.js';
-import { consultationContextType } from '../../../server/services/context-types/registry.js';
+import path from 'node:path';
+import { consultationContextType, projectContextTypeRows } from '../../../server/services/context-types/registry.js';
+import { CODEBASE_PROJECT_TYPE } from '../../../server/project-types/entries.js';
+import { AgentTurnError, SANDBOX_REQUIRED_MESSAGE } from '../../../shared/agent-turn.js';
 import { startConsultationPeer, type ConsultationPeer } from '../../../../tests/helpers/consultation-peer.js';
 
 /**
@@ -129,5 +132,85 @@ describe('c4s ask — the consultation entry (2.1.88)', () => {
     await expect(ask(peer)).rejects.toMatchObject({ code: 'PROJECT_WITHOUT_CONSULTATION' });
     expect(peer.threads()).toHaveLength(0);
     expect(turnMock).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 2.1.89 (M11 `6exnmup9`, MCP `c4s-tools-ask`) — consulting a Codebase project.
+ * Its registry is the one its type's capability set gives (`code-root`, no
+ * `pages`): `ask` requires `pages`, so the consultation value is `code_reader`,
+ * a value that cannot plan — its consultation only answers. And a peer turn
+ * refused by the hard-sandbox gate (M05 `lr7b5blv`) reaches the caller as that
+ * code, not as an answer.
+ */
+describe('c4s ask — a Codebase peer (2.1.89)', () => {
+  let peer: ConsultationPeer | undefined;
+  let stdout: string[];
+  let writeSpy: ReturnType<typeof vi.spyOn> | undefined;
+  const codebaseRegistry = () =>
+    projectContextTypeRows(new Set(CODEBASE_PROJECT_TYPE.capabilities)).map((r) => r.value);
+
+  beforeEach(() => {
+    turnMock.mockClear();
+    stdout = [];
+    writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
+      stdout.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write);
+  });
+  afterEach(async () => {
+    writeSpy?.mockRestore();
+    await peer?.close();
+    peer = undefined;
+  });
+
+  const ask = (p: ConsultationPeer) =>
+    runAsk_cli(parseArgs(['ask', 'Where is the retry policy implemented?', '--server', p.url, '--project', p.projectId]));
+
+  it('[ac:ac-konsultacja-projektu-codebase-biegnie] the consultation of a Codebase project runs in the value `code_reader`', async () => {
+    peer = await startConsultationPeer({ contextTypes: codebaseRegistry() });
+    await ask(peer);
+
+    const rows = peer.threads();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.context_type).toBe('code_reader');
+    expect(rows[0]!.consultation).toBe(1);
+    // The turn ran on that thread, in that value.
+    expect(turnMock).toHaveBeenCalledTimes(1);
+    expect(turnMock.mock.calls[0]![1].thread.id).toBe(rows[0]!.id);
+  });
+
+  it('[ac:ac-konsultacja-projektu-typu-codebase-zw] the consultation of a Codebase project answers without a `Plan:` line, even when a plan changed during the turn', async () => {
+    let plans = [{ path: 'older-plan.md', hash: 'h-old' }];
+    peer = await startConsultationPeer({
+      contextTypes: codebaseRegistry(),
+      planService: (dir) => ({ rootDir: path.join(dir, '.claude4spec', 'plans'), listPlans: () => plans.map((p) => ({ ...p })) }),
+    });
+    const peerDir = peer.dir;
+    turnMock.mockImplementationOnce(async (_deps: unknown, input: { thread: { id: string } }) => {
+      // Something changes the plans root while the turn runs — the turn did not leave it.
+      plans = [...plans, { path: 'rename-the-endpoint.md', hash: 'h-new' }];
+      return { threadId: input.thread.id, answer: `The retry policy is in ${path.join(peerDir, 'src', 'retry.ts')}.`, messages: [] };
+    });
+
+    await ask(peer);
+
+    const printed = JSON.parse(stdout.join('')) as { threadId: string; answer: string };
+    expect(printed.answer).not.toMatch(/^Plan:/m);
+    expect(printed.answer).not.toContain('rename-the-endpoint.md');
+    // The answer is still the peer's operation answer: its directory is scrubbed.
+    expect(printed.answer).toBe('The retry policy is in src/retry.ts.');
+  });
+
+  it('[ac:ac-gdy-tura-peera-konczy-sie-bledem-sand] a peer turn that ends with SANDBOX_REQUIRED makes `c4s ask` end with that code, not with an answer', async () => {
+    peer = await startConsultationPeer({ contextTypes: codebaseRegistry() });
+    turnMock.mockImplementationOnce(async () => {
+      throw new AgentTurnError('SANDBOX_REQUIRED', `${SANDBOX_REQUIRED_MESSAGE} The sandbox degraded during the turn.`);
+    });
+
+    await expect(ask(peer)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    // Nothing was printed as an answer.
+    expect(stdout.join('')).toBe('');
+    expect(turnMock).toHaveBeenCalledTimes(1);
   });
 });

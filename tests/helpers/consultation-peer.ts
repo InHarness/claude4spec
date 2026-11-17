@@ -27,6 +27,8 @@ import type { ChatContextType } from '../../src/shared/entities.js';
 export interface ConsultationPeer {
   url: string;
   port: number;
+  /** The peer project's directory (`AgentTurnDeps.cwd`). */
+  dir: string;
   projectId: string;
   db: Database.Database;
   chat: ChatService;
@@ -36,7 +38,15 @@ export interface ConsultationPeer {
 }
 
 export async function startConsultationPeer(
-  opts: { projectId?: string; contextTypes?: readonly ChatContextType[] } = {},
+  opts: {
+    projectId?: string;
+    contextTypes?: readonly ChatContextType[];
+    /**
+     * The peer's plans root, as `PlanService` exposes it to the turn route; given
+     * the peer directory, so a test can stand a plans root inside it.
+     */
+    planService?: (dir: string) => { rootDir: string; listPlans(): Array<{ path: string; hash: string }> };
+  } = {},
 ): Promise<ConsultationPeer> {
   const projectId = opts.projectId ?? 'peer';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-consultation-peer-'));
@@ -51,6 +61,7 @@ export async function startConsultationPeer(
     cwd: dir,
     roots: [],
     ...(opts.contextTypes ? { contextTypes: opts.contextTypes } : {}),
+    ...(opts.planService ? { planService: opts.planService(dir) } : {}),
   } as unknown as AgentTurnDeps;
 
   const app = express().use(express.json());
@@ -68,6 +79,7 @@ export async function startConsultationPeer(
   return {
     url: `http://localhost:${port}`,
     port,
+    dir,
     projectId,
     db,
     chat,

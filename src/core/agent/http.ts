@@ -56,6 +56,10 @@ export type AgentErrorCode =
   | 'RESUME_CONFIG_LOCKED'
   | 'AGENT_UNAVAILABLE'
   | 'AGENT_ERROR'
+  // 2.1.89 (M05 `lr7b5blv`) — HTTP 400 from the peer's turn endpoint: the turn's
+  // base is on its deny-list and the hard sandbox is missing or degraded (a
+  // Codebase peer's `code_reader` turn). Propagated as is, never as an answer.
+  | 'SANDBOX_REQUIRED'
   | 'TIMEOUT'
   | 'IDLE_TIMEOUT'
   | 'ABORTED'

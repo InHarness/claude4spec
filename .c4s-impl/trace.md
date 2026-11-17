@@ -118,3 +118,9 @@ ac-aktywacja-projektu-typu-codebase-nie → src/server/project-types/entries.ts
 ac-rejestr-projektu-typu-codebase-ma-dok → src/server/services/context-types/rows/ask.ts
 ac-watek-zalozony-bez-wskazania-typu-kon → src/server/routes/threads.ts
 ac-blok-project-type-w-prompcie-projektu → src/server/services/system-prompt/blocks/m57-project-types.ts
+## ask-codebase
+c4s-tools-ask → src/server/mcp/c4s-tools.ts
+agent → src/bin/c4s/commands/agent.ts
+ac-konsultacja-projektu-codebase-biegnie → src/server/routes/threads.ts
+ac-konsultacja-projektu-typu-codebase-zw → src/server/routes/threads.ts
+ac-gdy-tura-peera-konczy-sie-bledem-sand → src/bin/c4s/commands/ask.ts

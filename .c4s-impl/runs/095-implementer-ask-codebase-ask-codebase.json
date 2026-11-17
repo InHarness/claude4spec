@@ -1,0 +1,18 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "ask-codebase",
+  "portion": "ask-codebase",
+  "claimed": [
+    "c4s-tools-ask",
+    "agent",
+    "ac-konsultacja-projektu-codebase-biegnie",
+    "ac-konsultacja-projektu-typu-codebase-zw",
+    "ac-gdy-tura-peera-konczy-sie-bledem-sand"
+  ],
+  "deviations": [],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}
