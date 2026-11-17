@@ -5,11 +5,13 @@
  */
 
 import { TOOL_GROUPS, type ToolGroup } from '@inharness-ai/agent-adapters';
-import type { ChatContextType } from '../../../shared/entities.js';
+import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.js';
+import { DomainError } from '../tags.js';
 import type { OperationClass } from '../../operations/catalog.js';
 import { ASK_ROW } from './rows/ask.js';
 import { BRIEF_ROW } from './rows/brief.js';
 import { CHAT_ROW } from './rows/chat.js';
+import { CODE_READER_ROW } from './rows/code-reader.js';
 import { PATCH_ROW } from './rows/patch.js';
 import { rowRequiredCapabilities, type ContextTypeRow } from './row.js';
 
@@ -20,7 +22,7 @@ const ALL_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'write', 'brie
 export const CONSULTATION_SERVER = 'c4s-tools';
 
 /** The contributed rows, in registry order. */
-export const CONTEXT_TYPE_ROWS: readonly ContextTypeRow[] = [CHAT_ROW, BRIEF_ROW, PATCH_ROW, ASK_ROW];
+export const CONTEXT_TYPE_ROWS: readonly ContextTypeRow[] = [CHAT_ROW, BRIEF_ROW, PATCH_ROW, ASK_ROW, CODE_READER_ROW];
 
 /** The code map, keyed by value. */
 export const CONTEXT_TYPE_REGISTRY: Readonly<Record<ChatContextType, ContextTypeRow>> = Object.fromEntries(
@@ -117,6 +119,43 @@ export function effectivePlanMode(row: ContextTypeRow, threadPlanMode: boolean):
       return false;
     default:
       return threadPlanMode;
+  }
+}
+
+/**
+ * 2.1.89 (dto `chat-thread` `planPosture`) — the row's `Postura` as the client
+ * reads it: `tracks` (follows the thread flag), `pinned`, `unavailable`.
+ */
+export function planPostureOf(row: ContextTypeRow): ChatPlanPosture {
+  switch (row.posture.kind) {
+    case 'pinned':
+      return 'pinned';
+    case 'unavailable':
+      return 'unavailable';
+    default:
+      return 'tracks';
+  }
+}
+
+/** The code of the refusal below (M05 `yazwev1g`). */
+export const PLAN_MODE_UNAVAILABLE = 'PLAN_MODE_UNAVAILABLE';
+
+/**
+ * 2.1.89 (M05 `yazwev1g`, M44 `zvy49ysg`) — posture `niedostępna` refuses plan
+ * mode on input: `planMode: true` for a thread of such a value — a turn, a thread
+ * change, a fresh transagent child — is `PLAN_MODE_UNAVAILABLE` (400), and the
+ * flag is not written. `false`/absent always passes. Values the code map does not
+ * know pass here; they are refused by their own guard.
+ */
+export function assertPlanModeAvailable(contextType: string, planMode: boolean | undefined): void {
+  if (planMode !== true) return;
+  const row = (CONTEXT_TYPE_REGISTRY as Record<string, ContextTypeRow | undefined>)[contextType];
+  if (row && row.posture.kind === 'unavailable') {
+    throw new DomainError(
+      PLAN_MODE_UNAVAILABLE,
+      `plan mode is unavailable in a '${contextType}' thread: ${row.posture.reason}`,
+      'send planMode: false (or omit it); this context type has no plan mode',
+    );
   }
 }
 

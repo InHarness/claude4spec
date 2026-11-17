@@ -1189,7 +1189,7 @@ export async function runAgentTurn(
     // `roots[]` moves it mid-session — a change of a locked field is refused on resume
     // instead (`checkResumeConfigLock`), and a change of `roots[]` waits for a new thread.
     const resolvedPathScope = withSessionScope(
-      resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots }),
+      resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities }),
       session,
     );
     /**

@@ -1,5 +1,5 @@
 {
-  "iteration": 66,
+  "iteration": 72,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -70,7 +70,7 @@
       "units": [
         "code-reader-context"
       ],
-      "startCommit": null
+      "startCommit": "9d3fff7da954587b8243af31edc7b36fae352f2d"
     },
     {
       "n": 6,
@@ -1955,16 +1955,50 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "code-reader-context",
+          "slugs": [
+            "chat-request",
+            "chat-thread",
+            "patch-thread-request",
+            "post-api-chat",
+            "patch-api-threads-id",
+            "transagent-tools-runtransagent",
+            "m62-requires-m44",
+            "m62-requires-m05",
+            "m62-requires-m53",
+            "ac-planmode-true-w-watku-wartosci-o-post",
+            "ac-popover-ustawien-modelu-pokazuje-togg",
+            "ac-gdy-activethread-lastsessionid-null-k",
+            "ac-w-watku-wartosci-code-reader-popover",
+            "ac-sonda-egzekwowalnosci-przed-dispatche",
+            "ac-rejestr-projektu-specyfikacji-ma-te-s",
+            "ac-natywny-subagent-w-turze-code-reader",
+            "ac-gdy-czlowiek-przelaczy-galaz-w-trakci"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L15",
+            "L19"
+          ]
+        }
+      ],
+      "startCommit": "9d3fff7da954587b8243af31edc7b36fae352f2d",
+      "baseCommit": "9d3fff7da954587b8243af31edc7b36fae352f2d",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "wave": 5
+      "wave": 5,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "code-reader-prompt",

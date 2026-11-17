@@ -3,7 +3,7 @@ import { restError } from '../operations/envelope.js';
 import { httpStatusForCode, STATUS_FOR_TURN_ERROR } from '../operations/error-codes.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { assertKnownContextType } from '../services/chat-context.js';
-import { defaultRowOf, rowsOfRegistry } from '../services/context-types/registry.js';
+import { PLAN_MODE_UNAVAILABLE, assertPlanModeAvailable, defaultRowOf, rowsOfRegistry } from '../services/context-types/registry.js';
 import { nanoid } from 'nanoid';
 import {
   architectureCapabilities,
@@ -213,6 +213,22 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       });
       if (notSelectable) return res.status(400).json(notSelectable);
 
+      // 2.1.89 (M05 `yazwev1g`, dto `chat-request` `planMode`): in a thread of a value
+      // with posture `niedostępna` (an existing one, or the `domyślny` value a new
+      // thread would get), `planMode: true` is `400 PLAN_MODE_UNAVAILABLE` — before a
+      // thread is created, the flag is written or the turn starts.
+      try {
+        assertPlanModeAvailable(
+          existingThread?.contextType ?? defaultRowOf(rowsOfRegistry(deps.contextTypes)).value,
+          planModeArg,
+        );
+      } catch (err) {
+        if (err instanceof DomainError && err.code === PLAN_MODE_UNAVAILABLE) {
+          return res.status(httpStatusForCode(PLAN_MODE_UNAVAILABLE)).json(restError(err.code, err.message, err.hint));
+        }
+        throw err;
+      }
+
       // 2.1.89 (M05 `lr7b5blv`): the pre-dispatch sandbox gate. A turn whose base
       // stands on its deny-list needs the hard sandbox; an architecture without a
       // native one in its static capability is refused here, before the stream
@@ -221,7 +237,7 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       const sandboxRefusal = sandboxRequiredRefusal(
         TURN_ARCHITECTURE,
         withSessionScope(
-          resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots }),
+          resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities }),
           existingThread?.lastSessionId ? parseSessionConfigSnapshot(snapshotJson) : null,
         ),
         deps.cwd,

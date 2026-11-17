@@ -85,3 +85,20 @@ ac-drzewo-korzenia-kodu-nie-pokazuje-sci → src/server/roots/namespace.ts
 ac-drzewo-korzenia-kodu-pokazuje-katalog → src/server/roots/namespace.ts
 ac-po-dopisaniu-wzorca-do-gitignore-pasu → src/server/workspace/root-registry-runtime.ts
 ac-zmiana-pliku-gitignore-korzenia-ktore → src/server/workspace/root-registry-runtime.ts
+## code-reader-context
+chat-request → src/server/routes/chat.ts
+chat-thread → src/shared/entities.ts
+chat-thread → src/server/services/chat.ts
+patch-thread-request → src/server/routes/threads.ts
+post-api-chat → src/server/routes/chat.ts
+patch-api-threads-id → src/server/routes/threads.ts
+transagent-tools-runtransagent → src/server/mcp/transagent-tools.ts
+transagent-tools-runtransagent → src/server/services/transagent-dispatcher.ts
+ac-planmode-true-w-watku-wartosci-o-post → src/server/services/context-types/registry.ts
+ac-w-watku-wartosci-code-reader-popover → src/client/chat/ChatOverlay.tsx
+ac-popover-ustawien-modelu-pokazuje-togg → src/client/chat/ChatOverlay.tsx
+ac-sonda-egzekwowalnosci-przed-dispatche → src/server/services/agent-tool-posture.ts
+ac-natywny-subagent-w-turze-code-reader → src/server/services/context-types/rows/code-reader.ts
+ac-natywny-subagent-w-turze-code-reader → src/server/services/agent-execution-scope.ts
+ac-rejestr-projektu-specyfikacji-ma-te-s → src/server/services/context-types/rows/chat.ts
+ac-gdy-czlowiek-przelaczy-galaz-w-trakci → src/server/mcp/code-tools.ts

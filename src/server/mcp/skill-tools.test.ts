@@ -509,7 +509,7 @@ describe('skill-tools — load_skill_file', () => {
     // registry. A project without `briefs` registers chat and ask only, so a
     // Host API value it lacks (`brief`) is unknown there — refused, the message
     // naming the registry's rows — while each of its own values answers.
-    const narrow = new SkillResolver(registry, tmp, contextTypesFor({ has: (c) => c !== 'briefs' }));
+    const narrow = new SkillResolver(registry, tmp, contextTypesFor({ has: (c) => c !== 'briefs' && c !== 'code-root' }));
     expect(narrow.contextTypes).toEqual(['chat', 'ask']);
     const outside = refusalOf(narrow, 'brief');
     expect(outside?.code).toBe('INVALID_ARGUMENT');

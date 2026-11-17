@@ -5305,3 +5305,81 @@ describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.
     expect(hoisted.lastExecute).not.toBeNull();
   });
 });
+
+/**
+ * 2.1.89 (unit code-reader-context) — the `code_reader` turn: the probe counts the
+ * row's `Grupy wbudowane` (M05 `yazwev1g`), and a native subagent of such a turn
+ * cannot write into the project (M62 `m62ctxreg`, m62-requires-m05).
+ */
+describe('runAgentTurn — code_reader (2.1.89)', () => {
+  const codeReaderInput = () => {
+    const input = makeInput();
+    (input.thread as { contextType: string }).contextType = 'code_reader';
+    return input;
+  };
+  const codeRootDeps = () => {
+    const made = makeDeps();
+    (made.deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(['code-root']);
+    (made.deps as { contextTypes?: string[] }).contextTypes = ['ask', 'code_reader'];
+    return made;
+  };
+  afterEach(() => {
+    hoisted.agent = undefined;
+    hoisted.pathScopeCapability = null;
+  });
+
+  it('[ac:ac-sonda-egzekwowalnosci-przed-dispatche] the pre-dispatch probe refuses a turn whose unenforceable group only the row\'s Grupy wbudowane withholds', async () => {
+    const probe = await import('@inharness-ai/agent-adapters');
+    const probed: string[][] = [];
+    // `delegation` is unenforceable here; neither the project setting nor plan mode withholds it.
+    const spy = vi.spyOn(probe, 'probeToolGating').mockImplementation((_arch, groups) => {
+      probed.push([...groups]);
+      return groups.map((group) => ({ group, enforceable: group !== 'delegation', strength: 'soft' }) as never);
+    });
+    try {
+      hoisted.agent = { disableDirectFilesystemAccess: true };
+      hoisted.events = [{ type: 'result', sessionId: 's1' }];
+      hoisted.executes = [];
+      // A `chat` thread (row adds no group, plan mode off): the same probe lets the turn start.
+      await runAgentTurn(makeDeps().deps, makeInput());
+      expect(hoisted.executes).toHaveLength(1);
+      expect(probed.at(-1)).not.toContain('delegation');
+
+      // A `code_reader` thread: `Grupy wbudowane: wszystkie` adds `delegation` to the sum → refused before dispatch.
+      hoisted.executes = [];
+      const seen: Array<Record<string, unknown>> = [];
+      await expect(
+        runAgentTurn(codeRootDeps().deps, { ...codeReaderInput(), onEvent: (e) => seen.push(e as never) }),
+      ).rejects.toMatchObject({ code: 'TOOL_POLICY_REFUSED' });
+      expect(probed.at(-1)).toContain('delegation');
+      expect(hoisted.executes).toHaveLength(0);
+      expect(seen.map((e) => e.type).filter((t) => t !== 'connected')).toEqual(['error', 'done']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('[ac:ac-natywny-subagent-w-turze-code-reader] a native subagent of a code_reader turn cannot write a file in the project directory', async () => {
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+    hoisted.executes = [];
+    hoisted.pathScopeCapability = true;
+    const { deps } = codeRootDeps();
+    await runAgentTurn(deps, codeReaderInput());
+    const opts = hoisted.executes.at(-1)!;
+    // No built-in at all, `delegation` (the native subagent) included, and plan mode never on.
+    expect(new Set(opts.disallowedToolGroups as string[])).toEqual(new Set(['shell', 'file-read', 'file-write', 'web', 'delegation']));
+    expect(opts.planMode).toBe(false);
+    // The project base is on the deny-list (the `sources` root, dir `.`): the hard
+    // sandbox — the only layer a native subagent inherits — denies writing there.
+    const sandbox = (opts.architectureConfig as { claude_sandbox: { enabled: boolean; filesystem: { denyWrite: string[] } } }).claude_sandbox;
+    expect(sandbox.enabled).toBe(true);
+    expect(sandbox.filesystem.denyWrite).toContain(path.resolve(deps.cwd));
+    expect(opts.disallowedPaths as string[]).toContain(path.resolve(deps.cwd));
+
+    // Without a native sandbox the turn does not start at all (SANDBOX_REQUIRED).
+    hoisted.executes = [];
+    hoisted.pathScopeCapability = false;
+    await expect(runAgentTurn(codeRootDeps().deps, codeReaderInput())).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    expect(hoisted.executes).toHaveLength(0);
+  });
+});

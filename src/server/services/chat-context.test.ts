@@ -2037,7 +2037,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
     // A row with `własna` and no recipe never reaches the composer: the start-up check stops it.
     const broken = { ...CONTEXT_TYPE_REGISTRY.chat, promptComposition: { own: [] } };
     expect(() =>
-      validateContextTypeRegistry([{ slug: 'spec', capabilities: [] }], [broken]),
+      validateContextTypeRegistry([{ slug: 'spec', capabilities: ['pages'] }], [broken]),
     ).toThrow(/own composition with no recipe/);
   });
 

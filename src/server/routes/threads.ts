@@ -12,6 +12,7 @@ import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
 import { checkSelectableModel, isAdaptiveAlias } from './models.js';
 import { assertKnownContextType } from '../services/chat-context.js';
 import {
+  assertPlanModeAvailable,
   consultationRowOf,
   defaultRowOf,
   newThreadRowOf,
@@ -353,6 +354,13 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       const hasPlanMode = typeof planMode === 'boolean';
       if (!hasTitle && !hasPlanMode) {
         return res.status(400).json({ error: { code: 'VALIDATION', message: 'title or planMode required' } });
+      }
+      // 2.1.89 (M05 `yazwev1g`, dto `patch-thread-request`): `planMode: true` on a thread
+      // whose value has posture `niedostępna` is `400 PLAN_MODE_UNAVAILABLE`, checked
+      // before ANY write — neither the flag nor a title in the same body is stored.
+      if (hasPlanMode) {
+        const current = chat.getThreadMeta(req.params.id);
+        if (current) assertPlanModeAvailable(current.contextType, planMode);
       }
       if (hasTitle) chat.updateTitle(req.params.id, title);
       if (hasPlanMode) chat.updateThreadSettings(req.params.id, { planMode });

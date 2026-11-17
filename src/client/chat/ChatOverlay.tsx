@@ -1,3 +1,4 @@
+import type { ChatPlanPosture } from '../../shared/entities.js';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type UIEvent } from 'react';
 import { ApiError, apiFetch } from '../lib/api-core.js';
 import { useMatches, useNavigate } from '@tanstack/react-router';
@@ -992,6 +993,7 @@ export function ChatOverlay() {
               sessionLocked={sessionLocked}
               resumeConstraints={resumeConstraints}
               planModeEnforceable={planModeEnforceable}
+              planPosture={activeThread?.planPosture}
               onClose={() => setSettingsOpen(false)}
             />
           )}
@@ -1168,10 +1170,18 @@ interface ModelSettingsPopoverProps {
   /** Whether `probeToolGating` confirmed both plan-mode deny-groups are enforceable. */
   /** `undefined` = enforceability not confirmed yet (config loading). */
   planModeEnforceable: boolean | undefined;
+  /**
+   * 2.1.89 (M53 `fpo8oq66`, `64xb1u7b`) — the posture of the thread value's row,
+   * from `ChatThread.planPosture` (never from the slug). `unavailable` = the value
+   * does not know plan mode: the toggle is NOT rendered (absent, not greyed out).
+   * `undefined` (no thread yet) behaves as the postures that know plan mode.
+   */
+  planPosture?: ChatPlanPosture;
   onClose(): void;
 }
 
-function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking, setThinking, planMode, setPlanMode, currentPage, sessionLocked, resumeConstraints, planModeEnforceable, onClose }: ModelSettingsPopoverProps) {
+function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking, setThinking, planMode, setPlanMode, currentPage, sessionLocked, resumeConstraints, planModeEnforceable, planPosture, onClose }: ModelSettingsPopoverProps) {
+  const planModeKnown = planPosture !== 'unavailable';
   // Rendered exactly as served — no sorting, no filtering. A session-locked thread
   // pinned to an alias the server no longer lists shows that alias too (locked), so
   // the popover never displays a substitute for the thread's real model.
@@ -1332,6 +1342,7 @@ function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking,
           })}
         </div>
 
+        {planModeKnown && (<>
         <div
           className="text-[10.5px] uppercase tracking-wider font-mono mb-1.5 mt-3"
           style={{ color: 'var(--c-subtle)' }}
@@ -1385,6 +1396,7 @@ function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking,
             </div>
           </span>
         </button>
+        </>)}
 
         <div
           className="flex items-center gap-1.5 mt-3 text-[11px]"

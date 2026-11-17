@@ -134,4 +134,6 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   brief: BRIEF_RULES,
   patch: PATCH_RULES,
   ask: ASK_RULES,
+  // 2.1.89: STUB until unit `code-reader-prompt` (M62 `z88ybqlk`) — empty body.
+  code_reader: '',
 };

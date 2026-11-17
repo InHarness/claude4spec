@@ -149,6 +149,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '    queued. Retry once it has finished.',
       '  - RESUME_CONFIG_LOCKED — the model, reasoning or filesystem scope differs from the banka\'s',
       '    session; spawn a fresh banka (omit `threadId`) to work with the current config.',
+      '  - PLAN_MODE_UNAVAILABLE — `planMode: true` for a context type whose plan posture is unavailable;',
+      '    nothing is created.',
       '  - INTERNAL — this server faulted; not a child-turn outcome, and not retryable as-is.',
       'A failed child stays resumable: continue its session with runTransagent({ threadId }) using',
       'the `threadId` you passed (or were last returned) — a failure returns no new id.',
@@ -169,7 +171,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
         .optional()
         .default(false)
         .describe(
-          'Ignored on continuation, where the new child takes plan mode from the referenced banka, and never inherited from the parent thread.',
+          'Ignored on continuation, where the new child takes plan mode from the referenced banka, and never inherited from the parent thread. ' +
+            'For a context type whose plan posture is unavailable, `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.',
         ),
       threadId: z
         .string()

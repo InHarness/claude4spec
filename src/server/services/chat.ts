@@ -19,7 +19,12 @@ import type {
   UsageStats,
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
-import { defaultContextType } from './context-types/registry.js';
+import {
+  CONTEXT_TYPE_REGISTRY,
+  assertPlanModeAvailable,
+  defaultContextType,
+  planPostureOf,
+} from './context-types/registry.js';
 
 interface ChatThreadRow {
   id: string;
@@ -188,6 +193,9 @@ export class ChatService {
     const parentThreadId = opts.parentThreadId ?? null;
     const spawnedByToolUseId = opts.spawnedByToolUseId ?? null;
     const planMode = opts.planMode ?? false;
+    // 2.1.89 (M05 `yazwev1g`): a value with posture `niedostępna` is never founded
+    // with plan mode on — refused before the INSERT, so no row is left behind.
+    assertPlanModeAvailable(contextType, planMode);
     const planPath = opts.planPath ?? null;
     const consultation = opts.consultation === true;
     // 0.2.87 (M46) column invariant: a child row has BOTH parent_thread_id and
@@ -951,6 +959,10 @@ export class ChatService {
 
   updateThreadSettings(threadId: string, patch: { planMode?: boolean }): ChatThread {
     if (patch.planMode !== undefined) {
+      // 2.1.89 (M05 `yazwev1g`): `planMode: true` on a thread whose value has posture
+      // `niedostępna` is refused and the flag stays `0` (PATCH /api/threads/:id, POST /api/chat).
+      const current = this.findThread(threadId);
+      if (current) assertPlanModeAvailable(current.contextType, patch.planMode);
       const info = this.db
         .prepare(
           `UPDATE chat_thread SET plan_mode = ?, updated_at = datetime('now') WHERE id = ?`
@@ -1082,6 +1094,7 @@ export class ChatService {
       initialArchitectureConfig: parseInitialArchitectureConfig(row.initial_architecture_config_json),
       currentTodoItems: parseTodoItems(row.current_todo_items),
       planMode: row.plan_mode === 1,
+      planPosture: planPostureOfValue(row.context_type),
       usage,
       contextSize,
       planPath: row.plan_path ?? null,
@@ -1166,6 +1179,12 @@ export function normalizeSubagentCompletionStatus(raw: string): SubagentTaskStat
 /** Rows written before 0.2.109 carry raw library strings. */
 function hydrateSubagentStatus(raw: string): SubagentTaskStatus {
   return raw === 'running' ? 'running' : normalizeSubagentCompletionStatus(raw);
+}
+
+/** 2.1.89 (dto `chat-thread`): the posture of the value's row; a value outside the code map follows the flag. */
+function planPostureOfValue(raw: string): ChatThread['planPosture'] {
+  const row = (CONTEXT_TYPE_REGISTRY as Record<string, (typeof CONTEXT_TYPE_REGISTRY)[ChatContextType] | undefined>)[raw];
+  return row ? planPostureOf(row) : 'tracks';
 }
 
 function hydrateContextType(raw: string): ChatContextType {

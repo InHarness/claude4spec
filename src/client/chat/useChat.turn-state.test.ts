@@ -75,6 +75,7 @@ function detail(over: Partial<ChatThreadDetail> = {}): ChatThreadDetail {
     initialArchitectureConfig: null,
     currentTodoItems: null,
     planMode: false,
+    planPosture: 'tracks',
     usage: null,
     contextSize: null,
     planPath: null,

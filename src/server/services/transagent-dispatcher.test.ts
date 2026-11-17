@@ -7,7 +7,7 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from './chat.js';
 import { TRANSAGENT_CONTEXT_TYPES, TransagentDispatcher, type TransagentRunInput } from './transagent-dispatcher.js';
 import { buildTransagentToolsServer } from '../mcp/transagent-tools.js';
-import { CONTEXT_TYPE_ROWS } from './context-types/registry.js';
+import { CONTEXT_TYPE_REGISTRY, CONTEXT_TYPE_ROWS } from './context-types/registry.js';
 import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
@@ -93,6 +93,38 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
   });
 
   afterEach(() => db.close());
+
+  it('[entity:transagent-tools-runtransagent] for a context type whose plan posture is unavailable, planMode: true is refused PLAN_MODE_UNAVAILABLE through the tool, with no child founded', async () => {
+    const parentThreadId = seedParent(false);
+    // No value of the dispatcher's closed set has posture `niedostępna` today; the
+    // rule is the row's posture, so the `chat` row is given one for this call.
+    const row = CONTEXT_TYPE_REGISTRY.chat as { posture: unknown };
+    const saved = row.posture;
+    row.posture = { kind: 'unavailable', reason: 'test' };
+    try {
+      const before = (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+      const server = buildTransagentToolsServer({ parentThreadId, dispatcher: makeDispatcher() });
+      const tool = server.tools.find((t) => t.name === 'runTransagent')!;
+      const res = (await tool.handler({ contextType: 'chat', message: 'go', planMode: true })) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(res.isError).toBe(true);
+      expect(JSON.parse(res.content[0]!.text).code).toBe('PLAN_MODE_UNAVAILABLE');
+      expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(before);
+      expect(turnThreads).toHaveLength(0);
+      // `planMode: false` still spawns.
+      const ok = (await tool.handler({ contextType: 'chat', message: 'go', planMode: false })) as { isError?: boolean };
+      expect(ok.isError).toBeFalsy();
+      expect(turnThreads).toHaveLength(1);
+    } finally {
+      row.posture = saved;
+    }
+    // The param description the model reads states the refusal.
+    const shape = buildTransagentToolsServer({ parentThreadId, dispatcher: makeDispatcher() }).tools.find((t) => t.name === 'runTransagent')!
+      .inputSchema as Record<string, { description?: string }>;
+    expect(shape.planMode!.description).toContain('`planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`');
+  });
 
   it('[ac:ac-runtransagent-planmode-true-ustawia-c] sets plan_mode on the child it creates, so the banka turn runs read-only', async () => {
     const parentThreadId = seedParent(false);
@@ -195,8 +227,17 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
       expect.objectContaining({ name: 'plan_mode', type: 'INTEGER', notnull: 1, dflt_value: '0' }),
     ]);
 
-    // Every row of the registry writes and reads it the same way.
+    // Every row of the registry writes and reads it the same way — 2.1.89: every row
+    // whose posture knows plan mode; a `niedostępna` one refuses `true` (M05 `yazwev1g`).
     for (const row of CONTEXT_TYPE_ROWS) {
+      if (row.posture.kind === 'unavailable') {
+        expect(() => chat.createThread(`t-${row.value}`, { contextType: row.value, planMode: true }), row.value).toThrow(
+          expect.objectContaining({ code: 'PLAN_MODE_UNAVAILABLE' }),
+        );
+        const off = chat.createThread(`off-${row.value}`, { contextType: row.value });
+        expect(planModeOf(off.id), row.value).toBe(0);
+        continue;
+      }
       const t = chat.createThread(`t-${row.value}`, {
         contextType: row.value,
         planMode: true,

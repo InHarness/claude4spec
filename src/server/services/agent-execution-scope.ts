@@ -96,6 +96,14 @@ export interface ResolveAgentExecutionScopeInput {
    * the same list the rest of the project uses (`ProjectContext.roots`).
    */
   roots: Root[];
+  /**
+   * 2.1.89 (M62 `m62ctxreg`, m62-requires-m05): the project's capability set. The
+   * capability-gated system roots (`sources` with `code-root`, dir `.`,
+   * `agentDirectFs: nie`) join the registry only with it, so the project base lands
+   * on the deny-list and the turn needs the hard sandbox. Absent = the ungated
+   * system roots only (rigs, call-sites without a project).
+   */
+  capabilities?: ReadonlySet<string>;
 }
 
 export function resolveAgentExecutionScope(
@@ -107,7 +115,7 @@ export function resolveAgentExecutionScope(
   const scope = resolveAgentPathScope({
     cwd: input.cwd,
     // 2.1.8: the root registry — user roots (kind `pages`) plus the system roots.
-    roots: new RootRegistry(input.roots).list(),
+    roots: new RootRegistry(input.roots, input.capabilities ? { capabilities: input.capabilities } : {}).list(),
     allowedPaths: userAllowedPaths,
     disallowedPaths: userDisallowedPaths,
   });

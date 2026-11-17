@@ -203,6 +203,12 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * konsultacja`: the project refuses the consultation and no thread is founded.
    */
   PROJECT_WITHOUT_CONSULTATION: 422,
+  /**
+   * 2.1.89 (M05 `yazwev1g`) — `planMode: true` in a thread whose context-type value
+   * has posture `niedostępna` (`POST /api/chat`, `PATCH /api/threads/:id`,
+   * `runTransagent`). The flag is not written and no turn starts.
+   */
+  PLAN_MODE_UNAVAILABLE: 400,
   // M24 Remote Account
   NO_ACTIVE_FLOW: 400,
   REMOTE_UNAUTHORIZED: 401,

@@ -11,8 +11,8 @@ import { INTERACTION_RULES } from './interaction-rules.js';
 import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 
 describe('INTERACTION_RULES', () => {
-  it('covers all four context types, and only `chat` is empty', () => {
-    expect(Object.keys(INTERACTION_RULES).sort()).toEqual(['ask', 'brief', 'chat', 'patch']);
+  it('covers every context type, and only `chat` is empty (`code_reader` stubbed until code-reader-prompt)', () => {
+    expect(Object.keys(INTERACTION_RULES).sort()).toEqual(['ask', 'brief', 'chat', 'code_reader', 'patch']);
     expect(INTERACTION_RULES.chat).toBe('');
     for (const ct of ['brief', 'patch', 'ask'] as const) {
       expect(INTERACTION_RULES[ct].length).toBeGreaterThan(0);

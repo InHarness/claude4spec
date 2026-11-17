@@ -10,7 +10,9 @@ export const CHAT_ROW: ContextTypeRow = {
   value: 'chat',
   owner: 'M05',
   moduleRequires: [],
-  requiresCapabilities: [],
+  // 2.1.89 (M05 `iatop5pj`): the value exists in projects with pages. Without them
+  // the `domyślny` value comes from another capability's module (M62 `code_reader`).
+  requiresCapabilities: ['pages'],
   entry: ['default'],
   servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'transagent-tools', 'run-tools'],
   uiChrome: 'overlay',

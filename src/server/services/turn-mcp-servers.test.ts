@@ -209,10 +209,15 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
 
 describe('context-type registry rows (M44 2.1.88)', () => {
   it('[ac:ac-wartosc-wymagajaca-mozliwosci-nieobec] a value requiring a capability the project lacks is not in that project\'s registry', () => {
+    // 2.1.89: `chat` requires `pages` (M05 `iatop5pj`), `code_reader` inherits M62's `code-root`.
     const without = projectContextTypeRows(new Set<string>()).map((r) => r.value);
-    expect(without).toEqual(['chat', 'ask']);
-    const withBriefs = projectContextTypeRows(new Set(['briefs'])).map((r) => r.value);
+    expect(without).toEqual(['ask']);
+    const withPages = projectContextTypeRows(new Set(['pages'])).map((r) => r.value);
+    expect(withPages).toEqual(['chat', 'ask']);
+    const withBriefs = projectContextTypeRows(new Set(['pages', 'briefs'])).map((r) => r.value);
     expect(withBriefs).toEqual(['chat', 'brief', 'patch', 'ask']);
+    const withCodeRoot = projectContextTypeRows(new Set(['code-root'])).map((r) => r.value);
+    expect(withCodeRoot).toEqual(['ask', 'code_reader']);
     const extra: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, value: 'chat', entry: [], requiresCapabilities: ['multi-root'] };
     expect(projectContextTypeRows(new Set(['briefs']), [extra])).toEqual([]);
     expect(projectContextTypeRows(new Set(['multi-root']), [extra])).toEqual([extra]);
@@ -228,17 +233,20 @@ describe('context-type registry rows (M44 2.1.88)', () => {
 
   it('[section:zvy49ysg] a thread opened without a type gets the value with Wejście: domyślny', () => {
     expect(defaultContextType()).toBe('chat');
-    expect(defaultContextType(new Set<string>())).toBe('chat');
+    expect(defaultContextType(new Set(['pages']))).toBe('chat');
+    expect(defaultContextType(new Set(['code-root']))).toBe('code_reader');
   });
 
   it('[section:3f5ej79s] Grupy wbudowane: brief takes every group of the agent library, the others none', () => {
     expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual([...TOOL_GROUPS]);
     for (const ct of ['chat', 'patch', 'ask'] as const) expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual([]);
+    // 2.1.89 (M62 `m62ctxreg`): `code_reader` takes every group as well.
+    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([...TOOL_GROUPS]);
   });
 
   it('[section:8rnqx0vu] start-up validation passes for the host project types and refuses each broken invariant', () => {
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
-    const types = [{ slug: 't', capabilities: ['briefs'] }];
+    const types = [{ slug: 't', capabilities: ['pages', 'briefs'] }];
     const rows = (...r: ContextTypeRow[]) => r;
     const chat = CONTEXT_TYPE_REGISTRY.chat;
     const ask = CONTEXT_TYPE_REGISTRY.ask;
@@ -249,5 +257,30 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, servers: ['c4s-tools'] }))).toThrow(/consultation server/);
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, posture: { kind: 'follow-thread' } }))).toThrow(/pinned or unavailable/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...CONTEXT_TYPE_REGISTRY.brief, promptComposition: { own: [] } }))).toThrow(/no recipe/);
+  });
+});
+
+describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
+  it('[section:m62ctxreg] [section:7q3ny9bb] code_reader: inherits code-root, default + consultation, code-tools as a row position (no pool), posture unavailable, every built-in group, read only, no subagent, no background tasks', () => {
+    const row = CONTEXT_TYPE_REGISTRY.code_reader;
+    expect(row.owner).toBe('M62');
+    expect(row.requiresCapabilities).toEqual([]);
+    expect(row.moduleRequires).toEqual(['code-root']);
+    expect(row.entry).toEqual(['default', 'consultation']);
+    expect(row.servers).toEqual(['code-tools']);
+    expect(row.servers).not.toContain('pool');
+    expect(row.uiChrome).toBe('overlay');
+    expect(row.posture.kind).toBe('unavailable');
+    expect(effectivePlanMode(row, true)).toBe(false);
+    expect(rowBuiltinGroups(row)).toEqual([...TOOL_GROUPS]);
+    expect(row.operationClasses).toEqual(['read']);
+    expect(row.subagent).toBeNull();
+    expect(row.backgroundTasks).toBe('disabled');
+    expect(row.threadArtifact).toBeNull();
+    // A type pairing `pages` with `code-root` would have two `domyślny` values — refused at start-up.
+    expect(() => validateContextTypeRegistry([{ slug: 'both', capabilities: ['pages', 'code-root'] }])).toThrow(/exactly one/);
+    // The row alone meets the consultation conditions (classes ⊆ {read, plan}, no c4s-tools, posture unavailable).
+    // ASSUMPTION:dev-0900 — `ask` (M11) carries no requirement yet, so the full code map is not checked here.
+    expect(() => validateContextTypeRegistry([{ slug: 'codebase', capabilities: ['code-root'] }], [row])).not.toThrow();
   });
 });

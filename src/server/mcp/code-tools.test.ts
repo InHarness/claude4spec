@@ -847,3 +847,31 @@ describe('the tree of the code root (M62 l13 criteria)', () => {
     expect(await tree()).toContain('app.log');
   });
 });
+
+/**
+ * 2.1.89 (unit code-reader-context, `m28-edge`) — a `code_reader` turn reads the
+ * working tree through one `code-tools` server per query; nothing is cached across
+ * calls, so a branch the human switches to mid-turn is what the next read sees.
+ */
+describe('code-tools — branch switched during a code_reader turn', () => {
+  it('[ac:ac-gdy-czlowiek-przelaczy-galaz-w-trakci] after the human switches branch mid-turn, the next reads of the turn return the target branch tree', async () => {
+    const { cwd, reader } = project({ repo: true });
+    // The row the turn assembles from names this server.
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).toContain(CODE_TOOLS_SERVER);
+    const { client } = await connect(reader);
+    expect((await call(client, 'get_code_file', { path: 'src/main.ts' })).body.content).toContain('main = 1;');
+    expect(entryPaths((await call(client, 'list_code_tree', { path: 'src' })).body)).not.toContain('src/feature-only.ts');
+
+    // The human switches branch while the turn is still running (same server, same client).
+    git(cwd, 'checkout', '-q', 'feature');
+    write(cwd, 'src/feature-only.ts', 'export const f = 1;\n');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'feature file');
+    git(cwd, 'checkout', '-q', 'main');
+    git(cwd, 'checkout', '-q', 'feature');
+
+    expect((await call(client, 'get_code_file', { path: 'src/main.ts' })).body.content).toContain('main = 42;');
+    expect(entryPaths((await call(client, 'list_code_tree', { path: 'src' })).body)).toContain('src/feature-only.ts');
+    expect((await call(client, 'search_code', { pattern: 'main = 42' })).body.total).toBe(1);
+  });
+});

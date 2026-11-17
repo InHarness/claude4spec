@@ -177,6 +177,14 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     transagentTools: false,
     runTools: false,
   },
+  // 2.1.89 (M62 `m62ctxreg`): `Klasy operacji: read` — the code reader only reads.
+  code_reader: {
+    operationClasses: new Set<OperationClass>(['read']),
+    requiresExplicitBriefTarget: false,
+    specSkillTools: false,
+    transagentTools: false,
+    runTools: false,
+  },
 };
 
 /** An external connection that names no profile gets this one. */

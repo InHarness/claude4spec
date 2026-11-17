@@ -28,8 +28,9 @@ const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
 /** The two project registries every criterion is checked in. */
 const REGISTRIES: Array<{ name: string; values: ChatContextType[] }> = [
-  { name: 'spec project (every capability)', values: contextTypesFor({ has: () => true }) },
-  { name: 'project without briefs', values: contextTypesFor({ has: (c) => c !== 'briefs' }) },
+  // 2.1.89: a spec project has every capability but `code-root` (no host type pairs it with `pages`).
+  { name: 'spec project (every capability but code-root)', values: contextTypesFor({ has: (c) => c !== 'code-root' }) },
+  { name: 'project without briefs', values: contextTypesFor({ has: (c) => c !== 'briefs' && c !== 'code-root' }) },
 ];
 
 function build(cwd: string, overrides: Partial<SystemPromptInput>): string {
@@ -179,7 +180,7 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
       // Declared set narrower than the full registry: chat + brief.
       fanned(registry, [{ skill: contextual('scoped-by-version'), declaredContextTypes: ['chat', 'brief'] }]);
       const expected: Record<string, ChatContextType[]> = {
-        'spec project (every capability)': ['chat', 'brief'],
+        'spec project (every capability but code-root)': ['chat', 'brief'],
         'project without briefs': ['chat'],
       };
       for (const { name, values } of REGISTRIES) {

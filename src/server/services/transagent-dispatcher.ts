@@ -46,6 +46,7 @@ import type {
   Model,
 } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
+import { assertPlanModeAvailable } from './context-types/registry.js';
 import { checkResumeConfigLock, isSessionInFlight, type ResumeConfigLockError } from '../routes/resume-lock.js';
 
 /** The `contextType` values `runTransagent` knows (mcp-tool `transagent-tools-runtransagent`). */
@@ -279,6 +280,10 @@ export class TransagentDispatcher {
       // Generic step, before the per-context branching: the columns every
       // context type shares, taken straight from the top-level call fields.
       // `plan_mode` comes from the call ONLY here, on a spawn.
+      // 2.1.89 (M46 `20ik4oi7`, M05 `yazwev1g`): for a value with posture
+      // `niedostępna`, `planMode: true` is `PLAN_MODE_UNAVAILABLE` — refused here,
+      // before the per-context branching founds anything (no brief file, no row).
+      assertPlanModeAvailable(contextType, input.planMode);
       const generic: GenericThreadColumns = {
         parentThreadId,
         spawnedByToolUseId: toolUseId,

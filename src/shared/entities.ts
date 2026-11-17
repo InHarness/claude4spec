@@ -673,7 +673,15 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * (the 'file-write' + 'shell' deny-groups); answers without ever mutating its own spec. No
  * brief_path/patch_path; created via POST /api/threads with context_type='ask'.
  */
-export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask';
+export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader';
+
+/**
+ * 2.1.89 (dto `chat-thread`, M53 `fpo8oq66`) — the plan-mode posture of the
+ * thread's context-type value, from its registry row: `tracks` follows the
+ * thread flag, `pinned` is forced regardless of it, `unavailable` — the value
+ * does not know plan mode. The model-settings popover reads this, never the slug.
+ */
+export type ChatPlanPosture = 'tracks' | 'pinned' | 'unavailable';
 
 export interface ChatThread {
   id: string;
@@ -703,6 +711,8 @@ export interface ChatThread {
   } | null;
   currentTodoItems: TodoItem[] | null;
   planMode: boolean;
+  /** 2.1.89: the posture of the value's row — see {@link ChatPlanPosture}. Built by `hydrateThread()`. */
+  planPosture: ChatPlanPosture;
   usage: UsageStats | null;
   contextSize: number | null;
   /** 0.1.127: N:1 attach — path relative to the `plans` root, no FK (dangling = graceful-degrade). */

@@ -148,7 +148,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
       });
       const resolver = new SkillResolver(registry, tmp);
 
-      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief', 'chat', 'patch']);
+      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief', 'chat', 'code_reader', 'patch']);
       for (const contextType of KNOWN_CONTEXT_TYPES) {
         const { listing } = resolver.resolveForContext(contextType);
         const out = block(build({ contextType, brief: null, availableSkills: listing }));

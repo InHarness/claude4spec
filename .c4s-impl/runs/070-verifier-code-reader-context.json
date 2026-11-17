@@ -1,0 +1,28 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "code-reader-context" },
+  "release": "2.1.89",
+  "rows": [
+    { "slug": "chat-request", "type": "dto", "level": 1, "status": "covered", "evidence": "src/server/routes/chat.ts:218-227 planMode:true -> 400 PLAN_MODE_UNAVAILABLE before flag write; src/server/routes/plan-mode-unavailable.route.test.ts:80 expect(res.body.error.code).toBe('PLAN_MODE_UNAVAILABLE'); expect(planModeOf(t.id)).toBe(0); expect(rig.turns).toBe(0) — passing" },
+    { "slug": "chat-thread", "type": "dto", "level": 1, "status": "covered", "evidence": "src/shared/entities.ts:715 planPosture: ChatPlanPosture; src/server/services/chat.ts:1097 hydrateThread sets planPosture; plan-mode-unavailable.route.test.ts:137 list posture tracks/pinned/unavailable and detail.body.data.planPosture 'unavailable' — passing" },
+    { "slug": "patch-thread-request", "type": "dto", "level": 1, "status": "covered", "evidence": "src/server/routes/threads.ts:359 planMode:true refused before any write; plan-mode-unavailable.route.test.ts:112 refused.status 400, code PLAN_MODE_UNAVAILABLE, planModeOf 0, title unchanged — passing" },
+    { "slug": "post-api-chat", "type": "endpoint", "level": 1, "status": "covered", "evidence": "src/server/routes/chat.ts:226-227 400 PLAN_MODE_UNAVAILABLE (SANDBOX_REQUIRED at chat.ts:247 from unit sandbox-required); plan-mode-unavailable.route.test.ts:80,105 — passing" },
+    { "slug": "patch-api-threads-id", "type": "endpoint", "level": 1, "status": "covered", "evidence": "src/server/routes/threads.ts:359; plan-mode-unavailable.route.test.ts:112 PATCH 400 PLAN_MODE_UNAVAILABLE, false/title 200, empty body 400 — passing" },
+    { "slug": "transagent-tools-runtransagent", "type": "mcp-tool", "level": 1, "status": "covered", "evidence": "src/server/mcp/transagent-tools.ts:175 planMode description carries 'For a context type whose plan posture is unavailable, `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.' verbatim; src/server/services/transagent-dispatcher.ts:284; transagent-dispatcher.test.ts:97 refused through the tool, no child founded — passing" },
+    { "slug": "ac-planmode-true-w-watku-wartosci-o-post", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/routes/plan-mode-unavailable.route.test.ts:80 expect(res.status).toBe(400); expect(res.body.error.code).toBe('PLAN_MODE_UNAVAILABLE'); expect(planModeOf(t.id)).toBe(0) — passing" },
+    { "slug": "ac-popover-ustawien-modelu-pokazuje-togg", "type": "ac", "level": 2, "status": "covered", "evidence": "src/client/chat/ChatOverlay.render.test.ts:533,554 toggle disabled while planModeEnforceable undefined/false, enabled after probe, for planPosture tracks and pinned — passing" },
+    { "slug": "ac-gdy-activethread-lastsessionid-null-k", "type": "ac", "level": 2, "status": "covered", "evidence": "src/client/chat/ChatOverlay.render.test.ts:603 model/thinking disabled with reason titles, sections ['Model','Thinking level','Plan mode'], expect((byText('Plan mode OFF')).disabled).toBe(false) — passing" },
+    { "slug": "ac-w-watku-wartosci-code-reader-popover", "type": "ac", "level": 2, "status": "covered", "evidence": "src/client/chat/ChatOverlay.render.test.ts:572 expect(host.textContent).not.toContain('Plan mode'); sections ['Model','Thinking level'] — passing" },
+    { "slug": "ac-sonda-egzekwowalnosci-przed-dispatche", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/routes/agent-turn.test.ts:5331 chat turn executes; code_reader turn rejects {code:'TOOL_POLICY_REFUSED'}, probed contains 'delegation', executes length 0 — passing" },
+    { "slug": "ac-rejestr-projektu-specyfikacji-ma-te-s", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/routes/plan-mode-unavailable.route.test.ts:154 expect(contextTypesFor(new Set(spec.capabilities))).toEqual(['chat','brief','patch','ask']) — passing" },
+    { "slug": "ac-natywny-subagent-w-turze-code-reader", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/routes/agent-turn.test.ts:5362 disallowedToolGroups includes 'delegation', claude_sandbox.enabled true, denyWrite contains cwd; without native sandbox rejects SANDBOX_REQUIRED — passing" },
+    { "slug": "ac-gdy-czlowiek-przelaczy-galaz-w-trakci", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/mcp/code-tools.test.ts:857 after git checkout feature, get_code_file content 'main = 42;', list_code_tree contains src/feature-only.ts — passing" },
+    { "slug": "goal:code-reader-context", "level": 2, "status": "covered", "evidence": "src/server/services/context-types/rows/code-reader.ts (servers ['code-tools'], posture unavailable, builtinGroups 'all', matches M62 m62ctxreg row) registered at registry.ts:25; assertPlanModeAvailable in registry.ts:141-155 used by chat.ts/threads.ts/transagent-dispatcher.ts; ChatOverlay.tsx hides toggle for unavailable and waits for probe; agent-execution-scope.ts hard sandbox; spec registry unchanged; no removals named" },
+    { "slug": "stub:code-reader-context-code-reader-prompt", "level": 3, "status": "covered", "evidence": ".c4s-impl/stubs.json code-reader-rules-composition opened by code-reader-context, provider code-reader-prompt wave 6 (later wave), closed:false — allowed" }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  723 passed (723) | Tests  8656 passed (8656) | Duration 115.32s"
+  }
+}

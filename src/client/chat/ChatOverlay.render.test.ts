@@ -188,6 +188,7 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
     initialArchitectureConfig: null,
     currentTodoItems: null,
     planMode: false,
+    planPosture: 'tracks',
     usage: null,
     contextSize: null,
     planPath: null,
@@ -548,6 +549,44 @@ describe('model settings popover', () => {
     expect(toggle().textContent).toContain('not a read-only guarantee');
     await click(toggle());
     expect(byText('Plan mode ON')).not.toBeNull();
+  });
+
+  it('[ac:ac-popover-ustawien-modelu-pokazuje-togg] in a thread whose value knows plan mode (posture tracks or pinned) the toggle waits for the probe', async () => {
+    for (const planPosture of ['tracks', 'pinned'] as const) {
+      useChatStore.setState({ chatThreadId: 't1' });
+      threads.value = threadList([thread({ id: 't1', planPosture })]);
+      cfg.chatConfig = { ...CONFIG, planModeEnforceable: undefined };
+      render();
+      await openSettings();
+      const toggle = byText('Plan mode OFF') as HTMLButtonElement;
+      expect(toggle, planPosture).not.toBeNull();
+      expect(toggle.disabled, planPosture).toBe(true);
+      cfg.chatConfig = CONFIG;
+      rerender();
+      expect((byText('Plan mode OFF') as HTMLButtonElement).disabled, planPosture).toBe(false);
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+  });
+
+  it('[ac:ac-w-watku-wartosci-code-reader-popover] in a code_reader thread (planPosture unavailable) the popover has no plan-mode toggle — absent, not greyed out', async () => {
+    useChatStore.setState({ chatThreadId: 't1' });
+    threads.value = threadList([thread({ id: 't1', contextType: 'code_reader', planPosture: 'unavailable' })]);
+    render();
+    await openSettings();
+    expect(host.textContent).toContain('Model');
+    expect(host.textContent).toContain('Thinking level');
+    expect(host.textContent).not.toContain('Plan mode');
+    expect(byText('Plan mode OFF')).toBeNull();
+    expect(byText('Plan mode ON')).toBeNull();
+    const sections = [...host.querySelectorAll('div.uppercase')]
+      .map((d) => d.childNodes[0]?.textContent?.trim() ?? '')
+      .filter(Boolean);
+    expect(sections).toEqual(['Model', 'Thinking level']);
+    // The posture is read from the field, not the slug: the same value with posture `tracks` shows it.
+    threads.value = threadList([thread({ id: 't1', contextType: 'code_reader', planPosture: 'tracks' })]);
+    rerender();
+    expect(byText('Plan mode OFF')).not.toBeNull();
   });
 
   it('[ac:ac-ui-czatu-nie-ma-zadnej-kontrolki-agen] neither the composer nor the popover offers a control for agent.disableDirectFilesystemAccess', async () => {
