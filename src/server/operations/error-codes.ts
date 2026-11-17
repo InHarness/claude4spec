@@ -309,4 +309,10 @@ export const STATUS_FOR_TURN_ERROR: Record<AgentTurnErrorCode, number> = {
    * distinguished from a whole-turn `TIMEOUT` by the code, not the status.
    */
   BACKGROUND_HOLD_EXPIRED: 504,
+  /**
+   * 2.1.89 (M05 `lr7b5blv`): the turn needs a hard file sandbox this
+   * architecture or host cannot give. 400 before the stream opens; mid-turn it
+   * travels as the stream's `error` code.
+   */
+  SANDBOX_REQUIRED: 400,
 };

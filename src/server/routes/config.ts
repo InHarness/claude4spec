@@ -26,8 +26,10 @@ import type { ContextInvalidation, Root } from '../../shared/types.js';
 import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { resolveAgentPathScope } from '../services/agent-path-scope.js';
+import { baseOnDenyList, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
 import { RootRegistry } from '../roots/registry.js';
 import {
+  architectureCapabilities,
   probePathScope,
   probeToolGating,
   type PathScopeStrength,
@@ -148,6 +150,20 @@ export function stripInactiveKeys(
   for (const key of inactiveKeys) deletePath(body, responsePath(key, registry));
 }
 
+function hardSandboxState(c: NormalizedConfig, cwd: string): { required: boolean; refused: boolean } {
+  const scope = resolveAgentExecutionScope({ cwd, roots: c.roots });
+  if (!baseOnDenyList(scope.disallowedPaths, cwd)) return { required: false, refused: false };
+  const refused =
+    !architectureCapabilities('claude-code').pathScope ||
+    probePathScope('claude-code', {
+      cwd,
+      allowedPaths: scope.allowedPaths,
+      disallowedPaths: scope.disallowedPaths,
+      architectureConfig: { claude_sandbox: { enabled: true } },
+    }).strength !== 'hard';
+  return { required: true, refused };
+}
+
 function baseConfigResponse(c: NormalizedConfig, cwd: string, skillRegistry: SkillRegistry) {
   // 0.2.8 (C23): `readConfig` normalizes every branch below — no `??` here.
   const agentAllowedPaths = c.agent.allowedPaths;
@@ -226,6 +242,13 @@ function baseConfigResponse(c: NormalizedConfig, cwd: string, skillRegistry: Ski
       // 0.1.103: real probed runtime enforcement strength for the current
       // config + host. 'none' when no scope is configured.
       pathScopeStrength,
+      /**
+       * 2.1.89 (M05 `5xehv8t2`, `nn4361ab`): the base (`cwd`) on the turn's
+       * deny-list — the project needs a hard file sandbox to run its agent.
+       * `refused`: this architecture (static capability) or host (probe) has
+       * none, so its turns are refused with SANDBOX_REQUIRED.
+       */
+      hardSandbox: hardSandboxState(c, cwd),
       disableDirectFilesystemAccess: c.agent.disableDirectFilesystemAccess,
       /**
        * 0.2.53: what the deny-groups will ACTUALLY buy on this host, probed here

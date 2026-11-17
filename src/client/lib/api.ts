@@ -238,6 +238,12 @@ export interface ConfigResponse {
      */
     pathScopeStrength: 'hard' | 'soft' | 'none';
     /**
+     * 2.1.89 (M05 `5xehv8t2`): `required` — the project base is on the turn's
+     * deny-list, so the agent needs a hard file sandbox; `refused` — this
+     * architecture or host has none, and turns are refused (SANDBOX_REQUIRED).
+     */
+    hardSandbox?: { required: boolean; refused: boolean };
+    /**
      * 0.2.53: `true` (the default, including for projects whose config.json
      * predates the field) means the agent runs with NO built-in filesystem or
      * shell tools — the spec is reached only through core operations.

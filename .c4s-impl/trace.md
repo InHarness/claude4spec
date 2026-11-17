@@ -11,3 +11,10 @@ move-page → src/server/operations/core-operations.ts
 move-page → src/server/services/page-write.ts
 page-root-runtime-construction → src/server/roots/namespace.ts
 page-root-runtime-construction → src/server/services/markdown-file-store.ts
+## sandbox-required
+ac-tura-z-baza-projektu-na-liscie-odmow → src/server/routes/chat.ts
+ac-tura-z-baza-projektu-na-liscie-odmow → src/server/services/agent-execution-scope.ts
+ac-tura-z-baza-projektu-na-liscie-odmow → src/server/routes/agent-turn.ts
+ac-ostrzezenie-o-spadku-sandboxa-w-turze → src/server/routes/agent-turn.ts
+ac-tura-zakonczona-bledem-sandbox-requir → src/client/chat/useChat.ts
+ac-tura-zakonczona-bledem-sandbox-requir → src/client/chat/ChatOverlay.tsx

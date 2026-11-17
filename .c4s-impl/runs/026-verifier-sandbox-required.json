@@ -1,0 +1,39 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "sandbox-required" },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "ac-tura-z-baza-projektu-na-liscie-odmow",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/chat.sandbox-required.test.ts: expect(res.status).toBe(400); expect(res.headers['content-type']).toMatch(/application\\/json/); expect(res.body.error).toMatchObject({ code: 'SANDBOX_REQUIRED' }); expect(rig.turns).toBe(0) — plus both-halves test (pathScope true → 200 event-stream; carve-out not base → 200); src/server/routes/agent-turn.test.ts: rejects SANDBOX_REQUIRED, expect(hoisted.lastExecute).toBeNull(). Gate: src/server/routes/chat.ts sandboxRequiredRefusal before thread creation. Filtered run: passed"
+    },
+    {
+      "slug": "ac-ostrzezenie-o-spadku-sandboxa-w-turze",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/routes/agent-turn.test.ts: await expect(runAgentTurn(deps, input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' }); claude_sandbox.enabled toBe(true); expect(hoisted.aborts).toBe(1); expect(types.slice(-2)).toEqual(['error','done']); warning persisted/forwarded/replayed; negative cases (base not on deny-list, unrelated warning) resolve with aborts 0. Filtered run: passed"
+    },
+    {
+      "slug": "ac-tura-zakonczona-bledem-sandbox-requir",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/chat/ChatOverlay.render.test.ts: expect(notice!.textContent).toBe('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.'); box.querySelector('[data-composer]') not null. src/client/chat/useChat.render.test.ts: in-turn error frame and pre-stream 400 refusal both give expect(hook.composerNotice).toBe('This project needs a hard file sandbox ...') and expect(toastSpy).not.toHaveBeenCalled(); other codes keep generic toast. Filtered run: passed"
+    },
+    {
+      "slug": "goal:sandbox-required",
+      "level": 2,
+      "status": "covered",
+      "evidence": "pre-dispatch gate: src/server/routes/chat.ts + src/server/services/agent-execution-scope.ts (sandboxRequiredRefusal, baseOnDenyList); in-turn warning abort: src/server/routes/agent-turn.ts; composer message: src/client/chat/useChat.ts (composerNoticeFor, captureChatRefusal) + src/client/chat/ChatOverlay.tsx data-composer-notice; settings element 5xehv8t2: src/server/routes/config.ts hardSandbox + src/client/chat/settings/agentSettings.tsx 'Turns are refused (SANDBOX_REQUIRED)' (src/client/components/settings/catalog.test.ts:200). Nothing removed, as the goal states."
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  710 passed (710)\n      Tests  8538 passed (8538)\n   Duration  120.63s"
+  }
+}

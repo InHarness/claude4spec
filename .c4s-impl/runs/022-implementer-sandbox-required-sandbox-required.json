@@ -1,0 +1,16 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "sandbox-required",
+  "portion": "sandbox-required",
+  "claimed": [
+    "ac-tura-z-baza-projektu-na-liscie-odmow",
+    "ac-ostrzezenie-o-spadku-sandboxa-w-turze",
+    "ac-tura-zakonczona-bledem-sandbox-requir"
+  ],
+  "deviations": ["dev-0893", "dev-0894"],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

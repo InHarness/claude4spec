@@ -57,13 +57,24 @@ const hoisted = vi.hoisted(() => ({
   beforeEvent: null as
     | ((event: Record<string, unknown>, opts: Record<string, unknown>) => unknown)
     | null,
+  /** 2.1.89: overrides the static `pathScope` capability; null = the library's own. */
+  pathScopeCapability: null as boolean | null,
+  /** 2.1.89: how many times the turn called `adapter.abort()`. */
+  aborts: 0,
 }));
 
 vi.mock('@inharness-ai/agent-adapters', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@inharness-ai/agent-adapters')>();
   return {
     ...actual,
+    architectureCapabilities: (arch: Parameters<typeof actual.architectureCapabilities>[0]) => ({
+      ...actual.architectureCapabilities(arch),
+      ...(hoisted.pathScopeCapability != null ? { pathScope: hoisted.pathScopeCapability } : {}),
+    }),
     createAdapter: () => ({
+      abort: () => {
+        hoisted.aborts += 1;
+      },
       // eslint-disable-next-line require-yield
       execute: async function* execute(opts: Record<string, unknown>) {
         hoisted.lastExecute = opts;
@@ -134,6 +145,8 @@ type HostBuildOpts = { strict?: boolean; include?: (name: string) => boolean };
 
 afterEach(() => {
   hoisted.agent = undefined;
+  hoisted.pathScopeCapability = null;
+  hoisted.aborts = 0;
   hoisted.executes = [];
   hoisted.onExecute = null;
   hoisted.beforeEvent = null;
@@ -5118,4 +5131,108 @@ describe('runAgentTurn — profile tool inventory (2.1.83 snapshot)', () => {
       expect(await inventoryFor(contextType, opts)).toMatchSnapshot();
     });
   }
+});
+
+/**
+ * 2.1.89 (M05 `nn4361ab`, `lr7b5blv`) — a turn whose base (`cwd`) stands on its
+ * deny-list needs the HARD sandbox and accepts no degradation. The rig's base
+ * goes onto the deny-list through `agent.disallowedPaths` — the rule reads the
+ * list, not what put the base there.
+ */
+describe('runAgentTurn — base on the deny-list requires the hard sandbox (2.1.89)', () => {
+  const CLAUDE_CODE_DEGRADED =
+    'claude-code: claude_sandbox.enabled was requested but this host has no OS sandbox (bubblewrap on Linux / seatbelt on macOS) \u2014 filesystem path scope degraded hard\u2192soft. The gate is model-visible permission rules only, NOT OS-syscall enforced.';
+
+  it('[ac:ac-ostrzezenie-o-spadku-sandboxa-w-turze] a sandbox-degradation warning in a turn with the base on the deny-list ends that turn with SANDBOX_REQUIRED', async () => {
+    hoisted.agent = { disallowedPaths: [process.cwd()] };
+    hoisted.events = [
+      { type: 'text_delta', text: 'Starting. ' },
+      { type: 'warning', message: CLAUDE_CODE_DEGRADED },
+      { type: 'text_delta', text: 'never read' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps, messages } = makeDeps();
+    // The replay buffer dies with the turn, so read it when the warning row is written.
+    let replayed: Array<Record<string, unknown>> = [];
+    const chatService = deps.chatService as unknown as { addMessage: (...a: unknown[]) => unknown };
+    const addMessage = chatService.addMessage.bind(chatService);
+    chatService.addMessage = (...args: unknown[]) => {
+      if (args[1] === 'warning') {
+        const active = (deps.activeAdapters as Map<string, { replay: { events: Array<Record<string, unknown>> } }>).get('t1');
+        replayed = [...(active?.replay.events ?? [])];
+      }
+      return addMessage(...args);
+    };
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = makeInput();
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    // The turn ends with the host's error…
+    await expect(runAgentTurn(deps, input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    // …and the hard sandbox was the one asked for.
+    expect((hoisted.lastExecute!.architectureConfig as Record<string, { enabled?: boolean }>).claude_sandbox!.enabled).toBe(true);
+    // The host stopped the run and read nothing after the warning.
+    expect(hoisted.aborts).toBe(1);
+    expect(emitted.some((e) => e.type === 'text_delta' && e.text === 'never read')).toBe(false);
+    expect(emitted.some((e) => e.type === 'result')).toBe(false);
+    // The stream closes with the error: exactly one `error` (SANDBOX_REQUIRED), then `done`.
+    const types = emitted.map((e) => e.type);
+    expect(emitted.filter((e) => e.type === 'error')).toEqual([
+      expect.objectContaining({ type: 'error', code: 'SANDBOX_REQUIRED' }),
+    ]);
+    expect(types.slice(-2)).toEqual(['error', 'done']);
+    // The warning itself is persisted, forwarded and kept for replay like any other.
+    expect(messages.filter((m) => m.role === 'warning')).toHaveLength(1);
+    expect(emitted.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: CLAUDE_CODE_DEGRADED }]);
+    expect(replayed.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: CLAUDE_CODE_DEGRADED }]);
+    expect(types.indexOf('warning')).toBeLessThan(types.indexOf('error'));
+  });
+
+  it('[ac:ac-ostrzezenie-o-spadku-sandboxa-w-turze] the same warning does not end a turn whose base is not on the deny-list, and an unrelated warning does not end one whose base is', async () => {
+    // Base not on the deny-list: the warning is reported and the turn goes on.
+    hoisted.events = [
+      { type: 'warning', message: CLAUDE_CODE_DEGRADED },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const first = makeDeps();
+    await expect(runAgentTurn(first.deps, makeInput())).resolves.toMatchObject({ answer: 'answer' });
+    expect(hoisted.aborts).toBe(0);
+
+    // Base on the deny-list, a warning about something else: no sandbox fault.
+    hoisted.agent = { disallowedPaths: [process.cwd()] };
+    hoisted.events = [
+      { type: 'warning', message: 'execute param ignored by this architecture' },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const second = makeDeps();
+    await expect(runAgentTurn(second.deps, makeInput())).resolves.toMatchObject({ answer: 'answer' });
+    expect(hoisted.aborts).toBe(0);
+  });
+
+  it('[ac:ac-tura-z-baza-projektu-na-liscie-odmow] an architecture without a native sandbox is refused SANDBOX_REQUIRED before dispatch, for any entry into the turn', async () => {
+    hoisted.agent = { disallowedPaths: [process.cwd()] };
+    hoisted.pathScopeCapability = false;
+    hoisted.lastExecute = null;
+    hoisted.events = [{ type: 'text_delta', text: 'never' }, { type: 'result', sessionId: 's1' }];
+    const { deps, messages } = makeDeps();
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = makeInput();
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    await expect(runAgentTurn(deps, input)).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
+    // Refused before `execute`: the adapter never ran, nothing of an answer exists.
+    expect(hoisted.lastExecute).toBeNull();
+    expect(messages.some((m) => m.role === 'assistant')).toBe(false);
+    // `connected` is the transport's opening frame, not a turn event.
+    expect(emitted.map((e) => e.type).filter((t) => t !== 'connected')).toEqual(['error', 'done']);
+    expect(emitted.find((e) => e.type === 'error')).toMatchObject({ code: 'SANDBOX_REQUIRED' });
+
+    // Without the base on the deny-list the same architecture is not refused.
+    hoisted.agent = undefined;
+    const other = makeDeps();
+    await expect(runAgentTurn(other.deps, makeInput())).resolves.toBeDefined();
+    expect(hoisted.lastExecute).not.toBeNull();
+  });
 });

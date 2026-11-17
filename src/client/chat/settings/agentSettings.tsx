@@ -1,4 +1,5 @@
 import { agentDeniedDirs } from '../../../shared/root-kinds.js';
+import { SANDBOX_REQUIRED_MESSAGE } from '../../../shared/agent-turn.js';
 import { useState } from 'react';
 import {
   useAgentCredentials,
@@ -190,6 +191,8 @@ function FileAccessEnforcement(ctx: ElementContext) {
   const soft = label.startsWith('Enforced softly');
   const color = soft ? '#c99467' : 'var(--c-accent)';
   const escapes = gating?.escapeSurfaces ?? [];
+  // 2.1.89 (M05 `5xehv8t2`): the base on the deny-list — said whatever the toggle.
+  const hardSandbox = config.agent?.hardSandbox;
   return (
     <div className="flex flex-col gap-1.5" data-testid="file-access-enforcement">
       <span className="text-[11.5px] font-medium uppercase tracking-wide" style={{ color: 'var(--c-muted)' }}>
@@ -205,6 +208,21 @@ function FileAccessEnforcement(ctx: ElementContext) {
         One way around it stays open either way: a native subagent (Agent / Task) does not inherit these restrictions
         {escapes.length > 0 ? ` — the runtime also reports: ${escapes.join(', ')}` : ''}.
       </span>
+      {hardSandbox?.required && (
+        <div className="flex flex-col gap-1" data-testid="hard-sandbox-required">
+          <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
+            {SANDBOX_REQUIRED_MESSAGE}
+          </span>
+          {hardSandbox.refused && (
+            <span
+              className="self-start rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide"
+              style={{ background: 'var(--c-panel)', color: 'var(--c-red)', border: '1px solid var(--c-red)' }}
+            >
+              Turns are refused (SANDBOX_REQUIRED)
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

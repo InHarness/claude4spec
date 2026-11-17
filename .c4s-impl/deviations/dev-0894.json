@@ -1,0 +1,15 @@
+{
+  "id": "dev-0894",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "m53-agent-chat-shell/ie5g78h8",
+  "slugs": [
+    "ac-tura-zakonczona-bledem-sandbox-requir"
+  ],
+  "text": "M53 ie5g78h8: a turn closed with SANDBOX_REQUIRED — 'a refusal before the stream opens or an interruption during the turn' — shows the composer message. The chat library's `useEventStream.startStream` (@inharness-ai/agent-chat) turns a non-2xx answer into `new Error(body.error ?? …)`. With the host's error body `{ error: { code, message } }` that becomes the message \"[object Object]\", so the `400 SANDBOX_REQUIRED` code never reaches the shell. Built: the composer message is shown for the stream's `error` frame with code SANDBOX_REQUIRED (the in-turn gate, and every non-chat entry's backstop). The pre-stream 400 still ends in the library's generic 'Chat stream disconnected' toast. On claude-code, whose static capability has a native sandbox, the pre-stream refusal does not occur. Closing the gap needs the library to keep the error body's code, or a different body shape for POST /api/chat.",
+  "assumption": "ASSUMPTION:dev-0894 — the composer message covers the in-turn SANDBOX_REQUIRED; the pre-stream 400 is not readable through the chat library.",
+  "unit": "sandbox-required",
+  "portion": "sandbox-required",
+  "sent": true,
+  "patchPath": "2-1-88-to-2-1-89-m53-agent-chat-shell-ie5g78h8-m53-ie5g78h8-a-turn-closed-with-sandbox-required-a.md"
+}

@@ -1,5 +1,5 @@
 {
-  "iteration": 19,
+  "iteration": 28,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -698,16 +698,36 @@
       },
       "dependsOn": [],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "sandbox-required",
+          "slugs": [
+            "ac-tura-z-baza-projektu-na-liscie-odmow",
+            "ac-ostrzezenie-o-spadku-sandboxa-w-turze",
+            "ac-tura-zakonczona-bledem-sandbox-requir"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "M05",
+            "M53"
+          ]
+        }
+      ],
+      "startCommit": "c6561e6b0d461280df5e5b4580550ad30842697e",
+      "baseCommit": "c6561e6b0d461280df5e5b4580550ad30842697e",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
-      "wave": 1
+      "wave": 1,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "pages-capability",

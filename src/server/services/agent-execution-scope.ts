@@ -1,9 +1,12 @@
+import path from 'node:path';
+import { architectureCapabilities, type Architecture } from '@inharness-ai/agent-adapters';
 import { RootRegistry } from '../roots/registry.js';
 import { readConfig } from '../config.js';
 import { resolveAgentPathScope } from './agent-path-scope.js';
 import { resolveAgentToolGroups } from './agent-tool-posture.js';
 import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { Root } from '../../shared/types.js';
+import { SANDBOX_REQUIRED_MESSAGE } from '../../shared/agent-turn.js';
 import type { SessionConfigSnapshot } from './session-config.js';
 
 /**
@@ -208,4 +211,67 @@ export function resolveAgentTurnScope(input: {
     disallowedToolGroups: resolveAgentToolGroups({ cwd: input.cwd, planMode: input.planMode ?? false }),
     architectureConfig: { claude_sandbox: scope.claudeSandbox },
   };
+}
+
+/**
+ * 2.1.89 (M05 `nn4361ab`): the turn's base (`cwd`) stands on its deny-list —
+ * an entry equal to `cwd` or an ancestor of it. This is the state of a project
+ * whose root kind with `agentDirectFs: nie` sits over the project directory
+ * (dir `.`), or one whose user put the project itself in `agent.disallowedPaths`.
+ *
+ * The rule reads the deny-list, never the context type: whatever put the base
+ * there, such a turn needs the HARD sandbox — only the OS sandbox covers the
+ * native subagent, which inherits neither the posture nor the deny-groups.
+ */
+export function baseOnDenyList(disallowedPaths: readonly string[], cwd: string): boolean {
+  const base = path.resolve(cwd);
+  return disallowedPaths.some((entry) => {
+    const rel = path.relative(path.resolve(cwd, entry), base);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  });
+}
+
+export { SANDBOX_REQUIRED_MESSAGE };
+
+/**
+ * 2.1.89 (M05 `lr7b5blv`) — the PRE-DISPATCH gate. A turn with its base on the
+ * deny-list does not accept a degraded scope, so an architecture without native
+ * sandbox support in its STATIC capability (`architectureCapabilities(arch).pathScope`)
+ * is refused before `execute` — before the stream opens (`400 SANDBOX_REQUIRED`).
+ *
+ * Returns `null` when the turn may start. The static capability does not
+ * guarantee a hard sandbox — its strength depends on the host — which is why
+ * the in-turn gate (`isSandboxDegradationWarning`) exists beside this one.
+ */
+export function sandboxRequiredRefusal(
+  architecture: Architecture,
+  scope: { disallowedPaths: readonly string[] },
+  cwd: string,
+): { code: 'SANDBOX_REQUIRED'; message: string } | null {
+  if (!baseOnDenyList(scope.disallowedPaths, cwd)) return null;
+  if (architectureCapabilities(architecture).pathScope) return null;
+  return {
+    code: 'SANDBOX_REQUIRED',
+    message: `${SANDBOX_REQUIRED_MESSAGE} The ${architecture} architecture has no native file sandbox.`,
+  };
+}
+
+/**
+ * 2.1.89 (M05 `lr7b5blv`) — the IN-TURN gate's trigger: the adapter's `warning`
+ * that the filesystem scope fell from the hard sandbox to the soft one, or that
+ * there is no sandbox at all.
+ *
+ * ASSUMPTION:dev-0893 — the library has no structured signal for it (the
+ * runtime channel is a free-text `{ type: 'warning', message }`), so the
+ * warning is recognised by what it talks about: the sandbox or the path/
+ * filesystem scope (`claude-code`: "claude_sandbox.enabled was requested but
+ * this host has no OS sandbox … path scope degraded hard→soft"; `gemini`:
+ * "disallowedPaths cannot be enforced … the path gate is soft"). Other
+ * warnings — an ignored execute param, a porous group combination, an SDK
+ * version note — do not end the turn.
+ */
+const SANDBOX_DEGRADATION_PATTERN = /sandbox|path scope|filesystem scope|path gate|disallowedPaths/i;
+
+export function isSandboxDegradationWarning(message: string): boolean {
+  return SANDBOX_DEGRADATION_PATTERN.test(message);
 }

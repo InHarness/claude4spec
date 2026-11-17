@@ -186,6 +186,29 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   };
 
   /**
+   * 2.1.89 (M05 `5xehv8t2`): with the base on the deny-list, File access
+   * enforcement says — whatever the toggle — that the project needs a hard file
+   * sandbox, and `Turns are refused (SANDBOX_REQUIRED)` where there is none.
+   */
+  it('[section:5xehv8t2] File access enforcement says the project needs a hard file sandbox, and that turns are refused where there is none', () => {
+    const over = (hardSandbox: { required: boolean; refused: boolean }) =>
+      ({ ...configWithRoots, agent: { hardSandbox } }) as unknown as ConfigResponse;
+    for (const block of [true, false] as const) {
+      const refused = over({ required: true, refused: true });
+      const html = renderElement('agent', 'file-access-enforcement', { config: refused, draft: draftOver(refused, block) });
+      expect(html).toContain('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
+      expect(html).toContain('Turns are refused (SANDBOX_REQUIRED)');
+      const ok = over({ required: true, refused: false });
+      const okHtml = renderElement('agent', 'file-access-enforcement', { config: ok, draft: draftOver(ok, block) });
+      expect(okHtml).toContain('This project needs a hard file sandbox');
+      expect(okHtml).not.toContain('Turns are refused');
+      const none = over({ required: false, refused: false });
+      const noneHtml = renderElement('agent', 'file-access-enforcement', { config: none, draft: draftOver(none, block) });
+      expect(noneHtml).not.toContain('data-testid="hard-sandbox-required"');
+    }
+  });
+
+  /**
    * 2.1.14 (M05 L17 `m26agsec` / `8lk6hpxp`): "Always excluded" is visible at
    * every value of the flag — the deny-set applies always — while only the
    * editable path fields hide when the box is checked.

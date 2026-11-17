@@ -10,6 +10,7 @@ import {
   AdapterTimeoutError,
   AdapterBackgroundHoldExpiredError,
   AdapterToolPolicyError,
+  type Architecture,
   type RuntimeAdapter,
   type StreamObserver,
   type UsageStats,
@@ -50,7 +51,11 @@ import {
 import { readConfig } from '../config.js';
 import {
   normalizeResumePathScope,
+  baseOnDenyList,
+  isSandboxDegradationWarning,
   resolveAgentExecutionScope,
+  sandboxRequiredRefusal,
+  SANDBOX_REQUIRED_MESSAGE,
   withSessionScope,
 } from '../services/agent-execution-scope.js';
 import {
@@ -566,6 +571,13 @@ const BACKSTOP_TIMEOUT_MESSAGE =
  * Pre-flight `activeAdapters.has` (→ 409) NALEZY do callera; ta funkcja
  * rejestruje adapter w `activeAdapters` i zwalnia go w `finally`.
  */
+/**
+ * The architecture every turn runs on. Named once so the pre-dispatch gates of
+ * the routes (`POST /api/chat` refuses `SANDBOX_REQUIRED` before its stream opens)
+ * ask the same architecture this function hands to `createAdapter`.
+ */
+export const TURN_ARCHITECTURE: Architecture = 'claude-code';
+
 export async function runAgentTurn(
   deps: AgentTurnDeps,
   input: AgentTurnInput,
@@ -593,7 +605,7 @@ export async function runAgentTurn(
   // 2.1.88 (M44 `3f5ej79s`): the row's `Postura` — pinned forces its value, unavailable is off.
   const planMode = effectivePlanMode(ctx, thread.planMode);
 
-  const adapter = createAdapter('claude-code');
+  const adapter = createAdapter(TURN_ARCHITECTURE);
   const emitter = new EventEmitter();
   // `turn_start` jest syntetyzowany serwerowo wyłącznie dla wznawiających klientów
   // (`joinStream` → reducer re-aktywuje wiadomość asystenta). NIE jest wysyłany do
@@ -1181,6 +1193,14 @@ export async function runAgentTurn(
      * not actually run with.
      */
     const directFilesystemDenied = disallowedToolGroups.includes('file-read');
+    /**
+     * 2.1.89 (M05 `nn4361ab`): the base (`cwd`) on the turn's deny-list makes the
+     * hard sandbox REQUIRED — `claude_sandbox.enabled` is already on every turn
+     * (below), and such a turn accepts no soft scope: an architecture without a
+     * native sandbox is refused before dispatch, and a degradation warning ends
+     * the turn (`lr7b5blv`). Read from the deny-list itself, not the context type.
+     */
+    const hardSandboxRequired = baseOnDenyList(resolvedPathScope.disallowedPaths, deps.cwd);
 
     // 0.1.69 Transagents: the dispatcher is turn-scoped, NOT execute-scoped. It is
     // itself stateless (two injected fields), but the correlation state it reaches —
@@ -1767,6 +1787,17 @@ export async function runAgentTurn(
         throw refusal;
       }
     }
+    /**
+     * 2.1.89 (M05 `lr7b5blv`) — the pre-dispatch sandbox gate, for EVERY entry
+     * (chat, `ask`, a transagent bubble, an MCP-tool turn). `POST /api/chat`
+     * asks the same question before its stream opens and answers `400`; this is
+     * the backstop that keeps any other entry from starting the turn anyway.
+     * Thrown, so the `catch` emits the one `error` + `done`, as for a refusal above.
+     */
+    {
+      const refusal = sandboxRequiredRefusal(TURN_ARCHITECTURE, resolvedPathScope, deps.cwd);
+      if (refusal) throw new AgentTurnError(refusal.code, refusal.message);
+    }
     const baseExecuteArgs = {
       systemPrompt,
       model: input.model,
@@ -1904,6 +1935,8 @@ export async function runAgentTurn(
        * holds `custom_env` with a decrypted API key.
        */
       let heldAdapterReady: TurnEvent | null = null;
+      /** 2.1.89: set by the in-turn sandbox gate (`warning` below) — the run is stopped. */
+      let sandboxFault = false;
       const observed = input.consoleObserver
         ? observeStream(stream, [input.consoleObserver])
         : stream;
@@ -2004,6 +2037,21 @@ export async function runAgentTurn(
             console.warn('[agent warning]', event.message);
             flushMainBuf();
             deps.chatService.addMessage(thread.id, 'warning', JSON.stringify({ message: event.message }));
+            /**
+             * 2.1.89 (M05 `lr7b5blv`) — the IN-TURN sandbox gate. The strength of
+             * the sandbox is known only now, so a turn with its base on the
+             * deny-list that hears "hard fell to soft" (or "no sandbox") ends
+             * here: the host stops the run and closes the stream with
+             * `SANDBOX_REQUIRED`. The warning itself was persisted above and was
+             * already forwarded/buffered for replay, like any other.
+             */
+            if (hardSandboxRequired && isSandboxDegradationWarning(event.message) && !deliveredError) {
+              deliveredError = new AgentTurnError(
+                'SANDBOX_REQUIRED',
+                `${SANDBOX_REQUIRED_MESSAGE} The sandbox degraded during the turn: ${event.message}`,
+              );
+              sandboxFault = true;
+            }
             break;
           }
           case 'assistant_message': {
@@ -2263,6 +2311,17 @@ export async function runAgentTurn(
            */
           default:
             break;
+        }
+        if (sandboxFault) {
+          // The host ends the turn: stop the run, stop reading it. The recorded
+          // `SANDBOX_REQUIRED` is re-raised below like any delivered error, so the
+          // stream closes with it rather than with the abort's own `ABORTED`.
+          try {
+            adapter.abort();
+          } catch (abortErr) {
+            console.error('[chat] sandbox gate: adapter abort failed', abortErr);
+          }
+          break;
         }
       }
       /**

@@ -178,6 +178,7 @@ export function ChatOverlay() {
     backgroundTasks,
     heldBackgroundTaskCount,
     holdEnding,
+    composerNotice,
     isParked,
     turnStartedAt,
     subagentStartedAt,
@@ -846,6 +847,18 @@ export function ChatOverlay() {
                     <X size={10} />
                   </button>
                 </span>
+              </div>
+            )}
+            {/* 2.1.89 (M53 `ie5g78h8`): how the last turn ended, said in the composer —
+                a SANDBOX_REQUIRED turn gets its own message, not a generic turn error. */}
+            {composerNotice && (
+              <div
+                className="px-2.5 pt-1.5 text-[11px]"
+                style={{ color: 'var(--c-red)' }}
+                role="alert"
+                data-composer-notice=""
+              >
+                {composerNotice}
               </div>
             )}
             {/* M53: compact queue counter — full pending messages render as grey

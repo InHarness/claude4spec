@@ -820,3 +820,21 @@ describe('ChatOverlay — the artifact bar above the composer, by registry row (
     expect(bars()).toEqual([]);
   });
 });
+
+describe('composer — the SANDBOX_REQUIRED message (2.1.89)', () => {
+  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] after a turn ended with SANDBOX_REQUIRED the composer shows "This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent."', () => {
+    chat.value = chatValue({ composerNotice: 'This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.' });
+    render();
+    const notice = host.querySelector('[data-composer-notice]');
+    expect(notice).not.toBeNull();
+    expect(notice!.textContent).toBe('This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.');
+    // In the composer: the same box that holds the editor.
+    const box = notice!.parentElement!;
+    expect(box.querySelector('[data-composer]')).not.toBeNull();
+  });
+
+  it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] without such an ending the composer shows no message', () => {
+    render();
+    expect(host.querySelector('[data-composer-notice]')).toBeNull();
+  });
+});

@@ -169,7 +169,24 @@ export type AgentTurnErrorCode =
    * counts come from our own two started-minus-completed registries, because
    * the library's error carries no task list (`backgroundHoldExpiredMessage`).
    */
-  | 'BACKGROUND_HOLD_EXPIRED';
+  | 'BACKGROUND_HOLD_EXPIRED'
+  /**
+   * 2.1.89 (M05 `lr7b5blv`): a turn whose base (`cwd`) stands on its deny-list
+   * needs the HARD file sandbox and accepts no degradation. A HOST code — unlike
+   * `TOOL_POLICY_REFUSED`, the adapter's code for an unenforceable group. Raised
+   * before the stream opens (an architecture without a native sandbox, `400`) or
+   * mid-turn (the adapter warned that the sandbox fell to soft or is missing;
+   * the host ends the turn and closes the stream with this error).
+   */
+  | 'SANDBOX_REQUIRED';
+
+/**
+ * 2.1.89 (M05 `5xehv8t2`, M53 `ie5g78h8`): what a turn refused or ended with
+ * `SANDBOX_REQUIRED` says — the host's error message opens with it, and the
+ * composer shows it instead of a generic turn error.
+ */
+export const SANDBOX_REQUIRED_MESSAGE =
+  'This project needs a hard file sandbox (seatbelt or bubblewrap) to run its agent.';
 
 /**
  * 0.2.109: the `BACKGROUND_HOLD_EXPIRED` message, built from the turn's TWO

@@ -12,7 +12,7 @@ import type {
   ChatThreadDetail,
   TransagentChildRef,
 } from '../../shared/entities.js';
-import { isMainModelEvent } from '../../shared/agent-turn.js';
+import { isMainModelEvent, SANDBOX_REQUIRED_MESSAGE } from '../../shared/agent-turn.js';
 import { parseServerTime } from './elapsed.js';
 import { thinkingToConfig, type ChatModel, type ChatThinking } from '../state/chat.js';
 import { toast } from '../ui/events.js';
@@ -292,6 +292,10 @@ export function terminalErrorToast(
       return { level: 'warning', message: formatted };
     case 'TIMEOUT':
       return { level: 'error', message: 'Turn backstop expired — the idle clock failed to stop a silent turn.' };
+    case 'SANDBOX_REQUIRED':
+      // 2.1.89 (M53 `ie5g78h8`): not a generic turn error — the composer shows
+      // its own message instead (`composerNoticeFor`).
+      return null;
     case 'TOOL_POLICY_REFUSED':
       // The turn refused to START: the stream is this error and `done`, nothing
       // else. Said as a refusal, so it does not read as a turn that died midway
@@ -300,6 +304,70 @@ export function terminalErrorToast(
     default:
       return { level: 'error', message: formatted };
   }
+}
+
+/**
+ * 2.1.89 (M53 `ie5g78h8`): the message the COMPOSER shows for a turn that ended
+ * with this terminal code, or null for none. A turn closed with
+ * `SANDBOX_REQUIRED` — refused before its stream opened or stopped mid-turn
+ * (M05 `lr7b5blv`) — says the project needs a hard file sandbox, rather than
+ * reading as a failed turn.
+ *
+ * Both endings reach it: the stream's `error` frame (in-turn, and the backstop
+ * of non-chat entries) and the refusal BEFORE the stream (`400 SANDBOX_REQUIRED`
+ * of `POST /api/chat`), whose code `captureChatRefusal` keeps (see there).
+ */
+export function composerNoticeFor(code: string | undefined): string | null {
+  return code === 'SANDBOX_REQUIRED' ? SANDBOX_REQUIRED_MESSAGE : null;
+}
+
+/** The host's REST error body (`restError`) as the pre-stream refusal carries it. */
+export interface ChatRefusal {
+  code: string;
+  message: string;
+}
+
+/**
+ * 2.1.89 (M53 `ie5g78h8`): keeps the `{ error: { code, message } }` body of a
+ * non-2xx answer to `POST <chatUrl>` while one `startStream` runs.
+ *
+ * The chat library's `startStream` throws `new Error(body.error ?? …)` on a
+ * non-2xx answer, and with the host's object-shaped `error` that becomes the
+ * message "[object Object]": the code a pre-stream refusal carries
+ * (`SANDBOX_REQUIRED`) never reaches `onError`. The library takes no fetch of
+ * our own, so for the duration of the call `fetch` is wrapped: only a POST to
+ * the chat URL answered non-2xx is read (from a clone — the library still reads
+ * the original), everything else passes through untouched. The wrapper steps
+ * aside once that POST is sent; the returned function restores the previous
+ * `fetch` too (unless something replaced it since), for a call that never sent it.
+ */
+export function captureChatRefusal(chatUrl: string, onRefusal: (refusal: ChatRefusal) => void): () => void {
+  const previous = globalThis.fetch;
+  const wrapped: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+    const method = (init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET')).toUpperCase();
+    const isChatPost = method === 'POST' && url === chatUrl;
+    // One chat POST per `startStream`: once it is sent the wrapper steps aside.
+    if (isChatPost) restore();
+    const res = await previous(input, init);
+    if (isChatPost && !res.ok && typeof res.clone === 'function') {
+      try {
+        const body = (await res.clone().json()) as { error?: { code?: unknown; message?: unknown } };
+        const err = body?.error;
+        if (err && typeof err === 'object' && typeof err.code === 'string') {
+          onRefusal({ code: err.code, message: typeof err.message === 'string' ? err.message : err.code });
+        }
+      } catch {
+        // Not a JSON error body — the library's own message stands.
+      }
+    }
+    return res;
+  };
+  const restore = () => {
+    if (globalThis.fetch === wrapped) globalThis.fetch = previous;
+  };
+  globalThis.fetch = wrapped;
+  return restore;
 }
 
 /**
@@ -456,6 +524,8 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
   backgroundTasksRef.current = backgroundTasks;
   // 0.2.107: how the last held turn ended (null = no hold, or a quiet close).
   const [holdEnding, setHoldEnding] = useState<HoldEnding | null>(null);
+  /** 2.1.89: the composer's message for how the last turn ended (`composerNoticeFor`). */
+  const [composerNotice, setComposerNotice] = useState<string | null>(null);
   /**
    * A terminal `error` ends the hold. The server marks leftover tasks
    * `abandoned` in the database only — no SSE follows — so the local entries are
@@ -736,6 +806,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         const formatted = formatStreamError(ext);
         const t = terminalErrorToast(ext.code, formatted);
         if (t) toast[t.level](t.message);
+        setComposerNotice(composerNoticeFor(ext.code));
         endHold(ext.code, formatted);
       }
       /**
@@ -771,11 +842,24 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     },
     [handleWireEvent, endHold, loadDegradedResults],
   );
+  /** 2.1.89: the coded refusal of the current `POST /api/chat`, set by `captureChatRefusal`. */
+  const chatRefusalRef = useRef<ChatRefusal | null>(null);
   const onError = useCallback(
     (error: Error) => {
-      handleWireEvent({ type: 'error', error: error.message, code: 'NETWORK_ERROR' });
       setIsParked(false);
       setTurnStartedAt(null);
+      // 2.1.89 (M53 `ie5g78h8`): the turn was refused before its stream opened.
+      // A SANDBOX_REQUIRED refusal is the composer's own message, not a generic
+      // turn error (no "stream disconnected" toast).
+      const refusal = chatRefusalRef.current;
+      chatRefusalRef.current = null;
+      const notice = composerNoticeFor(refusal?.code);
+      if (refusal && notice) {
+        handleWireEvent({ type: 'error', error: refusal.message, code: refusal.code });
+        setComposerNotice(notice);
+        return;
+      }
+      handleWireEvent({ type: 'error', error: error.message, code: 'NETWORK_ERROR' });
       toast.error(`Chat stream disconnected: ${error.message}`);
     },
     [handleWireEvent],
@@ -837,6 +921,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       // Nowa tura przejmuje transport — `startStream` sam abortuje ewentualny join z F5.
       setIsResuming(false);
       setHoldEnding(null);
+      setComposerNotice(null);
       setTurnStartedAt(Date.now());
 
       sendUserMessage(
@@ -866,9 +951,18 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         planMode?: boolean;
       };
 
-      await startStream(body);
+      chatRefusalRef.current = null;
+      const restoreFetch = captureChatRefusal(serverUrl === '' ? CHAT_ENDPOINTS.chat : `${serverUrl}/api/chat`, (r) => {
+        chatRefusalRef.current = r;
+      });
+      try {
+        await startStream(body);
+      } finally {
+        restoreFetch();
+        chatRefusalRef.current = null;
+      }
     },
-    [state.isStreaming, sendUserMessage, startStream, selectedModel, adaptive, thinking, planMode],
+    [state.isStreaming, sendUserMessage, startStream, selectedModel, adaptive, thinking, planMode, serverUrl],
   );
 
   // Stop działa dla obu trybów: `abortStream` (z @inharness-ai/agent-chat) POST-uje
@@ -1115,6 +1209,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
     synthesizedUserInputsRef.current = new Set();
     setIsParked(false);
     setOpenTurnAssistantId(null);
+    setComposerNotice(null);
   }, [threadId]);
 
   const heldBackgroundTaskCount = backgroundTasks.filter((t) => t.status === 'running').length;
@@ -1188,6 +1283,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
      * while holding, and after a quiet close.
      */
     holdEnding,
+    composerNotice,
     // P2: active thread metadata (from GET /api/threads/:id), list-independent.
     activeThreadMeta,
   };

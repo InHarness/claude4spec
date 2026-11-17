@@ -24,10 +24,17 @@ import {
   cancelPendingForRequest,
   markUserInputResolvedInReplay,
   runAgentTurn,
+  TURN_ARCHITECTURE,
   type ActiveAdapter,
   type AgentTurnDeps,
 } from './agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
+import {
+  resolveAgentExecutionScope,
+  sandboxRequiredRefusal,
+  withSessionScope,
+} from '../services/agent-execution-scope.js';
+import { parseSessionConfigSnapshot } from '../services/session-config.js';
 import { checkSelectableModel, describeModels } from './models.js';
 import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
 
@@ -205,6 +212,25 @@ export function chatRouter(deps: AgentTurnDeps): Router {
         lastSessionId: existingThread?.lastSessionId ?? null,
       });
       if (notSelectable) return res.status(400).json(notSelectable);
+
+      // 2.1.89 (M05 `lr7b5blv`): the pre-dispatch sandbox gate. A turn whose base
+      // stands on its deny-list needs the hard sandbox; an architecture without a
+      // native one in its static capability is refused here, before the stream
+      // opens — and before a thread is created, so the refusal leaves none behind.
+      // The scope is the one the turn would run with (a resumed session keeps its own).
+      const sandboxRefusal = sandboxRequiredRefusal(
+        TURN_ARCHITECTURE,
+        withSessionScope(
+          resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots }),
+          existingThread?.lastSessionId ? parseSessionConfigSnapshot(snapshotJson) : null,
+        ),
+        deps.cwd,
+      );
+      if (sandboxRefusal) {
+        return res
+          .status(STATUS_FOR_TURN_ERROR.SANDBOX_REQUIRED)
+          .json(restError(sandboxRefusal.code, sandboxRefusal.message));
+      }
 
       // 2.1.88 (M53 `m05seedthr`, M44 `zvy49ysg`): a thread the UI opens without a
       // type — a plain new conversation, a seeded thread (`startSeededThread`) — is
