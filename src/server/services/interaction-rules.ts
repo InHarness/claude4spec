@@ -125,8 +125,33 @@ No chaining:
   - You are a leaf. A peer answering a consultation does NOT consult a further peer — answer from what you have, or say you cannot.`;
 
 /**
+ * 2.1.89 — M62 `z88ybqlk` / `m62l16ic`: the code-reading assistant. The body of
+ * `<interaction_context type="code_reader">`, template
+ * `szablon-interaction-context-code-reader`, verbatim. The frame has no identity
+ * block (M62 `w0mos7e2`), so the role stands here: read the code and answer with
+ * paths, line ranges and SHAs; the specification belongs to the specification
+ * project; a change request ends with a description, never a write.
+ */
+const CODE_READER_RULES = `You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.
+
+Scope:
+  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project.
+  - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.
+
+Answering:
+  - Answer FROM the code you read, not from what a system like this usually does. "The code does not show that" is a complete answer; point at the nearest thing it does show.
+  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.
+  - A question about the specification of the system belongs to the specification project. Say so and name it if you know it.
+
+Turn invariant:
+  - The output of this turn is an ANSWER. You change nothing: no file, no branch, no commit. A request to change the code ends with a description of what to change and where, never with an edit.
+
+No chaining:
+  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.`;
+
+/**
  * Dim 6 of the `context_type` registry, by owning module: `brief` → M21,
- * `patch` → M23, `ask` → M11, `chat` → none (an empty body is legitimate and emits a
+ * `patch` → M23, `ask` → M11, `code_reader` → M62, `chat` → none (an empty body is legitimate and emits a
  * self-closing block; the block itself is never omitted).
  */
 export const INTERACTION_RULES: Record<ChatContextType, string> = {
@@ -134,6 +159,5 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   brief: BRIEF_RULES,
   patch: PATCH_RULES,
   ask: ASK_RULES,
-  // 2.1.89: STUB until unit `code-reader-prompt` (M62 `z88ybqlk`) — empty body.
-  code_reader: '',
+  code_reader: CODE_READER_RULES,
 };

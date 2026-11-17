@@ -21,6 +21,7 @@
  *   (M11) carries no capability requirement, so a type with `code-root` and without
  *   `pages` would have two consultation values; no host type has `code-root` yet.
  */
+import { CODE_READER_COMPOSITION } from '../../system-prompt/compositions/code-reader.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';
 import type { ContextTypeRow } from '../row.js';
 
@@ -40,11 +41,11 @@ export const CODE_READER_ROW: ContextTypeRow = {
   operationClasses: ['read'],
   subagent: null,
   backgroundTasks: 'disabled',
-  // STUB (stubs.json `code-reader-rules-composition`): the domain rules (M62
-  // `z88ybqlk`) and the own composition (M62 `w0mos7e2`) belong to unit
-  // `code-reader-prompt`; until it lands the row renders an empty rules body and
-  // the default frame.
+  // `Reguły domenowe` — M62 `z88ybqlk`, the body of `<interaction_context
+  // type="code_reader">` (`szablon-interaction-context-code-reader`).
   interactionRules: INTERACTION_RULES.code_reader,
-  promptComposition: 'default',
+  // `Kompozycja: własna` — the M48 `y6n9tgta` recipe; what it leaves out and why
+  // is M62 `w0mos7e2` (see `compositions/code-reader.ts`).
+  promptComposition: { own: CODE_READER_COMPOSITION },
   threadArtifact: null,
 };

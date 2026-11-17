@@ -427,7 +427,7 @@ export function mainPromptBlockNames(): string[] {
  * M48 `5ogljw5f` (2.1.88) — the composer branches on the row's `Kompozycja`
  * column, never on the value: `domyślna` → the default composition (every block
  * whose emission condition holds, in its fixed order); `własna` → the recipe the
- * row names (today only the brief's). An unknown value, or `własna` without a
+ * row names (2.1.89: the brief's and the `code_reader`'s). An unknown value, or `własna` without a
  * recipe, never reaches here: the start-up check (`validateContextTypeRegistry`,
  * M44 `8rnqx0vu`) stops the host on such a row.
  */

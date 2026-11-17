@@ -1,0 +1,5 @@
+{
+  "role": "reviewer",
+  "scope": { "kind": "unit", "id": "code-reader-prompt", "base": "260888df0ff9ee941d0a12888f2bb1280d4eb6d4" },
+  "findings": []
+}

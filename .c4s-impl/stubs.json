@@ -6,7 +6,7 @@
       "provider": "code-reader-prompt",
       "pretends": "the `code_reader` row renders an empty `Reguły domenowe` body (INTERACTION_RULES.code_reader = '') and `Kompozycja: domyślna`, instead of M62 `z88ybqlk` (rules) and the own composition M62 `w0mos7e2` (at src/server/services/context-types/rows/code-reader.ts, src/server/services/interaction-rules.ts; stub id code-reader-rules-composition)",
       "closesInWave": 6,
-      "closed": false
+      "closed": true
     }
   ]
 }

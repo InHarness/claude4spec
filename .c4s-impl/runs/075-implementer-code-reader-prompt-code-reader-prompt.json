@@ -1,0 +1,21 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "code-reader-prompt",
+  "portion": "code-reader-prompt",
+  "claimed": [
+    "szablon-interaction-context-code-reader",
+    "szablon-tooling-code-tools",
+    "m62-requires-m48",
+    "ac-prompt-watku-code-reader-zaczyna-sie",
+    "ac-prompt-watku-code-reader-zawiera-blok",
+    "ac-prompt-watku-code-reader-nie-zawiera",
+    "ac-prompt-watku-code-reader-nie-zawiera-2",
+    "ac-prompt-watku-code-reader-nie-zawiera-3"
+  ],
+  "deviations": [],
+  "stubsOpened": [],
+  "stubsClosed": ["code-reader-rules-composition"],
+  "stoppedEarly": false
+}

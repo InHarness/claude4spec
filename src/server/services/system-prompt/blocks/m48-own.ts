@@ -518,7 +518,12 @@ function buildTooling(inventory: readonly McpInventoryEntry[], builtinsEnabled: 
 }
 
 export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
-  { name: 'claude4spec_identity', render: (c) => buildIdentity(c.projectName, c.entities !== false) },
+  // 2.1.89 (M48 `j9sxaiqy`): not emitted without the capability `pages`; with it,
+  // the body reads `entities`.
+  {
+    name: 'claude4spec_identity',
+    render: (c) => (c.pages === false ? null : buildIdentity(c.projectName, c.entities !== false)),
+  },
   {
     name: 'project',
     /**
@@ -564,7 +569,8 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
   { name: 'tooling', render: (c) => buildTooling(c.mcpInventory, c.agentFilesystemAccess?.enabled ?? false) },
   // 2.1.77 (M19 `wjjr1oc0`): not emitted without the capability `entities`.
   { name: 'entity_embeds', render: (c) => (c.entities === false ? null : buildEntityEmbeds(c.host)) },
-  { name: 'discovery_and_impact', render: () => buildDiscoveryAndImpact() },
+  // 2.1.89 (M48 `j9sxaiqy`): not emitted without the capability `pages`.
+  { name: 'discovery_and_impact', render: (c) => (c.pages === false ? null : buildDiscoveryAndImpact()) },
   // 2.1.77 (M18 `rxlzqki1`): the `<tags>` block inherits M18's requirement `entities`.
   { name: 'tags', render: (c) => (c.entities === false ? null : buildTags()) },
   { name: 'todo_markers', render: () => TODO_MARKERS },

@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest';
+import { buildSystemPrompt, promptCompositionFor, type SystemPromptInput } from '../../chat-context.js';
+import { CONTEXT_TYPE_REGISTRY } from '../../context-types/registry.js';
+import { INTERACTION_RULES } from '../../interaction-rules.js';
+import { buildCodeToolsServer, CODE_TOOLS_SERVER } from '../../../mcp/code-tools.js';
+import type { CodeRootReader } from '../../../code-root/code-root-reader.js';
+import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
+import { BRIEF_COMPOSITION } from './brief.js';
+import { CODE_READER_COMPOSITION } from './code-reader.js';
+import { DEFAULT_COMPOSITION } from './default.js';
+
+/**
+ * 2.1.89 — unit `code-reader-prompt`: the `code_reader` value's own composition
+ * (M48 `y6n9tgta`, M62 `w0mos7e2`), its rules body (M62 `z88ybqlk` / `m62l16ic`)
+ * and its `<tooling>` line (M62 `fquip4c8`), plus the M48 `j9sxaiqy` reads of the
+ * capability `pages`.
+ */
+
+/** `szablon-interaction-context-code-reader`, the record's `code` verbatim. */
+const SNIPPET_RULES =
+  'You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.\n\nScope:\n  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project.\n  - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.\n\nAnswering:\n  - Answer FROM the code you read, not from what a system like this usually does. "The code does not show that" is a complete answer; point at the nearest thing it does show.\n  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.\n  - A question about the specification of the system belongs to the specification project. Say so and name it if you know it.\n\nTurn invariant:\n  - The output of this turn is an ANSWER. You change nothing: no file, no branch, no commit. A request to change the code ends with a description of what to change and where, never with an edit.\n\nNo chaining:\n  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.';
+
+/** `szablon-tooling-code-tools`, the record's `code` verbatim. */
+const SNIPPET_TOOLING_LINE =
+  "  <mcp name=\"code-tools\">list_code_tree, get_code_file, search_code, list_code_refs, list_code_commits, get_code_commit, get_code_blame, get_code_diff</mcp>";
+
+const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
+
+/** The inventory entry the turn derives from the mounted server (`agent-turn.ts`). */
+function codeToolsEntry() {
+  const server = buildCodeToolsServer({ reader: {} as CodeRootReader, projectId: 'p1' });
+  return { name: CODE_TOOLS_SERVER, tools: server.tools.map((t) => t.name) };
+}
+
+const BASE_SET = { name: 'skill-tools', tools: ['load_skill_file'] };
+
+/**
+ * A `code_reader` turn as the handler hands it to the composer: the row's rules,
+ * a project without `pages` and `entities`, the base set plus `code-tools`, and
+ * the path-scope input every turn passes — the frame must leave it unrendered.
+ */
+function codeReaderInput(overrides: Partial<SystemPromptInput> = {}): SystemPromptInput {
+  return {
+    host: emptyHost,
+    projectName: 'shop-backend',
+    cwd: '/w/shop-backend',
+    roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as SystemPromptInput['roots'],
+    currentPagePath: null,
+    currentPageBody: null,
+    contextType: 'code_reader',
+    interactionRules: CONTEXT_TYPE_REGISTRY.code_reader.interactionRules,
+    pages: false,
+    entities: false,
+    projectType: 'spec',
+    mcpInventory: [BASE_SET, codeToolsEntry()],
+    availableSkills: [{ slug: 'reading-guide', description: 'How to read this repo.' }],
+    specLanguage: 'Polish',
+    conversationalLanguage: 'English',
+    planMode: true,
+    agentPathScope: { allowedPaths: [], disallowedPaths: [], artifactDenyDirs: ['/w/shop-backend/.claude4spec'], pageRootDirs: [] },
+    agentFilesystemAccess: { enabled: false },
+    ...overrides,
+  };
+}
+
+/** The opening tag of every top-level block, in order. */
+const topLevelTags = (prompt: string): string[] =>
+  [...prompt.matchAll(/^<([a-z_0-9]+)(?=[ >/])/gm)].map((m) => m[1]!);
+
+describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
+  it('[ac-prompt-watku-code-reader-zaczyna-sie] the prompt of a code_reader thread starts with <interaction_context type="code_reader">, its body the mode rules', () => {
+    const prompt = buildSystemPrompt(codeReaderInput());
+    expect(prompt.startsWith(`<interaction_context type="code_reader">\n${SNIPPET_RULES}\n</interaction_context>`)).toBe(true);
+    expect(topLevelTags(prompt)[0]).toBe('interaction_context');
+  });
+
+  it('[ac-prompt-watku-code-reader-zawiera-blok] the prompt of a code_reader thread contains the <project_type> block, right behind the project identity', () => {
+    const prompt = buildSystemPrompt(codeReaderInput());
+    expect(prompt).toMatch(/^<project_type>\n[\s\S]+?\n<\/project_type>$/m);
+    const tags = topLevelTags(prompt);
+    expect(tags.indexOf('project_type')).toBe(tags.indexOf('project') + 1);
+  });
+
+  it('[ac-prompt-watku-code-reader-nie-zawiera] the prompt of a code_reader thread does not contain <claude4spec_identity>', () => {
+    // Not by the capability read alone: the recipe has no position for it, so
+    // even a turn that says nothing about `pages` gets none.
+    for (const input of [codeReaderInput(), codeReaderInput({ pages: undefined, entities: undefined })]) {
+      expect(buildSystemPrompt(input)).not.toContain('<claude4spec_identity>');
+    }
+    expect(CODE_READER_COMPOSITION.map((e) => e.block)).not.toContain('claude4spec_identity');
+  });
+
+  it('[ac-prompt-watku-code-reader-nie-zawiera-2] the prompt of a code_reader thread does not contain <discovery_and_impact>', () => {
+    for (const input of [codeReaderInput(), codeReaderInput({ pages: undefined })]) {
+      expect(buildSystemPrompt(input)).not.toContain('<discovery_and_impact');
+    }
+    expect(CODE_READER_COMPOSITION.map((e) => e.block)).not.toContain('discovery_and_impact');
+  });
+
+  it('[ac-prompt-watku-code-reader-nie-zawiera-3] the prompt of a code_reader thread does not contain <agent_path_scope>, though the turn passes a path scope', () => {
+    const prompt = buildSystemPrompt(codeReaderInput());
+    expect(prompt).not.toContain('<agent_path_scope');
+    expect(prompt).not.toContain('<agent_filesystem_access');
+    // The same input in a default-composition thread does render the scope.
+    expect(buildSystemPrompt(codeReaderInput({ contextType: 'chat', interactionRules: '' }))).toContain('<agent_path_scope');
+  });
+
+  it('[entity:szablon-interaction-context-code-reader] the code_reader rules are the template verbatim, served by the row as its domain rules', () => {
+    expect(INTERACTION_RULES.code_reader).toBe(SNIPPET_RULES);
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.interactionRules).toBe(SNIPPET_RULES);
+  });
+
+  it('[entity:szablon-tooling-code-tools] the code-tools line of <tooling> is the template verbatim, derived from the mounted server', () => {
+    const prompt = buildSystemPrompt(codeReaderInput());
+    const tooling = /^<tooling>\n[\s\S]*?\n<\/tooling>$/m.exec(prompt)?.[0] ?? '';
+    expect(tooling.split('\n')).toContain(SNIPPET_TOOLING_LINE);
+    // The base set rides beside it.
+    expect(tooling).toContain("<mcp name=\"skill-tools\">load_skill_file</mcp>");
+    // The line is emitted only while the server is in the turn's mount.
+    const without = buildSystemPrompt(codeReaderInput({ mcpInventory: [BASE_SET] }));
+    expect(without).not.toContain('<mcp name="code-tools"');
+  });
+
+  it('[goal:code-reader-prompt] the row declares its own composition: six positions in the M48 order, no plan mode, conversational language last', () => {
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.promptComposition).toEqual({ own: CODE_READER_COMPOSITION });
+    expect(promptCompositionFor('code_reader')).toBe(CODE_READER_COMPOSITION);
+    expect(CODE_READER_COMPOSITION.map((e) => e.block)).toEqual([
+      'interaction_context',
+      'project',
+      'project_type',
+      'tooling',
+      'available_skills',
+      'conversational_language',
+    ]);
+    const prompt = buildSystemPrompt(codeReaderInput());
+    expect(topLevelTags(prompt)).toEqual([
+      'interaction_context',
+      'project',
+      'project_type',
+      'tooling',
+      'available_skills',
+      'conversational_language',
+    ]);
+    // Identity without the roots attribute; plan mode requested and still absent.
+    expect(prompt).toMatch(/^<project name="shop-backend" cwd="\/w\/shop-backend" type="spec"\/>$/m);
+    expect(prompt).not.toContain('roots=');
+    expect(prompt).not.toContain('<claude4spec_plan_mode');
+    expect(prompt).not.toContain('<spec_language');
+    expect(prompt.trimEnd().endsWith('</conversational_language>') || /<conversational_language[^\n]*\/>$/.test(prompt.trimEnd())).toBe(true);
+    // Without a conversational language set, available_skills closes the prompt.
+    expect(topLevelTags(buildSystemPrompt(codeReaderInput({ conversationalLanguage: undefined }))).at(-1)).toBe('available_skills');
+  });
+
+  it('[goal:code-reader-prompt] nothing is removed from the other values\' compositions', () => {
+    expect(promptCompositionFor('chat')).toBe(DEFAULT_COMPOSITION);
+    expect(promptCompositionFor('patch')).toBe(DEFAULT_COMPOSITION);
+    expect(promptCompositionFor('ask')).toBe(DEFAULT_COMPOSITION);
+    expect(promptCompositionFor('brief')).toBe(BRIEF_COMPOSITION);
+    for (const block of ['claude4spec_identity', 'discovery_and_impact', 'agent_path_scope', 'agent_filesystem_access', 'claude4spec_plan_mode']) {
+      expect(DEFAULT_COMPOSITION.map((e) => e.block)).toContain(block);
+    }
+    // A spec project's chat thread still carries both blocks the capability read gates.
+    const chat = buildSystemPrompt(
+      codeReaderInput({ contextType: 'chat', interactionRules: '', pages: undefined, entities: undefined, mcpInventory: [] }),
+    );
+    expect(chat).toContain('<claude4spec_identity>');
+    expect(chat).toContain('<discovery_and_impact');
+  });
+});
+
+describe('M48 j9sxaiqy — the capability `pages`', () => {
+  const defaultTurn = (pages: boolean | undefined) =>
+    buildSystemPrompt(codeReaderInput({ contextType: 'chat', interactionRules: '', pages, entities: undefined, mcpInventory: [] }));
+
+  it('[section:j9sxaiqy] without `pages`, <discovery_and_impact> and <claude4spec_identity> are in no composition; with it (or unstated), both stand in the default one', () => {
+    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+      const prompt = buildSystemPrompt(
+        codeReaderInput({ contextType, interactionRules: INTERACTION_RULES[contextType], pages: false, mcpInventory: [] }),
+      );
+      expect(prompt, contextType).not.toContain('<claude4spec_identity>');
+      expect(prompt, contextType).not.toContain('<discovery_and_impact');
+    }
+    for (const pages of [true, undefined]) {
+      const prompt = defaultTurn(pages);
+      expect(prompt).toContain('<claude4spec_identity>');
+      expect(prompt).toContain('<discovery_and_impact');
+    }
+  });
+});

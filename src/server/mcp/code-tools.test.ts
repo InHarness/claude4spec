@@ -257,13 +257,15 @@ const settle = async () => {
 // --- the records ----------------------------------------------------------------
 
 describe('code-tools — the server and its eight tools (M62 m62l3ops)', () => {
-  it('[entity:code-tools-list-code-tree] [entity:code-tools-get-code-file] [entity:code-tools-search-code] [entity:code-tools-list-code-refs] [entity:code-tools-list-code-commits] [entity:code-tools-get-code-commit] [entity:code-tools-get-code-diff] [entity:code-tools-get-code-blame] the server `code-tools` registers the eight tools in record order', async () => {
+  it('[entity:code-tools-list-code-tree] [entity:code-tools-get-code-file] [entity:code-tools-search-code] [entity:code-tools-list-code-refs] [entity:code-tools-list-code-commits] [entity:code-tools-get-code-commit] [entity:code-tools-get-code-diff] [entity:code-tools-get-code-blame] the server `code-tools` registers the eight tools', async () => {
     const { reader } = project();
     const { client, server } = await connect(reader);
     expect(CODE_TOOLS_SERVER).toBe('code-tools');
-    const names = Object.values(RECORDS).map((r) => r.name);
-    expect(server.tools.map((t) => t.name)).toEqual(names);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(names);
+    // The records carry no order between them; the declaration order is the
+    // `<tooling>` line's (`szablon-tooling-code-tools`, M62 `fquip4c8`).
+    const names = Object.values(RECORDS).map((r) => r.name).sort();
+    expect(server.tools.map((t) => t.name).sort()).toEqual(names);
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(names);
   });
 
   for (const [slug, record] of Object.entries(RECORDS)) {

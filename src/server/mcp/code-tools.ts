@@ -65,6 +65,8 @@ export function buildCodeToolsServer(opts: CodeToolsOptions): CapturedMcpServer 
       }
     };
 
+  // 2.1.89 (M62 `fquip4c8`): declaration order is the order of the `<tooling>`
+  // line (`szablon-tooling-code-tools`), which the prompt derives from the mount.
   const tools = [
     mcpTool(
       'list_code_tree',
@@ -109,17 +111,17 @@ export function buildCodeToolsServer(opts: CodeToolsOptions): CapturedMcpServer 
       READ_ONLY,
     ),
     mcpTool(
-      'get_code_diff',
-      GET_CODE_DIFF_DESCRIPTION,
-      GET_CODE_DIFF_INPUT_SCHEMA,
-      run('get_code_diff', (a: { from: string; to: string; path?: string }) => reader.getDiff(a)),
-      READ_ONLY,
-    ),
-    mcpTool(
       'get_code_blame',
       GET_CODE_BLAME_DESCRIPTION,
       GET_CODE_BLAME_INPUT_SCHEMA,
       run('get_code_blame', (a: { path: string; ref?: string; startLine: number; endLine: number }) => reader.getBlame(a)),
+      READ_ONLY,
+    ),
+    mcpTool(
+      'get_code_diff',
+      GET_CODE_DIFF_DESCRIPTION,
+      GET_CODE_DIFF_INPUT_SCHEMA,
+      run('get_code_diff', (a: { from: string; to: string; path?: string }) => reader.getDiff(a)),
       READ_ONLY,
     ),
   ];

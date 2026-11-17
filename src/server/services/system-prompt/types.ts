@@ -132,6 +132,14 @@ export interface SystemPromptInput {
    */
   entities?: boolean;
   /**
+   * 2.1.89 (M48 `j9sxaiqy`): whether the project has the capability `pages`.
+   * `false` ⇒ `<claude4spec_identity>` and `<discovery_and_impact>` are not
+   * emitted in any composition — there is no specification for the editor's
+   * identity to describe, and no graph for the discovery rule to walk. Absent =
+   * present (the hand-rolled rigs carry no capability set).
+   */
+  pages?: boolean;
+  /**
    * 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): the current project's type slug —
    * the `type="…"` attribute of `<project>` (both variants) and the key of the
    * type entry whose prompt description `<project_type>` carries. Absent = `spec`

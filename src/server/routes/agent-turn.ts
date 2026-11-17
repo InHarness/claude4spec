@@ -1314,6 +1314,9 @@ export async function runAgentTurn(
       currentSkill,
       skillsRootHasFiles: deps.skillsRootHasFiles?.() ?? false,
       ...(deps.hasEntities === false ? { entities: false } : {}),
+      // 2.1.89 (M48 `j9sxaiqy`): without `pages`, no `<claude4spec_identity>` and
+      // no `<discovery_and_impact>` in any composition.
+      ...(deps.capabilities && !deps.capabilities.has('pages') ? { pages: false } : {}),
       ...(deps.projectType ? { projectType: deps.projectType } : {}),
       annotations,
       planMode,

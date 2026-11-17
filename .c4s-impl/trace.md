@@ -102,3 +102,11 @@ ac-natywny-subagent-w-turze-code-reader → src/server/services/context-types/ro
 ac-natywny-subagent-w-turze-code-reader → src/server/services/agent-execution-scope.ts
 ac-rejestr-projektu-specyfikacji-ma-te-s → src/server/services/context-types/rows/chat.ts
 ac-gdy-czlowiek-przelaczy-galaz-w-trakci → src/server/mcp/code-tools.ts
+## code-reader-prompt
+szablon-interaction-context-code-reader → src/server/services/interaction-rules.ts
+szablon-tooling-code-tools → src/server/mcp/code-tools.ts
+ac-prompt-watku-code-reader-zaczyna-sie → src/server/services/system-prompt/compositions/code-reader.ts
+ac-prompt-watku-code-reader-zawiera-blok → src/server/services/system-prompt/compositions/code-reader.ts
+ac-prompt-watku-code-reader-nie-zawiera → src/server/services/system-prompt/compositions/code-reader.ts
+ac-prompt-watku-code-reader-nie-zawiera-2 → src/server/services/system-prompt/compositions/code-reader.ts
+ac-prompt-watku-code-reader-nie-zawiera-3 → src/server/services/system-prompt/compositions/code-reader.ts
