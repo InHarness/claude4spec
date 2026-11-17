@@ -79,8 +79,10 @@ exactly one bucket:
   or describes it incorrectly → **Path 1**.
 - **code-fix** — the spec is the intended contract; the code doesn't meet it →
   **Path 2**.
-- **both** — run both paths; note the priority (usually reconcile the spec first,
-  then the code).
+- **both** — run **Path 1 only**. Do **not** run `c4s create-brief`: a brief
+  written before the spec change is out of step with it. The code brief comes
+  later, the usual way — the human applies the spec plan, cuts a release, and
+  generates the brief from that release's diff.
 - **none** — report "in sync" and **STOP**.
 
 ### 5. Path 1 — spec-fix → read-only plan (`c4s ask`)
@@ -145,9 +147,10 @@ Hard rules for this path:
 Print and **finish** (no execution):
 
 - the topic and the drift classification (spec-fix / code-fix / both / none),
-- the created `threadId` (Path 1) and/or the `briefPath` returned by
-  `c4s create-brief` (Path 2),
-- next step: a human continues the spec plan thread;
+- the created `threadId` (Path 1, also for **both**) or the `briefPath`
+  returned by `c4s create-brief` (Path 2, **code-fix** only),
+- next step: a human continues the spec plan thread; for **both**, after the
+  spec change and a release, the brief is generated from the release diff;
   `c4s-brief-implementer` implements the brief.
 
 ## Server required — for every step
