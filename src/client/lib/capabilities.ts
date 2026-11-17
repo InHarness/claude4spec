@@ -17,3 +17,11 @@ export function hasBriefsCapability(capabilities: readonly string[] | null | und
 export function hasEntitiesCapability(capabilities: readonly string[] | null | undefined): boolean {
   return !capabilities || capabilities.includes('entities');
 }
+
+/**
+ * 2.1.89 (M28 q0ez9vkq) — whether the project has the capability `pages`.
+ * Same fallback: `capabilities` absent = present.
+ */
+export function hasPagesCapability(capabilities: readonly string[] | null | undefined): boolean {
+  return !capabilities || capabilities.includes('pages');
+}

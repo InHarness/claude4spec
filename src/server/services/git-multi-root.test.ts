@@ -1,0 +1,259 @@
+/**
+ * 2.1.89 (M28 mm4bidri / dj6r1sam / 43k2laa1 / q0ez9vkq) — `detect()` over the
+ * roots of kind `pages` plus the root of kind `sources`; the history-read
+ * primitives (`log`, `showCommit`, `blame`, `diffText`, `readFileAtRef`,
+ * `listRefs`), independent of `git.enabled`; the `git.enabled` gate of
+ * `listBranches()` / `checkout()` skipped in a project without `pages`.
+ * Against real repositories.
+ */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GitService } from './git.js';
+
+const pexec = promisify(execFile);
+
+async function git(args: string[], cwd: string): Promise<string> {
+  const { stdout } = await pexec('git', args, { cwd });
+  return stdout;
+}
+
+async function initRepo(dir: string): Promise<void> {
+  fs.mkdirSync(dir, { recursive: true });
+  await git(['init', '-b', 'main'], dir);
+  await git(['config', 'user.email', 'test@example.com'], dir);
+  await git(['config', 'user.name', 'Test'], dir);
+}
+
+function writeConfigJson(cwd: string, gitCfg: Record<string, unknown>): void {
+  const dir = path.join(cwd, '.claude4spec');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'config.json'),
+    JSON.stringify(
+      { $schemaVersion: 4, name: 'test', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], git: gitCfg },
+      null,
+      2,
+    ),
+  );
+}
+
+/** HEAD, index, refs and working tree as a value — a read must leave all of them as they were. */
+async function repoSnapshot(dir: string): Promise<string> {
+  const refs = await git(['for-each-ref', '--format=%(refname) %(objectname)'], dir);
+  const head = await git(['rev-parse', 'HEAD'], dir);
+  const symbolic = await git(['symbolic-ref', '-q', 'HEAD'], dir).catch(() => 'detached');
+  const index = await git(['ls-files', '-s'], dir);
+  const status = await git(['status', '--porcelain'], dir);
+  return [refs, head, symbolic, index, status].join('\n--\n');
+}
+
+let base: string;
+
+beforeEach(() => {
+  base = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-multi-root-'));
+});
+
+afterEach(() => {
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
+describe('detect() — the roots of kind pages and the root of kind sources (M28 mm4bidri)', () => {
+  it('[ac:ac-detect-wykrywa-repozytorium-gdy-w-wor] detect() finds the repository when only the root of kind `sources` lies in a worktree', async () => {
+    // The project dir is a worktree (the `sources` root, dir `.`); the page
+    // root lives outside any worktree.
+    const project = path.join(base, 'project');
+    await initRepo(project);
+    writeConfigJson(project, { enabled: false });
+    fs.writeFileSync(path.join(project, 'main.ts'), 'export {};\n');
+    await git(['add', 'main.ts'], project);
+    await git(['commit', '-m', 'code'], project);
+    const pagesOutside = path.join(base, 'plain-pages');
+    fs.mkdirSync(pagesOutside);
+
+    const withSources = new GitService(project, [pagesOutside], undefined, null, null, { sourceRootDirs: ['.'] });
+    const info = await withSources.detect();
+    expect(info.detected).toBe(true);
+    expect(fs.realpathSync(info.rootPath!)).toBe(fs.realpathSync(project));
+    expect(info.branch).toBe('main');
+
+    // Control: the same page root without the `sources` root — no repository.
+    const pagesOnly = new GitService(project, [pagesOutside]);
+    expect((await pagesOnly.detect()).detected).toBe(false);
+  });
+});
+
+describe('history reads — independent of git.enabled (M28 dj6r1sam, 43k2laa1)', () => {
+  let repo: string;
+  let first: string;
+  let second: string;
+
+  beforeEach(async () => {
+    repo = path.join(base, 'repo');
+    await initRepo(repo);
+    writeConfigJson(repo, { enabled: false });
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\n');
+    await git(['add', 'a.txt'], repo);
+    await git(['commit', '-m', 'first'], repo);
+    first = (await git(['rev-parse', 'HEAD'], repo)).trim();
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nTWO\nthree\n');
+    fs.writeFileSync(path.join(repo, 'bin.dat'), Buffer.from([0, 1, 2, 3]));
+    await git(['add', 'a.txt', 'bin.dat'], repo);
+    await git(['commit', '-m', 'second', '-m', 'the body'], repo);
+    second = (await git(['rev-parse', 'HEAD'], repo)).trim();
+    await git(['tag', 'v1', first], repo);
+    await git(['branch', 'side', first], repo);
+  });
+
+  it('[ac:ac-prymitywy-odczytu-historii-log-showco] log, showCommit, blame, diffText, readFileAtRef and listRefs return a result with git.enabled = false and a detected repository', async () => {
+    const svc = new GitService(repo, [repo]);
+    const before = await repoSnapshot(repo);
+
+    const log = await svc.log(null, null, 10);
+    expect(log).toMatchObject({ status: 'ok', hasMore: false });
+    expect(log?.status === 'ok' && log.commits.map((c) => [c.sha, c.subject, c.authorName])).toEqual([
+      [second, 'second', 'Test'],
+      [first, 'first', 'Test'],
+    ]);
+    const limited = await svc.log(null, 'a.txt', 1);
+    expect(limited).toMatchObject({ status: 'ok', hasMore: true });
+    expect(limited?.status === 'ok' && limited.commits.map((c) => c.sha)).toEqual([second]);
+    const range = await svc.log(`${first}..${second}`, null, 10);
+    expect(range?.status === 'ok' && range.commits.map((c) => c.sha)).toEqual([second]);
+
+    const shown = await svc.showCommit(second, 100_000);
+    expect(shown?.status).toBe('ok');
+    if (shown?.status === 'ok') {
+      expect(shown.commit).toMatchObject({ sha: second, subject: 'second', body: 'the body', parents: [first] });
+      expect(Number.isNaN(Date.parse(shown.commit.authoredAt))).toBe(false);
+      expect(shown.files).toEqual(
+        expect.arrayContaining([
+          { path: 'a.txt', status: 'M' },
+          { path: 'bin.dat', status: 'A' },
+        ]),
+      );
+      expect(shown.diff).toContain('+TWO');
+      expect(shown.truncated).toBe(false);
+    }
+    const cut = await svc.showCommit(second, 10);
+    expect(cut?.status === 'ok' && [cut.diff.length, cut.truncated]).toEqual([10, true]);
+
+    const blame = await svc.blame('a.txt', 'HEAD', { from: 1, to: 3 });
+    expect(blame?.status).toBe('ok');
+    if (blame?.status === 'ok') {
+      expect(blame.lines.map((l) => [l.line, l.sha, l.text, l.authorName])).toEqual([
+        [1, first, 'one', 'Test'],
+        [2, second, 'TWO', 'Test'],
+        [3, second, 'three', 'Test'],
+      ]);
+    }
+
+    const diff = await svc.diffText(first, second, null, 100_000);
+    expect(diff?.status).toBe('ok');
+    if (diff?.status === 'ok') {
+      expect(diff.files).toEqual(
+        expect.arrayContaining([
+          { path: 'a.txt', status: 'M' },
+          { path: 'bin.dat', status: 'A' },
+        ]),
+      );
+      expect(diff.diff).toContain('-two');
+    }
+    const scoped = await svc.diffText(first, second, 'a.txt', 100_000);
+    expect(scoped?.status === 'ok' && scoped.files).toEqual([{ path: 'a.txt', status: 'M' }]);
+
+    expect(await svc.readFileAtRef(first, 'a.txt', 1000)).toEqual({ status: 'ok', content: 'one\ntwo\n', truncated: false });
+    expect(await svc.readFileAtRef('HEAD', 'a.txt', 3)).toEqual({ status: 'ok', content: 'one', truncated: true });
+    expect(await svc.readFileAtRef('HEAD', 'bin.dat', 1000)).toEqual({ status: 'binary' });
+    expect(await svc.readFileAtRef('HEAD', 'missing.txt', 1000)).toEqual({ status: 'path-not-found' });
+
+    expect(await svc.listRefs()).toEqual({
+      head: { branch: 'main', sha: second },
+      localBranches: ['main', 'side'],
+      remoteBranches: [],
+      tags: ['v1'],
+    });
+
+    // Read-only: HEAD, refs, index and working tree are untouched.
+    expect(await repoSnapshot(repo)).toBe(before);
+  });
+
+  it('[entity:git-service-contract] history reads: an unknown ref or SHA → ref-not-found, a missing path → path-not-found; no repository → null', async () => {
+    const svc = new GitService(repo, [repo]);
+    expect(await svc.log('nope..HEAD', null, 5)).toEqual({ status: 'ref-not-found', ref: 'nope' });
+    expect(await svc.showCommit('0'.repeat(40), 100)).toEqual({ status: 'ref-not-found', ref: '0'.repeat(40) });
+    expect(await svc.blame('a.txt', 'nope', { from: 1, to: 1 })).toEqual({ status: 'ref-not-found', ref: 'nope' });
+    expect(await svc.blame('missing.txt', 'HEAD', { from: 1, to: 1 })).toEqual({ status: 'path-not-found' });
+    expect(await svc.diffText(first, 'nope', null, 100)).toEqual({ status: 'ref-not-found', ref: 'nope' });
+    expect(await svc.readFileAtRef('nope', 'a.txt', 100)).toEqual({ status: 'ref-not-found', ref: 'nope' });
+
+    // Detached HEAD → head.branch null, sha set.
+    await git(['checkout', '--detach', first], repo);
+    expect((await svc.listRefs())?.head).toEqual({ branch: null, sha: first });
+
+    const plain = path.join(base, 'plain');
+    fs.mkdirSync(plain);
+    writeConfigJson(plain, { enabled: false });
+    const none = new GitService(plain, [plain]);
+    expect(await none.log(null, null, 5)).toBeNull();
+    expect(await none.showCommit('HEAD', 100)).toBeNull();
+    expect(await none.blame('a.txt', 'HEAD', { from: 1, to: 1 })).toBeNull();
+    expect(await none.diffText('HEAD', 'HEAD', null, 100)).toBeNull();
+    expect(await none.readFileAtRef('HEAD', 'a.txt', 100)).toBeNull();
+    expect(await none.listRefs()).toBeNull();
+  });
+
+  it('[entity:git-service-contract] 2.1.89: the history-read members are on GitService next to the rest of the contract', () => {
+    const svc = new GitService(repo, [repo]);
+    for (const member of ['log', 'showCommit', 'blame', 'diffText', 'readFileAtRef', 'listRefs'] as const) {
+      expect(typeof svc[member], member).toBe('function');
+    }
+    // Arity of the contract's signatures.
+    expect(svc.log.length).toBe(3);
+    expect(svc.showCommit.length).toBe(2);
+    expect(svc.blame.length).toBe(3);
+    expect(svc.diffText.length).toBe(4);
+    expect(svc.readFileAtRef.length).toBe(3);
+    expect(svc.listRefs.length).toBe(0);
+  });
+});
+
+describe('the branch switch in a project without pages (M28 1svflc6b / ja538czb, L19 q0ez9vkq)', () => {
+  let repo: string;
+
+  beforeEach(async () => {
+    repo = path.join(base, 'repo');
+    await initRepo(repo);
+    writeConfigJson(repo, { enabled: false });
+    fs.writeFileSync(path.join(repo, '.gitignore'), '.claude4spec/\n');
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+    await git(['add', '.'], repo);
+    await git(['commit', '-m', 'seed'], repo);
+    await git(['branch', 'feature'], repo);
+  });
+
+  it('[goal:git-multi-root] without pages, listBranches() and checkout() skip the git.enabled gate — a detected repository is the gate', async () => {
+    const noPages = new GitService(repo, [repo], undefined, null, null, { hasPages: false });
+    expect(await noPages.listBranches()).toEqual({ current: 'main', branches: ['feature', 'main'] });
+    expect(await noPages.checkout('feature')).toMatchObject({ status: 'switched', branch: 'feature' });
+    expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], repo)).trim()).toBe('feature');
+    // The other guards stay: an unknown branch is not-found.
+    expect((await noPages.checkout('nope')).status).toBe('not-found');
+
+    // With pages the same calls stay behind git.enabled.
+    const withPages = new GitService(repo, [repo]);
+    expect(await withPages.listBranches()).toEqual({ current: null, branches: [] });
+    expect((await withPages.checkout('main')).status).toBe('skipped');
+
+    // Without pages and without a repository → nothing to list, checkout skipped.
+    const plain = path.join(base, 'plain');
+    fs.mkdirSync(plain);
+    writeConfigJson(plain, { enabled: false });
+    const none = new GitService(plain, [plain], undefined, null, null, { hasPages: false });
+    expect(await none.listBranches()).toEqual({ current: null, branches: [] });
+    expect((await none.checkout('main')).status).toBe('skipped');
+  });
+});

@@ -19,6 +19,8 @@ const gitField = (key: string, type: FieldDeclaration['type'], def: unknown): Fi
   effect: 'per-operation',
   resumeLock: false,
   apiWritable: true,
+  // 2.1.89 (M28 vlxf9jw8, `Wymaga możliwości`): every `git.*` key exists only with `pages`.
+  requires: ['pages'],
 });
 
 export const GIT_SETTINGS_FIELDS: FieldDeclaration[] = [

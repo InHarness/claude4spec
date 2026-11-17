@@ -21,6 +21,7 @@ import { setGitFlashToast, takeGitFlashToast } from '../lib/git-flash.js';
 import { reloadProjectRoute } from '../lib/project-reload.js';
 import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
 import { toast } from '../ui/events.js';
+import { hasPagesCapability } from '../lib/capabilities.js';
 
 /**
  * M28 — sidebar git-status badge (slot `Nagłówek`). Mirrors `UserSection`'s fixed-block
@@ -58,16 +59,22 @@ declare module '@tanstack/history' {
 
 export function GitStatusBadge() {
   const { data: config } = useConfig();
-  // Gated: fires only once config confirms git is on, so the common (git
-  // off) case never pays for the server-side detect() subprocess spawns.
-  const { data: status } = useGitStatus({ enabled: config?.git?.enabled === true });
+  // 2.1.89 (M28 846dmtbu, L19 q0ez9vkq): with `pages` the entry exists only
+  // with `git.enabled` and a detected repository, and carries shadows, Fetch
+  // and Sync. Without `pages` a detected repository is enough, whatever
+  // `git.enabled` says, and the entry is the local branch list and the switch only.
+  const hasPages = config ? hasPagesCapability(config.capabilities) : true;
+  const gated = config !== undefined && (!hasPages || config.git?.enabled === true);
+  // Gated: fires only once config confirms the entry may exist, so the common
+  // (git off) case never pays for the server-side detect() subprocess spawns.
+  const { data: status } = useGitStatus({ enabled: gated });
   const [open, setOpen] = useState(false);
   const [entryHint, setEntryHint] = useState<string | null>(null);
   const [listHint, setListHint] = useState<string | null>(null);
   const anchorRef = useRef<HTMLButtonElement>(null);
   // Only fetch the branch list while the dropdown is actually open.
-  const { data: branchesData } = useGitBranches({ enabled: open && config?.git?.enabled === true });
-  const { data: shadowsData } = useGitShadows({ enabled: open && config?.git?.enabled === true });
+  const { data: branchesData } = useGitBranches({ enabled: open && gated });
+  const { data: shadowsData } = useGitShadows({ enabled: open && gated && hasPages });
   const checkout = useGitCheckout();
   const fetchOp = useGitFetch();
   const syncOp = useGitSync();
@@ -82,12 +89,13 @@ export function GitStatusBadge() {
     return () => window.clearTimeout(t);
   }, []);
 
-  if (!config?.git?.enabled || !status?.detected) return null;
+  if (!gated || !status?.detected) return null;
 
   const ahead = status.ahead ?? null;
   const behind = status.behind ?? null;
-  const upstream = hasUpstream(status);
-  const toPull = syncCount(status);
+  // Without `pages`: no Fetch, no Sync, no shadows, no ahead/behind.
+  const upstream = hasPages && hasUpstream(status);
+  const toPull = hasPages ? syncCount(status) : null;
   const busy = checkout.isPending || fetchOp.isPending || syncOp.isPending;
 
   function apply(outcome: GitUiOutcome) {
@@ -246,18 +254,21 @@ export function GitStatusBadge() {
         anchorRef={anchorRef}
         placement="bottom"
         footer={
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              navigate({ to: '/settings', hash: 'git' });
-            }}
-            className="w-full flex items-center gap-1.5 text-[11px]"
-            style={{ color: 'var(--c-muted)' }}
-          >
-            <Settings size={11} />
-            Git settings
-          </button>
+          // The `#git` settings card requires `pages` (M28 4cp5vqa6).
+          hasPages ? (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                navigate({ to: '/settings', hash: 'git' });
+              }}
+              className="w-full flex items-center gap-1.5 text-[11px]"
+              style={{ color: 'var(--c-muted)' }}
+            >
+              <Settings size={11} />
+              Git settings
+            </button>
+          ) : undefined
         }
       >
         <div className="flex flex-col" style={{ minWidth: 180, maxWidth: 260 }}>
@@ -295,7 +306,7 @@ export function GitStatusBadge() {
               No local branches
             </span>
           ) : null}
-          {shadowsData && shadowsData.shadows.length > 0 ? (
+          {hasPages && shadowsData && shadowsData.shadows.length > 0 ? (
             <div
               className="flex flex-col mt-1 pt-1"
               style={{ borderTop: '1px solid var(--c-hair)' }}

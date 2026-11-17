@@ -261,6 +261,58 @@ export interface GitRefDiff {
 }
 
 /**
+ * 2.1.89 (M28 dj6r1sam / 43k2laa1, code-snippet `git-service-contract`): the
+ * results of the history-read primitives (`log`, `showCommit`, `blame`,
+ * `diffText`, `readFileAtRef`, `listRefs`). These reads are independent of
+ * `config.git.enabled`, take no repository lock and never change the index,
+ * the working tree, HEAD or a ref; with no repository the method returns
+ * `null`. An unknown ref or SHA → `ref-not-found`. Paths are relative to the
+ * worktree root (`rootPath`).
+ */
+export type GitRefNotFound = { status: 'ref-not-found'; ref: string };
+
+export type GitCommitSummary = { sha: string; authorName: string; authoredAt: string; subject: string };
+
+/** One changed file of a history read (`R` keeps the new path). */
+export type GitHistoryFile = { path: string; status: 'A' | 'M' | 'D' | 'R' };
+
+export type GitLogResult = GitRefNotFound | { status: 'ok'; commits: GitCommitSummary[]; hasMore: boolean };
+
+export type GitShowCommitResult =
+  | GitRefNotFound
+  | {
+      status: 'ok';
+      commit: GitCommitSummary & { body: string; parents: string[] };
+      files: GitHistoryFile[];
+      diff: string;
+      truncated: boolean;
+    };
+
+export type GitBlameResult =
+  | GitRefNotFound
+  | { status: 'path-not-found' }
+  | { status: 'ok'; lines: Array<{ line: number; sha: string; authorName: string; authoredAt: string; text: string }> };
+
+export type GitDiffTextResult =
+  | GitRefNotFound
+  | { status: 'ok'; files: GitHistoryFile[]; diff: string; truncated: boolean };
+
+export type GitFileAtRefResult =
+  | GitRefNotFound
+  | { status: 'path-not-found' }
+  | { status: 'binary' }
+  | { status: 'ok'; content: string; truncated: boolean };
+
+export type GitRefs = {
+  /** Detached HEAD or an unborn branch → `branch: null`; an unborn branch → `sha: null`. */
+  head: { branch: string | null; sha: string | null };
+  localBranches: string[];
+  /** `<remote>/<branch>`. */
+  remoteBranches: string[];
+  tags: string[];
+};
+
+/**
  * 2.1.46 (M28 eu1rffp6 / dadc3w49): one entry of `gitService.listShadows()` — a
  * shadow, i.e. someone else's not-yet-accepted version of the specification
  * whose commits live in a ref of the `refs/runs/` namespace.

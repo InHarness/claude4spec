@@ -1373,12 +1373,22 @@ async function buildInner(
       const source = sourceByRootId.get(root.id);
       return source ? [{ source, dir: rootDirAbs(cwd, root), rootId: root.id }] : [];
     });
+  // 2.1.89 (M28 mm4bidri / q0ez9vkq): `detect()` also probes the root of kind
+  // `sources` (present only with `code-root`), and without `pages` the
+  // `git.enabled` gate of the branch list and the checkout is skipped.
   const gitService = new GitService(
     cwd,
     pagesKindRootDirs,
     () => activeAdapters.size > 0,
     ws,
     headChangeOriginMarker(w, () => headChangeMounts),
+    {
+      sourceRootDirs: rootRegistry
+        .list()
+        .filter((root) => root.kind === 'sources')
+        .map((root) => rootDirAbs(cwd, root)),
+      hasPages,
+    },
   );
   // 0.1.118: needed for the git-anchored getReleaseDiff branch.
   releaseService.setGitService(gitService);

@@ -184,7 +184,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
     });
   });
 
-  it('[ac:ac-gdy-pagesdir-le-y-w-worktree-git-get-a] pagesDir inside a git worktree → GET /api/git/status detected:true with remoteUrl, branch, rootPath and isDirty; outside one → detected:false', async () => {
+  it('[ac:ac-gdy-pagesdir-le-y-w-worktree-git-get-a] a root of kind `pages` inside a git worktree → GET /api/git/status detected:true with remoteUrl, branch, rootPath and isDirty', async () => {
     const app = appFor(new GitService(work, [work]));
     const toplevel = (await git(['rev-parse', '--show-toplevel'], work)).trim();
 
@@ -203,17 +203,34 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
     const clean = await request(app).get('/api/git/status');
     expect(clean.body.detected).toBe(true);
     expect(clean.body.isDirty).toBe(false);
+  });
 
-    // A pagesDir outside any worktree → detected:false.
+  it('[ac:ac-gdy-zaden-korzen-objety-detect-nie-le] no root covered by detect() (the `pages` roots and the `sources` root) inside a git worktree → GET /api/git/status detected:false', async () => {
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-plain-'));
     try {
       writeConfigJson(plain, { enabled: true });
-      const outside = await request(appFor(new GitService(plain, [plain]))).get('/api/git/status');
+      const pagesDir = path.join(plain, 'pages');
+      fs.mkdirSync(pagesDir);
+      // Both the page root and the `sources` root (dir `.`) lie outside any worktree.
+      const svc = new GitService(plain, [pagesDir], undefined, null, null, { sourceRootDirs: ['.'] });
+      const outside = await request(appFor(svc)).get('/api/git/status');
       expect(outside.status).toBe(200);
-      expect(outside.body.detected).toBe(false);
-      expect(outside.body.rootPath).toBeNull();
-      expect(outside.body.remoteUrl).toBeNull();
-      expect(outside.body.branch).toBeNull();
+      expect(outside.body).toEqual({
+        detected: false,
+        rootPath: null,
+        remoteUrl: null,
+        branch: null,
+        isDirty: false,
+        ahead: null,
+        behind: null,
+        lastFetchedAt: null,
+      });
+
+      // Control: the `sources` root alone inside a worktree → detected:true.
+      const inside = await request(
+        appFor(new GitService(work, [pagesDir], undefined, null, null, { sourceRootDirs: ['.'] })),
+      ).get('/api/git/status');
+      expect(inside.body.detected).toBe(true);
     } finally {
       fs.rmSync(plain, { recursive: true, force: true });
     }

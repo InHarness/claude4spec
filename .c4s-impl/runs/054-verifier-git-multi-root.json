@@ -1,0 +1,21 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "git-multi-root" },
+  "release": "2.1.89",
+  "rows": [
+    { "slug": "git-service-contract", "type": "code-snippet", "level": 1, "status": "covered", "evidence": "trace.md:38-39 → src/server/services/git.ts (detect() probes detectRootDirs = page roots + sourceRootDirs; log/showCommit/blame/diffText/readFileAtRef/listRefs added, no lock, --no-optional-locks; commit staging filters KIND_DECLARATIONS flags.zapis git.ts:666-667), src/shared/git.ts:263-313 GitRefNotFound/GitCommitSummary/GitLogResult/GitShowCommitResult/GitBlameResult/GitDiffTextResult/GitFileAtRefResult/GitRefs field-for-field with the snippet; src/server/services/git-multi-root.test.ts:209 asserts the six members and their arity, :184 ref-not-found/path-not-found/null; passing" },
+    { "slug": "ac-detect-wykrywa-repozytorium-gdy-w-wor", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/services/git-multi-root.test.ts:65 — page root outside any worktree, sourceRootDirs ['.'] in a repo: expect(info.detected).toBe(true), rootPath = project; control without sources root: detected false; passing" },
+    { "slug": "ac-gdy-pagesdir-le-y-w-worktree-git-get-a", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/routes/git.test.ts:187 — GET /api/git/status: detected true, remoteUrl === bare, branch 'main', rootPath === toplevel, isDirty true then false after commit; passing" },
+    { "slug": "ac-gdy-zaden-korzen-objety-detect-nie-le", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/routes/git.test.ts:208 — pages root and sources root outside any worktree → body toEqual({detected:false, rootPath:null, ...}); control sources root in worktree → detected true; passing" },
+    { "slug": "ac-prymitywy-odczytu-historii-log-showco", "type": "ac", "level": 2, "status": "covered", "evidence": "src/server/services/git-multi-root.test.ts:111 — config git.enabled false; log/showCommit/blame/diffText/readFileAtRef/listRefs each return status 'ok' results with asserted contents; repoSnapshot unchanged; passing" },
+    { "slug": "ac-gitstatusbadge-w-naglowku-sidebara-widoc", "type": "ac", "level": 2, "status": "covered", "evidence": "src/client/components/GitStatusBadge.capabilities.render.test.ts:98 — capabilities ['pages']: gitEnabled false → q('[data-git-entry]') null; enabled + NOT_DETECTED → null; control enabled+detected → entry present; passing" },
+    { "slug": "ac-interaktywny-gitstatusbadge-po-kliknie", "type": "ac", "level": 2, "status": "covered", "evidence": "src/client/components/GitStatusBadge.render.test.ts:246 — click opens list, current 'main' disabled/bold; spinner during checkout; dirty-blocked inline hint, not-found warning toast, busy entry hint, error toast, English strings; passing" },
+    { "slug": "ac-w-projekcie-bez-pages-przy-git-enable", "type": "ac", "level": 2, "status": "covered", "evidence": "src/client/components/GitStatusBadge.capabilities.render.test.ts:122 — capabilities ['code-root'], gitEnabled false, detected: entry present, click → text contains 'Branches' and 'feature', /api/git/branches requested; no fetch/sync/shadows; passing" },
+    { "slug": "goal:git-multi-root", "level": 2, "status": "covered", "evidence": "detect over pages+sources roots: src/server/services/git.ts probeRoot/detectRootDirs, wired in src/server/workspace/project-context.ts:1376-1391 (sources roots from registry, hasPages); history reads ungated by git.enabled (git.ts log..listRefs); listBranches/checkout gate `this.hasPages && !config.git.enabled`; client GitStatusBadge.tsx gates entry by pages capability; tests git-multi-root.test.ts:243 and context.git-no-pages.route.test.ts:63 [goal:git-multi-root] passing; nothing removed (goal names no removal); deprecated ac-w-projekcie-bez-mozliwosci-pages-badg carries no test or code" }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  721 passed (721)\n      Tests  8596 passed (8596)\n   Duration  118.37s"
+  }
+}

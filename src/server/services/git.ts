@@ -47,6 +47,15 @@ import type {
   GitRefDiff,
   GitRepoInfo,
   GitUpstreamPathResult,
+  GitBlameResult,
+  GitCommitSummary,
+  GitDiffTextResult,
+  GitFileAtRefResult,
+  GitHistoryFile,
+  GitLogResult,
+  GitRefNotFound,
+  GitRefs,
+  GitShowCommitResult,
 } from '../../shared/git.js';
 import { renderCommitTargetTemplate, localDateYYYYMMDD } from '../../shared/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
@@ -313,9 +322,37 @@ const NOT_DETECTED: GitRepoInfo = {
   isDirty: false,
 };
 
+/**
+ * 2.1.89 (M28 mm4bidri / q0ez9vkq): what of the project's root registry and
+ * capability set the service reads beyond the page roots.
+ */
+export interface GitServiceScope {
+  /**
+   * Dirs of the root of kind `sources` (M62, only with `code-root`) — probed
+   * by `detect()` together with the page roots, never staged (`zapis = nie`).
+   */
+  sourceRootDirs?: string[];
+  /**
+   * Does the project have the `pages` capability? Without it the `git.enabled`
+   * gate of `listBranches()` and `checkout()` is skipped — a detected
+   * repository is the whole gate (L19 q0ez9vkq). Default `true`.
+   */
+  hasPages?: boolean;
+}
+
 export class GitService {
   /** Dirs of the roots of kind `pages` resolved to absolute paths — `detect()`'s probe locations, and the user part of the staging set. */
   private readonly pageRootDirs: string[];
+
+  /**
+   * 2.1.89 (M28 mm4bidri): `detect()`'s probe locations — the roots of kind
+   * `pages` plus the root of kind `sources`, in that order (the first root
+   * inside a worktree wins). Only the page roots are staged.
+   */
+  private readonly detectRootDirs: string[];
+
+  /** 2.1.89 (L19 q0ez9vkq): the project has the `pages` capability. */
+  private readonly hasPages: boolean;
 
   /**
    * 2.1.55 (M28 sw1u84nn): the release commits that CREATED their branch in
@@ -355,8 +392,13 @@ export class GitService {
     private hasInFlightTurn: () => boolean = () => false,
     private ws: WsEmitter | null = null,
     private markHeadChangeOrigin: ((absPaths: string[]) => void) | null = null,
+    scope: GitServiceScope = {},
   ) {
     this.pageRootDirs = pageRootDirs.map((d) => path.resolve(cwd, d));
+    this.detectRootDirs = [
+      ...new Set([...this.pageRootDirs, ...(scope.sourceRootDirs ?? []).map((d) => path.resolve(cwd, d))]),
+    ];
+    this.hasPages = scope.hasPages ?? true;
   }
 
   /**
@@ -477,15 +519,16 @@ export class GitService {
   }
 
   /**
-   * Probe the roots of kind `pages` for a git worktree root path. Detected when ANY
-   * page root is inside a worktree; the first such root wins. Never
+   * Probe the roots of kind `pages` and (2.1.89, M28 mm4bidri) the root of kind
+   * `sources` for a git worktree root path. Detected when ANY of them is inside
+   * a worktree; the first such root wins. Never
    * throws — git missing (ENOENT), no repo, or a root outside any worktree
    * (exit 128) all resolve to `null`. Shared by `detect()` and every
    * lighter-weight caller (`listBranches()`, `checkout()`) that only needs the
    * root, not the full `remote get-url`/`status --porcelain` probe.
    */
   private async probeRoot(): Promise<string | null> {
-    for (const dir of this.pageRootDirs) {
+    for (const dir of this.detectRootDirs) {
       let real: string;
       try {
         real = fs.realpathSync(dir);
@@ -566,9 +609,10 @@ export class GitService {
   }
 
   /**
-   * Probe the roots of kind `pages` for a git worktree. Never throws — git
-   * missing, no repo, or a root outside any worktree all map to
-   * `detected: false`.
+   * Probe the roots of kind `pages` and the root of kind `sources` (2.1.89,
+   * M28 mm4bidri — the sum of two Root iteration forms) for a git worktree.
+   * Never throws — git missing, no repo, or none of these roots inside a
+   * worktree all map to `detected: false`.
    */
   async detect(): Promise<GitRepoInfo> {
     const rootPath = await this.probeRoot();
@@ -3042,6 +3086,229 @@ export class GitService {
       .catch(() => []);
   }
 
+  // --- 2.1.89 (M28 dj6r1sam / 43k2laa1): history reads --------------------
+  //
+  // Independent of `config.git.enabled`: no gate but a detected repository
+  // (`probeRoot()` over the page roots and the `sources` root). No repository
+  // lock, and `--no-optional-locks` on every command, so none of them touches
+  // the index, the working tree, HEAD or a ref. No repository → `null`; an
+  // unknown ref or SHA → `ref-not-found`. Never throw — a failing command
+  // reads as `null`. Paths are relative to the worktree root.
+  // ASSUMPTION:dev-0897 — paths relative to rootPath; showCommit/diffText
+  // budgets in characters; blame lines 1-based inclusive; a rename keeps its new path.
+
+  /** `ref` resolves to a commit in `root`. */
+  private async refExists(root: string, ref: string): Promise<boolean> {
+    if (ref.startsWith('-')) return false;
+    return this.history(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`], root)
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  /** The first side of a range (`a..b`, `a...b`) or a single ref that does not resolve; `null` when all do. */
+  private async missingRef(root: string, refs: string[]): Promise<GitRefNotFound | null> {
+    for (const ref of refs) {
+      if (!(await this.refExists(root, ref))) return { status: 'ref-not-found', ref };
+    }
+    return null;
+  }
+
+  /** A read-only git command: no optional locks, raw UTF-8 paths. */
+  private history(args: string[], root: string): Promise<{ stdout: string; stderr: string }> {
+    return pexec('git', ['--no-optional-locks', '-c', 'core.quotePath=false', ...args], {
+      cwd: root,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  }
+
+  /** `path` exists at `ref` (blob or tree). */
+  private async pathAtRef(root: string, ref: string, relPath: string): Promise<boolean> {
+    return this.history(['cat-file', '-e', `${ref}:${relPath}`], root)
+      .then(() => true)
+      .catch(() => false);
+  }
+
+  /**
+   * Commits from the newest; `range` `null` = the history of HEAD, `path`
+   * `null` = the whole repository. `hasMore` — older commits exist past `limit`.
+   */
+  async log(range: string | null, relPath: string | null, limit: number): Promise<GitLogResult | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      if (range !== null) {
+        const sides = range.split(/\.{2,3}/).filter((r) => r.length > 0);
+        const missing = await this.missingRef(root, sides.length > 0 ? sides : [range]);
+        if (missing) return missing;
+      } else if (!(await this.refExists(root, 'HEAD'))) {
+        return { status: 'ok', commits: [], hasMore: false }; // unborn branch — no history yet
+      }
+      const n = Math.max(0, Math.floor(limit));
+      const { stdout } = await this.history(
+        [
+          'log',
+          `--format=%H%x1f%an%x1f%aI%x1f%s%x1e`,
+          `--max-count=${n + 1}`,
+          ...(range !== null ? ['--end-of-options', range] : []),
+          '--',
+          ...(relPath !== null ? [relPath] : []),
+        ],
+        root,
+      );
+      const commits = parseCommitRecords(stdout);
+      return { status: 'ok', commits: commits.slice(0, n), hasMore: commits.length > n };
+    } catch (err) {
+      console.warn('[git] log failed:', errMessage(err));
+      return null;
+    }
+  }
+
+  /** A commit's metadata and its text diff, cut to `budget` characters. */
+  async showCommit(sha: string, budget: number): Promise<GitShowCommitResult | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      const missing = await this.missingRef(root, [sha]);
+      if (missing) return missing;
+      const { stdout: meta } = await this.history(
+        ['show', '-s', '--format=%H%x1f%an%x1f%aI%x1f%s%x1f%P%x1f%b', '--end-of-options', sha],
+        root,
+      );
+      const [full = '', authorName = '', authoredAt = '', subject = '', parents = '', ...bodyParts] = meta.split('\x1f');
+      const { stdout: names } = await this.history(
+        ['diff-tree', '--no-commit-id', '-r', '-M', '--root', '--name-status', '--end-of-options', sha],
+        root,
+      );
+      const { stdout: patch } = await this.history(['show', '--format=', '--patch', '-M', '--end-of-options', sha], root);
+      const cut = cutToBudget(patch.replace(/^\n+/, ''), budget);
+      return {
+        status: 'ok',
+        commit: {
+          sha: full.trim(),
+          authorName,
+          authoredAt,
+          subject,
+          body: bodyParts.join('\x1f').replace(/\n+$/, ''),
+          parents: parents.trim() ? parents.trim().split(/\s+/) : [],
+        },
+        files: parseHistoryNameStatus(names),
+        diff: cut.text,
+        truncated: cut.truncated,
+      };
+    } catch (err) {
+      console.warn('[git] showCommit failed:', errMessage(err));
+      return null;
+    }
+  }
+
+  /** Author and commit of every line of `lines` (1-based, inclusive) of `path` at `ref`. */
+  async blame(relPath: string, ref: string, lines: { from: number; to: number }): Promise<GitBlameResult | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      const missing = await this.missingRef(root, [ref]);
+      if (missing) return missing;
+      if (!(await this.pathAtRef(root, ref, relPath))) return { status: 'path-not-found' };
+      const { stdout } = await this.history(
+        ['blame', '--porcelain', '-L', `${lines.from},${lines.to}`, ref, '--', relPath],
+        root,
+      );
+      return { status: 'ok', lines: parseBlamePorcelain(stdout) };
+    } catch (err) {
+      console.warn('[git] blame failed:', errMessage(err));
+      return null;
+    }
+  }
+
+  /** Text diff of two refs, optionally limited to `path`, cut to `budget` characters. */
+  async diffText(from: string, to: string, relPath: string | null, budget: number): Promise<GitDiffTextResult | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      const missing = await this.missingRef(root, [from, to]);
+      if (missing) return missing;
+      const scope = ['--', ...(relPath !== null ? [relPath] : [])];
+      const { stdout: names } = await this.history(['diff', '-M', '--name-status', from, to, ...scope], root);
+      const { stdout: patch } = await this.history(['diff', '-M', from, to, ...scope], root);
+      const cut = cutToBudget(patch, budget);
+      return { status: 'ok', files: parseHistoryNameStatus(names), diff: cut.text, truncated: cut.truncated };
+    } catch (err) {
+      console.warn('[git] diffText failed:', errMessage(err));
+      return null;
+    }
+  }
+
+  /** The content of `path` at `ref`, cut to `limit` bytes. */
+  async readFileAtRef(ref: string, relPath: string, limit: number): Promise<GitFileAtRefResult | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      const missing = await this.missingRef(root, [ref]);
+      if (missing) return missing;
+      const type = await this.history(['cat-file', '-t', `${ref}:${relPath}`], root)
+        .then((r) => r.stdout.trim())
+        .catch(() => null);
+      if (type !== 'blob') return { status: 'path-not-found' };
+      const buf = await new Promise<Buffer>((resolve, reject) => {
+        execFile(
+          'git',
+          ['--no-optional-locks', 'cat-file', 'blob', `${ref}:${relPath}`],
+          { cwd: root, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 },
+          (err, stdout) => (err ? reject(err) : resolve(stdout)),
+        );
+      });
+      if (buf.subarray(0, 8000).includes(0)) return { status: 'binary' };
+      const max = Math.max(0, Math.floor(limit));
+      const truncated = buf.length > max;
+      let slice = truncated ? buf.subarray(0, max) : buf;
+      // Do not split a UTF-8 sequence at the cut.
+      if (truncated) {
+        let end = slice.length;
+        let back = 0;
+        while (end - back - 1 >= 0 && back < 4 && (slice[end - back - 1]! & 0xc0) === 0x80) back += 1;
+        const lead = slice[end - back - 1];
+        if (lead !== undefined && lead >= 0xc0) {
+          const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
+          if (back + 1 < need) slice = slice.subarray(0, end - back - 1);
+        }
+      }
+      return { status: 'ok', content: slice.toString('utf8'), truncated };
+    } catch (err) {
+      console.warn('[git] readFileAtRef failed:', errMessage(err));
+      return null;
+    }
+  }
+
+  /** Local and remote branches, tags and HEAD. */
+  async listRefs(): Promise<GitRefs | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      const { stdout } = await this.history(
+        ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags'],
+        root,
+      );
+      const localBranches: string[] = [];
+      const remoteBranches: string[] = [];
+      const tags: string[] = [];
+      for (const ref of stdout.split('\n').map((l) => l.trim()).filter(Boolean)) {
+        if (ref.startsWith('refs/heads/')) localBranches.push(ref.slice('refs/heads/'.length));
+        else if (ref.startsWith('refs/tags/')) tags.push(ref.slice('refs/tags/'.length));
+        else if (ref.startsWith('refs/remotes/') && !ref.endsWith('/HEAD')) {
+          remoteBranches.push(ref.slice('refs/remotes/'.length));
+        }
+      }
+      const sha = await this.history(['rev-parse', '--verify', '--quiet', 'HEAD'], root)
+        .then((r) => r.stdout.trim() || null)
+        .catch(() => null);
+      const branch = sha ? await this.currentBranch(root) : null;
+      return { head: { branch, sha }, localBranches, remoteBranches, tags };
+    } catch (err) {
+      console.warn('[git] listRefs failed:', errMessage(err));
+      return null;
+    }
+  }
+
   /**
    * 0.1.123 read-only: local branches for the interactive git badge dropdown +
    * (2.1.49) the commit-target lists of the `#git` settings card. `current` is `null` on detached
@@ -3058,7 +3325,8 @@ export class GitService {
     } catch {
       return { current: null, branches: [] };
     }
-    if (!config.git.enabled) return { current: null, branches: [] };
+    // 2.1.89 (L19 q0ez9vkq): without `pages` the `git.enabled` gate is skipped.
+    if (this.hasPages && !config.git.enabled) return { current: null, branches: [] };
     const rootPath = await this.probeRoot();
     if (!rootPath) return { current: null, branches: [] };
     const [current, branches] = await Promise.all([this.currentBranch(rootPath), this.listBranchesAt(rootPath)]);
@@ -3085,7 +3353,9 @@ export class GitService {
     } catch {
       return { status: 'skipped', branch: null, message: null };
     }
-    if (!config.git.enabled) return { status: 'skipped', branch: null, message: null };
+    // 2.1.89 (M28 1svflc6b, L19 q0ez9vkq): in a project without pages the gate
+    // is `detect() !== null` alone.
+    if (this.hasPages && !config.git.enabled) return { status: 'skipped', branch: null, message: null };
 
     // Doesn't need detect()'s remote-URL/status probe — just the root, plus
     // its own dirty check below (narrower than detect()'s isDirty).
@@ -3147,6 +3417,77 @@ export class GitService {
       return { status: 'error', branch: null, message: errMessage(err) };
     }
   }
+}
+
+/** 2.1.89: `%H%x1f%an%x1f%aI%x1f%s%x1e` records of `git log`. */
+function parseCommitRecords(stdout: string): GitCommitSummary[] {
+  const commits: GitCommitSummary[] = [];
+  for (const record of stdout.split('\x1e')) {
+    const trimmed = record.replace(/^\n+/, '');
+    if (!trimmed) continue;
+    const [sha = '', authorName = '', authoredAt = '', subject = ''] = trimmed.split('\x1f');
+    if (sha) commits.push({ sha, authorName, authoredAt, subject: subject.replace(/\n+$/, '') });
+  }
+  return commits;
+}
+
+/** 2.1.89: `--name-status` lines as repository-relative `{ path, status }` (a rename keeps its new path, `R`). */
+function parseHistoryNameStatus(stdout: string): GitHistoryFile[] {
+  const files: GitHistoryFile[] = [];
+  for (const line of stdout.split('\n')) {
+    if (!line.trim()) continue;
+    const parts = line.split('\t');
+    const letter = parts[0]?.[0];
+    if (letter === 'R') {
+      if (parts[2]) files.push({ path: parts[2], status: 'R' });
+    } else if (letter === 'C') {
+      if (parts[2]) files.push({ path: parts[2], status: 'A' });
+    } else if (letter === 'A' || letter === 'M' || letter === 'D') {
+      if (parts[1]) files.push({ path: parts[1], status: letter });
+    } else if (parts[1]) {
+      files.push({ path: parts[1], status: 'M' });
+    }
+  }
+  return files;
+}
+
+/** 2.1.89: `text` cut to `budget` characters. */
+function cutToBudget(text: string, budget: number): { text: string; truncated: boolean } {
+  const max = Math.max(0, Math.floor(budget));
+  return text.length > max ? { text: text.slice(0, max), truncated: true } : { text, truncated: false };
+}
+
+/** 2.1.89: `git blame --porcelain` → one entry per line, in line order. */
+function parseBlamePorcelain(
+  stdout: string,
+): Array<{ line: number; sha: string; authorName: string; authoredAt: string; text: string }> {
+  const meta = new Map<string, { authorName: string; authorTime: number; authorTz: string }>();
+  const out: Array<{ line: number; sha: string; authorName: string; authoredAt: string; text: string }> = [];
+  const rows = stdout.split('\n');
+  let i = 0;
+  while (i < rows.length) {
+    const header = /^([0-9a-f]{40,64}) \d+ (\d+)(?: \d+)?$/.exec(rows[i] ?? '');
+    if (!header) {
+      i += 1;
+      continue;
+    }
+    const sha = header[1]!;
+    const line = Number(header[2]);
+    const m = meta.get(sha) ?? { authorName: '', authorTime: 0, authorTz: '+0000' };
+    i += 1;
+    while (i < rows.length && !(rows[i] ?? '').startsWith('\t')) {
+      const row = rows[i]!;
+      if (row.startsWith('author ')) m.authorName = row.slice('author '.length);
+      else if (row.startsWith('author-time ')) m.authorTime = Number(row.slice('author-time '.length));
+      else if (row.startsWith('author-tz ')) m.authorTz = row.slice('author-tz '.length);
+      i += 1;
+    }
+    meta.set(sha, m);
+    const text = (rows[i] ?? '').slice(1);
+    i += 1;
+    out.push({ line, sha, authorName: m.authorName, authoredAt: new Date(m.authorTime * 1000).toISOString(), text });
+  }
+  return out.sort((a, b) => a.line - b.line);
 }
 
 /** Fresh scratch-index path under the OS tmpdir — never the repo's real `.git/index`. */

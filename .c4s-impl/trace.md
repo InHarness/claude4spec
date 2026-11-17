@@ -34,3 +34,14 @@ ac-rejestracja-katalogu-lezacego-wewnatr → src/server/workspace/registry.ts
 ac-rejestracja-katalogu-ktory-zawiera-ka → src/server/workspace/registry.ts
 ac-aktywacja-projektu-wpisanego-recznie → src/server/workspace/bootstrap.ts
 ac-projekt-zarejestrowany-ktory-nie-ma-c → src/server/project-types/resolve.ts
+## git-multi-root
+git-service-contract → src/server/services/git.ts
+git-service-contract → src/shared/git.ts
+ac-detect-wykrywa-repozytorium-gdy-w-wor → src/server/services/git.ts
+ac-detect-wykrywa-repozytorium-gdy-w-wor → src/server/workspace/project-context.ts
+ac-gdy-pagesdir-le-y-w-worktree-git-get-a → src/server/routes/git.ts
+ac-gdy-zaden-korzen-objety-detect-nie-le → src/server/routes/git.ts
+ac-prymitywy-odczytu-historii-log-showco → src/server/services/git.ts
+ac-gitstatusbadge-w-naglowku-sidebara-widoc → src/client/components/GitStatusBadge.tsx
+ac-interaktywny-gitstatusbadge-po-kliknie → src/client/components/GitStatusBadge.tsx
+ac-w-projekcie-bez-pages-przy-git-enable → src/client/components/GitStatusBadge.tsx

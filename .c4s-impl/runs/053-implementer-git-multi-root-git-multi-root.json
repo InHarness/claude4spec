@@ -1,0 +1,21 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2-1-88-to-2-1-89",
+  "unit": "git-multi-root",
+  "portion": "git-multi-root",
+  "claimed": [
+    "git-service-contract",
+    "ac-detect-wykrywa-repozytorium-gdy-w-wor",
+    "ac-gdy-pagesdir-le-y-w-worktree-git-get-a",
+    "ac-gdy-zaden-korzen-objety-detect-nie-le",
+    "ac-prymitywy-odczytu-historii-log-showco",
+    "ac-gitstatusbadge-w-naglowku-sidebara-widoc",
+    "ac-interaktywny-gitstatusbadge-po-kliknie",
+    "ac-w-projekcie-bez-pages-przy-git-enable"
+  ],
+  "deviations": ["dev-0897"],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}

@@ -2245,6 +2245,13 @@ describe('GitService — push on release (2.1.55)', () => {
       'mergeTree',
       'showFile',
       'isAncestorOfHead',
+      // 2.1.89: the history reads.
+      'log',
+      'showCommit',
+      'blame',
+      'diffText',
+      'readFileAtRef',
+      'listRefs',
       'tryWithRepoLock',
       'pendingChanges',
       'mergeIntoIndex',

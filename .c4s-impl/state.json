@@ -1,5 +1,5 @@
 {
-  "iteration": 50,
+  "iteration": 56,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -1406,16 +1406,45 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "git-multi-root",
+          "slugs": [
+            "git-service-contract",
+            "m28-requires-m62",
+            "ac-detect-wykrywa-repozytorium-gdy-w-wor",
+            "ac-gdy-pagesdir-le-y-w-worktree-git-get-a",
+            "ac-gdy-zaden-korzen-objety-detect-nie-le",
+            "ac-prymitywy-odczytu-historii-log-showco",
+            "ac-gitstatusbadge-w-naglowku-sidebara-widoc",
+            "ac-interaktywny-gitstatusbadge-po-kliknie",
+            "ac-w-projekcie-bez-mozliwosci-pages-badg",
+            "ac-w-projekcie-bez-pages-przy-git-enable"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L5",
+            "L13",
+            "L17",
+            "L19"
+          ]
+        }
+      ],
+      "startCommit": "464662643625d9cae7044e1baf1d47d94c9fd15e",
+      "baseCommit": "464662643625d9cae7044e1baf1d47d94c9fd15e",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "wave": 3
+      "wave": 3,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "code-root",

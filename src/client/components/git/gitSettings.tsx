@@ -37,6 +37,8 @@ export const GIT_SETTINGS: SettingsContribution = {
       weight: 30,
       owner: 'git-sync',
       scope: 'project',
+      // 2.1.89 (M28 4cp5vqa6): the card exists only with `pages`.
+      requires: ['pages'],
     },
   ],
   elements: [
@@ -47,6 +49,8 @@ export const GIT_SETTINGS: SettingsContribution = {
       kind: 'custom',
       owner: 'git-sync',
       keys: Object.values(K),
+      // 2.1.89 (M28 4cp5vqa6): `Wymaga możliwości` = `pages`.
+      requires: ['pages'],
       effectMessage: EFFECT.git,
       component: GitIntegrationElement,
     },
