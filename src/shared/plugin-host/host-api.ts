@@ -951,8 +951,8 @@ export interface HostApiMinorRelease {
 
 /**
  * The `ContextType` set announced at 2.0.0, the first real major — the four
- * turn kinds the host has had since the field was introduced (0.2.66). No
- * release since has changed it.
+ * turn kinds the host has had since the field was introduced (0.2.66). It held
+ * through 2.2.0; 2.3.0 adds `code_reader`.
  */
 const CONTEXT_TYPES_AT_2_0_0: readonly ContextType[] = ['chat', 'brief', 'patch', 'ask'];
 
@@ -1008,6 +1008,28 @@ export const HOST_API_MINOR_RELEASES: readonly HostApiMinorRelease[] = [
           'plugin whose read tools rely on `operationClass: \'read\'` to pass the profile gate declares `^2.2.0`.',
       },
     ],
+  },
+  /*
+   * 2.1.89 (M33 `tdap83ol`) — one item: `code_reader` joins the `ContextType`
+   * set (brought by the code root module, M62). A new value in the set a plugin
+   * may name in `contextTypes` is additive, so rule (2) bumps the minor. The set
+   * per version below is what the loader reads the declared version's set from:
+   * a `^2.2.0` skill omitting `contextTypes` keeps the 2.2.0 set on a 2.3.0 host.
+   */
+  {
+    version: '2.3.0',
+    title: '`code_reader` in `ContextType`',
+    changes: [
+      {
+        slot: 'ContextType: code_reader',
+        kind: 'slot-added',
+        summary:
+          'The `ContextType` set gains `code_reader`. A plugin whose `hostApiVersion` lower bound is at least ' +
+          '2.3.0 may name it in `contextTypes`; below it the value is outside the declared set and the entry is ' +
+          'skipped with a warning, and a skill omitting `contextTypes` does not reach it.',
+      },
+    ],
+    contextTypes: [...CONTEXT_TYPES_AT_2_0_0, 'code_reader'],
   },
 ];
 

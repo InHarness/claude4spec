@@ -1,0 +1,18 @@
+{
+  "role": "implementer",
+  "unit": "host-api-2-3",
+  "packetBytes": 63171,
+  "portions": [
+    {
+      "name": "host-api-2-3",
+      "layers": ["L11", "L15"],
+      "slugs": [
+        "ac-host-zglasza-host-api-version-rowne-2",
+        "ac-skill-pluginu-z-hostapiversion-2-2-0",
+        "ac-skill-pluginu-z-hostapiversion-2-3-0",
+        "ac-skill-ui-view-mockup-generator-trafia"
+      ]
+    }
+  ],
+  "deviations": []
+}

@@ -1,5 +1,5 @@
 {
-  "iteration": 13,
+  "iteration": 19,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -533,16 +533,37 @@
       },
       "dependsOn": [],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "host-api-2-3",
+          "slugs": [
+            "ac-host-zglasza-host-api-version-rowne-2",
+            "ac-skill-pluginu-z-hostapiversion-2-2-0",
+            "ac-skill-pluginu-z-hostapiversion-2-3-0",
+            "ac-skill-ui-view-mockup-generator-trafia"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L11",
+            "L15"
+          ]
+        }
+      ],
+      "startCommit": "c11a7075599dfedada13ad670816ca5826c2f15e",
+      "baseCommit": "c11a7075599dfedada13ad670816ca5826c2f15e",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "wave": 1
+      "wave": 1,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "sandbox-required",

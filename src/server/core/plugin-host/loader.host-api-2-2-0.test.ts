@@ -30,9 +30,9 @@ afterEach(() => {
   vi.resetModules();
 });
 
-describe('M33 — the load gate on Host API 2.2.0 (2.1.84)', () => {
+describe('M33 — the load gate across the 2.1.0 → 2.2.0 bump (2.1.84)', () => {
   it('[ac:ac-plugin-z-hostapiversion-2-1-0-laduje] a plugin declaring hostApiVersion "^2.1.0" loads on a 2.2.0 host', async () => {
-    const gate = await gateOn();
+    const gate = await gateOn('2.2.0');
     const { HOST_API_VERSION } = await import('../../../shared/plugin-host/manifest.js');
     expect(HOST_API_VERSION).toBe('2.2.0');
     expect(gate(manifest('^2.1.0'))).toBeNull();
@@ -52,7 +52,7 @@ describe('M33 — the load gate on Host API 2.2.0 (2.1.84)', () => {
   });
 
   it('tilde / exact ranges pinned to 2.1.x are skipped on a 2.2.0 host; another major is incompatible', async () => {
-    const gate = await gateOn();
+    const gate = await gateOn('2.2.0');
     for (const range of ['~2.1.0', '2.1.0', '2.1.x']) {
       expect(gate(manifest(range)), range).toMatchObject({ status: 'skipped', code: 'PLUGIN_HOST_API_MISMATCH' });
     }

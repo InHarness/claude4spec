@@ -186,8 +186,17 @@ import type { EntityModuleManifest, SystemPromptContribution } from './types.js'
  * that do not alter what a plugin may require. The load gate is unchanged: a
  * caret range `^2.0.0` / `^2.1.0` still loads, a tilde/exact `2.1.x` range is
  * skipped with `PLUGIN_HOST_API_MISMATCH`.
+ *
+ * 2.3.0 (brief 2.1.88 → 2.1.89, M33 `tdap83ol`) — one item: the `ContextType`
+ * set gains `code_reader` (the value the code root module, M62, brings). A new
+ * value in the set a plugin may name in `contextTypes` is additive, so rule (2)
+ * bumps the minor. A plugin whose `hostApiVersion` lower bound is at least
+ * `2.3.0` may name `code_reader`; below it the value is outside its declared set
+ * (the entry is skipped with a warning) and an omitted `contextTypes` does not
+ * reach it. Caret `^2.0.0` / `^2.1.0` / `^2.2.0` still load; tilde/exact `2.2.x`
+ * ranges are skipped with `PLUGIN_HOST_API_MISMATCH`.
  */
-export const HOST_API_VERSION = '2.2.0';
+export const HOST_API_VERSION = '2.3.0';
 
 /** Node/host engine constraints — checked by the loader before registration. */
 export interface PluginEngines {
@@ -302,8 +311,10 @@ export interface EntityContribution extends EntityModuleManifest {
  * contextTypes` in `host-api.ts`); a plugin's contribution scope is checked
  * against the set of the version IT declared, frozen there — never against this
  * one when it declared an older version.
+ *
+ * 2.3.0 (M33 `tdap83ol`) — `code_reader` joins the set.
  */
-export const HOST_API_CONTEXT_TYPES = ['chat', 'brief', 'patch', 'ask'] as const;
+export const HOST_API_CONTEXT_TYPES = ['chat', 'brief', 'patch', 'ask', 'code_reader'] as const;
 
 /**
  * One value of the context-type set the running Host API version announces

@@ -1,0 +1,46 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "host-api-2-3" },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "ac-host-zglasza-host-api-version-rowne-2",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/shared/plugin-host/host-api.test.ts:213 — expect(HOST_API_VERSION).toBe('2.3.0'); expect(HOST_API_RELEASES[HOST_API_RELEASES.length - 1]!.version).toBe('2.3.0'); filtered run passed (src/shared/plugin-host/manifest.ts: HOST_API_VERSION = '2.3.0')"
+    },
+    {
+      "slug": "ac-skill-pluginu-z-hostapiversion-2-2-0",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/core/plugin-host/loader.host-api-2-3-0.test.ts:69 — real loader + fanPluginSkills + SkillResolver with a code_reader row: expect(skills.list().find(...'open-22')!.contextTypes).toEqual(['chat','brief','patch','ask']); expect(listedIn(CODE_READER)).not.toContain('open-22'); filtered run passed"
+    },
+    {
+      "slug": "ac-skill-pluginu-z-hostapiversion-2-3-0",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/core/plugin-host/loader.host-api-2-3-0.test.ts:80 — expect(...'open-23'...contextTypes).toEqual(['chat','brief','patch','ask','code_reader']); expect(listedIn(CODE_READER)).toContain('open-23'); filtered run passed"
+    },
+    {
+      "slug": "ac-skill-ui-view-mockup-generator-trafia",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/services/skill-scope.test.ts:327 — for every registry value in the declared set (hostApiContextTypesFor(envelope.hostApiVersion)): expect(availableSkills(turnPrompt(...))).toContain('<skill slug=\"ui-view-mockup-generator\"'); for code_reader (outside ^2.0.0 set): listing not.toContain; expect(outside).toBeGreaterThan(0); filtered run passed"
+    },
+    {
+      "slug": "goal:host-api-2-3",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/shared/plugin-host/manifest.ts HOST_API_VERSION='2.3.0', HOST_API_CONTEXT_TYPES gains 'code_reader'; src/shared/plugin-host/host-api.ts HOST_API_MINOR_RELEASES 2.3.0 entry (one slot-added item, contextTypes set per version); skill contribution validation against declared lower bound: loader.host-api-2-3-0.test.ts '[section:9734yj2e]' (cr-22 skipped with warning, cr-23 listed) and '[section:tdap83ol]' (caret ^2.0–^2.3 load, ~2.2.0/2.2.0 PLUGIN_HOST_API_MISMATCH); version surface host-api.test.ts '[section:tdap83ol]'. No deletion in the change reads; nothing removed in code."
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  709 passed (709) / Tests  8526 passed (8526)"
+  }
+}

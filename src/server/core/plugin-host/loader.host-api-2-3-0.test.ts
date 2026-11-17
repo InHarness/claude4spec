@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gateManifest, loadWorkspacePlugins } from './loader.js';
+import { PluginRegistryImpl } from './registry.js';
+import { HOST_API_VERSION, type PluginManifest } from '../../../shared/plugin-host/manifest.js';
+import { SkillRegistry, SkillResolver } from '../../services/skill-registry.js';
+import { fanPluginSkills } from '../../workspace/project-skills.js';
+import type { ChatContextType } from '../../../shared/entities.js';
+
+/**
+ * 2.1.89 (M33 `tdap83ol` / `9734yj2e`, M13 `irsmg4jn`) — Host API 2.3.0: the
+ * `ContextType` set gains `code_reader`. A skill omitting `contextTypes` gets the
+ * set of the DECLARED version — the lower bound of its `hostApiVersion` range —
+ * not of the host it loads on. Through the real loader, the fan-out into the
+ * SkillRegistry and the M37 resolver, in a project registry that has a
+ * `code_reader` row (the row itself is M62's; here it is passed to the resolver).
+ */
+
+const CODE_READER = 'code_reader' as ChatContextType;
+const PROJECT_REGISTRY = ['chat', 'brief', 'patch', 'ask', CODE_READER] as ChatContextType[];
+
+const contextual = (slug: string, contextTypes?: string[]) => ({
+  slug,
+  title: slug,
+  description: `${slug} description`,
+  version: 1,
+  language: 'en' as const,
+  scope: 'contextual' as const,
+  content: `# ${slug}`,
+  ...(contextTypes ? { contextTypes } : {}),
+});
+
+const pkg = (name: string, hostApiVersion: string, skills: unknown[]): { manifest: PluginManifest } => ({
+  manifest: { name, version: '1.0.0', hostApiVersion, contributes: { skills } as PluginManifest['contributes'] },
+});
+
+function importerOf(modules: Record<string, unknown>) {
+  return vi.fn(async (specifier: string) => {
+    const key = specifier.split('?')[0]!;
+    if (key in modules) return modules[key];
+    throw new Error(`Cannot find package '${specifier}'`);
+  });
+}
+
+let warn: ReturnType<typeof vi.spyOn>;
+let cwd: string;
+beforeEach(() => {
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-host-api-2-3-'));
+});
+afterEach(() => {
+  warn.mockRestore();
+  fs.rmSync(cwd, { recursive: true, force: true });
+});
+
+async function load(modules: Record<string, { manifest: PluginManifest }>) {
+  const plugins = new PluginRegistryImpl();
+  const { records } = await loadWorkspacePlugins(plugins, Object.keys(modules), importerOf(modules));
+  const skills = SkillRegistry.load([], { rescanTtlMs: 0 });
+  fanPluginSkills(skills, plugins);
+  const resolver = new SkillResolver(skills, cwd, PROJECT_REGISTRY);
+  const listedIn = (ct: ChatContextType) => resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug);
+  return { records, plugins, skills, listedIn };
+}
+
+describe('M33 — Host API 2.3.0: code_reader and the declared version', () => {
+  it('[ac:ac-skill-pluginu-z-hostapiversion-2-2-0] a ^2.2.0 plugin skill with no contextTypes is not listed in code_reader on a 2.3.0 host', async () => {
+    expect(HOST_API_VERSION).toBe('2.3.0');
+    const { records, skills, listedIn } = await load({ 'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('open-22')]) });
+    expect(records.map((r) => r.status)).toEqual(['loaded']);
+    // The entry carries the 2.2.0 set — not the running host's.
+    expect(skills.list().find((m) => m.slug === 'open-22')!.contextTypes).toEqual(['chat', 'brief', 'patch', 'ask']);
+    expect(listedIn(CODE_READER)).not.toContain('open-22');
+    // …while it is listed in every value of its own set.
+    for (const ct of ['chat', 'brief', 'patch', 'ask'] as const) expect(listedIn(ct), ct).toContain('open-22');
+  });
+
+  it('[ac:ac-skill-pluginu-z-hostapiversion-2-3-0] a ^2.3.0 plugin skill with no contextTypes is listed in code_reader', async () => {
+    const { records, skills, listedIn } = await load({ 'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('open-23')]) });
+    expect(records.map((r) => r.status)).toEqual(['loaded']);
+    expect(skills.list().find((m) => m.slug === 'open-23')!.contextTypes).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader']);
+    expect(listedIn(CODE_READER)).toContain('open-23');
+  });
+
+  it('[section:9734yj2e] naming code_reader needs a declared lower bound of at least 2.3.0; below it the entry is skipped with a warning', async () => {
+    const { records, plugins, listedIn } = await load({
+      'pkg-22': pkg('@acme/p22', '^2.2.0', [contextual('cr-22', ['code_reader']), contextual('chat-22', ['chat'])]),
+      'pkg-23': pkg('@acme/p23', '^2.3.0', [contextual('cr-23', ['code_reader'])]),
+    });
+    expect(records.map((r) => r.status)).toEqual(['loaded', 'loaded']);
+    expect(warn.mock.calls.flat().join(' ')).toMatch(/@acme\/p22: skill "cr-22".*"code_reader".*declared Host API 2\.2\.0/);
+    expect(plugins.listUnloadedSkills().map((u) => u.slug)).toEqual(['cr-22']);
+    expect(listedIn('chat')).toContain('chat-22');
+    expect(listedIn(CODE_READER)).toEqual(['cr-23']);
+  });
+
+  it('[section:tdap83ol] caret ranges ^2.0.0 / ^2.1.0 / ^2.2.0 / ^2.3.0 load on 2.3.0; tilde / exact 2.2.x ranges are skipped with PLUGIN_HOST_API_MISMATCH', () => {
+    const m = (hostApiVersion: string) =>
+      ({ name: '@acme/c4s-plugin-probe', version: '1.0.0', hostApiVersion, contributes: {} }) as PluginManifest;
+    for (const range of ['^2.0.0', '^2.1.0', '^2.2.0', '^2.3.0']) expect(gateManifest(m(range)), range).toBeNull();
+    for (const range of ['~2.2.0', '2.2.0']) {
+      expect(gateManifest(m(range)), range).toMatchObject({ status: 'skipped', code: 'PLUGIN_HOST_API_MISMATCH' });
+    }
+  });
+});

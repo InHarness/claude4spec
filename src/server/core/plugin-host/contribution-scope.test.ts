@@ -157,7 +157,10 @@ describe('contribution-scope — an omitted contextTypes is the declared set, no
     expect(meta.contextTypes).toEqual([...hostApiContextTypesFor('^2.0.0').contextTypes]);
     const resolver = new SkillResolver(skills, cwd);
     for (const ct of HOST_API_CONTEXT_TYPES) {
-      expect(resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug), ct).toContain('open');
+      const listed = resolver.resolveForContext(ct, { writingStyle: null }).listing.map((l) => l.slug);
+      // A value the running version announces but `^2.0.0` did not (code_reader, 2.3.0) does not reach it.
+      if (meta.contextTypes!.includes(ct)) expect(listed, ct).toContain('open');
+      else expect(listed, ct).not.toContain('open');
     }
   });
 });

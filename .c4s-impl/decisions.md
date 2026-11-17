@@ -31,3 +31,9 @@
 
 - The mechanism was already in place (2.1.60 `exclude` predicate of `mountSource`, `DirWatch` skipping excluded children; root-kinds round 2 wiring `namespaceExclusions` + the `.gitignore` re-mount). This unit adds the criterion tests and one seam: `DirWatchOptions.mode` (`recursive` | `per-directory`, default = the system's), so the directory variant — the one where "an excluded dir holds no observation" is observable — is tested on every system, macOS included.
 - Resource measure: `process.getActiveResourcesInfo()` `FSEventWrap` handles (as the 2.1.60 1000-files test). In the directory variant the delta is exactly one per non-excluded dir; in the recursive variant an excluded dir that grows adds none.
+
+## host-api-2-3 — Host API 2.3.0, `code_reader` in `ContextType`
+
+- `HOST_API_VERSION = '2.3.0'`, `HOST_API_CONTEXT_TYPES` gains `code_reader`, and the release registry gets a `2.3.0` minor (one `slot-added` item, `contextTypes` = 2.2.0 set + `code_reader`). The declared-version machinery (`hostApiContextTypesFor`, `minVersion` of the range) was already in place from 2.1.88; nothing else in the loader changes.
+- The host's own `ChatContextType` union and context-type registry rows are NOT extended here: the `code_reader` row (prompt composition, capabilities) is M62's, a later unit. The criteria tests therefore pass a project registry with a `code_reader` value straight to `SkillResolver` (cast) and read the resolver's listing for `code_reader`; a full `<available_skills>` prompt render is only possible for values the host already has rows for.
+- Tests that pinned the running constant at `2.2.0` as "the current version" now say `2.3.0`; the 2.1.84 gate test that is about the 2.1.0 → 2.2.0 crossing mocks a `2.2.0` host instead of reading the real constant.

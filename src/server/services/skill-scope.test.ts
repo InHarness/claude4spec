@@ -5,14 +5,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { loadBuiltinEnvelopes } from '../core/plugin-host/loader.js';
 import { PluginRegistryImpl } from '../core/plugin-host/registry.js';
-import type { ScopedPluginSkill } from '../core/plugin-host/contribution-scope.js';
+import { hostApiContextTypesFor, type ScopedPluginSkill } from '../core/plugin-host/contribution-scope.js';
 import { fanPluginSkills } from '../workspace/project-skills.js';
 import { buildSystemPrompt, contextTypesFor, type SystemPromptInput } from './chat-context.js';
 import { resolvePluginSubagents } from './plugin-subagents.js';
 import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 import { SkillRegistry, SkillResolver, type SkillRoot } from './skill-registry.js';
 import type { ChatContextType } from '../../shared/entities.js';
-import type { PluginSkillContribution } from '../../shared/plugin-host/manifest.js';
+import type { PluginManifest, PluginSkillContribution } from '../../shared/plugin-host/manifest.js';
 
 /**
  * 2.1.88 — unit `skill-scope`: the skill listing and the forced writing-style
@@ -302,9 +302,16 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
 
   describe('the built-in envelopes', () => {
     let plugins: PluginRegistryImpl;
+    /** The envelopes' manifests as imported, to read each one's declared `hostApiVersion`. */
+    const manifests: PluginManifest[] = [];
     beforeAll(async () => {
       plugins = new PluginRegistryImpl();
-      await loadBuiltinEnvelopes(plugins);
+      await loadBuiltinEnvelopes(plugins, async (specifier) => {
+        const mod = (await import(specifier)) as { manifest?: PluginManifest; default?: { manifest?: PluginManifest } };
+        const m = mod.manifest ?? mod.default?.manifest;
+        if (m) manifests.push(m);
+        return mod;
+      });
     });
     afterAll(() => {
       plugins = undefined as never;
@@ -317,16 +324,32 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
       return registry;
     }
 
-    it('[ac:ac-skill-ui-view-mockup-generator-trafia] the ui-view-mockup-generator skill is an <available_skills> row in every value of the registry', () => {
+    it('[ac:ac-skill-ui-view-mockup-generator-trafia] the ui-view-mockup-generator skill is an <available_skills> row in every registry value that belongs to the ContextType set of its plugin\'s declared Host API version', () => {
       const registry = withEnvelopes();
-      for (const { name, values } of REGISTRIES) {
+      const envelope = manifests.find((m) => m.contributes?.skills?.some((s) => s.slug === 'ui-view-mockup-generator'))!;
+      expect(envelope, 'the envelope contributing ui-view-mockup-generator').toBeDefined();
+      const declared = hostApiContextTypesFor(envelope.hostApiVersion).contextTypes;
+      // A registry that also has a value outside the declared set (code_reader, 2.3.0).
+      const withCodeReader = { name: 'project with a code_reader row', values: [...REGISTRIES[0]!.values, 'code_reader' as ChatContextType] };
+      let outside = 0;
+      for (const { name, values } of [...REGISTRIES, withCodeReader]) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
-          expect(availableSkills(turnPrompt(resolver, tmp, contextType)), `${name}/${contextType}`).toContain(
-            '<skill slug="ui-view-mockup-generator"',
-          );
+          if (declared.includes(contextType)) {
+            expect(availableSkills(turnPrompt(resolver, tmp, contextType)), `${name}/${contextType}`).toContain(
+              '<skill slug="ui-view-mockup-generator"',
+            );
+          } else {
+            // The host has no prompt row for code_reader yet (M62 brings it): the
+            // listing that would feed `<available_skills>` is read from the resolver.
+            outside++;
+            const slugs = resolver.resolveForContext(contextType).listing.map((l) => l.slug);
+            expect(slugs, `${name}/${contextType}`).not.toContain('ui-view-mockup-generator');
+          }
         }
       }
+      // The envelope declares ^2.0.0: code_reader is outside its set and was exercised.
+      expect(outside).toBeGreaterThan(0);
     });
 
     it('[ac:ac-skill-ui-view-mockup-generator-nigdy] the ui-view-mockup-generator skill never gets a <project_writing_skill/> block', () => {
