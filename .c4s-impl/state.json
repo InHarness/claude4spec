@@ -1,5 +1,5 @@
 {
-  "iteration": 99,
+  "iteration": 109,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -2539,16 +2539,54 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "codebase-ui",
+          "slugs": [
+            "get-api-code-files",
+            "code-file-response",
+            "code-viewer",
+            "page-editor",
+            "home-redirect-empty-state",
+            "moduly-feature",
+            "warstwy",
+            "m50-requires-m62",
+            "m62-requires-m30",
+            "ac-pasek-boczny-projektu-codebase-ma-ako",
+            "ac-pasek-boczny-projektu-codebase-nie-ma",
+            "ac-pasek-boczny-projektu-codebase-nie-ma-2",
+            "ac-landing-w-projekcie-bez-mozliwosci-pa",
+            "ac-otwarcie-pliku-binarnego-korzenia-kod",
+            "ac-podglad-kodu-nie-ma-zadnej-kontrolki",
+            "ac-po-przelaczeniu-galezi-poza-c4s-drzew",
+            "ac-po-przelaczeniu-galezi-poza-c4s-otwar"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L4",
+            "L5",
+            "L7",
+            "L13",
+            "L19",
+            "L20"
+          ]
+        }
+      ],
+      "startCommit": "f4f0f8fb4df02ef20c509be7885d01885f6231cc",
+      "baseCommit": "2fd79f9634f10616277fe92e2df02beef1864f65",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
-      "wave": 8
+      "wave": 8,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     }
   ],
   "entityTypes": [

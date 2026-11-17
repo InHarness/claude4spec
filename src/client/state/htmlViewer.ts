@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { PAGES_KIND, fileMapEntryOf, systemRootKindOf } from '../../shared/root-kinds.js';
+import { fileMapEntryOf } from '../../shared/root-kinds.js';
+import { rootKindOf } from '../lib/root-kind.js';
 import type { PageFileType } from '../../shared/types.js';
 
 /**
@@ -28,8 +29,13 @@ interface HtmlViewerState {
  * anything else `'markdown'`. Never decided by the extension or the root id.
  */
 export function previewFileTypeOf(rootId: string, path: string): PageFileType {
-  const kind = systemRootKindOf(rootId) ?? PAGES_KIND;
-  return fileMapEntryOf(kind, path)?.format === 'raw' ? 'html' : 'markdown';
+  // 2.1.89: the kind the project's registry gives the root, never its id alone.
+  const kind = rootKindOf(rootId);
+  const format = fileMapEntryOf(kind, path)?.format;
+  // 2.1.89 (M02 `e16qvg1n`, M50 `l5editor`): a `text` entry (the `sources`
+  // kind's catch-all) is `fileType: 'code'` — the read-only code preview (M62).
+  if (format === 'text') return 'code';
+  return format === 'raw' ? 'html' : 'markdown';
 }
 
 /**

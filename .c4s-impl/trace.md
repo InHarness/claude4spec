@@ -124,3 +124,17 @@ agent → src/bin/c4s/commands/agent.ts
 ac-konsultacja-projektu-codebase-biegnie → src/server/routes/threads.ts
 ac-konsultacja-projektu-typu-codebase-zw → src/server/routes/threads.ts
 ac-gdy-tura-peera-konczy-sie-bledem-sand → src/bin/c4s/commands/ask.ts
+## codebase-ui
+get-api-code-files → src/server/routes/code.ts
+code-file-response → src/shared/code-files.ts
+code-viewer → src/client/components/CodeViewer.tsx
+page-editor → src/client/router.tsx
+home-redirect-empty-state → src/client/components/HomeRedirect.tsx
+ac-pasek-boczny-projektu-codebase-ma-ako → src/client/components/Sidebar.tsx
+ac-pasek-boczny-projektu-codebase-nie-ma → src/client/components/Sidebar.tsx
+ac-pasek-boczny-projektu-codebase-nie-ma-2 → src/client/components/Sidebar.tsx
+ac-landing-w-projekcie-bez-mozliwosci-pa → src/client/lib/landing.ts
+ac-otwarcie-pliku-binarnego-korzenia-kod → src/client/components/CodeViewer.tsx
+ac-podglad-kodu-nie-ma-zadnej-kontrolki → src/client/components/CodeViewer.tsx
+ac-po-przelaczeniu-galezi-poza-c4s-drzew → src/client/hooks/useFileWatcher.ts
+ac-po-przelaczeniu-galezi-poza-c4s-otwar → src/client/hooks/useFileWatcher.ts

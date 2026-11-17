@@ -25,3 +25,12 @@ export function hasEntitiesCapability(capabilities: readonly string[] | null | u
 export function hasPagesCapability(capabilities: readonly string[] | null | undefined): boolean {
   return !capabilities || capabilities.includes('pages');
 }
+
+/**
+ * 2.1.89 (M50 `0p15a2js`, M62) — whether the project has the capability
+ * `code-root` (the `code` render branch, the code root's tree). Same fallback:
+ * `capabilities` absent = present.
+ */
+export function hasCodeRootCapability(capabilities: readonly string[] | null | undefined): boolean {
+  return !capabilities || capabilities.includes('code-root');
+}

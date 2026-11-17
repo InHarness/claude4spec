@@ -1,0 +1,14 @@
+{
+  "role": "reviewer",
+  "scope": { "kind": "unit", "id": "codebase-ui", "base": "f4f0f8fb4df02ef20c509be7885d01885f6231cc" },
+  "findings": [
+    {
+      "id": "rev-0001",
+      "file": "src/shared/root-kinds.ts",
+      "line": 498,
+      "blocking": false,
+      "reason": "After round 2 nothing calls `systemRootKindOf` anywhere in src: the three client consumers moved to `client/lib/root-kind.ts`, which goes through `registryRootKindOf`. The round gave it a new `capabilities` parameter and a doc comment saying 'The client asks this through the registry mirror', but the mirror never calls it. That makes it a dead export with a misleading comment, and an id-only kind lookup is the trap rev-0001 of round 1 fell into. Remove it, or have `systemRootKindOfProject` delegate to it.",
+      "portion": "codebase-ui"
+    }
+  ]
+}

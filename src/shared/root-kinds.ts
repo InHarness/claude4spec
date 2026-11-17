@@ -151,6 +151,12 @@ export interface KindDeclaration {
    */
   dir?: '.';
   /**
+   * 2.1.89 (M62 `fxwttx2v`: „jeden akordeon `Code` z drzewem”) — the display
+   * name of a `code` kind's root, which is also the label of its `accordion`
+   * case (L13: `label` = the root's name). The kind capitalised when omitted.
+   */
+  name?: string;
+  /**
    * 2.1.89 — the capability of the project type without which the kind and its
    * root do not exist (M62 `61fgtw04`: `code-root` brings the `sources` kind
    * with its root). A kind with a capability is outside {@link SYSTEM_ROOTS};
@@ -358,6 +364,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     kind: 'sources',
     source: 'code',
     dir: '.',
+    name: 'Code',
     capability: 'code-root',
     sidebar: 'accordion',
     fileMap: [
@@ -400,7 +407,7 @@ export function systemRootDir(kind: SystemRootKind): string {
 function codeRootOf(kind: SystemRootKind): RegistryRoot {
   return {
     id: kind,
-    name: kind.charAt(0).toUpperCase() + kind.slice(1),
+    name: KIND_DECLARATIONS[kind].name ?? kind.charAt(0).toUpperCase() + kind.slice(1),
     dir: systemRootDir(kind),
     kind,
     builtin: false,
@@ -479,9 +486,32 @@ export function isSystemRootId(id: string): boolean {
  * other id (a user root, kind `pages`). Consumers that react per system root —
  * e.g. the client's `file:changed` routing — branch on this KIND, never on the
  * identifier itself.
+ *
+ * 2.1.89: a capability-gated kind (`sources`, M62 `61fgtw04`) has a root only
+ * in a project whose `capabilities` carry its capability, and its id is not
+ * reserved elsewhere (`isSystemRootId` reads {@link SYSTEM_ROOTS}) — so without
+ * `capabilities` only the always-registered system roots answer, and a user
+ * root that took such an id (`sources` in a normal project) stays `pages`.
+ * The client asks this through the registry mirror of the project's config
+ * (`client/lib/root-kind.ts`), never with the bare id.
  */
-export function systemRootKindOf(rootId: string): SystemRootKind | undefined {
-  return SYSTEM_ROOTS.find((r) => r.id === rootId)?.kind as SystemRootKind | undefined;
+export function systemRootKindOf(rootId: string, capabilities?: ReadonlySet<string>): SystemRootKind | undefined {
+  return codeRootsFor(capabilities).find((r) => r.id === rootId)?.kind as SystemRootKind | undefined;
+}
+
+/**
+ * The kind of the root registered under `rootId` in the registry of a project
+ * with these user roots and `capabilities` — the same list the server's
+ * `RootRegistry` holds ({@link registryList}): a user root is `pages` (it wins
+ * over a code root of the same id, as the user roots come first), a code root
+ * its kind; `undefined` for an id the registry does not hold.
+ */
+export function registryRootKindOf(
+  rootId: string,
+  userRoots: ReadonlyArray<{ id: string; name: string; dir: string; builtin: boolean }>,
+  capabilities?: ReadonlySet<string>,
+): RootKind | undefined {
+  return registryList(userRoots, capabilities).find((r) => r.id === rootId)?.kind;
 }
 
 export function kindDeclaration(kind: RootKind): KindDeclaration {

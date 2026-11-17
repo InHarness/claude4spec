@@ -53,6 +53,8 @@ import { HomeEmptyState, HOME_EMPTY_CTA, HOME_EMPTY_TITLE } from './HomeEmptySta
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROUTER_SRC = readFileSync(resolve(HERE, '../router.tsx'), 'utf-8');
+// 2.1.89: the `/` route component (`HomeRedirect`) lives in its own file.
+const INDEX_SRC = readFileSync(resolve(HERE, './HomeRedirect.tsx'), 'utf-8');
 const HOME_SRC = readFileSync(resolve(HERE, './HomeEmptyState.tsx'), 'utf-8');
 
 let container: HTMLDivElement;
@@ -105,7 +107,7 @@ describe('[entity:home-redirect-empty-state] route / — empty tree state', () =
   });
 
   it('[entity:home-redirect-empty-state] the / route renders the empty state only when the landing chain finds no page (empty tree), and redirects to /space/<rootId>/<path> otherwise', () => {
-    const index = ROUTER_SRC.slice(ROUTER_SRC.indexOf('function IndexRoute()'));
+    const index = INDEX_SRC.slice(INDEX_SRC.indexOf('function HomeRedirect()'));
     const body = index.slice(0, index.indexOf('\n}\n'));
     expect(body).toMatch(/resolveLandingTarget\(/);
     expect(body).toMatch(/<Navigate to="\/space\/\$rootId\/\$"/);
@@ -128,10 +130,10 @@ describe('[entity:home-redirect-empty-state] route / — empty tree state', () =
     ).toBeNull();
 
     // …and on a null target the `/` route renders HomeEmptyState (not a redirect).
-    const index = ROUTER_SRC.slice(ROUTER_SRC.indexOf('function IndexRoute()'));
+    const index = INDEX_SRC.slice(INDEX_SRC.indexOf('function HomeRedirect()'));
     const body = index.slice(0, index.indexOf('\n}\n'));
     const afterTarget = body.slice(body.indexOf('if (target) {'));
-    expect(afterTarget).toMatch(/return <Navigate[\s\S]*?\}\s*return \(\s*<RoutePane>\s*<HomeEmptyState onNewPage=\{promptNewPage\} \/>/);
+    expect(afterTarget).toMatch(/return <Navigate[\s\S]*?\}\s*return \(\s*<main[^>]*>\s*\{hasPages \? <HomeEmptyState onNewPage=\{promptNewPage\} \/>/);
 
     // HomeEmptyState is the catalog EmptyState whose action is the CTA "Create your first page".
     act(() => root.render(createElement(HomeEmptyState, { onNewPage: vi.fn() })));

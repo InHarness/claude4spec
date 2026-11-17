@@ -137,6 +137,7 @@ import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/proje
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
+import { codeRouter } from '../routes/code.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { runLocalConsentOf, runPlansFromService, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
@@ -1708,11 +1709,9 @@ async function buildInner(
    * there is no factory and no turn can mount the server.
    */
   const sourcesRoot = rootRegistry.list().find((root) => root.kind === 'sources');
-  const codeTools: CodeToolsFactory | undefined = sourcesRoot
-    ? (() => {
-        const reader = new CodeRootReader({ cwd, root: sourcesRoot, git: gitService });
-        return { build: () => buildCodeToolsServer({ reader, projectId }) };
-      })()
+  const codeReader = sourcesRoot ? new CodeRootReader({ cwd, root: sourcesRoot, git: gitService }) : undefined;
+  const codeTools: CodeToolsFactory | undefined = codeReader
+    ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId }) }
     : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   const runSources = deps.runs;
@@ -1901,6 +1900,9 @@ async function buildInner(
   // 2.1.10 (M31 ic35jwy6): the same reload after a sync that moved HEAD
   // (`fast-forwarded`/`merged`); the rebuild re-reads config.json from disk.
   router.use('/git', gitRouter(gitService, { onHeadChanged: onContextConfigChanged }));
+  // 2.1.89 (M62 `o8822o99`): `/api/code` — the code preview's file window, only
+  // with a root of kind `sources` (the `code-root` capability).
+  if (codeReader) router.use('/code', codeRouter(codeReader));
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
   if (mounted('M36')) router.use(

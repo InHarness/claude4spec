@@ -41,8 +41,17 @@ export function resolveLandingTarget(input: {
   roots: Root[];
   pagesTree: PageNode[];
   lastPageTree: PageNode[];
+  /**
+   * 2.1.89 — the project's capabilities (`GET /api/config`); absent = an older
+   * server, the full chain. With them, the registry checked in step 1 is the
+   * project's own (the `sources` root with `code-root`), and without `pages`
+   * the chain has two steps: the remembered file of a root with a facade, else
+   * `null` — the `no-pages` state (ui-view `home-redirect-empty-state`).
+   */
+  capabilities?: readonly string[];
 }): LastPage | null {
-  const { lastPage, roots, pagesTree, lastPageTree } = input;
+  const { lastPage, roots, pagesTree, lastPageTree, capabilities } = input;
+  const capabilitySet = capabilities ? new Set(capabilities) : undefined;
 
   if (lastPage) {
     // 0.2.101: a remembered page under an identifier a rename retired fails this
@@ -51,11 +60,15 @@ export function resolveLandingTarget(input: {
     // 2.1.9 (M02 `4dcvgivu`): the id must still name a root WITH A FACADE in the
     // registry (the user roots plus any system root whose kind's `sidebar` is not
     // `hidden`) — a `hidden` system root (`plans`, …) is never a landing.
-    const rootExists = registryList(roots).some((r) => r.id === lastPage.rootId && kindHasFacade(r.kind));
+    const rootExists = registryList(roots, capabilitySet).some((r) => r.id === lastPage.rootId && kindHasFacade(r.kind));
     if (rootExists && pathExistsInTree(lastPageTree, lastPage.path)) {
       return lastPage;
     }
   }
+
+  // 2.1.89 (L19, `9xaljfem`): a project without `pages` has no base root and no
+  // page to fall back on — the remembered file was the only step.
+  if (capabilitySet && !capabilitySet.has('pages')) return null;
 
   // Per-directory behavior is gated on Root flags, never a hardcoded id (src/shared/types.ts).
   // 0.2.101: no `'pages'` fallback — without a base root there is no landing.

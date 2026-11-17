@@ -30,6 +30,7 @@ import { accordionCollapseToken, subtreeOf } from '../lib/sidebar-accordions.js'
 import { useMovePage } from '../hooks/usePage.js';
 import { api } from '../lib/api.js';
 import { useConfig, useElementsMenuLayout, useHasEntities, useRoots } from '../hooks/useConfig.js';
+import { hasPagesCapability } from '../lib/capabilities.js';
 import { useNewPageAction } from '../hooks/useNewPage.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
 import { UserSection } from './UserSection.js';
@@ -89,6 +90,10 @@ export function Sidebar({
   // capability `entities` — the composition is read from capabilities, never
   // from the project type.
   const hasEntities = useHasEntities();
+  // 2.1.89 (L19): without `pages` there is no base root — nothing to create a
+  // page in and nothing to search, so the slot carries the trees alone.
+  // ASSUMPTION:dev-0901
+  const hasPages = hasPagesCapability(useConfig().data?.capabilities);
   // 2.1.9 (M02): the page-tree slot is fed by `GET /api/sidebar-accordions` —
   // one accordion per element, in the route's order, whatever the root's kind.
   const { data: accordions = [], isSuccess: accordionsLoaded } = useSidebarAccordions();
@@ -150,7 +155,7 @@ export function Sidebar({
         <SectionHeader
           label="Pages"
           right={
-            <button
+            hasPages && <button
               ref={newPageRef}
               onClick={() => {
                 const rect = newPageRef.current?.getBoundingClientRect();
@@ -166,7 +171,7 @@ export function Sidebar({
           }
         />
 
-        <div className="px-2 pt-1 pb-1">
+        {hasPages && <div className="px-2 pt-1 pb-1">
           <div
             className="flex items-center gap-1.5 rounded-md px-2 py-1"
             style={{
@@ -193,7 +198,7 @@ export function Sidebar({
               </button>
             )}
           </div>
-        </div>
+        </div>}
 
         <div className="flex-1 min-h-0 overflow-auto nice-scroll px-1.5 pt-1 pb-2">
           {searching ? (
@@ -867,7 +872,8 @@ function PageRow({
   }
 
   // `.html` files are read-only previews: no menu, no trigger, no right click.
-  const hasMenu = node.fileType !== 'html';
+  // 2.1.89: so are code files (`fileType: 'code'`, the code root's read-only facade).
+  const hasMenu = node.fileType !== 'html' && node.fileType !== 'code';
 
   return (
     <div
@@ -895,6 +901,8 @@ function PageRow({
       >
         {node.fileType === 'html' ? (
           <FileCode2 size={12} style={{ color: 'var(--c-accent)' }} />
+        ) : node.fileType === 'code' ? (
+          <FileCode size={12} />
         ) : markdownExtension(node.name) === 'mdx' ? (
           <FileCode size={12} style={{ color: 'var(--c-accent)' }} />
         ) : (
@@ -1018,6 +1026,9 @@ function OthersMenu({
     extra: extras[item.to],
   }));
   const inOthers = items.some((item) => item.active);
+  // 2.1.89 (M50 `8h2a734u`): a list with no item means no OTHERS link at all
+  // (a Codebase project: every item needs `pages`, `entities` or `briefs`).
+  if (items.length === 0) return null;
 
   return (
     <div className="px-1.5 py-2" style={{ borderTop: '1px solid var(--c-hair)' }}>

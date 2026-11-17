@@ -6,6 +6,7 @@ import type { Root } from '../../shared/types.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import { recordRootRename } from '../state/rootRenames.js';
 import { setEditorEntitiesCapability } from '../tiptap/contextSpec.js';
+import { setProjectRegistry } from '../lib/root-kind.js';
 import { hasBriefsCapability, hasEntitiesCapability } from '../lib/capabilities.js';
 
 /**
@@ -30,6 +31,8 @@ export function useConfig() {
       // 2.1.77 (M20 `gv6us4lf`): the editor contexts follow the project's
       // capability `entities` (absent list = an older server = present).
       setEditorEntitiesCapability(hasEntitiesCapability(config.capabilities));
+      // 2.1.89: the registry mirror the root-kind consumers classify by.
+      setProjectRegistry(config.roots, config.capabilities);
       return config;
     },
     // The project shell is the reader; a workspace document (PROJECT_ID='',

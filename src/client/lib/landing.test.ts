@@ -31,10 +31,11 @@ function root(id: string, builtin = id === 'pages'): Root {
   } as unknown as Root;
 }
 
-const ROUTER_SRC = readFileSync(fileURLToPath(new URL('../router.tsx', import.meta.url)), 'utf-8');
-/** The body of the `/` route component (`IndexRoute`) in the router. */
+// 2.1.89: the `/` route component moved out of the router into `components/HomeRedirect.tsx`.
+const ROUTER_SRC = readFileSync(fileURLToPath(new URL('../components/HomeRedirect.tsx', import.meta.url)), 'utf-8');
+/** The body of the `/` route component (`HomeRedirect`). */
 function indexRouteBody(): string {
-  const from = ROUTER_SRC.slice(ROUTER_SRC.indexOf('function IndexRoute()'));
+  const from = ROUTER_SRC.slice(ROUTER_SRC.indexOf('function HomeRedirect()'));
   return from.slice(0, from.indexOf('\n}\n'));
 }
 
@@ -66,7 +67,7 @@ describe('resolveLandingTarget', () => {
     const body = indexRouteBody();
     expect(body).toMatch(/useLastPage\(\)/);
     expect(body).toMatch(/usePages\(lastPage\?\.rootId \?\? baseRootId\)/);
-    expect(body).toMatch(/resolveLandingTarget\(\{ lastPage, roots, pagesTree, lastPageTree \}\)/);
+    expect(body).toMatch(/resolveLandingTarget\(\{ lastPage, roots, pagesTree, lastPageTree, capabilities \}\)/);
     expect(body).toMatch(
       /<Navigate to="\/space\/\$rootId\/\$" params=\{\{ rootId: target\.rootId, _splat: target\.path \}\} replace \/>/,
     );

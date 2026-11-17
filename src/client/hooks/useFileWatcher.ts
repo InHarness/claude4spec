@@ -1,4 +1,5 @@
-import { kindHasFacade, systemRootKindOf } from '../../shared/root-kinds.js';
+import { kindHasFacade } from '../../shared/root-kinds.js';
+import { systemRootKindOfProject } from '../lib/root-kind.js';
 import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { WsEvent } from '../../shared/types.js';
@@ -7,7 +8,7 @@ import { handleGitStatusChanged, handleLiveUpdateReconnected } from '../lib/git-
 import { handleProjectDisposed } from '../lib/project-disposed.js';
 import { PROJECT_ID } from '../lib/api-core.js';
 import { useFileEventsStore } from '../state/fileEvents.js';
-import { isHtmlPreviewPath, useHtmlViewerStore } from '../state/htmlViewer.js';
+import { isHtmlPreviewPath, previewFileTypeOf, useHtmlViewerStore } from '../state/htmlViewer.js';
 import { artifactVersionsKey } from './useArtifactVersions.js';
 import { reloadFrontendPlugins } from '../runtime/boot-plugins.js';
 import { entityChangeKeys, tagChangeKeys } from '../lib/entity-invalidation.js';
@@ -52,7 +53,7 @@ export function useFileWatcher() {
           const data = JSON.parse(e.data) as WsEvent;
           // 2.1.9: a system root WITH A FACADE (`skills`, M52) is a page tree like
           // any user root — it takes the page branch below, keyed by its rootId.
-          const systemRootKind = data.kind === 'file:changed' ? systemRootKindOf(data.rootId) : undefined;
+          const systemRootKind = data.kind === 'file:changed' ? systemRootKindOfProject(data.rootId) : undefined;
           const systemKind = systemRootKind && !kindHasFacade(systemRootKind) ? systemRootKind : undefined;
           // 2.1.45 (M17 m17ui001): the release diff — Compare tab and the
           // unreleased counter — refreshes on its own event list, before the
@@ -96,7 +97,15 @@ export function useFileWatcher() {
           } else if (data.kind === 'file:changed') {
             // 0.1.96 multiroot: page trees + documents are keyed by rootId.
             batcher.queue(['pages', data.rootId]);
-            if (isHtmlPreviewPath(data.path, data.rootId)) {
+            if (previewFileTypeOf(data.rootId, data.path) === 'code') {
+              // 2.1.89 (M62 `ppy5esvs` „Mapa zdarzeń”): a code file is a
+              // read-only preview — no editor, no reload dialog. Every
+              // `file:changed` of the root, the mass change of a branch switch
+              // outside C4S included, invalidates `['code-file', rootId]`: the
+              // open preview refetches the target branch's file, the tree
+              // refetches above, and the page is never reloaded.
+              batcher.queue(['code-file', data.rootId]);
+            } else if (isHtmlPreviewPath(data.path, data.rootId)) {
               // M30: a raw entry is a read-only preview — no editor, no reload
               // dialog; the open iframe just reloads. 2.1.8: on the base
               // `file:changed` (M30 has no reaction of its own), narrowed to the

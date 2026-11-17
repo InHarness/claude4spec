@@ -541,7 +541,7 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     // Without the `code-root` capability the kind has no root (M62 `61fgtw04`).
     expect(new RootRegistry(userRoots).list().some((r) => r.kind === 'sources')).toBe(false);
     const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
-    expect(registry.system('sources')).toEqual({ id: 'sources', name: 'Sources', dir: '.', kind: 'sources', builtin: false });
+    expect(registry.system('sources')).toEqual({ id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false });
     const decl = kindDeclaration('sources');
     expect(decl.fileMap.some((e) => e.format === 'markdown')).toBe(false);
     expect(decl.sidebar).not.toBe('hidden');

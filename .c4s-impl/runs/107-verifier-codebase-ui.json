@@ -1,0 +1,112 @@
+{
+  "role": "verifier",
+  "scope": {
+    "kind": "unit",
+    "id": "codebase-ui"
+  },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "get-api-code-files",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md:128 → src/server/routes/code.ts:24 router.get('/files') (mounted /api/code); src/server/routes/code.route.test.ts:70,83,100 assert 200 window, ref/startLine/endLine narrowing, 415 CODE_FILE_BINARY / 403 CODE_PATH_EXCLUDED / 404 CODE_PATH_NOT_FOUND / 400 INVALID_ARGUMENT — passing",
+      "type": "endpoint"
+    },
+    {
+      "slug": "code-file-response",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md:129 → src/shared/code-files.ts:11 interface CodeFileResponse with rootId, path, ref (string|null), content, startLine, endLine, totalLines, truncated, language? (string|null) — all 9 DTO fields; code.route.test.ts:126 `expect(Object.keys(res.body).sort()).toEqual([...DTO_FIELDS].sort())` — passing",
+      "type": "dto"
+    },
+    {
+      "slug": "code-viewer",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/client/components/CodeViewer.render.test.ts:106 request to /code/files?rootId=sources&path=…, `data-line-numbers` '1\\n2', .hljs-keyword; :119 states loading, too-large (+load-more), not-found, excluded; :159 binary — all 5 states asserted, params rootId/_splat on /space/$rootId/$ — passing",
+      "type": "ui-view"
+    },
+    {
+      "slug": "page-editor",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md:131 → src/client/router.tsx branches by previewFileTypeOf (registry-derived kind, src/client/lib/root-kind.ts); src/client/state/page-editor-branch.test.ts:17 `expect(previewFileTypeOf('sources','README.md')).toBe('code')`, 'pages' notes.md → 'markdown' — passing",
+      "type": "ui-view"
+    },
+    {
+      "slug": "home-redirect-empty-state",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/client/components/HomeRedirect.no-pages.render.test.ts:75 state no-pages `expect(host.textContent).toContain(HOME_NO_PAGES_MESSAGE)` ('Select a file in the sidebar.'), no CTA, no button; :88 with pages step 5 still renders CTA; HomeEmptyState.render.test.ts:77-109 — passing",
+      "type": "ui-view"
+    },
+    {
+      "slug": "ac-pasek-boczny-projektu-codebase-ma-ako",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/Sidebar.codebase.render.test.ts:177 accordion button title 'Code' defined; `expect(fileLinks()).toEqual(['/space/sources/src/main.ts', '/space/sources/package.json'])` — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-pasek-boczny-projektu-codebase-nie-ma",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/Sidebar.codebase.render.test.ts:196 `expect(host.textContent).not.toContain('OTHERS')`, no haspopup trigger; premise: spec project `toContain('OTHERS')` — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-pasek-boczny-projektu-codebase-nie-ma-2",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/Sidebar.codebase.render.test.ts:188 no 'Elements' span, `expect(aside.querySelector('[data-elements-list]')).toBeNull()`, no 'No entity types configured.' — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-landing-w-projekcie-bez-mozliwosci-pa",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/HomeRedirect.no-pages.render.test.ts:68 capabilities without pages, lastPage sources/src/main.ts → `expect(h.navigations).toEqual([{ to: '/space/$rootId/$', params: { rootId: 'sources', _splat: 'src/main.ts' }, replace: true }])` — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-otwarcie-pliku-binarnego-korzenia-kod",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/CodeViewer.render.test.ts:159 415 CODE_FILE_BINARY → `expect(viewer().dataset.state).toBe('binary')`, message shown, `expect(host.querySelector('[data-code-content]')).toBeNull()` — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-podglad-kodu-nie-ma-zadnej-kontrolki",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/CodeViewer.render.test.ts:168 no [contenteditable], no input/textarea/select/form, `expect(buttons).toEqual([CODE_LOAD_MORE_LABEL])`, no Save/Rename/Delete/Edit — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-po-przelaczeniu-galezi-poza-c4s-drzew",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/Sidebar.codebase.render.test.ts:209 external file:changed of sources → tree refetched, `expect(fileLinks()).toEqual(['/space/sources/src/feature.ts', ...])`, `expect(h.reloads).toBe(0)` — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "ac-po-przelaczeniu-galezi-poza-c4s-otwar",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/CodeViewer.render.test.ts:181 after external file:changed `expect(code()).toBe('export const answer = 43;')`, `expect(h.reloads).toBe(0)` — passing",
+      "type": "ac"
+    },
+    {
+      "slug": "goal:codebase-ui",
+      "level": 2,
+      "status": "covered",
+      "evidence": "Sidebar.tsx (Code accordion over sources root, no ELEMENTS, OthersMenu empty → null); HomeRedirect.tsx + lib/landing.ts (two-step chain without pages, no-pages state); CodeViewer.tsx read-only, binary state, GET /api/code/files (routes/code.ts); useFileWatcher.ts invalidates code tree/file on external file:changed, kind from project registry (lib/root-kind.ts, round 2 fix of rev-0001, tests CodeViewer.render.test.ts:210,228); no removal named, no op:delete in scope reads"
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  732 passed (732)\n      Tests  8713 passed (8713)\n   Duration  117.38s"
+  }
+}

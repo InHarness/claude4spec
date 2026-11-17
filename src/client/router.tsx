@@ -16,10 +16,12 @@ import type { QueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import { RootLayout } from './App.js';
 import { EditorToolbar } from './components/EditorToolbar.js';
-import { HomeEmptyState } from './components/HomeEmptyState.js';
+import { HomeRedirect } from './components/HomeRedirect.js';
 import { Editor } from './components/Editor.js';
 import { PageVersionHistory } from './components/PageVersionHistory.js';
 import { HtmlViewer } from './components/HtmlViewer.js';
+import { CodeViewer } from './components/CodeViewer.js';
+import { hasCodeRootCapability } from './lib/capabilities.js';
 import { previewFileTypeOf } from './state/htmlViewer.js';
 import { TagsList } from './components/TagsList.js';
 import { TodosList } from './components/TodosList.js';
@@ -37,12 +39,10 @@ import { WelcomePage } from './components/onboarding/WelcomePage.js';
 import { CreateProjectPage } from './components/CreateProjectPage.js';
 import { SettingsPage } from './components/settings/SettingsPage.js';
 import { WorkspaceSettingsPage } from './components/settings/WorkspaceSettingsPage.js';
-import { usePages } from './hooks/usePages.js';
 import { useBaseRootId, useConfig, useHasBriefs, useRoots } from './hooks/useConfig.js';
 import { EditorBridgeProvider } from './tiptap/EditorContext.js';
 import { usePageViewStore } from './state/pageView.js';
 import { useLastPage } from './hooks/useLastPage.js';
-import { resolveLandingTarget } from './lib/landing.js';
 import type { EntityType } from '../shared/entities.js';
 import { clientPluginHost } from './core/plugin-host/host.js';
 import { PROJECT_ID } from './lib/api-core.js';
@@ -113,7 +113,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: IndexRoute,
+  component: HomeRedirect,
 });
 
 // 0.1.96 multiroot: the shared page route is keyed by `(rootId, splat path)`.
@@ -445,37 +445,6 @@ export function RoutePane({ children }: { children: React.ReactNode }) {
   );
 }
 
-function IndexRoute() {
-  const roots = useRoots();
-  const { isLoading: rootsLoading } = useConfig();
-  const [lastPage] = useLastPage();
-  // 0.2.101: the landing tree is the BASE root's, found by its flag — `'pages'`
-  // is only the default identifier of a project that never renamed it.
-  const baseRootId = roots.find((r) => r.builtin)?.id ?? null;
-  const { data: pagesTree = [] } = usePages(baseRootId);
-  const { data: lastPageTree = [], isLoading: lastPageTreeLoading } = usePages(lastPage?.rootId ?? baseRootId);
-  // A remembered page still validating (roots/lastPageTree not loaded yet) must not be treated
-  // as invalid just because these queries default to `[]`/`false` while in flight — that race
-  // would send a live remembered page to the fallback chain and never come back (Navigate unmounts
-  // this component). Only decide once its own validating data has actually settled.
-  const stillValidatingLastPage = !!lastPage && (rootsLoading || lastPageTreeLoading);
-  const target = useMemo(() => {
-    if (stillValidatingLastPage) return undefined;
-    return resolveLandingTarget({ lastPage, roots, pagesTree, lastPageTree });
-  }, [stillValidatingLastPage, lastPage, roots, pagesTree, lastPageTree]);
-  if (target === undefined) {
-    return null;
-  }
-  if (target) {
-    return <Navigate to="/space/$rootId/$" params={{ rootId: target.rootId, _splat: target.path }} replace />;
-  }
-  return (
-    <RoutePane>
-      <HomeEmptyState onNewPage={promptNewPage} />
-    </RoutePane>
-  );
-}
-
 /**
  * 0.1.96 multiroot: legacy `/pages/$` → `/space/<base root>/$`.
  *
@@ -520,6 +489,8 @@ function PageRouteBody({ rootId, path }: { rootId: string; path: string }) {
     setPageView('editor');
   }, [rootId, path, setPageView]);
   const [, setLastPage] = useLastPage();
+  const { data: config } = useConfig();
+  const hasCodeRoot = hasCodeRootCapability(config?.capabilities);
   useEffect(() => {
     if (!path) return;
     setLastPage({ rootId, path });
@@ -536,6 +507,15 @@ function PageRouteBody({ rootId, path }: { rootId: string; path: string }) {
   // M30: shared /space/$rootId/$ route branches by the node's `fileType` (2.1.23 — from the
   // root kind's file map, as the tree builds it, not the extension): `html` — any raw entry —
   // renders the read-only viewer, `markdown` the Tiptap editor. HtmlViewer has its own header.
+  // 2.1.89 (M50 `l5editor`, `0p15a2js`): `code` — a `text` entry of the code
+  // root — renders the read-only code preview (M62), only with `code-root`.
+  if (previewFileTypeOf(rootId, path) === 'code' && hasCodeRoot) {
+    return (
+      <RoutePane>
+        <CodeViewer key={`${rootId}/${path}`} rootId={rootId} path={path} />
+      </RoutePane>
+    );
+  }
   if (previewFileTypeOf(rootId, path) === 'html') {
     return (
       <RoutePane>
@@ -698,6 +678,3 @@ function PlanRoute() {
   );
 }
 
-function promptNewPage() {
-  window.dispatchEvent(new CustomEvent('c4s:new-page'));
-}

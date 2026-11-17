@@ -301,7 +301,7 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(new RootRegistry(userRoots).get('sources')).toBeUndefined();
     expect(SYSTEM_ROOTS.some((r) => r.kind === 'sources')).toBe(false);
     const withCap = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
-    expect(withCap.system('sources')).toEqual({ id: 'sources', name: 'Sources', dir: '.', kind: 'sources', builtin: false });
+    expect(withCap.system('sources')).toEqual({ id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false });
     expect(withCap.facades().map((r) => r.id)).toContain('sources');
     expect(withCap.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources']);
   });

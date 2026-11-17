@@ -22,9 +22,9 @@ import {
   KIND_DECLARATIONS,
   PAGES_KIND,
   kindSelects,
-  systemRootKindOf,
   type RootKind,
 } from '../../shared/root-kinds.js';
+import { rootKindOf } from '../lib/root-kind.js';
 
 export type EditorContextId = 'page' | 'artifact' | 'description' | 'plan' | 'chat-input';
 
@@ -81,7 +81,7 @@ const LAYERS_BY_KIND = new Map<RootKind, RootEditorProps>([[PAGES_KIND, FULL_ROO
  * `section_ref`, the `@` autocomplete or the page-ref node.
  */
 export function rootEditorPropsForRoot(rootId: string): RootEditorProps {
-  const kind: RootKind = systemRootKindOf(rootId) ?? PAGES_KIND;
+  const kind: RootKind = rootKindOf(rootId);
   let layers = LAYERS_BY_KIND.get(kind);
   if (!layers) {
     layers = rootEditorPropsForKind(kind);
