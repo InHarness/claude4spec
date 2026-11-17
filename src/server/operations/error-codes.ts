@@ -213,6 +213,12 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // repository refuses instead of answering an empty delta.
   SHADOW_NOT_FOUND: 404,
   GIT_UNAVAILABLE: 400,
+  // M62 code root (2.1.89, `m62l3ops`) — a path outside the root answers as a
+  // missing one; an excluded path, a binary file and an unknown ref have their own code.
+  CODE_PATH_NOT_FOUND: 404,
+  CODE_PATH_EXCLUDED: 403,
+  CODE_FILE_BINARY: 415,
+  GIT_REF_NOT_FOUND: 404,
   // M17 shadow acceptance (2.1.47, `rnwev4kg`) — a refusal before the merge
   // leaves the repository untouched (409); a failure after it is rolled back
   // (500), or — `ACCEPT_ABORT_FAILED` — leaves the merge open for repair.

@@ -36,6 +36,7 @@ import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { buildWorkspaceToolsServer } from '../mcp/workspace-tools.js';
 import { SPEC_SKILL_TOOLS_SERVER, type SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { RUN_TOOLS_SERVER, type RunToolsFactory } from '../mcp/run-tools.js';
+import { CODE_TOOLS_SERVER, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { overlayServerNamesFor, pluginServerNamesFor } from '../operations/profile-gate.js';
 import { assembleTurnMcpServers, turnServerNames, type TurnServerEntry } from '../services/turn-mcp-servers.js';
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
@@ -196,6 +197,13 @@ export interface AgentTurnDeps {
    * test rigs).
    */
   runTools?: RunToolsFactory;
+  /**
+   * 2.1.89 (M62 `hi30kf0r`): the `code-tools` server — the eight read-only
+   * operations over the root of kind `sources`. Built by the project context
+   * only when the registry has that root (the `code-root` capability); mounted
+   * outside the pool, for a value whose row names it. Absent ⇒ not mounted.
+   */
+  codeTools?: CodeToolsFactory;
   /**
    * 2.1.70 (M55): the runner-host records (M54) of the workspace — every record,
    * whatever its connection status. Read per turn and COUNTED (never filtered) for
@@ -1672,6 +1680,8 @@ export async function runAgentTurn(
         [SPEC_SKILL_TOOLS_SERVER]: () => (deps.specSkillTools ? deps.specSkillTools.build() : null),
         // 2.1.64 (M55 `7bo43wak`) run-tools: top-level only (its owner's condition), not plan mode.
         [RUN_TOOLS_SERVER]: () => (deps.runTools ? deps.runTools.build(thread.id) : null),
+        // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with `code-root` (its owner's condition).
+        [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
         // 0.2.13 workspace-tools — base set. Absent only in hand-rolled rigs without a workspace.
         'workspace-tools': () =>
           deps.listWorkspaceProjects ? buildWorkspaceToolsServer(deps.listWorkspaceProjects) : null,

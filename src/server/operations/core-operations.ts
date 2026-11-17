@@ -64,6 +64,7 @@ import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
 import { RUN_REMOTE_INPUT_SCHEMA, RUN_REMOTE_SUMMARY } from '../runs/run-remote-schema.js';
 import { RUN_READ_ERROR_CODES } from '../runs/run-read.js';
 import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../runs/run-read-schema.js';
+import * as CODE from '../code-root/code-tools-schema.js';
 
 /**
  * 2.1.26 — every row is registered with its record's `reguly` (`rules`), from
@@ -3052,4 +3053,63 @@ export function registerCoreOperations(): void {
     },
     renderings: { internal: ['run-tools.cancel_run'] },
   });
+
+  registerCodeRootOperations();
+}
+
+/**
+ * 2.1.89 (M62 `m62l3ops`, M43 `l3admit0`) — the eight reads of the code root:
+ * their subject is the content of the project's code root (its files and their
+ * history in the repository), which M43's admission criterion now names, so
+ * they are catalog rows. All `read` class, `project` scope, `direct`
+ * mediation, effect `none`, idempotent. Rendered in `internal` by the
+ * `code-tools` server; `get_code_file` is `direct` in `rest` too (the preview
+ * route — rendered by its owner unit, not here). Owning core: `CodeRootReader`
+ * (`src/server/code-root/code-root-reader.ts`). The `n/a` reasons are the
+ * records' `powody`, verbatim.
+ */
+function registerCodeRootOperations(): void {
+  const HARNESS = 'zewnętrzny harness ma własny dostęp plikowy do kodu';
+  const UI_FILE_ONLY = 'UI w wersji pierwszej pokazuje samą treść pliku';
+  const row = (
+    name: string,
+    summary: string,
+    inputSchema: OperationDeclaration['inputSchema'],
+    errorCodes: readonly string[],
+    rest: ReturnType<typeof direct>,
+  ) =>
+    registerRow({
+      name,
+      summary,
+      scope: 'project',
+      mediation: 'direct',
+      opClass: 'read',
+      inputSchema,
+      errorCodes: [...errorCodes],
+      sideEffects: ['none'],
+      idempotent: true,
+      channels: { internal: direct(), cli: na(HARNESS), mcp: na(HARNESS), rest },
+      renderings: { internal: [`${CODE.CODE_TOOLS_SERVER}.${name}`] },
+    });
+
+  row(
+    'list_code_tree',
+    CODE.LIST_CODE_TREE_SUMMARY,
+    CODE.LIST_CODE_TREE_INPUT_SCHEMA,
+    CODE.LIST_CODE_TREE_ERROR_CODES,
+    na('drzewo w UI daje fasada korzenia, a nie renderowanie tej operacji'),
+  );
+  row('get_code_file', CODE.GET_CODE_FILE_SUMMARY, CODE.GET_CODE_FILE_INPUT_SCHEMA, CODE.GET_CODE_FILE_ERROR_CODES, direct());
+  row('search_code', CODE.SEARCH_CODE_SUMMARY, CODE.SEARCH_CODE_INPUT_SCHEMA, CODE.SEARCH_CODE_ERROR_CODES, na(UI_FILE_ONLY));
+  row('list_code_refs', CODE.LIST_CODE_REFS_SUMMARY, CODE.LIST_CODE_REFS_INPUT_SCHEMA, CODE.LIST_CODE_REFS_ERROR_CODES, na(UI_FILE_ONLY));
+  row(
+    'list_code_commits',
+    CODE.LIST_CODE_COMMITS_SUMMARY,
+    CODE.LIST_CODE_COMMITS_INPUT_SCHEMA,
+    CODE.LIST_CODE_COMMITS_ERROR_CODES,
+    na(UI_FILE_ONLY),
+  );
+  row('get_code_commit', CODE.GET_CODE_COMMIT_SUMMARY, CODE.GET_CODE_COMMIT_INPUT_SCHEMA, CODE.GET_CODE_COMMIT_ERROR_CODES, na(UI_FILE_ONLY));
+  row('get_code_diff', CODE.GET_CODE_DIFF_SUMMARY, CODE.GET_CODE_DIFF_INPUT_SCHEMA, CODE.GET_CODE_DIFF_ERROR_CODES, na(UI_FILE_ONLY));
+  row('get_code_blame', CODE.GET_CODE_BLAME_SUMMARY, CODE.GET_CODE_BLAME_INPUT_SCHEMA, CODE.GET_CODE_BLAME_ERROR_CODES, na(UI_FILE_ONLY));
 }

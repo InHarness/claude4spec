@@ -29,7 +29,8 @@ export interface WriteToolRecord {
     | 'spec-skill-tools'
     | 'c4s-tools'
     | 'reference-tools'
-    | 'run-tools';
+    | 'run-tools'
+    | 'code-tools';
   name: string;
   description: string;
   params: Array<{ name: string; type: string; required: boolean; description?: string }>;

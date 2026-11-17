@@ -1,5 +1,5 @@
 {
-  "iteration": 56,
+  "iteration": 66,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -63,7 +63,7 @@
       "units": [
         "code-root"
       ],
-      "startCommit": null
+      "startCommit": "fd663b0bba8e1d75e374900b23ddb5630fbc8275"
     },
     {
       "n": 5,
@@ -1641,16 +1641,68 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "code-root",
+          "slugs": [
+            "list-code-tree",
+            "get-code-file",
+            "search-code",
+            "list-code-refs",
+            "list-code-commits",
+            "get-code-commit",
+            "get-code-diff",
+            "get-code-blame",
+            "code-tools-list-code-tree",
+            "code-tools-get-code-file",
+            "code-tools-search-code",
+            "code-tools-list-code-refs",
+            "code-tools-list-code-commits",
+            "code-tools-get-code-commit",
+            "code-tools-get-code-diff",
+            "code-tools-get-code-blame",
+            "m62-requires-m02",
+            "m62-requires-m28",
+            "m62-requires-m43",
+            "ac-get-code-file-dla-pliku-dluzszego-niz",
+            "ac-get-code-file-dla-sciezki-wykluczonej",
+            "ac-get-code-file-dla-symlinku-prowadzace",
+            "ac-get-code-file-ze-sciezka-zawierajaca",
+            "ac-get-code-file-z-nieznanym-ref-odmawia",
+            "ac-get-code-file-z-ref-innej-galezi-zwra",
+            "ac-get-code-file-z-ref-nie-zmienia-drzew",
+            "ac-w-katalogu-kodu-bez-repozytorium-git",
+            "ac-w-katalogu-kodu-bez-repozytorium-git-2",
+            "ac-katalog-claude4spec-lezacy-w-podkatal",
+            "ac-drzewo-korzenia-kodu-nie-pokazuje-kat",
+            "ac-drzewo-korzenia-kodu-nie-pokazuje-sci",
+            "ac-drzewo-korzenia-kodu-pokazuje-katalog",
+            "ac-po-dopisaniu-wzorca-do-gitignore-pasu",
+            "ac-zmiana-pliku-gitignore-korzenia-ktore"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L3",
+            "L13",
+            "L19"
+          ]
+        }
+      ],
+      "startCommit": "63dd31d115e9568697316323e861a6339ce9ebc5",
+      "baseCommit": "fd663b0bba8e1d75e374900b23ddb5630fbc8275",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
-      "wave": 4
+      "wave": 4,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "code-reader-context",

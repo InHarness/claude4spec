@@ -1841,6 +1841,8 @@ describe("the catalogue against the window's 80 records", () => {
     'spec-skill-tools': ['src/server/mcp/spec-skill-tools.ts'],
     'workspace-tools': ['src/server/mcp/workspace-tools.ts'],
     'run-tools': ['src/server/mcp/run-tools.ts'],
+    // The server name is a constant of the schema module (`CODE_TOOLS_SERVER`).
+    'code-tools': ['src/server/mcp/code-tools.ts', 'src/server/code-root/code-tools-schema.ts'],
     'release-tools': ['src/server/mcp/release-tools/index.ts'],
     'endpoint-tools': ['plugins/c4s-plugin-api-contracts/src/entity/endpoint/backend/mcp.ts'],
     'spreadsheet-tools': ['plugins/c4s-plugin-spreadsheets/src/entity/spreadsheet/mcp.ts'],
@@ -1874,9 +1876,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 80 records has its row, and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(80);
-    expect(byName.size).toBe(80);
+  it('every one of the 88 records has its row, and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(88);
+    expect(byName.size).toBe(88);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2262,9 +2264,15 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     // run_remote may commit and push the plan file before the Run starts, and is still in the catalog.
     expect(CATALOG.get('run_remote')).toBeDefined();
     expect(CATALOG.require('run_remote').mediation).toBe('agent-mediated');
-    // Git stays outside the catalog: no operation names a commit, a push or a git primitive.
+    // Git as synchronisation and environment state stays outside the catalog: no
+    // operation names a commit, a push or a git primitive. 2.1.89 (M43 `l3admit0`):
+    // the history of the code root is code-root CONTENT, so its one read named
+    // after a commit — `get_code_commit`, class `read`, no effect — is a row.
     const names = CATALOG.list().map((op) => op.name);
-    expect(names.filter((n) => /(^|_)(git|commit|push|publish_file)(_|$)/.test(n))).toEqual([]);
+    const gitNamed = names.filter((n) => /(^|_)(git|commit|push|publish_file)(_|$)/.test(n));
+    expect(gitNamed).toEqual(['get_code_commit']);
+    expect(CATALOG.require('get_code_commit').opClass).toBe('read');
+    expect(CATALOG.require('get_code_commit').sideEffects).toEqual(['none']);
   });
 
   it('[section:3f5ej79s] run-tools is a declared registry column: chat only — patch, ask and brief never, whatever classes they admit', () => {
@@ -2394,4 +2402,107 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     expect(() => cat.register(decl({ name: 'get_b', tags: [HUMAN_DECISION_TAG, HUMAN_DECISION_TAG] }))).toThrow(/tag twice/);
     expect(cat.register(decl({ name: 'get_c', tags: [HUMAN_DECISION_TAG] })).tags).toEqual([HUMAN_DECISION_TAG]);
   });
+});
+
+/**
+ * 2.1.89 (M62 `m62l3ops`) — the eight code-root reads. Each row answers for its
+ * `spec-operation` record: name, summary (the record's `podsumowanie`), scope,
+ * mediation, the class `read`, the four channels (the `n/a` reasons verbatim),
+ * effect `none`, idempotent, content input absent, the record's codes, its
+ * `reguly` and its one `internal` rendering on `code-tools`. Behaviour: the
+ * `code-tools` tests (`src/server/mcp/code-tools.test.ts`).
+ */
+describe('2.1.89 — M62 code-root operations', () => {
+  registerCoreOperations();
+  const HARNESS = 'zewnętrzny harness ma własny dostęp plikowy do kodu';
+  const UI_FILE_ONLY = 'UI w wersji pierwszej pokazuje samą treść pliku';
+  const ROWS: Array<{ slug: string; nazwa: string; podsumowanie: string; rest: ChannelCell; kodyBledow: string[]; params: string[] }> = [
+    {
+      slug: 'list-code-tree',
+      nazwa: 'list_code_tree',
+      podsumowanie: 'Wydaje jeden poziom katalogu korzenia kodu — pliki i podkatalogi bez ścieżek wykluczonych.',
+      rest: { kind: 'na', reason: 'drzewo w UI daje fasada korzenia, a nie renderowanie tej operacji' },
+      kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
+      params: ['path', 'limit', 'offset'],
+    },
+    {
+      slug: 'get-code-file',
+      nazwa: 'get_code_file',
+      podsumowanie: 'Wydaje okno linii jednego pliku tekstowego korzenia kodu, z drzewa roboczego albo z refa.',
+      rest: { kind: 'direct' },
+      kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
+      params: ['path', 'ref', 'startLine', 'endLine'],
+    },
+    {
+      slug: 'search-code',
+      nazwa: 'search_code',
+      podsumowanie: 'Przeszukuje pliki tekstowe korzenia kodu wyrażeniem regularnym, linia po linii.',
+      rest: { kind: 'na', reason: UI_FILE_ONLY },
+      kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'SEARCH_BUDGET_EXCEEDED', 'INVALID_ARGUMENT'],
+      params: ['pattern', 'pathPrefix', 'limit', 'offset'],
+    },
+    {
+      slug: 'list-code-refs',
+      nazwa: 'list_code_refs',
+      podsumowanie: 'Wydaje refy repozytorium projektu: gałęzie lokalne i zdalne, tagi i HEAD.',
+      rest: { kind: 'na', reason: UI_FILE_ONLY },
+      kodyBledow: ['GIT_UNAVAILABLE'],
+      params: [],
+    },
+    {
+      slug: 'list-code-commits',
+      nazwa: 'list_code_commits',
+      podsumowanie: 'Wydaje commity repozytorium projektu z zakresu refów, opcjonalnie dotykające jednej ścieżki.',
+      rest: { kind: 'na', reason: UI_FILE_ONLY },
+      kodyBledow: ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
+      params: ['range', 'path', 'limit'],
+    },
+    {
+      slug: 'get-code-commit',
+      nazwa: 'get_code_commit',
+      podsumowanie: 'Wydaje jeden commit repozytorium projektu: wiadomość, rodziców, zmienione pliki i diff.',
+      rest: { kind: 'na', reason: UI_FILE_ONLY },
+      kodyBledow: ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
+      params: ['sha'],
+    },
+    {
+      slug: 'get-code-diff',
+      nazwa: 'get_code_diff',
+      podsumowanie: 'Wydaje diff tekstowy między dwoma refami repozytorium projektu, opcjonalnie dla jednej ścieżki.',
+      rest: { kind: 'na', reason: UI_FILE_ONLY },
+      kodyBledow: ['GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'CODE_PATH_EXCLUDED', 'INVALID_ARGUMENT'],
+      params: ['from', 'to', 'path'],
+    },
+    {
+      slug: 'get-code-blame',
+      nazwa: 'get_code_blame',
+      podsumowanie: 'Wydaje dla zakresu linii pliku korzenia kodu commit, który ostatni zmienił każdą linię.',
+      rest: { kind: 'na', reason: UI_FILE_ONLY },
+      kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
+      params: ['path', 'ref', 'startLine', 'endLine'],
+    },
+  ];
+
+  for (const r of ROWS) {
+    it(`[entity:${r.slug}] ${r.nazwa}: class read, project scope, direct mediation, internal direct on code-tools, cli/mcp n/a (${HARNESS}), rest ${r.rest.kind}, effect none, idempotent, the record's codes and rules`, () => {
+      const op = expectOperationMatchesRecord(
+        {
+          nazwa: r.nazwa,
+          channels: { internal: { kind: 'direct' }, cli: { kind: 'na', reason: HARNESS }, mcp: { kind: 'na', reason: HARNESS }, rest: r.rest },
+          efekty: ['none'],
+          idempotencja: true,
+          opisTresci: undefined,
+          kodyBledow: r.kodyBledow,
+          narzedzia: { internal: [`code-tools-${r.slug}`] },
+        },
+        CATALOGUE_TOOL_RECORDS,
+      );
+      expect(op.summary).toBe(r.podsumowanie);
+      expect(op.opClass).toBe('read');
+      expect(op.renderings).toEqual({ internal: [`code-tools.${r.nazwa}`] });
+      expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+      expect(op.contributedBy ?? 'host').toBe('host');
+      expect(Object.keys(op.inputSchema).sort()).toEqual([...r.params].sort());
+    });
+  }
 });

@@ -136,6 +136,8 @@ import { SkillRegistry, SkillResolver, findSkillsRoots } from '../services/skill
 import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/project-rooted-skills.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
+import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
+import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { runLocalConsentOf, runPlansFromService, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
 import type { RunReadProject } from '../runs/run-read.js';
@@ -1695,6 +1697,19 @@ async function buildInner(
    * the Run record's), the workspace read per call, and the Runs registry in the
    * workspace DB — opened only when a row is read or written.
    */
+  /**
+   * 2.1.89 (M62 `hi30kf0r`, `dntcorie`) — the `code-tools` factory over the
+   * registry root of kind `sources`, found by kind (never by id or a config
+   * key). The root exists only with the `code-root` capability, so without it
+   * there is no factory and no turn can mount the server.
+   */
+  const sourcesRoot = rootRegistry.list().find((root) => root.kind === 'sources');
+  const codeTools: CodeToolsFactory | undefined = sourcesRoot
+    ? (() => {
+        const reader = new CodeRootReader({ cwd, root: sourcesRoot, git: gitService });
+        return { build: () => buildCodeToolsServer({ reader, projectId }) };
+      })()
+    : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   const runSources = deps.runs;
   const runTools: RunToolsFactory | undefined = runSources
@@ -1783,6 +1798,7 @@ async function buildInner(
     listWorkspaceProjects: () => listProjects(registry.getWorkspace(workspace.name) ?? workspace),
     specSkillTools,
     runTools,
+    codeTools,
     // 2.1.70 (M55): every runner-host record the supervisor tracks, connected or not.
     runnerHosts: runSources ? () => runSources.hosts() : undefined,
   };

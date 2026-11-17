@@ -1,0 +1,47 @@
+{
+  "role": "reviewer",
+  "scope": { "kind": "unit", "id": "code-root", "base": "fd663b0bba8e1d75e374900b23ddb5630fbc8275" },
+  "findings": [
+    {
+      "id": "rev-0001",
+      "file": "src/server/code-root/code-root-reader.ts",
+      "line": 454,
+      "blocking": true,
+      "reason": "search_code leaks excluded content through a symlinked directory given as `pathPrefix`. When the prefix resolves to a directory inside the root, `startDir` stays the lexical (symlink) path. `collectFiles` then reads under that link and checks exclusions only against the link-based paths (`link/...`), never against the resolved real paths. Anchored patterns therefore do not match: `.git/**` and anchored `.gitignore` lines such as `src/secret/`. Reproduced on a temp root with `self -> .` and `s -> src`. `search({pattern:'TOKEN', pathPrefix:'self'})` returned `self/.git/config`, and `pathPrefix:'s'` returned `s/secret/k.txt` (ignored by `src/secret/`). `get_code_file` on the same paths correctly answers CODE_PATH_EXCLUDED. Fix: walk from the resolved real path (or resolve and re-check every collected path against the namespace), and report paths under the addressed prefix only after that check.",
+      "portion": "code-root"
+    },
+    {
+      "id": "rev-0002",
+      "file": "src/server/code-root/code-root-reader.ts",
+      "line": 468,
+      "blocking": false,
+      "reason": "search_code runs an agent-supplied RegExp synchronously on the server's event loop. The time budget (`deadline`) is checked only between files and directories, never inside the line loop. A catastrophic-backtracking pattern on one long line, or one large file, can block the whole server well past SEARCH_TIME_BUDGET_MS. Consider checking the deadline inside the line loop, capping the line length before `re.test`, or using a linear-time engine or a worker.",
+      "portion": "code-root"
+    },
+    {
+      "id": "rev-0003",
+      "file": "src/server/code-root/code-root-reader.ts",
+      "line": 387,
+      "blocking": false,
+      "reason": "get_code_file without `ref` (and each file scanned by search_code, line 463) reads the whole file into memory with no size cap, only to return a budget-sized window. The ref path is capped at MAX_FILE_BYTES. A large file in the code directory (a dump, a lockfile, a model weight with no NUL in its first 8000 bytes) costs its full size per call. Apply the same cap, or stream lines, on the working-tree path.",
+      "portion": "code-root"
+    },
+    {
+      "id": "rev-0004",
+      "file": "src/server/code-root/code-root-reader.ts",
+      "line": 400,
+      "blocking": false,
+      "reason": "get_code_file with `ref` disagrees with the working-tree read in two ways. (1) `result.truncated` from `readFileAtRef` (file over MAX_FILE_BYTES) is ignored, so `totalLines` and the window are reported for a silently cut file. (2) Binary is detected only by NUL in the first 8000 bytes (the primitive's rule). Invalid UTF-8 at a ref comes back as text with replacement characters, while the same file in the working tree answers CODE_FILE_BINARY. The same applies to get_code_blame (line 600). Run `isBinaryContent` on the bytes, or have the primitive return them, and surface truncation.",
+      "portion": "code-root"
+    },
+    {
+      "id": "rev-0005",
+      "file": "src/server/workspace/project-context.ts",
+      "line": 1700,
+      "blocking": false,
+      "reason": "The new `code-tools` factory block, with its JSDoc, was inserted between the existing `run-tools` JSDoc (2.1.64, M55 `7bo43wak`) and the `runTools` declaration it documents. The `run-tools` comment now sits orphaned above the `codeTools` comment and no longer attaches to `runTools`. Move the new block above the `run-tools` comment.",
+      "portion": "code-root"
+    }
+  ],
+  "deviations": []
+}

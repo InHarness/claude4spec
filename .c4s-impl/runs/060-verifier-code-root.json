@@ -1,0 +1,238 @@
+{
+  "role": "verifier",
+  "scope": {
+    "kind": "unit",
+    "id": "code-root"
+  },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "list-code-tree",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:list-code-tree] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.list_code_tree; behaviour src/server/mcp/code-tools.test.ts:307 — passing"
+    },
+    {
+      "slug": "get-code-file",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:get-code-file] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.get_code_file; behaviour src/server/mcp/code-tools.test.ts:344 — passing (rest direct per record; REST endpoint get-api-code-files belongs to unit codebase-ui, decisions.md:93)"
+    },
+    {
+      "slug": "search-code",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:search-code] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.search_code; behaviour src/server/mcp/code-tools.test.ts:499 — passing"
+    },
+    {
+      "slug": "list-code-refs",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:list-code-refs] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.list_code_refs; behaviour src/server/mcp/code-tools.test.ts:533 — passing"
+    },
+    {
+      "slug": "list-code-commits",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:list-code-commits] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.list_code_commits; behaviour src/server/mcp/code-tools.test.ts:547 — passing"
+    },
+    {
+      "slug": "get-code-commit",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:get-code-commit] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.get_code_commit; behaviour src/server/mcp/code-tools.test.ts:568 — passing"
+    },
+    {
+      "slug": "get-code-diff",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:get-code-diff] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.get_code_diff; behaviour src/server/mcp/code-tools.test.ts:606 — passing"
+    },
+    {
+      "slug": "get-code-blame",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "trace.md lines → src/server/operations/core-operations.ts + src/server/code-root/code-root-reader.ts; src/server/operations/catalog.test.ts:2487 [entity:get-code-blame] asserts summary, opClass read, channels internal direct/cli,mcp n/a ('zewnętrzny harness…')/rest per record, efekty none, idempotent, record kodyBledow, reguly [error-code-once, echo-free 'nie mutuje'], renderings internal code-tools.get_code_blame; behaviour src/server/mcp/code-tools.test.ts:619 — passing"
+    },
+    {
+      "slug": "code-tools-list-code-tree",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:307 — passing"
+    },
+    {
+      "slug": "code-tools-get-code-file",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:344 — passing"
+    },
+    {
+      "slug": "code-tools-search-code",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:499 — passing"
+    },
+    {
+      "slug": "code-tools-list-code-refs",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:533 — passing"
+    },
+    {
+      "slug": "code-tools-list-code-commits",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:547 — passing"
+    },
+    {
+      "slug": "code-tools-get-code-commit",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:568 — passing"
+    },
+    {
+      "slug": "code-tools-get-code-diff",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:606 — passing"
+    },
+    {
+      "slug": "code-tools-get-code-blame",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + src/server/code-root/code-tools-schema.ts (description, params, defaults verbatim from record); src/server/mcp/code-tools.test.ts:270 expectToolMatchesToolRecord + annotations toEqual {readOnlyHint: true} + defaults + required; logic src/server/mcp/code-tools.test.ts:619 — passing"
+    },
+    {
+      "slug": "ac-get-code-file-dla-pliku-dluzszego-niz",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:365 expect(body.truncated).toBe(true); expect(body.totalLines).toBe(500); expect(body.endLine).toBeLessThan(500) — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-get-code-file-dla-sciezki-wykluczonej",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:385 expect(body.code, p).toBe('CODE_PATH_EXCLUDED') for node_modules, .git, nested .claude4spec, .gitignore matches — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-get-code-file-dla-symlinku-prowadzace",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:398 symlink to outside file/dir: expect(file.body.code).toBe('CODE_PATH_NOT_FOUND') — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-get-code-file-ze-sciezka-zawierajaca",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:416 '../<sibling>', 'src/../../etc/passwd', '..': expect(body.code, p).toBe('CODE_PATH_NOT_FOUND') — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-get-code-file-z-nieznanym-ref-odmawia",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:430 ref 'no-such-branch': expect(body.code).toBe('GIT_REF_NOT_FOUND') — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-get-code-file-z-ref-innej-galezi-zwra",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:438 ref 'feature': expect(feature.body.content).toBe('export const main = 42; // feature\\nconsole.log(main);') — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-get-code-file-z-ref-nie-zmienia-drzew",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:451 expect(snapshot()).toEqual(before) — HEAD, branch, status --porcelain, .git/index, file contents — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-w-katalogu-kodu-bez-repozytorium-git",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:481 no repo: expect(commits.body.code).toBe('GIT_UNAVAILABLE'); file ops not error — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-w-katalogu-kodu-bez-repozytorium-git-2",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:470 no repo: expect(body.content).toBe('export const main = 1;\\nconsole.log(main);'); ref null — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-katalog-claude4spec-lezacy-w-podkatal",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:697 sidebar tree (mountRegistryRoots facade) and list_code_tree: expect(paths.filter(p => includes('.claude4spec'))).toEqual([]) — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-drzewo-korzenia-kodu-nie-pokazuje-kat",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:659 facade tree and list_code_tree: expect(paths.filter(p => includes('node_modules'))).toEqual([]) — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-drzewo-korzenia-kodu-nie-pokazuje-sci",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:672 for out, out/bundle.js, app.log, src/debug.log: expect(paths, ignored).not.toContain(ignored) — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-drzewo-korzenia-kodu-pokazuje-katalog",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:685 expect(paths).toContain('.github'); entries toContainEqual {path:'.github',kind:'dir'} — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-po-dopisaniu-wzorca-do-gitignore-pasu",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:712 append 'tmp/' + flush .gitignore change: expect(after).not.toContain('tmp/scratch.ts') — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "ac-zmiana-pliku-gitignore-korzenia-ktore",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.test.ts:731 rewrite/unlink .gitignore + flush: expect(await tree()).toContain('out/bundle.js') / toContain('app.log') — tree recomputed — passing (npx vitest run -t filter: 44 passed)"
+    },
+    {
+      "slug": "goal:code-root",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/code-root/code-root-reader.ts (8 reads, realpath boundary checks :224-258, readFileAtRef without checkout :393, history primitives independent of git.enabled, GIT_UNAVAILABLE only for history), src/server/mcp/code-tools.ts (server code-tools, 8 read-only tools), mounted via src/server/services/turn-mcp-servers.ts (codeToolsMountCondition, code-root capability) + src/server/routes/agent-turn.ts + src/server/workspace/project-context.ts (factory over the sources root); tree exclusions/.github/.gitignore recompute proven in code-tools.test.ts:659-746; no deletions in the window's change reads (m62 create, m43 update l3admit0/l3route0)"
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  722 passed (722)\n      Tests  8642 passed (8642)\n   Duration  116.22s"
+  }
+}

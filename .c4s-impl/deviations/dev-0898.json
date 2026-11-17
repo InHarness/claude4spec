@@ -1,0 +1,16 @@
+{
+  "id": "dev-0898",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "code-root/m62l3ops",
+  "slugs": [
+    "get-code-blame",
+    "code-tools-get-code-blame"
+  ],
+  "text": "The get-code-blame record says a range over the response budget is cut \"with a marker\" (zakres ponad budżet odpowiedzi jest ucinany z markerem), but the mcp-tool code-tools-get-code-blame lists the return as `{ path, ref, lines }` with no field for that marker. Built: the answer also carries `truncated: boolean`, true when the range was cut from its end to the budget or ran past the end of the file. The mcp-tool's `returns` could name `truncated` the way get_code_file, get_code_commit and get_code_diff do. Related: when a single line of get_code_file is longer than the whole budget, the window holds that line's head followed by `…`, with `truncated: true`. This is the only case where a window does not end on a full line.",
+  "assumption": "ASSUMPTION:dev-0898 — get_code_blame returns `truncated` as its cut marker; a single line over the whole budget is returned as its head plus `…`.",
+  "unit": "code-root",
+  "portion": "code-root",
+  "sent": true,
+  "patchPath": "2-1-88-to-2-1-89-code-root-m62l3ops-the-get-code-blame-record-says-a-range-over-the-response-budg.md"
+}

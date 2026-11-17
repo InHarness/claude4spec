@@ -1,0 +1,17 @@
+{
+  "role": "implementer",
+  "status": "progressed",
+  "release": "2.1.89",
+  "unit": "code-root",
+  "portion": "code-root",
+  "claimed": [
+    "list-code-tree", "get-code-file", "search-code", "list-code-refs", "list-code-commits", "get-code-commit", "get-code-diff", "get-code-blame",
+    "code-tools-list-code-tree", "code-tools-get-code-file", "code-tools-search-code", "code-tools-list-code-refs", "code-tools-list-code-commits", "code-tools-get-code-commit", "code-tools-get-code-diff", "code-tools-get-code-blame",
+    "m62-requires-m02", "m62-requires-m28", "m62-requires-m43",
+    "ac-get-code-file-dla-pliku-dluzszego-niz", "ac-get-code-file-dla-sciezki-wykluczonej", "ac-get-code-file-dla-symlinku-prowadzace", "ac-get-code-file-ze-sciezka-zawierajaca", "ac-get-code-file-z-nieznanym-ref-odmawia", "ac-get-code-file-z-ref-innej-galezi-zwra", "ac-get-code-file-z-ref-nie-zmienia-drzew", "ac-w-katalogu-kodu-bez-repozytorium-git", "ac-w-katalogu-kodu-bez-repozytorium-git-2", "ac-katalog-claude4spec-lezacy-w-podkatal", "ac-drzewo-korzenia-kodu-nie-pokazuje-kat", "ac-drzewo-korzenia-kodu-nie-pokazuje-sci", "ac-drzewo-korzenia-kodu-pokazuje-katalog", "ac-po-dopisaniu-wzorca-do-gitignore-pasu", "ac-zmiana-pliku-gitignore-korzenia-ktore"
+  ],
+  "deviations": ["dev-0898", "dev-0899"],
+  "stubsOpened": [],
+  "stubsClosed": [],
+  "stoppedEarly": false
+}
