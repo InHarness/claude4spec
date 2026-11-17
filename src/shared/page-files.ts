@@ -62,3 +62,45 @@ export function pathExistsInTree(nodes: PageNode[], path: string): boolean {
   }
   return false;
 }
+
+/**
+ * M02 `e16qvg1n` step 4 — the default page of one directory level: its
+ * `index.md`, else its `index.mdx`; when both exist `index.md` wins (explicit
+ * tie-break). Non-recursive, name matched case-insensitively. The base
+ * mechanism of the directory-default resolver; the landing chain reuses it for
+ * the base root's top level (`4dcvgivu`).
+ */
+export function findIndexFile(nodes: PageNode[]): PageNode | null {
+  let mdx: PageNode | null = null;
+  for (const n of nodes) {
+    if (n.type !== 'file') continue;
+    const lower = n.name.toLowerCase();
+    if (lower === 'index.md') return n;
+    if (lower === 'index.mdx' && !mdx) mdx = n;
+  }
+  return mdx;
+}
+
+/**
+ * M02 `e16qvg1n` — the directory-default resolver: a path naming a FOLDER of the
+ * tree resolves to that folder's default page ({@link findIndexFile}), so
+ * navigating to a directory opens its `index.md`. `null` when the path is not a
+ * folder of the tree, or the folder has no index page.
+ */
+export function resolveDirectoryDefault(nodes: PageNode[], dirPath: string): string | null {
+  const target = dirPath.replace(/\/+$/, '');
+  const find = (level: PageNode[]): PageNode | null => {
+    for (const n of level) {
+      if (n.type !== 'folder') continue;
+      if (n.path === target) return n;
+      if (n.children && (target.startsWith(`${n.path}/`))) {
+        const hit = find(n.children);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const folder = target === '' ? null : find(nodes);
+  if (!folder) return null;
+  return findIndexFile(folder.children ?? [])?.path ?? null;
+}

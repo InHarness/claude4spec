@@ -1170,6 +1170,57 @@ describe('runAgentTurn — resume snapshot carries the FS path scope (0.2.8 / C1
   });
 });
 
+describe('runAgentTurn — the turn-1 snapshot keeps the own API key out (M05 0.1.62)', () => {
+  it('[ac:ac-snapshot-tury-1-chat-thread-initial-arch] after a first turn with an own key set, chat_thread.initial_architecture_config_json has no custom_env field, although the key was injected into the turn', async () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    try {
+      const real = new ChatService(db);
+      const row = real.createThread('t');
+      const { default: express } = await import('express');
+      const { default: request } = await import('supertest');
+      const { chatRouter } = await import('./chat.js');
+      const { deps } = makeDeps();
+      const cs = deps.chatService as unknown as Record<string, unknown>;
+      // The thread and its session columns are the real ones: the snapshot is read back with SQL.
+      cs.getThreadMeta = real.getThreadMeta.bind(real);
+      cs.getInitialArchitectureConfig = real.getInitialArchitectureConfig.bind(real);
+      cs.setInitialArchitectureConfig = real.setInitialArchitectureConfig.bind(real);
+      cs.setLastSessionId = real.setLastSessionId.bind(real);
+      cs.recordSession = real.recordSession.bind(real);
+      cs.updateThreadSettings = () => real.getThreadMeta(row.id);
+      cs.clearQueued = () => [];
+      const SECRET = 'sk-ant-own-key-0123456789';
+      (deps as unknown as Record<string, unknown>).agentCredentialService = { getDecrypted: () => ({ apiKey: SECRET }) };
+      hoisted.events = [
+        { type: 'text_delta', text: 'ok' },
+        { type: 'result', sessionId: 's-1', usage: { inputTokens: 1, outputTokens: 1 }, contextSize: 2 },
+      ];
+      const app = express().use(express.json()).use('/api/chat', chatRouter(deps));
+
+      const res = await request(app).post('/api/chat').send({ prompt: 'hi', threadId: row.id, model: 'opus-5.5' });
+
+      expect(res.status).toBe(200);
+      // The key WAS injected into the turn…
+      const sent = hoisted.lastExecute?.architectureConfig as { custom_env?: Record<string, unknown> };
+      expect(sent.custom_env?.ANTHROPIC_API_KEY).toBe(SECRET);
+      // …and the turn-1 snapshot, as SQL reads it, carries neither custom_env nor the key.
+      const { initial_architecture_config_json: json } = db
+        .prepare(`SELECT initial_architecture_config_json FROM chat_thread WHERE id = ?`)
+        .get(row.id) as { initial_architecture_config_json: string | null };
+      expect(json).not.toBeNull();
+      const snapshot = JSON.parse(json!) as { architectureConfig: Record<string, unknown> };
+      expect(snapshot.architectureConfig).not.toHaveProperty('custom_env');
+      expect(snapshot).not.toHaveProperty('custom_env');
+      expect(json).not.toContain('custom_env');
+      expect(json).not.toContain(SECRET);
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe('runAgentTurn — server-side turn timeout (0-1-110-to-next)', () => {
   it('passes caller-supplied timeoutMs into adapter.execute() so AdapterTimeoutError/TIMEOUT is reachable', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
@@ -1565,6 +1616,102 @@ describe('runAgentTurn — background tasks persisted in chat_background_task', 
  * from the `result` payload. A live subagent delegation keeps the run open
  * after a `result` that carries no `backgroundTasks` at all.
  */
+/**
+ * M05 — the SSE wire of `POST /api/chat`, driven end to end: the real route, the
+ * real `runAgentTurn`, a scripted adapter generator. What the client receives is
+ * read back off the response body as `(event, data)` frames.
+ */
+describe('POST /api/chat — the SSE stream of a turn (M05)', () => {
+  type Frame = { event: string; data: Record<string, unknown> };
+  const USAGE = { inputTokens: 10, outputTokens: 5 };
+  const parseFrames = (body: string): Frame[] => {
+    const frames: Frame[] = [];
+    let name: string | null = null;
+    for (const line of body.split('\n')) {
+      if (line.startsWith('event: ')) name = line.slice('event: '.length).trim();
+      else if (line.startsWith('data: ') && name) {
+        frames.push({ event: name, data: JSON.parse(line.slice('data: '.length)) });
+        name = null;
+      }
+    }
+    return frames;
+  };
+
+  const postChat = async (): Promise<Frame[]> => {
+    const { default: express } = await import('express');
+    const { default: request } = await import('supertest');
+    const { chatRouter } = await import('./chat.js');
+    const { deps } = makeDeps();
+    const thread = makeInput().thread;
+    const cs = deps.chatService as unknown as Record<string, unknown>;
+    cs.getThreadMeta = (id: string) => (id === thread.id ? thread : null);
+    cs.updateThreadSettings = () => thread;
+    cs.clearQueued = () => [];
+    (deps as unknown as Record<string, unknown>).agentCredentialService = { getDecrypted: () => null };
+    const app = express().use(express.json()).use('/api/chat', chatRouter(deps));
+    const res = await request(app).post('/api/chat').send({ prompt: 'hi', threadId: thread.id, model: 'opus-5.5' });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/text\/event-stream/);
+    return parseFrames(res.text);
+  };
+
+  it('[ac:ac-event-result-niosacy-niepuste-backgro] a `result` carrying non-empty backgroundTasks does NOT close the SSE stream: the client gets the continuation turn (its turn_start and the following assistant blocks) in the same response', async () => {
+    hoisted.events = [
+      { type: 'text_delta', text: 'Backgrounding a build. ' },
+      { type: 'background_task_started', taskId: 'bg1', taskType: 'shell', description: 'npm run build' },
+      { type: 'result', sessionId: 's-held', usage: USAGE, contextSize: 15, backgroundTasks: [{ taskId: 'bg1', taskType: 'shell' }] },
+      { type: 'background_task_completed', taskId: 'bg1', taskType: 'shell', status: 'exited 0' },
+      { type: 'text_delta', text: 'The build passed.' },
+      { type: 'result', sessionId: 's-final', usage: USAGE, contextSize: 28 },
+    ];
+
+    const frames = await postChat();
+    const names = frames.map((f) => f.event);
+
+    const held = frames.findIndex((f) => f.event === 'result' && f.data.sessionId === 's-held');
+    expect(held).toBeGreaterThanOrEqual(0);
+    expect((frames[held]!.data.backgroundTasks as unknown[]).length).toBe(1);
+    // After the held result, in the SAME response: the continuation's turn_start…
+    const cont = names.indexOf('turn_start', held + 1);
+    expect(cont).toBeGreaterThan(held);
+    // …and the continuation's assistant blocks.
+    const contText = frames.findIndex((f, i) => i > cont && f.event === 'text_delta' && f.data.text === 'The build passed.');
+    expect(contText).toBeGreaterThan(cont);
+    // The stream did not end on the held result: `done` comes once, last.
+    expect(names.filter((n) => n === 'done')).toEqual(['done']);
+    expect(names.indexOf('done')).toBeGreaterThan(contText);
+  });
+
+  it('[ac:ac-strumien-sse-tury-konczy-sie-dopiero] the SSE stream of a turn ends only once the adapter generator is exhausted (`event: done`), never on the first `result`; one stream may carry several `result` events', async () => {
+    let generatorExhausted = false;
+    hoisted.events = [
+      { type: 'text_delta', text: 'one ' },
+      { type: 'result', sessionId: 's1', usage: USAGE, contextSize: 15, backgroundTasks: [{ taskId: 'bg1', taskType: 'shell' }] },
+      { type: 'text_delta', text: 'two ' },
+      { type: 'result', sessionId: 's2', usage: USAGE, contextSize: 20 },
+      // A third segment after a `result` with no backgroundTasks — still the same stream.
+      { type: 'text_delta', text: 'three' },
+      { type: 'result', sessionId: 's3', usage: USAGE, contextSize: 25 },
+    ];
+    hoisted.beforeEvent = (event) => {
+      if (event.type === 'result' && event.sessionId === 's3') generatorExhausted = true;
+    };
+
+    const frames = await postChat();
+    const names = frames.map((f) => f.event);
+
+    expect(frames.filter((f) => f.event === 'result').map((f) => f.data.sessionId)).toEqual(['s1', 's2', 's3']);
+    // Nothing of the turn is lost after any `result`.
+    const deltas = frames.filter((f) => f.event === 'text_delta').map((f) => f.data.text);
+    expect(deltas).toEqual(['one ', 'two ', 'three']);
+    // `done` is the last frame, and the generator had yielded its last event by then.
+    expect(names.at(-1)).toBe('done');
+    expect(names.filter((n) => n === 'done')).toHaveLength(1);
+    expect(names.lastIndexOf('result')).toBeLessThan(names.indexOf('done'));
+    expect(generatorExhausted).toBe(true);
+  });
+});
+
 describe('runAgentTurn — 0.2.109 delegation holds the turn open', () => {
   const DELEGATION: Array<Record<string, unknown>> = [
     { type: 'text_delta', text: 'Delegating. ' },
@@ -2584,6 +2731,23 @@ describe('runAgentTurn — transagent-tools only on a top-level chat thread (2.1
     const child = await turnFor('chat', { parentThreadId: 'parent-1' });
     expect(child.mounted).not.toContain('transagent-tools');
     expect(child.prompt).not.toMatch(/<mcp name="transagent-tools"/);
+  });
+
+  it('[ac:ac-runtransagent-wywolany-w-watku-dziecku] runTransagent in a child thread (parent_thread_id IS NOT NULL) is impossible: transagent-tools is not mounted in a banka runtime, whatever its context type — recursion depth stays at most 1', async () => {
+    for (const [contextType, opts] of [
+      ['chat', {}],
+      ['patch', { patchPath: 'p.md' }],
+      ['brief', { briefPath: 'b.md' }],
+    ] as const) {
+      const child = await turnFor(contextType, { ...opts, parentThreadId: 'parent-1' });
+      expect(child.mounted, contextType).not.toContain('transagent-tools');
+      // No mounted server lists the tool, and it is not an allowed tool: nothing to dispatch a call to.
+      expect(child.prompt, contextType).not.toMatch(/<mcp name="[^"]*">[^<]*\brunTransagent\b/);
+      expect(JSON.stringify(hoisted.lastExecute?.allowedTools ?? []), contextType).not.toContain('runTransagent');
+    }
+    // Depth 0 does have it — the gate is the parent column, not the tool being gone.
+    const top = await turnFor('chat', { parentThreadId: null });
+    expect(top.mounted).toContain('transagent-tools');
   });
 
   it('[ac:ac-watek-context-type-patch-ma-zamontowa-2] a context_type=\'patch\' thread has c4s-tools mounted', async () => {

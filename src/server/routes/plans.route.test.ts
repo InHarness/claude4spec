@@ -30,6 +30,8 @@ describe('plansRouter — POST /api/plans', () => {
   let cwd: string;
   let db: Database.Database;
   let app: express.Express;
+  let planService: PlanService;
+  let chatService: ChatService;
 
   beforeEach(async () => {
     cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-plans-route-test-'));
@@ -40,12 +42,13 @@ describe('plansRouter — POST /api/plans', () => {
     const watchRuntime = new FileWatchRuntime({ fsEvents: false });
     watchRuntime.mountSource({ source: artifactSource('plan'), dir: plansPages.root, scope: 'context:test' });
     const plansSerializer = new FileSerializer(plansPages);
-    const planService = new PlanService({
+    chatService = new ChatService(db);
+    planService = new PlanService({
       plansPages,
       plansWatcher: boundWriter(watchRuntime.scoped('context:test'), artifactSource('plan')),
       plansSerializer,
       pageVersions: new FileVersionService(db, plansSerializer),
-      chatService: new ChatService(db),
+      chatService,
       frontmatterIndexer: new PagesFrontmatterIndexer(new Map([[systemRootId('plans'), plansPages]]), fakeWs),
       ws: fakeWs,
     });
@@ -80,5 +83,21 @@ describe('plansRouter — POST /api/plans', () => {
     expect(blank.status).toBe(400);
     expect(blank.body.error.code).toBe('INVALID_ARGUMENT');
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread`).get()).toEqual({ n: 0 });
+  });
+
+  it('[ac:ac-usuni-cie-w-tku-z-przy-czonym-planem-ni] deleting the last thread discussing a plan does not delete the plan — it is still on the plan list', async () => {
+    const created = await request(app).post('/api/plans').send({ title: 'Rollout', content: '## A\n\nbody\n' });
+    expect(created.status).toBe(201);
+    const [carrier] = created.body.data.threads as string[];
+    expect(chatService.threadCountForPlan('rollout.md')).toBe(1);
+
+    chatService.deleteThread(carrier!);
+
+    // No thread discusses the plan any more…
+    expect(chatService.threadCountForPlan('rollout.md')).toBe(0);
+    expect(chatService.findLastThreadIdForPlan('rollout.md')).toBeNull();
+    // …and the plan itself is untouched: the file is there and the list still has it.
+    await expect(fs.stat(path.join(cwd, 'plans', 'rollout.md'))).resolves.toBeTruthy();
+    expect(planService.listPlans().map((p) => p.path)).toContain('rollout.md');
   });
 });

@@ -30,8 +30,8 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>();
   return {
     ...actual,
-    Link: ({ children, params }: { children?: ReactNode; params?: { _splat?: string } }) =>
-      createElement('a', { href: params?._splat ?? '#' }, children),
+    Link: ({ children, params, style }: { children?: ReactNode; params?: { _splat?: string }; style?: object }) =>
+      createElement('a', { href: params?._splat ?? '#', style }, children),
     useNavigate: () => (opts: unknown) => {
       h.navigations.push(opts);
     },
@@ -252,5 +252,72 @@ describe('M02 page-tree rows — context menu is Rename only', () => {
       'Actions for widget.mdx',
       'Actions for index.md',
     ]);
+  });
+});
+
+describe('M02 page tree — hierarchy and the .mdx row (e16qvg1n)', () => {
+  /** The left padding of a row's link — the tree's depth, `6 + depth * 12 + 14`. */
+  const indent = (path: string) => parseInt(row(path)!.querySelector('a')!.style.paddingLeft, 10);
+  const folderButton = (name: string) =>
+    Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === name);
+  const iconClass = (path: string) => row(path)!.querySelector('a svg')!.getAttribute('class') ?? '';
+
+  it('[ac:ac-drzewo-stron-renderuje-sie-w-sidebarze-z] the page tree renders in the sidebar with the correct hierarchy', async () => {
+    h.trees.docs = [
+      {
+        type: 'folder',
+        name: 'guides',
+        path: 'guides',
+        children: [
+          {
+            type: 'folder',
+            name: 'deep',
+            path: 'guides/deep',
+            children: [{ type: 'file', name: 'leaf.md', path: 'guides/deep/leaf.md', fileType: 'markdown' }],
+          },
+          { type: 'file', name: 'intro.md', path: 'guides/intro.md', fileType: 'markdown' },
+        ],
+      },
+      { type: 'file', name: 'top.md', path: 'top.md', fileType: 'markdown' },
+    ] as PageNode[];
+    render();
+    await flush();
+
+    // Every node is on screen under its `name`, in tree order: folder, its subtree, then the sibling.
+    expect(folderButton('guides')).toBeDefined();
+    expect(folderButton('deep')).toBeDefined();
+    const order = Array.from(host.querySelectorAll('[data-page-row]')).map((r) => r.getAttribute('data-page-row'));
+    expect(order.slice(0, 3)).toEqual(['guides/deep/leaf.md', 'guides/intro.md', 'top.md']);
+    // Depth shows as indentation: root file 0, child of guides 1, child of guides/deep 2.
+    expect(indent('top.md')).toBe(20);
+    expect(indent('guides/intro.md')).toBe(32);
+    expect(indent('guides/deep/leaf.md')).toBe(44);
+    // A folder holds its children: collapsing it removes the whole subtree, and only it.
+    act(() => folderButton('guides')!.click());
+    expect(row('guides/intro.md')).toBeNull();
+    expect(row('guides/deep/leaf.md')).toBeNull();
+    expect(row('top.md')).not.toBeNull();
+  });
+
+  it('[ac:ac-ikona-mdx-w-sidebarze-jest-odroznialn] the .mdx icon differs from the .md one, derived from the node name and not from fileType; the row menu applies to .mdx (editable)', async () => {
+    h.trees.docs = [
+      { type: 'file', name: 'intro.md', path: 'intro.md', fileType: 'markdown' },
+      { type: 'file', name: 'widget.mdx', path: 'widget.mdx', fileType: 'markdown' },
+      // No fileType at all (absent = markdown): still told apart by the extension of `name`.
+      { type: 'file', name: 'legacy.mdx', path: 'legacy.mdx' },
+      { type: 'file', name: 'legacy.md', path: 'legacy.md' },
+    ] as PageNode[];
+    render();
+    await flush();
+
+    // Same fileType, different icon — the name decides.
+    expect(iconClass('widget.mdx')).not.toBe(iconClass('intro.md'));
+    expect(iconClass('legacy.mdx')).toBe(iconClass('widget.mdx'));
+    expect(iconClass('legacy.md')).toBe(iconClass('intro.md'));
+
+    // The context menu is offered on the .mdx row exactly as on the .md one.
+    rightClick(row('widget.mdx')!);
+    expect(menuItems()).toEqual(['Rename…']);
+    expect(row('widget.mdx')!.querySelector('button[aria-label="Actions for widget.mdx"]')).not.toBeNull();
   });
 });

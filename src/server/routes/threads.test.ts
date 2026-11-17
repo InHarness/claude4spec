@@ -514,6 +514,35 @@ describe('GET /threads — detail-only projection of task collections (0.2.52)',
     expect(listSubagentTasks).not.toHaveBeenCalled();
   });
 
+  it('[ac:ac-get-api-threads-id-zwraca-backgroundt] GET /api/threads/:id returns backgroundTasks, and GET /api/threads does not carry the field — the list projection never touches the background-task table', async () => {
+    const t = chat.createThread('t');
+    chat.startBackgroundTask(t.id, 'bg1', 'shell', 'npm run build');
+
+    const detail = await request(app()).get(`/threads/${t.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.backgroundTasks).toEqual([
+      expect.objectContaining({ taskId: 'bg1', taskType: 'shell', status: 'running' }),
+    ]);
+
+    const listBackgroundTasks = vi.spyOn(chat, 'listBackgroundTasks');
+    const sqlSeen: string[] = [];
+    const prepare = db.prepare.bind(db);
+    vi.spyOn(db, 'prepare').mockImplementation(((sql: string) => {
+      sqlSeen.push(sql);
+      return prepare(sql);
+    }) as typeof db.prepare);
+
+    const list = await request(app()).get('/threads');
+
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((r: { id: string }) => r.id)).toEqual([t.id]);
+    expect(list.body.data[0]).not.toHaveProperty('backgroundTasks');
+    expect(listBackgroundTasks).not.toHaveBeenCalled();
+    // The spy does see the list's own statements — the absence below is real.
+    expect(sqlSeen.some((q) => q.includes('FROM chat_thread'))).toBe(true);
+    expect(sqlSeen.some((q) => q.includes('chat_background_task'))).toBe(false);
+  });
+
   it('[ac:ac-get-api-threads-id-zwraca-queuedmessag] returns queuedMessages from the persisted chat_queued_message rows, also after a server restart', async () => {
     // A file-backed DB: the "restart" closes the handle and the service and
     // opens fresh ones, so nothing in-memory can carry the queue across.

@@ -47,3 +47,15 @@ describe('M30 html preview refresh on base file:changed (8ya40xzg)', () => {
     expect(revisions[htmlRevisionKey('docs', 'mock.html')]).toBeUndefined();
   });
 });
+
+describe('M02 .mdx on the page route (e16qvg1n)', () => {
+  it('[ac:ac-plik-mdx-jest-edytowalny-jako-markdow] the page route classifies an .mdx file exactly like .md — "markdown", the branch that mounts the tiptap Editor in the `page` context, not a read-only preview', () => {
+    for (const rootId of ['pages', 'adr']) {
+      for (const p of ['widget.mdx', 'guides/deep/widget.mdx']) {
+        expect(previewFileTypeOf(rootId, p)).toBe('markdown');
+        expect(previewFileTypeOf(rootId, p)).toBe(previewFileTypeOf(rootId, p.replace(/\.mdx$/, '.md')));
+        expect(isHtmlPreviewPath(p, rootId)).toBe(false);
+      }
+    }
+  });
+});

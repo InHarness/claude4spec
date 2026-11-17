@@ -9,6 +9,9 @@ import type { MultiFileOperation } from '../fs/multi-file-operation.js';
 import { MarkdownFileStore } from './markdown-file-store.js';
 import { DomainError } from './tags.js';
 
+/** M02 `e16qvg1n`: frontmatter `type` values the page tree hides (briefs, patches). */
+const HIDDEN_TREE_TYPES: ReadonlySet<string | null> = new Set(['brief', 'patch']);
+
 export { MarkdownFileStore } from './markdown-file-store.js';
 
 /**
@@ -109,9 +112,15 @@ export class PagesService {
 
   // ── tree resolution (the facade's own) ─────────────────────────────────────
 
-  async listTree(): Promise<PageNode[]> {
+  /**
+   * The root's page tree. M02 `e16qvg1n` (hidden-tree filter): a markdown file
+   * whose frontmatter `type` is `'brief'` or `'patch'` is left out — briefs and
+   * patches render under OTHERS through M21/M23, never as pages, even when one
+   * lies in a pages directory. `{ includeBriefs: true }` returns everything.
+   */
+  async listTree(opts: { includeBriefs?: boolean } = {}): Promise<PageNode[]> {
     await this.ensureRoot();
-    return await this.walk(this.root, '');
+    return await this.walk(this.root, '', opts.includeBriefs === true);
   }
 
   // ── forwarded to the primitive ─────────────────────────────────────────────
@@ -167,7 +176,7 @@ export class PagesService {
     return this.store.exists(relPath);
   }
 
-  private async walk(dir: string, relPrefix: string): Promise<PageNode[]> {
+  private async walk(dir: string, relPrefix: string, includeBriefs: boolean): Promise<PageNode[]> {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     // Children sort by frontmatter `order` ascending, then alphabetically by name.
     // Folders and raw (.html) entries carry no order (Infinity) — there is no
@@ -186,14 +195,15 @@ export class PagesService {
       // 2.1.89 — the root's namespace: the kind's exclusions, else the dot rule.
       if (this.store.excludes(rel, entry.isDirectory())) continue;
       if (entry.isDirectory()) {
-        const children = await this.walk(path.join(dir, entry.name), rel);
+        const children = await this.walk(path.join(dir, entry.name), rel, includeBriefs);
         items.push({ node: { type: 'folder', name: entry.name, path: rel, children }, order: Infinity });
         continue;
       }
       if (!entry.isFile()) continue;
       const mapEntry = fileMapEntryOf(this.store.kind ?? PAGES_KIND, rel);
       if (mapEntry?.format === 'markdown') {
-        const order = await this.readOrder(path.join(dir, entry.name));
+        const { order, type } = await this.readTreeMeta(path.join(dir, entry.name));
+        if (!includeBriefs && HIDDEN_TREE_TYPES.has(type)) continue;
         items.push({ node: { type: 'file', name: entry.name, path: rel, fileType: 'markdown' }, order });
       } else if (mapEntry?.format === 'raw') {
         // M30: raw entries are read-only previews served via /api/static/*.
@@ -210,14 +220,18 @@ export class PagesService {
     return items.map((i) => i.node);
   }
 
-  /** Read the numeric `order` frontmatter from a markdown file; Infinity if absent/invalid. */
-  private async readOrder(abs: string): Promise<number> {
+  /**
+   * Read the tree's frontmatter fields from a markdown file: the numeric `order`
+   * (Infinity if absent/invalid) and the string `type` (null if absent).
+   */
+  private async readTreeMeta(abs: string): Promise<{ order: number; type: string | null }> {
     try {
       const data = matter(await fs.readFile(abs, 'utf-8')).data as Record<string, unknown>;
       const o = data?.['order'];
-      return typeof o === 'number' ? o : Infinity;
+      const t = data?.['type'];
+      return { order: typeof o === 'number' ? o : Infinity, type: typeof t === 'string' ? t : null };
     } catch {
-      return Infinity;
+      return { order: Infinity, type: null };
     }
   }
 }

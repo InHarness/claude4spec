@@ -207,7 +207,7 @@ describe('ChatService — chat_background_task persistence', () => {
     });
   });
 
-  it('cascades away with its thread, leaving no orphan row', () => {
+  it('[ac:ac-usuniecie-watku-kasuje-kaskadowo-jego] cascades away with its thread, leaving no orphan row', () => {
     const a = chat.createThread('a');
     const b = chat.createThread('b');
     chat.startBackgroundTask(a.id, 'bg1', 'shell', 'x');

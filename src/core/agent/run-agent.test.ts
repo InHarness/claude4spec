@@ -477,6 +477,27 @@ describe('runAgent — 2.1.53: mcp channel resolves in the serving workspace', (
     expect(calls.every((c) => c.url.startsWith('http://localhost:4532/'))).toBe(true);
   });
 
+  it('[ac:ac-ask-w-kanale-mcp-bez-workspace-z-id-o] ask over mcp without `workspace`, with an id present in the caller\'s workspace AND in another one, consults the peer of the caller\'s workspace — no AMBIGUOUS_*', async () => {
+    const registry = new WorkspaceRegistry(dir);
+    // The caller's workspace is registered FIRST and the other one second, then
+    // the reverse — neither registration order nor port order may pick the peer.
+    for (const [caller, other, callerPort, otherPort] of [
+      ['ws-caller', 'ws-other', 4541, 4542],
+      ['ws-caller-2', 'ws-other-2', 4544, 4543],
+    ] as const) {
+      registry.registerProject(registry.selectOrCreate({ name: caller, port: callerPort }), path.join(dir, caller, 'shared'));
+      registry.registerProject(registry.selectOrCreate({ name: other, port: otherPort }), path.join(dir, other, 'shared'));
+
+      const { calls } = stubFullFlow({ data: { threadId: 'T1', answer: 'pong' } });
+      // The mcp channel hands runAgent the caller's workspace (c4s-tools: callerWorkspace).
+      const result = await runAgent({ project: 'shared', workspace: caller, channel: 'mcp', contextType: 'ask', message: 'hi' });
+      expect(result.answer).toBe('pong');
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls.every((c) => c.url.startsWith(`http://localhost:${callerPort}/`)), caller).toBe(true);
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('[section:m11dcore] SERVER_NOT_RUNNING names the workspace and its local address', async () => {
     const registry = new WorkspaceRegistry(dir);
     registry.registerProject(registry.selectOrCreate({ name: 'ws-a', port: 4533 }), path.join(dir, 'peer'));

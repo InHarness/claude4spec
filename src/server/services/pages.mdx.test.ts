@@ -127,4 +127,50 @@ describe('PagesService — .mdx discovery (M02 e16qvg1n)', () => {
     expect(await pages.exists('d.mdx')).toBe(true);
     await expect(pages.read('notes.txt')).rejects.toThrow(/\.md/);
   });
+
+  it('[ac:ac-skan-drzewa-obejmuje-pliki-mdx-obok] the tree scan takes `*.mdx` next to `*.md`, and an `.mdx` node maps to fileType "markdown" with exactly the page-node fields', async () => {
+    await fs.mkdir(path.join(cwd, 'pages', 'guides'), { recursive: true });
+    await fs.writeFile(path.join(cwd, 'pages', 'guides', 'widget.mdx'), '# W\n<Widget />\n');
+    await fs.writeFile(path.join(cwd, 'pages', 'guides', 'intro.md'), '# I\n');
+
+    const tree = await pages.listTree();
+    const files = flatten(tree).filter((n) => n.type === 'file');
+    // Both markdown extensions are in the scan, at the root and nested.
+    expect(files.map((n) => n.path).sort()).toEqual(['a.md', 'b.mdx', 'c.html', 'guides/intro.md', 'guides/widget.mdx']);
+    // `.mdx` is one class with `.md` — no new discriminator value; the node shape is the DTO's.
+    const mdx = files.find((n) => n.path === 'guides/widget.mdx')!;
+    expect(mdx).toEqual({ type: 'file', name: 'widget.mdx', path: 'guides/widget.mdx', fileType: 'markdown' });
+    expect(files.find((n) => n.path === 'b.mdx')!.fileType).toBe('markdown');
+  });
+
+  it('[ac:ac-skan-drzewa-obejmuje-pliki-html-obok] the tree scan takes `*.html` next to `*.md`; a file node carries fileType "markdown" | "html"', async () => {
+    const files = flatten(await pages.listTree()).filter((n) => n.type === 'file');
+    const byPath = new Map(files.map((n) => [n.path, n]));
+    expect(byPath.get('a.md')).toEqual({ type: 'file', name: 'a.md', path: 'a.md', fileType: 'markdown' });
+    expect(byPath.get('c.html')).toEqual({ type: 'file', name: 'c.html', path: 'c.html', fileType: 'html' });
+    // Every file node carries one of the two values in a pages root; folders carry none.
+    for (const n of files) expect(['markdown', 'html']).toContain(n.fileType);
+    // The discriminator comes from the kind's file map, not a guess: raw → html, markdown → markdown.
+    // (An absent field reading as markdown is the sidebar's side — Sidebar.tree-create.render.test.ts.)
+    expect(fileMapEntryOf(PAGES_KIND, 'c.html')?.format).toBe('raw');
+    expect(fileMapEntryOf(PAGES_KIND, 'a.md')?.format).toBe('markdown');
+  });
+
+  it('[ac:ac-pages-listtree-filtruje-pliki-z-fro] listTree() hides files whose frontmatter type is brief or patch; listTree({ includeBriefs: true }) returns everything', async () => {
+    const root = path.join(cwd, 'pages');
+    await fs.mkdir(path.join(root, 'sub'), { recursive: true });
+    await fs.writeFile(path.join(root, 'brief-1.md'), '---\ntype: brief\n---\n# Brief\n');
+    await fs.writeFile(path.join(root, 'sub', 'patch-1.md'), '---\ntype: patch\n---\n# Patch\n');
+    await fs.writeFile(path.join(root, 'sub', 'typed-page.md'), '---\ntype: guide\n---\n# Guide\n');
+
+    const hidden = flatten(await pages.listTree()).map((n) => n.path);
+    expect(hidden).not.toContain('brief-1.md');
+    expect(hidden).not.toContain('sub/patch-1.md');
+    // Only those two values are filtered — any other frontmatter type stays a page.
+    expect(hidden).toContain('sub/typed-page.md');
+    expect(hidden).toContain('a.md');
+
+    const all = flatten(await pages.listTree({ includeBriefs: true })).map((n) => n.path);
+    expect(all).toEqual(expect.arrayContaining(['brief-1.md', 'sub/patch-1.md', 'sub/typed-page.md', 'a.md', 'b.mdx', 'c.html']));
+  });
 });

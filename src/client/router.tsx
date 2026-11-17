@@ -42,7 +42,9 @@ import { WorkspaceSettingsPage } from './components/settings/WorkspaceSettingsPa
 import { useBaseRootId, useConfig, useHasBriefs, useRoots } from './hooks/useConfig.js';
 import { EditorBridgeProvider } from './tiptap/EditorContext.js';
 import { usePageViewStore } from './state/pageView.js';
-import { useLastPage } from './hooks/useLastPage.js';
+import { usePersistLastPageOnOpen } from './hooks/useLastPage.js';
+import { usePages } from './hooks/usePages.js';
+import { isMarkdownPath, resolveDirectoryDefault } from '../shared/page-files.js';
 import type { EntityType } from '../shared/entities.js';
 import { clientPluginHost } from './core/plugin-host/host.js';
 import { PROJECT_ID } from './lib/api-core.js';
@@ -488,13 +490,20 @@ function PageRouteBody({ rootId, path }: { rootId: string; path: string }) {
   useEffect(() => {
     setPageView('editor');
   }, [rootId, path, setPageView]);
-  const [, setLastPage] = useLastPage();
   const { data: config } = useConfig();
   const hasCodeRoot = hasCodeRootCapability(config?.capabilities);
-  useEffect(() => {
-    if (!path) return;
-    setLastPage({ rootId, path });
-  }, [rootId, path, setLastPage]);
+  // M02 `e16qvg1n` — the directory-default resolver: a path that is not a page
+  // file but may name a folder of the tree opens that folder's `index.md`
+  // (`index.mdx` without one). Only such a path reads the tree.
+  const maybeFolder = !!path && !isMarkdownPath(path) && previewFileTypeOf(rootId, path) === 'markdown';
+  const { data: tree } = usePages(maybeFolder ? rootId : null);
+  const directoryDefault = useMemo(
+    () => (maybeFolder && tree ? resolveDirectoryDefault(tree, path) : null),
+    [maybeFolder, tree, path],
+  );
+  // M02 `4dcvgivu`: opening a page records it as `c4s:m02:last-page` — a folder
+  // address on its way to its default page is not a page.
+  usePersistLastPageOnOpen(rootId, directoryDefault ? null : path);
   const editorBridge = useMemo(
     () => ({
       openEntity: (type: EntityType, slug: string) => navigateToEntity(navigate, type, slug),
@@ -504,6 +513,9 @@ function PageRouteBody({ rootId, path }: { rootId: string; path: string }) {
     }),
     [navigate, rootId]
   );
+  if (directoryDefault) {
+    return <Navigate to="/space/$rootId/$" params={{ rootId, _splat: directoryDefault }} replace />;
+  }
   // M30: shared /space/$rootId/$ route branches by the node's `fileType` (2.1.23 — from the
   // root kind's file map, as the tree builds it, not the extension): `html` — any raw entry —
   // renders the read-only viewer, `markdown` the Tiptap editor. HtmlViewer has its own header.

@@ -156,3 +156,109 @@ describe('ChatService.listThreadsByArtifact', () => {
     expect(page2[0]!.isLast).toBe(false);
   });
 });
+
+/**
+ * M05 / M46 — transagent child threads (`parent_thread_id IS NOT NULL`): hidden
+ * from every list and counter, and gone with their parent. Real SQLite with
+ * `foreign_keys = ON`, as production opens the handle (`db/index.ts`).
+ */
+describe('ChatService — transagent child threads (M05, M46)', () => {
+  let db: Database.Database;
+  let chat: ChatService;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    chat = new ChatService(db);
+  });
+  afterEach(() => db.close());
+
+  const threadIds = (): string[] =>
+    (db.prepare(`SELECT id FROM chat_thread ORDER BY id`).all() as { id: string }[]).map((r) => r.id);
+
+  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] a child thread is excluded from EVERY thread list and counter: the user list, the brief Threads panel, the per-brief threadCount, the plan last thread and the patch threads', () => {
+    const top = chat.createThread('top');
+    const brief = chat.createThread('brief', { contextType: 'brief', briefPath: 'b.md' });
+    const patch = chat.createThread('patch', { contextType: 'patch', patchPath: 'p.md' });
+    chat.attachPlanToThread(top.id, 'plan.md');
+    // One child per artifact, each spawned by a top-level thread, each the freshest row.
+    const kids = [
+      chat.createThread('kid-chat', { parentThreadId: top.id, spawnedByToolUseId: 'tu_1', planPath: 'plan.md' }),
+      chat.createThread('kid-brief', { contextType: 'brief', briefPath: 'b.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_2' }),
+      chat.createThread('kid-patch', { contextType: 'patch', patchPath: 'p.md', parentThreadId: top.id, spawnedByToolUseId: 'tu_3' }),
+    ];
+    db.prepare(`UPDATE chat_thread SET updated_at = datetime('now', '+1 hour') WHERE parent_thread_id IS NOT NULL`).run();
+    const kidIds = new Set(kids.map((k) => k.id));
+
+    // The user's list.
+    const listed = chat.listThreads(100, 0).map((t) => t.id);
+    expect(listed.sort()).toEqual([top.id, brief.id, patch.id].sort());
+    // The brief's Threads panel and its threadCount hydration.
+    expect(chat.listThreadsByArtifact({ threadColumn: 'brief_path', path: 'b.md' }).map((r) => r.id)).toEqual([brief.id]);
+    expect(chat.threadCountForBrief('b.md')).toBe(1);
+    // The plan's last (and oldest) thread, and its count.
+    expect(chat.findLastThreadIdForPlan('plan.md')).toBe(top.id);
+    expect(chat.findOldestThreadIdForPlan('plan.md')).toBe(top.id);
+    expect(chat.threadCountForPlan('plan.md')).toBe(1);
+    expect(chat.listThreadsByArtifact({ threadColumn: 'plan_path', path: 'plan.md' }).map((r) => r.id)).toEqual([top.id]);
+    // The patch's threads.
+    expect(chat.listThreadsByArtifact({ threadColumn: 'patch_path', path: 'p.md' }).map((r) => r.id)).toEqual([patch.id]);
+    expect(chat.threadCountForPatch('p.md')).toBe(1);
+    // The children exist — they are filtered, not missing.
+    for (const id of kidIds) expect(chat.getThreadMeta(id)?.parentThreadId).toBe(top.id);
+  });
+
+  it('[ac:ac-skasowanie-watku-rodzica-kaskadowo-usuwa] deleting a parent thread cascades to ALL its transagent children, leaving no orphan child row', () => {
+    const parent = chat.createThread('parent');
+    const other = chat.createThread('other');
+    const a = chat.createThread('a', { parentThreadId: parent.id, spawnedByToolUseId: 'tu_a' });
+    const b = chat.createThread('b', { contextType: 'patch', patchPath: 'p.md', parentThreadId: parent.id, spawnedByToolUseId: 'tu_b' });
+    // A continuation row is a child of the caller too.
+    const c = chat.createContinuationThread(a.id, { parentThreadId: parent.id, spawnedByToolUseId: 'tu_c' });
+    const otherKid = chat.createThread('other-kid', { parentThreadId: other.id, spawnedByToolUseId: 'tu_o' });
+    chat.addMessage(a.id, 'user', JSON.stringify({ text: 'hi' }));
+
+    chat.deleteThread(parent.id);
+
+    for (const id of [parent.id, a.id, b.id, c.id]) expect(chat.getThreadMeta(id)).toBeNull();
+    // No orphan: no row points at a parent that no longer exists, and the children's messages went too.
+    expect(
+      db.prepare(`SELECT COUNT(*) AS n FROM chat_thread WHERE parent_thread_id IS NOT NULL AND parent_thread_id NOT IN (SELECT id FROM chat_thread)`).get(),
+    ).toEqual({ n: 0 });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_message WHERE thread_id = ?`).get(a.id)).toEqual({ n: 0 });
+    // Another parent's family is untouched.
+    expect(threadIds()).toEqual([other.id, otherKid.id].sort());
+  });
+
+  it('[ac:ac-skasowanie-watku-rodzica-wymiata-wszystk] the sweep is ON DELETE CASCADE on chat_thread.parent_thread_id, while brief_path / patch_path / plan_path carry no FK and cascade nothing', () => {
+    // The schema: exactly one self-FK, on parent_thread_id, with CASCADE.
+    const fks = db.prepare(`PRAGMA foreign_key_list(chat_thread)`).all() as Array<{
+      table: string;
+      from: string;
+      to: string;
+      on_delete: string;
+    }>;
+    expect(fks.filter((f) => f.from === 'parent_thread_id')).toEqual([
+      expect.objectContaining({ table: 'chat_thread', to: 'id', on_delete: 'CASCADE' }),
+    ]);
+    for (const col of ['brief_path', 'patch_path', 'plan_path']) {
+      expect(fks.some((f) => f.from === col), col).toBe(false);
+    }
+
+    // Behaviour: the children go with the parent; threads that share its artifact paths stay.
+    const parent = chat.createThread('parent', { contextType: 'brief', briefPath: 'b.md' });
+    chat.attachPlanToThread(parent.id, 'plan.md');
+    const kid = chat.createThread('kid', { contextType: 'brief', briefPath: 'b.md', parentThreadId: parent.id, spawnedByToolUseId: 'tu_1' });
+    const sameBrief = chat.createThread('same-brief', { contextType: 'brief', briefPath: 'b.md' });
+    const samePlan = chat.createThread('same-plan');
+    chat.attachPlanToThread(samePlan.id, 'plan.md');
+    const samePatch = chat.createThread('same-patch', { contextType: 'patch', patchPath: 'p.md' });
+
+    chat.deleteThread(parent.id);
+
+    expect(chat.getThreadMeta(kid.id)).toBeNull();
+    expect(threadIds()).toEqual([sameBrief.id, samePlan.id, samePatch.id].sort());
+    expect(chat.getThreadMeta(samePlan.id)?.planPath).toBe('plan.md');
+  });
+});

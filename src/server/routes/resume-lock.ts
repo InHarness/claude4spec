@@ -102,7 +102,18 @@ export function checkResumeConfigLock(input: ResumeLockInput): ResumeConfigLockE
     roots: input.roots,
     capabilities: input.capabilities,
   });
-  const violations = findResumeViolations('claude-code', snapshot, {
+  // M05 (`ac-przetasowanie-kolejnosci-tych-samych-sci`): the library compares by
+  // JSON.stringify, so BOTH sides are normalized (deduped, sorted) — the current scope
+  // and the stored one. A snapshot whose writer did not sort (or listed the same entry
+  // twice) must not read as a change when only the order differs.
+  const normalizedSnapshot: Record<string, unknown> = { ...snapshot };
+  for (const key of ['allowedPaths', 'disallowedPaths'] as const) {
+    const stored = snapshot[key];
+    if (Array.isArray(stored) && stored.every((p) => typeof p === 'string')) {
+      normalizedSnapshot[key] = normalizeResumePathScope(stored as string[]);
+    }
+  }
+  const violations = findResumeViolations('claude-code', normalizedSnapshot, {
     model: input.model,
     architectureConfig: input.architectureConfig,
     allowedPaths: normalizeResumePathScope(scope.allowedPaths),

@@ -5,6 +5,7 @@ import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
 import { chatRouter } from './chat.js';
+import { threadsRouter } from './threads.js';
 import { DEFAULT_MODEL } from '../../core/agent/models.js';
 import type { AgentTurnDeps } from './agent-turn.js';
 import type { ChatThreadMeta } from '../../shared/entities.js';
@@ -330,6 +331,156 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
       const [, input] = runAgentTurnMock.mock.calls.at(-1) as [unknown, { model: string }];
       expect(input.model).toBe(DEFAULT_MODEL);
     });
+  });
+});
+
+/**
+ * Both turn-starting routes on ONE fixture: `POST /api/chat` (interactive, SSE) and
+ * `POST /api/threads/:id/ask` (headless). The same resuming request goes to each, and
+ * what each answers is compared — the shared-helper contract, seen from the wire.
+ */
+describe('POST /api/chat and POST /api/threads/:id/ask — one session lock, one model gate', () => {
+  let dir: string;
+  let thread: ChatThreadMeta;
+  let snapshot: string | null;
+
+  const writeConfig = (cfg: Record<string, unknown>) => {
+    fs.mkdirSync(path.join(dir, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude4spec', 'config.json'), JSON.stringify(cfg));
+  };
+
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-two-routes-')));
+    thread = makeThread();
+    snapshot = null;
+    runAgentTurnMock.mockClear();
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const app = () => {
+    const deps = {
+      chatService: {
+        getThreadMeta: (id: string) => (id === thread.id ? thread : null),
+        createThread: () => thread,
+        getInitialArchitectureConfig: () => snapshot,
+        updateThreadSettings: () => thread,
+        clearQueued: () => [],
+        isConsultationThread: () => false,
+      },
+      agentCredentialService: { getDecrypted: () => null },
+      activeAdapters: new Map(),
+      pendingInputs: new Map(),
+      cwd: dir,
+      roots: [],
+    } as unknown as AgentTurnDeps;
+    return express()
+      .use(express.json())
+      .use('/api/chat', chatRouter(deps))
+      .use('/api/threads', threadsRouter(deps));
+  };
+
+  /** The same request on both routes: `{ chat, ask }` responses. */
+  const both = async (body: Record<string, unknown>) => {
+    const a = app();
+    const chat = await request(a).post('/api/chat').send({ prompt: 'hi', threadId: thread.id, ...body });
+    const ask = await request(a).post(`/api/threads/${thread.id}/ask`).send({ message: 'hi', ...body });
+    return { chat, ask };
+  };
+
+  it('[ac:ac-guard-resume-config-locked-odpala-tak-sa] a resuming request with a changed model, effort or allowedPaths gets 409 RESUME_CONFIG_LOCKED with an identical body on POST /api/chat and on POST /api/threads/:id/ask', async () => {
+    const cases: Array<{ name: string; arrange: () => void; body: Record<string, unknown>; field: string }> = [
+      {
+        name: 'model',
+        arrange: () => {
+          snapshot = JSON.stringify({ model: 'opus-5.5', architectureConfig: {} });
+        },
+        body: { model: 'sonnet-5' },
+        field: 'model',
+      },
+      {
+        name: 'claude_effort',
+        arrange: () => {
+          snapshot = JSON.stringify({ model: 'haiku-4.5', architectureConfig: { claude_effort: 'low' } });
+        },
+        body: { model: 'haiku-4.5', architectureConfig: { claude_effort: 'high' }, effort: 'high' },
+        field: 'claude_effort',
+      },
+      {
+        name: 'allowedPaths',
+        arrange: () => {
+          writeConfig({ agent: { allowedPaths: ['new'] } });
+          snapshot = JSON.stringify({ model: 'opus-5.5', architectureConfig: {}, allowedPaths: [path.join(dir, 'old')] });
+        },
+        body: { model: 'opus-5.5' },
+        field: 'allowedPaths',
+      },
+    ];
+    for (const c of cases) {
+      c.arrange();
+      const { chat, ask } = await both(c.body);
+      expect(chat.status, c.name).toBe(409);
+      expect(ask.status, c.name).toBe(409);
+      expect(chat.body.error.code, c.name).toBe('RESUME_CONFIG_LOCKED');
+      // One helper, one body: violations[] and the static message are byte-identical.
+      expect(ask.body, c.name).toEqual(chat.body);
+      expect(chat.body.error.violations.map((v: { path: string }) => v.path).join(','), c.name).toContain(c.field);
+      fs.rmSync(path.join(dir, '.claude4spec'), { recursive: true, force: true });
+    }
+    expect(runAgentTurnMock).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-przetasowanie-kolejnosci-tych-samych-sci] reshuffling the same allowedPaths / disallowedPaths entries does not raise 409 RESUME_CONFIG_LOCKED on either route', async () => {
+    // Turn 1 ran with ['a','b'] / ['x','y'] (snapshot in the canonical form the writer
+    // stores); Settings now lists the same entries reversed.
+    writeConfig({ agent: { allowedPaths: ['b', 'a', 'b'], disallowedPaths: ['y', 'x'] } });
+    const deny = [
+      ...['plans', 'briefs', 'patches', 'entities', 'releases'].map((d) => path.join(dir, '.claude4spec', d)),
+      path.join(dir, 'x'),
+      path.join(dir, 'y'),
+    ];
+    snapshot = JSON.stringify({
+      model: 'opus-5.5',
+      architectureConfig: {},
+      allowedPaths: [path.join(dir, 'a'), path.join(dir, 'b')],
+      // Deliberately NOT sorted: the comparison must normalize both sides.
+      disallowedPaths: [...deny].reverse(),
+    });
+
+    const { chat, ask } = await both({ model: 'opus-5.5' });
+
+    expect(chat.status, JSON.stringify(chat.body)).not.toBe(409);
+    expect(ask.status).toBe(200);
+    expect(chat.headers['content-type']).toMatch(/text\/event-stream/);
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('[ac:ac-tura-na-watku-ktorego-snapshot-tury-1] a turn on a thread whose turn-1 snapshot carries an alias outside the selectable list ends 400 before dispatch, on both routes', async () => {
+    snapshot = JSON.stringify({ model: 'opus-5', architectureConfig: {} });
+
+    // Whatever the request asks for — a selectable model, or none at all.
+    for (const body of [{ model: 'opus-5.5' }, {}]) {
+      const { chat, ask } = await both(body);
+      for (const res of [chat, ask]) {
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION');
+        // The only way out is a new conversation.
+        expect(res.body.error.message).toContain('new conversation');
+        expect(res.headers['content-type']).toMatch(/application\/json/);
+      }
+    }
+    expect(runAgentTurnMock).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-domyslnym-modelem-tury-czatu-tury-hea] the default model of a chat turn and of a headless turn is opus-5.5, resolved in one place (DEFAULT_MODEL) for every channel', async () => {
+    thread = makeThread({ lastSessionId: null });
+
+    await both({});
+
+    expect(DEFAULT_MODEL).toBe('opus-5.5');
+    const models = runAgentTurnMock.mock.calls.map((c) => (c[1] as unknown as { model: string }).model);
+    expect(models).toEqual([DEFAULT_MODEL, DEFAULT_MODEL]);
   });
 });
 

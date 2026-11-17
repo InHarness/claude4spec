@@ -77,6 +77,16 @@ describe('buildC4sToolsServer — ask workspace inheritance', () => {
     expect(hoisted.calls[0]).toMatchObject({ workspace: 'ws-5555', channel: 'mcp' });
   });
 
+  it('[ac:ac-ask-w-kanale-mcp-bez-workspace-z-id-o] ask over the MCP channel without `workspace` resolves `project` in the caller\'s workspace — the id is not looked up across workspaces', async () => {
+    const client = await connectClient('ws-caller');
+    const res = await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'shared' } });
+
+    expect(res.isError).toBeFalsy();
+    expect(hoisted.calls).toHaveLength(1);
+    // The caller's workspace, on the mcp channel (resolution in that workspace only — run-agent.test.ts).
+    expect(hoisted.calls[0]).toMatchObject({ project: 'shared', workspace: 'ws-caller', channel: 'mcp' });
+  });
+
   it('(b) explicit input.workspace overrides callerWorkspace', async () => {
     const client = await connectClient('ws-5555');
     await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer', workspace: 'ws-5556' } });

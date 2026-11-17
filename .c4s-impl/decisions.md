@@ -198,3 +198,11 @@ Skipped / already done:
 ## Orchestrator — system verification, round 1
 
 - The system verifier found 25 pre-window active criteria (not named by any unit's recipe) whose `verifies` points at an entity this window changed (`page-node`, `page-editor`, `chat-request`, `chat-thread`, `post-api-chat`, `c4s-tools-ask`) and that had no test on `main` either. No unit owns them, so `resume()` has none to reopen. Decision: one extra implementer run writes a `[ac-<slug>]` test per criterion (and fixes code if a test exposes a regression from this window); none is skiplisted. The system verifier then runs again.
+
+## Implementer — cover adjacent criteria (run 111)
+
+25 tests written, one per criterion, next to the code each exercises. Three criteria exposed code that did not do what they say; fixed:
+
+- `ac-przetasowanie-kolejnosci-tych-samych-sci`: `checkResumeConfigLock` (src/server/routes/resume-lock.ts) normalized only the CURRENT side of the path-scope comparison; a stored snapshot whose lists were unsorted or held duplicates raised a false-positive 409 on a mere reorder. Both sides are now deduped and sorted before `findResumeViolations` (the criterion: "po obu stronach porównania").
+- `ac-pages-listtree-filtruje-pliki-z-fro`: `PagesService.listTree()` had no hidden-tree filter. It now leaves out markdown files whose frontmatter `type` is `brief` or `patch`; `listTree({ includeBriefs: true })` returns everything (src/server/services/pages.ts). The tree route keeps calling it without options.
+- `ac-directory-default-resolver-katalog-zawi` (with `ac-index-mdx-jest-strona-domyslna-katalog`): only the root landing knew `index.md`; there was no per-directory default (M02 `e16qvg1n` step 4). Added `findIndexFile` / `resolveDirectoryDefault` in src/shared/page-files.ts (the landing's `findRootIndexFile` now delegates to it) and the page route redirects a folder path to its default page (router.tsx `PageRouteBody`). The last-page write moved into `usePersistLastPageOnOpen` (hooks/useLastPage.ts) so it is testable and skips a folder address on its way to its default page.

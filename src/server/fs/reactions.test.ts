@@ -5,7 +5,7 @@ import path from 'node:path';
 import { FileWatchRuntime, type WatchSubscriber } from './watcher.js';
 import { ReactionBinder, defineReaction, validateKindRequirements } from './reactions.js';
 import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
-import { KIND_DECLARATIONS, type KindDeclaration } from '../../shared/root-kinds.js';
+import { KIND_DECLARATIONS, PAGES_KIND, fileMapEntryOf, type KindDeclaration } from '../../shared/root-kinds.js';
 import { ENTITIES_SOURCE, RELEASES_SOURCE, pageSource } from './sources.js';
 import type { WsEvent } from '../../shared/types.js';
 import Database from 'better-sqlite3';
@@ -268,6 +268,51 @@ describe('2.1.8 — page reactions as named definitions (M08 j5vqicfm, M14 1z265
       const rows = db.prepare(`SELECT rootId, path, op FROM file_version ORDER BY id`).all();
       expect(rows).toEqual([{ rootId: 'pages', path: 'a.md', op: 'create' }]);
       expect(db.prepare(`SELECT COUNT(*) AS n FROM file_version WHERE path LIKE '%.html'`).get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('[ac:ac-plik-mdx-jest-edytowalny-jako-markdow] an `.mdx` page goes down the markdown pipeline exactly like `.md`: a file_version capture (M17) and the reference-graph indexer that M19 validates over', async () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    try {
+      const r = runtime();
+      const w = r.scoped('context:p1');
+      const cwd = tmp();
+      fs.mkdirSync(path.join(cwd, 'pages'));
+      w.mountSource({ source: 'pages:pages', dir: path.join(cwd, 'pages') });
+      const serializer = new FileSerializer(new MarkdownFileStore({ cwd, dir: 'pages', rootId: 'pages' }));
+      const capture = new FileVersionCapture(
+        new FileVersionService(db, serializer),
+        new Map([['pages', serializer]]),
+        () => undefined,
+      );
+      const indexed: string[] = [];
+      const sectionIndexer = { onChange: (_s: unknown, _src: string, rel: string) => void indexed.push(rel), onUnlink: () => {} };
+      const binder = new ReactionBinder(w, { ...coreCtx([]), versionCapture: capture, sectionIndexer });
+      // Bound as the registry loop binds a root of kind `pages`; its markdown entry covers both extensions.
+      expect(fileMapEntryOf(PAGES_KIND, 'b.mdx')).toMatchObject({ format: 'markdown', track: 'file_version' });
+      expect(fileMapEntryOf(PAGES_KIND, 'b.mdx')).toEqual(fileMapEntryOf(PAGES_KIND, 'a.md'));
+      expect(KIND_DECLARATIONS.pages.flags.references).toBe(true);
+      binder.bindReaction('m06-section-indexer', 'pages:pages', 'pages', { rootId: 'pages' });
+      binder.bindReaction('m17-capture', 'pages:pages', 'pages', { rootId: 'pages' });
+
+      fs.writeFileSync(path.join(cwd, 'pages', 'a.md'), '# A\n');
+      fs.writeFileSync(path.join(cwd, 'pages', 'b.mdx'), '# B\n\n<Callout>hi</Callout>\n');
+      await w.flush('pages:pages', 'a.md');
+      await w.flush('pages:pages', 'b.mdx');
+      fs.writeFileSync(path.join(cwd, 'pages', 'b.mdx'), '# B\n\nedited\n');
+      await w.flush('pages:pages', 'b.mdx', 'change');
+
+      // Versioned like .md: a create row, then an update row for the edit.
+      const rows = db.prepare(`SELECT path, op FROM file_version WHERE path = 'b.mdx' ORDER BY id`).all();
+      expect(rows).toEqual([
+        { path: 'b.mdx', op: 'create' },
+        { path: 'b.mdx', op: 'update' },
+      ]);
+      // In the reference graph (section index → section_entity_link) like .md.
+      expect(indexed).toEqual(['a.md', 'b.mdx', 'b.mdx']);
     } finally {
       db.close();
     }

@@ -1,6 +1,6 @@
 import type { PageNode } from '../../shared/types.js';
 import type { Root } from '../../shared/types.js';
-import { firstLeaf, pathExistsInTree } from '../../shared/page-files.js';
+import { findIndexFile, firstLeaf, pathExistsInTree } from '../../shared/page-files.js';
 import { kindHasFacade, registryList } from '../../shared/root-kinds.js';
 
 export { firstLeaf, pathExistsInTree };
@@ -13,14 +13,8 @@ export interface LastPage {
 
 /** Root-level (non-recursive) `index.md`/`index.mdx` lookup, case-insensitive; `.md` beats `.mdx`. */
 export function findRootIndexFile(nodes: PageNode[]): PageNode | null {
-  let mdx: PageNode | null = null;
-  for (const n of nodes) {
-    if (n.type !== 'file') continue;
-    const lower = n.name.toLowerCase();
-    if (lower === 'index.md') return n;
-    if (lower === 'index.mdx' && !mdx) mdx = n;
-  }
-  return mdx;
+  // The same tie-break as the directory-default resolver (M02 `e16qvg1n`).
+  return findIndexFile(nodes);
 }
 
 /** Root-level (non-recursive) `SKILL.md` lookup, case-insensitive. */
