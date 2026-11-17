@@ -92,8 +92,12 @@ export interface SkillMetadata {
    * the package frontmatter (`project-rooted`) or the exposure fields
    * (`project-exposed`). The `.claude/skills` roots never deliver it — they do not
    * admit `contextual` at all. Meaningless for a writing style.
+   *
+   * Typed as the value strings, not `ChatContextType`: a plugin's declared set
+   * (Host API 2.3) carries `code_reader`, which `ChatContextType` does not name
+   * yet — consumers compare with `includes`, never switch over the union.
    */
-  contextTypes?: ChatContextType[];
+  contextTypes?: string[];
   /** Absolute package dir; `''` for an in-memory (pushed) entry. */
   path: string;
   /**
@@ -734,7 +738,7 @@ class PluginSkillSource implements SkillSourceRegistration {
       // set of the Host API version the package declared, frozen there; a value
       // of it the project has no turn for simply never matches in the resolver.
       // There is no "absent = every type" reading for this source.
-      contextTypes: (c.contextTypes ?? [...declaredContextTypes]) as ChatContextType[],
+      contextTypes: [...(c.contextTypes ?? declaredContextTypes)],
       path: '',
     });
     // A contributed file is text by construction: it is a string in a JS module.

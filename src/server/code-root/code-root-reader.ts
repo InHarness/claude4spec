@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import vm from 'node:vm';
 import { kindDeclaration, type RegistryRoot } from '../../shared/root-kinds.js';
 import type { GitCommitSummary, GitHistoryFile, GitRefs } from '../../shared/git.js';
 import type { GitService } from '../services/git.js';
@@ -61,6 +62,8 @@ export interface CodeRootReaderOptions {
   budgetChars?: number;
   /** Time budget of one `search_code` run (default: the discovery core's). */
   searchTimeBudgetMs?: number;
+  /** A file is read up to this many bytes, in the working tree and at a ref (default 32 MiB). */
+  maxFileBytes?: number;
 }
 
 export interface CodeTreeEntry {
@@ -131,7 +134,7 @@ export interface CodeBlameResult {
 /** A matched line longer than this is cut, with {@link CUT_MARKER}. */
 export const SEARCH_HIT_MAX_CHARS = 400;
 const CUT_MARKER = '…';
-/** A file read from a ref larger than this is read up to it. */
+/** A file larger than this is read up to it (working tree and ref alike). */
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 /** Room left in the budget for the envelope's own fields. */
 const ENVELOPE_RESERVE = 512;
@@ -170,12 +173,14 @@ export class CodeRootReader {
   private readonly namespace: RootNamespace;
   private readonly budget: number;
   private readonly searchTimeBudgetMs: number;
+  private readonly maxFileBytes: number;
 
   constructor(private readonly opts: CodeRootReaderOptions) {
     this.rootAbs = path.resolve(opts.cwd, opts.root.dir);
     this.namespace = namespaceExclusions(kindDeclaration(opts.root.kind), opts.root, opts.cwd);
     this.budget = opts.budgetChars ?? DEFAULT_BUDGET_CHARS;
     this.searchTimeBudgetMs = opts.searchTimeBudgetMs ?? SEARCH_TIME_BUDGET_MS;
+    this.maxFileBytes = opts.maxFileBytes ?? MAX_FILE_BYTES;
   }
 
   /** The root's id (the registry entry of kind `sources`). */
@@ -292,7 +297,11 @@ export class CodeRootReader {
       const entry = await this.entryOf(rootReal, entryRel, d);
       if (!entry) continue;
       // Paths are reported under the addressed path (a symlinked dir keeps its own name).
-      if (rel !== dirRel) entry.path = rel === '' ? d.name : `${rel}/${d.name}`;
+      if (rel !== dirRel) {
+        entry.path = rel === '' ? d.name : `${rel}/${d.name}`;
+        // The reported path is checked too, as in search_code and get_code_file.
+        if (this.excluded(entry.path, entry.kind === 'dir')) continue;
+      }
       all.push(entry);
     }
     all.sort(byPath);
@@ -384,20 +393,20 @@ export class CodeRootReader {
     if (ref === null) {
       const { abs, stat } = await this.existing(rel);
       if (!stat.isFile()) throw new CodeRootError('INVALID_ARGUMENT', `path '${rel}' is a directory, not a file`);
-      const buf = await fs.promises.readFile(abs);
+      const { buf, truncated } = await readCapped(abs, this.maxFileBytes);
       if (isBinaryContent(buf)) throw new CodeRootError('CODE_FILE_BINARY', `file '${rel}' is binary`);
-      return this.window(rel, null, buf.toString('utf8'), args);
+      return markCut(this.window(rel, null, buf.toString('utf8'), args), truncated);
     }
     const prefix = await this.repoPrefix();
     if (prefix === null) throw gitUnavailable();
-    const result = await this.opts.git.readFileAtRef(ref, this.toRepo(prefix, rel), MAX_FILE_BYTES);
+    const result = await this.opts.git.readFileAtRef(ref, this.toRepo(prefix, rel), this.maxFileBytes);
     if (result === null) throw gitUnavailable();
     if (result.status === 'ref-not-found') throw refNotFound(result.ref);
     if (result.status === 'path-not-found') {
       throw new CodeRootError('CODE_PATH_NOT_FOUND', `path '${rel}' does not exist at ref '${ref}'`);
     }
     if (result.status === 'binary') throw new CodeRootError('CODE_FILE_BINARY', `file '${rel}' is binary`);
-    return this.window(rel, ref, result.content, args);
+    return markCut(this.window(rel, ref, result.content, args), result.truncated);
   }
 
   /**
@@ -485,14 +494,17 @@ export class CodeRootReader {
       // The reported path is checked too: excluded by its own name is excluded.
       .filter((f) => (prefix === '' || f.rel.startsWith(prefix)) && !this.excluded(f.rel, false)); // one shared prefix swapped: order kept
     const hits: CodeSearchHit[] = [];
+    const matcher = new LineMatcher(re);
     for (const { real, rel } of files) {
       if (Date.now() > deadline) throw searchBudgetExceeded();
-      const buf = await fs.promises.readFile(path.join(rootReal, real)).catch(() => null);
-      if (!buf || isBinaryContent(buf)) continue;
-      const lines = splitLines(buf.toString('utf8'));
-      for (let i = 0; i < lines.length; i += 1) {
+      const read = await readCapped(path.join(rootReal, real), this.maxFileBytes).catch(() => null);
+      if (!read || isBinaryContent(read.buf)) continue;
+      const lines = splitLines(read.buf.toString('utf8'));
+      // The pattern runs under the time budget's remaining time: a pattern
+      // that backtracks catastrophically is stopped, not left to block the
+      // event loop.
+      for (const i of matcher.match(lines, deadline)) {
         const line = lines[i]!;
-        if (!re.test(line)) continue;
         const text = line.length > SEARCH_HIT_MAX_CHARS ? line.slice(0, SEARCH_HIT_MAX_CHARS) + CUT_MARKER : line;
         hits.push({ path: rel, line: i + 1, text });
       }
@@ -620,12 +632,14 @@ export class CodeRootReader {
     if (prefix === null) throw gitUnavailable();
     const repoPath = this.toRepo(prefix, rel);
     // The file at the ref first: its kind (binary) and its length bound the range.
-    const file = await this.opts.git.readFileAtRef(ref, repoPath, MAX_FILE_BYTES);
+    const file = await this.opts.git.readFileAtRef(ref, repoPath, this.maxFileBytes);
     if (file === null) throw gitUnavailable();
     if (file.status === 'ref-not-found') throw refNotFound(file.ref);
     if (file.status === 'path-not-found') throw new CodeRootError('CODE_PATH_NOT_FOUND', `path '${rel}' does not exist at ref '${ref}'`);
     if (file.status === 'binary') throw new CodeRootError('CODE_FILE_BINARY', `file '${rel}' is binary`);
-    const totalLines = splitLines(file.content).length;
+    // A file cut at MAX_FILE_BYTES has more lines than were read: its length
+    // bounds nothing, and git cuts the range's end itself.
+    const totalLines = file.truncated ? Number.POSITIVE_INFINITY : splitLines(file.content).length;
     if (start > totalLines) {
       throw new CodeRootError('INVALID_ARGUMENT', `\`startLine\` ${start} is past the end of the file (${totalLines} lines)`);
     }
@@ -641,6 +655,72 @@ export class CodeRootReader {
   /** The diff's share of the response budget (JSON escaping may double a diff's length). */
   private diffBudget(): number {
     return Math.max(1_000, Math.floor((this.budget - ENVELOPE_RESERVE) / 2));
+  }
+}
+
+/** A file's first `max` bytes, never split inside a UTF-8 sequence; `truncated` when the file is longer. */
+async function readCapped(abs: string, max: number): Promise<{ buf: Buffer; truncated: boolean }> {
+  const fh = await fs.promises.open(abs, 'r');
+  try {
+    const size = (await fh.stat()).size;
+    const want = Math.min(size, max);
+    const buf = Buffer.alloc(want);
+    let read = 0;
+    while (read < want) {
+      const { bytesRead } = await fh.read(buf, read, want - read, read);
+      if (bytesRead === 0) break;
+      read += bytesRead;
+    }
+    const truncated = size > max;
+    let end = read;
+    if (truncated) {
+      // Step back over a UTF-8 sequence the cut would split.
+      let back = 0;
+      while (end - back - 1 >= 0 && back < 4 && (buf[end - back - 1]! & 0xc0) === 0x80) back += 1;
+      const lead = buf[end - back - 1];
+      if (lead !== undefined && lead >= 0xc0) {
+        const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
+        if (back + 1 < need) end = end - back - 1;
+      }
+    }
+    return { buf: buf.subarray(0, end), truncated };
+  } finally {
+    await fh.close();
+  }
+}
+
+/** A window of a file that was read only up to its cap is marked `truncated`. */
+function markCut(result: CodeFileResult, cut: boolean): CodeFileResult {
+  return cut ? { ...result, truncated: true } : result;
+}
+
+/**
+ * Runs the agent's pattern over the lines of a file inside a `vm` context with
+ * a timeout, so a catastrophically backtracking pattern is interrupted once
+ * the search's time budget is spent (`SEARCH_BUDGET_EXCEEDED`).
+ */
+class LineMatcher {
+  private readonly context: vm.Context;
+  private static readonly script = new vm.Script(
+    'var out = []; for (var i = 0; i < lines.length; i += 1) { if (re.test(lines[i])) out.push(i); } out;',
+  );
+
+  constructor(re: RegExp) {
+    // `test` on a non-global pattern keeps no state between lines.
+    this.context = vm.createContext({ re: new RegExp(re.source, re.flags.replace(/[gy]/g, '')), lines: [] as string[] });
+  }
+
+  match(lines: string[], deadline: number): number[] {
+    const timeout = Math.max(1, deadline - Date.now());
+    this.context.lines = lines;
+    try {
+      return LineMatcher.script.runInContext(this.context, { timeout }) as number[];
+    } catch (err) {
+      if ((err as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw searchBudgetExceeded();
+      throw err;
+    } finally {
+      this.context.lines = [];
+    }
   }
 }
 

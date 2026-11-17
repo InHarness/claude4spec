@@ -150,3 +150,47 @@
 - Branch switch outside C4S: no `git:status-changed { headChanged }` is emitted (only C4S operations emit it), so nothing reloads. The watcher's `file:changed` of the `sources` root invalidates `['pages', 'sources']` (tree) and, for a code path, `['code-file', 'sources']` (the open preview), with no external-change dialog.
 - The `/` route component moved from `router.tsx` to `components/HomeRedirect.tsx` so it can be rendered in a test. Two older tests that read its source now read the new file.
 - rev-0001 (round 2): the client no longer infers a root's kind from its id. `systemRootKindOf(rootId, capabilities?)` answers from `codeRootsFor(capabilities)`: without `code-root`, `sources` is not a system root. The spec reserves only the ids of the registry's `code` roots (M01 `m01rootsval` pt 6, `isSystemRootId` = `SYSTEM_ROOTS`). The capability-gated `sources` id is therefore free for a user root in a normal project, so classifying by the registry is the fix. Reserving the id server-side was not done. The client keeps a registry mirror, `client/lib/root-kind.ts`. `useConfig` sets it from `config.roots` and `config.capabilities`. `previewFileTypeOf`, `rootEditorPropsForRoot` and the `file:changed` routing in `useFileWatcher` ask it for the kind through `registryRootKindOf` (the shared `registryList`, where user roots come first). Tests: `CodeViewer.render.test.ts` → "root kind from the project registry, not the id".
+
+## fix-pass — non-blocking review findings (run 109)
+
+Fixed (each with a test where behaviour changes):
+
+- code-root rev-0002: `search_code` runs the pattern in a `vm` context with the remaining time budget as its timeout (`LineMatcher`), so a catastrophically backtracking pattern ends in `SEARCH_BUDGET_EXCEEDED` instead of blocking the event loop.
+- code-root rev-0003: working-tree reads (`get_code_file`, each file of `search_code`) read at most `maxFileBytes` (default 32 MiB, the ref path's cap); a cut file's window is `truncated: true`.
+- code-root rev-0004: `get_code_file`/`get_code_blame` at a ref: invalid UTF-8 is `CODE_FILE_BINARY` (the primitive now applies the content rule too), and a blob cut at the cap marks the window `truncated` (blame no longer bounds the range by a cut file's length).
+- code-root rev-0005: the `code-tools` factory block moved above the `run-tools` JSDoc, which documents `runTools` again.
+- code-root rev-0006: `list_code_tree` under a symlinked directory checks the reported path against the exclusions too.
+- code-root rev-0007: the `out-link` prefix assertion checks `isError === false` and `total === 0`.
+- git-multi-root rev-0001: `blame` with a range that has no line of the file (empty, NaN, starting past the end) answers `{ status: 'ok', lines: [] }`, never `null`. The other history reads keep `null` for any git failure: the contract says "brak repo → null; nigdy nie rzuca", so that conflation is the contract's — not changed.
+- git-multi-root rev-0002: `showCommit` on a merge reads file list and diff against the first parent (`git diff <parent1> <sha>`), so they agree.
+- git-multi-root rev-0003: `readFileAtRef` asks the blob size (`cat-file -s`) and streams only `max(limit, 8000)` bytes (`readHead`), so a large blob never lands in memory whole.
+- root-kinds rev-0001: the `.gitignore` re-mount's promise is caught and logged (`[m02] namespace remount failed`).
+- root-kinds rev-0002: no await between the `isMounted` check and the new mount (`unmountSource` works synchronously; awaited after), so a dispose cannot leave a watch in a dead scope. The rescan part is not built: dev-0903.
+- root-kinds rev-0003: the mount predicate gets the path's kind (`DirWatch` passes `isDir` when it knows it, re-asks after the probe; `undefined` → asked as a file), so a dir-only pattern (`build/`) no longer drops a plain file `build`. Two entity tests now pass `isDir` for directory names.
+- sandbox-required rev-0001: `TURN_ARCHITECTURE` lives in `agent-execution-scope.ts` (re-exported by agent-turn.ts); `hardSandboxState` uses it. The "second probe" part is not a duplicate: `pathScopeStrength` probes the user's configured scope, `hardSandbox` the full execution scope (other inputs) — left as is.
+- sandbox-required rev-0002: the in-turn gate needs both the topic and a loss word (`degraded|cannot be enforced|unenforceable|not enforced|no OS sandbox`); tested against the adapters' real phrasings and three non-degradation warnings.
+- codebase-type rev-0002 (`config.ts` fallback, both copies): the path-scope posture of `GET/PATCH /config` is read with `deps.capabilities` as given (absent = ungated roots only); the key filtering keeps the host-wide fallback its doc states.
+- codebase-type rev-0003: one shared `CODE_ROOT_CAPABILITY_NAME` (src/shared/root-kinds.ts) used by the kind, the declaration and `code-tools`.
+- code-reader-context rev-0001: `GET /api/chat/config` serves `defaultPlanPosture` (the default value's posture); the popover uses it before a thread exists.
+- code-reader-context rev-0003: test and row comments say `delegation` denied is what holds; the hard sandbox lists are not a write gate.
+- code-reader-context rev-0004: `rowOfValue(raw)` in registry.ts, used by `assertPlanModeAvailable` and `planPostureOfValue`.
+- ask-codebase rev-0001: the after-snapshot and `plansLeft` follow the same `consultationPlans` flag; a `code_reader` consultation never lists the plans root.
+- codebase-ui rev-0001: `systemRootKindOf` removed (no caller in src); the integration test uses `registryRootKindOf`.
+- codebase-ui rev-0002: a failing further window falls back to line 1 (branch switch to a shorter file). Append-vs-replace: dev-0904.
+- codebase-ui rev-0003: the landing waits for `/api/config` before deciding.
+- codebase-ui rev-0004: no `Pages` section header without `pages`.
+- pages-capability rev-0002: `useWritingStyles(enabled)`; the wizard enables it only once the config says the project has `pages`.
+- pages-capability rev-0003: the project-type registry refuses a type step placed at, or replacing, a common step whose `requires` the type's set lacks.
+- host-api-2-3 rev-0001: `SkillMetadata.contextTypes` is `string[]` (no cast over a value outside `ChatContextType`).
+- watch-exclusions rev-0001: the directory-variant test counts the provider's own watchers, not process-wide handles.
+- watch-exclusions rev-0002: the `mode` doc says forcing `recursive` is only for systems with native recursion.
+- workspace-activation rev-0003: the registration's reuse lookup is canonical too (`findProjectByCanonicalDir`), on the registry and the home path; the comment says so.
+- Suite stability (not a finding): `create-plugin.test.ts` excluded `c4s-plugin-test-*` dirs of plugin-test-setup.ts from its temp-dir count — the same concurrent-worker race it already excludes for `c4s-plugin-watch-*`.
+
+Skipped / already done:
+
+- root-kinds rev-0004: skipped — not dead: `PagesService` stands in structurally for a `MarkdownFileStore` in `SectionsRootWriteDeps.pages` (project-context.ts:951 fails typecheck without them); a comment now says so.
+- pages-capability rev-0001: skipped — removing the base root from a `pages`-less registry is the open question of dev-0902; the skip is spec'd (M02 `6h6zkenb`), and a comment now states it is only the activation-time half.
+- code-reader-context rev-0002: skipped — already fixed: `agentScope` passes `capabilities` to `resolveAgentTurnScope` (project-context.ts:1136, covered by context.codebase-agent-scope.route.test.ts).
+- codebase-type rev-0002 (`code-reader.ts:19`): skipped — already fixed in ask-codebase (the stale ASSUMPTION:dev-0900 note is gone).
+- codebase-type rev-0003 (rename of `CODE_ROOT_CAPABILITY_DECLARATION`): skipped — cosmetic; the literal is now shared, the declaration's name kept to avoid clashing with the string constant.

@@ -40,9 +40,12 @@ export interface DirWatchOptions {
   dir: string;
   /**
    * The owner's exclusion: true when `relPath` (mount-relative, `/`-separated)
-   * lies in, or is the root of, an excluded subtree.
+   * lies in, or is the root of, an excluded subtree. `isDir` is the path's kind
+   * when it is known (a listed entry, a probed path); `undefined` for a raw
+   * event's path not yet probed — the path is asked again once its kind is
+   * known, so a directory-only pattern never drops a plain file of that name.
    */
-  exclude?: (relPath: string) => boolean;
+  exclude?: (relPath: string, isDir?: boolean) => boolean;
   onEvent: (event: DirWatchEvent, relPath: string) => void;
   /** A watch failure. Logged by the runtime; never fatal. */
   onError: (err: unknown) => void;
@@ -50,7 +53,11 @@ export interface DirWatchOptions {
    * The observation variant. Defaults to the system's: `recursive` (one native
    * stream for the subtree) where the system has it, `per-directory` (one
    * observation per directory) elsewhere. Overridden only by tests, which must
-   * exercise the directory variant on every system.
+   * exercise the directory variant on every system. Forcing `recursive` is
+   * meant only for systems with native recursion: elsewhere (Linux) Node
+   * emulates it with a watch per directory, excluded directories included —
+   * the very cost the exclusions avoid — so no caller should force it there to
+   * save resources.
    */
   mode?: DirWatchMode;
 }
@@ -157,8 +164,8 @@ export class DirWatch {
     return rel === '' ? this.opts.dir : path.join(this.opts.dir, ...rel.split('/'));
   }
 
-  private excluded(rel: string): boolean {
-    return rel !== '' && this.opts.exclude?.(rel) === true;
+  private excluded(rel: string, isDir?: boolean): boolean {
+    return rel !== '' && this.opts.exclude?.(rel, isDir) === true;
   }
 
   /** Observe `relDir` (idempotent). False when the dir is gone or cannot be observed. */
@@ -214,9 +221,11 @@ export class DirWatch {
       await this.scanDir('', true);
       return;
     }
-    const p = await probe(this.abs(rel));
+    let p = await probe(this.abs(rel));
     if (this.closed) return;
     const known = this.entries.get(rel);
+    // The kind is known now: a path excluded as what it is reads as absent.
+    if (p && this.excluded(rel, p.kind === 'dir')) p = null;
     if (p?.kind === 'dir') {
       if (known === 'file') this.removeEntry(rel);
       // New dir: walked whole, one `add` per file. Known dir: relisted shallowly.
@@ -282,7 +291,7 @@ export class DirWatch {
     const seen = new Set<string>();
     for (const d of dirents) {
       const child = joinRel(rel, d.name);
-      if (this.excluded(child)) continue;
+      if (this.excluded(child, d.isDirectory() ? true : d.isFile() ? false : undefined)) continue;
       const known = this.entries.get(child);
       // A regular file already known (or settling) needs no stat: the Dirent
       // gives its kind, and a relist only looks for new or vanished children.
@@ -297,6 +306,8 @@ export class DirWatch {
       else p = null;
       if (this.closed) return;
       if (!p) continue;
+      // A symlink's kind is known only after the probe.
+      if (d.isSymbolicLink() && this.excluded(child, p.kind === 'dir')) continue;
       seen.add(child);
       if (p.kind === 'dir') {
         if (known === 'file') this.removeEntry(child);

@@ -147,9 +147,16 @@ export const PLAN_MODE_UNAVAILABLE = 'PLAN_MODE_UNAVAILABLE';
  * flag is not written. `false`/absent always passes. Values the code map does not
  * know pass here; they are refused by their own guard.
  */
+/** The row of a stored or requested value (an arbitrary string); `undefined` for a value the registry does not know. */
+export function rowOfValue(raw: string): ContextTypeRow | undefined {
+  return Object.prototype.hasOwnProperty.call(CONTEXT_TYPE_REGISTRY, raw)
+    ? (CONTEXT_TYPE_REGISTRY as Record<string, ContextTypeRow>)[raw]
+    : undefined;
+}
+
 export function assertPlanModeAvailable(contextType: string, planMode: boolean | undefined): void {
   if (planMode !== true) return;
-  const row = (CONTEXT_TYPE_REGISTRY as Record<string, ContextTypeRow | undefined>)[contextType];
+  const row = rowOfValue(contextType);
   if (row && row.posture.kind === 'unavailable') {
     throw new DomainError(
       PLAN_MODE_UNAVAILABLE,

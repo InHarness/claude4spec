@@ -37,10 +37,12 @@ import {
   SEARCH_CODE_INPUT_SCHEMA,
 } from '../code-root/code-tools-schema.js';
 
+import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+
 export { CODE_TOOLS_SERVER };
 
 /** The capability the server's registration requires (M62 `1giw9mje`). */
-export const CODE_ROOT_CAPABILITY = 'code-root';
+export const CODE_ROOT_CAPABILITY = CODE_ROOT_CAPABILITY_NAME;
 
 /** The records' hints: `readOnlyHint` alone. */
 const READ_ONLY = { readOnlyHint: true } as const;

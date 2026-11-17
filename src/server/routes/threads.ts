@@ -324,12 +324,14 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       });
 
       if (isConsultation && plansBefore) {
-        const plansAfter = snapshotPlans(deps.planService);
+        // One flag for both snapshots and the reporting: a value that cannot
+        // plan lists no plans after the turn and reports none.
+        const plansAfter = snapshotPlans(consultationPlans ? deps.planService : undefined);
         result.answer = finalizeAskAnswer({
           answer: result.answer,
           projectDir: deps.cwd,
           plansRootDir: consultationPlans ? deps.planService?.rootDir : undefined,
-          plansLeft: plansLeftByTurn(plansBefore, plansAfter),
+          plansLeft: consultationPlans ? plansLeftByTurn(plansBefore, plansAfter) : [],
         });
       }
 

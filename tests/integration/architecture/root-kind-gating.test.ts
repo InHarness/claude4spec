@@ -19,7 +19,7 @@ import {
   KIND_DECLARATIONS,
   SYSTEM_ROOT_KINDS,
   fileMapEntryOf,
-  systemRootKindOf,
+  registryRootKindOf,
 } from '../../../src/shared/root-kinds.js';
 
 const REPO_ROOT = path.join(import.meta.dirname, '../../..');
@@ -65,10 +65,11 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
       { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
       { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
     ]);
-    const renamed = new RootRegistry([
+    const renamedUserRoots = [
       { id: 'docs', name: 'Docs', dir: 'manual', builtin: true },
       { id: 'adr', name: 'ADRs', dir: 'docs/adr', builtin: false },
-    ]);
+    ];
+    const renamed = new RootRegistry(renamedUserRoots);
     const shape = (reg: RootRegistry) => ({
       base: reg.builtin().builtin,
       baseIndex: reg.list().indexOf(reg.builtin()),
@@ -92,9 +93,10 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
     // A system root is found by its kind, and an id is mapped back to a kind, not compared.
     for (const kind of SYSTEM_ROOT_KINDS) {
       expect(renamed.system(kind).kind).toBe(kind);
-      expect(systemRootKindOf(renamed.system(kind).id)).toBe(kind);
+      expect(registryRootKindOf(renamed.system(kind).id, renamedUserRoots)).toBe(kind);
     }
-    expect(systemRootKindOf('docs')).toBeUndefined();
+    expect(registryRootKindOf('docs', renamedUserRoots)).toBe('pages');
+    expect(registryRootKindOf('nope', renamedUserRoots)).toBeUndefined();
     // The file type is the kind's file map — the same for any root of the kind, whatever its dir.
     expect(fileMapEntryOf('pages', 'a/b.md')?.format).toBe('markdown');
     expect(fileMapEntryOf('pages', 'a/b.html')).toMatchObject({ format: 'raw', track: 'none' });

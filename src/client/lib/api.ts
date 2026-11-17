@@ -32,6 +32,7 @@ import type {
   TagUpdateInput,
   VersionDetail,
   VersionListItem,
+  ChatPlanPosture,
 } from '../../shared/entities.js';
 import type {
   DeviceLoginPollResponse,
@@ -745,6 +746,8 @@ export interface ChatConfigResponse {
    * because turning it on would only make the next turn refuse to start.
    */
   planModeEnforceable: boolean;
+  /** The plan posture of the project's default value — the posture before the first thread exists. */
+  defaultPlanPosture?: ChatPlanPosture;
 }
 
 export const chatConfigApi = {

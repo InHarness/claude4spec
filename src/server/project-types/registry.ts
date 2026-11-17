@@ -158,9 +158,28 @@ function validateEntry(
   }
 
   const common = new Map(deps.commonSteps.map((s) => [s.name, s]));
+  // 2.1.89 (M16 `wkpeiwtx`): the wizard leaves out a common step whose
+  // `requires` the type's set lacks, and a type step placed at it or replacing
+  // it would silently go with it — refused here, against the type's set.
+  const missingRequirement = (name: string): string | undefined =>
+    (common.get(name)?.requires ?? []).find((c) => !typeSet.has(c));
   for (const step of entry.onboarding?.steps ?? []) {
     if (!common.has(step.position.commonStep)) {
       fail(`step "${step.title}" is placed relative to unknown common step "${step.position.commonStep}"`);
+    }
+    const anchorLacks = missingRequirement(step.position.commonStep);
+    if (anchorLacks) {
+      fail(
+        `step "${step.title}" is placed relative to common step "${step.position.commonStep}", which requires capability "${anchorLacks}" that the type's set does not contain`,
+      );
+    }
+    if (step.replaces !== null) {
+      const replacedLacks = missingRequirement(step.replaces);
+      if (replacedLacks) {
+        fail(
+          `step "${step.title}" replaces common step "${step.replaces}", which requires capability "${replacedLacks}" that the type's set does not contain`,
+        );
+      }
     }
     for (const key of step.writes) {
       if (!typeKeys.has(key)) fail(`step "${step.title}" writes "${key}", which is not a type key`);

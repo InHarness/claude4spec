@@ -610,10 +610,14 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     const mountOf = (source: string) => mountSpy.mock.calls.find(([o]) => o.source === source)![0];
     const sourcesExclude = mountOf('sources').exclude!;
     expect(mountOf('sources').dir).toBe(path.resolve(cwd, '.'));
-    expect(sourcesExclude('node_modules')).toBe(true);
-    expect(sourcesExclude('.git')).toBe(true);
-    expect(sourcesExclude('out')).toBe(true);
-    expect(sourcesExclude('.github')).toBe(false);
+    // Directories are asked as directories (the provider passes the kind it knows).
+    expect(sourcesExclude('node_modules', true)).toBe(true);
+    expect(sourcesExclude('.git', true)).toBe(true);
+    expect(sourcesExclude('out', true)).toBe(true);
+    // A directory-only `.gitignore` line (`out/`) leaves a plain file of that name observed (root-kinds rev-0003).
+    expect(sourcesExclude('out', false)).toBe(false);
+    expect(sourcesExclude('out/bundle.js')).toBe(true);
+    expect(sourcesExclude('.github', true)).toBe(false);
     expect(sourcesExclude('src/main.ts')).toBe(false);
     expect(mountOf('pages:pages').exclude).toBe(isExcludedSubtree);
 
@@ -664,7 +668,7 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     await new Promise((r) => setImmediate(r));
     expect(unmountSpy.mock.calls.map(([src]) => src)).toEqual(['sources']);
     expect(mountSpy.mock.calls.map(([o]) => o.source)).toEqual(['sources']);
-    expect(mountSpy.mock.calls[0]![0].exclude!('tmp')).toBe(true);
+    expect(mountSpy.mock.calls[0]![0].exclude!('tmp', true)).toBe(true);
     expect(store.excludes('tmp/a.txt')).toBe(true);
     expect(w.isMounted('sources')).toBe(true);
 
@@ -672,6 +676,39 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     fs.writeFileSync(path.join(cwd, 'logo.png'), 'png');
     await w.flush('sources', 'logo.png', 'change');
     expect(fileChanged(events)).toContainEqual(['sources', 'logo.png']);
+  });
+
+  it('the .gitignore re-mount: a failure is logged, never an unhandled rejection; a dispose in the same tick leaves no watch mounted in the dead scope (root-kinds rev-0001, rev-0002)', async () => {
+    const cwd = tmp();
+    fs.writeFileSync(path.join(cwd, '.gitignore'), 'out/\n');
+    const userRoots: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+    const registry = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
+
+    // 1. A throw inside the re-mount is caught and logged.
+    const w1 = runtime().scoped('context:sources-remount-fail#1');
+    const m1 = await mountRegistryRoots({ cwd, registry, userRoots, w: w1 });
+    const binder1 = new ReactionBinder(w1, coreCtx([]));
+    bindRegistryReactions(registry, m1.sourceByRootId, binder1, m1.namespaceByRootId);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(w1, 'mountSource').mockImplementation(() => {
+      throw new Error('mount refused');
+    });
+    fs.writeFileSync(path.join(cwd, '.gitignore'), 'out/\ntmp/\n');
+    await w1.flush('sources', '.gitignore', 'change');
+    for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+    expect(logged.mock.calls.some(([msg]) => String(msg).includes('[m02] namespace remount failed'))).toBe(true);
+    vi.restoreAllMocks();
+
+    // 2. A dispose racing the re-mount: nothing stays mounted in the disposed scope.
+    const w2 = runtime().scoped('context:sources-remount-dispose#1');
+    const m2 = await mountRegistryRoots({ cwd, registry, userRoots, w: w2 });
+    const binder2 = new ReactionBinder(w2, coreCtx([]));
+    bindRegistryReactions(registry, m2.sourceByRootId, binder2, m2.namespaceByRootId);
+    fs.writeFileSync(path.join(cwd, '.gitignore'), 'out/\n');
+    const remount = remountRootNamespace(registry.system('sources')!, 'sources', binder2, m2.namespaceByRootId.get('sources')!);
+    await w2.dispose();
+    expect(await remount).toBe(true);
+    expect(w2.isMounted('sources')).toBe(false);
   });
 
   it('[entity:page-root-runtime-construction] namespaceExclusions: .gitignore lines become globs (unanchored at any depth, leading / anchored, trailing / directory only)', () => {

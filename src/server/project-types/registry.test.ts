@@ -273,6 +273,47 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     ).not.toThrow();
   });
 
+  it('refuses a type step placed at, or replacing, a common step whose `requires` the type\'s set lacks (pages-capability rev-0003)', () => {
+    const decl = (key: string) => ({
+      key,
+      owner: 't',
+      type: 'string' as const,
+      default: '',
+      effect: 'none' as const,
+      resumeLock: false,
+      apiWritable: true,
+    });
+    const fields = new FieldRegistry().register(decl('a'), decl('writingStyle'));
+    const common = [
+      { name: 'Project name', writes: [] },
+      { name: 'Writing style', writes: ['writingStyle'], requires: ['pages'] },
+    ];
+    const d = { capabilities: hostCapabilityRegistry(), fields, commonSteps: common };
+    const at = (commonStep: string, replaces: string | null = null, writes = ['a']) => ({
+      title: 'S',
+      component: 's',
+      position: { relation: 'after' as const, commonStep },
+      writes,
+      replaces,
+    });
+    const typeKeys = ['a', 'writingStyle'];
+    expect(refusal(() => buildProjectTypeRegistry([entry({ onboarding: { typeKeys: ['a'], steps: [at('Writing style')] } })], d)).message).toMatch(
+      /requires capability "pages"/,
+    );
+    refusal(() =>
+      buildProjectTypeRegistry(
+        [entry({ onboarding: { typeKeys, steps: [at('Project name', 'Writing style', ['a', 'writingStyle'])] } })],
+        d,
+      ),
+    );
+    // With `pages` in the set both are accepted; an anchor on an ungated step always is.
+    const withPages = { capabilities: ['pages'], starterContent: { path: 'index.md', template: '# x', entryKeys: [] } };
+    expect(() =>
+      buildProjectTypeRegistry([entry({ ...withPages, onboarding: { typeKeys: ['a'], steps: [at('Writing style')] } })], d),
+    ).not.toThrow();
+    expect(() => buildProjectTypeRegistry([entry({ onboarding: { typeKeys: ['a'], steps: [at('Project name')] } })], d)).not.toThrow();
+  });
+
   it('refuses a starter-content placeholder naming neither a common nor a type key', () => {
     const starter = (template: string) => ({ path: 'index.md', template, entryKeys: [] });
     refusal(() =>

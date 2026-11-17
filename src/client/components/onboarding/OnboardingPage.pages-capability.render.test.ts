@@ -15,6 +15,7 @@ const fx = vi.hoisted(() => ({
   config: null as unknown as Record<string, unknown>,
   patches: [] as unknown[],
   renames: [] as unknown[],
+  stylesEnabled: [] as Array<boolean | undefined>,
 }));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => () => {} }));
@@ -35,7 +36,12 @@ vi.mock('../../hooks/useConfig.js', () => ({
     },
   }),
 }));
-vi.mock('../../hooks/useWritingStyles.js', () => ({ useWritingStyles: () => ({ data: { available: [] } }) }));
+vi.mock('../../hooks/useWritingStyles.js', () => ({
+  useWritingStyles: (enabled?: boolean) => {
+    fx.stylesEnabled.push(enabled);
+    return { data: enabled === false ? undefined : { available: [] } };
+  },
+}));
 vi.mock('../../hooks/useProjectTypes.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useProjectTypes.js')>()),
   useProjectTypes: () => ({
@@ -127,6 +133,18 @@ describe('onboarding wizard — the `pages` capability (M16 `wkpeiwtx`, 2.1.89)'
     const body = fx.patches[0] as Record<string, unknown>;
     expect(body).toMatchObject({ name: 'My Project', onboardingCompleted: true, agent: { conversationalLanguage: null } });
     expect(Object.keys(body).sort()).toEqual(['agent', 'name', 'onboardingCompleted']);
+  });
+
+  it('the wizard asks for the writing styles only in a project with `pages` (pages-capability rev-0002)', async () => {
+    fx.stylesEnabled = [];
+    await render('no-pages-type', []);
+    expect(fx.stylesEnabled.length).toBeGreaterThan(0);
+    expect(fx.stylesEnabled.every((e) => e === false)).toBe(true);
+    act(() => root.unmount());
+    root = createRoot(host);
+    fx.stylesEnabled = [];
+    await render('spec', ['pages', 'entities', 'briefs', 'multi-root']);
+    expect(fx.stylesEnabled.at(-1)).toBe(true);
   });
 
   it('[ac-kreator-onboardingu-projektu-bez-mozl] contrast: with `pages` the four common steps stay, `Languages` with both fields', async () => {

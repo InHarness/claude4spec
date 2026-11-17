@@ -20,7 +20,7 @@ import type {
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
 import {
-  CONTEXT_TYPE_REGISTRY,
+  rowOfValue,
   assertPlanModeAvailable,
   defaultContextType,
   planPostureOf,
@@ -1183,7 +1183,7 @@ function hydrateSubagentStatus(raw: string): SubagentTaskStatus {
 
 /** 2.1.89 (dto `chat-thread`): the posture of the value's row; a value outside the code map follows the flag. */
 function planPostureOfValue(raw: string): ChatThread['planPosture'] {
-  const row = (CONTEXT_TYPE_REGISTRY as Record<string, (typeof CONTEXT_TYPE_REGISTRY)[ChatContextType] | undefined>)[raw];
+  const row = rowOfValue(raw);
   return row ? planPostureOf(row) : 'tracks';
 }
 

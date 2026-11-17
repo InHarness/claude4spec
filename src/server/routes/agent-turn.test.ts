@@ -5366,11 +5366,15 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     const { deps } = codeRootDeps();
     await runAgentTurn(deps, codeReaderInput());
     const opts = hoisted.executes.at(-1)!;
-    // No built-in at all, `delegation` (the native subagent) included, and plan mode never on.
+    // What holds: no built-in at all, `delegation` (the native subagent) included,
+    // so no native subagent can be spawned; and plan mode never on.
     expect(new Set(opts.disallowedToolGroups as string[])).toEqual(new Set(['shell', 'file-read', 'file-write', 'web', 'delegation']));
     expect(opts.planMode).toBe(false);
-    // The project base is on the deny-list (the `sources` root, dir `.`): the hard
-    // sandbox — the only layer a native subagent inherits — denies writing there.
+    // Besides: the project base is on the deny-list (the `sources` root, dir `.`)
+    // and the turn requests the hard sandbox with it. This is not a filesystem
+    // gate of its own: on the hard arm agent-adapters hands these lists to
+    // `options.sandbox.filesystem`, which does not stop a write (see
+    // `AgentExecutionScope.claudeSandbox`); the denied `delegation` is the guarantee.
     const sandbox = (opts.architectureConfig as { claude_sandbox: { enabled: boolean; filesystem: { denyWrite: string[] } } }).claude_sandbox;
     expect(sandbox.enabled).toBe(true);
     expect(sandbox.filesystem.denyWrite).toContain(path.resolve(deps.cwd));

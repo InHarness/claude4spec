@@ -22,7 +22,7 @@ function tmp(): string {
   return d;
 }
 
-function watch(dir: string, exclude?: (rel: string) => boolean, mode?: DirWatchMode): string[] {
+function watch(dir: string, exclude?: (rel: string, isDir?: boolean) => boolean, mode?: DirWatchMode): string[] {
   const log: string[] = [];
   watches.push(
     new DirWatch({
@@ -190,23 +190,25 @@ describe('M40 2.1.89 — exclusions of the mount (`vfyffo9a`, `tuy3l3eu`)', () =
     // The owner's exclusion: the heavy dirs + `out/` (a `.gitignore`-style pattern).
     const exclude = (rel: string) => isExcludedSubtree(rel) || rel === 'out' || rel.startsWith('out/');
 
-    await sleep(200); // handles closed by an earlier test finish draining
-    const before = watchHandles();
     const log = watch(dir, exclude, 'per-directory');
+    // The mount's own system observations (one `fs.watch` handle each): counted
+    // on the provider itself, so handles other tests open or close in this
+    // worker cannot move the number.
+    const own = watches[watches.length - 1] as unknown as { watchers: Map<string, unknown> };
     await waitLive(dir, log);
     // One observation per NON-excluded directory: the mount dir and `kept`. The
     // 10×2 dirs under node_modules and the 3 under out hold none.
-    expect(watchHandles() - before).toBe(2);
+    expect([...own.watchers.keys()].sort()).toEqual(['', 'kept']);
 
     // The excluded dirs grow by 20 subdirectories: still no observation for them…
     for (let i = 0; i < 20; i++) mkfile(dir, `node_modules/new${i}/index.js`);
     mkfile(dir, 'out/more/y.js');
     await sleep(400);
-    expect(watchHandles() - before).toBe(2);
+    expect(own.watchers.size).toBe(2);
     // …while a new NON-excluded dir does get one (the counter measures the mount).
     mkfile(dir, 'kept/sub/b.md');
     expect(await until(() => log.includes('add:kept/sub/b.md'))).toBe(true);
-    expect(watchHandles() - before).toBe(3);
+    expect([...own.watchers.keys()].sort()).toEqual(['', 'kept', 'kept/sub']);
   });
 
   it('[ac-katalog-wykluczony-z-mountu-nie-zajmu] system variant: an excluded directory that grows adds no system observation to the mount', async () => {
@@ -259,5 +261,24 @@ describe('M40 2.1.89 — exclusions of the mount (`vfyffo9a`, `tuy3l3eu`)', () =
     expect(await until(() => log.includes('change:src/main.ts'))).toBe(true);
     await sleep(300);
     expect(log).toEqual(['change:src/main.ts']);
+  });
+});
+
+describe('M40 — the kind of a path decides a directory-only exclusion (root-kinds rev-0003)', () => {
+  it("a `.gitignore` `build/` excludes a directory named build, not a plain file named build — in both variants", async () => {
+    for (const mode of ['per-directory', 'recursive'] as const) {
+      const dir = tmp();
+      fs.writeFileSync(path.join(dir, '.gitignore'), 'build/\n');
+      mkfile(dir, 'pkg/build/out.js', 'v1\n');
+      const ns = namespaceExclusions({ exclusions: ['.gitignore'] }, { id: 'sources', dir: '.' }, dir);
+      const log = watch(dir, (rel, isDir) => ns.excludes(rel, isDir ?? false), mode);
+      await waitLive(dir, log);
+      fs.writeFileSync(path.join(dir, 'build'), 'a plain file\n');
+      mkfile(dir, 'pkg/build/more.js', 'v1\n');
+      mkfile(dir, 'other/build/x.js', 'v1\n');
+      expect(await until(() => log.includes('add:build')), mode).toBe(true);
+      await sleep(300);
+      expect(log.filter((e) => e.includes('build/')), mode).toEqual([]);
+    }
   });
 });

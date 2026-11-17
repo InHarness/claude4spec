@@ -284,8 +284,22 @@ export function sandboxRequiredRefusal(
  * warnings — an ignored execute param, a porous group combination, an SDK
  * version note — do not end the turn.
  */
-const SANDBOX_DEGRADATION_PATTERN = /sandbox|path scope|filesystem scope|path gate|disallowedPaths/i;
+const SANDBOX_TOPIC_PATTERN = /sandbox|path scope|filesystem scope|path gate|disallowedPaths/i;
+/**
+ * …and says the scope is lost: degraded, not enforceable, or no OS sandbox. A
+ * warning that only mentions the sandbox (an ignored `claude_sandbox`
+ * sub-option, say) or the porous-combination note ("NOT a filesystem
+ * boundary") does not end the turn.
+ */
+const SANDBOX_LOSS_PATTERN = /degraded|cannot be enforced|unenforceable|not enforced|no OS sandbox/i;
 
 export function isSandboxDegradationWarning(message: string): boolean {
-  return SANDBOX_DEGRADATION_PATTERN.test(message);
+  return SANDBOX_TOPIC_PATTERN.test(message) && SANDBOX_LOSS_PATTERN.test(message);
 }
+
+/**
+ * The architecture every turn runs on. Named once (here, beside the gates) so
+ * the pre-dispatch gates of the routes, the Settings badge (`GET /config`
+ * `hardSandbox`) and `runAgentTurn`'s `createAdapter` ask the same one.
+ */
+export const TURN_ARCHITECTURE: Architecture = 'claude-code';

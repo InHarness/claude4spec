@@ -20,6 +20,8 @@
  * file only collects the declarations (name, owner, dependencies).
  */
 
+import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+
 export const PROJECT_TYPE_REGISTRY_INVALID = 'PROJECT_TYPE_REGISTRY_INVALID';
 
 /** One row of a module's `Wnoszone możliwości` table. */
@@ -74,7 +76,7 @@ export const SKILL_EXPOSURE_CAPABILITY: CapabilityDeclaration = {
  * the `code_reader` value. `Zależy od: —`. Carried by the Codebase type (M61).
  */
 export const CODE_ROOT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
-  name: 'code-root',
+  name: CODE_ROOT_CAPABILITY_NAME,
   owner: 'M62',
   dependsOn: [],
 };

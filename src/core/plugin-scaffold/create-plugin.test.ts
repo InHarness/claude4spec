@@ -247,10 +247,11 @@ describe('M38 createPlugin', () => {
     // (`c4s-plugin-watch-`), so a plain startsWith made this assertion fail
     // whenever those two files happened to run concurrently. Exclude the other
     // suite's dirs so the test observes only what createPlugin itself leaves.
+    // The same holds for tests/helpers/plugin-test-setup.ts (`c4s-plugin-test-`).
     const cloneDirs = () =>
       fs
         .readdirSync(os.tmpdir())
-        .filter((n) => n.startsWith('c4s-plugin-') && !n.startsWith('c4s-plugin-watch-'));
+        .filter((n) => n.startsWith('c4s-plugin-') && !n.startsWith('c4s-plugin-watch-') && !n.startsWith('c4s-plugin-test-'));
     const before = cloneDirs();
     createPlugin({ targetDir: 'p', template: templateRepo, install: false }, cwd);
     expect(cloneDirs()).toEqual(before);

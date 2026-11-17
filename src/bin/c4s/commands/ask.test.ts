@@ -202,6 +202,17 @@ describe('c4s ask — a Codebase peer (2.1.89)', () => {
     expect(printed.answer).toBe('The retry policy is in src/retry.ts.');
   });
 
+  it('a consultation in a value that cannot plan never lists the plans root, before or after the turn (ask-codebase rev-0001)', async () => {
+    const listPlans = vi.fn(() => [{ path: 'older-plan.md', hash: 'h-old' }]);
+    peer = await startConsultationPeer({
+      contextTypes: codebaseRegistry(),
+      planService: (dir) => ({ rootDir: path.join(dir, '.claude4spec', 'plans'), listPlans }),
+    });
+    await ask(peer);
+    expect(turnMock).toHaveBeenCalledTimes(1);
+    expect(listPlans).not.toHaveBeenCalled();
+  });
+
   it('[ac:ac-gdy-tura-peera-konczy-sie-bledem-sand] a peer turn that ends with SANDBOX_REQUIRED makes `c4s ask` end with that code, not with an answer', async () => {
     peer = await startConsultationPeer({ contextTypes: codebaseRegistry() });
     turnMock.mockImplementationOnce(async () => {

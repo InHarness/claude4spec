@@ -145,8 +145,9 @@ export class ProjectNestedError extends Error {
  * existing directory, `c4s trust-plugins`), and so does the first step of a
  * registered project's activation (M01 `dsh8ezbz`), because a hand edit of
  * `workspace.json` bypasses the registration. `projects` are the other
- * projects' directories; one equal to `dir` is a reuse of that record, not a
- * nesting. Throws {@link ProjectNestedError}.
+ * projects' directories; one canonically equal to `dir` is a reuse of that
+ * record, not a nesting — and the registration looks the reuse up the same
+ * way (`findProjectByCanonicalDir`). Throws {@link ProjectNestedError}.
  */
 export function assertNotNested(dir: string, projects: readonly string[]): void {
   const self = canonicalDirPath(dir);
@@ -156,6 +157,12 @@ export function assertNotNested(dir: string, projects: readonly string[]): void 
     if (isPathWithin(canon, self)) throw new ProjectNestedError(path.resolve(dir), path.resolve(other), 'inside');
     if (isPathWithin(self, canon)) throw new ProjectNestedError(path.resolve(dir), path.resolve(other), 'contains');
   }
+}
+
+/** The entry whose directory is canonically `dir` (see {@link canonicalDirPath}); the reuse lookup of a registration. */
+function findProjectByCanonicalDir<T>(entries: ReadonlyArray<readonly [string, T]>, dir: string): T | undefined {
+  const self = canonicalDirPath(dir);
+  return entries.find(([d]) => canonicalDirPath(d) === self)?.[1];
 }
 
 /**
@@ -782,7 +789,10 @@ export class WorkspaceRegistry {
       const target = data.workspaces.find((w) => isStoredEntryOf(w, ws));
       if (!target) throw new WorkspaceEntryGoneError(ws.name, this.file);
       const projects = (target.projects ??= []);
-      let p = findProjectByCwd(projects, absCwd);
+      // A reuse is found canonically, as the nesting check compares: a symlink
+      // alias (or another letter case on a case-insensitive volume) of a
+      // registered directory is that record, never a second one.
+      let p = findProjectByCwd(projects, absCwd) ?? findProjectByCanonicalDir(projects.map((x) => [x.cwd, x] as const), absCwd);
       if (!p) {
         // 2.1.89 (M31 `bzgfftsf`): refused before the write, under the lock.
         assertNotNested(absCwd, projects.map((x) => x.cwd));
@@ -816,7 +826,8 @@ export class WorkspaceRegistry {
     const seen = this.homeFiles.get(home);
     const listed =
       seen && !(seen instanceof WorkspaceFileError)
-        ? seen.projects.find((p) => path.resolve(home, p.path) === absCwd)
+        ? (seen.projects.find((p) => path.resolve(home, p.path) === absCwd) ??
+          findProjectByCanonicalDir(seen.projects.map((p) => [path.resolve(home, p.path), p] as const), absCwd))
         : undefined;
     if (listed) {
       this.prepareSlot(ws, listed.id, absCwd);
@@ -827,7 +838,9 @@ export class WorkspaceRegistry {
     // of the workspace cannot write into its `workspace.json`.
     const id = this.withStoredHomeEntry(ws, () => {
       const { file, result } = mutateWorkspaceFile(home, (data) => {
-        const existing = data.projects.find((p) => path.resolve(home, p.path) === absCwd);
+        const existing =
+          data.projects.find((p) => path.resolve(home, p.path) === absCwd) ??
+          findProjectByCanonicalDir(data.projects.map((p) => [path.resolve(home, p.path), p] as const), absCwd);
         if (existing) return { next: null, result: existing.id };
         // 2.1.89 (M31 `bzgfftsf`): refused before the write, under the file's lock.
         assertNotNested(absCwd, data.projects.map((p) => path.resolve(home, p.path)));

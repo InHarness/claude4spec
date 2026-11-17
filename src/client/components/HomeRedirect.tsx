@@ -37,7 +37,10 @@ export function HomeRedirect() {
   // as invalid just because these queries default to `[]`/`false` while in flight — that race
   // would send a live remembered page to the fallback chain and never come back (Navigate unmounts
   // this component). Only decide once its own validating data has actually settled.
-  const stillValidatingLastPage = !!lastPage && (rootsLoading || lastPageTreeLoading);
+  // The config itself is waited for too: before it arrives `capabilities` is
+  // undefined, which would read as a project with `pages` and flash the
+  // pages-flavoured empty state in a Codebase project.
+  const stillValidatingLastPage = rootsLoading || (!!lastPage && lastPageTreeLoading);
   const target = useMemo(() => {
     if (stillValidatingLastPage) return undefined;
     return resolveLandingTarget({ lastPage, roots, pagesTree, lastPageTree, capabilities });

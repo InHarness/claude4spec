@@ -107,6 +107,16 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
   for (const ws of ['team', 'solo'] as const) {
     const base = () => (ws === 'team' ? home : tmp);
 
+    it(`(${ws}) a symlink alias of a registered project directory reuses that record — no second record for the same directory (workspace-activation rev-0003)`, async () => {
+      const real = dirOf(base(), 'real');
+      const id = await register(ws, real);
+      const alias = path.join(base(), 'alias');
+      fs.symlinkSync(real, alias);
+      const again = registry.registerProject(registry.openView(ws), alias);
+      expect(again.id).toBe(id);
+      expect(registry.openView(ws).projects.filter((p) => p.id === id || path.resolve(p.cwd) === alias)).toHaveLength(1);
+    });
+
     it(`[ac:ac-rejestracja-katalogu-lezacego-wewnatr] (${ws}) registering a directory inside a registered project's directory is refused PROJECT_NESTED on both paths, nothing written`, async () => {
       const outer = dirOf(base(), 'outer');
       await register(ws, outer);

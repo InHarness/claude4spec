@@ -12,9 +12,12 @@
  *   plan; `planMode: true` is refused on input (M05 `yazwev1g`).
  * - `Grupy wbudowane: wszystkie` — code is read through the code-root read
  *   operations; built-ins would bypass the exclusions and the read-only rule.
- *   With every group denied the turn has no `delegation` either, and the project
- *   directory (the `sources` root, `agentDirectFs: nie`) sits on the deny-list,
- *   so the turn runs under the hard sandbox (M05 `lr7b5blv`).
+ *   With every group denied the turn has no `delegation` either — that is what
+ *   keeps a native subagent from writing: none can be spawned. The project
+ *   directory (the `sources` root, `agentDirectFs: nie`) also sits on the
+ *   deny-list, so the turn requires the hard sandbox (M05 `lr7b5blv`); that
+ *   sandbox's filesystem lists are not a write gate of their own (see
+ *   `AgentExecutionScope.claudeSandbox`).
  * - `Zadania w tle: wyłączone` — no built-ins, so nothing starts background work.
  * - The consultation conditions of M44 `8rnqx0vu` hold: classes ⊆ {read, plan},
  *   no consultation server, posture `niedostępna`. `ask` (M11) requires `pages`,

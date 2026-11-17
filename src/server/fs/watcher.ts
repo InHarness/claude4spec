@@ -295,8 +295,9 @@ export interface MountSourceOptions {
    * relative to `dir`: true when `relPath` lies in (or is the root of) an
    * excluded subtree. The provider drops their events mechanically, before
    * stabilisation and before the debounce, and never descends into them.
+   * `isDir` — the path's kind when known (see `DirWatchOptions.exclude`).
    */
-  exclude?: (relPath: string) => boolean;
+  exclude?: (relPath: string, isDir?: boolean) => boolean;
 }
 
 /** Registration surface bound to one scope — `subscribe` inherits it from the registration site. */

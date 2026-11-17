@@ -22,7 +22,7 @@
  */
 
 import { KIND_DECLARATIONS, SYSTEM_ROOTS } from '../../shared/root-kinds.js';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -3175,11 +3175,21 @@ export class GitService {
         root,
       );
       const [full = '', authorName = '', authoredAt = '', subject = '', parents = '', ...bodyParts] = meta.split('\x1f');
-      const { stdout: names } = await this.history(
-        ['diff-tree', '--no-commit-id', '-r', '-M', '--root', '--name-status', '--end-of-options', sha],
-        root,
-      );
-      const { stdout: patch } = await this.history(['show', '--format=', '--patch', '-M', '--end-of-options', sha], root);
+      const parentShas = parents.trim() ? parents.trim().split(/\s+/) : [];
+      // A merge commit is read against its first parent, for the file list and
+      // the diff alike: `diff-tree -r` lists no files for a merge while `show
+      // --patch` prints the combined diff, so the two would disagree.
+      const { stdout: names } =
+        parentShas.length > 1
+          ? await this.history(['diff', '-M', '--name-status', parentShas[0]!, full.trim()], root)
+          : await this.history(
+              ['diff-tree', '--no-commit-id', '-r', '-M', '--root', '--name-status', '--end-of-options', sha],
+              root,
+            );
+      const { stdout: patch } =
+        parentShas.length > 1
+          ? await this.history(['diff', '-M', parentShas[0]!, full.trim()], root)
+          : await this.history(['show', '--format=', '--patch', '-M', '--end-of-options', sha], root);
       const cut = cutToBudget(patch.replace(/^\n+/, ''), budget);
       return {
         status: 'ok',
@@ -3189,7 +3199,7 @@ export class GitService {
           authoredAt,
           subject,
           body: bodyParts.join('\x1f').replace(/\n+$/, ''),
-          parents: parents.trim() ? parents.trim().split(/\s+/) : [],
+          parents: parentShas,
         },
         files: parseHistoryNameStatus(names),
         diff: cut.text,
@@ -3209,11 +3219,21 @@ export class GitService {
       const missing = await this.missingRef(root, [ref]);
       if (missing) return missing;
       if (!(await this.pathAtRef(root, ref, relPath))) return { status: 'path-not-found' };
-      const { stdout } = await this.history(
-        ['blame', '--porcelain', '-L', `${lines.from},${lines.to}`, ref, '--', relPath],
-        root,
+      // The range is checked here, so a bad range never reads as `null` (the
+      // value reserved for "no repository"): a range with no line in the file
+      // (empty, before line 1, starting past the end) has no lines; an end
+      // past the last line is cut by git itself.
+      const from = Number.isFinite(lines.from) ? Math.max(1, Math.ceil(lines.from)) : NaN;
+      const to = Number.isFinite(lines.to) ? Math.floor(lines.to) : NaN;
+      if (Number.isNaN(from) || Number.isNaN(to) || to < from) return { status: 'ok', lines: [] };
+      const out = await this.history(['blame', '--porcelain', '-L', `${from},${to}`, ref, '--', relPath], root).catch(
+        (err: unknown) => {
+          if (/has only \d+ lines?/.test(String((err as { stderr?: unknown }).stderr ?? ''))) return null;
+          throw err;
+        },
       );
-      return { status: 'ok', lines: parseBlamePorcelain(stdout) };
+      if (out === null) return { status: 'ok', lines: [] };
+      return { status: 'ok', lines: parseBlamePorcelain(out.stdout) };
     } catch (err) {
       console.warn('[git] blame failed:', errMessage(err));
       return null;
@@ -3249,18 +3269,14 @@ export class GitService {
         .then((r) => r.stdout.trim())
         .catch(() => null);
       if (type !== 'blob') return { status: 'path-not-found' };
-      const buf = await new Promise<Buffer>((resolve, reject) => {
-        execFile(
-          'git',
-          ['--no-optional-locks', 'cat-file', 'blob', `${ref}:${relPath}`],
-          { cwd: root, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 },
-          (err, stdout) => (err ? reject(err) : resolve(stdout)),
-        );
-      });
-      if (buf.subarray(0, 8000).includes(0)) return { status: 'binary' };
+      // The blob's size first, then only the bytes needed: the `limit` and the
+      // 8000-byte binary probe — a large blob never costs its full size.
+      const size = Number((await this.history(['cat-file', '-s', `${ref}:${relPath}`], root)).stdout.trim());
       const max = Math.max(0, Math.floor(limit));
-      const truncated = buf.length > max;
-      let slice = truncated ? buf.subarray(0, max) : buf;
+      const buf = await readHead(['--no-optional-locks', 'cat-file', 'blob', `${ref}:${relPath}`], root, Math.max(max, 8000));
+      if (buf.subarray(0, 8000).includes(0)) return { status: 'binary' };
+      const truncated = size > max;
+      let slice = buf.length > max ? buf.subarray(0, max) : buf;
       // Do not split a UTF-8 sequence at the cut.
       if (truncated) {
         let end = slice.length;
@@ -3271,6 +3287,12 @@ export class GitService {
           const need = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
           if (back + 1 < need) slice = slice.subarray(0, end - back - 1);
         }
+      }
+      // Bytes that are not UTF-8 are binary too, as in the working-tree reads.
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(slice);
+      } catch {
+        return { status: 'binary' };
       }
       return { status: 'ok', content: slice.toString('utf8'), truncated };
     } catch (err) {
@@ -3635,4 +3657,50 @@ function realpathOfNearestAncestor(p: string): string | null {
       current = parent;
     }
   }
+}
+
+/**
+ * The first `max` bytes of a git command's stdout; the process is stopped once
+ * they are read, so a large output never lands in memory whole.
+ */
+function readHead(args: string[], cwd: string, max: number): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = [];
+    let length = 0;
+    let done = false;
+    let stderr = '';
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      resolve(Buffer.concat(chunks, length).subarray(0, max));
+    };
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (done) return;
+      chunks.push(chunk);
+      length += chunk.length;
+      if (length >= max) {
+        finish();
+        child.kill();
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', (err) => {
+      if (!done) {
+        done = true;
+        reject(err);
+      }
+    });
+    child.on('close', (code) => {
+      if (done) return;
+      if (code !== 0) {
+        done = true;
+        reject(new Error(`git ${args.join(' ')} exited ${code}: ${stderr.trim()}`));
+        return;
+      }
+      finish();
+    });
+  });
 }

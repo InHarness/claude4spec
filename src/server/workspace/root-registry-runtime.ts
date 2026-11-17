@@ -172,7 +172,10 @@ export async function mountRegistryRoots(opts: {
     const exclude =
       kindDeclaration(root.kind).exclusions === undefined
         ? isExcludedSubtree
-        : (relPath: string) => namespace.excludes(relPath, true);
+        : // The path's own kind decides a directory-only pattern (`build/`), as
+          // in the tree and the walker; a raw event's path of unknown kind is
+          // asked as a file first and again once probed.
+          (relPath: string, isDir?: boolean) => namespace.excludes(relPath, isDir ?? false);
     const mount = () => w.mountSource({ source, dir: abs, exclude });
     mount();
     out.sourceByRootId.set(root.id, source);
@@ -274,7 +277,12 @@ function bindRoot<C>(
   if (ns?.namespace.followsGitignore) {
     const onGitignore = () => {
       // Out of the dispatch that delivered the event: the re-mount closes this mount.
-      setImmediate(() => void remountRootNamespace(root, source, binder, ns));
+      setImmediate(() => {
+        // A watch failure is logged, never fatal (as DirWatch's onError).
+        remountRootNamespace(root, source, binder, ns).catch((err: unknown) =>
+          console.error('[m02] namespace remount failed:', err),
+        );
+      });
     };
     ns.w.subscribe(
       source,
@@ -298,8 +306,13 @@ export async function remountRootNamespace<C>(
 ): Promise<boolean> {
   if (!ns.w.isMounted(source)) return false;
   if (!ns.namespace.reload()) return false;
-  await ns.w.unmountSource(source);
+  // No await between the check and the new mount: `unmountSource` does its
+  // work synchronously, so a dispose cannot slip in between and leave a new
+  // watch mounted in a dead scope. ASSUMPTION:dev-0903 — no rescan: paths that
+  // enter or leave the namespace get no event; the tree is re-computed on read.
+  const unmounted = ns.w.unmountSource(source);
   ns.mount();
   bindRoot(root, source, binder, ns);
+  await unmounted;
   return true;
 }

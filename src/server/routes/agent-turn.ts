@@ -54,6 +54,7 @@ import {
   normalizeResumePathScope,
   baseOnDenyList,
   isSandboxDegradationWarning,
+  TURN_ARCHITECTURE,
   resolveAgentExecutionScope,
   sandboxRequiredRefusal,
   SANDBOX_REQUIRED_MESSAGE,
@@ -587,11 +588,12 @@ const BACKSTOP_TIMEOUT_MESSAGE =
  * rejestruje adapter w `activeAdapters` i zwalnia go w `finally`.
  */
 /**
- * The architecture every turn runs on. Named once so the pre-dispatch gates of
- * the routes (`POST /api/chat` refuses `SANDBOX_REQUIRED` before its stream opens)
- * ask the same architecture this function hands to `createAdapter`.
+ * The architecture every turn runs on (defined beside the gates in
+ * agent-execution-scope.ts). The pre-dispatch gates of the routes (`POST
+ * /api/chat` refuses `SANDBOX_REQUIRED` before its stream opens) ask the same
+ * architecture this function hands to `createAdapter`.
  */
-export const TURN_ARCHITECTURE: Architecture = 'claude-code';
+export { TURN_ARCHITECTURE };
 
 export async function runAgentTurn(
   deps: AgentTurnDeps,

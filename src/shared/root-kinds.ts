@@ -37,6 +37,13 @@ export type RootKind = 'pages' | 'plans' | 'briefs' | 'patches' | 'entities' | '
 export const PAGES_KIND = 'pages' as const;
 
 /**
+ * 2.1.89 — the name of M62's capability (`code-root`), kept in one place: the
+ * `sources` kind's gate, the host's capability declaration and the `code-tools`
+ * mount condition all read it.
+ */
+export const CODE_ROOT_CAPABILITY_NAME = 'code-root' as const;
+
+/**
  * A kind whose single root is registered in code (`source: 'code'`). The list
  * of such kinds is {@link SYSTEM_ROOT_KINDS}, derived from the declarations.
  */
@@ -365,7 +372,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     dir: '.',
     name: 'Code',
-    capability: 'code-root',
+    capability: CODE_ROOT_CAPABILITY_NAME,
     sidebar: 'accordion',
     fileMap: [
       { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'none' },
@@ -479,24 +486,6 @@ export function systemRootId(kind: SystemRootKind): string {
  */
 export function isSystemRootId(id: string): boolean {
   return SYSTEM_ROOTS.some((r) => r.id === id);
-}
-
-/**
- * The kind of the system root registered under `rootId`, or `undefined` for any
- * other id (a user root, kind `pages`). Consumers that react per system root —
- * e.g. the client's `file:changed` routing — branch on this KIND, never on the
- * identifier itself.
- *
- * 2.1.89: a capability-gated kind (`sources`, M62 `61fgtw04`) has a root only
- * in a project whose `capabilities` carry its capability, and its id is not
- * reserved elsewhere (`isSystemRootId` reads {@link SYSTEM_ROOTS}) — so without
- * `capabilities` only the always-registered system roots answer, and a user
- * root that took such an id (`sources` in a normal project) stays `pages`.
- * The client asks this through the registry mirror of the project's config
- * (`client/lib/root-kind.ts`), never with the bare id.
- */
-export function systemRootKindOf(rootId: string, capabilities?: ReadonlySet<string>): SystemRootKind | undefined {
-  return codeRootsFor(capabilities).find((r) => r.id === rootId)?.kind as SystemRootKind | undefined;
 }
 
 /**

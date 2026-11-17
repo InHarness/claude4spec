@@ -42,7 +42,10 @@ import {
 export function OnboardingPage() {
   const navigate = useNavigate();
   const { data: config, refetch: refetchConfig } = useConfig();
-  const { data: stylesData } = useWritingStyles();
+  // The styles exist only with `pages` (M15); wait for the config to know.
+  const { data: stylesData } = useWritingStyles(
+    config !== undefined && (!config.capabilities || config.capabilities.includes(PAGES_CAPABILITY_NAME)),
+  );
   const { data: typesData } = useProjectTypes();
   const patchConfig = usePatchConfig();
   const renameRoot = useRenameRoot();

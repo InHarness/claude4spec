@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import hljs from 'highlight.js/lib/common';
 import { FileCode2 } from 'lucide-react';
@@ -73,6 +73,12 @@ export function CodeViewer({ rootId, path }: { rootId: string; path: string }) {
     queryFn: () => fetchCodeFile(rootId, path, startLine),
     retry: false,
   });
+  // A further window that fails (the file got shorter — a branch switched
+  // outside C4S — and `startLine` is now past its end) falls back to the start
+  // of the file instead of showing the refusal.
+  useEffect(() => {
+    if (error && startLine !== 1) setStartLine(1);
+  }, [error, startLine]);
   const state = stateOf(data, error, isLoading);
   const html = useMemo(() => (data ? highlighted(data.content, data.language) : ''), [data]);
   const lineNumbers = useMemo(() => {
@@ -131,6 +137,7 @@ export function CodeViewer({ rootId, path }: { rootId: string; path: string }) {
                   type="button"
                   className="rounded px-2 py-0.5"
                   style={{ border: '1px solid var(--c-hair-strong)', color: 'var(--c-ink)' }}
+                  // ASSUMPTION:dev-0904 — the next window replaces the shown one.
                   onClick={() => setStartLine(data.endLine + 1)}
                 >
                   {CODE_LOAD_MORE_LABEL}

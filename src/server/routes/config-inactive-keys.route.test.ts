@@ -60,6 +60,22 @@ describe('GET /config — inactive keys stripped by response path (2.1.77, M26)'
     expect(body.name).toBe('X');
   });
 
+  it('a mount without a capability set reports the posture of the ungated roots: no `sources` root, no hard-sandbox requirement (codebase-type rev-0002)', async () => {
+    const body = (await request(app()).get('/config')).body as { agent: { hardSandbox: { required: boolean; refused: boolean } } };
+    expect(body.agent.hardSandbox).toEqual({ required: false, refused: false });
+    // The same router with the Codebase set does report it.
+    const withCodeRoot = express()
+      .use(express.json())
+      .use(
+        configRouter({
+          cwd: dir,
+          skillRegistry: { isSelectable: () => true } as unknown as SkillRegistry,
+          capabilities: new Set(['code-root']) as never,
+        }),
+      );
+    expect((await request(withCodeRoot).get('/config')).body.agent.hardSandbox.required).toBe(true);
+  });
+
   it('a mirrored nested key is answered at its file path', () => {
     expect(responsePath('agent.allowedPaths', STATIC_FIELD_REGISTRY)).toEqual(['agent', 'allowedPaths']);
     const body: Record<string, unknown> = { agent: { allowedPaths: ['a'], disallowedPaths: [] } };

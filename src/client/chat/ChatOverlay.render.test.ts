@@ -589,6 +589,19 @@ describe('model settings popover', () => {
     expect(byText('Plan mode OFF')).not.toBeNull();
   });
 
+  it('before the first thread the popover reads the posture of the project default value: no toggle when it is unavailable (code-reader-context rev-0001)', async () => {
+    useChatStore.setState({ chatThreadId: null });
+    threads.value = threadList([]);
+    cfg.chatConfig = { ...CONFIG, defaultPlanPosture: 'unavailable' };
+    render();
+    await openSettings();
+    expect(host.textContent).toContain('Model');
+    expect(byText('Plan mode OFF')).toBeNull();
+    cfg.chatConfig = { ...CONFIG, defaultPlanPosture: 'tracks' };
+    rerender();
+    expect(byText('Plan mode OFF')).not.toBeNull();
+  });
+
   it('[ac:ac-ui-czatu-nie-ma-zadnej-kontrolki-agen] neither the composer nor the popover offers a control for agent.disableDirectFilesystemAccess', async () => {
     render();
     await openSettings();

@@ -27,7 +27,7 @@ import type { ContextInvalidation, Root } from '../../shared/types.js';
 import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import type { SkillRegistry } from '../services/skill-registry.js';
 import { resolveAgentPathScope } from '../services/agent-path-scope.js';
-import { baseOnDenyList, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
+import { baseOnDenyList, resolveAgentExecutionScope, TURN_ARCHITECTURE } from '../services/agent-execution-scope.js';
 import { RootRegistry } from '../roots/registry.js';
 import {
   architectureCapabilities,
@@ -103,8 +103,14 @@ function configResponse(
   inactiveKeys: readonly string[] = [],
   registry?: FieldRegistry,
   capabilities?: ProjectCapabilities,
+  /**
+   * The capability set the path-scope posture (badge, `hardSandbox`) is read
+   * with: the context's own set, or none — never the host's full set, so a
+   * mount without a set reports the ungated roots only, as the turn does.
+   */
+  scopeCapabilities?: ProjectCapabilities,
 ) {
-  const body = baseConfigResponse(c, cwd, skillRegistry, capabilities);
+  const body = baseConfigResponse(c, cwd, skillRegistry, scopeCapabilities);
   // 2.1.77 (M26 `ournm78e`): the read answers ACTIVE keys only — a key of a
   // capability the project lacks is not returned, even though it lies in the file.
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
@@ -161,8 +167,8 @@ function hardSandboxState(
   const scope = resolveAgentExecutionScope({ cwd, roots: c.roots, capabilities });
   if (!baseOnDenyList(scope.disallowedPaths, cwd)) return { required: false, refused: false };
   const refused =
-    !architectureCapabilities('claude-code').pathScope ||
-    probePathScope('claude-code', {
+    !architectureCapabilities(TURN_ARCHITECTURE).pathScope ||
+    probePathScope(TURN_ARCHITECTURE, {
       cwd,
       allowedPaths: scope.allowedPaths,
       disallowedPaths: scope.disallowedPaths,
@@ -338,7 +344,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
     // Spojne z istniejacym wzorcem SkillResolver (per-query disk read).
     const c = readConfig(cwd);
     const all = fullRegistry();
-    res.json(configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities));
+    res.json(configResponse(c, cwd, skillRegistry, all.inactiveKeys(capabilities), all, capabilities, deps.capabilities));
   });
 
   router.patch('/config', async (req, res, next) => {
@@ -495,7 +501,7 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         deps.onContextConfigChanged?.(activationOnly ? { reason: 'activation-changed' } : undefined);
       }
       res.json({
-        ...configResponse(updated, cwd, skillRegistry, inactive, all, capabilities),
+        ...configResponse(updated, cwd, skillRegistry, inactive, all, capabilities, deps.capabilities),
         ...(warnings.length > 0 ? { warnings } : {}),
       });
     } catch (err) {

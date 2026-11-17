@@ -119,6 +119,9 @@ export class PagesService {
   get kind(): MarkdownFileStore['kind'] {
     return this.store.kind;
   }
+  // Not dead surface: the facade stands in for a `MarkdownFileStore` where a
+  // writer takes one (`SectionsRootWriteDeps.pages`), so it forwards the
+  // primitive's exclusion members too.
   get exclude(): MarkdownFileStore['exclude'] {
     return this.store.exclude;
   }

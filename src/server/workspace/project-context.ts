@@ -1696,13 +1696,6 @@ async function buildInner(
   };
 
   /**
-   * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`) — `run-tools`: a fresh server per
-   * query for the calling thread. The turn mounts it only in a top-level `chat`
-   * thread. The operation runs over this project's repository (the plan's and
-   * the Run record's), the workspace read per call, and the Runs registry in the
-   * workspace DB — opened only when a row is read or written.
-   */
-  /**
    * 2.1.89 (M62 `hi30kf0r`, `dntcorie`) — the `code-tools` factory over the
    * registry root of kind `sources`, found by kind (never by id or a config
    * key). The root exists only with the `code-root` capability, so without it
@@ -1714,6 +1707,13 @@ async function buildInner(
     ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId }) }
     : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
+  /**
+   * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`) — `run-tools`: a fresh server per
+   * query for the calling thread. The turn mounts it only in a top-level `chat`
+   * thread. The operation runs over this project's repository (the plan's and
+   * the Run record's), the workspace read per call, and the Runs registry in the
+   * workspace DB — opened only when a row is read or written.
+   */
   const runSources = deps.runs;
   const runTools: RunToolsFactory | undefined = runSources
     ? (() => {

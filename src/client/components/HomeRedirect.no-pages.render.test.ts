@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { PageNode } from '../../shared/types.js';
 
 const h = vi.hoisted(() => ({
+  configLoading: false,
   capabilities: [] as string[],
   lastPage: null as null | { rootId: string; path: string },
   trees: {} as Record<string, unknown[]>,
@@ -25,7 +26,8 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 vi.mock('../hooks/useConfig.js', () => ({
   useRoots: () => [],
-  useConfig: () => ({ data: { capabilities: h.capabilities, roots: [] }, isLoading: false }),
+  useConfig: () =>
+    h.configLoading ? { data: undefined, isLoading: true } : { data: { capabilities: h.capabilities, roots: [] }, isLoading: false },
 }));
 vi.mock('../hooks/useLastPage.js', () => ({ useLastPage: () => [h.lastPage, () => {}] }));
 vi.mock('../hooks/usePages.js', () => ({
@@ -47,6 +49,7 @@ let root: Root;
 
 beforeEach(() => {
   h.capabilities = [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!.capabilities];
+  h.configLoading = false;
   h.lastPage = null;
   h.trees = { sources: CODE_TREE };
   h.navigations = [];
@@ -83,6 +86,17 @@ describe('landing in a project without `pages` (2.1.89)', () => {
       expect(host.textContent).not.toContain(HOME_EMPTY_CTA);
       expect(host.querySelector('button')).toBeNull();
     }
+  });
+
+  it('while the config is loading the landing renders nothing — no pages-flavoured empty state before the capabilities are known (codebase-ui rev-0003)', () => {
+    h.configLoading = true;
+    render();
+    expect(host.textContent).toBe('');
+    expect(h.navigations).toEqual([]);
+    h.configLoading = false;
+    render();
+    expect(host.textContent).toContain(HOME_NO_PAGES_MESSAGE);
+    expect(host.textContent).not.toContain(HOME_EMPTY_CTA);
   });
 
   it('[entity:home-redirect-empty-state] with `pages` an empty tree still renders the "Create your first page" state (step 5)', () => {

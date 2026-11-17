@@ -993,7 +993,7 @@ export function ChatOverlay() {
               sessionLocked={sessionLocked}
               resumeConstraints={resumeConstraints}
               planModeEnforceable={planModeEnforceable}
-              planPosture={activeThread?.planPosture}
+              planPosture={activeThread ? activeThread.planPosture : chatConfig?.defaultPlanPosture}
               onClose={() => setSettingsOpen(false)}
             />
           )}

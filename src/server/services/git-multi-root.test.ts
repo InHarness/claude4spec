@@ -257,3 +257,57 @@ describe('the branch switch in a project without pages (M28 1svflc6b / ja538czb,
     expect((await none.checkout('main')).status).toBe('skipped');
   });
 });
+
+describe('history reads — review fixes (git-multi-root rev-0001…rev-0003)', () => {
+  let repo: string;
+
+  beforeEach(async () => {
+    repo = path.join(base, 'repo');
+    await initRepo(repo);
+    writeConfigJson(repo, { enabled: false });
+    fs.writeFileSync(path.join(repo, 'a.txt'), 'one\ntwo\nthree\n');
+    await git(['add', '-A'], repo);
+    await git(['commit', '-m', 'first'], repo);
+  });
+
+  it('blame: a range with no line of the file is an empty result, never null (rev-0001)', async () => {
+    const svc = new GitService(repo, [repo]);
+    expect(await svc.blame('a.txt', 'HEAD', { from: 5, to: 9 })).toEqual({ status: 'ok', lines: [] });
+    expect(await svc.blame('a.txt', 'HEAD', { from: 3, to: 1 })).toEqual({ status: 'ok', lines: [] });
+    expect(await svc.blame('a.txt', 'HEAD', { from: Number.NaN, to: 2 })).toEqual({ status: 'ok', lines: [] });
+    const past = await svc.blame('a.txt', 'HEAD', { from: 2, to: 99 });
+    expect(past?.status === 'ok' && past.lines.map((l) => l.line)).toEqual([2, 3]);
+  });
+
+  it('showCommit on a merge commit: the file list and the diff are both against the first parent (rev-0002)', async () => {
+    await git(['checkout', '-q', '-b', 'side'], repo);
+    fs.writeFileSync(path.join(repo, 'b.txt'), 'side\n');
+    await git(['add', 'b.txt'], repo);
+    await git(['commit', '-m', 'side'], repo);
+    await git(['checkout', '-q', 'main'], repo);
+    fs.writeFileSync(path.join(repo, 'c.txt'), 'main\n');
+    await git(['add', 'c.txt'], repo);
+    await git(['commit', '-m', 'main'], repo);
+    await git(['merge', '--no-ff', '-q', '-m', 'merge side', 'side'], repo);
+    const svc = new GitService(repo, [repo]);
+    const shown = await svc.showCommit('HEAD', 100_000);
+    expect(shown?.status).toBe('ok');
+    if (shown?.status === 'ok') {
+      expect(shown.commit.parents).toHaveLength(2);
+      expect(shown.files).toEqual([{ path: 'b.txt', status: 'A' }]);
+      expect(shown.diff).toContain('+side');
+    }
+  });
+
+  it('readFileAtRef reads only up to the limit of a large blob, and bytes that are not UTF-8 are binary (rev-0003)', async () => {
+    fs.writeFileSync(path.join(repo, 'big.txt'), 'x'.repeat(2 * 1024 * 1024));
+    fs.writeFileSync(path.join(repo, 'latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    await git(['add', '-A'], repo);
+    await git(['commit', '-m', 'big'], repo);
+    const svc = new GitService(repo, [repo]);
+    expect(await svc.readFileAtRef('HEAD', 'big.txt', 10)).toEqual({ status: 'ok', content: 'x'.repeat(10), truncated: true });
+    const whole = await svc.readFileAtRef('HEAD', 'big.txt', 4 * 1024 * 1024);
+    expect(whole?.status === 'ok' && [whole.content.length, whole.truncated]).toEqual([2 * 1024 * 1024, false]);
+    expect(await svc.readFileAtRef('HEAD', 'latin1.txt', 100)).toEqual({ status: 'binary' });
+  });
+});

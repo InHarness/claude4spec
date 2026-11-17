@@ -193,6 +193,18 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(host.textContent).not.toContain('No entity types configured.');
   });
 
+  it('without `pages` the tree slot carries no `Pages` section header (codebase-ui rev-0004)', async () => {
+    await renderShell();
+    const headers = () =>
+      Array.from(host.querySelectorAll('aside span.uppercase.tracking-wider')).map((s) => s.textContent);
+    expect(headers()).not.toContain('Pages');
+    act(() => root.unmount());
+    root = createRoot(host);
+    h.config = { projectType: 'spec', capabilities: [...HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'spec')!.capabilities] };
+    await renderShell();
+    expect(headers()).toContain('Pages');
+  });
+
   it('[ac:ac-pasek-boczny-projektu-codebase-nie-ma] the sidebar has no OTHERS link — no trigger and no text OTHERS', async () => {
     await renderShell();
     expect(host.textContent).not.toContain('OTHERS');

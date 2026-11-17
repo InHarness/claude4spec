@@ -602,7 +602,10 @@ describe('code-tools — logic of each tool', () => {
     for (const p of ['self', 's', 'self/src']) {
       expect((await call(client, 'search_code', { pattern: 'TOKEN', pathPrefix: p })).body.total, p).toBe(0);
     }
-    expect((await call(client, 'search_code', { pattern: 'TOKEN', pathPrefix: 'out-link' })).body.total ?? 0).toBe(0);
+    // A link outside the root falls back to its parent and is not followed: a search with no hit, not an error.
+    const viaOut = await call(client, 'search_code', { pattern: 'TOKEN', pathPrefix: 'out-link' });
+    expect(viaOut.isError).toBe(false);
+    expect(viaOut.body.total).toBe(0);
     expect((await call(client, 'search_code', { pattern: 'TOKEN', pathPrefix: 's/../../x' })).body.code).toBe('CODE_PATH_NOT_FOUND');
 
     // History reads go through git, which does not follow links in a tree: a path through a link reads nothing from its target.
@@ -875,5 +878,64 @@ describe('code-tools — branch switched during a code_reader turn', () => {
     expect((await call(client, 'get_code_file', { path: 'src/main.ts' })).body.content).toContain('main = 42;');
     expect(entryPaths((await call(client, 'list_code_tree', { path: 'src' })).body)).toContain('src/feature-only.ts');
     expect((await call(client, 'search_code', { pattern: 'main = 42' })).body.total).toBe(1);
+  });
+});
+
+describe('code-tools — review fixes (code-root rev-0002…rev-0006)', () => {
+  it('list_code_tree under a symlinked directory checks the reported path against the exclusions, as get_code_file does (rev-0006)', async () => {
+    const { reader, cwd } = project();
+    write(cwd, 'src/ok.ts', 'ok\n');
+    fs.appendFileSync(path.join(cwd, '.gitignore'), 's/ok.ts\n');
+    fs.symlinkSync('src', path.join(cwd, 's'));
+    const { client } = await connect(reader);
+    const viaLink = entryPaths((await call(client, 'list_code_tree', { path: 's' })).body);
+    expect(viaLink).toContain('s/main.ts');
+    expect(viaLink).not.toContain('s/ok.ts');
+    expect((await call(client, 'get_code_file', { path: 's/ok.ts' })).body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(entryPaths((await call(client, 'list_code_tree', { path: 'src' })).body)).toContain('src/ok.ts');
+  });
+
+  it('search_code stops a catastrophically backtracking pattern at the time budget (rev-0002)', async () => {
+    const { cwd, root } = project();
+    write(cwd, 'src/evil.txt', `${'a'.repeat(40)}b\n`);
+    const reader = new CodeRootReader({ cwd, root, git: {} as never, searchTimeBudgetMs: 300 });
+    const { client } = await connect(reader);
+    const started = Date.now();
+    const { isError, body } = await call(client, 'search_code', { pattern: '^(a+)+$', pathPrefix: 'src' });
+    expect(isError).toBe(true);
+    expect(body.code).toBe('SEARCH_BUDGET_EXCEEDED');
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // An ordinary pattern still matches under the same budget.
+    expect((await call(client, 'search_code', { pattern: 'main', pathPrefix: 'src' })).body.total).toBe(2);
+  });
+
+  it('get_code_file and search_code read a working-tree file only up to the cap; the window is marked truncated (rev-0003)', async () => {
+    const { cwd, root } = project();
+    write(cwd, 'src/big.txt', `${'line\n'.repeat(100)}NEEDLE\n`);
+    const reader = new CodeRootReader({ cwd, root, git: {} as never, maxFileBytes: 50 });
+    const { client } = await connect(reader);
+    const { isError, body } = await call(client, 'get_code_file', { path: 'src/big.txt' });
+    expect(isError).toBe(false);
+    expect(body.totalLines).toBe(10);
+    expect(body.truncated).toBe(true);
+    expect((await call(client, 'search_code', { pattern: 'NEEDLE' })).body.total).toBe(0);
+  });
+
+  it('get_code_file at a ref answers CODE_FILE_BINARY for bytes that are not UTF-8, like the working tree, and marks a cut file truncated (rev-0004)', async () => {
+    const { cwd, root, reader } = project({ repo: true });
+    fs.writeFileSync(path.join(cwd, 'src/latin1.txt'), Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
+    write(cwd, 'src/long.txt', 'x\n'.repeat(40));
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'latin1');
+    const { client } = await connect(reader);
+    expect((await call(client, 'get_code_file', { path: 'src/latin1.txt' })).body.code).toBe('CODE_FILE_BINARY');
+    expect((await call(client, 'get_code_file', { path: 'src/latin1.txt', ref: 'main' })).body.code).toBe('CODE_FILE_BINARY');
+    expect((await call(client, 'get_code_blame', { path: 'src/latin1.txt', startLine: 1, endLine: 1 })).body.code).toBe('CODE_FILE_BINARY');
+    const capped = new CodeRootReader({ cwd, root, git: (reader as unknown as { opts: { git: GitService } }).opts.git, maxFileBytes: 10 });
+    const { client: c2 } = await connect(capped);
+    const cut = await call(c2, 'get_code_file', { path: 'src/long.txt', ref: 'main' });
+    expect(cut.isError).toBe(false);
+    expect(cut.body.totalLines).toBe(5);
+    expect(cut.body.truncated).toBe(true);
   });
 });

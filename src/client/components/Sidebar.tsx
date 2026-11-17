@@ -152,10 +152,11 @@ export function Sidebar({
       <GitStatusBadge />
 
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-        <SectionHeader
+        {/* Without `pages` there is no Pages section: no label, no New page, no search. */}
+        {hasPages && <SectionHeader
           label="Pages"
           right={
-            hasPages && <button
+            <button
               ref={newPageRef}
               onClick={() => {
                 const rect = newPageRef.current?.getBoundingClientRect();
@@ -169,7 +170,7 @@ export function Sidebar({
               <Plus size={12} />
             </button>
           }
-        />
+        />}
 
         {hasPages && <div className="px-2 pt-1 pb-1">
           <div

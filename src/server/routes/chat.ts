@@ -3,7 +3,7 @@ import { restError } from '../operations/envelope.js';
 import { httpStatusForCode, STATUS_FOR_TURN_ERROR } from '../operations/error-codes.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { assertKnownContextType } from '../services/chat-context.js';
-import { PLAN_MODE_UNAVAILABLE, assertPlanModeAvailable, defaultRowOf, rowsOfRegistry } from '../services/context-types/registry.js';
+import { PLAN_MODE_UNAVAILABLE, assertPlanModeAvailable, defaultRowOf, planPostureOf, rowsOfRegistry } from '../services/context-types/registry.js';
 import { nanoid } from 'nanoid';
 import {
   architectureCapabilities,
@@ -137,6 +137,14 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       planModeEnforceable: probeToolGating('claude-code', PLAN_MODE_DENY_GROUPS).every(
         (report) => report.enforceable,
       ),
+      /**
+       * The plan posture of the project's default value — what a first message
+       * (no thread yet) is founded in. The composer reads it before a thread
+       * exists, so a project whose default value has no plan mode
+       * (`code_reader`) never offers the toggle only to get 400
+       * PLAN_MODE_UNAVAILABLE back.
+       */
+      defaultPlanPosture: planPostureOf(defaultRowOf(rowsOfRegistry(deps.contextTypes))),
     });
   });
 

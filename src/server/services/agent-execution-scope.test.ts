@@ -7,6 +7,8 @@ import {
   normalizeResumePathScope,
   resolveAgentExecutionScope,
   resolveAgentTurnScope,
+  isSandboxDegradationWarning,
+  TURN_ARCHITECTURE,
 } from './agent-execution-scope.js';
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from './agent-tool-posture.js';
 
@@ -185,5 +187,28 @@ describe('resolveAgentExecutionScope / resolveAgentTurnScope — the Codebase ca
   it('[goal:codebase-type] a spec-like set (pages, no code-root) keeps the base off the deny-list', () => {
     const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: new Set(['pages']) });
     expect(baseOnDenyList(scope.disallowedPaths, cwd)).toBe(false);
+  });
+});
+
+describe('the in-turn sandbox gate matches a lost scope only (sandbox-required rev-0002)', () => {
+  it('the adapters\' degradation warnings end the turn; a warning that only mentions the sandbox, and the porous-combination note, do not', () => {
+    for (const msg of [
+      'claude-code: claude_sandbox.enabled was requested but this host has no OS sandbox (bubblewrap on Linux / seatbelt on macOS) — filesystem path scope degraded hard→soft.',
+      'gemini adapter: disallowedPaths cannot be enforced — gemini-cli has no path deny primitive; the path gate is soft.',
+      'codex adapter: disallowedPaths cannot be enforced — the Codex sandbox is allow-list-only.',
+    ]) {
+      expect(isSandboxDegradationWarning(msg), msg).toBe(true);
+    }
+    for (const msg of [
+      'claude-code: claude_sandbox.network.allowUnixSockets is ignored by this SDK version',
+      'claude-code adapter: `read` and `write` are denied while `shell` remains available — this is NOT a filesystem boundary. The run proceeds.',
+      'claude-code: subagent status unavailable',
+    ]) {
+      expect(isSandboxDegradationWarning(msg), msg).toBe(false);
+    }
+  });
+
+  it('one turn architecture is named beside the gates (the Settings badge asks the same one)', () => {
+    expect(TURN_ARCHITECTURE).toBe('claude-code');
   });
 });

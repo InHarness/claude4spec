@@ -307,6 +307,10 @@ export function createRegistryRootDirs(
   const project = path.resolve(cwd);
   for (const root of roots) {
     // 2.1.89 (M02 `6h6zkenb`): without `pages` no root of kind `pages` is created.
+    // This is only the activation-time half: the default base root stays in the
+    // registry (ASSUMPTION:dev-0902), and the context build's
+    // `mountRegistryRoots` (and the facade's `ensureRoot`) still create its
+    // directory; removing that root from the registry is left open.
     if (root.kind === PAGES_KIND && !capabilities.has(PAGES)) continue;
     if (root.kind === 'entities' && !capabilities.has(ENTITIES)) continue;
     if ((root.kind === 'briefs' || root.kind === 'patches') && !capabilities.has(BRIEFS)) continue;

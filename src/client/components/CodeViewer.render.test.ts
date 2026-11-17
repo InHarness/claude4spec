@@ -195,6 +195,28 @@ describe('ui-view code-viewer (2.1.89, M62)', () => {
   });
 });
 
+describe('code-viewer — a further window past the end after a branch switch (codebase-ui rev-0002)', () => {
+  it('the refetch of a window past the new end of the file falls back to the start of the file, not the raw refusal', async () => {
+    h.files['big.ts@1'] = window('big.ts', 'l1\nl2', { endLine: 2, totalLines: 4, truncated: true });
+    h.files['big.ts@3'] = window('big.ts', 'l3\nl4', { startLine: 3, endLine: 4, totalLines: 4, truncated: false });
+    await renderViewer('big.ts');
+    act(() => Array.from(host.querySelectorAll('button')).find((b) => b.textContent === CODE_LOAD_MORE_LABEL)!.click());
+    await flush();
+    expect(code()).toBe('l3\nl4');
+    // The target branch has a 1-line version of the file: line 3 is past its end.
+    h.files['big.ts@1'] = window('big.ts', 'short');
+    h.files['big.ts@3'] = refusal(400, 'INVALID_ARGUMENT');
+    const socket = h.sockets.at(-1)!;
+    act(() => {
+      socket.onmessage!({ data: JSON.stringify({ kind: 'file:changed', event: 'change', path: 'big.ts', rootId: 'sources', origin: 'external' }) });
+    });
+    await flush(150);
+    await flush(150);
+    expect(viewer().dataset.state).toBe('ready');
+    expect(code()).toBe('short');
+  });
+});
+
 /**
  * 2.1.89 — a root's kind comes from the project's registry (its user roots and
  * capabilities, as the server reports them), never from the id alone: the id

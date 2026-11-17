@@ -123,3 +123,23 @@ describe('GET /api/chat/config — the claude-code catalog', () => {
     });
   });
 });
+
+describe('GET /api/chat/config — the plan posture before the first thread (code-reader-context rev-0001)', () => {
+  const appWith = (contextTypes?: string[]) => {
+    const deps = {
+      chatService: {},
+      agentCredentialService: { getDecrypted: () => null },
+      activeAdapters: new Map(),
+      pendingInputs: new Map(),
+      cwd: os.tmpdir(),
+      roots: [],
+      ...(contextTypes ? { contextTypes } : {}),
+    } as unknown as AgentTurnDeps;
+    return express().use(express.json()).use('/chat', chatRouter(deps));
+  };
+
+  it('serves the posture of the project default value: unavailable when it is code_reader, tracks for chat', async () => {
+    expect((await request(appWith(['code_reader'])).get('/chat/config')).body.defaultPlanPosture).toBe('unavailable');
+    expect((await request(appWith(['chat', 'brief', 'patch', 'ask'])).get('/chat/config')).body.defaultPlanPosture).toBe('tracks');
+  });
+});
