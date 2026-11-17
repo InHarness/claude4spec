@@ -94,14 +94,10 @@
             "patch-api-config",
             "ac-get-api-config-w-projekcie-typu-codeb"
           ],
-          "status": "pending",
-          "rounds": 1,
+          "status": "implemented",
+          "rounds": 2,
           "partial": 0,
-          "only": [
-            {
-              "slug": "patch-api-config"
-            }
-          ],
+          "only": [],
           "uncovered": [
             "patch-api-config"
           ]
@@ -372,7 +368,7 @@
       "anchor": "oq23nb0j"
     }
   ],
-  "iteration": 16,
+  "iteration": 17,
   "entityTypes": [
     {
       "type": "ac",

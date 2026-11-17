@@ -1170,6 +1170,9 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
   });
 
   it('[entity:patch-api-config] [entity:app-config-response] PATCH /config in a Codebase project answers 200 with the required fields and without the `pages`-gated ones', async () => {
+    // The bootstrapped Codebase file may already carry `language` (as `null`): what the
+    // write must leave is the file's own value, not an absent key (M26 `ournm78e`).
+    const before = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as Record<string, unknown>;
     const res = await request(appFor(codebaseCaps)).patch('/config').send({ name: 'renamed', language: 'English' });
     expect(res.status).toBe(200);
     for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in res.body, k).toBe(true);
@@ -1177,9 +1180,13 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     expect(res.body.$schemaVersion).toBe(4);
     // The token is the post-write file's hash.
     expect(res.body.configHash).toBe(configHash(cwd));
-    // `language` is not an active key here: skipped on write, absent in the answer.
+    // `language` is not an active key here: skipped on write without an error, its
+    // value in the file untouched, and absent in the answer.
     for (const k of PAGES_GATED) expect(k in res.body, k).toBe(false);
     const onDisk = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as Record<string, unknown>;
-    expect('language' in onDisk).toBe(false);
+    expect(onDisk.name).toBe('renamed');
+    expect('language' in onDisk).toBe('language' in before);
+    expect(onDisk.language).toEqual(before.language);
+    expect(onDisk.language).not.toBe('English');
   });
 });
