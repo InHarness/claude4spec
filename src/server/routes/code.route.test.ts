@@ -137,8 +137,8 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
   it('[goal:codebase-ui] the server side of the Code accordion: the accordion array has one `Code` accordion over the `sources` root, and that root\'s tree is the code directory (code nodes, exclusions left out)', async () => {
     const acc = await request(app.app).get(`${app.baseUrl}/sidebar-accordions`);
     expect(acc.status).toBe(200);
-    // ASSUMPTION:dev-0902 — the default `pages` user root still stands in the registry beside it.
-    expect(acc.body.data).toEqual(expect.arrayContaining([{ rootId: 'sources', key: 'sources', label: 'Code', path: '' }]));
+    // M61 `9uti5l4s`: no pages, so no `pages` root and no PAGES accordion — the Code accordion alone.
+    expect(acc.body.data).toEqual([{ rootId: 'sources', key: 'sources', label: 'Code', path: '' }]);
     const tree = await request(app.app).get(`${app.baseUrl}/pages/sources`);
     expect(tree.status).toBe(200);
     const files = filePaths(tree.body.tree as PageNode[]);

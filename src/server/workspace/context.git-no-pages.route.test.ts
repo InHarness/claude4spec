@@ -5,6 +5,10 @@
  * keeps them behind `git.enabled`. No host type lacks `pages` in this window,
  * so the host's entries are extended through their module seam (as in
  * `context.pages-capability.route.test.ts`).
+ *
+ * The type carries `code-root`: without `pages` the project has no user root
+ * (M61 `9uti5l4s`), so the repository is detected through the `sources` root
+ * (dir `.`, M28 `mm4bidri`), as in a Codebase project.
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,7 +24,7 @@ const NO_PAGES: ProjectTypeEntry = {
   description: 'd',
   position: 991,
   promptDescription: 'p',
-  capabilities: [],
+  capabilities: ['code-root'],
   onboarding: null,
   starterContent: null,
 };

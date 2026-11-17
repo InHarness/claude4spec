@@ -1301,7 +1301,8 @@ function rewriteToV3(raw: Record<string, unknown>, carried: MigrateV3Result['car
  * `false` (nothing touched) when nothing needed changing; `gitCarried` says the
  * legacy git flag turned git sync ON (the caller says it out loud).
  */
-function rewriteToV4(raw: Record<string, unknown>): { changed: boolean; gitCarried: boolean } {
+function rewriteToV4(raw: Record<string, unknown>, opts: MigrateV4Options = {}): { changed: boolean; gitCarried: boolean } {
+  const pages = opts.pages ?? true;
   // A file from a NEWER claude4spec is not ours to touch. Repairing it would
   // mean re-adding fields that version deliberately dropped and stamping
   // `$schemaVersion` back down to 4 — a silent downgrade. Hand it to readConfig,
@@ -1310,10 +1311,12 @@ function rewriteToV4(raw: Record<string, unknown>): { changed: boolean; gitCarri
     return { changed: false, gitCarried: false };
   }
 
+  // 2.1.89 (M61 `2zv0u219`): a project without the `pages` capability has no
+  // `roots[]` — its absence is the v4 shape, not something to synthesize.
   const alreadyV4 =
     typeof raw.$schemaVersion === 'number' &&
     raw.$schemaVersion >= 4 &&
-    Array.isArray(raw.roots) &&
+    (Array.isArray(raw.roots) || !pages) &&
     !('pagesDir' in raw);
 
   let changed = false;
@@ -1321,7 +1324,7 @@ function rewriteToV4(raw: Record<string, unknown>): { changed: boolean; gitCarri
 
   // Map legacy pagesDir → built-in pages root. Preserve an existing `roots[]` if
   // one is somehow already present (defensive); otherwise synthesize from pagesDir.
-  if (!Array.isArray(raw.roots)) {
+  if (pages && !Array.isArray(raw.roots)) {
     const legacyDir = typeof raw.pagesDir === 'string' && raw.pagesDir.trim() !== '' ? raw.pagesDir : 'pages';
     raw.roots = [builtinPagesRoot(legacyDir)] as unknown as Root[];
     changed = true;
@@ -1371,6 +1374,16 @@ export function migrateConfigToV3(cwd: string): MigrateV3Result {
 }
 
 /**
+ * 2.1.89 (M61 `2zv0u219`): what the v4 migration knows of the project's type.
+ * `pages: false` (a type without the `pages` capability) — no `roots[]` is
+ * synthesized and a missing one is not a pending migration. The caller passes
+ * it (the config module does not read the type registry); default `true`.
+ */
+export interface MigrateV4Options {
+  pages?: boolean;
+}
+
+/**
  * 0.1.96 config v4 migration — runs from the project activation hook right after
  * `migrateConfigToV3`. Maps the legacy `pagesDir` scalar to the built-in `pages`
  * root (with default props), deletes `pagesDir`, and bumps `$schemaVersion` to 4.
@@ -1382,10 +1395,13 @@ export function migrateConfigToV3(cwd: string): MigrateV3Result {
  * flags are unknown fields and stay in the file untouched.) Atomic write;
  * no-op when nothing needed changing.
  */
-export function migrateConfigToV4(cwd: string): { config: NormalizedConfig; migrated: boolean } {
+export function migrateConfigToV4(
+  cwd: string,
+  opts: MigrateV4Options = {},
+): { config: NormalizedConfig; migrated: boolean } {
   const raw = readRawConfigObject(cwd);
   if (raw === null) return { config: readConfig(cwd), migrated: false };
-  const { changed, gitCarried } = rewriteToV4(raw);
+  const { changed, gitCarried } = rewriteToV4(raw, opts);
   if (!changed) return { config: readConfig(cwd), migrated: false };
   // Validate BEFORE writing. A file this migration cannot fully repair (missing
   // `id`, a duplicate root `id`, …) fails to load either way — but it must fail
@@ -1412,10 +1428,10 @@ export function migrateConfigToV4(cwd: string): { config: NormalizedConfig; migr
  * read. A file the migrations could not repair throws the error the activation
  * would throw (a broken project is an error, not «needs activation»).
  */
-export function configMigrationPending(cwd: string): boolean {
+export function configMigrationPending(cwd: string, opts: MigrateV4Options = {}): boolean {
   const raw = readRawConfigObject(cwd);
   if (raw === null) return false;
-  const v4 = rewriteToV4(raw).changed;
+  const v4 = rewriteToV4(raw, opts).changed;
   const v3 = rewriteToV3(raw, {});
   if (!v4 && !v3) return false;
   assertMigratable(raw);

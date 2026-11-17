@@ -41,7 +41,12 @@ import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js
 import { ensureGitignore } from '../../bin/gitignore.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
-import { multiRootViolation } from '../project-types/resolve.js';
+import { multiRootViolation, userRootsFor } from '../project-types/resolve.js';
+
+/** 2.1.89 (M61): the user roots the scopes see — none in a project without `pages`. */
+function scopeRoots(c: NormalizedConfig, capabilities?: ProjectCapabilities): Root[] {
+  return capabilities ? userRootsFor(c.roots, capabilities) : c.roots;
+}
 
 export interface ConfigRouterDeps {
   cwd: string;
@@ -164,7 +169,7 @@ function hardSandboxState(
   cwd: string,
   capabilities?: ProjectCapabilities,
 ): { required: boolean; refused: boolean } {
-  const scope = resolveAgentExecutionScope({ cwd, roots: c.roots, capabilities });
+  const scope = resolveAgentExecutionScope({ cwd, roots: scopeRoots(c, capabilities), capabilities });
   if (!baseOnDenyList(scope.disallowedPaths, cwd)) return { required: false, refused: false };
   const refused =
     !architectureCapabilities(TURN_ARCHITECTURE).pathScope ||
@@ -199,7 +204,7 @@ function baseConfigResponse(
         cwd,
         ...resolveAgentPathScope({
           cwd,
-          roots: new RootRegistry(c.roots, capabilities ? { capabilities } : {}).list(),
+          roots: new RootRegistry(scopeRoots(c, capabilities), capabilities ? { capabilities } : {}).list(),
           allowedPaths: agentAllowedPaths,
           disallowedPaths: agentDisallowedPaths,
         }),

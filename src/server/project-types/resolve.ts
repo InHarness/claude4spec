@@ -103,6 +103,16 @@ export function resolveProjectType(input: ResolveProjectTypeInput): ResolvedProj
 }
 
 /**
+ * 2.1.89 (M61 `9uti5l4s`, `2zv0u219`): the user roots (kind `pages`) a project
+ * has — `roots[]` with the `pages` capability, none without it. The config
+ * loader's default base root never reaches the registry of a project without
+ * pages (a Codebase project has no PAGES accordion and no `pages/` directory).
+ */
+export function userRootsFor<R>(roots: readonly R[], capabilities: ProjectCapabilities): R[] {
+  return capabilities.has(PAGES) ? [...roots] : [];
+}
+
+/**
  * M01 `kt5gesnm` (`roots[]`): without `multi-root` the array carries only the
  * base root's entry — any other entry is an error. `null` = valid.
  */

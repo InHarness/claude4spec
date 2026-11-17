@@ -241,13 +241,19 @@ function lcs(a: readonly string[], b: readonly string[]): Set<string> {
 export class FileSerializer {
   readonly version = FILE_SERIALIZER_VERSION;
 
-  constructor(private pages: MarkdownFileStore) {}
+  /**
+   * 2.1.89: `null` — a detached serializer of a project without a base root
+   * (no `pages` capability, M61): it diffs and snapshots given content, and
+   * has no file of its own to read.
+   */
+  constructor(private pages: MarkdownFileStore | null) {}
 
   /**
    * Read the file from disk and produce a deterministic, byte-faithful
    * snapshot. Reads `content` byte-for-byte (preserves BOM, line endings).
    */
   async snapshot(relPath: string): Promise<FileSnapshotData> {
+    if (!this.pages) throw new Error(`cannot snapshot ${relPath}: the project has no base page root`);
     const abs = path.join(this.pages.root, relPath);
     const raw = await fs.readFile(abs, 'utf-8');
     return this.snapshotFromContent(relPath, raw);
@@ -290,7 +296,7 @@ export class FileSerializer {
     a: FileSnapshotData | null,
     b: FileSnapshotData | null,
     relPath: string,
-    rootId: string = this.pages.rootId,
+    rootId: string = this.pages?.rootId ?? '',
   ): FileDiff {
     const empty: Pick<FileDiff, 'added_sections' | 'removed_sections' | 'modified_sections' | 'moved_sections'> = {
       added_sections: [],

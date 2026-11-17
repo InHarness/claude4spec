@@ -178,7 +178,7 @@ import type { ActiveAdapter, PendingInput } from '../routes/agent-turn.js';
 import { abortAllTurns } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
-import { BRIEFS, ENTITIES, PAGES, multiRootViolation } from '../project-types/resolve.js';
+import { BRIEFS, ENTITIES, PAGES, multiRootViolation, userRootsFor } from '../project-types/resolve.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
 import { moduleGatedBinder, moduleMounted } from '../project-types/module-requirements.js';
 import type { WorkspaceRegistry } from './registry.js';
@@ -456,20 +456,12 @@ async function buildInner(
   // without a journal.
   // 2.1.60: the background build migrates nothing — a pending rewrite is the
   // activation's (M26 `hozcm4w5`), checked here before anything is acquired.
-  if (noProjectWrites) {
-    if (readRenameJournal(cwd) !== null || configMigrationPending(cwd)) {
-      throw new ProjectNeedsActivationError(['config-migration']);
-    }
-  } else {
-    recoverPendingRootRename(cwd);
-    migrateConfigToV4(cwd);
-  }
-  const bootConfig = readConfig(cwd);
   // 2.1.77 (M31 `m31ctx001`, «Zestaw serwisów według typu»): the type from
   // `config.json`, checked against the registry and the copy in the project's
   // record — an unknown type or a mismatch fails the build with that cause
   // (`PROJECT_TYPE_UNKNOWN` / `PROJECT_TYPE_MISMATCH`). The capability set is
-  // fixed for this context's life.
+  // fixed for this context's life. 2.1.89: settled before the migrations — the
+  // v4 one synthesizes `roots[]` only with `pages` (M61 `2zv0u219`).
   const projectRecord = registry.getProject(workspace, projectId);
   const projectTypeResolved = settleProjectType(
     cwd,
@@ -477,13 +469,25 @@ async function buildInner(
     projectRecord ? (projectRecord.projectType ?? null) : undefined,
   );
   const capabilities = projectTypeResolved.capabilities;
+  const migrateV4 = { pages: capabilities.has(PAGES) };
+  if (noProjectWrites) {
+    if (readRenameJournal(cwd) !== null || configMigrationPending(cwd, migrateV4)) {
+      throw new ProjectNeedsActivationError(['config-migration']);
+    }
+  } else {
+    recoverPendingRootRename(cwd);
+    migrateConfigToV4(cwd, migrateV4);
+  }
+  const bootConfig = readConfig(cwd);
+  // 0.1.96: page roots come from config.roots[] — the file and the defaults
+  // alone (2.1.58: no start flag names a root's directory). 2.1.89 (M61
+  // `9uti5l4s`): none without `pages` — the loader's default base root never
+  // reaches the registry of a Codebase project.
+  const effectiveRoots: Root[] = userRootsFor(bootConfig.roots, capabilities);
   {
-    const violation = multiRootViolation(bootConfig.roots, capabilities);
+    const violation = multiRootViolation(effectiveRoots, capabilities);
     if (violation) throw new Error(violation);
   }
-  // 0.1.96: page roots come from config.roots[] — the file and the defaults
-  // alone (2.1.58: no start flag names a root's directory).
-  const effectiveRoots: Root[] = bootConfig.roots;
   // 2.1.8: the ROOT REGISTRY — the user roots above (kind `pages`) plus the five
   // system roots registered in code (plans, briefs, patches, entities, releases),
   // each at its fixed `.claude4spec/<kind>`. No directory is read from a config key.
@@ -677,11 +681,13 @@ async function buildInner(
   // The BASE root's runtime backs the many single-root consumers that still take
   // one PagesService/FileSerializer (release restore, entity reference-tools,
   // current-page fetch, etc.). Selected by the `builtin` flag, never by id.
-  const baseRoot = builtinRoot(effectiveRoots);
-  const pagesRuntime = rootById.get(baseRoot.id)!;
-  const pages = pagesRuntime.pages;
-  const pagesWriter = pagesRuntime.writer;
-  const pageSerializer = pagesRuntime.serializer;
+  // 2.1.89 (M61 `9uti5l4s`): a project without `pages` has no user root, so no
+  // base root either — every consumer below takes `null` as «no pages».
+  const baseRoot = effectiveRoots.length > 0 ? builtinRoot(effectiveRoots) : null;
+  const pagesRuntime = baseRoot ? rootById.get(baseRoot.id)! : null;
+  const pages = pagesRuntime?.pages ?? null;
+  const pagesWriter = pagesRuntime?.writer ?? null;
+  const pageSerializer = pagesRuntime?.serializer ?? new FileSerializer(null);
   const briefsMount = artifactMounts.get('brief')!;
   const patchesMount = artifactMounts.get('patch')!;
   const plansMount = artifactMounts.get('plan')!;
@@ -962,7 +968,7 @@ async function buildInner(
   // every `pages` root) and resolves `@path.md` across all of them — source root,
   // then the builtin root, then `roots[]` order.
   const pagesLinkIndexer = new PagesLinkIndexerService(linkRoots, ws, projectionStatus, {
-    builtinRootId: baseRoot.id,
+    ...(baseRoot ? { builtinRootId: baseRoot.id } : {}),
     rootDirs: new Map(rootRegistry.pages().map((r) => [r.id, r.dir])),
   });
   // M17: page versioning — shared instance; per-root serializer + rootId passed per recordVersion.
@@ -1681,7 +1687,7 @@ async function buildInner(
   const readExposedSkill = async (): Promise<ExposedSkillPackage> => {
     const own = readOwnSkillConfig();
     // 2.1.77 (M52 `ybbal0vf`): a provider by the type's `skill-exposure`, no toggle.
-    if (!capabilities.has('skill-exposure') || own.name === null) {
+    if (!capabilities.has('skill-exposure') || own.name === null || !pages || !baseRoot) {
       throw new Error(`project "${projectId}" is not exposed as a skill`);
     }
     return readExposedPackage(

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import hljs from 'highlight.js/lib/common';
 import { FileCode2 } from 'lucide-react';
 import type { CodeFileResponse } from '../../shared/code-files.js';
-import { API_BASE, ApiError, apiFetch, handle } from '../lib/api-core.js';
+import { ApiError, apiFetch, handle } from '../lib/api-core.js';
 
 /** Texts of the view's alternative states (ui-view `code-viewer`). */
 export const CODE_BINARY_MESSAGE = 'This file is binary and cannot be previewed.';
@@ -24,7 +24,7 @@ export function codeFileKey(rootId: string, path: string, startLine: number): re
 export async function fetchCodeFile(rootId: string, path: string, startLine?: number): Promise<CodeFileResponse> {
   const q = new URLSearchParams({ rootId, path });
   if (startLine !== undefined && startLine > 1) q.set('startLine', String(startLine));
-  return handle<CodeFileResponse>(await apiFetch(`${API_BASE}/code/files?${q.toString()}`));
+  return handle<CodeFileResponse>(await apiFetch(`/api/code/files?${q.toString()}`));
 }
 
 type ViewState = 'loading' | 'binary' | 'too-large' | 'not-found' | 'excluded' | 'error' | 'ready';

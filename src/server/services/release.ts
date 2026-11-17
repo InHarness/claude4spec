@@ -314,7 +314,8 @@ export class ReleaseService {
     private pageSerializer: FileSerializer,
     private rawReader: RawEntityReader,
     private tagsService: TagsService,
-    private pagesService: PagesService,
+    /** 2.1.89: `null` in a project without a base page root (no `pages` capability). */
+    private pagesService: PagesService | null,
     /**
      * M40: resolve the write handle for a root. Restore deliberately writes with
      * `markOrigin`, NOT `suppress` — capture must see the write and record the
@@ -1735,19 +1736,21 @@ export class ReleaseService {
   async restorePage(input: RestorePageInput, _actor: ChangedBy = 'user'): Promise<RestorePageResult> {
     const releaseRow = this.findReleaseRowById(input.releaseId);
     if (!releaseRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${input.releaseId} not found`);
+    const pagesService = this.pagesService;
+    if (!pagesService) throw new DomainError('PAGE_NOT_FOUND', `page '${input.path}' not found: the project has no pages`);
     // 2.1.55: keyed `(rootId, path)` — the same path under another `pages` root
     // is a different file with its own timeline, never this page's past.
-    const target = this.pageVersions.getLatestForPath(input.path, releaseRow.id, this.pagesService.rootId);
+    const target = this.pageVersions.getLatestForPath(input.path, releaseRow.id, pagesService.rootId);
     if (!target || target.op === 'delete') {
       // Snapshot says page didn't exist — delete current file if present.
-      if (await this.pagesService.exists(input.path)) {
+      if (await pagesService.exists(input.path)) {
         // Same as the pages route: through the primitive, chain in-band, so
         // `capture` synthesizes the tombstone from the last recorded version.
-        const records = this.pagesService.records;
+        const records = pagesService.records;
         if (records) await records.remove(input.path, { actor: 'user' });
         else {
-          await this.pagesService.remove(input.path);
-          await this.pageVersions.recordVersion(input.path, 'delete', 'user', undefined, undefined, this.pagesService.rootId);
+          await pagesService.remove(input.path);
+          await this.pageVersions.recordVersion(input.path, 'delete', 'user', undefined, undefined, pagesService.rootId);
         }
         return { path: input.path, op: 'deleted' };
       }
@@ -1755,13 +1758,13 @@ export class ReleaseService {
     }
 
     const data = target.data;
-    const exists = await this.pagesService.exists(input.path);
+    const exists = await pagesService.exists(input.path);
     let currentContent: string | null = null;
     if (exists) {
       try {
         const fs = await import('node:fs/promises');
         const path = await import('node:path');
-        currentContent = await fs.readFile(path.join(this.pagesService.root, input.path), 'utf-8');
+        currentContent = await fs.readFile(path.join(pagesService.root, input.path), 'utf-8');
       } catch {
         currentContent = null;
       }
@@ -1788,13 +1791,13 @@ export class ReleaseService {
      * write-back phase, so it already carries its anchors, and the injector only
      * mints for headings that have none.
      */
-    const records = this.pagesService.records;
+    const records = pagesService.records;
     if (records) {
       await records.write(input.path, { raw: data.content }, { actor: 'user' });
     } else {
       const fsP = await import('node:fs/promises');
       const pathMod = await import('node:path');
-      const abs = pathMod.join(this.pagesService.root, input.path);
+      const abs = pathMod.join(pagesService.root, input.path);
       await fsP.mkdir(pathMod.dirname(abs), { recursive: true });
       await fsP.writeFile(abs, data.content, 'utf-8');
       await this.pageVersions.recordVersion(
@@ -1803,7 +1806,7 @@ export class ReleaseService {
         'user',
         undefined,
         undefined,
-        this.pagesService.rootId,
+        pagesService.rootId,
       );
     }
     return { path: input.path, op };
@@ -1912,9 +1915,9 @@ export class ReleaseService {
       }
     }
 
-    // Pages
-    const targetPagePaths = this.pageVersions.listPathsForRelease(releaseId, this.pagesService.rootId);
-    const allCurrentPaths = new Set(await this.pagesService.listMarkdownFiles());
+    // Pages (2.1.89: none in a project without a base page root)
+    const targetPagePaths = this.pagesService ? this.pageVersions.listPathsForRelease(releaseId, this.pagesService.rootId) : [];
+    const allCurrentPaths = new Set(this.pagesService ? await this.pagesService.listMarkdownFiles() : []);
     const pathsToRestore = new Set([...targetPagePaths, ...allCurrentPaths]);
     for (const path of pathsToRestore) {
       try {

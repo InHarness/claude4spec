@@ -108,7 +108,8 @@ export interface AgentTurnDeps {
   chatService: ChatService;
   /** M05 0.1.62: user's own ANTHROPIC API key, injected per-turn into custom_env. */
   agentCredentialService: AgentCredentialService;
-  pagesService: PagesService;
+  /** The base root's service; `null` in a project without `pages` (2.1.89, M61). */
+  pagesService: PagesService | null;
   /** Resolve a page-root's service by id (for root-aware current-page reads). */
   resolvePagesService?: (rootId: string) => PagesService | undefined;
   tagsService: TagsService;
@@ -1101,9 +1102,9 @@ export async function runAgentTurn(
     // 2.1.9 (M02 `cg80qj0e`): `<current_page>` is a page of a root of kind `pages`
     // only — an open file of another kind is not read for it (`kind` is unset on the
     // positional rigs' services, which are `pages`).
-    const currentRootKind = currentPageService.kind ?? PAGES_KIND;
+    const currentRootKind = currentPageService?.kind ?? PAGES_KIND;
     let currentPageBody: string | null = null;
-    if (carriesCurrentPage && currentPage && currentRootKind === PAGES_KIND) {
+    if (currentPageService && carriesCurrentPage && currentPage && currentRootKind === PAGES_KIND) {
       try {
         const page = await currentPageService.read(currentPage);
         currentPageBody = page.body;
@@ -1310,7 +1311,7 @@ export async function runAgentTurn(
       currentPagePath: currentPage,
       // rootId of the service the page was actually read from (viewed root, or the
       // 'pages' fallback) — rendered into the `<current_page root="…">` context.
-      currentPageRootId: currentPageService.rootId,
+      currentPageRootId: currentPageService?.rootId,
       currentPageRootKind: currentRootKind,
       currentPageBody,
       currentSkill,

@@ -22,6 +22,7 @@ import {
   PAGES,
   multiRootViolation,
   readFileProjectType,
+  userRootsFor,
   resolveProjectType,
   type ResolvedProjectType,
 } from '../project-types/resolve.js';
@@ -268,22 +269,27 @@ export function backgroundActivationSteps(
   refuseNonProjectDir(cwd);
   refuseNestedProject(registry, workspace, project);
   const needs: ActivationNeed[] = [];
-  if (!fs.existsSync(configPath(cwd))) needs.push('config-missing');
-  else if (readRenameJournal(cwd) !== null || configMigrationPending(cwd)) needs.push('config-migration');
+  // 2.1.77 (step 3): an unknown type, or one that disagrees with the copy in the
+  // workspace record, ends the build in the error state with that cause.
+  // 2.1.89: settled before the migration check — whether a missing `roots[]` is
+  // pending depends on the `pages` capability (M61 `2zv0u219`).
+  const type = fs.existsSync(configPath(cwd)) ? settleProjectType(cwd, undefined, project.projectType ?? null) : null;
+  if (type === null) needs.push('config-missing');
+  else if (readRenameJournal(cwd) !== null || configMigrationPending(cwd, { pages: type.capabilities.has(PAGES) }))
+    needs.push('config-migration');
   if (legacyDbToMove(registry, cwd, project.id) !== null) needs.push('legacy-db');
-  if (needs.length > 0) return { state: 'needs-activation', needs };
+  if (type === null || needs.length > 0) return { state: 'needs-activation', needs };
 
   // Step 3: the file is validated (malformed JSON / a type mismatch throws);
   // step 5: the registry's roots — collisions refused before anything else.
   const config = readConfig(cwd);
-  // 2.1.77 (step 3): an unknown type, or one that disagrees with the copy in the
-  // workspace record, ends the build in the error state with that cause.
-  const type = settleProjectType(cwd, undefined, project.projectType ?? null);
-  const { errors } = validateRootDirs(config.roots);
+  // 2.1.89 (M61): without `pages` the project has no user roots at all.
+  const userRoots = userRootsFor(config.roots, type.capabilities);
+  const { errors } = validateRootDirs(userRoots);
   if (errors.length > 0) throw new Error(errors[0]);
-  const multiRoot = multiRootViolation(config.roots, type.capabilities);
+  const multiRoot = multiRootViolation(userRoots, type.capabilities);
   if (multiRoot) throw new Error(multiRoot);
-  createRegistryRootDirs(cwd, new RootRegistry(config.roots, { capabilities: type.capabilities }).list(), type.capabilities);
+  createRegistryRootDirs(cwd, new RootRegistry(userRoots, { capabilities: type.capabilities }).list(), type.capabilities);
   return { state: 'ready', config };
 }
 
@@ -412,7 +418,7 @@ export function activateProjectDir(
   // those steps rewrites, so reading it before them gives the same answer.
   const type = settleProjectType(cwd, inputs.inputType, inputs.copyType);
   recoverPendingRootRename(cwd);
-  migrateConfigToV4(cwd);
+  migrateConfigToV4(cwd, { pages: type.capabilities.has(PAGES) });
   const { carried } = migrateConfigToV3(cwd);
   registry.carryDefaults(workspace.name, carried);
   // 2.1.89 (M01 `hbib9dy0`, steps 4–6): the `pages` capability decides the
@@ -422,11 +428,14 @@ export function activateProjectDir(
   const { created: configCreated, path: configFilePath, config } = loadOrCreateConfig(cwd, type.entry.slug, {
     pages: hasPages,
   });
+  // 2.1.89 (M61 `9uti5l4s`): without `pages`, no user root — the loader's
+  // default base root does not reach the registry (no `pages/` directory).
+  const userRoots = userRootsFor(config.roots, type.capabilities);
   // M01 `kt5gesnm`: without `multi-root`, `roots[]` carries only the base root.
-  const multiRoot = multiRootViolation(config.roots, type.capabilities);
+  const multiRoot = multiRootViolation(userRoots, type.capabilities);
   if (multiRoot) throw new Error(multiRoot);
 
-  const rootRegistry = new RootRegistry(config.roots, { capabilities: type.capabilities });
+  const rootRegistry = new RootRegistry(userRoots, { capabilities: type.capabilities });
   ensureGitignore(cwd, { roots: rootRegistry.list(), gitEnabled: config.git.enabled });
   // 2.1.8 (M31 bootstrap): activation creates the directory of EVERY registry
   // root — the user roots (`kind: pages`) and the system roots, none of the
