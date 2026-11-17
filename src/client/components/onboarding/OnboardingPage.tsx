@@ -89,7 +89,7 @@ export function OnboardingPage() {
       if (config.writingStyle !== null) setWritingStyle(config.writingStyle);
       setLanguage(config.language);
       setConversationalLanguage(config.agent?.conversationalLanguage ?? null);
-      const baseRoot = config.roots.find((r) => r.builtin);
+      const baseRoot = config.roots?.find((r) => r.builtin);
       setPagesDir(baseRoot?.dir ?? '');
       setRootId(baseRoot?.id ?? '');
       setHydrated(true);

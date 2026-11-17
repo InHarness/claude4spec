@@ -83,7 +83,8 @@ async function render(projectType: string, capabilities: string[]) {
     name: 'My Project',
     projectType,
     capabilities,
-    roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+    // The server strips the `pages`-gated `roots` key from a project without `pages`.
+    ...(capabilities.includes('pages') ? { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] } : {}),
     configHash: 'h',
     writingStyle: null,
     language: null,

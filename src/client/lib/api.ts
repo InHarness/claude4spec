@@ -196,6 +196,8 @@ export interface ConfigResponse {
    * 2.1.8: the USER roots only (kind `pages`, `{ id, name, dir, builtin }`). The
    * system roots (plans, briefs, patches, entities, releases) are fixed in code
    * (`src/shared/root-kinds.ts`) and never part of this response.
+   *
+   * 2.1.89: absent on the wire without `pages`; `configApi` fills `[]` (`withRoots`).
    */
   roots: Root[];
   writingStyle: string | null;
@@ -381,17 +383,31 @@ export interface RenameRootResponse {
   configHash: string;
 }
 
+/** `ConfigResponse` as the server sends it: `roots` is a `pages`-gated key, stripped without `pages`. */
+type WireConfigResponse = Omit<ConfigResponse, 'roots'> & { roots?: Root[] };
+
+/**
+ * 2.1.89: a project without `pages` (e.g. `codebase`) gets no `roots` key — the
+ * server strips it as inactive. The client reads it as "no user roots", so every
+ * consumer keeps the `Root[]` contract.
+ */
+export function withRoots(body: WireConfigResponse): ConfigResponse {
+  return { ...body, roots: body.roots ?? [] };
+}
+
 export const configApi = {
   async get(): Promise<ConfigResponse> {
-    return handle<ConfigResponse>(await apiFetch('/api/config'));
+    return withRoots(await handle<WireConfigResponse>(await apiFetch('/api/config')));
   },
   async patch(input: ConfigPatch): Promise<ConfigResponse> {
-    return handle<ConfigResponse>(
-      await apiFetch('/api/config', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      }),
+    return withRoots(
+      await handle<WireConfigResponse>(
+        await apiFetch('/api/config', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+        }),
+      ),
     );
   },
   /**

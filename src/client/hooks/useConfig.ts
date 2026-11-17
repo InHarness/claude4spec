@@ -7,7 +7,7 @@ import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
 import { recordRootRename } from '../state/rootRenames.js';
 import { setEditorEntitiesCapability } from '../tiptap/contextSpec.js';
 import { setProjectRegistry } from '../lib/root-kind.js';
-import { hasBriefsCapability, hasEntitiesCapability } from '../lib/capabilities.js';
+import { hasBriefsCapability, hasEntitiesCapability, hasPagesCapability } from '../lib/capabilities.js';
 
 /**
  * M31: fields that rebuild the project context server-side (the PATCH handler
@@ -61,6 +61,16 @@ export function useHasBriefs(): boolean {
 export function useHasEntities(): boolean {
   const { data: config } = useConfig();
   return hasEntitiesCapability(config?.capabilities);
+}
+
+/**
+ * 2.1.89 (M28 `q0ez9vkq`) — the project has the capability `pages` (the page
+ * modules: todos M08, page links M14, …). `capabilities` absent = present
+ * (`hasPagesCapability`).
+ */
+export function useHasPages(): boolean {
+  const { data: config } = useConfig();
+  return hasPagesCapability(config?.capabilities);
 }
 
 /**

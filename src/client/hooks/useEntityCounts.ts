@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiFetch, handle } from '../lib/api-core.js';
 import type { EntityCountsResponse } from '../../shared/entities.js';
+import { useHasEntities } from './useConfig.js';
 
 /**
  * The query key of the entity counts map. 2.1.65 (M13 `m13ui000`): it sits
@@ -21,10 +22,13 @@ export const ENTITY_COUNTS_KEY = ['entities', 'counts'] as const;
  * each type entry, the number this map holds for it.
  */
 export function useEntityCounts() {
+  // 2.1.77 (M13 `pmm7cm4c`): `/entities` is not mounted without `entities` — 404.
+  const enabled = useHasEntities();
   return useQuery({
     queryKey: ENTITY_COUNTS_KEY,
     queryFn: async () => handle<EntityCountsResponse>(await apiFetch('/api/entities/counts')),
     select: (response: EntityCountsResponse): Record<string, number> => response.counts,
     staleTime: 30_000,
+    enabled,
   });
 }

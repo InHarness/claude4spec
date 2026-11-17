@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { pageLinksApi } from '../lib/api.js';
+import { useHasPages } from './useConfig.js';
 
 export function usePageLinks() {
   return useQuery({
@@ -14,10 +15,13 @@ export function usePageLinks() {
 }
 
 export function usePageLinksCounts() {
+  // 2.1.89: M14 is not mounted without `pages` — its routes answer 404.
+  const enabled = useHasPages();
   return useQuery({
     queryKey: ['pageLinks', 'counts'],
     queryFn: () => pageLinksApi.counts(),
     staleTime: 30_000,
+    enabled,
   });
 }
 
