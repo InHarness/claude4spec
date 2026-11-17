@@ -1,1 +1,0 @@
-{"role":"implementer","unit":"u1-m26-config-identity","packetBytes":72000,"portions":[{"name":"u1-m26-config-identity/p1-l4-l17","layers":["L4","L10","L17"],"slugs":["app-config-response","get-api-config","patch-api-config","ac-get-api-config-w-projekcie-typu-codeb"]}],"deviations":[]}

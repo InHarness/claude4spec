@@ -1,1 +1,0 @@
-{"role":"implementer","status":"progressed","release":"2.1.90","unit":"u1-m26-config-identity","portion":"u1-m26-config-identity/p1-l4-l17","claimed":["app-config-response","get-api-config","patch-api-config","ac-get-api-config-w-projekcie-typu-codeb"],"deviations":[],"stubsOpened":[],"stubsClosed":[],"stoppedEarly":false}
