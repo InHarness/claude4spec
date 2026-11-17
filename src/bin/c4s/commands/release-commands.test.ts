@@ -18,7 +18,7 @@ import { runReleaseList } from './release-list.js';
 import { runReleaseShow } from './release-show.js';
 import { runReleaseDiff } from './release-diff.js';
 
-const CONFIG = { name: 'test-project', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} };
+const CONFIG = { name: 'test-project', $schemaVersion: 4, configHash: 'sha256:test', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} };
 
 describe('c4s release commands (2.1.11)', () => {
   let registryDir: string;

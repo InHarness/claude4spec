@@ -20,6 +20,8 @@ const VALID_CONFIG = {
   entitiesDir: 'entities',
   writingStyle: null,
   onboarding: {},
+  $schemaVersion: 4,
+  configHash: 'sha256:test',
 };
 
 /** Routes /config then /frontmatter by URL, recording each request's method + body. */

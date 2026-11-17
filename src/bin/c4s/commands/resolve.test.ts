@@ -39,7 +39,7 @@ const expansion: ExpansionContext = {
   pageTitle: () => null,
 };
 
-const CONFIG = { name: 'test-project', roots: [{ id: 'pages', dir: 'pages' }], writingStyle: null, onboarding: {} };
+const CONFIG = { name: 'test-project', $schemaVersion: 4, configHash: 'sha256:test', roots: [{ id: 'pages', dir: 'pages' }], writingStyle: null, onboarding: {} };
 
 describe('c4s resolve — delegation to the M19 expansion core', () => {
   let registryDir: string;

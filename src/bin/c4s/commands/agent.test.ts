@@ -177,7 +177,7 @@ describe('c4s agent --ct patch --patch — the command surface', () => {
       vi.fn(async (url: string) => {
         urls.push(String(url));
         const reply = (body: unknown) => ({ status: 200, ok: true, json: async () => body });
-        if (String(url).endsWith('/config')) return reply({ name: 'peer', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} });
+        if (String(url).endsWith('/config')) return reply({ name: 'peer', $schemaVersion: 4, configHash: 'sha256:test', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} });
         if (String(url).endsWith('/threads')) return reply({ data: { threadId: 'T-patch' } });
         return reply({ threadId: 'T-patch', answer: 'done', messages: [] });
       }),
@@ -217,7 +217,7 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
         const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
         calls.push({ url: String(url), body });
         const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
-        if (String(url).endsWith('/config')) return reply(200, { name: 'peer', roots: [], writingStyle: null, onboarding: {} });
+        if (String(url).endsWith('/config')) return reply(200, { name: 'peer', $schemaVersion: 4, configHash: 'sha256:test', roots: [], writingStyle: null, onboarding: {} });
         if (String(url).endsWith('/briefs')) {
           return reply(201, { data: { path: 'current-brief.md', threads: [{ id: 'T-brief' }] } });
         }
@@ -319,7 +319,7 @@ describe('c4s agent — the default value and --plan in a project without plans 
       vi.fn(async (url: string) => {
         urls.push(String(url));
         const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
-        if (String(url).endsWith('/config')) return reply(200, { name: 'peer', roots: [], writingStyle: null, onboarding: {} });
+        if (String(url).endsWith('/config')) return reply(200, { name: 'peer', $schemaVersion: 4, configHash: 'sha256:test', roots: [], writingStyle: null, onboarding: {} });
         // No plans in this project: the attach route is not mounted.
         return reply(404, { error: { code: 'NOT_FOUND', message: 'no route' } });
       }),
@@ -328,5 +328,51 @@ describe('c4s agent — the default value and --plan in a project without plans 
     await expect(run(['agent', 'msg', '--plan', 'p.md', ...SERVER])).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(urls.some((u) => /\/artifacts\/plan\/p\.md\/threads$/.test(u))).toBe(true);
     expect(urls.some((u) => u.endsWith('/ask'))).toBe(false);
+  });
+});
+
+/**
+ * 2.1.90 (M11 `euyb84yv`) — the health-check fingerprint is the identity triple
+ * of the config read, so a codebase project (whose read carries no `roots` and
+ * no `writingStyle`) is recognized and the turn family founds its thread.
+ */
+describe('c4s agent — a codebase-type project (2.1.90)', () => {
+  const run = (argv: string[]) => runAgentCmd(parseArgs(argv));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('[ac:ac-komenda-tury-c4s-agent-na-projekt-typ] `c4s agent` on a codebase project whose config read carries neither roots nor writingStyle passes the health-check and founds a thread (create-thread)', async () => {
+    const CODEBASE_CONFIG = { name: 'code', $schemaVersion: 4, configHash: 'sha256:codebase', onboarding: { completed: true } };
+    expect(CODEBASE_CONFIG).not.toHaveProperty('roots');
+    expect(CODEBASE_CONFIG).not.toHaveProperty('writingStyle');
+    const calls: Array<{ method: string; url: string }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: { method?: string }) => {
+        calls.push({ method: init?.method ?? 'GET', url: String(url) });
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        if (String(url).endsWith('/config')) return reply(200, CODEBASE_CONFIG);
+        if (String(url).endsWith('/threads')) return reply(201, { data: { id: 'T-code' } });
+        return reply(200, { threadId: 'T-code', answer: 'done', messages: [] });
+      }),
+    );
+    let out = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      out += String(chunk);
+      return true;
+    });
+
+    await run(['agent', 'msg', '--server', 'http://localhost:9999', '--project', 'code']);
+
+    // The health-check ran first and did not refuse …
+    expect(calls[0]!.url).toBe('http://localhost:9999/api/projects/code/config');
+    // … then create-thread founded the thread the turn ran in.
+    const createIdx = calls.findIndex((c) => c.method === 'POST' && /\/api\/projects\/code\/threads$/.test(c.url));
+    expect(createIdx).toBeGreaterThan(0);
+    const askIdx = calls.findIndex((c) => /\/api\/projects\/code\/threads\/T-code\/ask$/.test(c.url));
+    expect(askIdx).toBeGreaterThan(createIdx);
+    expect(JSON.parse(out)).toMatchObject({ threadId: 'T-code', answer: 'done' });
   });
 });

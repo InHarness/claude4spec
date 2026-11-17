@@ -18,7 +18,7 @@ import { WorkspaceRegistry } from '../../../server/workspace/registry.js';
 import { __resetDelegateTargets } from '../delegate.js';
 import { runPlugins } from './plugins.js';
 
-const CONFIG = { name: 'test-project', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} };
+const CONFIG = { name: 'test-project', $schemaVersion: 4, configHash: 'sha256:test', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} };
 
 describe('c4s plugins reports the server host\'s loader', () => {
   let registryDir: string;

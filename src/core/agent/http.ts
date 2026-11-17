@@ -258,7 +258,8 @@ export async function confirmRemoteProject(
 
 /**
  * M31 identity health-check: `GET /api/projects/<id>/config` must answer with a
- * claude4spec v3 config shape. Five disjoint outcomes:
+ * claude4spec config shape (`isConfigShape`: the `name` / `$schemaVersion` /
+ * `configHash` triple, 2.1.90). Five disjoint outcomes:
  *   connection refused              → SERVER_NOT_RUNNING
  *   not a c4s shape                 → SERVER_NOT_RECOGNIZED
  *   404 with a c4s envelope         → PROJECT_NOT_IN_WORKSPACE
@@ -332,19 +333,21 @@ function isC4sErrorEnvelope(body: unknown): boolean {
 }
 
 /**
- * M31/0.1.96 shape — no port/mode; `roots[]` (was `pagesDir`). 2.1.8: the
- * `*Dir` keys left the response (system roots are fixed in code), so
- * `entitiesDir` is no longer part of the fingerprint.
+ * 2.1.90 (M11 `euyb84yv`) — the identity fingerprint is the triple the config
+ * read guarantees in EVERY project type (M26 `ournm78e`, DTO
+ * `app-config-response`): a JSON object with `name` (string), `$schemaVersion`
+ * (number) and `configHash` (string). Capability-gated keys (`roots`,
+ * `writingStyle`, …) are not part of it — a codebase project answers without
+ * them, and their absence means "no such capability", not "a foreign process".
+ * Values beyond the types are not checked and extra keys do not break it.
  */
-function isConfigShape(body: unknown): boolean {
-  if (!body || typeof body !== 'object') return false;
+export function isConfigShape(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
   const c = body as Record<string, unknown>;
   return (
     typeof c.name === 'string' &&
-    Array.isArray(c.roots) &&
-    'writingStyle' in c &&
-    !!c.onboarding &&
-    typeof c.onboarding === 'object'
+    typeof c.$schemaVersion === 'number' &&
+    typeof c.configHash === 'string'
   );
 }
 

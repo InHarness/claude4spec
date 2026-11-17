@@ -40,6 +40,8 @@ const CONFIG = {
   entitiesDir: 'entities',
   writingStyle: null,
   onboarding: {},
+  $schemaVersion: 4,
+  configHash: 'sha256:test',
 };
 
 describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family delegates', () => {

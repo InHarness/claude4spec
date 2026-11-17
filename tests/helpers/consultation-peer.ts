@@ -46,6 +46,12 @@ export async function startConsultationPeer(
      * the peer directory, so a test can stand a plans root inside it.
      */
     planService?: (dir: string) => { rootDir: string; listPlans(): Array<{ path: string; hash: string }> };
+    /**
+     * 2.1.90 — the body of the peer's config read (the health check). Default: a
+     * `spec` project's read. A `codebase` peer answers without the `pages`-gated
+     * keys (`roots`, `writingStyle`, `language`).
+     */
+    configBody?: Record<string, unknown>;
   } = {},
 ): Promise<ConsultationPeer> {
   const projectId = opts.projectId ?? 'peer';
@@ -66,7 +72,16 @@ export async function startConsultationPeer(
 
   const app = express().use(express.json());
   app.get(`/api/projects/${projectId}/config`, (_req, res) => {
-    res.json({ name: projectId, roots: [], writingStyle: null, onboarding: {} });
+    res.json(
+      opts.configBody ?? {
+        name: projectId,
+        $schemaVersion: 4,
+        configHash: 'sha256:peer',
+        roots: [],
+        writingStyle: null,
+        onboarding: { completed: true },
+      },
+    );
   });
   app.use(`/api/projects/${projectId}/threads`, threadsRouter(deps));
 

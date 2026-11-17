@@ -26,6 +26,8 @@ const CONFIG = {
   entitiesDir: 'entities',
   writingStyle: null,
   onboarding: {},
+  $schemaVersion: 4,
+  configHash: 'sha256:test',
 };
 
 describe('c4s skills registry commands (0.2.99)', () => {

@@ -115,4 +115,30 @@ describe('c4s-tools.ask and c4s ask — one engine, the consultation entry (2.1.
     expect(peer.threads()).toHaveLength(0);
     expect(turnMock).not.toHaveBeenCalled();
   });
+
+  it('[ac:ac-narzedzie-mcp-ask-na-projekt-typu-cod] MCP `ask` on a codebase-type project passes the health-check and founds a thread (create-thread)', async () => {
+    await peer.close();
+    // A codebase project's config read: the identity triple and `onboarding`,
+    // none of the `pages`-gated keys (`roots`, `writingStyle`, `language`).
+    peer = await startConsultationPeer({
+      projectId: 'peer',
+      configBody: { name: 'peer', $schemaVersion: 4, configHash: 'sha256:codebase', onboarding: { completed: true } },
+    });
+    const registry = new WorkspaceRegistry(home);
+    registry.registerProject(
+      registry.selectOrCreate({ name: 'ws-codebase', port: peer.port }),
+      path.join(home, 'projects-codebase', 'peer'),
+    );
+    workspace = 'ws-codebase';
+
+    const res = await mcpAsk({ message: 'Where is the config route?', project: peer.projectId });
+    // Not refused by the health-check …
+    expect(res.isError).toBe(false);
+    expect(res.body.code).toBeUndefined();
+    // … and the peer founded exactly one thread, the one the answer names.
+    const threads = peer.threads();
+    expect(threads).toHaveLength(1);
+    expect(res.body.threadId).toBe(threads[0]!.id);
+    expect(turnMock).toHaveBeenCalledTimes(1);
+  });
 });

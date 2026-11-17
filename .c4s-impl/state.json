@@ -258,13 +258,31 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u2-m11-health-check/p1-l14",
+          "layers": [
+            "L14"
+          ],
+          "slugs": [
+            "ac-przed-tura-runagent-wykonuje-health-ch",
+            "ac-health-check-komendy-server-delegatin",
+            "ac-komenda-tury-c4s-agent-na-projekt-typ",
+            "ac-narzedzie-mcp-ask-na-projekt-typu-cod"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "93966ccce0de5caeb2cfa51cc3cceb088ae18c8e",
+      "baseCommit": "93966ccce0de5caeb2cfa51cc3cceb088ae18c8e",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }
@@ -283,7 +301,7 @@
       "units": [
         "u2-m11-health-check"
       ],
-      "startCommit": null
+      "startCommit": "93966ccce0de5caeb2cfa51cc3cceb088ae18c8e"
     }
   ],
   "conventions": [
@@ -348,7 +366,7 @@
       "anchor": "oq23nb0j"
     }
   ],
-  "iteration": 10,
+  "iteration": 15,
   "entityTypes": [
     {
       "type": "ac",

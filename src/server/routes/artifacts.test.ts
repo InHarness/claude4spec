@@ -1051,7 +1051,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
           const route = String(url).replace(/^http:\/\/localhost:9999\/api\/projects\/peer/, '/api');
           const reply = (status: number, body: unknown) => ({ status, ok: status < 400, json: async () => body });
-          if (route === '/api/config') return reply(200, { name: 'peer', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} });
+          if (route === '/api/config') return reply(200, { name: 'peer', $schemaVersion: 4, configHash: 'sha256:test', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} });
           const ask = /^\/api\/threads\/([^/]+)\/ask$/.exec(route);
           if (ask) {
             asks.push(decodeURIComponent(ask[1]!));

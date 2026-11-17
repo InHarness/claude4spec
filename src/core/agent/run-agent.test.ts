@@ -34,6 +34,8 @@ const VALID_CONFIG = {
   entitiesDir: 'entities',
   writingStyle: null,
   onboarding: {},
+  $schemaVersion: 4,
+  configHash: 'sha256:test',
 };
 
 /**

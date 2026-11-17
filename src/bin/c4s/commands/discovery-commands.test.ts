@@ -75,6 +75,8 @@ const CONFIG = {
   roots: [{ id: 'pages', dir: 'pages' }],
   writingStyle: null,
   onboarding: {},
+  $schemaVersion: 4,
+  configHash: 'sha256:test',
 };
 
 describe('discovery commands on the CLI', () => {
@@ -843,7 +845,7 @@ describe('discovery commands on the CLI', () => {
    * says it BEFORE trying the operation.
    */
   describe('no server', () => {
-    it('[ac:ac-przed-tura-runagent-wykonuje-health-ch] answers SERVER_NOT_RUNNING from the health-check, not from the operation', async () => {
+    it('[section:euyb84yv] answers SERVER_NOT_RUNNING from the health-check, not from the operation', async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
       __resetDelegateTargets();
       await expect(runCatalog(args('catalog'))).rejects.toMatchObject({
