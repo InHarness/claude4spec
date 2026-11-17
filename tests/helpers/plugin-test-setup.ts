@@ -120,9 +120,10 @@ export async function createPluginTestApp(
   /**
    * `projectType` — 2.1.77: the type of the harness project, given on the
    * new-project path (absent = `spec`), so a suite can build the context of a
-   * type without some capability.
+   * type without some capability. `beforeBuild` — 2.1.89: runs on the bootstrapped
+   * project directory before the context is built (e.g. a hand edit of `config.json`).
    */
-  opts: { fsEvents?: boolean; projectType?: string } = {},
+  opts: { fsEvents?: boolean; projectType?: string; beforeBuild?: (cwd: string) => void } = {},
 ): Promise<PluginTestApp> {
   installPluginRuntimeResolver();
 
@@ -164,6 +165,7 @@ export async function createPluginTestApp(
     const cwd = path.join(tmp, 'project');
     const { project } = bootstrapProject(registry, workspace, cwd, undefined, opts.projectType ?? 'spec');
     workspace = registry.getWorkspace(HARNESS_WORKSPACE) ?? workspace;
+    opts.beforeBuild?.(project.cwd);
 
     // Captured broadcasts: the project's room (services, routes, the crud door)
     // and the file-watch runtime's events, in arrival order.

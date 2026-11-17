@@ -22,15 +22,16 @@ function refusal(fn: () => unknown): ProjectTypeRegistryError {
 }
 
 describe('M57 L19 — capability registry (2.1.77)', () => {
-  it('the host registry is the sum of the owners’ declarations: entities (M13), briefs (M21), multi-root (M01), skill-exposure (M52)', () => {
+  it('the host registry is the sum of the owners’ declarations: pages (M02), entities (M13), briefs (M21), multi-root (M01), skill-exposure (M52); 2.1.89 — the last four depend on pages', () => {
     const reg = hostCapabilityRegistry();
     expect(reg.list().map((d) => [d.name, d.owner, d.dependsOn])).toEqual([
-      ['entities', 'M13', []],
-      ['briefs', 'M21', []],
-      ['multi-root', 'M01', []],
-      ['skill-exposure', 'M52', []],
+      ['pages', 'M02', []],
+      ['entities', 'M13', ['pages']],
+      ['briefs', 'M21', ['pages']],
+      ['multi-root', 'M01', ['pages']],
+      ['skill-exposure', 'M52', ['pages']],
     ]);
-    expect(HOST_CAPABILITY_DECLARATIONS).toHaveLength(4);
+    expect(HOST_CAPABILITY_DECLARATIONS).toHaveLength(5);
   });
 
   it('[ac:ac-deklaracje-mozliwosci-tworzace-cykl-z] capability declarations forming a dependency cycle are refused with PROJECT_TYPE_REGISTRY_INVALID naming the declaration', () => {

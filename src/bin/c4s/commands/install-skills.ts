@@ -14,6 +14,7 @@ import {
   type SkillSlug,
 } from '../../../server/external-skills/external-skills-service.js';
 import type { CliCommandContribution } from '../registry.js';
+import { moduleMounted } from '../../../server/project-types/module-requirements.js';
 
 /**
  * 0.1.104 M22 — writes the on-demand external skills into a CODE repo's
@@ -58,6 +59,11 @@ export async function runInstallSkills(args: ParsedArgs): Promise<void> {
       workspace: args.workspace,
     });
     ctx = buildExternalSkillContext(project, workspace, undefined, typeCapabilities(project.projectType));
+  }
+  // 2.1.89 (M22 `me0mgrms`, L19 `Moduł wymaga`): M22 exists only with `pages` —
+  // a project without it has no external skills to install, so nothing is written.
+  if (!moduleMounted(ctx.capabilities, 'M22')) {
+    throw new CliError('INVALID_ARGS', "the project has no external skills — its type lacks the capability 'pages'");
   }
   // 2.1.77 (M22 `8tvwx2ry`): the selectable slugs are the project's skills — without
   // `briefs`, `brief-implementer` is an unknown slug.

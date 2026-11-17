@@ -305,3 +305,20 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     expect(parseLines('  /a/b  \n\n /c \n   \n')).toEqual(['/a/b', '/c']);
   });
 });
+
+/**
+ * 2.1.89 (L19 `Moduł wymaga`): M15's writing-style element, M22's agent skills and
+ * M12's MCP connection exist only with `pages` — a project without it has none
+ * of them on its active page.
+ */
+describe('/settings elements of the modules that require `pages` (2.1.89)', () => {
+  const ids = (caps: readonly string[]) =>
+    assembleSettings(staticSettingsContributions(), 'project', new Set(caps)).flatMap((c) => c.elements.map((e) => e.id));
+
+  it('[goal:pages-capability] without `pages` there is no writing-style, agent-skills or mcp-connection element; with it all three are there', () => {
+    const none = ids([]);
+    for (const id of ['writing-style', 'agent-skills', 'mcp-connection']) expect(none, id).not.toContain(id);
+    const withPages = ids(['pages']);
+    for (const id of ['writing-style', 'agent-skills', 'mcp-connection']) expect(withPages, id).toContain(id);
+  });
+});

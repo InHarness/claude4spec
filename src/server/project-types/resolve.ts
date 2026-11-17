@@ -22,6 +22,8 @@ export class ProjectTypeError extends Error {
   }
 }
 
+/** The `pages` capability (M02 `6h6zkenb`, 2.1.89). */
+export const PAGES = 'pages';
 /** The `multi-root` capability (M01 `9t587fj1`). */
 export const MULTI_ROOT = 'multi-root';
 /** The `entities` capability (M01 `hbib9dy0`). */

@@ -135,6 +135,12 @@ export interface AgentTurnDeps {
    */
   hasBriefs?: boolean;
   /**
+   * 2.1.89 (L19 `Moduł wymaga`): the project's capability set, read by the
+   * servers' mount conditions — M46 `tu1lzvra`: without `pages` the turn has no
+   * `transagent-tools` and no dispatcher. Absent (rigs) = every module mounted.
+   */
+  capabilities?: ReadonlySet<string>;
+  /**
    * 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): the project's type slug — the
    * `type` attribute of `<project>` and the entry `<project_type>` reads its
    * prompt description from. Absent (rigs) = `spec`.
@@ -200,6 +206,7 @@ export interface AgentTurnDeps {
 
 import { ALLOWED_MODELS, type Model } from './models.js';
 import { TOOL_RESULT_CEILING_TOKENS } from '../discovery/budget.js';
+import { moduleMounted } from '../project-types/module-requirements.js';
 export { ALLOWED_MODELS, type Model };
 
 export interface PendingInput {
@@ -1112,8 +1119,13 @@ export async function runAgentTurn(
         ? currentSkillOf(currentPage, (slug) => deps.skillRegistry.winnerOf(slug))
         : null;
 
+    // 2.1.89 (L19 `Moduł wymaga`): a module the project's capability set does not
+    // mount contributes no block — M10 no `<current_plan>`, M15 no
+    // `<project_writing_skill>` (M05 `9nf8klq0`: the style slot is empty).
+    // Capabilities absent (rigs) = every module mounted.
+    const turnMounts = (module: string) => !deps.capabilities || moduleMounted(deps.capabilities, module);
     let currentPlan: Plan | null = null;
-    if (carriesCurrentPlan) {
+    if (carriesCurrentPlan && turnMounts('M10')) {
       try {
         currentPlan = await deps.planService.getByThread(thread.id);
       } catch (err) {
@@ -1149,7 +1161,7 @@ export async function runAgentTurn(
       : null;
     const promptConfig = session?.promptConfig ?? captureThreadPromptConfig(cfg);
     const { listing: availableSkills, writingStyle: writingStyleSkill } =
-      deps.skillResolver.resolveForContext(thread.contextType, { writingStyle: promptConfig.writingStyle });
+      deps.skillResolver.resolveForContext(thread.contextType, { writingStyle: turnMounts('M15') ? promptConfig.writingStyle : null });
 
     // 0.1.90 (M05): agent FS path scope, read per-turn (hot-reload, same as
     // conversationalLanguage). The resolver folds in the implicit base (each root
@@ -1209,7 +1221,10 @@ export async function runAgentTurn(
     // identical across every execute of this turn.
     // 2.1.88: built only when the turn mounts the server — the same decision
     // `assembleTurnMcpServers` makes (row names it, owner's condition holds, M46 `exchr4q9`).
-    const transagentDispatcher = turnServerNames(ctx, { parentThreadId: thread.parentThreadId ?? null }).has(
+    const transagentDispatcher = turnServerNames(ctx, {
+      parentThreadId: thread.parentThreadId ?? null,
+      capabilities: deps.capabilities,
+    }).has(
       TRANSAGENT_TOOLS_SERVER,
     )
       ? new TransagentDispatcher(deps, {
@@ -1669,7 +1684,7 @@ export async function runAgentTurn(
        */
       return assembleTurnMcpServers({
         row: ctx,
-        turn: { parentThreadId: thread.parentThreadId ?? null },
+        turn: { parentThreadId: thread.parentThreadId ?? null, capabilities: deps.capabilities },
         buildPool: (include) => deps.pluginHost.buildMcpServers({ strict: true, include }),
         handlerServers,
         pluginServerNames,

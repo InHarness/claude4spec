@@ -48,21 +48,29 @@ const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 // ── the owners' declarations (one row each in this window) ──────────────────────
 
-/** M13 `btrsmaos` — entity types in full. */
-export const ENTITIES_CAPABILITY: CapabilityDeclaration = { name: 'entities', owner: 'M13', dependsOn: [] };
-/** M21 `dcagtfpe` — briefs in full. */
-export const BRIEFS_CAPABILITY: CapabilityDeclaration = { name: 'briefs', owner: 'M21', dependsOn: [] };
-/** M01 `9t587fj1` — user roots besides the primary one. */
-export const MULTI_ROOT_CAPABILITY: CapabilityDeclaration = { name: 'multi-root', owner: 'M01', dependsOn: [] };
-/** M52 `0ay8qh6u` — exposing the project as a global skill. */
+/**
+ * 2.1.89 — M02 `6h6zkenb`: the roots of kind `pages` in full (the base root's
+ * `roots[]` entry, its trees, the new-page button, the landing branches through
+ * the base root, the `<current_page>` blocks). Every other capability of this
+ * window depends on it.
+ */
+export const PAGES_CAPABILITY: CapabilityDeclaration = { name: 'pages', owner: 'M02', dependsOn: [] };
+/** M13 `btrsmaos` — entity types in full. 2.1.89: depends on `pages`. */
+export const ENTITIES_CAPABILITY: CapabilityDeclaration = { name: 'entities', owner: 'M13', dependsOn: ['pages'] };
+/** M21 `dcagtfpe` — briefs in full. 2.1.89: depends on `pages`. */
+export const BRIEFS_CAPABILITY: CapabilityDeclaration = { name: 'briefs', owner: 'M21', dependsOn: ['pages'] };
+/** M01 `9t587fj1` — user roots besides the primary one. 2.1.89: depends on `pages`. */
+export const MULTI_ROOT_CAPABILITY: CapabilityDeclaration = { name: 'multi-root', owner: 'M01', dependsOn: ['pages'] };
+/** M52 `0ay8qh6u` — exposing the project as a global skill. 2.1.89: depends on `pages`. */
 export const SKILL_EXPOSURE_CAPABILITY: CapabilityDeclaration = {
   name: 'skill-exposure',
   owner: 'M52',
-  dependsOn: [],
+  dependsOn: ['pages'],
 };
 
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
+  PAGES_CAPABILITY,
   ENTITIES_CAPABILITY,
   BRIEFS_CAPABILITY,
   MULTI_ROOT_CAPABILITY,

@@ -1,5 +1,5 @@
 {
-  "iteration": 28,
+  "iteration": 40,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -48,7 +48,7 @@
       "units": [
         "pages-capability"
       ],
-      "startCommit": null
+      "startCommit": "1a6e3c5dc70aeb17c6b370c74b35a3dd0ac66a93"
     },
     {
       "n": 3,
@@ -1092,16 +1092,53 @@
         }
       ],
       "jobs": [],
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "pages-capability",
+          "slugs": [
+            "ac-wpis-typu-bez-mozliwosci-pages-z-szab",
+            "ac-wpis-typu-z-mozliwoscia-pages-bez-sza",
+            "ac-bootstrap-projektu-bez-mozliwosci-pag",
+            "ac-kreator-onboardingu-projektu-bez-mozl",
+            "m11-requires-m02",
+            "m12-requires-m02",
+            "m13-requires-m02",
+            "m15-requires-m02",
+            "m16-requires-m02",
+            "m19-requires-m02",
+            "m22-requires-m02",
+            "m26-requires-m02",
+            "m46-requires-m02",
+            "m48-requires-m02",
+            "m50-requires-m02",
+            "m53-requires-m02",
+            "m56-requires-m02",
+            "m57-requires-m02"
+          ],
+          "status": "implemented",
+          "rounds": 3,
+          "partial": 0,
+          "uncovered": [],
+          "only": [],
+          "layers": [
+            "L5",
+            "L17",
+            "L19",
+            "L20"
+          ]
+        }
+      ],
+      "startCommit": "1a6e3c5dc70aeb17c6b370c74b35a3dd0ac66a93",
+      "baseCommit": "1a6e3c5dc70aeb17c6b370c74b35a3dd0ac66a93",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 3
       },
-      "wave": 2
+      "wave": 2,
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "workspace-activation",

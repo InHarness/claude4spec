@@ -44,8 +44,8 @@ function dir(): string {
 }
 
 /** The capability sets of the host's types (M58 / M59 / M60). */
-const SPEC_CAPS = projectCapabilitySet(['briefs', 'entities', 'multi-root']);
-const PROVIDER_CAPS = projectCapabilitySet(['skill-exposure']);
+const SPEC_CAPS = projectCapabilitySet(['pages', 'briefs', 'entities', 'multi-root']);
+const PROVIDER_CAPS = projectCapabilitySet(['pages', 'skill-exposure']);
 
 /**
  * A workspace on disk: the consumer `app` (a Specification) attaches — all

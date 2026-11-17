@@ -1,0 +1,32 @@
+{
+  "role": "implementer",
+  "unit": "pages-capability",
+  "packetBytes": 77340,
+  "portions": [
+    {
+      "name": "pages-capability",
+      "layers": ["L5", "L17", "L19", "L20"],
+      "slugs": [
+        "ac-wpis-typu-bez-mozliwosci-pages-z-szab",
+        "ac-wpis-typu-z-mozliwoscia-pages-bez-sza",
+        "ac-bootstrap-projektu-bez-mozliwosci-pag",
+        "ac-kreator-onboardingu-projektu-bez-mozl",
+        "m11-requires-m02",
+        "m12-requires-m02",
+        "m13-requires-m02",
+        "m15-requires-m02",
+        "m16-requires-m02",
+        "m19-requires-m02",
+        "m22-requires-m02",
+        "m26-requires-m02",
+        "m46-requires-m02",
+        "m48-requires-m02",
+        "m50-requires-m02",
+        "m53-requires-m02",
+        "m56-requires-m02",
+        "m57-requires-m02"
+      ]
+    }
+  ],
+  "deviations": []
+}

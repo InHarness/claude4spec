@@ -52,6 +52,7 @@ import type { PlanService } from '../services/plan.js';
 import { ResumeConfigLockedError, TRANSAGENT_CONTEXT_TYPES, type TransagentContextType, type TransagentDispatcher } from '../services/transagent-dispatcher.js';
 import { DomainError } from '../services/tags.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
+import { moduleMounted } from '../project-types/module-requirements.js';
 
 /** Tool name as the SDK reports it (`mcp__<server>__<tool>`) — used by the
  *  agent-turn loop to correlate the tool_use event with the dispatcher. */
@@ -482,6 +483,12 @@ export const TRANSAGENT_TOOLS_SERVER = 'transagent-tools';
  * thread (`parent_thread_id IS NULL`). This is the depth guard (`mt47zj15`)
  * enforced at turn assembly; a child thread never gets it, whatever its row says.
  */
-export function transagentToolsMountCondition(turn: { parentThreadId: string | null }): boolean {
+export function transagentToolsMountCondition(turn: {
+  parentThreadId: string | null;
+  capabilities?: ReadonlySet<string>;
+}): boolean {
+  // 2.1.89 (M46 `tu1lzvra`): M46 exists only with `pages` — without it no turn
+  // mounts its server (and so no dispatcher is built), whatever the row says.
+  if (turn.capabilities && !moduleMounted(turn.capabilities, 'M46')) return false;
   return turn.parentThreadId == null;
 }

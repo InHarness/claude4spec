@@ -15,7 +15,8 @@ import {
 } from './context-types/registry.js';
 import type { ContextTypeRow } from './context-types/row.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
-import { assembleTurnMcpServers, type PoolSelector, type TurnServerEntry } from './turn-mcp-servers.js';
+import { assembleTurnMcpServers, turnServerNames, type PoolSelector, type TurnServerEntry } from './turn-mcp-servers.js';
+import { projectCapabilitySet } from '../project-types/capabilities.js';
 
 /**
  * M44 `317cwhlj` / `3f5ej79s` — the three steps of the turn argument, on the pure
@@ -70,11 +71,14 @@ function handlerServers(): Record<string, () => McpServerFactory> {
   return Object.fromEntries(HANDLER_NAMES.map((n) => [n, () => server(n, ['find_references'])]));
 }
 
-function assemble(row: ContextTypeRow, opts: { parent?: string | null; extra?: ReadonlyArray<readonly [string, string[]]>; plugin?: string[] } = {}) {
+function assemble(
+  row: ContextTypeRow,
+  opts: { parent?: string | null; extra?: ReadonlyArray<readonly [string, string[]]>; plugin?: string[]; capabilities?: ReadonlySet<string> } = {},
+) {
   const pool = hostPool(opts.extra);
   const out = assembleTurnMcpServers({
     row,
-    turn: { parentThreadId: opts.parent ?? null },
+    turn: { parentThreadId: opts.parent ?? null, capabilities: opts.capabilities },
     buildPool: pool.buildPool,
     handlerServers: handlerServers(),
     pluginServerNames: new Set(opts.plugin ?? []),
@@ -146,6 +150,31 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
     expect(child).not.toContain('run-tools');
     // A pool entry under the name does not slip past the condition either.
     expect(mounted('chat', { parent: 'p', extra: [['run-tools', ['find_references']]] })).not.toContain('run-tools');
+  });
+
+  it('[goal:pages-capability] M46 `tu1lzvra`: without `pages` no turn mounts transagent-tools (so no dispatcher is built); with it a top-level chat turn does', () => {
+    const noPages = projectCapabilitySet([]);
+    const withPages = projectCapabilitySet(['pages']);
+    expect(mounted('chat', { capabilities: noPages })).not.toContain('transagent-tools');
+    expect(mounted('chat', { capabilities: withPages })).toContain('transagent-tools');
+    // The dispatcher's decision reads the same names (agent-turn: `turnServerNames(...).has(...)`).
+    const row = CONTEXT_TYPE_REGISTRY.chat;
+    expect(turnServerNames(row, { parentThreadId: null, capabilities: noPages }).has('transagent-tools')).toBe(false);
+    expect(turnServerNames(row, { parentThreadId: null, capabilities: withPages }).has('transagent-tools')).toBe(true);
+    // Modules with no requirement are untouched by the missing capability.
+    expect(mounted('chat', { capabilities: noPages })).toContain('skill-tools');
+  });
+
+  it('[goal:pages-capability] M10 `xb00jvp3`: without `pages` no turn mounts plan-tools (chat, ask); with it both do', () => {
+    const noPages = projectCapabilitySet([]);
+    const withPages = projectCapabilitySet(['pages']);
+    for (const ct of ['chat', 'ask'] as const) {
+      expect(mounted(ct, { capabilities: noPages }), ct).not.toContain('plan-tools');
+      expect(mounted(ct, { capabilities: withPages }), ct).toContain('plan-tools');
+      expect(turnServerNames(CONTEXT_TYPE_REGISTRY[ct], { parentThreadId: null, capabilities: noPages }).has('plan-tools')).toBe(false);
+    }
+    // Rigs without a capability set keep the server.
+    expect(mounted('chat')).toContain('plan-tools');
   });
 
   it('[ac:ac-narzedzie-klasy-spoza-klasy-operacji] a tool whose class is outside the row\'s Klasy operacji is cut in a thread of that value', () => {

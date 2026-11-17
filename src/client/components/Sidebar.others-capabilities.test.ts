@@ -10,16 +10,21 @@ const labels = (caps: readonly string[] | undefined) => othersItemsFor(caps).map
 
 describe('OTHERS items by capability (2.1.77)', () => {
   it('without `entities` there is no "Tags" item', () => {
-    expect(labels(['briefs'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links', 'Briefs']);
+    expect(labels(['pages', 'briefs'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links', 'Briefs']);
   });
 
   it('with `entities` (or no capability list read yet) "Tags" stays in its place', () => {
-    expect(labels(['entities', 'briefs'])).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
+    expect(labels(['pages', 'entities', 'briefs'])).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
     expect(labels(undefined)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
   });
 
   it('M21 `dcagtfpe`: without `briefs` there is no "Briefs" item (a Skill has neither Tags nor Briefs)', () => {
-    expect(labels(['entities'])).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links']);
-    expect(labels(['skill-exposure'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links']);
+    expect(labels(['pages', 'entities'])).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links']);
+    expect(labels(['pages', 'skill-exposure'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links']);
+  });
+
+  it('[goal:pages-capability] without `pages` OTHERS has no Plans, Releases, TODOs or Links (M10, M17, M08, M14)', () => {
+    expect(labels([])).toEqual([]);
+    expect(labels(['pages'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links']);
   });
 });

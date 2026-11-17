@@ -1,0 +1,46 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "pages-capability" },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "ac-wpis-typu-bez-mozliwosci-pages-z-szab",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/project-types/start-refusal-types.test.ts:111 `expect(err).toMatchObject({ ...refusal, declaration: 'no-pages' })` (startServer rejects, PROJECT_TYPE_REGISTRY_INVALID); src/server/project-types/registry.test.ts:299 `expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: no-pages/)`; filtered run passed"
+    },
+    {
+      "slug": "ac-wpis-typu-z-mozliwoscia-pages-bez-sza",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/project-types/start-refusal-types.test.ts:119 `expect(err).toMatchObject({ ...refusal, declaration: 'skill' })` + message 'must have starter content'; src/server/project-types/registry.test.ts:314 `expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: with-pages/)`; filtered run passed"
+    },
+    {
+      "slug": "ac-bootstrap-projektu-bez-mozliwosci-pag",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/workspace/bootstrap.pages-capability.test.ts:55 activateProjectDir with a no-pages type, `expect('roots' in raw).toBe(false)` on the written config.json; contrast test :65; filtered run passed"
+    },
+    {
+      "slug": "ac-kreator-onboardingu-projektu-bez-mozl",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/onboarding/OnboardingPage.pages-capability.render.test.ts:114 render test, `expect(await walk()).toEqual(['Project name', 'Languages'])`, `expect(text('onboarding-progress')).toBe('Step 1 of 2')`; filtered run passed"
+    },
+    {
+      "slug": "goal:pages-capability",
+      "level": 2,
+      "status": "uncovered",
+      "evidence": "Registry check (src/server/project-types/registry.ts validateEntry), bootstrap without roots[] (src/server/config.ts loadOrCreateConfig opts.pages, src/server/workspace/bootstrap.ts activateProjectDir) and onboarding (src/shared/onboarding-steps.ts, onboardingFlow.ts) make their parts true. But 'każdy z nich ... bez niej się nie montuje' is not true for every module that declares `pages`: src/server/project-types/module-requirements.ts lists M12, M15, M46 yet moduleMounted is never called for them in src/server/workspace/project-context.ts. M12's /mcp router (project-context.ts:1804 `router.use('/mcp', mcpRouter)`, routes/mcp.ts names M12) and /_meta/mcp-config (:1538) mount unconditionally; M15's writing-style routes ride the unguarded configRouter (:1463, routes/config.ts:495); M46's transagent dispatcher is not gated on `pages`. The decisions.md entry calls these the seam, but the goal asks for no mount without `pages`. M19 is gated through `entities` (:1591), which now depends on `pages`."
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  713 passed (713)\n      Tests  8550 passed (8550)\n   Duration  126.06s"
+  }
+}

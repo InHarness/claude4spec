@@ -1,3 +1,4 @@
+import { moduleMounted } from '../project-types/module-requirements.js';
 import type { WritingStyleSummary, WritingStylesResponse } from '../../shared/writing-styles.js';
 import { Router } from 'express';
 import path from 'node:path';
@@ -107,6 +108,8 @@ function configResponse(
   // 2.1.77 (M26 `ournm78e`): the read answers ACTIVE keys only — a key of a
   // capability the project lacks is not returned, even though it lies in the file.
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
+  // 2.1.89 (M15 `ponc12lm`): the degraded-state signal is the key's own — it goes with it.
+  if (inactiveKeys.includes('writingStyle')) delete (body as { writingStyleUnavailable?: unknown }).writingStyleUnavailable;
   // 2.1.77 (M57 `rdztxzb8`, M26 `7f76eszm`): the project's capability set, as the
   // context factory gave it — the client assembles the ACTIVE settings cards and
   // elements from it. Derived, never a file key.
@@ -496,7 +499,8 @@ export function configRouter(deps: ConfigRouterDeps): Router {
    * `skills` root and attached exposed projects included), each with its `source`
    * value. Selection metadata only, never content.
    */
-  router.get('/writing-styles', (_req, res) => {
+  // 2.1.89 (M15 `ponc12lm`): M15 exists only with `pages` — no route without it.
+  if (moduleMounted(capabilities, 'M15')) router.get('/writing-styles', (_req, res) => {
     const c = readConfig(cwd);
     const body: WritingStylesResponse = {
       active: c.writingStyle,

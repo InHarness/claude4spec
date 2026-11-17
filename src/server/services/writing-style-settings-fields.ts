@@ -1,4 +1,5 @@
 import type { FieldDeclaration } from '../settings/field-registry.js';
+import { MODULE_REQUIREMENTS } from '../project-types/module-requirements.js';
 
 /**
  * 0.2.113 — `writingStyle`, declared by the writing-styles module.
@@ -12,6 +13,10 @@ export const WRITING_STYLE_SETTINGS_FIELDS: FieldDeclaration[] = [
   {
     key: 'writingStyle',
     owner: 'writing-styles',
+    // 2.1.89 (M15 `ponc12lm`, L17 `Wymaga możliwości`): the row inherits M15's
+    // `Moduł wymaga` = `pages` — without it GET /config does not return the key
+    // and PATCH skips it.
+    requires: MODULE_REQUIREMENTS.M15,
     type: 'string|null',
     default: null,
     // `null`, or a slug `listSelectable()` offers at the moment of the write.

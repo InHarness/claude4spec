@@ -1,0 +1,46 @@
+{
+  "role": "verifier",
+  "scope": { "kind": "unit", "id": "pages-capability" },
+  "release": "2.1.89",
+  "rows": [
+    {
+      "slug": "ac-wpis-typu-bez-mozliwosci-pages-z-szab",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/project-types/start-refusal-types.test.ts:111 startServer rejects: `expect(err).toMatchObject({ ...refusal, declaration: 'no-pages' })`, `toContain('starter content requires capability \"pages\"')`; src/server/project-types/registry.test.ts:299 `expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: no-pages/)` (registry.ts:183); filtered run: 2 passed"
+    },
+    {
+      "slug": "ac-wpis-typu-z-mozliwoscia-pages-bez-sza",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/project-types/start-refusal-types.test.ts:119 `expect(err).toMatchObject({ ...refusal, declaration: 'skill' })`, `toContain('must have starter content')`; src/server/project-types/registry.test.ts:314 `toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: with-pages/)` (registry.ts:186); filtered run: 2 passed"
+    },
+    {
+      "slug": "ac-bootstrap-projektu-bez-mozliwosci-pag",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/server/workspace/bootstrap.pages-capability.test.ts:55 on the written config.json of a no-pages type: `expect('roots' in raw).toBe(false)`; contrast :65 `expect(raw.roots).toEqual([expect.objectContaining({ builtin: true })])`; filtered run: 2 passed"
+    },
+    {
+      "slug": "ac-kreator-onboardingu-projektu-bez-mozl",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "src/client/components/onboarding/OnboardingPage.pages-capability.render.test.ts:114 `expect(text('onboarding-progress')).toBe('Step 1 of 2')`, `expect(await walk()).toEqual(['Project name', 'Languages'])`; contrast :132 'Step 1 of 4'; filtered run: 2 passed"
+    },
+    {
+      "slug": "goal:pages-capability",
+      "level": 2,
+      "status": "covered",
+      "evidence": "Module requirements M06/M08/M10/M12/M14/M15/M19/M22/M36/M46/M56 -> pages (src/server/project-types/module-requirements.ts:19-31), read once at build (project-context.ts:572); gates: routes project-context.ts:1544,1620,1813-1819,1866-1876, MCP servers :1163,1239,1408, plan-tools.ts:519, transagent-tools.ts:492, routes/mcp.ts:143, reactions via moduleGatedBinder, M15 writingStyle field/start check (project-context.ts:599, agent-turn.ts:1164), /writing-styles routes/config.ts:503, c4s install-skills install-skills.ts:65, client Sidebar/settings catalog; M19 via entities->pages. Registry check registry.ts:182-187; bootstrap without roots bootstrap.ts:378-393; onboarding shared/onboarding-steps.ts:42-52. No deletion in the window. Tests [goal:pages-capability] (8 files, e.g. src/server/workspace/context.pages-capability.route.test.ts:49-130): filtered run 17 passed"
+    }
+  ],
+  "suite": {
+    "command": "npm test",
+    "exitCode": 0,
+    "summary": "Test Files  716 passed (716) | Tests  8567 passed (8567) | Duration 116.31s"
+  }
+}

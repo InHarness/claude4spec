@@ -20,16 +20,36 @@
 export interface CommonOnboardingStep {
   name: string;
   writes: readonly string[];
+  /**
+   * 2.1.89 (M16 `wkpeiwtx`): the capabilities the step needs — without them
+   * the step is not in the wizard. Absent = in every type.
+   */
+  requires?: readonly string[];
+  /**
+   * 2.1.89 (M16 `wkpeiwtx`): keys the step collects only when the project has
+   * the capability (`Languages` — the spec-language field needs `pages`).
+   */
+  writesRequire?: Readonly<Record<string, readonly string[]>>;
 }
+
+/** The `pages` capability (M02 `6h6zkenb`) — the one the common steps read. */
+export const PAGES_CAPABILITY_NAME = 'pages';
 
 /** M16 `czn353hw` — the common steps, in wizard order. */
 export const COMMON_ONBOARDING_STEPS: readonly CommonOnboardingStep[] = [
   { name: 'Project name', writes: ['name'] },
-  { name: 'Writing style', writes: ['writingStyle'] },
-  { name: 'Languages', writes: ['language', 'agent.conversationalLanguage'] },
+  // 2.1.89 (M16 `wkpeiwtx`): the writing-style module (M15) requires `pages`.
+  { name: 'Writing style', writes: ['writingStyle'], requires: [PAGES_CAPABILITY_NAME] },
+  {
+    name: 'Languages',
+    writes: ['language', 'agent.conversationalLanguage'],
+    // 2.1.89 (M16 `wkpeiwtx`): without `pages` only the conversation language.
+    writesRequire: { language: [PAGES_CAPABILITY_NAME] },
+  },
   // The directory rides the final write as `roots`; the identifier is changed by
   // the rename operation, never a key of this write (`gipdzz10`).
-  { name: 'Pages directory', writes: ['roots'] },
+  // 2.1.89 (M16 `wkpeiwtx`): the base root is a root of kind `pages`.
+  { name: 'Pages directory', writes: ['roots'], requires: [PAGES_CAPABILITY_NAME] },
 ];
 
 /** One row of a type's step table (L20 `Onboarding typu`). */
@@ -101,12 +121,22 @@ export type WizardStep =
  * with the entry's type steps inserted by position (two at the same position
  * keep the entry's order) and every common step a type step replaces left out
  * (its keys are collected by the replacing step). A type without steps gets the
- * common steps only.
+ * common steps only. 2.1.89: given the project's `capabilities`, a common step
+ * whose `requires` the set lacks is left out, and so is a key of `writesRequire`.
  */
 export function composeWizardSteps(
   onboarding: ProjectTypeOnboarding | null | undefined,
   common: readonly CommonOnboardingStep[] = COMMON_ONBOARDING_STEPS,
+  capabilities?: ReadonlySet<string> | readonly string[] | null,
 ): WizardStep[] {
+  // 2.1.89 (M16 `wkpeiwtx`, `m16-requires-m02`): the project's capability set
+  // decides which common steps — and which of their keys — the wizard has.
+  // Absent (config not read yet) = every step, as before.
+  const caps = capabilities == null ? null : new Set(capabilities);
+  const has = (req: readonly string[] | undefined) => caps === null || (req ?? []).every((c) => caps.has(c));
+  common = common
+    .filter((c) => has(c.requires))
+    .map((c) => (c.writesRequire ? { ...c, writes: c.writes.filter((k) => has(c.writesRequire![k])) } : c));
   const typeSteps = onboarding?.steps ?? [];
   const replaced = new Set(typeSteps.map((s) => s.replaces).filter((r): r is string => r !== null));
   const typeAt = (relation: 'before' | 'after', name: string): WizardStep[] =>

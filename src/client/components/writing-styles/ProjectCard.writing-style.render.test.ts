@@ -41,7 +41,7 @@ import { SettingsCardFrame } from '../settings/SettingsCardFrame.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const SPEC = ['briefs', 'entities', 'multi-root'];
+const SPEC = ['pages', 'briefs', 'entities', 'multi-root'];
 
 const tmpDirs: string[] = [];
 function dir(): string {

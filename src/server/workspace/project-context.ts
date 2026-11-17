@@ -175,8 +175,9 @@ import type { ActiveAdapter, PendingInput } from '../routes/agent-turn.js';
 import { abortAllTurns } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
-import { BRIEFS, ENTITIES, multiRootViolation } from '../project-types/resolve.js';
+import { BRIEFS, ENTITIES, PAGES, multiRootViolation } from '../project-types/resolve.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
+import { moduleGatedBinder, moduleMounted } from '../project-types/module-requirements.js';
 import type { WorkspaceRegistry } from './registry.js';
 import type { WorkspaceRecord } from './types.js';
 
@@ -566,6 +567,10 @@ async function buildInner(
   // generic family (M36 `ff7ootuy`), no `brief`/`patch` context type (M44
   // `1j39ajh8`) and no patch/brief lists on `transagent-tools` (M46 `qq84x14h`).
   const hasBriefs = capabilities.has(BRIEFS);
+  // 2.1.89 (L19 `Moduł wymaga`, M02 `6h6zkenb`): the modules requiring `pages`
+  // are mounted only when the project has it; read once, at build.
+  const mounted = (module: string) => moduleMounted(capabilities, module);
+  const hasPages = capabilities.has(PAGES);
   const contextTypes = contextTypesFor(capabilities);
   const pluginHost: ProjectPluginHost = deps.pluginRegistry.consolidate(
     { entities: hasEntities ? bootConfig.entities : [] },
@@ -589,7 +594,9 @@ async function buildInner(
   // (typo / nonexistent / a contextual skill) versus a slug known to an envelope
   // that did not load (missing carrier). ASSUMPTION:dev-0401 — this replaces the
   // earlier soft-fail (warn + treat as unset), see the deviation.
-  const initialWritingStyle = bootConfig.writingStyle;
+  // 2.1.89 (M15 `ponc12lm`): without the module (no `pages`) the key is not the
+  // project's — no style is in force, so the start check has nothing to refuse.
+  const initialWritingStyle = mounted('M15') ? bootConfig.writingStyle : null;
   const styleVerdict = checkWritingStyleAtStart(skillRegistry, initialWritingStyle);
   if (!styleVerdict.ok) throw new Error(styleVerdict.message);
   // 2.1.9: a style of an attached project whose provider is unreachable starts
@@ -918,15 +925,16 @@ async function buildInner(
   const storesOf = (roots: readonly RegistryRoot[]): Map<string, MarkdownFileStore> =>
     new Map(roots.filter((r) => storeByRootId.has(r.id)).map((r) => [r.id, storeByRootId.get(r.id)!]));
   const sectionIndexedRoots = new Map<string, SectionIndexRoot>(
-    [...storesOf(rootRegistry.selecting('m06-section-indexer'))].map(([id, svc]) => [id, { pages: svc }]),
+    [...(mounted('M06') ? storesOf(rootRegistry.selecting('m06-section-indexer')) : new Map<string, MarkdownFileStore>())].map(([id, svc]) => [id, { pages: svc }]),
   );
   // `references = yes`: the markdown entries of these roots are the reference graph.
   const referenceValidatedServices = storesOf(rootRegistry.withFlag('references'));
   const referenceValidatedWriters = new Map(
     [...referenceValidatedServices.keys()].map((id) => [id, writerByRootId.get(id)!]),
   );
-  const todosRoots = storesOf(rootRegistry.selecting('m08-todos-indexer'));
-  const linkRoots = storesOf(rootRegistry.selecting('m14-link-indexer'));
+  // 2.1.89 (L19 `Moduł wymaga`): a module without its capabilities indexes no root.
+  const todosRoots = mounted('M08') ? storesOf(rootRegistry.selecting('m08-todos-indexer')) : new Map<string, MarkdownFileStore>();
+  const linkRoots = mounted('M14') ? storesOf(rootRegistry.selecting('m14-link-indexer')) : new Map<string, MarkdownFileStore>();
 
   const referencesService = new ReferencesService(referenceValidatedServices, referenceValidatedWriters);
   const sectionsService = new SectionsService(db.handle);
@@ -1150,7 +1158,9 @@ async function buildInner(
   // neither concurrent turns nor successive queries of one turn share an MCP
   // transport. See `registerMcpServer` in plugin-host/types.ts for why the unit is
   // the query rather than the turn.
-  pluginHost.registerMcpServer('reference-tools', () =>
+  // 2.1.89 (M13 `pmm7cm4c`): `reference-tools` and `release-tools` are in the
+  // pool only with `pages` — their operations belong to M19 and M17.
+  if (hasPages) pluginHost.registerMcpServer('reference-tools', () =>
     createReferenceToolsServer({
       pluginHost,
       tagsService,
@@ -1224,7 +1234,9 @@ async function buildInner(
       return pagesLinkIndexer.renameSync(rootId, from, to, actor);
     },
   };
-  pluginHost.registerMcpServer('page-tools', () =>
+  // 2.1.89: `page-tools` is M02's page write path plus M06's `update_sections` —
+  // the server exists only with `pages`, like `reference-tools`.
+  if (hasPages) pluginHost.registerMcpServer('page-tools', () =>
     createPageToolsServer({
       ...sectionWriteDeps,
       rootIds: () => [...rootById.keys()],
@@ -1393,7 +1405,7 @@ async function buildInner(
         mountRelPaths([absPath], [mount]).map(({ relPath }) => ({ rootId: mount.rootId, relPath })),
       ),
   });
-  pluginHost.registerMcpServer('release-tools', () =>
+  if (hasPages) pluginHost.registerMcpServer('release-tools', () =>
     createReleaseToolsServer({ releaseService, gitService, ws, roots: () => rootRegistry.pages() }),
   );
 
@@ -1528,7 +1540,8 @@ async function buildInner(
    * lives HERE rather than next to the live `/mcp` mount further down — a
    * discovery route and a protocol mount must not be mistaken for each other.
    */
-  router.use('/_meta/mcp-config', mcpConfigRouter({ registry, workspace, projectId }));
+  // 2.1.89 (M12 `umup8tps`): M12 exists only with `pages` — no discovery route without it.
+  if (mounted('M12')) router.use('/_meta/mcp-config', mcpConfigRouter({ registry, workspace, projectId }));
   // 2.1.9 — `POST /_meta/resolve-page` (`c4s resolve`) runs the M19 embed
   // expansion in THIS project's context: its discovery core, section index and
   // page-link index.
@@ -1604,7 +1617,7 @@ async function buildInner(
     if (!module.data?.schema) continue;
     router.use(module.pathPrefix, generatedCrudRouter(genericCrudDeps, module));
   }
-  router.use('/external-skills', externalSkillsRouter({ registry, workspace, projectId, capabilities }));
+  if (mounted('M22')) router.use('/external-skills', externalSkillsRouter({ registry, workspace, projectId, capabilities }));
   // 0.1.58: peer-discovery for the `<workspace_projects>` prompt block. For each
   // workspace project except this one, build a PeerProject. Re-read per turn so
   // peer-config edits surface on the next thread's first turn.
@@ -1737,6 +1750,9 @@ async function buildInner(
     skillsRootHasFiles: () => projectRootedSkills?.hasAnyFile() ?? false,
     hasEntities,
     hasBriefs,
+    // 2.1.89 (M46 `tu1lzvra`): the set the turn's mount conditions read —
+    // `transagent-tools` and its dispatcher exist only with `pages`.
+    capabilities,
     // 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): `<project type>` and `<project_type>`.
     projectType: projectTypeResolved.entry.slug,
     contextTypes,
@@ -1793,13 +1809,14 @@ async function buildInner(
   });
   // `project-bound`: the project parameter's default comes from the URL this
   // router is already mounted under. See `routes/mcp.ts`.
-  const mcpRouter = projectMcpRouter(readPackageVersion(), projectId, mcpSurfaceDeps);
-  router.use('/mcp', mcpRouter);
+  // 2.1.89 (M12 `umup8tps`): the project-bound protocol mount exists only with `pages`.
+  const mcpRouter = mounted('M12') ? projectMcpRouter(readPackageVersion(), projectId, mcpSurfaceDeps) : null;
+  if (mcpRouter) router.use('/mcp', mcpRouter);
   router.use('/threads', threadsRouter(agentDeps));
-  router.use('/sections', sectionsRouter(sectionsService, discovery, sectionWriteDeps));
-  router.use('/todos', todosRouter(todosIndexer));
-  router.use('/page-links', pageLinksRouter(pagesLinkIndexer));
-  router.use('/plans', plansRouter(planService));
+  if (mounted('M06')) router.use('/sections', sectionsRouter(sectionsService, discovery, sectionWriteDeps));
+  if (mounted('M08')) router.use('/todos', todosRouter(todosIndexer));
+  if (mounted('M14')) router.use('/page-links', pageLinksRouter(pagesLinkIndexer));
+  if (mounted('M10')) router.use('/plans', plansRouter(planService));
   // M37 (0.2.99) — `list_skills` / `load_skill_file`, the same core functions the
   // turn's and the external surface's `skill-tools` call.
   router.use('/skills', skillsRouter({ skillRegistry, skillResolver }));
@@ -1843,18 +1860,20 @@ async function buildInner(
         ),
     }),
   );
-  router.use('/releases', releasesRouter(releaseService, ws, gitService, () => rootRegistry.pages()));
+  // 2.1.89 (M17 `tutwwt5x`): the release operations' routes exist only with `pages`.
+  if (hasPages) router.use('/releases', releasesRouter(releaseService, ws, gitService, () => rootRegistry.pages()));
   // 2.1.46 (M17 m17api401): the shadow comparison — M17's second own router, its own prefix.
-  router.use('/shadow-diff', shadowDiffRouter(releaseService));
+  if (mounted('M56')) router.use('/shadow-diff', shadowDiffRouter(releaseService));
   // 2.1.47 (M17 m17api401): the shadow acceptance — M17's third own router.
-  router.use('/shadow-accept', shadowAcceptRouter(releaseService, ws));
+  if (mounted('M56')) router.use('/shadow-accept', shadowAcceptRouter(releaseService, ws));
   // 0.1.123: on a successful checkout, reuse the same invalidate path as a
   // context-defining config change — no new M31 reload machinery needed.
   // 2.1.10 (M31 ic35jwy6): the same reload after a sync that moved HEAD
   // (`fast-forwarded`/`merged`); the rebuild re-reads config.json from disk.
   router.use('/git', gitRouter(gitService, { onHeadChanged: onContextConfigChanged }));
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
-  router.use(
+  // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
+  if (mounted('M36')) router.use(
     '/artifacts',
     artifactsRouter({
       // 2.1.77 (M36 `ff7ootuy`): without `briefs` the `:kind` set is `plan` alone —
@@ -1930,7 +1949,9 @@ async function buildInner(
   });
   // Each binding carries the registry entry's id as the reaction's input — the
   // `rootId` the reactions key their state `(rootId, path)` on.
-  bindRegistryReactions(rootRegistry, sourceByRootId, reactionBinder, namespaceByRootId);
+  // 2.1.89 (L19 `Moduł wymaga`, L7): a reaction of a module the capability set
+  // does not mount (M06 / M08 / M14 without `pages`) is not bound on any root.
+  bindRegistryReactions(rootRegistry, sourceByRootId, moduleGatedBinder(reactionBinder, capabilities), namespaceByRootId);
   // 2.1.9: the reducer roots' full rebuild — "budowa ProjectContext". It does not
   // block the project: until it lands, a reducer root is served the `accordion`
   // fallback; a result differing from the predecessor context's array emits
@@ -2397,7 +2418,7 @@ async function buildInner(
       // until its next request — dropped here, so an idle session does not
       // keep the released context reachable (carried U6 rev-0001). Only the
       // sessions still on THIS context: one re-synced to the successor keeps it.
-      mcpRouter.releaseSurfaces();
+      mcpRouter?.releaseSurfaces();
       // 2.1.9 (M52 L10): the context-scoped write channel is released explicitly.
       specSkillTools.dispose();
       // M33 phase 2: drop references to dynamically imported project-local

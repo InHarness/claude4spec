@@ -54,7 +54,7 @@ describe('bootstrapProject — system roots', () => {
   it('[ac:ac-swiezy-bootstrap-tworzy-katalogi-wszy] 2.1.89: every code root\'s fixed directory comes from its kind declaration and is created — except the root whose `dir` is the project directory (`sources`, dir `.`)', () => {
     // A registry with the `code-root` capability holds the `sources` root at `.` (M62 `fxwttx2v`).
     const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
-      capabilities: new Set(['code-root', 'entities', 'briefs']),
+      capabilities: new Set(['pages', 'code-root', 'entities', 'briefs']),
     });
     const codeRoots = registry.codeRoots();
     for (const root of codeRoots) expect(root.dir, root.kind).toBe(systemRootDir(root.kind as SystemRootKind));
@@ -69,7 +69,7 @@ describe('bootstrapProject — system roots', () => {
     }) as typeof fs.mkdirSync);
     let created: string[];
     try {
-      created = createRegistryRootDirs(fresh, registry.list(), new Set(['code-root', 'entities', 'briefs']));
+      created = createRegistryRootDirs(fresh, registry.list(), new Set(['pages', 'code-root', 'entities', 'briefs']));
     } finally {
       spy.mockRestore();
     }

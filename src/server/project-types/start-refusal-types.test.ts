@@ -23,9 +23,10 @@ const base: ProjectTypeEntry = {
   description: 'd',
   position: 10,
   promptDescription: 'p',
-  capabilities: ['skill-exposure'],
+  // 2.1.89: `skill-exposure` depends on `pages`, and a set with `pages` needs a template.
+  capabilities: ['pages', 'skill-exposure'],
   onboarding: null,
-  starterContent: null,
+  starterContent: { path: 'index.md', template: '# Skill', entryKeys: [] },
 };
 
 /** Swaps the host's type entries, then starts the server. */
@@ -77,7 +78,7 @@ describe('M57 L20 — a faulty type entry stops the server start (2.1.77)', () =
 
   it('[ac:ac-wpis-typu-projektu-nazywajacy-niezade] an entry naming an undeclared capability makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID naming the entry', async () => {
     await expect(
-      startWith([{ ...base, capabilities: ['skill-exposure', 'no-such-capability'] }]),
+      startWith([{ ...base, capabilities: ['pages', 'skill-exposure', 'no-such-capability'] }]),
     ).rejects.toMatchObject({ ...refusal, declaration: 'skill' });
   });
 
@@ -105,5 +106,19 @@ describe('M57 L20 — a faulty type entry stops the server start (2.1.77)', () =
     expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
     // The key IS declared — the refusal is the capability fit, not an unknown key.
     expect((err as Error).message).toContain('requires capability "entities"');
+  });
+
+  it('[ac-wpis-typu-bez-mozliwosci-pages-z-szab] an entry without `pages` but with a starter-content template makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID (2.1.89)', async () => {
+    const err = await startWith([
+      { ...base, slug: 'no-pages', capabilities: [], starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } },
+    ]).catch((e: unknown) => e);
+    expect(err).toMatchObject({ ...refusal, declaration: 'no-pages' });
+    expect((err as Error).message).toContain('starter content requires capability "pages"');
+  });
+
+  it('[ac-wpis-typu-z-mozliwoscia-pages-bez-sza] an entry with `pages` but without a starter-content template makes startServer reject with PROJECT_TYPE_REGISTRY_INVALID (2.1.89)', async () => {
+    const err = await startWith([{ ...base, starterContent: null }]).catch((e: unknown) => e);
+    expect(err).toMatchObject({ ...refusal, declaration: 'skill' });
+    expect((err as Error).message).toContain('must have starter content');
   });
 });

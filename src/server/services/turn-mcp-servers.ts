@@ -25,6 +25,7 @@ import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
 import { gateServers } from '../operations/profile-gate.js';
 import { RUN_TOOLS_SERVER, runToolsMountCondition } from '../mcp/run-tools.js';
 import { TRANSAGENT_TOOLS_SERVER, transagentToolsMountCondition } from '../mcp/transagent-tools.js';
+import { PLAN_TOOLS_SERVER, planToolsMountCondition } from '../mcp/plan-tools.js';
 import { rowOperationClasses } from './context-types/registry.js';
 import { BASE_SERVER_SET, POOL, rowTakesPool, type ContextTypeRow } from './context-types/row.js';
 
@@ -39,15 +40,18 @@ export type PoolSelector = (name: string) => boolean;
 /** What a server owner's mount condition reads of the turn. */
 export interface TurnMountContext {
   parentThreadId: string | null;
+  /** 2.1.89 (L19 `Moduł wymaga`): the project's capability set. Absent (rigs) = every module mounted. */
+  capabilities?: ReadonlySet<string>;
 }
 
 /**
  * The mount conditions proper to one server, each held by the server's owner
- * (M46 for orchestration, M55 for Runs). The registry holds no gate of its own.
+ * (M46 for orchestration, M55 for Runs, M10 for plans). The registry holds no gate of its own.
  */
 export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountContext) => boolean>> = {
   [TRANSAGENT_TOOLS_SERVER]: transagentToolsMountCondition,
   [RUN_TOOLS_SERVER]: runToolsMountCondition,
+  [PLAN_TOOLS_SERVER]: planToolsMountCondition,
 };
 
 /**

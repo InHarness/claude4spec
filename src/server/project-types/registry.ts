@@ -14,8 +14,10 @@
  *    capabilities it requires fit in the type's set;
  *  - every type step writes type keys only, and a step replacing a common step
  *    writes every key of the replaced step;
+ *  - 2.1.89: starter content `— brak` (`null`) is allowed; a set without
+ *    `pages` requires `— brak`, a set with `pages` requires a template;
  *  - the starter-content template's placeholders name common onboarding keys or
- *    type keys.
+ *    type keys (checked only for a template).
  *
  * A violation stops the server start with `PROJECT_TYPE_REGISTRY_INVALID`. There
  * is no runtime check (the final onboarding write is common and does not know
@@ -29,7 +31,12 @@
 import type { FieldRegistry } from '../settings/field-registry.js';
 import { buildFieldRegistry } from '../settings/registry.js';
 import type { ProjectTypeCard } from '../../shared/project-types.js';
-import { ProjectTypeRegistryError, hostCapabilityRegistry, type CapabilityRegistry } from './capabilities.js';
+import {
+  PAGES_CAPABILITY,
+  ProjectTypeRegistryError,
+  hostCapabilityRegistry,
+  type CapabilityRegistry,
+} from './capabilities.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from './entries.js';
 import {
   COMMON_ONBOARDING_STEPS,
@@ -169,6 +176,18 @@ function validateEntry(
     }
   }
 
+  // 2.1.89 (M57 `91ci7cqx`, `m57-requires-m02`): starter content `— brak` is
+  // allowed; a set without `pages` requires `— brak` (no base root to write the
+  // page into), a set with `pages` requires a template.
+  const hasPages = typeSet.has(PAGES_CAPABILITY.name);
+  if (!hasPages && entry.starterContent) {
+    fail('starter content requires capability "pages", which the type\'s set does not contain — a type without it must have none');
+  }
+  if (hasPages && !entry.starterContent) {
+    fail('a type with capability "pages" must have starter content (a template)');
+  }
+
+  // The placeholders are checked only for a template.
   if (entry.starterContent) {
     const commonKeys = new Set(deps.commonSteps.flatMap((s) => s.writes));
     for (const m of entry.starterContent.template.matchAll(PLACEHOLDER)) {

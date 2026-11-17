@@ -43,6 +43,8 @@ export const EXTERNAL_INTEGRATIONS_SETTINGS: SettingsContribution = {
       weight: 10,
       kind: 'custom',
       owner: 'external-skills',
+      // 2.1.89 (M22 `me0mgrms`): M22 exists only with `pages`.
+      requires: ['pages'],
       component: SkillsBlock,
     },
     {
@@ -51,6 +53,8 @@ export const EXTERNAL_INTEGRATIONS_SETTINGS: SettingsContribution = {
       weight: 20,
       kind: 'custom',
       owner: 'external-mcp',
+      // 2.1.89 (M12 `umup8tps`): M12 exists only with `pages`.
+      requires: ['pages'],
       component: McpConfigBlock,
     },
   ],

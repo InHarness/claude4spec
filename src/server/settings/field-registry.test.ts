@@ -229,7 +229,7 @@ describe('FieldRegistry.active — the active keys of a project (2.1.77)', () =>
   });
 
   it('every host field exists in a project with every declared capability', () => {
-    const all = new Set(['entities', 'briefs', 'multi-root', 'skill-exposure']);
+    const all = new Set(['pages', 'entities', 'briefs', 'multi-root', 'skill-exposure']);
     expect(STATIC_FIELD_REGISTRY.inactiveKeys(all)).toEqual([]);
   });
 });

@@ -19,6 +19,7 @@ import { ensureGitignore } from '../../bin/gitignore.js';
 import {
   BRIEFS,
   ENTITIES,
+  PAGES,
   multiRootViolation,
   readFileProjectType,
   resolveProjectType,
@@ -267,6 +268,8 @@ export function createRegistryRootDirs(
   const created: string[] = [];
   const project = path.resolve(cwd);
   for (const root of roots) {
+    // 2.1.89 (M02 `6h6zkenb`): without `pages` no root of kind `pages` is created.
+    if (root.kind === PAGES_KIND && !capabilities.has(PAGES)) continue;
     if (root.kind === 'entities' && !capabilities.has(ENTITIES)) continue;
     if ((root.kind === 'briefs' || root.kind === 'patches') && !capabilities.has(BRIEFS)) continue;
     const abs = path.resolve(cwd, root.dir);
@@ -369,7 +372,13 @@ export function activateProjectDir(
   migrateConfigToV4(cwd);
   const { carried } = migrateConfigToV3(cwd);
   registry.carryDefaults(workspace.name, carried);
-  const { created: configCreated, path: configFilePath, config } = loadOrCreateConfig(cwd, type.entry.slug);
+  // 2.1.89 (M01 `hbib9dy0`, steps 4–6): the `pages` capability decides the
+  // bootstrap set — with it, the base root and the starter content; without
+  // it, no `roots[]` and no starter content.
+  const hasPages = type.capabilities.has(PAGES);
+  const { created: configCreated, path: configFilePath, config } = loadOrCreateConfig(cwd, type.entry.slug, {
+    pages: hasPages,
+  });
   // M01 `kt5gesnm`: without `multi-root`, `roots[]` carries only the base root.
   const multiRoot = multiRootViolation(config.roots, type.capabilities);
   if (multiRoot) throw new Error(multiRoot);
@@ -381,7 +390,9 @@ export function activateProjectDir(
   // latter written to `config.json`. 2.1.9: which roots are system roots is the
   // registry's answer. The context build mkdirs again (idempotent) for roots
   // added later. `tags.json` stays lazy.
-  const baseDir: string | null = rootRegistry.list().find((r) => r.kind === PAGES_KIND && r.builtin)?.dir ?? null;
+  const baseDir: string | null = hasPages
+    ? (rootRegistry.list().find((r) => r.kind === PAGES_KIND && r.builtin)?.dir ?? null)
+    : null;
   createRegistryRootDirs(cwd, rootRegistry.list(), type.capabilities);
   // M01 activation, step 6: the type entry's starter content, only once
   // onboarding has closed. A fresh file says it has not (onboarding writes the

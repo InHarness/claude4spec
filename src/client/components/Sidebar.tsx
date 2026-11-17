@@ -961,12 +961,14 @@ function PageRow({
  * its own (or below it).
  */
 const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string; requires?: readonly string[] }> = [
-  { to: '/plans', icon: ClipboardList, label: 'Plans' },
-  { to: '/releases', icon: GitCommit, label: 'Releases' },
-  { to: '/todos', icon: StickyNote, label: 'TODOs' },
+  // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), Releases (M17 `tutwwt5x`), TODOs
+  // (M08) and Links (M14) exist only with `pages`.
+  { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['pages'] },
+  { to: '/releases', icon: GitCommit, label: 'Releases', requires: ['pages'] },
+  { to: '/todos', icon: StickyNote, label: 'TODOs', requires: ['pages'] },
   // 2.1.77 (M18 `rxlzqki1`): the "Tags" item inherits M18's requirement `entities`.
   { to: '/tags', icon: Tag, label: 'Tags', requires: ['entities'] },
-  { to: '/links', icon: Link2, label: 'Links' },
+  { to: '/links', icon: Link2, label: 'Links', requires: ['pages'] },
   // 2.1.77 (M21 `dcagtfpe`): "Briefs" in OTHERS exists only with the capability `briefs`.
   { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
 ];

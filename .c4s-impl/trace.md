@@ -18,3 +18,11 @@ ac-tura-z-baza-projektu-na-liscie-odmow → src/server/routes/agent-turn.ts
 ac-ostrzezenie-o-spadku-sandboxa-w-turze → src/server/routes/agent-turn.ts
 ac-tura-zakonczona-bledem-sandbox-requir → src/client/chat/useChat.ts
 ac-tura-zakonczona-bledem-sandbox-requir → src/client/chat/ChatOverlay.tsx
+## pages-capability
+ac-wpis-typu-bez-mozliwosci-pages-z-szab → src/server/project-types/registry.ts
+ac-wpis-typu-z-mozliwoscia-pages-bez-sza → src/server/project-types/registry.ts
+ac-bootstrap-projektu-bez-mozliwosci-pag → src/server/config.ts
+ac-bootstrap-projektu-bez-mozliwosci-pag → src/server/workspace/bootstrap.ts
+ac-kreator-onboardingu-projektu-bez-mozl → src/shared/onboarding-steps.ts
+ac-kreator-onboardingu-projektu-bez-mozl → src/client/components/onboarding/OnboardingPage.tsx
+ac-kreator-onboardingu-projektu-bez-mozl → src/client/components/onboarding/onboardingFlow.ts

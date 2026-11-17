@@ -110,7 +110,8 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
     'Describe a system in pages and structured entities, release changes and hand them over to implementation as briefs.',
   position: 10,
   promptDescription: SPEC_PROMPT_DESCRIPTION,
-  capabilities: ['entities', 'briefs', 'multi-root'],
+  // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first.
+  capabilities: ['pages', 'entities', 'briefs', 'multi-root'],
   // M58 `7yg36c76`: `— brak` — the onboarding is the common steps only.
   onboarding: PROJECT_TYPE_ONBOARDING.spec ?? null,
   starterContent: {
@@ -132,7 +133,8 @@ export const SKILL_PROJECT_TYPE: ProjectTypeEntry = {
   description: 'Write one package of instructions for agents and expose it to the other projects of this workspace.',
   position: 30,
   promptDescription: SKILL_PROMPT_DESCRIPTION,
-  capabilities: ['skill-exposure'],
+  // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
+  capabilities: ['pages', 'skill-exposure'],
   onboarding: PROJECT_TYPE_ONBOARDING.skill ?? null,
   starterContent: {
     path: 'index.md',
@@ -153,7 +155,8 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
   description: 'Write a writing style that other projects of this workspace can select for their agent.',
   position: 20,
   promptDescription: WRITING_STYLE_PROMPT_DESCRIPTION,
-  capabilities: ['skill-exposure'],
+  // M59 `fewej42u` / M60 `wygqnjx3` (2.1.89): `pages` (M02) first.
+  capabilities: ['pages', 'skill-exposure'],
   onboarding: PROJECT_TYPE_ONBOARDING['writing-style'] ?? null,
   starterContent: {
     path: 'index.md',

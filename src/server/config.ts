@@ -1169,9 +1169,14 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
  * file is written with the bootstrap key set only (onboarding open); an existing
  * file is validated and never rewritten. Throws on malformed JSON (with the
  * position from `JSON.parse`) and on a type mismatch (with the field name) —
- * never continues with an empty config.
+ * never continues with an empty config. 2.1.89: `opts.pages === false` (the
+ * type's set has no `pages`) leaves `roots[]` out of the fresh file.
  */
-export function loadOrCreateConfig(cwd: string, projectType: string = DEFAULT_PROJECT_TYPE): LoadResult {
+export function loadOrCreateConfig(
+  cwd: string,
+  projectType: string = DEFAULT_PROJECT_TYPE,
+  opts: { pages?: boolean } = {},
+): LoadResult {
   const dir = path.join(cwd, '.claude4spec');
   fs.mkdirSync(dir, { recursive: true });
   const file = configPath(cwd);
@@ -1185,7 +1190,16 @@ export function loadOrCreateConfig(cwd: string, projectType: string = DEFAULT_PR
     // 2.1.77 (M01 `v878dqht`): `projectType` — the type settled in step 3 —
     // is written explicitly, also when it equals the default, so the file and
     // the copy in the workspace record carry the same value from the start.
-    const seed: Config = { ...bootstrapDefaults(cwd), projectType, onboardingCompleted: false };
+    const full: Config = { ...bootstrapDefaults(cwd), projectType, onboardingCompleted: false };
+    // 2.1.89 (M01 `hbib9dy0`, steps 4–6; `ac-bootstrap-projektu-bez-mozliwosci-pag`):
+    // a type without `pages` gets a bootstrap set without `roots[]` — the base
+    // root is a root of kind `pages` (M02 `6h6zkenb`), so the key is not written.
+    // M15's `writingStyle` goes too: M15 requires `pages` (`ponc12lm`), so the key
+    // is not the project's — the file carries no key of a module it does not mount.
+    const { roots: _baseRoot, writingStyle: _style, ...withoutRoots } = full;
+    void _baseRoot;
+    void _style;
+    const seed = opts.pages === false ? withoutRoots : full;
     atomicWrite(file, JSON.stringify(seed, null, 2) + '\n');
     return {
       config: normalizeConfig(seed, defaults(cwd)),

@@ -57,19 +57,19 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'spec',
         'Specification',
         'Describe a system in pages and structured entities, release changes and hand them over to implementation as briefs.',
-        ['entities', 'briefs', 'multi-root'],
+        ['pages', 'entities', 'briefs', 'multi-root'],
       ],
       [
         'writing-style',
         'Writing Style',
         'Write a writing style that other projects of this workspace can select for their agent.',
-        ['skill-exposure'],
+        ['pages', 'skill-exposure'],
       ],
       [
         'skill',
         'Skill',
         'Write one package of instructions for agents and expose it to the other projects of this workspace.',
-        ['skill-exposure'],
+        ['pages', 'skill-exposure'],
       ],
     ]);
     expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30]);
@@ -225,7 +225,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
       buildProjectTypeRegistry([entry({ onboarding: { typeKeys: ['k'], steps: [] } })], { capabilities: caps, fields }),
     );
     expect(() =>
-      buildProjectTypeRegistry([entry({ capabilities: ['entities'], onboarding: { typeKeys: ['k'], steps: [] } })], {
+      buildProjectTypeRegistry([entry({ capabilities: ['pages', 'entities'], starterContent: { path: 'index.md', template: '# x', entryKeys: [] }, onboarding: { typeKeys: ['k'], steps: [] } })], {
         capabilities: caps,
         fields,
       }),
@@ -269,7 +269,9 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
 
   it('refuses a starter-content placeholder naming neither a common nor a type key', () => {
     const starter = (template: string) => ({ path: 'index.md', template, entryKeys: [] });
-    refusal(() => buildProjectTypeRegistry([entry({ starterContent: starter('# {skill.name}') })], deps()));
+    refusal(() =>
+      buildProjectTypeRegistry([entry({ capabilities: ['pages'], starterContent: starter('# {skill.name}') })], deps()),
+    );
     const fields = new FieldRegistry().register({
       key: 'skill.name',
       owner: 't',
@@ -281,9 +283,52 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
     });
     expect(() =>
       buildProjectTypeRegistry(
-        [entry({ onboarding: { typeKeys: ['skill.name'], steps: [] }, starterContent: starter('# {skill.name}') })],
+        [
+          entry({
+            capabilities: ['pages'],
+            onboarding: { typeKeys: ['skill.name'], steps: [] },
+            starterContent: starter('# {skill.name}'),
+          }),
+        ],
         { capabilities: hostCapabilityRegistry(), fields },
       ),
     ).not.toThrow();
+  });
+
+  // 2.1.89 (M57 `91ci7cqx`): starter content `— brak` is allowed, but it follows `pages`.
+  it('[ac-wpis-typu-bez-mozliwosci-pages-z-szab] a type entry without `pages` but with a starter-content template stops the start with PROJECT_TYPE_REGISTRY_INVALID', () => {
+    const err = refusal(() =>
+      buildProjectTypeRegistry(
+        [entry({ slug: 'no-pages', capabilities: [], starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } })],
+        deps(),
+      ),
+    );
+    expect(err.declaration).toBe('no-pages');
+    expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: no-pages/);
+    // The same entry with `— brak` starts.
+    expect(() =>
+      buildProjectTypeRegistry([entry({ slug: 'no-pages', capabilities: [], starterContent: null })], deps()),
+    ).not.toThrow();
+  });
+
+  it('[ac-wpis-typu-z-mozliwoscia-pages-bez-sza] a type entry with `pages` but without a starter-content template stops the start with PROJECT_TYPE_REGISTRY_INVALID', () => {
+    const err = refusal(() =>
+      buildProjectTypeRegistry([entry({ slug: 'with-pages', capabilities: ['pages'], starterContent: null })], deps()),
+    );
+    expect(err.declaration).toBe('with-pages');
+    expect(err.message).toMatch(/^PROJECT_TYPE_REGISTRY_INVALID: with-pages/);
+    expect(() =>
+      buildProjectTypeRegistry(
+        [entry({ slug: 'with-pages', capabilities: ['pages'], starterContent: { path: 'index.md', template: '# Hi', entryKeys: [] } })],
+        deps(),
+      ),
+    ).not.toThrow();
+  });
+
+  it('the host entries all carry `pages` (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template (2.1.89)', () => {
+    for (const e of hostProjectTypeRegistry().list()) {
+      expect(e.capabilities[0]).toBe('pages');
+      expect(e.starterContent).not.toBeNull();
+    }
   });
 });

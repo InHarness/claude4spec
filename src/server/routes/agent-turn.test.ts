@@ -3175,6 +3175,53 @@ describe('runAgentTurn — a thread keeps the writing style of its first turn (M
 });
 
 /**
+ * 2.1.89 (L19 `Moduł wymaga`, M05 `9nf8klq0`) — M10 and M15 require `pages`: in a
+ * project without it the turn carries neither `<current_plan>` nor
+ * `<project_writing_skill>`, whatever the thread and the config say.
+ */
+describe('runAgentTurn — no M10 / M15 prompt block without `pages` (2.1.89)', () => {
+  it('[goal:pages-capability] without `pages` the style slot is empty and the plan is not read; with `pages` both reach the prompt', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const { writeConfig } = await import('../config.js');
+    const { projectCapabilitySet } = await import('../project-types/capabilities.js');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-pages-cap-turn-'));
+    try {
+      writeConfig(cwd, { writingStyle: 'house-style' });
+      const resolveForContext = vi.fn((_ct: string, cfg: { writingStyle: string | null }) => ({
+        listing: [],
+        writingStyle: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style' } : null,
+      }));
+      const run = async (capabilities: ReadonlySet<string>) => {
+        hoisted.events = [{ type: 'result', sessionId: 's-cap' }];
+        const getByThread = vi.fn(async () => ({ path: 'p.md', currentVersion: 3 }));
+        const { deps } = makeDeps();
+        (deps as unknown as { cwd: string }).cwd = cwd;
+        (deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
+        (deps as unknown as { capabilities: ReadonlySet<string> }).capabilities = capabilities;
+        (deps as unknown as { planService: { getByThread: unknown } }).planService.getByThread = getByThread;
+        await runAgentTurn(deps, makeInput());
+        return { getByThread, prompt: String(hoisted.lastExecute?.systemPrompt) };
+      };
+
+      const none = await run(projectCapabilitySet([]));
+      expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: null });
+      expect(none.prompt).not.toContain('<project_writing_skill');
+      expect(none.getByThread).not.toHaveBeenCalled();
+      expect(none.prompt).not.toContain('<current_plan');
+
+      const spec = await run(projectCapabilitySet(['pages']));
+      expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: 'house-style' });
+      expect(spec.prompt).toContain('<project_writing_skill slug="house-style"');
+      expect(spec.getByThread).toHaveBeenCalled();
+      expect(spec.prompt).toContain('<current_plan');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
  * M26 `#project` card → `PATCH /api/config { writingStyle }` (effect `new-thread`):
  * the settings save is read by the next NEW thread's first turn straight from
  * config.json — no server restart, no context rebuild in between.

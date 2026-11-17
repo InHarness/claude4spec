@@ -12,6 +12,7 @@ import { PagesDirectoryStep, validatePagesDir, validateRootId } from './PagesDir
 import { TYPE_STEP_COMPONENTS } from './typeSteps.js';
 import { skipOnboarding, submitOnboarding } from './onboardingFlow.js';
 import {
+  PAGES_CAPABILITY_NAME,
   PROJECT_TYPE_ONBOARDING,
   composeWizardSteps,
   stepIndexForKey,
@@ -63,9 +64,19 @@ export function OnboardingPage() {
   const [hydrated, setHydrated] = useState(false);
 
   const steps: WizardStep[] = useMemo(
-    () => composeWizardSteps(config ? PROJECT_TYPE_ONBOARDING[config.projectType] : null),
-    [config?.projectType],
+    () =>
+      composeWizardSteps(
+        config ? PROJECT_TYPE_ONBOARDING[config.projectType] : null,
+        undefined,
+        // 2.1.89 (M16 `wkpeiwtx`): the capability set decides the common steps.
+        config?.capabilities ?? null,
+      ),
+    [config?.projectType, config?.capabilities],
   );
+  // 2.1.89: without `pages` there is no `Writing style` step, no spec-language
+  // field and no `Pages directory` step — and none of their keys is written.
+  const hasPages = !config?.capabilities || config.capabilities.includes(PAGES_CAPABILITY_NAME);
+  const specLanguageInWizard = steps.some((s) => s.writes.includes('language'));
   const typeName = projectTypeNameFor(typesData, config?.projectType);
 
   useEffect(() => {
@@ -134,7 +145,7 @@ export function OnboardingPage() {
   const nextDisabled = !step || !stepValid(step) || saving;
 
   async function onContinue() {
-    if (!config || writingStyle === undefined) return;
+    if (!config || (hasPages && writingStyle === undefined)) return;
     const invalid = steps.findIndex((s) => !stepValid(s));
     if (invalid >= 0) {
       goTo(invalid);
@@ -142,7 +153,16 @@ export function OnboardingPage() {
     }
     try {
       const result = await submitOnboarding(
-        { name, writingStyle, language, conversationalLanguage, pagesDir, rootId, typeValues },
+        {
+          name,
+          writingStyle: writingStyle ?? null,
+          language,
+          conversationalLanguage,
+          pagesDir,
+          rootId,
+          typeValues,
+          pages: hasPages,
+        },
         {
           config,
           renameRoot: (input) => renameRoot.mutateAsync(input),
@@ -235,6 +255,7 @@ export function OnboardingPage() {
       case 'Languages':
         return (
           <>
+            {specLanguageInWizard ? (
             <SpecLanguageField
               value={language}
               error={serverErrors.language ?? null}
@@ -243,6 +264,7 @@ export function OnboardingPage() {
                 clearServerError('language');
               }}
             />
+            ) : null}
             <ConversationalLanguageField
               value={conversationalLanguage}
               error={serverErrors['agent.conversationalLanguage'] ?? null}

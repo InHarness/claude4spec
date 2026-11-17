@@ -254,7 +254,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
     writeConfigFile(cwd, { roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] });
     const { type, config } = bootstrapProject(registry, view, cwd);
     expect(type.entry.slug).toBe('spec');
-    expect([...type.capabilities].sort()).toEqual(['briefs', 'entities', 'multi-root']);
+    expect([...type.capabilities].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
     expect(readConfig(cwd).projectType).toBe('spec');
     expect(config.projectType).toBe('spec');
     // The file is not filled in.

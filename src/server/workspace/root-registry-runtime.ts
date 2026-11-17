@@ -247,7 +247,7 @@ function rootRecordOf(root: RegistryRoot, userRoots: readonly Root[]): Root {
 export function bindRegistryReactions<C>(
   registry: RootRegistry,
   sourceByRootId: ReadonlyMap<string, string>,
-  binder: ReactionBinder<C>,
+  binder: Pick<ReactionBinder<C>, 'bindReaction'>,
   namespaceByRootId?: ReadonlyMap<string, RootNamespaceMount>,
 ): void {
   for (const root of registry.list()) {
@@ -260,7 +260,7 @@ export function bindRegistryReactions<C>(
 function bindRoot<C>(
   root: RegistryRoot,
   source: string,
-  binder: ReactionBinder<C>,
+  binder: Pick<ReactionBinder<C>, 'bindReaction'>,
   ns: RootNamespaceMount | undefined,
 ): void {
   const input = { rootId: root.id };
@@ -293,7 +293,7 @@ function bindRoot<C>(
 export async function remountRootNamespace<C>(
   root: RegistryRoot,
   source: string,
-  binder: ReactionBinder<C>,
+  binder: Pick<ReactionBinder<C>, 'bindReaction'>,
   ns: RootNamespaceMount,
 ): Promise<boolean> {
   if (!ns.w.isMounted(source)) return false;

@@ -7,6 +7,7 @@ import type { FileVersionService } from '../services/file-version.js';
 import { toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import { addressingParam, artifactAddressingShape } from '../operations/addressing.js';
+import { moduleMounted } from '../project-types/module-requirements.js';
 
 export interface PlanToolsContext {
   /**
@@ -503,4 +504,17 @@ export function buildPlanToolsServer(
       ...(explicit ? [listPlans] : []),
     ],
   });
+}
+
+/** The server name a context-type row's `Serwery` column uses. */
+export const PLAN_TOOLS_SERVER = 'plan-tools';
+
+/**
+ * 2.1.89 (M10 `xb00jvp3`, L19 `Moduł wymaga`) — the mount condition of
+ * `plan-tools`, held by its owner: M10 exists only with `pages`, so without it
+ * no turn mounts the server, whatever its row names. Capabilities absent
+ * (hand-rolled rigs) = mounted.
+ */
+export function planToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
+  return !turn.capabilities || moduleMounted(turn.capabilities, 'M10');
 }

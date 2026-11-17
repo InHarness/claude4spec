@@ -27,6 +27,13 @@ export interface OnboardingForm {
    * values. Absent/empty for a type without steps.
    */
   typeValues?: Readonly<Record<string, unknown>>;
+  /**
+   * 2.1.89 (M16 `wkpeiwtx`): does the project have `pages`? `false` = the
+   * wizard had no `Writing style`, spec-language or `Pages directory` field,
+   * so the final write carries none of `writingStyle`, `language`, `roots` and
+   * no rename is sent. Absent = `true`.
+   */
+  pages?: boolean;
 }
 
 export interface SubmitOnboardingDeps {
@@ -83,7 +90,8 @@ function setDotted(body: Record<string, unknown>, key: string, value: unknown): 
  */
 export async function submitOnboarding(form: OnboardingForm, deps: SubmitOnboardingDeps): Promise<SubmitOnboardingResult> {
   let current = deps.config;
-  const baseRoot = current.roots.find((r) => r.builtin);
+  const pages = form.pages !== false;
+  const baseRoot = pages ? current.roots.find((r) => r.builtin) : undefined;
   const nextId = form.rootId.trim();
   if (baseRoot && nextId !== baseRoot.id) {
     try {
@@ -96,11 +104,10 @@ export async function submitOnboarding(form: OnboardingForm, deps: SubmitOnboard
     current = refetched;
   }
 
-  const baseAfter = current.roots.find((r) => r.builtin);
+  const baseAfter = pages ? current.roots.find((r) => r.builtin) : undefined;
   const body: ConfigPatch = {
     name: form.name.trim(),
-    writingStyle: form.writingStyle,
-    language: form.language,
+    ...(pages ? { writingStyle: form.writingStyle, language: form.language } : {}),
     agent: { conversationalLanguage: form.conversationalLanguage }, // deep-merged server-side
     onboardingCompleted: true,
   };

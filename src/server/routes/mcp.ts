@@ -48,6 +48,7 @@ import {
 } from '../mcp/surface.js';
 import { MCP_CHANNEL_PROFILE_NAMES } from '../operations/profiles.js';
 import { listProjects } from '../workspace/list-projects.js';
+import { moduleMounted } from '../project-types/module-requirements.js';
 import { ProjectRemovedError, type ProjectContextCache } from '../workspace/context-cache.js';
 import type { WorkspaceRegistry } from '../workspace/registry.js';
 import type { WorkspaceRecord } from '../workspace/types.js';
@@ -133,6 +134,15 @@ function notFoundMessage(deps: WorkspaceMcpDeps, selector: string): string {
     : `project '${selector}' is not registered in workspace '${fresh.name}' (pass the project id, not its name); available ids: ${ids}`;
 }
 
+/**
+ * 2.1.89 (M12 `umup8tps`): M12 exists only in a project whose type has `pages`.
+ * The workspace mount does not reach a project without it — neither as a call's
+ * target nor as the catalog it advertises. Absent set (rigs) = mounted.
+ */
+function externalMcpMounted(ctx: { capabilities?: ReadonlySet<string> }): boolean {
+  return ctx.capabilities === undefined || moduleMounted(ctx.capabilities, 'M12');
+}
+
 /** The `?project=` compat default, trimmed; `''` when absent. */
 function urlDefault(req: Request): string {
   const raw = req.query.project;
@@ -158,6 +168,15 @@ export function workspaceMcpRouter(deps: WorkspaceMcpDeps): Router {
     if (!project) return { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: notFoundMessage(deps, id) };
     try {
       const ctx = await deps.cache.get(project);
+      // ASSUMPTION:dev-0895 — a project without M12 answers as one outside the
+      // workspace's MCP reach: the same refusal code, its own message.
+      if (!externalMcpMounted(ctx)) {
+        return {
+          ok: false,
+          code: 'PROJECT_NOT_IN_WORKSPACE',
+          message: `project '${project.id}' has no External MCP: its type lacks the capability 'pages'`,
+        };
+      }
       return { ok: true, projectId: project.id, surface: composeExternalSurface(ctx.mcpSurfaceDeps(profile)) };
     } catch (err) {
       // Detached while this call waited for its build (M31 `xocjjal4`): the
@@ -216,6 +235,7 @@ export function workspaceMcpRouter(deps: WorkspaceMcpDeps): Router {
         let surface: ExternalSurface;
         try {
           const ctx = await deps.cache.get(project);
+          if (!externalMcpMounted(ctx)) continue;
           surface = composeExternalSurface(ctx.mcpSurfaceDeps(profile));
         } catch {
           continue;

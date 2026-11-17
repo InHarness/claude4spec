@@ -15,6 +15,8 @@ export const WRITING_STYLE_SETTINGS: SettingsContribution = {
       weight: 40,
       kind: 'select',
       owner: 'writing-styles',
+      // 2.1.89 (M15 `ponc12lm`): M15 exists only with `pages`.
+      requires: ['pages'],
       configKey: ['writingStyle'],
       label: 'Writing style',
       nullOption: '(none — default tone)',
