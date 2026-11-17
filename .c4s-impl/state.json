@@ -1,0 +1,349 @@
+{
+  "units": [
+    {
+      "id": "u1-m26-config-identity",
+      "goal": "Odczyt konfiguracji projektu, globalny i ograniczony do projektu, w każdym typie projektu, także codebase, zwraca trójkę tożsamości serwera: nazwę, wersję schematu i hash konfiguracji. Odpowiedź może pominąć pola, których dany typ projektu nie ma. Kontrakty odczytu i zapisu konfiguracji oraz DTO odpowiedzi idą za nowym kształtem. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m26-project-settings.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m26-project-settings.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m26cel01",
+                "m26dep01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m26-project-settings.md",
+            "context": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "m26api01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m26-project-settings.md",
+            "context": {
+              "offset": 15,
+              "limit": 4,
+              "anchors": [
+                "b3ny18qh",
+                "vm9rajvn",
+                "hozcm4w5",
+                "ournm78e"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m26-project-settings.md",
+            "context": {
+              "offset": 24,
+              "limit": 2,
+              "anchors": [
+                "4x7rsohi",
+                "e6k3f793"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "dto",
+            "slugs": [
+              "app-config-response"
+            ]
+          },
+          {
+            "type": "endpoint",
+            "slugs": [
+              "get-api-config",
+              "patch-api-config"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-get-api-config-w-projekcie-typu-codeb"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u1-m31-prefix-middleware",
+      "goal": "Middleware prefiksu transportowego warstwy projektów działa według nowego kontraktu z tej sekcji. Na odpowiedzi tej warstwy dla projektu spoza workspace'u opiera się mapowanie błędu w health-checku `c4s` (u2). Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m31purp01",
+                "m31deps01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 38,
+              "limit": 1,
+              "anchors": [
+                "ssn335r8"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m31-workspace.md",
+            "context": {
+              "offset": 40,
+              "limit": 1,
+              "anchors": [
+                "l4txpfx0"
+              ]
+            }
+          }
+        ],
+        "entities": []
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u2-m11-health-check",
+      "goal": "Health-check komend `server-delegating` uznaje serwer za rozpoznany wyłącznie na podstawie trójki tożsamości z odczytu konfiguracji projektu. Nie wymaga już pól właściwych projektom spec, więc tura `c4s agent` i narzędzie MCP `ask` zakładają wątek także na projekcie codebase. Odpowiedź bez trójki kończy się kodem nierozpoznanego serwera. 404 z warstwy projektów kończy się kodem projektu spoza workspace'u. Usunięte: dotychczasowy wymóg pól spec-only w odpowiedzi health-checku.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m11cel00",
+                "m11dep00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 17,
+              "limit": 1,
+              "anchors": [
+                "ihakwlks"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 19,
+              "limit": 5,
+              "anchors": [
+                "m11dserv",
+                "vcb07x73",
+                "m11pjres",
+                "m11wsres",
+                "euyb84yv"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 33,
+              "limit": 2,
+              "anchors": [
+                "g24dkd8t",
+                "tcs1yuku"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-przed-tura-runagent-wykonuje-health-ch",
+              "ac-health-check-komendy-server-delegatin",
+              "ac-komenda-tury-c4s-agent-na-projekt-typ",
+              "ac-narzedzie-mcp-ask-na-projekt-typu-cod"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "u1-m26-config-identity",
+          "why": "health-check czyta trójkę tożsamości, którą zwraca dopiero u1-m26"
+        },
+        {
+          "unit": "u1-m31-prefix-middleware",
+          "why": "mapowanie 404 na kod projektu spoza workspace'u weryfikuje się na odpowiedzi tego middleware"
+        }
+      ],
+      "wave": 2,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    }
+  ],
+  "waves": [
+    {
+      "n": 1,
+      "units": [
+        "u1-m26-config-identity",
+        "u1-m31-prefix-middleware"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 2,
+      "units": [
+        "u2-m11-health-check"
+      ],
+      "startCommit": null
+    }
+  ],
+  "conventions": [
+    {
+      "label": "L4 (API)",
+      "key": "pages/layers/L4-api.md",
+      "offset": 0,
+      "anchor": "lepbk8sv"
+    },
+    {
+      "label": "L4 (API) — module slice schema",
+      "key": "pages/layers/L4-api.md",
+      "offset": 2,
+      "anchor": "pondhd6o"
+    },
+    {
+      "label": "L10 (Project Scoping)",
+      "key": "pages/layers/L10-project-scoping.md",
+      "offset": 0,
+      "anchor": "l10top001"
+    },
+    {
+      "label": "L10 (Project Scoping) — module slice schema",
+      "key": "pages/layers/L10-project-scoping.md",
+      "offset": 2,
+      "anchor": "l10slice0"
+    },
+    {
+      "label": "L14 (CLI Commands)",
+      "key": "pages/layers/L14-cli-commands.md",
+      "offset": 0,
+      "anchor": "1hlvn21h"
+    },
+    {
+      "label": "L14 (CLI Commands) — module slice schema",
+      "key": "pages/layers/L14-cli-commands.md",
+      "offset": 1,
+      "anchor": "flt0hm9r"
+    },
+    {
+      "label": "L17 (Project Settings)",
+      "key": "pages/layers/L17-project-settings.md",
+      "offset": 0,
+      "anchor": "aa2thduz"
+    },
+    {
+      "label": "L17 (Project Settings) — module slice schema",
+      "key": "pages/layers/L17-project-settings.md",
+      "offset": 2,
+      "anchor": "ata1r5sz"
+    },
+    {
+      "label": "User jobs table, for the system verifier — the module table stands in (no separate jobs)",
+      "key": "pages/SKILL.md",
+      "offset": 12,
+      "anchor": "45yst8co"
+    },
+    {
+      "label": "User jobs table, for the system verifier — embeds spreadsheet moduly-feature (no jobs)",
+      "key": "pages/SKILL.md",
+      "offset": 13,
+      "anchor": "oq23nb0j"
+    }
+  ],
+  "iteration": 0,
+  "entityTypes": [
+    {
+      "type": "ac",
+      "role": "criteria",
+      "checks": "verifies",
+      "observedIn": "per-criterion",
+      "links": [
+        "verifies"
+      ],
+      "inactive": "status = deprecated",
+      "version": 3
+    },
+    {
+      "type": "endpoint",
+      "role": "built",
+      "inCode": "an Express route handler (project-scoped routes under src/server/routes/, the global /api/config route) with the endpoint's method, path, status codes and linked request/response/error DTOs",
+      "verify": "a supertest test (src/server/routes/<name>.route.test.ts or the existing config route test) hitting method+path and asserting the status codes and response shape named by the endpoint",
+      "links": [
+        "linkedDtos"
+      ],
+      "version": 3
+    },
+    {
+      "type": "dto",
+      "role": "built",
+      "inCode": "a TypeScript type in src/shared/ (request/response shape shared by server and client) plus the route's input validation for request DTOs",
+      "verify": "the route supertest asserts the response body has exactly the DTO's fields (required ones present; fields the project type lacks may be absent)",
+      "links": [],
+      "version": 2
+    }
+  ],
+  "entityParts": []
+}
