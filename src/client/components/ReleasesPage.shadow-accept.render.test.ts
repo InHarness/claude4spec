@@ -538,6 +538,47 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     expect(panel('list')!.hidden).toBe(false);
   });
 
+  it('[ac:ac-sukces-przyjecia-cienia-z-gitpush-sta] [section:mom65nly] [section:u5vl07ch] a success whose gitPush.status is "error" (gitSync committed) opens git-sync-recover once, with the recovery of gitPush, instead of the success toast, and lands on List', async () => {
+    const recovery = {
+      operation: 'push',
+      kind: 'non-fast-forward',
+      reason: 'the remote rejected the push',
+      gitStderr: '! [rejected] main -> main (non-fast-forward)',
+      intentPrompt: 'Sync with the remote, then push.',
+    };
+    acceptAnswer = {
+      status: 201,
+      body: {
+        ...release(),
+        gitSync: { status: 'committed', sha: 'f'.repeat(40) },
+        gitPush: { status: 'error', branch: 'main', message: 'rejected', recovery },
+      },
+    };
+    await mount();
+    await acceptWith({ name: 'v2', description: 'Accepted run 1' });
+    const recover = modals.filter((m) => m.kind === 'git-sync-recover') as Array<ModalRequest<'git-sync-recover'>>;
+    expect(recover).toHaveLength(1);
+    expect(recover[0]!.props.recovery).toEqual(recovery);
+    expect(toasts.filter((t) => t.variant === 'success')).toEqual([]);
+    expect(panel('list')!.hidden).toBe(false);
+  });
+
+  it('[ac:ac-sukces-przyjecia-cienia-z-gitpush-sta-2] [section:mom65nly] a success whose gitPush.status is "pushed" (gitSync committed) opens no git-sync-recover window: the success toast "Shadow accepted as release {name}" and the List tab', async () => {
+    acceptAnswer = {
+      status: 201,
+      body: {
+        ...release(),
+        gitSync: { status: 'committed', sha: 'f'.repeat(40) },
+        gitPush: { status: 'pushed', branch: 'main' },
+      },
+    };
+    await mount();
+    await acceptWith({ name: 'v2', description: 'Accepted run 1' });
+    expect(modals.filter((m) => m.kind === 'git-sync-recover')).toEqual([]);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
+    expect(panel('list')!.hidden).toBe(false);
+  });
+
   it('[section:m17ui001] [section:8i5qf0xx] the refusal ACCEPT_ABORT_FAILED opens git-sync-recover with the recovery of the answer (kind merge-abort-failed), no toast', async () => {
     const recovery = {
       operation: 'commit-on-release',

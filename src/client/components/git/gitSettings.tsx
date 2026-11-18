@@ -24,8 +24,11 @@ const K = {
  * (an empty state, plus the amber regression banner when a stale
  * `syncPushOnRelease: true` survives from before the master switch), no repository
  * detected, and a detected repository with its settings. Everything saves through
- * the card's [Save]; a change acts on the next release or pull (2.1.55, M28
- * 4cp5vqa6: the push is a step of creating a release, not an action of its own).
+ * the card's [Save]; a change acts on the next release, pull or shadow
+ * acceptance (2.1.55, M28 4cp5vqa6: the push is a step of creating a release,
+ * not an action of its own; 2.1.91, M28 fxcropku: accepting a shadow creates a
+ * release, so it pushes too, its result in the answer's `gitPush`). The card
+ * itself runs no git operation, so its copy is unchanged.
  */
 export const GIT_SETTINGS: SettingsContribution = {
   cards: [

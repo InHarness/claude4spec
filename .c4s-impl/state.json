@@ -1,5 +1,5 @@
 {
-  "iteration": 12,
+  "iteration": 17,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -88,7 +88,7 @@
       "units": [
         "ui-wynik-pushu-przyjecia"
       ],
-      "startCommit": null
+      "startCommit": "2b8ead7abcf079cae2957ddc50729f348bb823e5"
     }
   ],
   "units": [
@@ -536,13 +536,30 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "ui-wynik-pushu-przyjecia/p1-l5-l17",
+          "layers": [
+            "L5",
+            "L17"
+          ],
+          "slugs": [
+            "ac-sukces-przyjecia-cienia-z-gitpush-sta",
+            "ac-sukces-przyjecia-cienia-z-gitpush-sta-2"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "2b8ead7abcf079cae2957ddc50729f348bb823e5",
+      "baseCommit": "2b8ead7abcf079cae2957ddc50729f348bb823e5",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }

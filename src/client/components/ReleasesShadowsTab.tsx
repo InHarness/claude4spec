@@ -125,15 +125,21 @@ export function ReleasesShadowsTab({
   const { data: diff, isLoading: diffLoading, error } = useShadowDiff(activeRef);
 
   // 2.1.47 — the acceptance. A success: the toast „Shadow accepted as release
-  // {name}” (or, with `gitSync.status === 'error'`, the repair window instead)
-  // and the List tab. A refusal: a `warning` with the reason (`ACCEPT_STALE`
+  // {name}” (or, with `gitSync.status === 'error'` — 2.1.91: or
+  // `gitPush.status === 'error'`, with the `recovery` of `gitPush` — the repair
+  // window instead) and the List tab. Every other push result (`pushed`,
+  // `nothing-to-push`, `skipped`) and `null` gives no signal of its own (M28
+  // rhj0h9rl). A `gitSync` error answers `gitPush: null`, so one acceptance
+  // opens the window at most once (M56 mom65nly). A refusal: a `warning` with the reason (`ACCEPT_STALE`
   // also refetches the preview), `ACCEPT_FAILED` an `error` noting that nothing
   // was changed, `ACCEPT_ABORT_FAILED` the repair window with its `recovery`.
   const qc = useQueryClient();
   const accept = useAcceptShadow({
     onSuccess: (release: CreateReleaseResponse) => {
       surfaceGitSync(release.gitSync);
-      if (release.gitSync?.status !== 'error') toast.success(`Shadow accepted as release ${release.name}`);
+      surfaceGitSync(release.gitPush);
+      const gitError = release.gitSync?.status === 'error' || release.gitPush?.status === 'error';
+      if (!gitError) toast.success(`Shadow accepted as release ${release.name}`);
       onAccepted?.();
     },
     onError: (err: Error, input: ShadowAcceptRequest) => {
