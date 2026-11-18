@@ -28,6 +28,8 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     expect(page.map((c) => c.decl.anchor)).toEqual([
       'user-section',
       'project',
+      // 2.1.93 (M64 `sgayj9tv`): Project group, weight 20 — no capability set here, nothing filtered.
+      'spec-projects',
       'git',
       'directories',
       'entities',
@@ -58,6 +60,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ['9xlpfbip', 'external-integrations', 'project'],
     ['m26agsec', 'agent', 'project'],
     ['1osy2o5r', 'skills', 'project'],
+    ['sgayj9tv', 'spec-projects', 'project'],
     ['7f76eszm', 'about', 'project'],
     ['7f76eszm', 'index-status', 'project'],
     ['nvqp58hv', 'danger-zone', 'project'],
@@ -120,12 +123,16 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       ['used-skill-projects', 'custom', 70],
       ['fork-writing-style', 'custom', 80],
     ]);
+    // 2.1.93 (M64 `sgayj9tv`): one own element, bound to `code.specProjects`.
+    expect(byAnchor.get('spec-projects')!.elements.map((e) => [e.id, e.kind, e.weight, e.keys])).toEqual([
+      ['spec-projects', 'custom', 10, [['code', 'specProjects']]],
+    ]);
   });
 
   it('only file-backed cards get a [Save] — External Integrations never does', () => {
     const fileBacked = (anchor: string) =>
       byAnchor.get(anchor)!.elements.some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0);
-    expect(['project', 'directories', 'git', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
+    expect(['project', 'spec-projects', 'directories', 'git', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
     expect(
       ['user-section', 'appearance', 'external-integrations', 'plugin-pool', 'runner-hosts', 'about', 'index-status', 'danger-zone'].some(
         fileBacked,

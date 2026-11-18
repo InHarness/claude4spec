@@ -215,6 +215,15 @@ export interface ConfigResponse {
     contextTypes?: string[];
     uses?: string[];
   };
+  /**
+   * 2.1.93 (M64 `55smxc9f`): `code.specProjects` as the file holds it (order,
+   * duplicates and the current project's id included), default `[]`. Present
+   * only in a project with the `code-root` capability — elsewhere GET leaves
+   * the key out.
+   */
+  code?: {
+    specProjects: string[];
+  };
   /** Non-fatal degraded-state signal: `writingStyle` was skipped this session because it no longer resolves. */
   writingStyleUnavailable: { reason: string } | null;
   /** 0.1.51: spec-authoring language (display name from SUPPORTED_LANGUAGES) or null. */
@@ -339,6 +348,13 @@ export interface ConfigPatch {
     entry?: string | null;
     contextTypes?: string[];
     uses?: string[];
+  };
+  /**
+   * 2.1.93 (M64 `55smxc9f`): `code.specProjects` replaces the stored list whole;
+   * skipped server-side without `code-root`.
+   */
+  code?: {
+    specProjects?: string[];
   };
   entities?: string[];
   /**

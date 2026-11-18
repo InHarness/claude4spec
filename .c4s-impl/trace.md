@@ -10,3 +10,12 @@ m64-requires-m62 → context only (MODULE_REQUIREMENTS.M64 = ['code-root'] in sr
 mj4u0rz8 (Moduł wymaga code-root) → src/server/project-types/module-requirements.ts
 nom564wa (Odczyt bez skutków) → src/server/workspace/context-cache.ts (peekStates)
 y7od19e7 (M57 Udostępnianie wpisu) → src/server/project-types/registry.ts (capabilitiesOfCopy)
+sgayj9tv (Strona ustawień — card #spec-projects, element "Spec projects", card note) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (CODE_SPEC_PROJECTS_SETTINGS), registered in src/client/components/settings/SettingsPage.tsx; test src/client/components/code-spec-projects/SpecProjectsCard.visibility.render.test.ts, src/client/components/settings/catalog.test.ts
+5ckbmtvt (Spec projects — #spec-projects, own element) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (SpecProjectsElement, SpecProjectsChecklist, specProjectChoices, toggleSpecProject, specProjectsForSave, statusMarker); test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts
+t7xz36fk (UI L5 — query ['code-spec-projects'] and its invalidation on card save; Spec briefs view deferred) → src/client/lib/code-spec-projects-api.ts (codeSpecProjectsApi, CODE_SPEC_PROJECTS_QUERY_KEY), afterSave of the element in codeSpecProjectsSettings.tsx
+hj1y7f5g (Host UI Kit L12 — FormField consumed; DŁUG checklist; catalog components of the briefs view deferred) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (DEBT header), tests/integration/architecture/host-local-declarations.ts (M64 debt entry)
+m64-card-absent-without-code-root → test src/client/components/code-spec-projects/SpecProjectsCard.visibility.render.test.ts
+m64-card-visible-with-code-root → test src/client/components/code-spec-projects/SpecProjectsCard.visibility.render.test.ts
+m64-card-omits-current-project → test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts
+m64-card-save-writes-key → test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts (client PATCH body); file write covered by src/server/workspace/context.code-spec-projects.route.test.ts
+m64-card-save-keeps-unavailable → test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts

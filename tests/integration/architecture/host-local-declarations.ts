@@ -181,6 +181,17 @@ export const HOST_LOCAL_DECLARATIONS: readonly HostLocalDeclaration[] = [
     replacedBy: [],
     files: ['src/client/components/DirectoryPickerModal.tsx'],
   },
+  // M64 `hj1y7f5g` (2.1.93): the checklist of the "Spec projects" element of
+  // `#spec-projects` — DŁUG, fails locality condition (2); no catalog component
+  // yet, trajectory candidate: a selection list with ticking on EntityListRow.
+  {
+    section: 'hj1y7f5g',
+    consumer: 'M64',
+    kind: 'debt',
+    components: ['SpecProjectsChecklist'],
+    replacedBy: [],
+    files: ['src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx'],
+  },
 
   // ── Envelopes ───────────────────────────────────────────────────────────────
   // c4s-plugin-ac `yrzqclyz`
