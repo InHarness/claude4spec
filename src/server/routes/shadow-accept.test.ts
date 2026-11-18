@@ -315,7 +315,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(broadcasts).toContainEqual({ kind: 'release:created', releaseId: res.body.id, name: 'v1' });
   });
 
-  it('[ac:ac-przyjecie-cienia-nie-wypycha-odpowied] accepting a shadow does not push — even with push on release switched on, the answer carries gitPush: null and the remote branch stays where it was', async () => {
+  it('[goal:push-wydania-scalajacego] accepting a shadow with push on release switched on pushes the merge commit after the sequence — outside the release mutex, the lock taken anew — and the answer carries its result in gitPush', async () => {
     const bare = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-shadow-accept-remote-')));
     try {
       await git(['init', '-q', '--bare', '-b', 'main', bare], bare);
@@ -328,16 +328,49 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       const remoteBefore = (await git(['rev-parse', 'main'], bare)).trim();
       expect(remoteBefore).toBe(headSha);
 
+      // Observe the push from the acceptance's channel: what it is handed, and
+      // whether the release mutex is free while it runs (a push under the mutex
+      // would leave the probe waiting).
+      const original = GitService.prototype.pushOnRelease;
+      const seen: Array<{ commit: unknown; mutex: string; mergeOpen: boolean }> = [];
+      const spy = vi.spyOn(GitService.prototype, 'pushOnRelease').mockImplementation(async function (this: GitService, commit) {
+        const mutex = await Promise.race([
+          releaseService.withReleaseMutex(async () => 'free'),
+          new Promise<string>((resolve) => setTimeout(() => resolve('held'), 500)),
+        ]);
+        seen.push({ commit, mutex, mergeOpen: fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')) });
+        return original.call(this, commit);
+      });
+
       const res = await accept();
       expect(res.status).toBe(201);
       expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
-      expect(res.body).toHaveProperty('gitPush', null);
-      // The merge commit landed locally only.
-      expect(await head()).not.toBe(headSha);
-      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(remoteBefore);
+      // Called once, after the sequence: with its merge commit, the mutex free, the merge closed.
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(seen).toEqual([{ commit: res.body.gitSync, mutex: 'free', mergeOpen: false }]);
+      // The push result rides the release contract.
+      expect(res.body.gitPush).toMatchObject({ status: 'pushed', branch: 'main' });
+      // The merge commit is on the remote.
+      const merged = await head();
+      expect(merged).not.toBe(headSha);
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(merged);
     } finally {
       fs.rmSync(bare, { recursive: true, force: true });
     }
+  });
+
+  it('[goal:push-wydania-scalajacego] a failed push after the acceptance never fails it — 201 with the release, gitSync committed and gitPush an error with recovery (operation push)', async () => {
+    // Push on release on, but the branch has no upstream: the push fails.
+    setConfig({ enabled: true, syncPushOnRelease: true });
+    await commitAll('push on release');
+    await baseScenario();
+    const res = await accept();
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({ name: 'v1', acceptedShadow: { id: 'run-1/spec', tipSha: tip } });
+    expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
+    expect(res.body.gitPush).toMatchObject({ status: 'error', recovery: expect.objectContaining({ operation: 'push' }) });
+    const list = await request(app).get('/api/releases');
+    expect(list.body.releases.map((r: { name: string }) => r.name)).toEqual(['v1', 'v0']);
   });
 
   it('[section:m17ui001] a successful acceptance announces its release file to open tabs: file:changed { rootId: releases, event: change, origin: server } next to release:created', async () => {

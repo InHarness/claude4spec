@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 7,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -74,7 +74,7 @@
       "units": [
         "push-wydania-scalajacego"
       ],
-      "startCommit": null
+      "startCommit": "9f772400fa9306ef014e2bb339f48695498406e6"
     },
     {
       "n": 2,
@@ -203,13 +203,31 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "push-wydania-scalajacego/p1-l3-l4",
+          "layers": [
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "release"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "only": [],
+          "uncovered": [
+            "goal:push-wydania-scalajacego"
+          ]
+        }
+      ],
+      "startCommit": "25ffb6951ec9cd0aabc4b8d11ad6b49f8e97582a",
+      "baseCommit": "9f772400fa9306ef014e2bb339f48695498406e6",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
       "jobs": []
     },
@@ -551,5 +569,6 @@
       "version": 1
     }
   ],
-  "entityParts": []
+  "entityParts": [],
+  "baselineGreen": true
 }

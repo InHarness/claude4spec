@@ -326,8 +326,12 @@ export interface CreateReleaseResponse extends ReleaseDetail {
   /**
    * 2.1.55 (dto `release`, M17 18dkumzo): the best-effort `git push` after the
    * release commit (`pushOnRelease(gitSync)`), separate from `gitSync`. `null`
-   * when the push gate did not let it through; the shadow acceptance always
-   * answers `null`. `UpdateReleaseResponse` never carries it.
+   * when the push gate did not let it through (git off, `git.syncPushOnRelease`
+   * off, or `gitSync` other than `committed`). `UpdateReleaseResponse` never
+   * carries it. 2.1.91 (dto `release`, M17 w6cocvik / g4rsukyw): also on the
+   * shadow acceptance's answer — the push of its merge commit, run by the
+   * acceptance's channel after the sequence, outside the release mutex; no
+   * longer always `null` there.
    */
   gitPush?: GitPushField;
 }

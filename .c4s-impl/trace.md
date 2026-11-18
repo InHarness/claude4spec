@@ -1,0 +1,2 @@
+release → src/shared/entities.ts (CreateReleaseResponse.gitPush; GitPushField in src/shared/git.ts; acceptance answer AcceptedShadowGitResults in src/server/services/release-accept-shadow.ts)
+goal:push-wydania-scalajacego → src/server/services/release.ts (ReleaseService.acceptShadow: pushOnRelease(gitSync) after acceptShadowImpl, outside the release mutex; test src/server/routes/shadow-accept.test.ts [goal:push-wydania-scalajacego])

@@ -27,6 +27,12 @@
  *      (file → cache → transaction, `wh8x023p`);
  *   8. its commit under the held lock — a merge commit with two parents.
  *
+ * 2.1.91 (M17 w6cocvik / g4rsukyw, M28 ezudoqef): the push of the merge
+ * commit does not belong to the sequence — it starts after the repository
+ * lock and the release mutex are released, takes the lock anew and waits for
+ * it, as the push after a release commit; its result is the answer's
+ * `gitPush`.
+ *
  * The sequence never writes the pending files of the other registry roots
  * that collide with no shadow path: on success the staging set of step 8
  * takes them into the merge commit (outside every `release_diff` dimension of
@@ -53,7 +59,7 @@
 import nodeFs from 'node:fs';
 import type Database from 'better-sqlite3';
 import type { AcceptedShadow, ShadowAcceptRequest } from '../../shared/entities.js';
-import type { GitCommitResult, GitErrorRecovery } from '../../shared/git.js';
+import type { GitCommitResult, GitErrorRecovery, GitPushResult } from '../../shared/git.js';
 import { readConfig } from '../config.js';
 import type { WatchEventKind } from '../fs/watcher.js';
 import type { SnapshotData } from '../serialization/types.js';
@@ -216,15 +222,19 @@ export function parseShadowAcceptRequest(body: unknown): ShadowAcceptRequest {
 }
 
 /**
- * The git results riding the acceptance's answer: the merge commit in
- * `gitSync`; `gitPush` always `null` — accepting a shadow never pushes
- * (2.1.55, M17 w6cocvik).
+ * The git results riding the acceptance's answer (dto `release`): the merge
+ * commit in `gitSync`, the push of that commit in `gitPush`. 2.1.91 (M17
+ * w6cocvik / g4rsukyw, M28 ezudoqef): the push is not part of the sequence —
+ * the sequence answers `gitPush: null`, and the acceptance's channel runs
+ * `pushOnRelease(gitSync)` after it, outside the release mutex and with the
+ * repository lock taken anew (waiting), as after a plain release commit.
  */
-export type AcceptedShadowGitResults = { gitSync: GitCommitResult | null; gitPush: null };
+export type AcceptedShadowGitResults = { gitSync: GitCommitResult | null; gitPush: GitPushResult | null };
 
 /**
  * Accept the shadow named by `body.ref`. Resolves to the release (with
- * `gitSync`, and `gitPush: null`); throws the refusals and failures of the
+ * `gitSync`, and `gitPush: null` — the sequence never pushes; the push of the
+ * merge commit follows it, see `AcceptedShadowGitResults`); throws the refusals and failures of the
  * record as `DomainError`s.
  */
 export async function acceptShadow<R extends { name: string; description: string }>(
@@ -387,7 +397,8 @@ async function sequence<R extends { name: string; description: string }>(
     // result (`merge-open`), not a failure of the operation: the release exists.
     const gitSync = await git.commitOnRelease(release, lock);
     if (gitSync?.status !== 'committed') git.notifyStatusChanged(false);
-    // No push: the acceptance variant answers `gitPush: null` (M17 w6cocvik).
+    // No push inside the sequence (M28 ezudoqef): it is released first; the
+    // push of the merge commit runs after it, outside the mutex (M17 g4rsukyw).
     return { ...release, gitSync, gitPush: null };
   } finally {
     // Lifted only after the rollback's clean-up, so a late watcher event cannot

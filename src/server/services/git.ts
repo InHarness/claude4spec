@@ -1269,6 +1269,9 @@ export class GitService {
    * `commitToNewBranch`), never re-derived from the config or HEAD at push
    * time. Reads config per call (hot-reload) for the gate only. Called by the release channel after
    * the release commit has released the repository lock — never under it.
+   * 2.1.91 (M28 ezudoqef): also for the merge commit of the shadow
+   * acceptance — after the acceptance's sequence, not as part of it: the push
+   * takes the lock anew and waits for it like any release-driven operation.
    */
   async pushOnRelease(commit: GitCommitResult | null): Promise<GitPushResult | null> {
     const config = readConfig(this.cwd);

@@ -239,8 +239,9 @@ export type GitSyncField<TStatus extends string> =
 /**
  * 2.1.55 (dto `release`, field `gitPush`; M17 18dkumzo): the outcome of the
  * best-effort `git push` after the release commit — `pushOnRelease(gitSync)`.
- * Only on the createRelease response (and the shadow acceptance, always
- * `null` there); `null` when the push gate did not let it through (git off,
+ * Only on the createRelease response, 2.1.91 also in its shadow-acceptance
+ * variant (the push of the merge commit, after the acceptance's sequence);
+ * `null` when the push gate did not let it through (git off,
  * `git.syncPushOnRelease` off, or `gitSync` other than `committed`). The
  * release page reacts only to `status: 'error'`, as for `gitSync`.
  */

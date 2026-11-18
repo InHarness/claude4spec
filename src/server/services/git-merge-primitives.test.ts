@@ -609,6 +609,99 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
   });
 
   /**
+   * 2.1.91 (M28 ezudoqef / sw1u84nn, M17 w6cocvik / g4rsukyw): the push after
+   * the merge commit of the shadow acceptance is not part of the acceptance's
+   * sequence — as a release-driven operation it takes the repository lock
+   * anew and WAITS for it, like the push after a release commit; its gate and
+   * target are those of `pushOnRelease(commit)`.
+   */
+  describe('[section:ezudoqef] the push after the merge commit', () => {
+    let bare: string;
+    const remoteSha = async (ref: string): Promise<string | null> =>
+      pexec('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${ref}`], { cwd: bare })
+        .then((r) => r.stdout.trim())
+        .catch(() => null);
+
+    beforeEach(async () => {
+      bare = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-merge-remote-'));
+      await pexec('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+      await git(['remote', 'add', 'origin', bare], dir);
+      await git(['push', '-q', '-u', 'origin', 'main'], dir);
+    });
+
+    afterEach(() => {
+      fs.rmSync(bare, { recursive: true, force: true });
+    });
+
+    /** The acceptance's sequence under the held lock: merge into the index, the release file, the merge commit. */
+    async function acceptUnderLock(lock: GitLockHandle, tip: string): Promise<GitCommitResult | null> {
+      expect((await svc.mergeIntoIndex(tip, abs('pages/c.md'), { root: root(), lock })).status).toBe('merged');
+      fs.mkdirSync(path.join(dir, '.claude4spec', 'releases'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.claude4spec', 'releases', 'v1.json'), '{"name":"v1"}\n');
+      return svc.commitOnRelease({ name: 'v1', description: 'accepts run-1' }, lock);
+    }
+
+    it('[section:sw1u84nn] a push started while the acceptance still holds the lock waits (never busy) and runs after the sequence released it, taking the lock anew; it pushes the merge commit to commit.branch', async () => {
+      writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
+      const tip = await shadowWith({ 'pages/c.md': '# c\n' });
+      const remoteBefore = await remoteSha('main');
+      const order: string[] = [];
+      let push: Promise<unknown> | undefined;
+
+      const gitSync = await svc.tryWithRepoLock(async (lock) => {
+        const commit = await acceptUnderLock(lock, tip);
+        expect(commit).toMatchObject({ status: 'committed', branch: 'main' });
+        // Started inside the sequence WITHOUT the handle: it must not run under the held lock.
+        push = svc.pushOnRelease(commit).then((r) => {
+          order.push('push');
+          return r;
+        });
+        await new Promise((r) => setTimeout(r, 300));
+        expect(order).toEqual([]);
+        expect(await remoteSha('main')).toBe(remoteBefore);
+        order.push('sequence');
+        return commit;
+      });
+
+      expect(gitSync?.status).toBe('committed');
+      expect(await push).toEqual({ status: 'pushed', branch: 'main' });
+      expect(order).toEqual(['sequence', 'push']);
+      // The merge commit (two parents) is on the remote.
+      expect(await remoteSha('main')).toBe(gitSync?.sha);
+      const parents = (await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ').slice(1);
+      expect(parents).toHaveLength(2);
+      // The lock is free again.
+      expect(await svc.tryWithRepoLock(async () => 'free')).toBe('free');
+    });
+
+    it('[section:sw1u84nn] the push after the merge commit keeps the pushOnRelease gate: push on release off → null and nothing pushed; a merge commit that failed (merge-open) → null', async () => {
+      writeConfigJson(dir, { enabled: true, syncPushOnRelease: false });
+      const tip = await shadowWith({ 'pages/c.md': '# c\n' });
+      const remoteBefore = await remoteSha('main');
+      const committed = await svc.tryWithRepoLock((lock) => acceptUnderLock(lock, tip));
+      expect(committed?.status).toBe('committed');
+      expect(await svc.pushOnRelease(committed ?? null)).toBeNull();
+      expect(await remoteSha('main')).toBe(remoteBefore);
+
+      writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
+      expect(
+        await svc.pushOnRelease({
+          status: 'error',
+          message: 'pre-commit refused',
+          recovery: {
+            operation: 'commit-on-release',
+            kind: 'merge-open',
+            reason: 'pre-commit refused',
+            gitStderr: 'pre-commit refused',
+            intentPrompt: '',
+          },
+        }),
+      ).toBeNull();
+      expect(await remoteSha('main')).toBe(remoteBefore);
+    });
+  });
+
+  /**
    * 2.1.49 (code-snippet git-service-contract): the GitService API the snippet
    * states — a compile-time shape check (typecheck fails on a drifted
    * signature) plus the behaviour each line of the snippet promises.

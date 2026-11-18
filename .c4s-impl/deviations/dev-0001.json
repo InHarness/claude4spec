@@ -1,0 +1,14 @@
+{
+  "id": "dev-0001",
+  "kind": "incorrect",
+  "blocking": false,
+  "address": "push-wydania-scalajacego/g4rsukyw",
+  "slugs": [
+    "release"
+  ],
+  "unit": "push-wydania-scalajacego",
+  "portion": "push-wydania-scalajacego/p1-l3-l4",
+  "text": "The brief's goal for unit push-wydania-scalajacego says the merge-release push runs 'pod mutexem wydań', but M17 g4rsukyw at 2.1.91 says 'Push po wydaniu stoi poza mutexem, także po przyjęciu cienia', and M28 ezudoqef says the push takes the repo lock anew. Implemented per the specification: ReleaseService.acceptShadow calls pushOnRelease after acceptShadowImpl has released the release mutex; push() waits in the git op queue (repo lock).",
+  "sent": true,
+  "patchPath": "2-1-90-to-2-1-91-push-wydania-scalajacego-g4rsukyw-brief-goal-says-push-under-release-mutex-spec-.md"
+}

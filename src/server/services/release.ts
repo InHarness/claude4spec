@@ -714,7 +714,9 @@ export class ReleaseService {
    * 2.1.47 (M17 `aae2vgem`, spec-operation `accept-shadow`): accept the shadow
    * `body.ref` as a new release — `acceptShadow` in `release-accept-shadow.ts`
    * over the M28 primitives, the M40 runtime and the acceptance variant of
-   * `createRelease`. Resolves to the release with `gitSync` and `gitPush: null`.
+   * `createRelease`. The sequence resolves to the release with `gitSync` and
+   * `gitPush: null`; 2.1.91 (M17 g4rsukyw): the push of the merge commit then
+   * runs here, after it and outside the release mutex, and fills `gitPush`.
    */
   async acceptShadow(body: unknown): Promise<ReleaseDetail & AcceptedShadowGitResults> {
     const gitService = this.gitService;
@@ -729,7 +731,7 @@ export class ReleaseService {
     if (!runtime || !entityStore) {
       throw new Error('Accepting the shadow failed: the file-watch runtime is not wired (server misconfiguration).');
     }
-    return acceptShadowImpl(
+    const accepted = await acceptShadowImpl(
       {
         db: this.db,
         cwd: this.cwd,
@@ -767,6 +769,15 @@ export class ReleaseService {
       },
       body,
     );
+    // 2.1.91 (M17 w6cocvik / g4rsukyw, M28 sw1u84nn / ezudoqef): the
+    // acceptance's channel pushes the branch its merge commit landed on — after
+    // the sequence has settled, so outside the release mutex and with the
+    // repository lock released; `push()` takes the lock anew and waits for it in
+    // the git op queue. Gated like after a plain release commit (`null` when the
+    // push gate does not let it through); a failed push never fails the
+    // acceptance — its result rides the release contract as `gitPush`.
+    const gitPush = await gitService.pushOnRelease(accepted.gitSync);
+    return { ...accepted, gitPush };
   }
 
   /**

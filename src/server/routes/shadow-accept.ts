@@ -14,8 +14,9 @@ import type { WsEmitter } from '../ws/project-emitter.js';
  * the release-name codes, `GIT_UNAVAILABLE`, `SHADOW_NOT_FOUND`, `ACCEPT_*`)
  * come from the service and are rendered by the shared error handler
  * (`ACCEPT_ABORT_FAILED` with its `recovery`). Success → `201` with the release
- * (`acceptedShadow` set) and `gitSync`, like `POST /api/releases` — and
- * `gitPush: null`: accepting a shadow never pushes (2.1.55).
+ * (`acceptedShadow` set), `gitSync` and `gitPush`, like `POST /api/releases`
+ * — 2.1.91 (M17 w6cocvik): the push of the merge commit runs after the
+ * acceptance's sequence (`ReleaseService.acceptShadow`), outside the mutex.
  */
 export function shadowAcceptRouter(releases: Pick<ReleaseService, 'acceptShadow'>, ws?: WsEmitter): Router {
   const router = Router();
