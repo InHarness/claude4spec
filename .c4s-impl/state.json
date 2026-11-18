@@ -1,5 +1,5 @@
 {
-  "iteration": 20,
+  "iteration": 21,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -373,7 +373,7 @@
         }
       ],
       "wave": 2,
-      "status": "in-progress",
+      "status": "verified",
       "portions": [
         {
           "name": "przyjecie-cienia-z-pushem/p1-l3-l4",
