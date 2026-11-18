@@ -1876,9 +1876,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 88 records has its row, and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(88);
-    expect(byName.size).toBe(88);
+  it('every one of the 89 records has its row, and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(89);
+    expect(byName.size).toBe(89);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2510,4 +2510,49 @@ describe('2.1.89 — M62 code-root operations', () => {
       expect(Object.keys(op.inputSchema).sort()).toEqual([...r.params].sort());
     });
   }
+});
+
+/**
+ * 2.1.93 (M64 `ygpbjnpf`) — the one read of Code Spec Projects. The row answers
+ * for its `spec-operation` record field by field: name, summary (the record's
+ * `podsumowanie`), project scope, direct mediation, class `read`, the three
+ * agentic/CLI cells `n/a` with the record's `powody` verbatim and `rest` direct,
+ * effect `none`, idempotent, no content input, no error code (`n/d`), its
+ * `reguly`, no rendering (`narzedzia: []`). Behaviour: the route test
+ * (`src/server/routes/code-spec-projects.test.ts`).
+ */
+describe('2.1.93 — M64 list_code_spec_projects', () => {
+  registerCoreOperations();
+  const UI_ONLY = 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu';
+
+  it('[entity:list-code-spec-projects] list_code_spec_projects: class read, project scope, direct mediation, internal/cli/mcp n/a (the record\'s reasons), rest direct, effect none, idempotent, no error code, the record\'s rules', () => {
+    const op = expectOperationMatchesRecord(
+      {
+        nazwa: 'list_code_spec_projects',
+        channels: {
+          internal: { kind: 'na', reason: UI_ONLY },
+          cli: { kind: 'na', reason: UI_ONLY },
+          mcp: { kind: 'na', reason: UI_ONLY },
+          rest: { kind: 'direct' },
+        },
+        efekty: ['none'],
+        idempotencja: true,
+        opisTresci: undefined,
+        kodyBledow: [],
+        narzedzia: {},
+      },
+      {}, // `narzedzia: []` — no mcp-tool record to resolve
+    );
+    expect(op.summary).toBe(
+      "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i widoku briefów.",
+    );
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(op.opClass).toBe('read');
+    expect(op.renderings).toBeUndefined();
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.contributedBy ?? 'host').toBe('host');
+    expect(Object.keys(op.inputSchema)).toEqual([]);
+    expect(op.tags).toBeUndefined();
+  });
 });

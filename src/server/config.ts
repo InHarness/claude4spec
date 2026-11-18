@@ -88,6 +88,36 @@ export interface Config {
    * Read through {@link normalizeSkillConfig}, never field by field with `??`.
    */
   skill?: SkillConfig;
+  /**
+   * 2.1.93 (M64 `55smxc9f`): the code project's keys — `code.specProjects`,
+   * the ordered list of the workspace projects whose briefs this code project
+   * implements. Active only with the `code-root` capability. Additive — no
+   * `$schemaVersion` bump. Read through {@link normalizeCodeConfig}.
+   */
+  code?: CodeConfig;
+}
+
+/** 2.1.93 (M64) — `code.*` as the file holds it; every key optional. */
+export interface CodeConfig {
+  /** Project ids of the same workspace, in file order; absent ⇒ `[]`. */
+  specProjects?: string[];
+}
+
+/** 2.1.93 (M64) — `code.*` with every default applied. */
+export interface NormalizedCodeConfig {
+  specProjects: string[];
+}
+
+/**
+ * 2.1.93 (M64 `55smxc9f`): the single place the `code.*` defaults are applied —
+ * `code.specProjects` absent ⇒ `[]`. The list is returned as the file holds it
+ * (order, duplicates and the current project's id included): an entry outside
+ * the workspace, without briefs, duplicated or equal to the current project's
+ * id is no validation error; the read (`listCodeSpecProjects`) handles them.
+ */
+export function normalizeCodeConfig(c: Pick<Config, 'code'>): NormalizedCodeConfig {
+  const list = c.code?.specProjects;
+  return { specProjects: Array.isArray(list) ? list.filter((e): e is string => typeof e === 'string') : [] };
 }
 
 /** 2.1.9 (M52) — `skill.*` as the file holds it; every key optional. */
@@ -988,6 +1018,22 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.skill = skill;
   }
+  // 2.1.93 (M64 `55smxc9f`): `code.*` — shape only (string[]); no entry of
+  // `specProjects` is a validation error by its value.
+  if ('code' in r) {
+    const k = r.code;
+    if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('code', 'object', k);
+    const kr = k as Record<string, unknown>;
+    const code: CodeConfig = {};
+    if ('specProjects' in kr) {
+      if (!Array.isArray(kr.specProjects)) throw typeError('code.specProjects', 'string[]', kr.specProjects);
+      if (!(kr.specProjects as unknown[]).every((e) => typeof e === 'string')) {
+        throw new Error(`config.json: field 'code.specProjects' expected string[], got non-string element`);
+      }
+      code.specProjects = kr.specProjects as string[];
+    }
+    out.code = code;
+  }
   return out;
 }
 
@@ -1479,6 +1525,10 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // exposure fields, and the reverse.
   if (validated.skill) {
     merged.skill = { ...current.skill, ...validated.skill };
+  }
+  // 2.1.93 (M64): the same deep-merge for `code`.
+  if (validated.code) {
+    merged.code = { ...current.code, ...validated.code };
   }
   for (const key of remove) delete merged[key];
   // 2.1.77 (M26 `hozcm4w5`): a key of a capability the project lacks stays in

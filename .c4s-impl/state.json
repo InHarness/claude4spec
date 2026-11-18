@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 3,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -122,7 +122,7 @@
       "units": [
         "m64-spec-projects-list"
       ],
-      "startCommit": null
+      "startCommit": "9845e5087da2c697a3a40ea28c60417be8652f19"
     },
     {
       "n": 2,
@@ -325,13 +325,47 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "m64-spec-projects-list/p1-l3-l20",
+          "layers": [
+            "L3",
+            "L4",
+            "L17",
+            "L19",
+            "L20"
+          ],
+          "slugs": [
+            "list-code-spec-projects",
+            "get-api-code-spec-projects",
+            "code-spec-project-row",
+            "code-spec-projects-response",
+            "m64-requires-m31",
+            "m64-requires-m43",
+            "m64-requires-m57",
+            "m64-requires-m62",
+            "m64-candidates-only-briefs",
+            "m64-list-file-order",
+            "m64-read-keeps-build-queue",
+            "m64-read-no-activation",
+            "m64-edge-current-id",
+            "m64-edge-duplicate-id",
+            "m64-edge-no-briefs",
+            "m64-edge-not-in-workspace"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "9845e5087da2c697a3a40ea28c60417be8652f19",
+      "baseCommit": "9845e5087da2c697a3a40ea28c60417be8652f19",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
@@ -773,5 +807,6 @@
         }
       ]
     }
-  ]
+  ],
+  "baselineGreen": true
 }

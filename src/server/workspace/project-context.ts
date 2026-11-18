@@ -5,6 +5,7 @@ import {
   builtinRoot,
   configMigrationPending,
   migrateConfigToV4,
+  normalizeCodeConfig,
   normalizeSkillConfig,
   readConfig,
   validateRootDirs,
@@ -138,6 +139,9 @@ import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { codeRouter } from '../routes/code.js';
+import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
+import { hostProjectTypeRegistry } from '../project-types/registry.js';
+import type { ProjectBuildState } from './context-cache.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { runLocalConsentOf, runPlansFromService, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
@@ -303,6 +307,18 @@ export interface ProjectContextDeps {
    * Absent ⇒ the context hands the turn no `run-tools` (hand-built rigs).
    */
   runs?: { hosts(): RunRemoteHost[]; projects(): RunReadProject[] };
+  /**
+   * 2.1.93 (M64 `nom564wa`, M31 `m31ctx001`): the workspace's project states as
+   * they stand — read with no effect on the queue (`peekStates`) — and the name
+   * of a READY project, from its context, without waiting (`null` for any
+   * other state). Read per request by the list of specification projects.
+   * Absent ⇒ no state is known (every listed project reads as `building`) and
+   * no name.
+   */
+  projectStates?: {
+    states(): ReadonlyMap<string, ProjectBuildState>;
+    readyName(projectId: string): string | null;
+  };
 }
 
 export interface ProjectContext {
@@ -1909,6 +1925,23 @@ async function buildInner(
   // 2.1.89 (M62 `o8822o99`): `/api/code` — the code preview's file window, only
   // with a root of kind `sources` (the `code-root` capability).
   if (codeReader) router.use('/code', codeRouter(codeReader));
+  // 2.1.93 (M64 `fvuiw20u`, `mj4u0rz8`): `/api/code-spec-projects` — the list
+  // of specification projects, only with `code-root`. Every source is read per
+  // request: the config key (`per-operacja`), the composition, the states.
+  if (mounted('M64')) {
+    const types = hostProjectTypeRegistry();
+    router.use(
+      '/code-spec-projects',
+      codeSpecProjectsRouter({
+        currentProjectId: projectId,
+        readSpecProjects: () => normalizeCodeConfig(readConfig(cwd)).specProjects,
+        workspaceProjects,
+        states: () => deps.projectStates?.states() ?? new Map(),
+        readyName: (id) => deps.projectStates?.readyName(id) ?? null,
+        capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
+      }),
+    );
+  }
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
   if (mounted('M36')) router.use(

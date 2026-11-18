@@ -7,6 +7,7 @@ import {
   writeConfig,
   builtinRoot,
   configHash,
+  normalizeCodeConfig,
   type Config,
   type NormalizedConfig,
 } from '../config.js';
@@ -122,6 +123,12 @@ function configResponse(
   stripInactiveKeys(body as unknown as Record<string, unknown>, inactiveKeys, registry);
   // 2.1.89 (M15 `ponc12lm`): the degraded-state signal is the key's own — it goes with it.
   if (inactiveKeys.includes('writingStyle')) delete (body as { writingStyleUnavailable?: unknown }).writingStyleUnavailable;
+  // 2.1.93 (M64 `55smxc9f`): `code.specProjects` — answered at its file path,
+  // with its default (`[]`), only where the key is active (the `code-root`
+  // capability); elsewhere the project does not have it.
+  if (capabilities && !inactiveKeys.includes('code.specProjects')) {
+    (body as unknown as Record<string, unknown>).code = { specProjects: normalizeCodeConfig(c).specProjects };
+  }
   // 2.1.77 (M57 `rdztxzb8`, M26 `7f76eszm`): the project's capability set, as the
   // context factory gave it — the client assembles the ACTIVE settings cards and
   // elements from it. Derived, never a file key.

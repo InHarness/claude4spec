@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1654,6 +1654,28 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
     kodyBledow: ['CODE_PATH_NOT_FOUND', 'CODE_PATH_EXCLUDED', 'CODE_FILE_BINARY', 'GIT_REF_NOT_FOUND', 'GIT_UNAVAILABLE', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-get-code-blame'] },
+  },
+  // 2.1.93 (M64 `ygpbjnpf`)
+  {
+    slug: 'list-code-spec-projects',
+    nazwa: 'list_code_spec_projects',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      cli: 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu',
+      internal: 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu',
+      mcp: 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
+    kodyBledow: ['n/d'],
+    narzedzia: {},
   },
 ];
 

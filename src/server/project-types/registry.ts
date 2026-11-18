@@ -24,9 +24,13 @@
  * which step fed it).
  *
  * The entry is handed out (M57 `y7od19e7`) as: the type list (slug, name, user
- * description) for the create-project page; the capability set and starter
- * content for activation; onboarding steps and type keys for the wizard; the
- * prompt description for the `<project_type>` prompt block.
+ * description) for the create-project page; the capability set for activation
+ * and (2.1.93) for the code project's list of specification projects (M64),
+ * which reads it for the type from the copy in the project record, without
+ * opening the project ({@link ProjectTypeRegistry.capabilitiesOfCopy}); the
+ * starter content (possibly `— brak`) for activation; onboarding steps and type
+ * keys for the wizard; the prompt description for the `<project_type>` prompt
+ * block.
  */
 import type { FieldRegistry } from '../settings/field-registry.js';
 import { buildFieldRegistry } from '../settings/registry.js';
@@ -35,8 +39,11 @@ import {
   PAGES_CAPABILITY,
   ProjectTypeRegistryError,
   hostCapabilityRegistry,
+  projectCapabilitySet,
   type CapabilityRegistry,
+  type ProjectCapabilities,
 } from './capabilities.js';
+import { DEFAULT_PROJECT_TYPE } from '../config.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from './entries.js';
 import {
   COMMON_ONBOARDING_STEPS,
@@ -118,6 +125,17 @@ export class ProjectTypeRegistry {
   /** Every entry, in registry order (ascending by position). */
   list(): ProjectTypeEntry[] {
     return [...this.entries];
+  }
+
+  /**
+   * 2.1.93 (M57 `y7od19e7`, M64 `on3mlgx3`): the capability set of the type a
+   * project record's copy names (absent copy = `spec`), read from the registry
+   * alone — no context is built, no `config.json` is read, nothing is
+   * activated. `null` for a slug the current version does not know.
+   */
+  capabilitiesOfCopy(copyType: string | null | undefined): ProjectCapabilities | null {
+    const entry = this.bySlug.get(copyType ?? DEFAULT_PROJECT_TYPE);
+    return entry ? projectCapabilitySet(entry.capabilities) : null;
   }
 
   /**

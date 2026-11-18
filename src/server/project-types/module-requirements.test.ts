@@ -7,17 +7,21 @@ import { projectCapabilitySet } from './capabilities.js';
 
 describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
   it('the modules whose `Moduł wymaga` lists `pages` (M06, M08, M10, M12, M14, M15, M19, M22, M36, M46, M56) require exactly it, and it is a declared capability owned by M02', () => {
-    expect(Object.keys(MODULE_REQUIREMENTS).sort()).toEqual(
+    const pagesModules = Object.keys(MODULE_REQUIREMENTS).filter((m) => MODULE_REQUIREMENTS[m]!.includes('pages'));
+    expect(pagesModules.sort()).toEqual(
       ['M06', 'M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M22', 'M36', 'M46', 'M56'].sort(),
     );
-    for (const req of Object.values(MODULE_REQUIREMENTS)) expect(req).toEqual(['pages']);
+    for (const m of pagesModules) expect(MODULE_REQUIREMENTS[m]).toEqual(['pages']);
+    // 2.1.93 (M64 `mj4u0rz8`): the one module requiring another capability — `code-root`.
+    expect(Object.keys(MODULE_REQUIREMENTS).filter((m) => !pagesModules.includes(m))).toEqual(['M64']);
+    expect(MODULE_REQUIREMENTS.M64).toEqual(['code-root']);
     expect(hostCapabilityRegistry().get('pages')).toEqual({ name: 'pages', owner: 'M02', dependsOn: [] });
   });
 
   it('a requiring module is not mounted without `pages`, is mounted with it; a module without a requirement is mounted in every type', () => {
     const none = projectCapabilitySet([]);
     const pages = projectCapabilitySet(['pages']);
-    for (const m of Object.keys(MODULE_REQUIREMENTS)) {
+    for (const m of Object.keys(MODULE_REQUIREMENTS).filter((k) => MODULE_REQUIREMENTS[k]!.includes('pages'))) {
       expect(moduleMounted(none, m), m).toBe(false);
       expect(moduleMounted(pages, m), m).toBe(true);
     }
@@ -29,7 +33,11 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
       const caps = projectCapabilitySet(entry.capabilities);
       const mounted = entry.slug !== 'codebase';
       expect(caps.has('pages'), entry.slug).toBe(mounted);
-      for (const m of Object.keys(MODULE_REQUIREMENTS)) expect(moduleMounted(caps, m), `${entry.slug}/${m}`).toBe(mounted);
+      for (const m of Object.keys(MODULE_REQUIREMENTS).filter((k) => MODULE_REQUIREMENTS[k]!.includes('pages'))) {
+        expect(moduleMounted(caps, m), `${entry.slug}/${m}`).toBe(mounted);
+      }
+      // 2.1.93 (M64): mounted exactly in the types with `code-root` (Codebase).
+      expect(moduleMounted(caps, 'M64'), `${entry.slug}/M64`).toBe(caps.has('code-root'));
     }
   });
 

@@ -12,6 +12,7 @@
  */
 import { PAGES_CAPABILITY } from './capabilities.js';
 import { satisfies } from '../../shared/project-types.js';
+import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 const PAGES = PAGES_CAPABILITY.name;
 
@@ -28,6 +29,9 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   M36: [PAGES], // Chat Artifacts — `fsexgvc0`
   M46: [PAGES], // Transagent — `tu1lzvra`
   M56: [PAGES], // Shadows — `ss25x10l`
+  // 2.1.93 (M64 `mj4u0rz8`): Code Spec Projects exists only in a project with
+  // `code-root` (owner M62, `m64-requires-m62`).
+  M64: [CODE_ROOT_CAPABILITY_NAME],
 });
 
 /** `true` when the project's capability set meets the module's `Moduł wymaga` list. */

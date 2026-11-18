@@ -211,6 +211,17 @@ export class ProjectContextCache {
       }
     }
     this.pump();
+    return this.peekStates();
+  }
+
+  /**
+   * 2.1.93 (M64 `nom564wa`): the projects' build states as they stand — a read
+   * with no effect at all: unlike {@link readStates} it does not put a failed
+   * build past its window back in the queue, starts no build, activates
+   * nothing and leaves the queue's order alone. A project the cache has no
+   * entry for is absent from the map.
+   */
+  peekStates(): ReadonlyMap<string, ProjectBuildState> {
     return new Map([...this.entries].map(([id, entry]) => [id, entry.state]));
   }
 

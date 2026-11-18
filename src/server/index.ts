@@ -426,6 +426,15 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       signal,
       onTurnFinished: () => cache.reapIdle(),
       runs: runSources,
+      // 2.1.93 (M64 `nom564wa`): the states as they stand (no re-queue, no
+      // build) and the name of a READY project only, without waiting.
+      projectStates: {
+        states: () => cache.peekStates(),
+        readyName: (id) => {
+          const live = cache.getLive(id);
+          return live ? (readPeerConfigSummary(live.cwd).name ?? null) : null;
+        },
+      },
       onContextConfigChanged: (opts) => cache.invalidate(project.id, opts),
       // 2.1.9 (M52 `1v62dbhb`): a provider's context, on request, from this cache
       // — the `project-exposed` source of a consumer holds no handle of its own.

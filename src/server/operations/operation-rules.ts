@@ -3,13 +3,15 @@
  * `reguly` (identifiers of the M43 vocabulary; an exclusion carries the
  * record's `wykluczenie` verbatim). Keyed by canonical name and attached by
  * `registerCoreOperations()`; `register()` validates every list against
- * `rules.ts`. One entry per record of the window — 77 (2.1.46 adds `shadow_diff`, 2.1.47 `accept_shadow`, 2.1.55 drops the three M25 release-push rows; 80 since 2.1.64 adds `run_remote`, `get_run`, `cancel_run`; 88 since 2.1.89 adds the eight M62 code-root reads) — and none for the plugin
+ * `rules.ts`. One entry per record of the window — 77 (2.1.46 adds `shadow_diff`, 2.1.47 `accept_shadow`, 2.1.55 drops the three M25 release-push rows; 80 since 2.1.64 adds `run_remote`, `get_run`, `cancel_run`; 88 since 2.1.89 adds the eight M62 code-root reads; 89 since 2.1.93 adds M64's `list_code_spec_projects`) — and none for the plugin
  * rows the window has no record for.
  */
 
 import type { RuleCitation } from './rules.js';
 
 export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> = {
+  // 2.1.93 (M64 `ygpbjnpf`) — the list of a code project's specification projects.
+  list_code_spec_projects: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   // 2.1.89 (M62 `m62l3ops`) — the eight code-root reads.
   list_code_tree: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   get_code_file: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],

@@ -3057,6 +3057,35 @@ export function registerCoreOperations(): void {
   });
 
   registerCodeRootOperations();
+  registerCodeSpecProjectsOperations();
+}
+
+/**
+ * 2.1.93 (M64 `ygpbjnpf`, spec-operation `list-code-spec-projects`) — the one
+ * read M64 owns: the specification projects of the current code project, each
+ * with one status, and the workspace's candidates. Project scope, direct, class
+ * `read`, effect `none`, idempotent, no error code of its own (`n/d`), the
+ * rules `error-code-once` and `echo-free` (excluded: it does not mutate). It
+ * feeds only the settings card and the briefs view of the code project, so it
+ * is rendered on `rest` alone (`GET /api/code-spec-projects`); the `n/a`
+ * reasons are the record's `powody`, verbatim. Owning core:
+ * `listCodeSpecProjects` (`src/server/code-spec-projects/list-code-spec-projects.ts`).
+ */
+function registerCodeSpecProjectsOperations(): void {
+  const UI_ONLY = 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu';
+  registerRow({
+    name: 'list_code_spec_projects',
+    summary:
+      "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i widoku briefów.",
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {},
+    errorCodes: [],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: { internal: na(UI_ONLY), cli: na(UI_ONLY), mcp: na(UI_ONLY), rest: direct() },
+  });
 }
 
 /**
