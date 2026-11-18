@@ -397,7 +397,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
   };
   /** The remote moves on: a commit on top of C2 lands on origin's `main` only, so the merge commit is not a fast-forward of it. */
   const advanceOrigin = async (bare: string): Promise<string> => {
-    const ahead = (await git(['commit-tree', `${headSha}^{tree}`, '-p', headSha, '-m', 'elsewhere'], bare)).trim();
+    const ahead = (await git(['-c', 'user.name=Elsewhere', '-c', 'user.email=elsewhere@example.com', 'commit-tree', `${headSha}^{tree}`, '-p', headSha, '-m', 'elsewhere'], bare)).trim();
     await git(['update-ref', 'refs/heads/main', ahead], bare);
     return ahead;
   };

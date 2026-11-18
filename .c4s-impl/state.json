@@ -1,5 +1,5 @@
 {
-  "iteration": 18,
+  "iteration": 19,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -391,32 +391,10 @@
             "ac-odrzucony-push-po-przyjeciu-cienia-od",
             "ac-przyjecie-cienia-nie-wypycha-odpowied"
           ],
-          "status": "pending",
-          "rounds": 1,
+          "status": "implemented",
+          "rounds": 2,
           "partial": 0,
-          "only": [
-            {
-              "slug": "ac-odrzucony-push-po-przyjeciu-cienia-po"
-            },
-            {
-              "slug": "ac-odrzucony-push-po-przyjeciu-cienia-od"
-            },
-            {
-              "slug": "ac-przyjecie-cienia-przy-wlaczonym-git-s"
-            },
-            {
-              "slug": "ac-przyjecie-cienia-przy-wylaczonym-git"
-            },
-            {
-              "slug": "ac-przy-gitsync-recovery-kind-merge-open"
-            },
-            {
-              "slug": "ac-przyjecie-cienia-nie-wypycha-odpowied"
-            },
-            {
-              "slug": "m56-requires-m28"
-            }
-          ],
+          "only": [],
           "uncovered": [
             "ac-odrzucony-push-po-przyjeciu-cienia-po",
             "ac-odrzucony-push-po-przyjeciu-cienia-od",
