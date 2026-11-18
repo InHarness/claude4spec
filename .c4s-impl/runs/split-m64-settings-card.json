@@ -1,1 +1,0 @@
-{"role":"implementer","unit":"m64-settings-card","packetBytes":48044,"portions":[{"name":"m64-settings-card/p1-l5-l19","layers":["L5","L12","L17","L19"],"slugs":["m64-card-absent-without-code-root","m64-card-visible-with-code-root","m64-card-omits-current-project","m64-card-save-writes-key","m64-card-save-keeps-unavailable"]}],"deviations":[]}
