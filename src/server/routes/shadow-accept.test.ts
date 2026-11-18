@@ -373,6 +373,109 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(list.body.releases.map((r: { name: string }) => r.name)).toEqual(['v1', 'v0']);
   });
 
+  // ─── push after the acceptance (2.1.91, M56 nk344dz5) ───────────────────────
+
+  /**
+   * The push scenarios: `git` config committed on the master, the base
+   * scenario, and a bare `origin` that `main` tracks (pushed at C2). `fn` gets
+   * the bare repository; it is removed afterwards.
+   */
+  const withOrigin = async (gitCfg: Record<string, unknown>, fn: (bare: string) => Promise<void>): Promise<void> => {
+    const bare = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-shadow-accept-origin-')));
+    try {
+      await git(['init', '-q', '--bare', '-b', 'main', bare], bare);
+      setConfig(gitCfg);
+      await commitAll('git config');
+      await baseScenario();
+      await git(['remote', 'add', 'origin', bare], dir);
+      await git(['push', '-q', '-u', 'origin', 'main'], dir);
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headSha);
+      await fn(bare);
+    } finally {
+      fs.rmSync(bare, { recursive: true, force: true });
+    }
+  };
+  /** The remote moves on: a commit on top of C2 lands on origin's `main` only, so the merge commit is not a fast-forward of it. */
+  const advanceOrigin = async (bare: string): Promise<string> => {
+    const ahead = (await git(['commit-tree', `${headSha}^{tree}`, '-p', headSha, '-m', 'elsewhere'], bare)).trim();
+    await git(['update-ref', 'refs/heads/main', ahead], bare);
+    return ahead;
+  };
+
+  it('[ac:ac-przyjecie-cienia-przy-wlaczonym-git-s] with git.syncPushOnRelease switched on, the answer of POST /api/shadow-accept carries gitPush.status pushed — the merge commit is on the remote', async () => {
+    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+      const res = await accept();
+      expect(res.status).toBe(201);
+      expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
+      expect(res.body.gitPush).toMatchObject({ status: 'pushed', branch: 'main' });
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(await head());
+    });
+  });
+
+  it('[ac:ac-przyjecie-cienia-przy-wylaczonym-git] with git.syncPushOnRelease switched off, the answer of POST /api/shadow-accept carries gitPush: null — nothing reaches the remote', async () => {
+    await withOrigin({ enabled: true, syncPushOnRelease: false }, async (bare) => {
+      const res = await accept();
+      expect(res.status).toBe(201);
+      expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
+      expect(res.body).toHaveProperty('gitPush', null);
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headSha);
+    });
+  });
+
+  it('[ac:ac-przy-gitsync-recovery-kind-merge-open] when the merge commit fails (gitSync.recovery.kind merge-open), the answer of POST /api/shadow-accept carries gitPush: null even with push on release switched on', async () => {
+    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+      const hook = path.join(dir, '.git', 'hooks', 'pre-commit');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, '#!/bin/sh\necho "refused by hook" >&2\nexit 1\n', { mode: 0o755 });
+      const res = await accept();
+      expect(res.status).toBe(201);
+      expect(res.body.gitSync).toMatchObject({ status: 'error', recovery: expect.objectContaining({ kind: 'merge-open' }) });
+      expect(res.body).toHaveProperty('gitPush', null);
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headSha);
+    });
+  });
+
+  it('[ac:ac-odrzucony-push-po-przyjeciu-cienia-po] a push the remote rejects after the acceptance → POST /api/shadow-accept still answers 201 — the release exists and the merge commit stays local', async () => {
+    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+      const ahead = await advanceOrigin(bare);
+      const res = await accept();
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({ name: 'v1', acceptedShadow: { id: 'run-1/spec', tipSha: tip } });
+      expect(releaseIdOf('v1')).toBe(res.body.id);
+      expect((await git(['rev-parse', 'HEAD^2'], dir)).trim()).toBe(tip);
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(ahead);
+    });
+  });
+
+  it('[ac:ac-odrzucony-push-po-przyjeciu-cienia-od] a push the remote rejects after the acceptance → the answer of POST /api/shadow-accept carries gitPush.status error (non-fast-forward recovery)', async () => {
+    await withOrigin({ enabled: true, syncPushOnRelease: true }, async (bare) => {
+      await advanceOrigin(bare);
+      const res = await accept();
+      expect(res.status).toBe(201);
+      expect(res.body.gitSync).toMatchObject({ status: 'committed', branch: 'main' });
+      expect(res.body.gitPush).toMatchObject({
+        status: 'error',
+        message: expect.any(String),
+        recovery: expect.objectContaining({ operation: 'push', kind: 'non-fast-forward' }),
+      });
+    });
+  });
+
+  it('[entity:post-api-shadow-accept] the acceptance announces release:created before the push of its merge commit starts — a slow remote never delays it', async () => {
+    setConfig({ enabled: true, syncPushOnRelease: true });
+    await commitAll('push on release');
+    await baseScenario();
+    const announcedAtPush: boolean[] = [];
+    vi.spyOn(GitService.prototype, 'pushOnRelease').mockImplementation(async () => {
+      announcedAtPush.push(broadcasts.some((e) => e.kind === 'release:created' && (e as { name?: string }).name === 'v1'));
+      return { status: 'pushed', branch: 'main' };
+    });
+    const res = await accept();
+    expect(res.status).toBe(201);
+    expect(announcedAtPush).toEqual([true]);
+    expect(res.body.gitPush).toEqual({ status: 'pushed', branch: 'main' });
+  });
+
   it('[section:m17ui001] a successful acceptance announces its release file to open tabs: file:changed { rootId: releases, event: change, origin: server } next to release:created', async () => {
     await baseScenario();
     broadcasts.length = 0;

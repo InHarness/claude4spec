@@ -717,8 +717,14 @@ export class ReleaseService {
    * `createRelease`. The sequence resolves to the release with `gitSync` and
    * `gitPush: null`; 2.1.91 (M17 g4rsukyw): the push of the merge commit then
    * runs here, after it and outside the release mutex, and fills `gitPush`.
+   * `onAccepted` runs once the release exists and before the push — the
+   * channel announces the release there (`release:created`), so a slow remote
+   * never delays other tabs learning about it, as `POST /api/releases` does.
    */
-  async acceptShadow(body: unknown): Promise<ReleaseDetail & AcceptedShadowGitResults> {
+  async acceptShadow(
+    body: unknown,
+    onAccepted?: (release: ReleaseDetail & AcceptedShadowGitResults) => void,
+  ): Promise<ReleaseDetail & AcceptedShadowGitResults> {
     const gitService = this.gitService;
     const entityStore = this.entityStore;
     const runtime = this.acceptRuntime;
@@ -776,6 +782,7 @@ export class ReleaseService {
     // the git op queue. Gated like after a plain release commit (`null` when the
     // push gate does not let it through); a failed push never fails the
     // acceptance — its result rides the release contract as `gitPush`.
+    onAccepted?.(accepted);
     const gitPush = await gitService.pushOnRelease(accepted.gitSync);
     return { ...accepted, gitPush };
   }

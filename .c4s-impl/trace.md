@@ -1,2 +1,4 @@
 release → src/shared/entities.ts (CreateReleaseResponse.gitPush; GitPushField in src/shared/git.ts; acceptance answer AcceptedShadowGitResults in src/server/services/release-accept-shadow.ts)
 goal:push-wydania-scalajacego → src/server/services/release.ts (ReleaseService.acceptShadow: pushOnRelease(gitSync) after acceptShadowImpl, outside the release mutex; test src/server/routes/shadow-accept.test.ts [goal:push-wydania-scalajacego])
+post-api-shadow-accept → src/server/routes/shadow-accept.ts (201 with gitSync + gitPush; release:created before the push; test src/server/routes/shadow-accept.test.ts [entity:post-api-shadow-accept])
+accept-shadow → src/server/operations/core-operations.ts (accept_shadow row, 2.1.91 summary: push outside the sequence, result in gitPush; test src/server/operations/catalog.test.ts [entity:accept-shadow])

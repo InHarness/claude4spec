@@ -2921,13 +2921,15 @@ export function registerCoreOperations(): void {
    * `ReleaseService.acceptShadow` → `acceptShadow` (`release-accept-shadow.ts`).
    * Not idempotent: a repeated call meets an accepted shadow (an ancestor of
    * HEAD) or a moved HEAD and is refused. The `n/a` reasons are the record's
-   * `powody`, verbatim.
+   * `powody`, verbatim. 2.1.91 (record `zachowanie`, M56 `nk344dz5`): the push
+   * of the merge commit stands outside the sequence — its result rides the
+   * answer's `gitPush`, and its failure is not a failure of the operation.
    */
   const ACCEPT_SHADOW_UI_ONLY = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
   registerRow({
     name: 'accept_shadow',
     summary:
-      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back.',
+      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back. The push of the merge commit follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'write',

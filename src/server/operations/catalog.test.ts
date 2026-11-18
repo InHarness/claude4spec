@@ -2193,7 +2193,7 @@ describe('the 2.1.46 shadow_diff row', () => {
  * and DB next to the route (`src/server/routes/shadow-accept.test.ts`).
  */
 describe('the 2.1.47 accept_shadow row', () => {
-  it('[entity:accept-shadow] accept_shadow: project, direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-accept), effects file+db+ui-notify, not idempotent, content n/a, the record\'s 18 codes once each (2.1.68: ACCEPT_SUPERSEDED) with their REST statuses, rules destructive-declared + operation-only-write (excluded) + error-code-once + echo-free, no renderings, input ref + name + description + both preview SHAs', () => {
+  it('[entity:accept-shadow] accept_shadow: project, direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-accept), effects file+db+ui-notify, not idempotent, content n/a, the record\'s 18 codes once each (2.1.68: ACCEPT_SUPERSEDED) with their REST statuses, rules destructive-declared + operation-only-write (excluded) + error-code-once + echo-free, no renderings, input ref + name + description + both preview SHAs, and (2.1.91) the push of the merge commit outside the sequence — reported in gitPush, its failure not a failure of the operation', () => {
     registerCoreOperations();
     const op = CATALOG.require('accept_shadow');
     const reason = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
@@ -2206,6 +2206,11 @@ describe('the 2.1.47 accept_shadow row', () => {
     expect(op.contentInput).toBe('n/a');
     expect(op.renderings).toBeUndefined();
     expect(Object.keys(op.inputSchema)).toEqual(['ref', 'name', 'description', 'expectedTipSha', 'expectedHeadSha']);
+    // 2.1.91 (`zachowanie`): the push after the acceptance stands outside the
+    // sequence — reported in gitPush, its failure not a failure of the operation.
+    expect(op.summary).toContain('push of the merge commit follows outside the sequence');
+    expect(op.summary).toContain('gitPush');
+    expect(op.summary).toContain('a failed push does not fail the acceptance');
     expect(op.rules).toEqual([
       { id: 'destructive-declared' },
       { id: 'operation-only-write', exclusion: 'pliki zmienia scalenie gita, nie zapis operacji; capture i reindeks domyka sekwencja in-band' },

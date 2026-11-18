@@ -1,5 +1,5 @@
 {
-  "iteration": 7,
+  "iteration": 12,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -81,7 +81,7 @@
       "units": [
         "przyjecie-cienia-z-pushem"
       ],
-      "startCommit": null
+      "startCommit": "0ca4c4063a2eb8f1fcbfdf0a9124a929e10a4970"
     },
     {
       "n": 3,
@@ -373,13 +373,36 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "przyjecie-cienia-z-pushem/p1-l3-l4",
+          "layers": [
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "post-api-shadow-accept",
+            "accept-shadow",
+            "ac-przyjecie-cienia-przy-wlaczonym-git-s",
+            "ac-przyjecie-cienia-przy-wylaczonym-git",
+            "ac-przy-gitsync-recovery-kind-merge-open",
+            "ac-odrzucony-push-po-przyjeciu-cienia-po",
+            "ac-odrzucony-push-po-przyjeciu-cienia-od",
+            "ac-przyjecie-cienia-nie-wypycha-odpowied"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "0ca4c4063a2eb8f1fcbfdf0a9124a929e10a4970",
+      "baseCommit": "0ca4c4063a2eb8f1fcbfdf0a9124a929e10a4970",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
