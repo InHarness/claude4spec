@@ -1,5 +1,5 @@
 {
-  "iteration": 9,
+  "iteration": 12,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -143,7 +143,7 @@
       "units": [
         "m50-others-spec-briefs"
       ],
-      "startCommit": null
+      "startCommit": "96384258e0c11f8728a7482d7ec339deb9786848"
     }
   ],
   "units": [
@@ -778,13 +778,31 @@
         }
       ],
       "wave": 4,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "m50-others-spec-briefs/p1-l5-l19",
+          "layers": [
+            "L5",
+            "L19"
+          ],
+          "slugs": [
+            "m50-others-only-spec-briefs-in-codebase",
+            "ac-pasek-boczny-projektu-codebase-nie-ma",
+            "m50-requires-m64"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "96384258e0c11f8728a7482d7ec339deb9786848",
+      "baseCommit": "96384258e0c11f8728a7482d7ec339deb9786848",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }

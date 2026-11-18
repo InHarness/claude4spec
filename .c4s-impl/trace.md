@@ -36,3 +36,8 @@ m64-edge-building-loading → test src/client/components/code-spec-projects/Spec
 m64-edge-header-without-name → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
 m64-edge-needs-activation-open → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
 m64-edge-section-isolation → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+8h2a734u (M50 Szkielet powłoki — OTHERS: closed list of 7, Plans → Releases → TODOs → Tags → Links → Briefs → Spec briefs) → src/client/components/Sidebar.tsx (OTHERS_ITEMS, othersItemsFor, OthersMenu); test src/client/components/Sidebar.others-capabilities.test.ts, src/client/components/Sidebar.elements-derivation.render.test.ts
+0p15a2js (M50 Odczyt możliwości — Briefs sixth, Spec briefs last gated on `code-root`, absent from menu and route list without it) → src/client/components/Sidebar.tsx (OTHERS_ITEMS `requires: ['code-root']`, othersItemsFor); test src/client/components/Sidebar.others-capabilities.test.ts
+t7xz36fk (M64 UI L5 — slot OTHERS: "Spec briefs" → spec-briefs-list, completes m64-spec-briefs-view) → src/client/components/Sidebar.tsx (OTHERS_ITEMS entry `/spec-briefs`); test src/client/components/Sidebar.codebase.render.test.ts, src/client/components/Sidebar.others-capabilities.test.ts
+m50-others-only-spec-briefs-in-codebase → test src/client/components/Sidebar.codebase.render.test.ts
+m50-requires-m64 → context only (the OTHERS item leads to the route /spec-briefs of M64 in src/client/router.tsx)

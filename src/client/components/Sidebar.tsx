@@ -16,6 +16,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  ScrollText,
   Search,
   Settings as SettingsIcon,
   StickyNote,
@@ -965,9 +966,9 @@ function PageRow({
 }
 
 /**
- * OTHERS (M50 `8h2a734u`) — a closed list of 6 items in a fixed order: Plans →
- * Releases → TODOs → Tags → Links → Briefs. An item is active when the route is
- * its own (or below it).
+ * OTHERS (M50 `8h2a734u`) — a closed list of 7 items in a fixed order: Plans →
+ * Releases → TODOs → Tags → Links → Briefs → Spec briefs. An item is active when
+ * the route is its own (or below it).
  */
 const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string; requires?: readonly string[] }> = [
   // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), Releases (M17 `tutwwt5x`), TODOs
@@ -980,6 +981,11 @@ const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string;
   { to: '/links', icon: Link2, label: 'Links', requires: ['pages'] },
   // 2.1.77 (M21 `dcagtfpe`): "Briefs" in OTHERS exists only with the capability `briefs`.
   { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
+  // 2.1.93 (M50 `0p15a2js`, M64 `t7xz36fk`): "Spec briefs" — the last item,
+  // leading to the Spec briefs view (`spec-briefs-list`, route /spec-briefs);
+  // only with the capability `code-root`. In a Codebase project (capabilities
+  // `['code-root']`) it is the only item of OTHERS.
+  { to: '/spec-briefs', icon: ScrollText, label: 'Spec briefs', requires: ['code-root'] },
 ];
 
 /**
@@ -1027,8 +1033,7 @@ function OthersMenu({
     extra: extras[item.to],
   }));
   const inOthers = items.some((item) => item.active);
-  // 2.1.89 (M50 `8h2a734u`): a list with no item means no OTHERS link at all
-  // (a Codebase project: every item needs `pages`, `entities` or `briefs`).
+  // M50 `8h2a734u`: a list with no item means no OTHERS link at all.
   if (items.length === 0) return null;
 
   return (
@@ -1036,7 +1041,7 @@ function OthersMenu({
       <SidebarSideMenu
         label="Others"
         items={items}
-        title="Others (Plans, Releases, TODOs, Tags, Links, Briefs)"
+        title={`Others (${items.map((item) => item.label).join(', ')})`}
         triggerClassName="sidebar-entry w-full flex items-center gap-2 pl-3 pr-2 py-1.5 rounded-md text-[13px] text-left"
         triggerStyle={(pinned) => ({
           background: inOthers || pinned ? 'var(--c-accent-soft)' : undefined,
