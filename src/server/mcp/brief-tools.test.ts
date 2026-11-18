@@ -1425,7 +1425,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
 
   it('[section:m21bauth] a brief thread\'s built-ins are denied by its row (`Grupy wbudowane: wszystkie`), whatever the project flag, its subagent names none, and the brief content arrives through get_brief, in the tool result', async () => {
     // 2.1.88 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column takes every group away.
-    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toBe('all');
+    // 2.1.92: every group but `delegation` — the turn must still spawn diff-explore.
+    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toEqual(['shell', 'file-read', 'file-write', 'web']);
 
     // The denial holds whether the project's "Block direct file access" flag is on or off.
     for (const flag of [true, false]) {
@@ -1436,6 +1437,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       );
       const groups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief) });
       for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(groups, `flag=${flag}`).toContain(g);
+      expect(groups, `flag=${flag}`).not.toContain('delegation');
     }
     // A chat thread with the flag off keeps them — the brief's denial is not the project's.
     expect(resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.chat) })).toEqual([]);

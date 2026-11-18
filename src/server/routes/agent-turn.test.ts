@@ -1,4 +1,7 @@
 import { TOOL_GROUPS } from '@inharness-ai/agent-adapters';
+
+/** 2.1.92: the brief row denies every library group but `delegation` — it must still spawn diff-explore. */
+const BRIEF_DENIED_GROUPS = TOOL_GROUPS.filter((g) => g !== 'delegation');
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { TOOL_RESULT_CEILING_TOKENS } from '../discovery/budget.js';
@@ -491,7 +494,7 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
    * 0.2.87 (M44): a brief thread holds no built-ins whatever the project flag says —
    * its content arrives through `get_brief`, so there is no path-traversal surface.
    */
-  it('[ac:ac-grupa-z-grupy-wbudowane-wiersza-jest] a group in the row\'s Grupy wbudowane is denied also with the project setting unchecked — brief denies every group', async () => {
+  it('[ac:ac-grupa-z-grupy-wbudowane-wiersza-jest] a group in the row\'s Grupy wbudowane is denied also with the project setting unchecked — brief denies every group but delegation', async () => {
     settle();
     hoisted.agent = { disableDirectFilesystemAccess: false };
     const { deps } = makeDeps();
@@ -501,7 +504,7 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
 
     await runAgentTurn(deps, input);
 
-    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual([...TOOL_GROUPS].sort());
+    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual([...BRIEF_DENIED_GROUPS].sort());
     // Plan mode still follows the thread flag — the built-in axis is separate.
     expect(hoisted.lastExecute?.planMode).toBe(false);
   });
@@ -543,8 +546,8 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
     expect(await groupsOf(true, banka('chat', false))).toEqual(['file-read', 'file-write', 'shell']);
     // Project ∪ plan preset — a set, no duplicates.
     expect(await groupsOf(true, banka('chat', true))).toEqual(['file-read', 'file-write', 'shell']);
-    // The row's `Grupy wbudowane: wszystkie` (brief) with the flag off.
-    expect(await groupsOf(false, banka('brief', false))).toEqual([...TOOL_GROUPS].sort());
+    // The row's `Grupy wbudowane` (brief: all but delegation) with the flag off.
+    expect(await groupsOf(false, banka('brief', false))).toEqual([...BRIEF_DENIED_GROUPS].sort());
   });
 
   it('[ac:ac-grupa-narzedzi-wbudowanych-odebrana-u] a built-in group denied by the project setting is denied in every value of the registry', async () => {
@@ -4671,8 +4674,9 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       hoisted.agent = { disableDirectFilesystemAccess: flag };
       await turnFor('brief', { briefPath: 'b.md' });
       const denied = (hoisted.lastExecute?.disallowedToolGroups ?? []) as string[];
-      // Every group of the agent library is taken away — not just the file-system ones.
-      expect([...denied].sort(), `flag=${flag}`).toEqual([...TOOL_GROUPS].sort());
+      // Every group of the agent library but delegation is taken away — not just the file-system ones.
+      expect([...denied].sort(), `flag=${flag}`).toEqual([...BRIEF_DENIED_GROUPS].sort());
+      expect(denied, `flag=${flag}`).not.toContain('delegation');
     }
     // The denial is the row's, not the project's: a chat thread with the flag off keeps them.
     hoisted.agent = { disableDirectFilesystemAccess: false };

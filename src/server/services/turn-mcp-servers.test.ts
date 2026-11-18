@@ -237,11 +237,19 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(defaultContextType(new Set(['code-root']))).toBe('code_reader');
   });
 
-  it('[section:3f5ej79s] Grupy wbudowane: brief takes every group of the agent library, the others none', () => {
-    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual([...TOOL_GROUPS]);
+  it('[section:3f5ej79s] Grupy wbudowane: brief takes every group of the agent library but delegation, the others none', () => {
+    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual(TOOL_GROUPS.filter((g) => g !== 'delegation'));
     for (const ct of ['chat', 'patch', 'ask'] as const) expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual([]);
     // 2.1.89 (M62 `m62ctxreg`): `code_reader` takes every group as well.
     expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([...TOOL_GROUPS]);
+  });
+
+  it('[section:3f5ej79s] a row whose subagent must be spawned keeps delegation (2.1.92: brief lost Agent/Task and could not reach diff-explore)', () => {
+    // `code_reader` denies delegation on purpose (M62 `m62ctxreg`): no native subagent may be spawned there.
+    for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
+      if (row.subagent === null || row.value === 'code_reader') continue;
+      expect(rowBuiltinGroups(row), row.value).not.toContain('delegation');
+    }
   });
 
   it('[section:8rnqx0vu] start-up validation passes for the host project types and refuses each broken invariant', () => {
