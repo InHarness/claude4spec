@@ -11,45 +11,50 @@ import { readRunRecordAt, runRecordPath } from './run-read.js';
 import { sameProjectPath } from '../workspace/home-workspace.js';
 import type { HomeProjectTrust } from '../workspace/types.js';
 import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-client.js';
-import { DEFAULT_RUN_AGENT_NAME, RUN_AGENT_DEFINITIONS, type RunAgentDefinition } from './plan-execution-agent.js';
+import { DEFAULT_RUN_AGENT_NAME, RUN_AGENT_DEFINITIONS, findRunAgentDefinition, type RunAgentDefinition } from './run-agent-definitions.js';
 
 /**
  * M55 — `run_remote` (spec-operation `run-remote`): dispatch a Run to a runner
  * host and return before it finishes. The steps are `55a63udm`'s:
  *
- *  1. host selection (`hcdxxeja`);
- *  2. publication of the plan with M28 `publishFile` when it is not pushed
+ *  1. the selection of the agent definition (2.1.92): `agent` by its `name`,
+ *     else the built-in default `plan-execution`; a name outside the
+ *     package's definitions is `RUN_AGENT_NOT_FOUND`;
+ *  2. host selection (`hcdxxeja`);
+ *  3. publication of the plan with M28 `publishFile` when it is not pushed
  *     (none for a prompt);
- *  3. the path on the upstream with M28 `checkPathOnUpstream` — the base sha
+ *  4. the path on the upstream with M28 `checkPathOnUpstream` — the base sha
  *     and the cleared remote (the plan's path, or `<home>/.claude4spec/workspace.json`
  *     for a prompt);
- *  4. the `projectId` of the order (`ffb3rhrs`): the parameter, else the
+ *  5. the `projectId` of the order (`ffb3rhrs`): the parameter, else the
  *     thread's project; an id outside the workspace is `RUN_PROJECT_NOT_FOUND`,
  *     another project with the plan pinned to the thread is `INVALID_ARGS`;
  *     the plan's path stays as the thread holds it — relative to the plans
  *     directory of the project — and is not recomputed;
- *  5. the version check of the agent definition against the environment
- *     recipe (`kcxoa7qg`);
- *  6. the trust in the order (`jlgucjnq`): the local consent of the Run's
+ *  6. the version check of the SELECTED agent definition's minimal c4s
+ *     version against the environment recipe (`kcxoa7qg`);
+ *  7. the trust in the order (`jlgucjnq`): the local consent of the Run's
  *     project alone — plugin trust and confirmed skill attachments — sent
  *     only when the path it was given for equals the project's path in
  *     `workspace.json` at the base sha; otherwise nothing about trust is sent
  *     and the answer carries `warnings`;
- *  7. the registry INSERT (runId → hostId, and `parent_run_id` — null for a
+ *  8. the registry INSERT (runId → hostId, and `parent_run_id` — null for a
  *     fresh Run, the parent's runId for a continuation; 2.1.73: the calling
- *     thread with its project, the project of step 4 and the input's plan
+ *     thread with its project, the project of step 5 and the input's plan
  *     path — null for a prompt; the trust is not stored);
- *  8. `PUT /runs/{runId}`, with the trust of step 6;
- *  9. `{ runId, host, warnings? }`.
+ *  9. `PUT /runs/{runId}`, with the trust of step 7;
+ * 10. `{ runId, host, warnings? }`.
  *
- * The conditions (`e9ce6072`) are checked before any of them. A refusal before
+ * The conditions (`e9ce6072`) are checked after step 1, before the others. A refusal before
  * the `PUT` leaves no registry row. A host's `4xx` refusal deletes the row; a
  * network error at the `PUT` keeps it and answers `unconfirmed: true` — never
  * retried here. Every call mints a new runId. All of this holds for a fresh
  * order and for a continuation alike.
  *
  * 2.1.68 — a continuation (`fromRunId`, `fdu51xri`) runs its own order of
- * steps: `fetch()`; recognition of the parent (`RUN_PARENT_*`, before any
+ * steps (2.1.92: after the selection of the agent definition — from `agent`,
+ * else the default, never inherited from the parent nor read from its
+ * record): `fetch()`; recognition of the parent (`RUN_PARENT_*`, before any
  * registry row); the base sha = the tip of the local `refs/runs/<parent>/work`;
  * the host — the parent's by default, any explicit one allowed, each needing
  * `run-continuation` (`hcdxxeja`); no publication and no path check on the
@@ -645,10 +650,10 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     fail('INVALID_ARGS', '`instruction` is only for a continuation — pass it with `fromRunId`');
   }
   if (input.prompt !== undefined && input.prompt.trim() === '') fail('INVALID_ARGS', '`prompt` must not be empty');
+  // Step 1 (2.1.92): the definition — for a continuation too, never the parent's — before any registry row.
   const agentName = input.agent ?? DEFAULT_RUN_AGENT_NAME;
   const agents = deps.agents ?? RUN_AGENT_DEFINITIONS;
-  // Own keys only: `constructor`, `toString`, `__proto__` are no agent definitions.
-  const agent = Object.hasOwn(agents, agentName) ? agents[agentName] : undefined;
+  const agent = findRunAgentDefinition(agentName, agents);
   if (!agent) fail('RUN_AGENT_NOT_FOUND', `no agent definition named '${agentName}'`, `known: ${Object.keys(agents).join(', ')}`);
 
   // Conditions (`e9ce6072`).

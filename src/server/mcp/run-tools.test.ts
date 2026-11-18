@@ -43,7 +43,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
           'Id of a finished Run to continue; the new Run starts from its result and gets its handoff. Not together with `planPath`, `prompt` or `projectId`.',
       },
       { name: 'instruction', type: 'string', required: false, description: "What the continuation should do beyond the parent's plan. Only with `fromRunId`." },
-      { name: 'agent', type: 'string', required: false, description: 'Name of the agent definition the Run executes.' },
+      { name: 'agent', type: 'string', required: false, description: 'Name of a built-in agent definition the Run executes.' },
       {
         name: 'host',
         type: 'string',

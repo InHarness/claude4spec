@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DEFAULT_RUN_AGENT_NAME } from './plan-execution-agent.js';
+import { DEFAULT_RUN_AGENT_NAME } from './run-agent-definitions.js';
 
 /**
  * mcp-tool `run-tools-run-remote` — the wire contract of `run_remote`: its
@@ -33,7 +33,7 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
     .string()
     .optional()
     .describe("What the continuation should do beyond the parent's plan. Only with `fromRunId`."),
-  agent: z.string().default(DEFAULT_RUN_AGENT_NAME).describe('Name of the agent definition the Run executes.'),
+  agent: z.string().default(DEFAULT_RUN_AGENT_NAME).describe('Name of a built-in agent definition the Run executes.'),
   host: z
     .string()
     .optional()

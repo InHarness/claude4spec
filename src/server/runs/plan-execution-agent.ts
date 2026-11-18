@@ -1,32 +1,24 @@
-/**
- * M55 `e1dwekyc` (2.1.68: subsections `fmzjz3kn`, `nosqcr6z`, `41d3hcq3`,
- * `6nyj9gs2`, `0e8792bl`) — the fixed definition of the agent "plan-execution": a
- * constant of the master's package (L10 `yopfnuxs`: process lifetime, no key —
- * it carries no project's data —, created at module import, released
- * implicitly by GC). It is the default Run type of `run_remote` (spec-operation
- * `run-remote`), and it replaces the former definition "shadow".
- *
- * The minimal c4s version is the only version bound: no upper bound (an
- * incompatibility upwards surfaces as the Run's result). Every change of
- * `content` raises `version`. The Run contract is added by the runner
- * (`c4s-runner` `modules/M07-run-execution.md` #vcj5sll6), so the content does
- * not repeat it.
- */
-export interface RunAgentDefinition {
-  name: string;
-  version: string;
-  content: string;
-  /** The lowest c4s version (exact semver) the definition works with. */
-  minC4sVersion: string;
-}
+import type { RunAgentDefinition } from './run-agent-definitions.js';
 
-/** Name of the default Run type (`run_remote` without `agent`). */
-export const DEFAULT_RUN_AGENT_NAME = 'plan-execution';
+/**
+ * M63 "Plan Execution Agent" (2.1.92; until 2.1.91 M55 `e1dwekyc`) — the
+ * built-in definition of the remote-work agent "plan-execution": its content,
+ * its current version and the lowest c4s release it works with. A constant of
+ * the master's package (L10 `yopfnuxs`: process lifetime, no key — it carries
+ * no project's data —, created at module import, released implicitly by GC).
+ * It is the default definition of `run_remote` (spec-operation `run-remote`).
+ *
+ * The module does not order work, select a definition, check its version
+ * against the environment recipe (M55 does all three, `run-agent-definitions.ts`
+ * and `run-remote.ts`), add the Run contract (the runner does) or know the
+ * model's secret. The content is the Run Agent's prompt on the executing
+ * machine, not a c4s prompt block.
+ */
 
 /**
  * The lowest c4s release in which `c4s agent --plan … --project …`, the server
  * start with `--no-open`, `c4s register-home` and `c4s confirm-skill-uses` all
- * work (M55 `nosqcr6z`), read from the code: `--no-open` is in
+ * work (M63 "Wersja bieżąca"; until 2.1.91 M55 `nosqcr6z`), read from the code: `--no-open` is in
  * `src/bin/launch.ts` since before 2.1.11, `c4s agent --plan` arrived in 2.1.64
  * (CHANGELOG `[2.1.64]`), and the two registry commands
  * (`src/bin/c4s/commands/register-home.ts`, `confirm-skill-uses.ts`) arrive
@@ -40,7 +32,7 @@ export const DEFAULT_RUN_AGENT_NAME = 'plan-execution';
 export const PLAN_EXECUTION_MIN_C4S_VERSION = '2.1.67';
 
 /**
- * M55 `nosqcr6z` — the operations of the human-decision catalog (M43
+ * M63 "Wersja bieżąca" (until 2.1.91 M55 `nosqcr6z`) — the operations of the human-decision catalog (M43
  * `rp99fpc1`, tag `decyzja-czlowieka`) as they stand at version `5` (2.1.74:
  * version `4`'s list without `mark_patch_applied`, which left the catalog),
  * named in the definition's content one by one. A SNAPSHOT, not a
@@ -61,7 +53,7 @@ export const PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS: readonly string[] = Objec
 const FORBIDDEN = PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS.join(', ');
 
 export const PLAN_EXECUTION_AGENT: RunAgentDefinition = Object.freeze({
-  name: DEFAULT_RUN_AGENT_NAME,
+  name: 'plan-execution',
   // 2.1.74 (M55 `nosqcr6z`) — 4 → 5: the catalog lost `mark_patch_applied`.
   version: '5',
   minC4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION,
@@ -106,9 +98,4 @@ export const PLAN_EXECUTION_AGENT: RunAgentDefinition = Object.freeze({
     '- Write the handoff according to the Run contract.',
     '- Where this definition contradicts a prohibition of the Run contract, the Run contract\'s prohibition holds.',
   ].join('\n'),
-});
-
-/** The agent definitions the master knows, by name. */
-export const RUN_AGENT_DEFINITIONS: Readonly<Record<string, RunAgentDefinition>> = Object.freeze({
-  [PLAN_EXECUTION_AGENT.name]: PLAN_EXECUTION_AGENT,
 });

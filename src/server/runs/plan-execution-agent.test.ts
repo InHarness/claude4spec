@@ -3,12 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  DEFAULT_RUN_AGENT_NAME,
   PLAN_EXECUTION_AGENT,
   PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS,
   PLAN_EXECUTION_MIN_C4S_VERSION,
-  RUN_AGENT_DEFINITIONS,
 } from './plan-execution-agent.js';
+import { DEFAULT_RUN_AGENT_NAME, RUN_AGENT_DEFINITIONS } from './run-agent-definitions.js';
 import { CATALOG, HUMAN_DECISION_TAG } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import { compareVersions } from './run-remote.js';
@@ -17,8 +16,8 @@ import { confirmSkillUsesCommand } from '../../bin/c4s/commands/confirm-skill-us
 
 registerCoreOperations();
 
-/** M55 `e1dwekyc` (2.1.66) — the definition of the agent "plan-execution". */
-describe('agent definition "plan-execution" (M55 e1dwekyc)', () => {
+/** M63 (2.1.92; M55 `e1dwekyc` since 2.1.66) — the definition of the agent "plan-execution". */
+describe('agent definition "plan-execution" (M63)', () => {
   const content = PLAN_EXECUTION_AGENT.content;
 
   it('is a frozen package constant named "plan-execution", the default Run type, and replaces "shadow"', () => {
@@ -67,11 +66,11 @@ describe('agent definition "plan-execution" (M55 e1dwekyc)', () => {
 });
 
 /**
- * M55 `nosqcr6z`, `41d3hcq3` (2.1.68; 2.1.74: v5) — the human-decision operations
+ * M63 "Wersja bieżąca" (until 2.1.91 M55 `nosqcr6z`, `41d3hcq3`; 2.1.68; 2.1.74: v5) — the human-decision operations
  * by name, and the minimal c4s version. v5 is v4's list without
  * `mark_patch_applied`, which left the catalog (M43 `rp99fpc1`).
  */
-describe('agent definition "plan-execution" v5 (M55 nosqcr6z, 41d3hcq3)', () => {
+describe('agent definition "plan-execution" v5 (M63 Wersja bieżąca)', () => {
   const content = PLAN_EXECUTION_AGENT.content;
   const lines = content.split('\n');
   const planCommand = lines.find((l) => l.startsWith('- With a plan:'))!.split('`')[1]!;
@@ -149,8 +148,8 @@ describe('agent definition "plan-execution" v5 (M55 nosqcr6z, 41d3hcq3)', () => 
   });
 });
 
-/** M55 `fmzjz3kn` (2.1.68; unchanged in v5) — the obligations of a continuation Run. */
-describe('agent definition "plan-execution" v5 — continuation Run (M55 fmzjz3kn)', () => {
+/** M63 (until 2.1.91 M55 `fmzjz3kn`; 2.1.68, unchanged in v5) — the obligations of a continuation Run. */
+describe('agent definition "plan-execution" v5 — continuation Run (M63)', () => {
   const content = PLAN_EXECUTION_AGENT.content;
   const lines = content.split('\n');
   const start = lines.findIndex((l) => l.startsWith('Continuation Run'));

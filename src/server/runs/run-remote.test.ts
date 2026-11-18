@@ -16,7 +16,8 @@ import {
   type RunRemoteInput,
 } from './run-remote.js';
 import { runConsentNeedsOf } from './run-consent-needs.js';
-import { PLAN_EXECUTION_AGENT } from './plan-execution-agent.js';
+import { PLAN_EXECUTION_AGENT, PLAN_EXECUTION_MIN_C4S_VERSION } from './plan-execution-agent.js';
+import type { RunAgentDefinition } from './run-agent-definitions.js';
 import {
   deadUrl,
   git,
@@ -537,6 +538,46 @@ describe('run_remote (M55)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
+  /** 2.1.92 — a second built-in definition next to "plan-execution", through `deps.agents`. */
+  const other: RunAgentDefinition = { name: 'other', version: '2', content: 'Other agent.', minC4sVersion: '9.0.0' };
+  const withOther = { [PLAN_EXECUTION_AGENT.name]: PLAN_EXECUTION_AGENT, other };
+
+  it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] run_remote with an `agent` outside the package\'s definitions ends with RUN_AGENT_NOT_FOUND', async () => {
+    const err = await refusal(run(fx.deps(), { agent: 'custom' }));
+    expect(err.code).toBe('RUN_AGENT_NOT_FOUND');
+    expect(err.message).toMatch(/'custom'/);
+    // A definition the package carries is selected by its name.
+    expect((await refusal(run(fx.deps({ agents: withOther }), { agent: 'custom' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+  });
+
+  it('[ac:ac-odmowa-run-agent-not-found-nie-zostaw] the RUN_AGENT_NOT_FOUND refusal leaves no row in the Runs registry — and no publication, no PUT', async () => {
+    write(fx.plansDir, 'unpushed.md', '# not pushed\n');
+    const headBefore = await git(['rev-parse', 'HEAD'], fx.repo);
+    expect((await refusal(run(fx.deps(), { agent: 'custom', planPath: 'unpushed.md' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+    // Step 1 precedes the publication of the plan.
+    expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
+  });
+
+  it('the selected definition goes to the runner whole, and its own minimal c4s version is checked against the recipe', async () => {
+    write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION }));
+    await fx.pushAll('recipe at the plan-execution minimum');
+    // Enough for "plan-execution", below the minimum of "other".
+    await run(fx.deps({ agents: withOther }), {});
+    expect(put().body.agent).toMatchObject({ name: 'plan-execution' });
+    const err = await refusal(run(fx.deps({ agents: withOther }), { agent: 'other' }));
+    expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+    expect(err.message).toMatch(/agent 'other'/);
+    expect(stub.requests).toHaveLength(1);
+
+    write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: '9.0.0' }));
+    await fx.pushAll('recipe at the other minimum');
+    stub.requests.length = 0;
+    await run(fx.deps({ agents: withOther }), { agent: 'other' });
+    expect(put().body.agent).toEqual({ name: 'other', version: '2', content: 'Other agent.' });
+  });
+
   it('runHostsFromSupervisor names each host by its label, else the bound host name', () => {
     const read = { url: 'u', token: 't', status: 'connected' as const, hostId: 'h', capabilities: ['runs'] };
     const hosts = runHostsFromSupervisor({
@@ -797,6 +838,30 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(body.baseSha).not.toBe(upstreamTip);
     // `repo` is still the upstream's remote, computed by the master.
     expect(body.repo).toBe(fx.bare);
+  });
+
+  it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] with fromRunId, an `agent` outside the package\'s definitions ends with RUN_AGENT_NOT_FOUND', async () => {
+    await parentWithResult();
+    expect((await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'custom' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+  });
+
+  it('[ac:ac-odmowa-run-agent-not-found-nie-zostaw] with fromRunId, the RUN_AGENT_NOT_FOUND refusal leaves no new registry row — before fetch(), no PUT', async () => {
+    await parentWithResult();
+    expect((await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'custom' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+    expect(fx.rows()).toEqual([{ run_id: PARENT, host_id: 'h_a' }]);
+    // Step 1 precedes fetch(): the parent's result ref is still only on the remote.
+    expect(await fx.git.shadowTip(`${PARENT}/work`)).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('a continuation without `agent` gets "plan-execution" — never the parent\'s definition', async () => {
+    await parentWithResult({ agent: { name: 'custom', version: '1' } });
+    await run(fx.deps(), { fromRunId: PARENT });
+    expect(put().body.agent).toEqual({
+      name: 'plan-execution',
+      version: PLAN_EXECUTION_AGENT.version,
+      content: PLAN_EXECUTION_AGENT.content,
+    });
   });
 
   it('[ac:ac-zlecenie-z-fromrunid-niesie-continuat] the order with fromRunId carries continuation.parentRunId equal to fromRunId (no instruction when none is given)', async () => {

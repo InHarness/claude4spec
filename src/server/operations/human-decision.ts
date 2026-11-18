@@ -23,8 +23,9 @@
  * decision.
  *
  * Who reads it: the author of a Run agent definition, who copies it into the
- * definition's content BY NAME (M55 `nosqcr6z`; `plan-execution-agent.ts`). The
- * agent in the container does not read the catalog.
+ * content of EVERY definition BY NAME (M55, `run-agent-definitions.ts`; today
+ * only M63 `plan-execution-agent.ts`); a change of its membership raises every
+ * definition's `version`. The agent in the container does not read the catalog.
  */
 
 /** The premises of M43 `rp99fpc1`, one of which a tagged row meets. */
