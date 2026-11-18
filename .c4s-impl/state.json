@@ -1,5 +1,5 @@
 {
-  "iteration": 17,
+  "iteration": 18,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -373,7 +373,7 @@
         }
       ],
       "wave": 2,
-      "status": "verified",
+      "status": "in-progress",
       "portions": [
         {
           "name": "przyjecie-cienia-z-pushem/p1-l3-l4",
@@ -391,14 +391,44 @@
             "ac-odrzucony-push-po-przyjeciu-cienia-od",
             "ac-przyjecie-cienia-nie-wypycha-odpowied"
           ],
-          "status": "implemented",
+          "status": "pending",
           "rounds": 1,
           "partial": 0,
-          "only": [],
-          "uncovered": []
+          "only": [
+            {
+              "slug": "ac-odrzucony-push-po-przyjeciu-cienia-po"
+            },
+            {
+              "slug": "ac-odrzucony-push-po-przyjeciu-cienia-od"
+            },
+            {
+              "slug": "ac-przyjecie-cienia-przy-wlaczonym-git-s"
+            },
+            {
+              "slug": "ac-przyjecie-cienia-przy-wylaczonym-git"
+            },
+            {
+              "slug": "ac-przy-gitsync-recovery-kind-merge-open"
+            },
+            {
+              "slug": "ac-przyjecie-cienia-nie-wypycha-odpowied"
+            },
+            {
+              "slug": "m56-requires-m28"
+            }
+          ],
+          "uncovered": [
+            "ac-odrzucony-push-po-przyjeciu-cienia-po",
+            "ac-odrzucony-push-po-przyjeciu-cienia-od",
+            "ac-przyjecie-cienia-przy-wlaczonym-git-s",
+            "ac-przyjecie-cienia-przy-wylaczonym-git",
+            "ac-przy-gitsync-recovery-kind-merge-open",
+            "ac-przyjecie-cienia-nie-wypycha-odpowied",
+            "m56-requires-m28"
+          ]
         }
       ],
-      "startCommit": "0ca4c4063a2eb8f1fcbfdf0a9124a929e10a4970",
+      "startCommit": "7f4d520947e795616d42bb596c07c4d68bcc5c9f",
       "baseCommit": "0ca4c4063a2eb8f1fcbfdf0a9124a929e10a4970",
       "rounds": {
         "review": 0,
@@ -610,5 +640,6 @@
     }
   ],
   "entityParts": [],
-  "baselineGreen": true
+  "baselineGreen": true,
+  "systemVerified": false
 }
