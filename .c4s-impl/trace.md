@@ -41,3 +41,13 @@ m64-edge-section-isolation → test src/client/components/code-spec-projects/Spe
 t7xz36fk (M64 UI L5 — slot OTHERS: "Spec briefs" → spec-briefs-list, completes m64-spec-briefs-view) → src/client/components/Sidebar.tsx (OTHERS_ITEMS entry `/spec-briefs`); test src/client/components/Sidebar.codebase.render.test.ts, src/client/components/Sidebar.others-capabilities.test.ts
 m50-others-only-spec-briefs-in-codebase → test src/client/components/Sidebar.codebase.render.test.ts
 m50-requires-m64 → context only (the OTHERS item leads to the route /spec-briefs of M64 in src/client/router.tsx)
+m64-list-file-order → test src/server/routes/code-spec-projects.test.ts
+m64-edge-duplicate-id → test src/server/routes/code-spec-projects.test.ts
+m64-edge-current-id → test src/server/routes/code-spec-projects.test.ts
+m64-edge-not-in-workspace → test src/server/routes/code-spec-projects.test.ts
+m64-edge-no-briefs → test src/server/routes/code-spec-projects.test.ts
+m64-candidates-only-briefs → test src/server/routes/code-spec-projects.test.ts
+m64-read-no-activation → test src/server/routes/code-spec-projects.test.ts
+m64-read-keeps-build-queue → test src/server/routes/code-spec-projects.test.ts
+ac-pasek-boczny-projektu-codebase-nie-ma → removed (deprecated at 2.1.93): no test carries the slug; the Codebase no-OTHERS rule is gone from src/client/components/Sidebar.tsx and src/client/components/Sidebar.codebase.render.test.ts
+moduly-feature → context only (module index; the window adds the M64 row, built by the M64 units)
