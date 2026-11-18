@@ -1,5 +1,5 @@
 {
-  "iteration": 6,
+  "iteration": 9,
   "conventions": [
     {
       "label": "L3 (Spec Operations)",
@@ -136,7 +136,7 @@
       "units": [
         "m64-spec-briefs-view"
       ],
-      "startCommit": null
+      "startCommit": "5062313b3995f536931484341ff791280d17f10f"
     },
     {
       "n": 4,
@@ -648,13 +648,45 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "m64-spec-briefs-view/p1-l5-l12",
+          "layers": [
+            "L5",
+            "L12"
+          ],
+          "slugs": [
+            "spec-briefs-list",
+            "m64-requires-m21",
+            "m64-requires-m36",
+            "m64-view-section-per-project",
+            "m64-view-filter-done",
+            "m64-view-filter-pending",
+            "m64-view-show-more",
+            "m64-view-click-new-window",
+            "m64-view-window-brief-page",
+            "m64-view-empty-state",
+            "m64-view-empty-links-card",
+            "m64-view-error-state",
+            "m64-edge-briefs-route-error",
+            "m64-edge-building-loading",
+            "m64-edge-header-without-name",
+            "m64-edge-needs-activation-open",
+            "m64-edge-section-isolation"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "5062313b3995f536931484341ff791280d17f10f",
+      "baseCommit": "5062313b3995f536931484341ff791280d17f10f",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

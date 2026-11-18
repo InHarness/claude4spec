@@ -63,7 +63,8 @@ export interface BriefFrontmatterView {
   [key: string]: unknown;
 }
 
-function toBriefListItemView(item: ArtifactListItem): BriefListItemView {
+/** Exported (2.1.93) for the M64 Spec briefs view, which reads the same list from a spec project. */
+export function toBriefListItemView(item: ArtifactListItem): BriefListItemView {
   const fm = item.frontmatter as {
     from_release?: string | null;
     to_release?: string | null;

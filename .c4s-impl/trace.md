@@ -12,10 +12,27 @@ nom564wa (Odczyt bez skutków) → src/server/workspace/context-cache.ts (peekSt
 y7od19e7 (M57 Udostępnianie wpisu) → src/server/project-types/registry.ts (capabilitiesOfCopy)
 sgayj9tv (Strona ustawień — card #spec-projects, element "Spec projects", card note) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (CODE_SPEC_PROJECTS_SETTINGS), registered in src/client/components/settings/SettingsPage.tsx; test src/client/components/code-spec-projects/SpecProjectsCard.visibility.render.test.ts, src/client/components/settings/catalog.test.ts
 5ckbmtvt (Spec projects — #spec-projects, own element) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (SpecProjectsElement, SpecProjectsChecklist, specProjectChoices, toggleSpecProject, specProjectsForSave, statusMarker); test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts
-t7xz36fk (UI L5 — query ['code-spec-projects'] and its invalidation on card save; Spec briefs view deferred) → src/client/lib/code-spec-projects-api.ts (codeSpecProjectsApi, CODE_SPEC_PROJECTS_QUERY_KEY), afterSave of the element in codeSpecProjectsSettings.tsx
-hj1y7f5g (Host UI Kit L12 — FormField consumed; DŁUG checklist; catalog components of the briefs view deferred) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (DEBT header), tests/integration/architecture/host-local-declarations.ts (M64 debt entry)
+t7xz36fk (UI L5 — query ['code-spec-projects'] and its invalidation on card save; Spec briefs view, route /spec-briefs (trasa bezpośrednia), query ['spec-project-briefs', projectId, implemented] with the spec project's explicit prefix, ready only, refresh rules; OTHERS slot deferred to m50-others-spec-briefs) → src/client/lib/code-spec-projects-api.ts (codeSpecProjectsApi, CODE_SPEC_PROJECTS_QUERY_KEY, specProjectBriefsApi, specProjectBriefsQueryKey, specProjectApiBase, specBriefUrl, specProjectUrl), afterSave of the element in codeSpecProjectsSettings.tsx, src/client/components/code-spec-projects/SpecBriefsList.tsx, src/client/router.tsx (specBriefsRoute); test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+hj1y7f5g (Host UI Kit L12 — FormField consumed; DŁUG checklist; briefs view consumes GroupedEntityList, EntityListRow, SegmentedControlTabs, Badge, ActionButton, EmptyState, LoadingState in src/client/components/code-spec-projects/SpecBriefsList.tsx) → src/client/components/code-spec-projects/codeSpecProjectsSettings.tsx (DEBT header), tests/integration/architecture/host-local-declarations.ts (M64 debt entry)
 m64-card-absent-without-code-root → test src/client/components/code-spec-projects/SpecProjectsCard.visibility.render.test.ts
 m64-card-visible-with-code-root → test src/client/components/code-spec-projects/SpecProjectsCard.visibility.render.test.ts
 m64-card-omits-current-project → test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts
 m64-card-save-writes-key → test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts (client PATCH body); file write covered by src/server/workspace/context.code-spec-projects.route.test.ts
 m64-card-save-keeps-unavailable → test src/client/components/code-spec-projects/SpecProjectsCard.render.test.ts
+spec-briefs-list → src/client/components/code-spec-projects/SpecBriefsList.tsx (SpecBriefsList), route /spec-briefs in src/client/router.tsx (specBriefsRoute, gated on code-root); test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-requires-m21 → context only (brief list order/filter of the spec project via get-api-artifacts-kind; brief page /briefs/$path opened by specBriefUrl)
+m64-requires-m36 → context only (GET /api/projects/<id>/artifacts/brief read by specProjectBriefsApi)
+m64-view-section-per-project → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-filter-done → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-filter-pending → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-show-more → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-click-new-window → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-window-brief-page → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-empty-state → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-empty-links-card → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-view-error-state → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-edge-briefs-route-error → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-edge-building-loading → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-edge-header-without-name → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-edge-needs-activation-open → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
+m64-edge-section-isolation → test src/client/components/code-spec-projects/SpecBriefsList.render.test.ts
