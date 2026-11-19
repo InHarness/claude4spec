@@ -83,8 +83,8 @@ describe('M64 on a real project context (2.1.93)', () => {
     const list = await request(code.app).get(`${code.baseUrl}/code-spec-projects`);
     expect(list.status).toBe(200);
     expect((list.body.data as CodeSpecProjectsResponse).projects).toEqual([
-      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
-      { id: 'other-ghost', name: null, projectType: null, status: 'not-in-workspace' },
+      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
+      { id: 'other-ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
     ]);
 
     // A wrong wire type is the type check's refusal.

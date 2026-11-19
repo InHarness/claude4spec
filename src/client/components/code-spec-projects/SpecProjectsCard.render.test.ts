@@ -140,7 +140,7 @@ const listReads = () => calls.filter((c) => c.method === 'GET' && c.url.endsWith
 describe('#spec-projects card (M64, 2.1.93)', () => {
   it('[ac:m64-card-omits-current-project] the card offers no row for the current project — neither when the file lists its id nor when a read would carry it', async () => {
     listResponse = {
-      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' }],
+      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false }],
       // The route never sends the current project; the card does not offer it either way.
       candidates: [
         { id: 'code-app', name: 'Code app', projectType: 'spec' },
@@ -155,7 +155,7 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
 
   it('[ac:m64-card-save-writes-key] the card save sends `code.specProjects` in PATCH /api/config — the entries ticked, a ticked candidate appended at the end — and then re-reads the list', async () => {
     listResponse = {
-      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' }],
+      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false }],
       candidates: [{ id: 'spec-b', name: 'Spec B', projectType: 'spec' }],
     };
     await renderCard(['spec-a']);
@@ -175,8 +175,8 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
   it('[ac:m64-card-save-keeps-unavailable] the card save keeps the entry of an unavailable project in the list it writes, while dropping the duplicate and the current project id', async () => {
     listResponse = {
       projects: [
-        { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
-        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
+        { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
+        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false },
       ],
       candidates: [{ id: 'spec-b', name: 'Spec B', projectType: 'spec' }],
     };
@@ -193,11 +193,11 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
   it('[section:5ckbmtvt] the label is the name, else the id; every status but `ready` has its marker; unticking removes the entry', async () => {
     listResponse = {
       projects: [
-        { id: 'r', name: 'Ready one', projectType: 'spec', status: 'ready' },
-        { id: 'b', name: null, projectType: 'spec', status: 'building' },
-        { id: 'n', name: null, projectType: 'spec', status: 'needs-activation' },
-        { id: 'f', name: null, projectType: 'spec', status: 'failed' },
-        { id: 'x', name: null, projectType: 'codebase', status: 'no-briefs' },
+        { id: 'r', name: 'Ready one', projectType: 'spec', status: 'ready', confirmed: false },
+        { id: 'b', name: null, projectType: 'spec', status: 'building', confirmed: false },
+        { id: 'n', name: null, projectType: 'spec', status: 'needs-activation', confirmed: false },
+        { id: 'f', name: null, projectType: 'spec', status: 'failed', confirmed: false },
+        { id: 'x', name: null, projectType: 'codebase', status: 'no-briefs', confirmed: false },
       ],
       candidates: [],
     };

@@ -1939,6 +1939,18 @@ async function buildInner(
         states: () => deps.projectStates?.states() ?? new Map(),
         readyName: (id) => deps.projectStates?.readyName(id) ?? null,
         capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
+        // 2.1.95 (M64 `2okosg8t`): the consents of THIS code project, read fresh
+        // from the registry view (voided there by a change of its own path), and
+        // the spec projects' current paths in the workspace view.
+        confirmedSpecProjects: () => registry.getProject(workspace, projectId)?.confirmedSpecProjects ?? [],
+        currentPath: (id) => registry.specProjectPath(workspace, id),
+        // 2.1.95 (M31 `m87ebqar`): `PUT /confirmation` — machine-local, written by
+        // M31's core; no context invalidation (nothing built here reads the field).
+        confirmSpecProjects: (keep, confirm) => {
+          const result = registry.setSpecProjectsConfirmation(workspace, projectId, keep, confirm);
+          if (!result) throw new Error(`project '${projectId}' is no longer a project of workspace '${workspace.name}'`);
+          return { confirmed: result.confirmed, ignored: result.ignored };
+        },
       }),
     );
   }

@@ -62,6 +62,28 @@ export interface ProjectRecord {
    * project's path, like `trustProjectPlugins`.
    */
   confirmedSkillUses?: string[];
+  /**
+   * 2.1.95 (M31 `44viw74p`, `m87ebqar`; M64 `2okosg8t`): the specification
+   * projects this machine confirmed for this code project — `{ id, path }`
+   * pairs, machine-local, never committed, written by
+   * `setSpecProjectsConfirmation`. Its meaning (which spec project the agent may
+   * read) belongs to M64. Absent = nothing confirmed. On a workspace with a home
+   * it is voided by a change of the code project's path, like
+   * `trustProjectPlugins`.
+   */
+  confirmedSpecProjects?: ConfirmedSpecProject[];
+}
+
+/**
+ * 2.1.95 (M64 `2okosg8t`): one confirmed specification project — its `id` and
+ * the path the spec project had in the workspace view when it was confirmed:
+ * the canonical relative path in a workspace with a home, the record's `cwd` in
+ * a registry workspace. The consent holds only while that path equals the spec
+ * project's current one.
+ */
+export interface ConfirmedSpecProject {
+  id: string;
+  path: string;
 }
 
 /**
@@ -78,6 +100,8 @@ export interface HomeProjectTrust {
   trustSpecSkillHooks?: boolean;
   /** 2.1.67 (M31 `44viw74p`): the confirmed skill-attachment names, see `ProjectRecord`. */
   confirmedSkillUses?: string[];
+  /** 2.1.95 (M31 `44viw74p`, M64 `2okosg8t`): the confirmed spec projects, see `ProjectRecord`. */
+  confirmedSpecProjects?: ConfirmedSpecProject[];
 }
 
 /**

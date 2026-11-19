@@ -8,6 +8,8 @@ import { workspaceFilePath } from './home-workspace.js';
 import { invalidateOnConsentChange } from './consent-invalidation.js';
 import { writeConfig } from '../config.js';
 import { SkillNameSyntaxError } from '../services/skill-name.js';
+import { ProjectIdSyntaxError } from './project-id.js';
+import { isSpecProjectConfirmed } from '../code-spec-projects/list-code-spec-projects.js';
 
 /**
  * 2.1.67 (M31 Domain + L10): the registry entry's per-project trust — the
@@ -330,6 +332,193 @@ describe('M31 — registry consents and core operations (2.1.67)', () => {
       expect(entryNamed('team').projectTrust.stranger).toBeUndefined();
       expect(cache.invalidate).not.toHaveBeenCalled();
       off();
+    });
+  });
+
+  describe('setSpecProjectsConfirmation (2.1.95)', () => {
+    /** A home with the code project `code` and two spec projects. */
+    const openCodeHome = (codePath = 'code/app', specA = 'specs/a') => {
+      projectDir(codePath);
+      projectDir(specA);
+      projectDir('specs/b');
+      return openHome([
+        { id: 'code', path: codePath },
+        { id: 'spec-a', path: specA },
+        { id: 'spec-b', path: 'specs/b' },
+      ]);
+    };
+
+    it('[m31:m87ebqar] in a home workspace `confirm` pairs each id with the spec project\'s current canonical relative path, under the code project\'s trust record keyed (home, project-id) — never in workspace.json; an id in both lists counts as confirm; pairs in neither list are dropped; a confirm id without a project is ignored', () => {
+      const { registry, ws } = openCodeHome();
+      const before = fs.readFileSync(workspaceFilePath(home), 'utf8');
+      const first = registry.setSpecProjectsConfirmation(ws, 'code', [], ['spec-a', 'spec-b', 'ghost']);
+      expect(first).toEqual({
+        workspace: 'team',
+        projectId: 'code',
+        confirmedSpecProjects: [
+          { id: 'spec-a', path: 'specs/a' },
+          { id: 'spec-b', path: 'specs/b' },
+        ],
+        confirmed: ['spec-a', 'spec-b'],
+        ignored: ['ghost'],
+      });
+      expect(entryNamed('team').projectTrust).toEqual({
+        code: {
+          path: 'code/app',
+          confirmedSpecProjects: [
+            { id: 'spec-a', path: 'specs/a' },
+            { id: 'spec-b', path: 'specs/b' },
+          ],
+        },
+      });
+      expect(fs.readFileSync(workspaceFilePath(home), 'utf8')).toBe(before);
+      expect(fs.existsSync(registryFile() + '.lock')).toBe(false);
+      // The view folds the pairs into the code project's record.
+      expect(registry.getProject(ws, 'code')!.confirmedSpecProjects).toEqual([
+        { id: 'spec-a', path: 'specs/a' },
+        { id: 'spec-b', path: 'specs/b' },
+      ]);
+
+      // spec-b is in neither list → its pair is dropped; spec-a in both lists → confirm.
+      const second = registry.setSpecProjectsConfirmation(ws, 'code', ['spec-a'], ['spec-a']);
+      expect(second!.confirmedSpecProjects).toEqual([{ id: 'spec-a', path: 'specs/a' }]);
+      expect(second!.ignored).toEqual([]);
+      expect(entryNamed('team').projectTrust.code.confirmedSpecProjects).toEqual([{ id: 'spec-a', path: 'specs/a' }]);
+    });
+
+    it('[m31:m87ebqar] in a registry workspace the pair carries the spec project record\'s `cwd` and lands in the code project\'s ProjectRecord', () => {
+      const registry = new WorkspaceRegistry(registryHome);
+      const ws = registry.selectOrCreate({ name: 'default', userHome });
+      const codeDir = path.join(tmp, 'code');
+      const specDir = path.join(tmp, 'spec');
+      fs.mkdirSync(codeDir);
+      fs.mkdirSync(specDir);
+      const code = registry.registerProject(ws, codeDir);
+      const spec = registry.registerProject(registry.getWorkspace('default')!, specDir);
+      const view = registry.getWorkspace('default')!;
+      const result = registry.setSpecProjectsConfirmation(view, code.id, [], [spec.id]);
+      expect(result!.confirmedSpecProjects).toEqual([{ id: spec.id, path: spec.cwd }]);
+      expect(result!.confirmed).toEqual([spec.id]);
+      const stored = entryNamed('default').projects.find((p: { id: string }) => p.id === code.id);
+      expect(stored.confirmedSpecProjects).toEqual([{ id: spec.id, path: spec.cwd }]);
+      expect(registry.specProjectPath(view, spec.id)).toBe(spec.cwd);
+    });
+
+    it('[ac:ac-id-z-keep-zachowuje-sciezke-z-chwili] an id in `keep` keeps the path stored when it was confirmed — a commit that moved the spec project does not move the consent onto the new path, so it is not confirmed there', () => {
+      const { registry, ws } = openCodeHome();
+      registry.setSpecProjectsConfirmation(ws, 'code', [], ['spec-a']);
+
+      // A commit moves spec-a onto another directory.
+      projectDir('specs/a-moved');
+      writeWorkspaceFile({
+        projects: [
+          { id: 'code', path: 'code/app' },
+          { id: 'spec-a', path: 'specs/a-moved' },
+          { id: 'spec-b', path: 'specs/b' },
+        ],
+        plugins: [],
+      });
+      const restarted = new WorkspaceRegistry(registryHome);
+      const wsAfter = restarted.openView('team');
+      const kept = restarted.setSpecProjectsConfirmation(wsAfter, 'code', ['spec-a'], []);
+      expect(kept!.confirmedSpecProjects).toEqual([{ id: 'spec-a', path: 'specs/a' }]);
+      expect(kept!.ignored).toEqual([]);
+      expect(kept!.confirmed).toEqual([]);
+      expect(entryNamed('team').projectTrust.code.confirmedSpecProjects).toEqual([{ id: 'spec-a', path: 'specs/a' }]);
+      expect(
+        isSpecProjectConfirmed(
+          'spec-a',
+          restarted.getProject(wsAfter, 'code')!.confirmedSpecProjects,
+          restarted.specProjectPath(wsAfter, 'spec-a'),
+        ),
+      ).toBe(false);
+
+      // Only an explicit confirm binds the new path.
+      const reconfirmed = restarted.setSpecProjectsConfirmation(wsAfter, 'code', [], ['spec-a']);
+      expect(reconfirmed!.confirmedSpecProjects).toEqual([{ id: 'spec-a', path: 'specs/a-moved' }]);
+      expect(reconfirmed!.confirmed).toEqual(['spec-a']);
+    });
+
+    it('[ac:ac-po-zmianie-sciezki-projektu-kodu-jego] after a change of the code project\'s path its specification projects are unconfirmed: the view carries no consents and a `keep` finds no stored pair', () => {
+      const { registry, ws } = openCodeHome();
+      registry.setSpecProjectsConfirmation(ws, 'code', [], ['spec-a', 'spec-b']);
+      expect(isSpecProjectConfirmed('spec-a', registry.getProject(ws, 'code')!.confirmedSpecProjects, registry.specProjectPath(ws, 'spec-a'))).toBe(true);
+
+      // A commit moves the code project's id onto another directory.
+      projectDir('code/other');
+      writeWorkspaceFile({
+        projects: [
+          { id: 'code', path: 'code/other' },
+          { id: 'spec-a', path: 'specs/a' },
+          { id: 'spec-b', path: 'specs/b' },
+        ],
+        plugins: [],
+      });
+      const restarted = new WorkspaceRegistry(registryHome);
+      const wsAfter = restarted.openView('team');
+      const consents = restarted.getProject(wsAfter, 'code')!.confirmedSpecProjects;
+      expect(consents).toBeUndefined();
+      for (const id of ['spec-a', 'spec-b']) {
+        expect(isSpecProjectConfirmed(id, consents, restarted.specProjectPath(wsAfter, id))).toBe(false);
+      }
+      // A keep under the new path has nothing stored to keep.
+      const kept = restarted.setSpecProjectsConfirmation(wsAfter, 'code', ['spec-a', 'spec-b'], []);
+      expect(kept!.confirmed).toEqual([]);
+      expect(kept!.ignored).toEqual(['spec-a', 'spec-b']);
+      expect(entryNamed('team').projectTrust.code).toEqual({ path: 'code/other', confirmedSpecProjects: [] });
+    });
+
+    it('[ac:ac-zapis-potwierdzen-projektow-specyfika-2] a write for a project outside the workspace stores nothing: the result is none and the registry file is byte-identical', () => {
+      const { registry, ws } = openCodeHome();
+      registry.setSpecProjectsConfirmation(ws, 'code', [], ['spec-a']);
+      const before = fs.readFileSync(registryFile(), 'utf8');
+      expect(registry.setSpecProjectsConfirmation(ws, 'stranger', [], ['spec-a'])).toBeNull();
+      expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
+      expect(entryNamed('team').projectTrust.stranger).toBeUndefined();
+
+      // The same in a registry workspace.
+      const regWs = registry.selectOrCreate({ name: 'default', userHome });
+      const regBefore = fs.readFileSync(registryFile(), 'utf8');
+      expect(registry.setSpecProjectsConfirmation(regWs, 'stranger', [], ['spec-a'])).toBeNull();
+      expect(fs.readFileSync(registryFile(), 'utf8')).toBe(regBefore);
+    });
+
+    it('[ac:ac-zapis-potwierdzen-projektow-specyfika-3] a write of the spec-project confirmations does not invalidate the project context', () => {
+      const { registry, ws } = openCodeHome();
+      const cache = { invalidate: vi.fn() };
+      const off = invalidateOnConsentChange(registry, ws, cache);
+      const result = registry.setSpecProjectsConfirmation(ws, 'code', [], ['spec-a']);
+      expect(result!.confirmed).toEqual(['spec-a']);
+      registry.setSpecProjectsConfirmation(ws, 'code', ['spec-a'], ['spec-b']);
+      registry.setSpecProjectsConfirmation(ws, 'code', [], []);
+      expect(cache.invalidate).not.toHaveBeenCalled();
+      // The listener is live: a consent that does invalidate still reaches it.
+      registry.setProjectTrust(ws, 'code', true);
+      expect(cache.invalidate).toHaveBeenCalledTimes(1);
+      off();
+    });
+
+    it('[ac:ac-zapis-potwierdzen-projektow-specyfika] a write with one id outside the project-id syntax is refused whole, in `keep` or in `confirm`: the registry file is byte-identical', () => {
+      const { registry, ws } = openCodeHome();
+      registry.setSpecProjectsConfirmation(ws, 'code', [], ['spec-a']);
+      const before = fs.readFileSync(registryFile(), 'utf8');
+      for (const bad of ['Spec-A', 'spec_a', '-spec', 'spec-', 'spec a', 'spéc', '', 'x'.repeat(49)]) {
+        for (const [keep, confirm] of [
+          [['spec-a'], ['spec-b', bad]],
+          [[bad], ['spec-b']],
+        ] as const) {
+          let thrown: unknown;
+          try {
+            registry.setSpecProjectsConfirmation(ws, 'code', keep, confirm);
+          } catch (err) {
+            thrown = err;
+          }
+          expect(thrown, JSON.stringify(bad)).toBeInstanceOf(ProjectIdSyntaxError);
+          expect((thrown as ProjectIdSyntaxError).ids).toEqual([bad]);
+          expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
+        }
+      }
+      expect(entryNamed('team').projectTrust.code.confirmedSpecProjects).toEqual([{ id: 'spec-a', path: 'specs/a' }]);
     });
   });
 

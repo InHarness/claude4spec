@@ -59,6 +59,7 @@ const row = (id: string, status: CodeSpecProjectRow['status'], name: string | nu
   name,
   projectType: status === 'not-in-workspace' ? null : 'spec',
   status,
+  confirmed: false,
 });
 
 const briefs = (n: number, implemented: (i: number) => boolean = () => false): BriefFixture[] =>

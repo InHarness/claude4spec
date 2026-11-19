@@ -57,3 +57,27 @@ export function mintProjectId(base: string, taken: ReadonlySet<string>): string 
 export function legacyHashId(cwd: string): string {
   return createHash('sha1').update(cwd).digest('hex').slice(0, 12);
 }
+
+/**
+ * 2.1.95 (M31 `m87ebqar`, `fzno8pd4`): the ids of a list that are not in the
+ * project-id syntax ({@link PROJECT_ID_RE}), in the order given — empty when
+ * every one is.
+ */
+export function invalidProjectIds(ids: readonly unknown[]): string[] {
+  return ids.filter((id) => typeof id !== 'string' || !PROJECT_ID_RE.test(id)).map((id) => String(id));
+}
+
+/**
+ * 2.1.95 (M31 `m87ebqar`): thrown by the core `setSpecProjectsConfirmation`
+ * when an id of `keep` or `confirm` is outside the project-id syntax — the whole
+ * write is refused before anything reaches the registry. Each channel reports
+ * it with its own bad-argument code (`INVALID_ARGUMENT` on REST).
+ */
+export class ProjectIdSyntaxError extends Error {
+  constructor(readonly ids: string[]) {
+    super(
+      `not a project id (lowercase letters, digits and hyphens, at most ${PROJECT_ID_MAX} characters): ${ids.map((i) => `'${i}'`).join(', ')}`,
+    );
+    this.name = 'ProjectIdSyntaxError';
+  }
+}

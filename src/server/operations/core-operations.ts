@@ -3070,6 +3070,9 @@ export function registerCoreOperations(): void {
  * is rendered on `rest` alone (`GET /api/code-spec-projects`); the `n/a`
  * reasons are the record's `powody`, verbatim. Owning core:
  * `listCodeSpecProjects` (`src/server/code-spec-projects/list-code-spec-projects.ts`).
+ * 2.1.95: the record's `zachowanie` adds the `confirmed` field of each entry
+ * (M64 `2okosg8t`, candidates `false`) — behaviour of the owning core; no
+ * catalog field changes.
  */
 function registerCodeSpecProjectsOperations(): void {
   const UI_ONLY = 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu';

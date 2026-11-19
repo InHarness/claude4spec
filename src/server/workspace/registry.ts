@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mintProjectId } from './project-id.js';
+import { invalidProjectIds, mintProjectId, ProjectIdSyntaxError } from './project-id.js';
 import { invalidSkillNames, SkillNameSyntaxError } from '../services/skill-name.js';
 import { readPeerConfigSummary, readPeerSkillConfig } from './peer-config.js';
 import {
@@ -35,6 +35,7 @@ import {
   type WorkspaceFile,
 } from './home-workspace.js';
 import type {
+  ConfirmedSpecProject,
   HomeProjectTrust,
   ProjectRecord,
   StoredWorkspaceRecord,
@@ -248,6 +249,21 @@ export interface SkillUsesConfirmationResult {
   cwd: string;
   confirmedSkillUses: string[];
   notInSkillUses: string[];
+}
+
+/**
+ * 2.1.95 (M31 `m87ebqar`): the outcome of `setSpecProjectsConfirmation` — the
+ * pairs now stored, the ids of them confirmed by the consent rule (the stored
+ * path equals the spec project's current path in the workspace view, M64
+ * `2okosg8t`), and, apart, the ids not written: from `confirm` without a project
+ * in the workspace, from `keep` without a stored pair.
+ */
+export interface SpecProjectsConfirmationResult {
+  workspace: string;
+  projectId: string;
+  confirmedSpecProjects: ConfirmedSpecProject[];
+  confirmed: string[];
+  ignored: string[];
 }
 
 /**
@@ -978,6 +994,114 @@ export class WorkspaceRegistry {
   }
 
   /**
+   * 2.1.95 (M31 `m87ebqar`, `44viw74p`; M64 `2okosg8t`): write the code
+   * project's confirmed specification projects (`confirmedSpecProjects`, pairs
+   * `{ id, path }`) — same key and lock as `setProjectTrust`: the `ProjectRecord`
+   * of a registry workspace, the entry's `projectTrust[id]` (with the code
+   * project's relative path) of a workspace with a home; never `workspace.json`.
+   *
+   * - An id of `confirm` gets a pair with the spec project's CURRENT path in the
+   *   workspace view (the canonical relative path with a home, the record's
+   *   `cwd` without one); one with no project in the workspace is not written
+   *   and comes back in `ignored`.
+   * - An id of `keep` keeps its stored pair, the path unchanged — a stale path
+   *   is not moved onto the current one; one without a stored pair is not
+   *   written and comes back in `ignored`. An id in both lists counts as `confirm`.
+   * - Pairs whose id is in neither list are dropped.
+   * - The call does NOT invalidate the project's context: nothing built into
+   *   the context reads this field (unlike `setSkillUsesConfirmation`).
+   *
+   * - A code project outside the workspace: nothing is written, the result is
+   *   none (`null`).
+   * - Every id is validated against the project-id syntax (`fzno8pd4`); one id
+   *   outside it refuses the whole write with {@link ProjectIdSyntaxError}
+   *   before anything reaches the registry.
+   */
+  setSpecProjectsConfirmation(
+    ws: WorkspaceRecord,
+    id: string,
+    keep: readonly string[],
+    confirm: readonly string[],
+  ): SpecProjectsConfirmationResult | null {
+    const bad = invalidProjectIds([...keep, ...confirm]);
+    if (bad.length > 0) throw new ProjectIdSyntaxError(bad);
+    const homeView = ws.home !== undefined ? this.homeFile(ws.home) : undefined;
+    return this.withLock((data) => {
+      const target = data.workspaces.find((w) => w.name === ws.name);
+      if (!target) return null;
+      let stored: readonly ConfirmedSpecProject[];
+      let currentPathOf: (specId: string) => string | undefined;
+      let write: (pairs: ConfirmedSpecProject[]) => void;
+      if (target.home === undefined) {
+        const record = target.projects?.find((x) => x.id === id);
+        if (!record) return null;
+        stored = record.confirmedSpecProjects ?? [];
+        currentPathOf = (specId) => target.projects?.find((x) => x.id === specId)?.cwd;
+        write = (pairs) => {
+          record.confirmedSpecProjects = pairs;
+        };
+      } else {
+        const codePath = homeView?.projects.find((p) => p.id === id)?.path;
+        if (!homeView || codePath === undefined) return null;
+        const canonical = canonicalProjectPath(codePath);
+        const current = target.projectTrust?.[id];
+        // A record left from another path of the code project is voided (M31
+        // `44viw74p`): none of its consents carries over.
+        const base: HomeProjectTrust =
+          current && sameProjectPath(current.path, canonical) ? current : { path: canonical };
+        stored = base.confirmedSpecProjects ?? [];
+        currentPathOf = (specId) => {
+          const rel = homeView.projects.find((p) => p.id === specId)?.path;
+          return rel === undefined ? undefined : canonicalProjectPath(rel);
+        };
+        write = (pairs) => {
+          (target.projectTrust ??= {})[id] = { ...base, path: canonical, confirmedSpecProjects: pairs };
+        };
+      }
+
+      const confirmSet = new Set(confirm);
+      const pairs: ConfirmedSpecProject[] = [];
+      const ignored: string[] = [];
+      const seen = new Set<string>();
+      for (const specId of [...keep, ...confirm]) {
+        if (seen.has(specId)) continue;
+        seen.add(specId);
+        if (confirmSet.has(specId)) {
+          const currentPath = currentPathOf(specId);
+          if (currentPath === undefined) ignored.push(specId);
+          else pairs.push({ id: specId, path: currentPath });
+        } else {
+          const kept = stored.find((p) => p.id === specId);
+          if (kept) pairs.push({ id: kept.id, path: kept.path });
+          else ignored.push(specId);
+        }
+      }
+      write(pairs);
+      const confirmed = pairs
+        .filter((p) => {
+          const currentPath = currentPathOf(p.id);
+          return currentPath !== undefined && sameProjectPath(p.path, currentPath);
+        })
+        .map((p) => p.id);
+      return { workspace: ws.name, projectId: id, confirmedSpecProjects: pairs, confirmed, ignored };
+    });
+  }
+
+  /**
+   * 2.1.95 (M64 `2okosg8t`): the current path of a project in the workspace
+   * view, the one a spec-project consent is compared with — the canonical
+   * relative path from `workspace.json` with a home, the record's `cwd` without
+   * one. `null` = no such project in the workspace.
+   */
+  specProjectPath(ws: WorkspaceRecord, id: string): string | null {
+    if (ws.home !== undefined) {
+      const rel = this.homeFile(ws.home).projects.find((p) => p.id === id)?.path;
+      return rel === undefined ? null : canonicalProjectPath(rel);
+    }
+    return this.getProject(ws, id)?.cwd ?? null;
+  }
+
+  /**
    * Subscribe to the machine-local consent writes of THIS process (M31
    * `m31ctx001`): the server invalidates the project's context on each. Returns
    * the unsubscribe.
@@ -1230,6 +1354,9 @@ export class WorkspaceRegistry {
           if (trust.trustProjectPlugins !== undefined) record.trustProjectPlugins = trust.trustProjectPlugins;
           if (trust.trustSpecSkillHooks !== undefined) record.trustSpecSkillHooks = trust.trustSpecSkillHooks;
           if (trust.confirmedSkillUses !== undefined) record.confirmedSkillUses = [...trust.confirmedSkillUses];
+          if (trust.confirmedSpecProjects !== undefined) {
+            record.confirmedSpecProjects = trust.confirmedSpecProjects.map((c) => ({ id: c.id, path: c.path }));
+          }
         }
         return record;
       }),

@@ -29,6 +29,13 @@ export interface CodeSpecProjectRow {
   /** The copy of the type from the project record; `null` at `not-in-workspace`. */
   projectType: string | null;
   status: CodeSpecProjectStatus;
+  /**
+   * 2.1.95 (M64 `2okosg8t`): whether the spec project is confirmed on this
+   * machine by the module's consent rule — on the list, in the workspace, and in
+   * the consents with a path equal to its current one. Candidates are never
+   * confirmed (they carry no such field: `false` by definition).
+   */
+  confirmed: boolean;
 }
 
 /** One candidate: a workspace project whose type (copy in the record) has `briefs`. */
@@ -45,4 +52,25 @@ export interface CodeSpecProjectsResponse {
   projects: CodeSpecProjectRow[];
   /** Workspace projects whose type has `briefs`, outside the list and other than the current one, in composition order. */
   candidates: CodeSpecProjectCandidate[];
+}
+
+/**
+ * 2.1.95 — DTO `code-spec-projects-confirmation-request`, the body of
+ * `PUT /api/code-spec-projects/confirmation`: the machine-local confirmations
+ * of the current code project's spec projects, as two lists of ids. Confirmed
+ * ids outside both lists lose their consent.
+ */
+export interface CodeSpecProjectsConfirmationRequest {
+  /** Confirmed ids to keep; each keeps the path stored when it was confirmed. Project-id syntax. */
+  keep: string[];
+  /** Ids confirmed now; each gets the project's current path. An id also in `keep` counts as confirmed now. Project-id syntax. */
+  confirm: string[];
+}
+
+/** 2.1.95 — DTO `code-spec-projects-confirmation-response`: the confirmations after the write. */
+export interface CodeSpecProjectsConfirmationResponse {
+  /** Ids of the spec projects confirmed on this machine after the write. */
+  confirmedSpecProjects: string[];
+  /** Ids not written — outside `code.specProjects`, from `confirm` without a project in the workspace, from `keep` without a stored consent. Not an error. */
+  ignored: string[];
 }

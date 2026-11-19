@@ -498,13 +498,42 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u2-spec-project-consent/p1-l3-l10",
+          "layers": [
+            "L3",
+            "L4",
+            "L10"
+          ],
+          "slugs": [
+            "code-spec-project-row",
+            "code-spec-projects-confirmation-request",
+            "code-spec-projects-confirmation-response",
+            "put-api-code-spec-projects-confirmation",
+            "list-code-spec-projects",
+            "ac-id-z-keep-zachowuje-sciezke-z-chwili",
+            "ac-po-zmianie-sciezki-projektu-kodu-jego",
+            "ac-zapis-potwierdzen-projektow-specyfika",
+            "ac-zapis-potwierdzen-projektow-specyfika-2",
+            "ac-zapis-potwierdzen-projektow-specyfika-3",
+            "m64-confirm-ignores-undeclared",
+            "m64-edge-confirm-keep-path-changed",
+            "m64-edge-confirm-keep-without-consent"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "222f3086a4dbadc5cb560c1db8ab3f016a69b93d",
+      "baseCommit": "222f3086a4dbadc5cb560c1db8ab3f016a69b93d",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

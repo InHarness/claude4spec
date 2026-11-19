@@ -144,12 +144,12 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     expect(Object.keys(data).sort()).toEqual(['candidates', 'projects']);
     expect(data.projects).toEqual([
       // ready: the name from the ready context; the type copy (absent = `spec`).
-      { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
+      { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false },
       // not in the workspace: no name, no type copy.
-      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
+      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
     ]);
     for (const row of data.projects) {
-      expect(Object.keys(row).sort()).toEqual(['id', 'name', 'projectType', 'status']);
+      expect(Object.keys(row).sort()).toEqual(['confirmed', 'id', 'name', 'projectType', 'status']);
       expect(CODE_SPEC_PROJECT_STATUSES).toContain(row.status);
     }
     // spec-b is building (not ready): a candidate, its name `null`.
@@ -211,7 +211,7 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
   it('[ac:m64-edge-not-in-workspace] an entry of a project outside the workspace has status `not-in-workspace`; the entry stays', async () => {
     const r = rig({ composition: [record('a')], specProjects: ['removed', 'a'] });
     const data = await r.list();
-    expect(data.projects[0]).toEqual({ id: 'removed', name: null, projectType: null, status: 'not-in-workspace' });
+    expect(data.projects[0]).toEqual({ id: 'removed', name: null, projectType: null, status: 'not-in-workspace', confirmed: false });
     expect(r.config.specProjects).toEqual(['removed', 'a']);
   });
 

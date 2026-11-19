@@ -1,3 +1,8 @@
 szablon-interaction-context-brief → src/server/services/interaction-rules.ts (BRIEF_RULES, Posture bullet 1); test src/server/services/system-prompt/blocks/prompt-block-templates.test.ts
 ac-wpis-rejestru-kontekstow-dla-brief-ni → src/server/services/context-types/rows/brief.ts (builtinGroups); test src/server/routes/agent-turn.test.ts
 ac-watek-brief-moze-powolac-subagenta-di → src/server/services/context-types/registry.ts (validateContextTypeRegistry delegation rule), src/server/services/context-types/rows/brief.ts; test src/server/routes/agent-turn.test.ts
+code-spec-project-row → src/shared/code-spec-projects.ts (CodeSpecProjectRow.confirmed), src/server/code-spec-projects/list-code-spec-projects.ts; test src/server/routes/code-spec-projects.confirmation.test.ts
+code-spec-projects-confirmation-request → src/shared/code-spec-projects.ts (CodeSpecProjectsConfirmationRequest), src/server/routes/code-spec-projects.ts (parseConfirmationRequest); test src/server/routes/code-spec-projects.confirmation.test.ts
+code-spec-projects-confirmation-response → src/shared/code-spec-projects.ts (CodeSpecProjectsConfirmationResponse); test src/server/routes/code-spec-projects.confirmation.test.ts
+put-api-code-spec-projects-confirmation → src/server/routes/code-spec-projects.ts (PUT /confirmation), wired in src/server/workspace/project-context.ts; core src/server/workspace/registry.ts (setSpecProjectsConfirmation); test src/server/routes/code-spec-projects.confirmation.test.ts
+list-code-spec-projects → src/server/code-spec-projects/list-code-spec-projects.ts (confirmed, isSpecProjectConfirmed), catalog row src/server/operations/core-operations.ts; tests src/server/operations/catalog.test.ts, src/server/routes/code-spec-projects.confirmation.test.ts
