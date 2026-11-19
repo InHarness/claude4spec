@@ -54,7 +54,7 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
 
 /** code-snippet `opis-typu-codebase-do-promptu`, the record's `code` verbatim. */
 const SNIPPET =
-  'This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code and its git history and answers; it changes nothing.';
+  'This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code, its git history, and the briefs and release deltas of the specification projects it declares and this machine has confirmed, and answers; it changes nothing.';
 
 const codebaseCaps = () => new Set(CODEBASE_PROJECT_TYPE.capabilities);
 

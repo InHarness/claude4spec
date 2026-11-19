@@ -13,3 +13,6 @@ spec-project-release-diff → src/server/operations/core-operations.ts (register
 code-tools-list-spec-project-briefs → src/server/mcp/code-tools.ts (list_spec_project_briefs, with `specProjects`), schema src/server/code-root/code-tools-schema.ts; wired in src/server/workspace/project-context.ts (specProjectReads), src/server/index.ts (withReleasedContext); test src/server/mcp/code-tools.test.ts
 code-tools-get-spec-project-brief → src/server/mcp/code-tools.ts (get_spec_project_brief, with `specProjects`), schema src/server/code-root/code-tools-schema.ts; test src/server/mcp/code-tools.test.ts
 code-tools-spec-project-release-diff → src/server/mcp/code-tools.ts (spec_project_release_diff, with `specProjects`), schema src/server/code-root/code-tools-schema.ts; test src/server/mcp/code-tools.test.ts
+opis-typu-codebase-do-promptu → src/server/project-types/entries.ts (CODEBASE_PROMPT_DESCRIPTION); test src/server/project-types/codebase-type.test.ts
+szablon-interaction-context-code-reader → src/server/services/interaction-rules.ts (CODE_READER_RULES); test src/server/services/system-prompt/compositions/code-reader.test.ts
+szablon-tooling-code-tools → src/server/mcp/code-tools.ts (buildCodeToolsServer from codeToolsOperations, catalog order in src/server/operations/core-operations.ts); test src/server/services/system-prompt/compositions/code-reader.test.ts

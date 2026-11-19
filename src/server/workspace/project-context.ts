@@ -1785,12 +1785,13 @@ async function buildInner(
         };
       })()
     : undefined;
-  const codeTools: CodeToolsFactory | undefined = codeReader
-    ? {
-        build: () =>
-          buildCodeToolsServer({ reader: codeReader, projectId, ...(specProjectReads ? { specProjects: specProjectReads } : {}) }),
-      }
-    : undefined;
+  // 2.1.95 (M62 `hi30kf0r`): the server carries every `code-tools-…` rendering
+  // of the catalog, the M64 reads included. Both sources exist exactly with
+  // `code-root` (the `sources` root, and M64 mounted by the same capability).
+  const codeTools: CodeToolsFactory | undefined =
+    codeReader && specProjectReads
+      ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId, specProjects: specProjectReads }) }
+      : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   /**
    * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`) — `run-tools`: a fresh server per

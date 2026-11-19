@@ -3203,6 +3203,8 @@ function registerCodeRootOperations(): void {
     na(UI_FILE_ONLY),
   );
   row('get_code_commit', CODE.GET_CODE_COMMIT_SUMMARY, CODE.GET_CODE_COMMIT_INPUT_SCHEMA, CODE.GET_CODE_COMMIT_ERROR_CODES, na(UI_FILE_ONLY));
-  row('get_code_diff', CODE.GET_CODE_DIFF_SUMMARY, CODE.GET_CODE_DIFF_INPUT_SCHEMA, CODE.GET_CODE_DIFF_ERROR_CODES, na(UI_FILE_ONLY));
+  // 2.1.95 (M62 `hi30kf0r`): `code-tools` is built from these rows in catalog
+  // order, so blame stands before diff, as in `szablon-tooling-code-tools`.
   row('get_code_blame', CODE.GET_CODE_BLAME_SUMMARY, CODE.GET_CODE_BLAME_INPUT_SCHEMA, CODE.GET_CODE_BLAME_ERROR_CODES, na(UI_FILE_ONLY));
+  row('get_code_diff', CODE.GET_CODE_DIFF_SUMMARY, CODE.GET_CODE_DIFF_INPUT_SCHEMA, CODE.GET_CODE_DIFF_ERROR_CODES, na(UI_FILE_ONLY));
 }

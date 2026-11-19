@@ -4,6 +4,7 @@ import { CONTEXT_TYPE_REGISTRY } from '../../context-types/registry.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';
 import { buildCodeToolsServer, CODE_TOOLS_SERVER } from '../../../mcp/code-tools.js';
 import type { CodeRootReader } from '../../../code-root/code-root-reader.js';
+import type { SpecProjectReadsDeps } from '../../../code-spec-projects/spec-project-reads.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { BRIEF_COMPOSITION } from './brief.js';
 import { CODE_READER_COMPOSITION } from './code-reader.js';
@@ -14,21 +15,37 @@ import { DEFAULT_COMPOSITION } from './default.js';
  * (M48 `y6n9tgta`, M62 `w0mos7e2`), its rules body (M62 `z88ybqlk` / `m62l16ic`)
  * and its `<tooling>` line (M62 `fquip4c8`), plus the M48 `j9sxaiqy` reads of the
  * capability `pages`.
+ * 2.1.95 (unit u5b-code-reader-surface): the rules body and the `<tooling>` line
+ * now carry the reads of the declared specification projects (M62 `z88ybqlk`,
+ * `fquip4c8`, `hi30kf0r`).
  */
 
 /** `szablon-interaction-context-code-reader`, the record's `code` verbatim. */
 const SNIPPET_RULES =
-  'You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.\n\nScope:\n  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project.\n  - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.\n\nAnswering:\n  - Answer FROM the code you read, not from what a system like this usually does. "The code does not show that" is a complete answer; point at the nearest thing it does show.\n  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.\n  - A question about the specification of the system belongs to the specification project. Say so and name it if you know it.\n\nTurn invariant:\n  - The output of this turn is an ANSWER. You change nothing: no file, no branch, no commit. A request to change the code ends with a description of what to change and where, never with an edit.\n\nNo chaining:\n  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.';
+  'You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.\n\nScope:\n  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project.\n  - "Another branch" means reading from that ref. You never switch branches; a person does that in the sidebar.\n  - Read the briefs and release deltas of the specification projects this project declares with the spec project operations listed in <tooling>.\n\nAnswering:\n  - Answer FROM the code you read, not from what a system like this usually does. "The code does not show that" is a complete answer; point at the nearest thing it does show.\n  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.\n  - A question about what is to be implemented, or what a brief requires of the code, is answered from the briefs and release deltas of the declared specification projects.\n  - A question about the rest of the specification (pages, entities, rationale) belongs to the specification project. Say so and name it.\n\nTurn invariant:\n  - The output of this turn is an ANSWER. You change nothing: no file, no branch, no commit. A request to change the code ends with a description of what to change and where, never with an edit.\n\nNo chaining:\n  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.\n  - Reading the declared specification projects is not a consultation chain.';
 
 /** `szablon-tooling-code-tools`, the record's `code` verbatim. */
 const SNIPPET_TOOLING_LINE =
-  "  <mcp name=\"code-tools\">list_code_tree, get_code_file, search_code, list_code_refs, list_code_commits, get_code_commit, get_code_blame, get_code_diff</mcp>";
+  "  <mcp name=\"code-tools\">list_code_tree, get_code_file, search_code, list_code_refs, list_code_commits, get_code_commit, get_code_blame, get_code_diff, list_spec_project_briefs, get_spec_project_brief, spec_project_release_diff</mcp>";
+
+/** The spec-project sources of a code project with nothing declared — enough to build the server. */
+const NO_SPEC_PROJECTS: SpecProjectReadsDeps = {
+  currentProjectId: 'p1',
+  readSpecProjects: () => [],
+  workspaceProjects: () => [],
+  states: () => new Map(),
+  readyName: () => null,
+  capabilitiesOfCopy: () => null,
+  confirmedSpecProjects: () => [],
+  currentPath: () => null,
+  withReleasedSource: async () => ({ state: null }),
+};
 
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
 /** The inventory entry the turn derives from the mounted server (`agent-turn.ts`). */
 function codeToolsEntry() {
-  const server = buildCodeToolsServer({ reader: {} as CodeRootReader, projectId: 'p1' });
+  const server = buildCodeToolsServer({ reader: {} as CodeRootReader, projectId: 'p1', specProjects: NO_SPEC_PROJECTS });
   return { name: CODE_TOOLS_SERVER, tools: server.tools.map((t) => t.name) };
 }
 
@@ -119,6 +136,28 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
     // The line is emitted only while the server is in the turn's mount.
     const without = buildSystemPrompt(codeReaderInput({ mcpInventory: [BASE_SET] }));
     expect(without).not.toContain('<mcp name="code-tools"');
+  });
+
+  it('[ac:ac-linia-code-tools-w-tooling-tury-code] the code-tools line of <tooling> in a code_reader turn names the three spec-project read tools', () => {
+    const prompt = buildSystemPrompt(codeReaderInput());
+    const line = /^  <mcp name="code-tools">([^<]*)<\/mcp>$/m.exec(prompt);
+    expect(line).not.toBeNull();
+    const names = line![1]!.split(', ');
+    for (const tool of ['list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff']) {
+      expect(names, tool).toContain(tool);
+    }
+    // Beside the eight code-root reads, which stand first.
+    expect(names.slice(0, 8)).toEqual([
+      'list_code_tree',
+      'get_code_file',
+      'search_code',
+      'list_code_refs',
+      'list_code_commits',
+      'get_code_commit',
+      'get_code_blame',
+      'get_code_diff',
+    ]);
+    expect(names).toHaveLength(11);
   });
 
   it('[goal:code-reader-prompt] the row declares its own composition: six positions in the M48 order, no plan mode, conversational language last', () => {

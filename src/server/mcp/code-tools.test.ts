@@ -5,7 +5,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { buildCodeToolsServer, codeToolsMountCondition, CODE_TOOLS_SERVER } from './code-tools.js';
+import { buildCodeToolsServer, codeToolsMountCondition, codeToolsOperations, CODE_TOOLS_SERVER } from './code-tools.js';
+import { CATALOG } from '../operations/catalog.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { GitService } from '../services/git.js';
 import { RootRegistry } from '../roots/registry.js';
@@ -201,7 +202,7 @@ function project(opts: { repo?: boolean; budgetChars?: number } = {}) {
 }
 
 async function connect(reader: CodeRootReader) {
-  const server = buildCodeToolsServer({ reader, projectId: 'p1' });
+  const server = buildCodeToolsServer({ reader, projectId: 'p1', specProjects: NO_SPEC_PROJECTS });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
   await server.server.connect(serverTransport);
@@ -264,9 +265,10 @@ describe('code-tools — the server and its eight tools (M62 m62l3ops)', () => {
     expect(CODE_TOOLS_SERVER).toBe('code-tools');
     // The records carry no order between them; the declaration order is the
     // `<tooling>` line's (`szablon-tooling-code-tools`, M62 `fquip4c8`).
-    const names = Object.values(RECORDS).map((r) => r.name).sort();
-    expect(server.tools.map((t) => t.name).sort()).toEqual(names);
-    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(names);
+    // 2.1.95: the server also carries the three M64 reads (below), so the eight are among its tools.
+    const names = Object.values(RECORDS).map((r) => r.name);
+    expect(server.tools.map((t) => t.name)).toEqual(expect.arrayContaining(names));
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(names));
   });
 
   for (const [slug, record] of Object.entries(RECORDS)) {
@@ -1023,10 +1025,26 @@ describe('code-tools — the three reads of the declared spec projects (M64 ygpb
     const names = [...Object.values(RECORDS), ...Object.values(SPEC_PROJECT_RECORDS)].map((r) => r.name).sort();
     expect(server.tools.map((t) => t.name).sort()).toEqual(names);
     expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual(names);
-    // Without the M64 sources the server keeps the eight code-root reads alone.
-    expect(buildCodeToolsServer({ reader, projectId: 'p1' }).tools.map((t) => t.name).sort()).toEqual(
-      Object.values(RECORDS).map((r) => r.name).sort(),
+  });
+
+  it('[section:hi30kf0r] the host builds the server from every catalog record whose `internal` rendering is a `code-tools-…` tool — the code-root reads and the M64 reads — no longer from the code-root records alone', () => {
+    const { reader } = project();
+    const built = codeToolsOperations();
+    // Exactly the catalog rows rendered on `code-tools` in `internal`, in catalog order.
+    const fromCatalog = CATALOG.list().flatMap((op) =>
+      (op.renderings?.internal ?? []).filter((r) => r.startsWith('code-tools.')).map((r) => ({ op: op.name, tool: r.slice('code-tools.'.length) })),
     );
+    expect(built.map((b) => ({ op: b.operation.name, tool: b.tool }))).toEqual(fromCatalog);
+    // The records' mcp-tool slugs (`code-tools-<tool>`) are exactly these tools.
+    const slugs = [...Object.keys(RECORDS), ...Object.keys(SPEC_PROJECT_RECORDS)].sort();
+    expect(built.map((b) => `code-tools-${b.tool.replace(/_/g, '-')}`).sort()).toEqual(slugs);
+    // Both owners stand on the server: M62's eight reads and M64's three.
+    for (const name of ['list_code_tree', 'get_code_diff', 'list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff']) {
+      expect(built.map((b) => b.tool), name).toContain(name);
+    }
+    // The server's tools are the catalog's renderings, in that order, each with its record's input schema.
+    const server = buildCodeToolsServer({ reader, projectId: 'p1', specProjects: NO_SPEC_PROJECTS });
+    expect(server.tools.map((t) => t.name)).toEqual(built.map((b) => b.tool));
   });
 
   for (const [slug, record] of Object.entries(SPEC_PROJECT_RECORDS)) {

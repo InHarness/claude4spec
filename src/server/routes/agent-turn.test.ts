@@ -5570,4 +5570,56 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     await expect(runAgentTurn(codeRootDeps().deps, codeReaderInput())).rejects.toMatchObject({ code: 'SANDBOX_REQUIRED' });
     expect(hoisted.executes).toHaveLength(0);
   });
+
+  /**
+   * 2.1.95 (M62 `hi30kf0r`, M64 `ygpbjnpf`): the consultation turn of a code
+   * project — a `code_reader` thread founded as a consultation thread — mounts
+   * `code-tools` built from the catalog, the three spec-project reads on it, and
+   * the profile gate (class `read`) lets them through.
+   */
+  it('[ac:ac-w-turze-konsultacji-projektu-kodu-age] in a consultation turn of a code project the agent has the spec-project read tools', async () => {
+    const { buildCodeToolsServer, CODE_TOOLS_SERVER } = await import('../mcp/code-tools.js');
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const SPEC_READS = ['list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff'];
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+    hoisted.executes = [];
+    hoisted.pathScopeCapability = true;
+    const { deps } = codeRootDeps();
+    const specProjects = {
+      currentProjectId: 'p1',
+      readSpecProjects: () => [],
+      workspaceProjects: () => [],
+      states: () => new Map(),
+      readyName: () => null,
+      capabilitiesOfCopy: () => null,
+      confirmedSpecProjects: () => [],
+      currentPath: () => null,
+      withReleasedSource: async () => ({ state: null }),
+    };
+    (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
+      build: () => buildCodeToolsServer({ reader: {} as never, projectId: 'p1', specProjects }),
+    };
+    (deps.chatService as unknown as { isConsultationThread: (id: string) => boolean }).isConsultationThread = () => true;
+    await runAgentTurn(deps, codeReaderInput());
+
+    const opts = hoisted.executes.at(-1)!;
+    const servers = (opts.mcpServers ?? {}) as Record<string, { instance?: { connect: (t: unknown) => Promise<void> } }>;
+    expect(Object.keys(servers)).toContain(CODE_TOOLS_SERVER);
+    // The mounted server really exposes the three reads …
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'consultation-test', version: '0.0.0' });
+    await servers[CODE_TOOLS_SERVER]!.instance!.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const listed = (await client.listTools()).tools.map((t) => t.name);
+      for (const tool of SPEC_READS) expect(listed, tool).toContain(tool);
+    } finally {
+      await client.close();
+    }
+    // … and the turn's <tooling> line announces them.
+    const line = /<mcp name="code-tools">([^<]*)<\/mcp>/.exec(String(opts.systemPrompt));
+    expect(line).not.toBeNull();
+    for (const tool of SPEC_READS) expect(line![1]!.split(', '), tool).toContain(tool);
+  });
 });

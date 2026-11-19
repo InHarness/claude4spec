@@ -39,3 +39,9 @@
 
 ## u5a-spec-project-read-ops — review
 - rev-0001 (non-blocking) fixed by the orchestrator: list_spec_project_briefs turns a status-bearing SpecProjectReadError from the released call into a group with that status, with a test. rev-0002 (duplicate deps of the read gate and the card's router) left open in review/u5a-spec-project-read-ops.md: a refactor with no observable change.
+
+## u5b-code-reader-surface — build
+- `code-tools` is built from the catalog: `codeToolsOperations()` takes every row with an `internal` rendering `code-tools.<tool>` (the catalog's form of an mcp-tool slug `code-tools-…`), in catalog order; each tool's schema is the row's `inputSchema`, its description and call come from a per-tool adapter (the mcp-tool record's description is not a catalog field). A row rendered on `code-tools` without an adapter fails the build loudly.
+- The catalog rows of `get_code_blame` and `get_code_diff` were swapped so the catalog order is the order of `szablon-tooling-code-tools` (blame before diff); no catalog field changed.
+- `CodeToolsOptions.specProjects` is now required (u5a left it optional for rigs): every `code-tools-…` rendering is on the server. The project context builds the factory when both the `sources` root and M64 exist — the same `code-root` capability mounts both. Rigs pass an empty set of spec-project sources.
+

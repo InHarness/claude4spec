@@ -1369,13 +1369,37 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u5b-code-reader-surface/p1-l3-l16",
+          "layers": [
+            "L3",
+            "L15",
+            "L16"
+          ],
+          "slugs": [
+            "opis-typu-codebase-do-promptu",
+            "szablon-interaction-context-code-reader",
+            "szablon-tooling-code-tools",
+            "m62-requires-m64",
+            "m64-requires-m62",
+            "moduly-feature",
+            "ac-linia-code-tools-w-tooling-tury-code",
+            "ac-w-turze-konsultacji-projektu-kodu-age"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "fe6b91ccefc88f9af31542d2b5a40459a5bce60d",
+      "baseCommit": "fe6b91ccefc88f9af31542d2b5a40459a5bce60d",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }
@@ -1403,7 +1427,7 @@
       "units": [
         "u5b-code-reader-surface"
       ],
-      "startCommit": null
+      "startCommit": "fe6b91ccefc88f9af31542d2b5a40459a5bce60d"
     }
   ],
   "conventions": [
