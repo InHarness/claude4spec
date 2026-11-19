@@ -1876,9 +1876,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 89 records has its row, and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(89);
-    expect(byName.size).toBe(89);
+  it('every one of the 92 records has its row, and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(92);
+    expect(byName.size).toBe(92);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2555,4 +2555,85 @@ describe('2.1.93 — M64 list_code_spec_projects', () => {
     expect(Object.keys(op.inputSchema)).toEqual([]);
     expect(op.tags).toBeUndefined();
   });
+});
+
+/**
+ * 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over its
+ * declared spec projects. Each row answers for its `spec-operation` record field
+ * by field: name, summary (`podsumowanie`), project scope, direct mediation,
+ * class `read`, `internal` direct on `code-tools` (the record's `internalTools`),
+ * `cli` / `mcp` / `rest` `n/a` with the record's `powody`, effect none,
+ * idempotent, no content input, the record's `kodyBledow` and `reguly`, and the
+ * input schema of its mcp-tool record. Behaviour:
+ * `src/server/code-spec-projects/spec-project-reads.test.ts`.
+ */
+describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
+  registerCoreOperations();
+  const records = (slug: string) => SPEC_OPERATION_RECORDS.find((r) => r.slug === slug)!;
+  const ROWS = [
+    {
+      slug: 'list-spec-project-briefs',
+      summary: 'Lista briefów zadeklarowanych projektów specyfikacji bieżącego projektu kodu, ze stanem każdego z nich.',
+      params: ['specProject', 'implemented', 'limit', 'offset'],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }],
+    },
+    {
+      slug: 'get-spec-project-brief',
+      summary: 'Odczyt jednego briefu zadeklarowanego i potwierdzonego projektu specyfikacji.',
+      params: ['specProject', 'path', 'range'],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+    },
+    {
+      slug: 'spec-project-release-diff',
+      summary: 'Delta wydań zadeklarowanego i potwierdzonego projektu specyfikacji.',
+      params: [
+        'specProject',
+        'fromReleaseName',
+        'toReleaseName',
+        'include',
+        'entityTypes',
+        'slugs',
+        'summaryOnly',
+        'roots',
+        'paths',
+        'limit',
+        'offset',
+        'sectionOffset',
+        'sectionLimit',
+      ],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+    },
+  ];
+
+  for (const r of ROWS) {
+    it(`[entity:${r.slug}] ${records(r.slug).nazwa}: class read, project scope, direct mediation, internal direct on code-tools, cli/mcp/rest n/a (the record's reasons), effect none, idempotent, the record's codes and rules`, () => {
+      const record = records(r.slug);
+      const op = expectOperationMatchesRecord(
+        {
+          nazwa: record.nazwa,
+          channels: {
+            internal: { kind: 'direct' },
+            cli: { kind: 'na', reason: record.powody.cli! },
+            mcp: { kind: 'na', reason: record.powody.mcp! },
+            rest: { kind: 'na', reason: record.powody.rest! },
+          },
+          efekty: ['none'],
+          idempotencja: true,
+          opisTresci: undefined,
+          kodyBledow: record.kodyBledow,
+          narzedzia: { internal: [`code-tools-${r.slug}`] },
+        },
+        CATALOGUE_TOOL_RECORDS as Parameters<typeof expectOperationMatchesRecord>[1],
+      );
+      expect(op.summary).toBe(r.summary);
+      expect(op.scope).toBe('project');
+      expect(op.mediation).toBe('direct');
+      expect(op.opClass).toBe('read');
+      expect(op.renderings).toEqual({ internal: [`code-tools.${record.nazwa}`] });
+      expect(op.rules).toEqual(r.rules);
+      expect(op.contributedBy ?? 'host').toBe('host');
+      expect(Object.keys(op.inputSchema).sort()).toEqual([...r.params].sort());
+      expect(op.tags).toBeUndefined();
+    });
+  }
 });

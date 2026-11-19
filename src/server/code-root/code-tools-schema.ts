@@ -181,3 +181,150 @@ export const GET_CODE_BLAME_ERROR_CODES = [
   'GIT_UNAVAILABLE',
   'INVALID_ARGUMENT',
 ] as const;
+
+// =============================================================================
+// 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over its
+// declared specification projects (mcp-tool `code-tools-list-spec-project-briefs`,
+// `code-tools-get-spec-project-brief`, `code-tools-spec-project-release-diff`),
+// verbatim from the records, with the `podsumowanie` and `kodyBledow` of each
+// `spec-operation` record. Rendered in `internal` by the same `code-tools`
+// server; the owning core is `code-spec-projects/spec-project-reads.ts`.
+// =============================================================================
+
+// --- list_spec_project_briefs ----------------------------------------------
+
+export const LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION =
+  'List the briefs of the specification projects this code project declares, with the state of each. Start here: called without `specProject` it returns one group per declared spec project, in the order of the project\'s configuration — that is how you learn which spec projects exist and which of them you may read now. Start with `implemented: false` to see what is still to be implemented. A group of a spec project that is not confirmed on this machine, not in the workspace or not ready carries only `id`, `status` and `confirmed` — no name and no briefs; say so in your answer instead of guessing its content. Pass `specProject` to narrow to one spec project and page its briefs with `limit` / `offset`. Read a brief with `get_spec_project_brief` and its release delta with `spec_project_release_diff`.';
+
+export const LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA = {
+  specProject: z
+    .string()
+    .optional()
+    .describe(
+      '`id` of one spec project declared by this code project. Omit to get every declared spec project. An id outside the declared list is SPEC_PROJECT_NOT_DECLARED, with the declared ids in the hint.',
+    ),
+  implemented: z.boolean().optional().describe('Narrow to implemented (true) or pending (false) briefs. Omit for all.'),
+  limit: z
+    .number()
+    .int()
+    .optional()
+    .describe(
+      'Window size over the briefs of ONE spec project. Works only together with `specProject`; without it the call is refused with VALIDATION.',
+    ),
+  offset: z
+    .number()
+    .int()
+    .optional()
+    .describe(
+      'Window offset over the briefs of ONE spec project. Works only together with `specProject`; without it the call is refused with VALIDATION.',
+    ),
+};
+
+export const LIST_SPEC_PROJECT_BRIEFS_SUMMARY =
+  'Lista briefów zadeklarowanych projektów specyfikacji bieżącego projektu kodu, ze stanem każdego z nich.';
+
+export const LIST_SPEC_PROJECT_BRIEFS_ERROR_CODES = ['SPEC_PROJECT_NOT_DECLARED', 'VALIDATION'] as const;
+
+// --- get_spec_project_brief ------------------------------------------------
+
+export const GET_SPEC_PROJECT_BRIEF_DESCRIPTION =
+  'Read one brief of a declared spec project confirmed on this machine — content, frontmatter and hash, exactly as written. Take `path` from `list_spec_project_briefs`. For a long brief, or when a response comes back truncated, read it in windows with `range`; a window starting past the end of the file is INVALID_ARGUMENT stating the file size. A brief whose `to_release` is set is self-contained. Its delta window is `from_release`, `to_release` and `roots` from the frontmatter — pass them to `spec_project_release_diff`. References and embeds in the content point into the spec project and are not expanded here; for anything beyond the brief and its delta, name the spec project and send the question there.';
+
+export const GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA = {
+  specProject: z
+    .string()
+    .describe('`id` of the declared spec project the brief belongs to, as `list_spec_project_briefs` returns it.'),
+  path: z
+    .string()
+    .describe(
+      "Path of the brief relative to the spec project's briefs root, as `list_spec_project_briefs` returns it, e.g. `0-2-12-to-0-2-13.md`.",
+    ),
+  range: z
+    .object({ start: z.number(), end: z.number() })
+    .optional()
+    .describe(
+      'Line window { start, end }, 1-based and inclusive. Use it to read a long brief in parts or to fetch the rest after a truncated response. A start past the end of the file is refused with the file size.',
+    ),
+};
+
+export const GET_SPEC_PROJECT_BRIEF_SUMMARY =
+  'Odczyt jednego briefu zadeklarowanego i potwierdzonego projektu specyfikacji.';
+
+export const GET_SPEC_PROJECT_BRIEF_ERROR_CODES = [
+  'SPEC_PROJECT_NOT_DECLARED',
+  'SPEC_PROJECT_NOT_CONFIRMED',
+  'SPEC_PROJECT_UNAVAILABLE',
+  'BRIEF_NOT_FOUND',
+  'BRIEF_INVALID_FRONTMATTER',
+  'INVALID_ARGUMENT',
+] as const;
+
+// --- spec_project_release_diff ---------------------------------------------
+
+export const SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION =
+  'Compute the release delta of a declared spec project confirmed on this machine — between two of its releases, or between a release and its live state. Use it to see what a brief asks of the code, taking the window from the brief\'s frontmatter. `from_release` → `fromReleaseName`; `from_release: null` (the project\'s first brief) → `fromReleaseName: null`: the delta from the beginning, every entry `op: \'create\'`. `to_release` → `toReleaseName`; `to_release: null` → `toReleaseName: "current"`: the delta then shows the live state, not the state at the time of the brief, later releases included — say that in your answer. Pass the brief\'s `roots` only when non-empty; a missing field or `[]` means the whole release, so omit the parameter. RELEASE_NOT_FOUND means the brief\'s window names a release that was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER with the brief\'s `roots` means a renamed root: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.';
+
+export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
+  specProject: z.string().describe('`id` of the declared spec project whose releases are compared.'),
+  fromReleaseName: z
+    .union([z.string(), z.null()])
+    .describe(
+      'Earlier release name of the spec project. `null` names the empty state (initial delta, every entry op:create). `"current"` is not legal here.',
+    ),
+  toReleaseName: z
+    .string()
+    .describe('Later release name of the spec project, or `"current"` for its live, not-yet-released state.'),
+  include: z
+    .array(z.enum(['pages', 'entities']))
+    .optional()
+    .describe("Dimensions. Default ['pages','entities']. Empty array is refused."),
+  entityTypes: z
+    .array(z.string())
+    .optional()
+    .describe("Entity types. Default: every active type. Requires 'entities' in `include`; empty array is refused."),
+  slugs: z
+    .array(z.string())
+    .optional()
+    .describe('Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused.'),
+  summaryOnly: z
+    .boolean()
+    .optional()
+    .describe('Light delta map: identifiers, op, and per page the changed-section count and size; complete, ignores windows.'),
+  roots: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Page root ids to narrow the pages dimension. Pass the brief's `roots` only when non-empty; an empty array or an unknown root is INVALID_ROOTS_FILTER. Not together with `paths`.",
+    ),
+  paths: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Full page keys `<rootId>/<relPath>`. Exactly one element enables the section window and, in light mode, the section map. Not together with `roots`.',
+    ),
+  limit: z.number().optional().describe('Window size over entities and pages, independently. Default 5.'),
+  offset: z
+    .number()
+    .optional()
+    .describe('Window offset over entities and pages, independently. Default 0; in light mode the resume cursor of the map.'),
+  sectionOffset: z.number().optional().describe('Start of the section window in the ONE page named by `paths`. Default 0.'),
+  sectionLimit: z.number().optional().describe('Size of the section window; `1` reads the page section by section.'),
+};
+
+export const SPEC_PROJECT_RELEASE_DIFF_SUMMARY = 'Delta wydań zadeklarowanego i potwierdzonego projektu specyfikacji.';
+
+export const SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES = [
+  'SPEC_PROJECT_NOT_DECLARED',
+  'SPEC_PROJECT_NOT_CONFIRMED',
+  'SPEC_PROJECT_UNAVAILABLE',
+  'VALIDATION',
+  'RELEASE_NOT_FOUND',
+  'INVALID_INCLUDE_FILTER',
+  'INVALID_ENTITY_TYPES_FILTER',
+  'CONFLICTING_FILTERS',
+  'INVALID_PAGINATION',
+  'INVALID_DIFF_RANGE',
+  'INVALID_PATHS_FILTER',
+  'INVALID_ROOTS_FILTER',
+  'INVALID_SLUGS_FILTER',
+] as const;

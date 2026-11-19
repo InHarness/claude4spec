@@ -438,6 +438,10 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
           return live ? (readPeerConfigSummary(live.cwd).name ?? null) : null;
         },
       },
+      // 2.1.95 (M31 `bblc0pf2`, M64 `ygpbjnpf`): another project's READY context
+      // for one call, without waiting — the code project's agent reads a declared
+      // spec project's briefs and delta through it; no build, no activation.
+      withReleasedContext: (id, call) => cache.withReleasedContext(id, call),
       onContextConfigChanged: (opts) => cache.invalidate(project.id, opts),
       // 2.1.9 (M52 `1v62dbhb`): a provider's context, on request, from this cache
       // — the `project-exposed` source of a consumer holds no handle of its own.

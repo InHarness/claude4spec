@@ -1139,13 +1139,66 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u5a-spec-project-read-ops/p1-l3-l10",
+          "layers": [
+            "L3",
+            "L10"
+          ],
+          "slugs": [
+            "list-spec-project-briefs",
+            "get-spec-project-brief",
+            "spec-project-release-diff",
+            "code-tools-list-spec-project-briefs",
+            "code-tools-get-spec-project-brief",
+            "code-tools-spec-project-release-diff",
+            "m64-agent-brief-equals-get-brief",
+            "m64-agent-brief-needs-activation",
+            "m64-agent-brief-not-confirmed",
+            "m64-agent-brief-not-declared",
+            "m64-agent-confirmation-next-call",
+            "m64-agent-diff-equals-release-diff",
+            "m64-agent-diff-needs-activation",
+            "m64-agent-diff-not-confirmed",
+            "m64-agent-diff-not-declared",
+            "m64-agent-list-file-order",
+            "m64-agent-list-filter-pending",
+            "m64-agent-list-not-declared",
+            "m64-agent-list-not-ready-no-briefs",
+            "m64-agent-list-ready-briefs",
+            "m64-agent-list-ready-name",
+            "m64-agent-list-unconfirmed-flag",
+            "m64-agent-list-unconfirmed-no-briefs",
+            "m64-agent-list-unconfirmed-no-name",
+            "m64-agent-read-no-activation",
+            "m64-edge-agent-brief-building",
+            "m64-edge-agent-brief-context-released",
+            "m64-edge-agent-brief-current-id",
+            "m64-edge-agent-brief-dotdot",
+            "m64-edge-agent-brief-not-in-workspace",
+            "m64-edge-agent-brief-path-changed",
+            "m64-edge-agent-brief-symlink-escape",
+            "m64-edge-agent-brief-unconfirmed-needs-activation",
+            "m64-edge-agent-list-context-released",
+            "m64-edge-agent-list-current-id",
+            "m64-edge-agent-list-duplicate-id",
+            "m64-edge-agent-list-limit-without-project",
+            "m64-edge-agent-run-not-confirmed"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "b598f7798e7e6ca3e70b2154a84a9e765f616d5c",
+      "baseCommit": "b598f7798e7e6ca3e70b2154a84a9e765f616d5c",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

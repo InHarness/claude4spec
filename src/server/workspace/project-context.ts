@@ -141,7 +141,12 @@ import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.j
 import { codeRouter } from '../routes/code.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
-import type { ProjectBuildState } from './context-cache.js';
+import type { ProjectBuildState, ReleasedCall } from './context-cache.js';
+import {
+  SpecProjectReadError,
+  type SpecProjectReadSource,
+  type SpecProjectReadsDeps,
+} from '../code-spec-projects/spec-project-reads.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { runLocalConsentOf, runPlansFromService, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
@@ -320,6 +325,17 @@ export interface ProjectContextDeps {
     states(): ReadonlyMap<string, ProjectBuildState>;
     readyName(projectId: string): string | null;
   };
+  /**
+   * 2.1.95 (M31 `bblc0pf2`, M64 `ygpbjnpf`): another project's context for one
+   * call, without waiting (`ProjectContextCache.withReleasedContext`) — what the
+   * code project's agent reads a declared spec project's briefs and release
+   * delta through. Absent ⇒ no spec project's content is reachable (every read
+   * of one answers its build state).
+   */
+  withReleasedContext?: <T>(
+    projectId: string,
+    call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>,
+  ) => Promise<ReleasedCall<T>>;
 }
 
 export interface ProjectContext {
@@ -403,6 +419,12 @@ export interface ProjectContext {
    * Optional so hand-built test contexts need not supply it.
    */
   runProject?: RunReadProject;
+  /**
+   * 2.1.95 (M64 `ygpbjnpf`): what a code project's agent reads of THIS project
+   * over its released context — its briefs and its release delta. Present only
+   * with `briefs`.
+   */
+  specProjectReads?: SpecProjectReadSource;
   /** 2.1.16: `opts.reason` (from the invalidation) rides on the room's `project:disposed`. */
   dispose: (opts?: ContextInvalidation) => Promise<void>;
 }
@@ -1726,8 +1748,48 @@ async function buildInner(
    */
   const sourcesRoot = rootRegistry.list().find((root) => root.kind === 'sources');
   const codeReader = sourcesRoot ? new CodeRootReader({ cwd, root: sourcesRoot, git: gitService }) : undefined;
+  /**
+   * 2.1.95 (M64 `ygpbjnpf`): the three reads of the declared specification
+   * projects ride on the same server — every source read per call, the
+   * consents fresh from the registry view, a spec project's content only over
+   * its context released for that call (M31 `bblc0pf2`).
+   */
+  const specProjectReads: SpecProjectReadsDeps | undefined = mounted('M64')
+    ? (() => {
+        const types = hostProjectTypeRegistry();
+        const release = deps.withReleasedContext;
+        return {
+          currentProjectId: projectId,
+          readSpecProjects: () => normalizeCodeConfig(readConfig(cwd)).specProjects,
+          workspaceProjects,
+          states: () => deps.projectStates?.states() ?? new Map(),
+          readyName: (id: string) => deps.projectStates?.readyName(id) ?? null,
+          capabilitiesOfCopy: (copy: string | undefined) => types.capabilitiesOfCopy(copy),
+          confirmedSpecProjects: () => registry.getProject(workspace, projectId)?.confirmedSpecProjects ?? [],
+          currentPath: (id: string) => registry.specProjectPath(workspace, id),
+          withReleasedSource: async <T>(
+            id: string,
+            call: (source: SpecProjectReadSource, signal: AbortSignal) => Promise<T>,
+          ): Promise<ReleasedCall<T>> => {
+            if (!release) return { state: null };
+            return release(id, (ctx, signal) => {
+              const source = ctx.specProjectReads;
+              if (!source) {
+                throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${id}' has no briefs`, 'its project type has no briefs', {
+                  status: 'no-briefs',
+                });
+              }
+              return call(source, signal);
+            });
+          },
+        };
+      })()
+    : undefined;
   const codeTools: CodeToolsFactory | undefined = codeReader
-    ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId }) }
+    ? {
+        build: () =>
+          buildCodeToolsServer({ reader: codeReader, projectId, ...(specProjectReads ? { specProjects: specProjectReads } : {}) }),
+      }
     : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   /**
@@ -2460,6 +2522,9 @@ async function buildInner(
     mcpSurfaceDeps,
     readExposedSkill,
     runProject: { projectId, git: gitService },
+    ...(hasBriefs
+      ? { specProjectReads: { briefs: briefService, release: { releaseService, roots: () => rootRegistry.pages() } } }
+      : {}),
     bootSettled: Promise.allSettled(bootWork).then(() => undefined),
     // M31 dispose sequence: turn registries → this scope's mounts → MCP
     // factories → room → db handle.

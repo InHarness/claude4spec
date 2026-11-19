@@ -198,6 +198,16 @@ export class BriefService {
     return this.deps.briefsPages.rootId;
   }
 
+  /**
+   * 2.1.95 (M64 `get-spec-project-brief`): the directory of the briefs root —
+   * what a reader from ANOTHER project (the code project's agent) resolves a
+   * brief path against before it opens the file, so a path that leaves the root
+   * through a symlink is refused before any read.
+   */
+  get rootDir(): string {
+    return this.deps.briefsPages.root;
+  }
+
   // ─── Reads ───────────────────────────────────────────────────────────────
 
   /**

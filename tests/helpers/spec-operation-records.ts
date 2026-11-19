@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1677,6 +1677,85 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: ['n/d'],
     narzedzia: {},
   },
+  // 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent; a
+  // `<inline_mention>` of a spec-operation in `powody` reads as its canonical name.
+  {
+    slug: 'list-spec-project-briefs',
+    nazwa: 'list_spec_project_briefs',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta listę briefów w projekcie specyfikacji operacją list_briefs',
+      mcp: 'operacja jest odczytem z tury agenta projektu kodu, a zewnętrzny serwer MCP nie niesie listy briefów także w projekcie specyfikacji (list_briefs)',
+      rest: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta listę briefów w projekcie specyfikacji operacją list_briefs',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }, { id: 'error-code-once' }],
+    kodyBledow: ['SPEC_PROJECT_NOT_DECLARED', 'VALIDATION'],
+    narzedzia: { internal: ['code-tools-list-spec-project-briefs'] },
+  },
+  {
+    slug: 'get-spec-project-brief',
+    nazwa: 'get_spec_project_brief',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta brief w projekcie specyfikacji operacją get_brief',
+      mcp: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta brief w projekcie specyfikacji operacją get_brief',
+      rest: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta brief w projekcie specyfikacji operacją get_brief',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+    kodyBledow: ['SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_NOT_CONFIRMED', 'SPEC_PROJECT_UNAVAILABLE', 'BRIEF_NOT_FOUND', 'BRIEF_INVALID_FRONTMATTER', 'INVALID_ARGUMENT'],
+    narzedzia: { internal: ['code-tools-get-spec-project-brief'] },
+  },
+  {
+    slug: 'spec-project-release-diff',
+    nazwa: 'spec_project_release_diff',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta deltę w projekcie specyfikacji operacją release_diff',
+      mcp: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta deltę w projekcie specyfikacji operacją release_diff',
+      rest: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta deltę w projekcie specyfikacji operacją release_diff',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+    kodyBledow: [
+      'SPEC_PROJECT_NOT_DECLARED',
+      'SPEC_PROJECT_NOT_CONFIRMED',
+      'SPEC_PROJECT_UNAVAILABLE',
+      'VALIDATION',
+      'RELEASE_NOT_FOUND',
+      'INVALID_INCLUDE_FILTER',
+      'INVALID_ENTITY_TYPES_FILTER',
+      'CONFLICTING_FILTERS',
+      'INVALID_PAGINATION',
+      'INVALID_DIFF_RANGE',
+      'INVALID_PATHS_FILTER',
+      'INVALID_ROOTS_FILTER',
+      'INVALID_SLUGS_FILTER',
+    ],
+    narzedzia: { internal: ['code-tools-spec-project-release-diff'] },
+  },
 ];
 
 /** mcp-tool slug → its record's `server` and `name`. */
@@ -1705,4 +1784,7 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'code-tools-get-code-commit': { server: 'code-tools', name: 'get_code_commit' },
   'code-tools-get-code-diff': { server: 'code-tools', name: 'get_code_diff' },
   'code-tools-get-code-blame': { server: 'code-tools', name: 'get_code_blame' },
+  'code-tools-list-spec-project-briefs': { server: 'code-tools', name: 'list_spec_project_briefs' },
+  'code-tools-get-spec-project-brief': { server: 'code-tools', name: 'get_spec_project_brief' },
+  'code-tools-spec-project-release-diff': { server: 'code-tools', name: 'spec_project_release_diff' },
 };

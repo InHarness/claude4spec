@@ -3089,6 +3089,65 @@ function registerCodeSpecProjectsOperations(): void {
     idempotent: true,
     channels: { internal: na(UI_ONLY), cli: na(UI_ONLY), mcp: na(UI_ONLY), rest: direct() },
   });
+
+  /**
+   * 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over
+   * its declared specification projects: class `read` (they write nothing),
+   * project scope, direct mediation, effect none, idempotent, `internal` direct
+   * on the `code-tools` server; `cli`, `mcp` and `rest` are `n/a` with the
+   * records' `powody`, verbatim. Owning core: `code-spec-projects/spec-project-reads.ts`.
+   */
+  const agentRead = (
+    name: string,
+    summary: string,
+    inputSchema: OperationDeclaration['inputSchema'],
+    errorCodes: readonly string[],
+    reasons: { cli: string; mcp: string; rest: string },
+  ) =>
+    registerRow({
+      name,
+      summary,
+      scope: 'project',
+      mediation: 'direct',
+      opClass: 'read',
+      inputSchema,
+      errorCodes: [...errorCodes],
+      sideEffects: ['none'],
+      idempotent: true,
+      channels: { internal: direct(), cli: na(reasons.cli), mcp: na(reasons.mcp), rest: na(reasons.rest) },
+      renderings: { internal: [`${CODE.CODE_TOOLS_SERVER}.${name}`] },
+    });
+  const LIST_ELSEWHERE =
+    'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta listę briefów w projekcie specyfikacji operacją list_briefs';
+  agentRead(
+    'list_spec_project_briefs',
+    CODE.LIST_SPEC_PROJECT_BRIEFS_SUMMARY,
+    CODE.LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA,
+    CODE.LIST_SPEC_PROJECT_BRIEFS_ERROR_CODES,
+    {
+      cli: LIST_ELSEWHERE,
+      mcp: 'operacja jest odczytem z tury agenta projektu kodu, a zewnętrzny serwer MCP nie niesie listy briefów także w projekcie specyfikacji (list_briefs)',
+      rest: LIST_ELSEWHERE,
+    },
+  );
+  const BRIEF_ELSEWHERE =
+    'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta brief w projekcie specyfikacji operacją get_brief';
+  agentRead(
+    'get_spec_project_brief',
+    CODE.GET_SPEC_PROJECT_BRIEF_SUMMARY,
+    CODE.GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA,
+    CODE.GET_SPEC_PROJECT_BRIEF_ERROR_CODES,
+    { cli: BRIEF_ELSEWHERE, mcp: BRIEF_ELSEWHERE, rest: BRIEF_ELSEWHERE },
+  );
+  const DIFF_ELSEWHERE =
+    'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta deltę w projekcie specyfikacji operacją release_diff';
+  agentRead(
+    'spec_project_release_diff',
+    CODE.SPEC_PROJECT_RELEASE_DIFF_SUMMARY,
+    CODE.SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA,
+    CODE.SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES,
+    { cli: DIFF_ELSEWHERE, mcp: DIFF_ELSEWHERE, rest: DIFF_ELSEWHERE },
+  );
 }
 
 /**

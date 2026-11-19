@@ -1,0 +1,287 @@
+{
+  "role": "verifier",
+  "scope": {
+    "kind": "unit",
+    "id": "u5a-spec-project-read-ops"
+  },
+  "release": "2.1.95",
+  "rows": [
+    {
+      "slug": "list-spec-project-briefs",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "core-operations.ts:3122-3144 agentRead entries; [entity:] catalog.test.ts:2570 vs tests/helpers/spec-operation-records.ts"
+    },
+    {
+      "slug": "get-spec-project-brief",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "core-operations.ts:3122-3144 agentRead entries; [entity:] catalog.test.ts:2570 vs tests/helpers/spec-operation-records.ts"
+    },
+    {
+      "slug": "spec-project-release-diff",
+      "type": "spec-operation",
+      "level": 1,
+      "status": "covered",
+      "evidence": "core-operations.ts:3122-3144 agentRead entries; [entity:] catalog.test.ts:2570 vs tests/helpers/spec-operation-records.ts"
+    },
+    {
+      "slug": "code-tools-list-spec-project-briefs",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + code-tools-schema.ts verbatim; [entity:] test code-tools.test.ts:1033"
+    },
+    {
+      "slug": "code-tools-get-spec-project-brief",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + code-tools-schema.ts verbatim; [entity:] test code-tools.test.ts:1033"
+    },
+    {
+      "slug": "code-tools-spec-project-release-diff",
+      "type": "mcp-tool",
+      "level": 1,
+      "status": "covered",
+      "evidence": "src/server/mcp/code-tools.ts + code-tools-schema.ts verbatim; [entity:] test code-tools.test.ts:1033"
+    },
+    {
+      "slug": "m64-agent-brief-equals-get-brief",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-brief-needs-activation",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-brief-not-confirmed",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-brief-not-declared",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-confirmation-next-call",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-diff-equals-release-diff",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-diff-needs-activation",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-diff-not-confirmed",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-diff-not-declared",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-file-order",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-filter-pending",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-not-declared",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-not-ready-no-briefs",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-ready-briefs",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-ready-name",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-unconfirmed-flag",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-unconfirmed-no-briefs",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-list-unconfirmed-no-name",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-agent-read-no-activation",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-building",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-context-released",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-current-id",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-dotdot",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-not-in-workspace",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-path-changed",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-symlink-escape",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-brief-unconfirmed-needs-activation",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-list-context-released",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-list-current-id",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-list-duplicate-id",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-list-limit-without-project",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "m64-edge-agent-run-not-confirmed",
+      "type": "ac",
+      "level": 2,
+      "status": "covered",
+      "evidence": "[ac:] test in src/server/code-spec-projects/spec-project-reads.test.ts, body read (static)"
+    },
+    {
+      "slug": "goal:u5a-spec-project-read-ops",
+      "level": 2,
+      "status": "covered",
+      "evidence": "spec-project-reads.ts: three read ops, refusal order declared→in-workspace→confirmed→ready→released, content through withReleasedContext, no activation (test :581); removed boundary has no counterpart; dev-0003 non-blocking"
+    }
+  ],
+  "suite": {
+    "command": "npm run typecheck && npm run typecheck:test (static verification)",
+    "exitCode": 0,
+    "summary": "typecheck 0; typecheck:test 447 pre-existing, none on branch lines — not red"
+  }
+}

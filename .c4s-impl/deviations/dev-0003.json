@@ -1,0 +1,18 @@
+{
+  "id": "dev-0003",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "u5a-spec-project-read-ops/ygpbjnpf",
+  "slugs": [
+    "m64-edge-agent-run-not-confirmed",
+    "get-spec-project-brief",
+    "spec-project-release-diff",
+    "list-spec-project-briefs"
+  ],
+  "text": "M64 `ygpbjnpf` (Wskazówki naprawy) says `SPEC_PROJECT_NOT_CONFIRMED` points to the `#spec-projects` card of the code project's settings, \"a w Runie mówi, że potwierdzenia nie jadą w zleceniu\". The specification gives the operation no way to know it runs in a Run: per `2okosg8t` a Run is simply a registry record without `confirmedSpecProjects`, which is the same state as a local project nobody confirmed yet, and no Run flag reaches the code-tools server. Assumed: one hint for both cases — \"a person confirms it on the #spec-projects card of this code project's settings; in a Run there are no confirmations — they do not travel with the order\" (src/server/code-spec-projects/spec-project-reads.ts, notConfirmed). The code is SPEC_PROJECT_NOT_CONFIRMED in both, as `m64-edge-agent-run-not-confirmed` requires.",
+  "assumption": "ASSUMPTION:dev-0003",
+  "unit": "u5a-spec-project-read-ops",
+  "portion": "u5a-spec-project-read-ops/p1-l3-l10",
+  "sent": true,
+  "patchPath": "2-1-93-to-2-1-95-u5a-spec-project-read-ops-ygpbjnpf-spec-project-not-confirmed-hint-cannot-tell-a.md"
+}

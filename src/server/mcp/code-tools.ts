@@ -35,7 +35,23 @@ import {
   LIST_CODE_TREE_INPUT_SCHEMA,
   SEARCH_CODE_DESCRIPTION,
   SEARCH_CODE_INPUT_SCHEMA,
+  GET_SPEC_PROJECT_BRIEF_DESCRIPTION,
+  GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA,
+  LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION,
+  LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA,
+  SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION,
+  SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA,
 } from '../code-root/code-tools-schema.js';
+import {
+  getSpecProjectBrief,
+  listSpecProjectBriefs,
+  specProjectReleaseDiff,
+  SpecProjectReadError,
+  type GetSpecProjectBriefArgs,
+  type ListSpecProjectBriefsArgs,
+  type SpecProjectReadsDeps,
+  type SpecProjectReleaseDiffArgs,
+} from '../code-spec-projects/spec-project-reads.js';
 
 import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
@@ -50,6 +66,12 @@ const READ_ONLY = { readOnlyHint: true } as const;
 export interface CodeToolsOptions {
   reader: CodeRootReader;
   projectId: string | null;
+  /**
+   * 2.1.95 (M64 `ygpbjnpf`): the sources of the three reads over the code
+   * project's declared specification projects. Absent (rigs, a project without
+   * M64) ⇒ the server carries the eight code-root reads alone.
+   */
+  specProjects?: SpecProjectReadsDeps;
 }
 
 export function buildCodeToolsServer(opts: CodeToolsOptions): CapturedMcpServer {
@@ -63,6 +85,7 @@ export function buildCodeToolsServer(opts: CodeToolsOptions): CapturedMcpServer 
         return toolSuccess(result, { operation, channel: 'internal', project: opts.projectId });
       } catch (err) {
         if (err instanceof CodeRootError) return toolError(err.code, err.message, err.hint);
+        if (err instanceof SpecProjectReadError) return toolError(err.code, err.message, err.hint, err.extra);
         return toolFailure(err);
       }
     };
@@ -127,6 +150,34 @@ export function buildCodeToolsServer(opts: CodeToolsOptions): CapturedMcpServer 
       READ_ONLY,
     ),
   ];
+  // 2.1.95 (M64 `ygpbjnpf`): the reads of the declared specification projects —
+  // class `read`, rendered here in `internal`, each with the records' one hint.
+  const specProjects = opts.specProjects;
+  if (specProjects) {
+    tools.push(
+      mcpTool(
+        'list_spec_project_briefs',
+        LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION,
+        LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA,
+        run('list_spec_project_briefs', (a: ListSpecProjectBriefsArgs) => listSpecProjectBriefs(specProjects, a)),
+        READ_ONLY,
+      ),
+      mcpTool(
+        'get_spec_project_brief',
+        GET_SPEC_PROJECT_BRIEF_DESCRIPTION,
+        GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA,
+        run('get_spec_project_brief', (a: GetSpecProjectBriefArgs) => getSpecProjectBrief(specProjects, a)),
+        READ_ONLY,
+      ),
+      mcpTool(
+        'spec_project_release_diff',
+        SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION,
+        SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA,
+        run('spec_project_release_diff', (a: SpecProjectReleaseDiffArgs) => specProjectReleaseDiff(specProjects, a)),
+        READ_ONLY,
+      ),
+    );
+  }
   return createMcpServer({ name: CODE_TOOLS_SERVER, tools });
 }
 

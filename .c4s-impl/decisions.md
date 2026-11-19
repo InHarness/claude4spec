@@ -27,3 +27,15 @@
 
 ## u4-spec-projects-card — review fixes by the orchestrator
 - rev-0001/rev-0002 (non-blocking): the confirmation error is cleared when the "Spec projects" element unmounts (leaving the card); `useSyncExternalStore` uses a module-level subscribe. No change to what the card shows while it is open. typecheck green.
+
+## u5a-spec-project-read-ops — build
+- The three reads ride on `code-tools` only when the server is built with the M64 sources (`CodeToolsOptions.specProjects`); the project context passes them whenever M64 is mounted. Built without them (rigs, the `code_reader` prompt test) the server keeps the eight code-root reads, so the `<tooling>` line test of `szablon-tooling-code-tools` stays as it is until u5b changes the template and the server's construction.
+- The gate reuses `listCodeSpecProjects` (same dedup, current-id skip, status and `confirmed` rule as the card); consents and statuses are read at every call. A spec project's content comes only through `ProjectContextCache.withReleasedContext` (u3), handed to the code project's context as `ProjectContextDeps.withReleasedContext`; a spec project's context exposes `specProjectReads` (its BriefService and release-operation deps) only with `briefs`.
+- A group or a refusal after a release that did not hand out a ready context reads the status again; a fresh `ready` (the next build already done) is reported as `building`, because the call itself was not served.
+- `get_spec_project_brief` checks the path lexically (`..`, leading `/` or `\`, drive letter → `INVALID_ARGUMENT`) before the project checks, as argument validation; the symlink check (`BRIEF_NOT_FOUND`) needs the spec project's briefs root and runs inside the released context, before the file is opened. `BriefService.rootDir` was added for it.
+- `truncationHint`: the core's hint is kept and a sentence naming the tool and `specProject` (and `path`/`range` for the brief, `offset` for the list) is appended — the payload otherwise equals the spec project's own `get_brief` / `release_diff`.
+- `powody` of the three records hold `<inline_mention type="spec-operation" slug="…"/>`; the catalog renders each as the operation's canonical name (`list_briefs`, `get_brief`, `release_diff`). No earlier row had a mention in a reason.
+- ASSUMPTION:dev-0003 — one `SPEC_PROJECT_NOT_CONFIRMED` hint names both the `#spec-projects` card and the Run (no Run signal reaches the operation).
+
+## u5a-spec-project-read-ops — review
+- rev-0001 (non-blocking) fixed by the orchestrator: list_spec_project_briefs turns a status-bearing SpecProjectReadError from the released call into a group with that status, with a test. rev-0002 (duplicate deps of the read gate and the card's router) left open in review/u5a-spec-project-read-ops.md: a refactor with no observable change.
