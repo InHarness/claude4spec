@@ -1868,6 +1868,9 @@ describe("the catalogue against the window's 80 records", () => {
     const src = sourceOf(server);
     if (!src || !src.includes(`'${server}'`)) return false;
     if (new RegExp(`\\(\\s*'${tool}'`).test(src)) return true;
+    // 2.1.95 (M62 `hi30kf0r`): a server built from the catalog registers each
+    // rendered tool through its `ADAPTERS` map, keyed by the tool name.
+    if (/\bconst ADAPTERS\b/.test(src) && new RegExp(`^\\s+${tool}:\\s*\\{`, 'm').test(src)) return true;
     // Registered through a named constant: `const X = '<tool>'` in the server's
     // sources, and `X` passed as the first argument of a registration call.
     const constants = [...src.matchAll(new RegExp(`\\b([A-Z][A-Z0-9_]*)\\s*=\\s*'${tool}'`, 'g'))].map((m) => m[1]!);

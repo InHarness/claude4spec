@@ -4478,7 +4478,9 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     const block = /<interaction_context type="brief">([\s\S]*?)<\/interaction_context>/.exec(prompt)?.[1];
     expect(block).toBeDefined();
     expect(block).toContain('You work at the project cwd');
-    expect(block).toContain('no writes');
+    // 2.1.95: no file built-ins at all — so no filesystem writes; the brief is saved through update_brief.
+    expect(block).toContain('holds no file, shell or web built-in tools');
+    expect(block).toContain('the brief is not edited on disk');
     expect(block).toContain('You have NO plan tools and NO entity tools.');
   });
 

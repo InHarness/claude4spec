@@ -1,0 +1,55 @@
+{
+ "role": "verifier-system",
+ "scope": {
+  "kind": "system",
+  "id": "system"
+ },
+ "release": "2.1.95",
+ "rows": [
+  {
+   "slug": "m64-read-keeps-build-queue",
+   "level": 2,
+   "status": "test-fails",
+   "evidence": "src/server/routes/code-spec-projects.test.ts:282 (u3): enqueue spy counted the 4 calls of cache.start(); readStates never enqueues. Fixed by the orchestrator: spies cleared after start.",
+   "type": "ac"
+  },
+  {
+   "slug": "ac-kazda-operacja-briefu-renderowana-w-k",
+   "level": 2,
+   "status": "test-fails",
+   "evidence": "src/server/mcp/brief-tools.test.ts:781 (u5a): selection by name 'brief' caught list/get_spec_project_brief, rendered on code-tools. Fixed: ops rendered on code-tools excluded.",
+   "type": "ac"
+  },
+  {
+   "slug": "ac-wiersz-katalogu-operacji-o-wartosci-d",
+   "level": 2,
+   "status": "test-fails",
+   "evidence": "src/server/operations/catalog.test.ts:2030 (u5b): toolExists did not recognise the catalog-built code-tools (ADAPTERS map). Fixed: ADAPTERS key form recognised.",
+   "type": "ac"
+  },
+  {
+   "slug": "ac-watek-context-type-brief-niesie-posta",
+   "level": 2,
+   "status": "test-fails",
+   "evidence": "src/server/routes/agent-turn.test.ts:4481 (u1): asserted the removed wording 'no writes'. Fixed: asserts the 2.1.95 posture wording.",
+   "type": "ac"
+  },
+  {
+   "slug": "suite:tests/integration/architecture/discovery-core.test.ts",
+   "level": 2,
+   "status": "test-fails",
+   "evidence": "discovery-core.test.ts:375 (u5b): the guard matched a regex literal in code-reader.test.ts. Fixed: regex built from a string."
+  },
+  {
+   "slug": "window-criteria",
+   "level": 2,
+   "status": "covered",
+   "evidence": "every other criterion and built entity of the window has a passing named test in env-runner unit.json at 34bbaaa3e; trace complete for the 15 built entities; stubs empty; dev-0001..0003 sent"
+  }
+ ],
+ "suite": {
+  "command": "env-runner impl-2-1-95-suite at 34bbaaa3e: npm test && npm run test:e2e",
+  "exitCode": 1,
+  "summary": "npm test: 8916 tests, 8911 passed, 5 failed, all caused by this branch (rows). e2e: 228 tests, 174 passed, 37 failed, 17 skipped; all outside the window (seed/environment as in impl-2-1-91-suite-r2; editor-l8-contexts flaky; generic-entity-embed a page-editor timing failure in code this branch does not touch)."
+ }
+}

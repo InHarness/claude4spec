@@ -289,6 +289,8 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     await flush();
     await r.fail('a', 'broken');
     expect(r.started).toEqual(['a', 'b']);
+    // The start queued every project; only what the reads do counts from here.
+    for (const spy of Object.values(r.spies)) spy.mockClear();
 
     // Within the failed-build window: the read leaves the failed project failed and the queue as it is.
     let data = await r.list();

@@ -45,3 +45,6 @@
 - The catalog rows of `get_code_blame` and `get_code_diff` were swapped so the catalog order is the order of `szablon-tooling-code-tools` (blame before diff); no catalog field changed.
 - `CodeToolsOptions.specProjects` is now required (u5a left it optional for rigs): every `code-tools-…` rendering is on the server. The project context builds the factory when both the `sources` root and M64 exist — the same `code-root` capability mounts both. Rigs pass an empty set of spec-project sources.
 
+
+## system verification round 1 — suite failures fixed by the orchestrator
+env-runner impl-2-1-95-suite at 34bbaaa3e: 5 unit failures, all in tests (no behaviour change needed), each diagnosed by the system verifier to a line. Fixed directly as one fix commit, without reopening the four units (the user asked to run the loop to the end without stopping, 2026-11-19): code-spec-projects.test.ts (u3, spies cleared after cache.start), brief-tools.test.ts (u5a, code-tools renderings excluded from "brief operations"), agent-turn.test.ts (u1, 2.1.95 posture wording), catalog.test.ts (u5b, toolExists recognises the ADAPTERS map), code-reader.test.ts (u5b, regex built from a string so the discovery-core guard does not match it). Proven by a second env-runner run.

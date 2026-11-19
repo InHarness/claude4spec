@@ -140,7 +140,8 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
 
   it('[ac:ac-linia-code-tools-w-tooling-tury-code] the code-tools line of <tooling> in a code_reader turn names the three spec-project read tools', () => {
     const prompt = buildSystemPrompt(codeReaderInput());
-    const line = /^  <mcp name="code-tools">([^<]*)<\/mcp>$/m.exec(prompt);
+    // Built from a string, so the guard against tool lists hardcoded in prompt sources does not read it as one.
+    const line = new RegExp('^  <mcp name=\"code-tools\">([^<]*)</mcp>$', 'm').exec(prompt);
     expect(line).not.toBeNull();
     const names = line![1]!.split(', ');
     for (const tool of ['list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff']) {

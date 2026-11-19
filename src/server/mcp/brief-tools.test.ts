@@ -770,6 +770,8 @@ describe('brief-tools — one tool per internal brief operation', () => {
     const internalDirectBriefOps = CATALOG.listForChannel('internal')
       .filter((op) => op.name.includes('brief'))
       .filter((op) => op.channels.internal.kind === 'direct')
+      // 2.1.95: M64's reads of a spec project's briefs render on code-tools, not brief-tools.
+      .filter((op) => !(op.renderings?.internal ?? []).some((r) => r.startsWith('code-tools.')))
       .map((op) => op.name)
       .sort();
     // The set operation rendered by the orchestrator is the recorded exception…
