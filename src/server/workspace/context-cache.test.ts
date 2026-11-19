@@ -7,6 +7,7 @@ import {
   FAILED_BUILD_WINDOW_MS,
   ProjectBuildFailedError,
   ProjectContextCache,
+  ProjectContextReleasedError,
   type ProjectBuildStateChange,
 } from './context-cache.js';
 import { projectDispatchMiddleware } from './middleware.js';
@@ -763,5 +764,117 @@ describe('M31 — invalidation and release of contexts (2.1.60)', () => {
     await rejectedA;
     await rejectedB;
     expect(cache.readStates().size).toBe(0);
+  });
+});
+
+/**
+ * 2.1.95 — M31 `bblc0pf2`: the context of another project of the workspace,
+ * released to one call without waiting. The release is not a request to the
+ * project: it does not wait, build, activate, retry or move the queue; the call
+ * does not keep the context alive.
+ */
+describe('M31 — the release of another project\'s context for one call (2.1.95)', () => {
+  it('[ac:ac-wydanie-kontekstu-innego-projektu-nie] [section:bblc0pf2] a release of another project\'s context does not change the order of the build queue: a queued project is not moved to the front', async () => {
+    const h = harness();
+    h.cache.start(['a', 'b', 'c', 'd'].map(record));
+    await flush();
+    expect(h.started).toEqual(['a']);
+
+    // The last queued projects released first, again and again: a request to them would move them to the front.
+    const calls: string[] = [];
+    for (const id of ['d', 'c', 'd']) {
+      expect(h.cache.releaseContext(id)).toEqual({ state: 'queued' });
+      const out = await h.cache.withReleasedContext(id, async (ctx) => {
+        calls.push(ctx.projectId);
+        return 1;
+      });
+      expect(out).toEqual({ state: 'queued' });
+    }
+    expect(h.cache.releaseContext('a')).toEqual({ state: 'building' });
+    await flush();
+    expect(calls).toEqual([]);
+
+    const a = await h.finish('a');
+    // A ready context is handed out at once.
+    expect(h.cache.releaseContext('a')).toEqual({ state: 'ready', context: a });
+    expect(await h.cache.withReleasedContext('a', async (ctx) => ctx.projectId)).toEqual({ state: 'ready', value: 'a' });
+    expect(h.cache.releaseContext('d')).toEqual({ state: 'queued' });
+    await h.finish('b');
+    await h.finish('c');
+    expect(h.started).toEqual(['a', 'b', 'c', 'd']);
+    await h.finish('d');
+    expect(h.activated).toEqual([]);
+  });
+
+  it('[ac:ac-wydanie-kontekstu-innego-projektu-w-s] [section:bblc0pf2] a release of another project\'s context in a state other than ready does not activate it — nor build it, nor retry its failed build', async () => {
+    const h = harness();
+    h.cache.start(['n', 'f', 'q'].map(record));
+    await flush();
+    await h.needsActivation('n');
+    await h.fail('f', 'broken');
+    expect(h.started).toEqual(['n', 'f', 'q']);
+
+    // «Needs activation»: the state is answered, the call is not run, the project stays as it is.
+    let ran = false;
+    expect(h.cache.releaseContext('n')).toEqual({ state: 'needs-activation' });
+    expect(await h.cache.withReleasedContext('n', async () => (ran = true))).toEqual({ state: 'needs-activation' });
+    await flush();
+    expect(ran).toBe(false);
+    expect(h.activated).toEqual([]);
+    expect(h.cache.peekStates().get('n')).toBe('needs-activation');
+    expect(h.cache.getLive('n')).toBeNull();
+
+    // A failed build past its window: answered as failed, not put back in the queue (a request would retry it).
+    h.advance(FAILED_BUILD_WINDOW_MS + 1);
+    expect(h.cache.releaseContext('f')).toEqual({ state: 'failed' });
+    expect(await h.cache.withReleasedContext('f', async () => (ran = true))).toEqual({ state: 'failed' });
+    await h.finish('q');
+    await flush();
+    expect(ran).toBe(false);
+    expect(h.cache.peekStates().get('f')).toBe('failed');
+    expect(h.started).toEqual(['n', 'f', 'q']);
+    expect(h.activated).toEqual([]);
+
+    // A project the cache holds no state for: no state, nothing queued.
+    expect(h.cache.releaseContext('ghost')).toEqual({ state: null });
+    expect(h.cache.peekStates().has('ghost')).toBe(false);
+  });
+
+  it('[ac:ac-kontekst-zwolniony-w-trakcie-wywolani] [section:bblc0pf2] a context released during the call ends the call with an error for its caller; the call does not keep the context alive', async () => {
+    const h = harness();
+    h.cache.start(['s', 't'].map(record));
+    await flush();
+    const s = await h.finish('s');
+    const t = await h.finish('t');
+
+    // Invalidation while the call runs: the call ends with the error at once, the context is disposed (no turn holds it).
+    const held = deferred<string>();
+    let signal: AbortSignal | undefined;
+    const call = h.cache.withReleasedContext('s', (_ctx, sig) => {
+      signal = sig;
+      return held.promise;
+    });
+    expect(signal?.aborted).toBe(false);
+    h.cache.invalidate('s');
+    await expect(call).rejects.toBeInstanceOf(ProjectContextReleasedError);
+    // The call is told: its signal is aborted with the same error.
+    expect(signal?.aborted).toBe(true);
+    expect(signal?.reason).toBeInstanceOf(ProjectContextReleasedError);
+    await expect(call).rejects.toThrow(/project 's' was released during the call/);
+    expect(s.dispose).toHaveBeenCalledTimes(1);
+    // A result arriving after the release is dropped — the caller already has its error.
+    held.resolve('late');
+    await flush();
+
+    // Detach while the call runs: the same error.
+    const held2 = deferred<string>();
+    const call2 = h.cache.withReleasedContext('t', () => held2.promise);
+    h.cache.remove('t');
+    await expect(call2).rejects.toBeInstanceOf(ProjectContextReleasedError);
+    expect(t.dispose).toHaveBeenCalledTimes(1);
+
+    // A call whose context stays in service ends normally.
+    const s2 = await h.finish('s');
+    expect(await h.cache.withReleasedContext('s', async (ctx) => (ctx === s2 ? 'ok' : 'stale'))).toEqual({ state: 'ready', value: 'ok' });
   });
 });

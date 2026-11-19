@@ -11,3 +11,10 @@
 
 ## u1-delegation-group — review fixes by the orchestrator
 - rev-0001 and rev-0002 (non-blocking, few lines each) fixed directly before the unit squash, as on earlier briefs: comment in chat-context.ts, literal BRIEF_DENIED_GROUPS in agent-turn.test.ts (no library import). typecheck green; typecheck:test shows only the pre-existing errors (shifted lines).
+
+## u3-context-release — build
+- The one-call release is a seam on the M31 cache (`releaseContext`, `withReleasedContext`), not wired into any operation: the agent read operations that consume it are u5a's (deferred „brak aktywacji, brak żądania do projektu”). Why: the packet's Not yet allows only the seam.
+- The list of spec projects now reads states through `readStates` (was `peekStates`): M64 `nom564wa` at 2.1.95 takes the status from the read of the workspace's project states, which puts a failed build past its window at the end of the queue. `peekStates` stays for tests/diagnostics. The `[ac:m64-read-keeps-build-queue]` test was rewritten to the new title (the exception for an expired failed build).
+
+## u3-context-release — review fix by the orchestrator
+- rev-0001 (non-blocking): `withReleasedContext` passes an `AbortSignal` (second argument of `call`), aborted with the ProjectContextReleasedError when the loan ends, so u5a's read operations can stop work over a released context. Existing callers ignore the extra argument. typecheck and typecheck:test clean for the touched files.

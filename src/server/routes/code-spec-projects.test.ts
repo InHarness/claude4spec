@@ -88,7 +88,8 @@ function rig(opts: { composition: ProjectRecord[]; specProjects: string[]; curre
       currentProjectId: opts.current ?? 'code',
       readSpecProjects: () => config.specProjects,
       workspaceProjects: () => opts.composition,
-      states: () => cache.peekStates(),
+      // As the server wires it (2.1.95): the read of the workspace's project states.
+      states: () => cache.readStates(),
       // As the server wires it: the name of a READY project only, never waited for.
       readyName: (id) => (cache.getLive(id) ? (names[id] ?? null) : null),
       capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
@@ -278,43 +279,41 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     expect(r.started).toEqual(['a', 'b']);
   });
 
-  it('[ac:m64-read-keeps-build-queue] reading the list does not change the build queue\'s order: no listed project is moved to the front, and a failed build past its window is not put back in the queue', async () => {
+  it('[ac:m64-read-keeps-build-queue] reading the list does not change the build queue\'s order — no listed project is moved to the front — except a project in the error state past its failed-build window, which goes to the end of the queue and is rebuilt without activation', async () => {
     const r = rig({
-      composition: ['a', 'b', 'c', 'd', 'e'].map((id) => record(id)),
+      composition: ['a', 'b', 'c', 'd'].map((id) => record(id)),
       // The last queued projects listed first: a request to them would move them to the front.
-      specProjects: ['e', 'd', 'c'],
+      specProjects: ['d', 'c', 'a'],
     });
-    r.cache.start(['a', 'b', 'c', 'd', 'e'].map((id) => record(id)));
+    r.cache.start(['a', 'b', 'c', 'd'].map((id) => record(id)));
     await flush();
-    expect(r.started).toEqual(['a']);
+    await r.fail('a', 'broken');
+    expect(r.started).toEqual(['a', 'b']);
 
-    await r.list();
+    // Within the failed-build window: the read leaves the failed project failed and the queue as it is.
+    let data = await r.list();
     await r.list();
     await flush();
-    // The queue moves on in its own order, the read notwithstanding.
-    await r.finish('a');
-    await r.list();
+    expect(data.projects.find((p) => p.id === 'a')!.status).toBe('failed');
+    expect(r.cache.peekStates().get('a')).toBe('failed');
+    expect(r.started).toEqual(['a', 'b']);
+
+    // Past the window: the read puts the failed project back in the queue — at its END, behind c and d.
+    r.advance(FAILED_BUILD_WINDOW_MS + 1);
+    data = await r.list();
+    expect(data.projects.find((p) => p.id === 'a')!.status).toBe('building');
+    expect(r.cache.peekStates().get('a')).toBe('queued');
     await r.finish('b');
+    await r.list();
     await r.finish('c');
     await r.finish('d');
-    expect(r.started).toEqual(['a', 'b', 'c', 'd', 'e']);
-    await r.finish('e');
-
-    // A failed build past its window: the workspace read (`readStates`) would re-queue it; this read does not.
-    const f = rig({ composition: [record('x'), record('y')], specProjects: ['x'] });
-    f.cache.start([record('x'), record('y')]);
-    await flush();
-    await f.fail('x', 'broken');
-    await f.finish('y');
-    f.advance(FAILED_BUILD_WINDOW_MS + 1);
-    // From here on, the read alone: `start` itself enqueued the composition.
-    for (const spy of Object.values(f.spies)) spy.mockClear();
-    const data = await f.list();
-    await flush();
-    expect(data.projects[0]!.status).toBe('failed');
-    expect(f.started).toEqual(['x', 'y']);
-    expect(f.cache.peekStates().get('x')).toBe('failed');
-    for (const spy of [f.spies.get, f.spies.readStates, f.spies.invalidate, f.spies.enqueue]) expect(spy).not.toHaveBeenCalled();
+    expect(r.started).toEqual(['a', 'b', 'c', 'd', 'a']);
+    await r.finish('a');
+    expect(r.cache.peekStates().get('a')).toBe('ready');
+    // The retry is the background build — no activation — and no request was sent to any project.
+    expect(r.activated).toEqual([]);
+    for (const spy of [r.spies.get, r.spies.invalidate, r.spies.enqueue]) expect(spy).not.toHaveBeenCalled();
+    expect(r.spies.readStates).toHaveBeenCalled();
   });
 });
 

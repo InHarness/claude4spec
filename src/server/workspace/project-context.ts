@@ -308,8 +308,9 @@ export interface ProjectContextDeps {
    */
   runs?: { hosts(): RunRemoteHost[]; projects(): RunReadProject[] };
   /**
-   * 2.1.93 (M64 `nom564wa`, M31 `m31ctx001`): the workspace's project states as
-   * they stand — read with no effect on the queue (`peekStates`) — and the name
+   * 2.1.95 (M64 `nom564wa`, M31 `m31ctx001`): the workspace's project states —
+   * the read of the workspace's project states (`readStates`: the queue order
+   * kept, a failed build past its window put back at its end) — and the name
    * of a READY project, from its context, without waiting (`null` for any
    * other state). Read per request by the list of specification projects.
    * Absent ⇒ no state is known (every listed project reads as `building`) and

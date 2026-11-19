@@ -39,6 +39,33 @@ export class ProjectRemovedError extends Error {
   }
 }
 
+/**
+ * 2.1.95 (M31 `bblc0pf2`): the context of another project of the workspace was
+ * released while a call held it — the call ends with this error for its caller.
+ * The call never kept the context alive (`xocjjal4`).
+ */
+export class ProjectContextReleasedError extends Error {
+  constructor(readonly projectId: string) {
+    super(`the context of project '${projectId}' was released during the call`);
+    this.name = 'ProjectContextReleasedError';
+  }
+}
+
+/**
+ * 2.1.95 (M31 `bblc0pf2`): the answer of a context release — the ready context,
+ * or the project's build state when it is not ready (`null`: the cache holds no
+ * state for the project — not registered with the queue yet, or not in the
+ * workspace).
+ */
+export type ContextRelease =
+  | { state: 'ready'; context: ProjectContext }
+  | { state: Exclude<ProjectBuildState, 'ready'> | null; context?: undefined };
+
+/** 2.1.95: the outcome of one call over a released context ({@link ProjectContextCache.withReleasedContext}). */
+export type ReleasedCall<T> =
+  | { state: 'ready'; value: T }
+  | { state: Exclude<ProjectBuildState, 'ready'> | null; value?: undefined };
+
 interface Waiter {
   resolve: (ctx: ProjectContext) => void;
   reject: (err: Error) => void;
@@ -102,6 +129,10 @@ const shuttingDown = () => new Error('the server is shutting down');
  *   It clears a failed build's window; during the project's build it sends that
  *   build's result to `retired` and queues the next build (which reads the
  *   current registry).
+ * - **Release for one call** (2.1.95, `bblc0pf2`): {@link releaseContext} /
+ *   {@link withReleasedContext} hand another project's READY context to one
+ *   call without waiting; any other state is answered, not acted on. A call
+ *   holding a context that leaves service ends with an error.
  * - **Release.** A context is disposed at three moments only: the project's
  *   detach or purge ({@link remove}, {@link retire}), its invalidation (the
  *   predecessor, once its turns end — {@link reapIdle}) and the process
@@ -127,6 +158,8 @@ export class ProjectContextCache {
   /** Retired contexts awaiting idle, each with the invalidation that retired it. */
   private readonly retired = new Map<ProjectContext, ContextInvalidation | undefined>();
   private readonly listeners = new Set<(change: ProjectBuildStateChange) => void>();
+  /** 2.1.95: calls holding a released context — each ends with an error when the context leaves service. */
+  private readonly loans = new Map<ProjectContext, Set<(err: Error) => void>>();
   private readonly background: (project: ProjectRecord, signal: AbortSignal) => Promise<BackgroundBuildResult<ProjectContext>>;
   private readonly now: () => number;
 
@@ -215,14 +248,69 @@ export class ProjectContextCache {
   }
 
   /**
-   * 2.1.93 (M64 `nom564wa`): the projects' build states as they stand — a read
-   * with no effect at all: unlike {@link readStates} it does not put a failed
+   * The projects' build states as they stand — a read with no effect at all
+   * (tests and diagnostics): unlike {@link readStates} it does not put a failed
    * build past its window back in the queue, starts no build, activates
    * nothing and leaves the queue's order alone. A project the cache has no
    * entry for is absent from the map.
    */
   peekStates(): ReadonlyMap<string, ProjectBuildState> {
     return new Map([...this.entries].map(([id, entry]) => [id, entry.state]));
+  }
+
+  /**
+   * 2.1.95 (M31 `bblc0pf2`): the context of another project of the workspace,
+   * for one call, without waiting. A READY context is handed out at once. In
+   * any other state nothing is handed out and nothing happens to the project:
+   * no build, no activation, no retry of a failed build (its window or not),
+   * no move in the queue — the release is not a request to the project, unlike
+   * {@link get}. The caller gets the build state instead.
+   */
+  releaseContext(projectId: string): ContextRelease {
+    const entry = this.entries.get(projectId);
+    if (entry?.state === 'ready') return { state: 'ready', context: entry.ctx! };
+    return { state: entry ? (entry.state as Exclude<ProjectBuildState, 'ready'>) : null };
+  }
+
+  /**
+   * 2.1.95 (M31 `bblc0pf2`): one call over a released context
+   * ({@link releaseContext}). Not ready → the build state, `call` not run.
+   * The call does not keep the context alive (it is not a turn —
+   * `hasInFlightTurn` stays as it is, `xocjjal4`): when the context leaves
+   * service while the call runs — its invalidation, its project's detach or
+   * purge, the process shutdown — the call ends at once with
+   * {@link ProjectContextReleasedError}, and a result arriving later is dropped.
+   * `signal` is aborted at that same moment, so the call can stop its work.
+   *
+   * ASSUMPTION:dev-0002 — "released" is read as the moment the context stops
+   * being the one the cache serves (it goes to `retired` or is disposed), not
+   * the later `dispose` of a retired context whose own turns are still in flight.
+   */
+  async withReleasedContext<T>(
+    projectId: string,
+    call: (ctx: ProjectContext, signal: AbortSignal) => Promise<T>,
+  ): Promise<ReleasedCall<T>> {
+    const release = this.releaseContext(projectId);
+    if (release.state !== 'ready') return { state: release.state };
+    const ctx = release.context;
+    const abort = new AbortController();
+    let onRelease!: (err: Error) => void;
+    const released = new Promise<never>((_resolve, reject) => {
+      onRelease = (err) => {
+        abort.abort(err);
+        reject(err);
+      };
+    });
+    let holders = this.loans.get(ctx);
+    if (!holders) this.loans.set(ctx, (holders = new Set()));
+    holders.add(onRelease);
+    try {
+      const value = await Promise.race([call(ctx, abort.signal), released]);
+      return { state: 'ready', value };
+    } finally {
+      holders.delete(onRelease);
+      if (holders.size === 0 && this.loans.get(ctx) === holders) this.loans.delete(ctx);
+    }
   }
 
   getLive(projectId: string): ProjectContext | null {
@@ -282,6 +370,7 @@ export class ProjectContextCache {
     this.entries.delete(projectId);
     this.rejectWaiters(entry, new ProjectRemovedError(projectId));
     if (entry.state === 'ready') {
+      this.endLoans(entry.ctx!);
       this.retired.set(entry.ctx!, undefined);
       this.reapIdle();
     }
@@ -304,8 +393,10 @@ export class ProjectContextCache {
     if (entry) {
       this.entries.delete(projectId);
       this.rejectWaiters(entry, new ProjectRemovedError(projectId));
-      if (entry.state === 'ready') disposals.push(entry.ctx!.dispose());
-      else if (entry.state === 'building') builds.push(entry);
+      if (entry.state === 'ready') {
+        this.endLoans(entry.ctx!);
+        disposals.push(entry.ctx!.dispose());
+      } else if (entry.state === 'building') builds.push(entry);
     }
     const running = this.current?.entry;
     if (running && running !== entry && running.project.id === projectId) builds.push(running);
@@ -348,7 +439,10 @@ export class ProjectContextCache {
     const disposals: Promise<void>[] = [...this.retired.keys()].map((c) => c.dispose());
     for (const entry of this.entries.values()) {
       this.rejectWaiters(entry, shuttingDown());
-      if (entry.state === 'ready') disposals.push(entry.ctx!.dispose());
+      if (entry.state === 'ready') {
+        this.endLoans(entry.ctx!);
+        disposals.push(entry.ctx!.dispose());
+      }
     }
     this.entries.clear();
     this.retired.clear();
@@ -379,6 +473,7 @@ export class ProjectContextCache {
       this.emit(successor);
       if (successor.waiters.length > 0) return this.promote(id);
     } else if (entry.state === 'ready') {
+      this.endLoans(entry.ctx!);
       this.retired.set(entry.ctx!, opts);
       entry.ctx = undefined;
       this.setQueued(entry);
@@ -504,6 +599,14 @@ export class ProjectContextCache {
     }
     this.retired.set(ctx, entry.invalidation);
     this.reapIdle();
+  }
+
+  /** 2.1.95 (M31 `bblc0pf2`): the context leaves service — every call holding it ends with an error. */
+  private endLoans(ctx: ProjectContext): void {
+    const holders = this.loans.get(ctx);
+    if (!holders) return;
+    this.loans.delete(ctx);
+    for (const end of holders) end(new ProjectContextReleasedError(ctx.projectId));
   }
 
   private rejectWaiters(entry: Entry, err: Error): void {

@@ -16,7 +16,12 @@ export interface CodeSpecProjectsRouteDeps {
   readSpecProjects: () => readonly string[];
   /** The workspace's composition, read per request. */
   workspaceProjects: () => ListCodeSpecProjectsInput['workspaceProjects'];
-  /** The projects' build states — a read with no effect on the queue (`ProjectContextCache.peekStates`). */
+  /**
+   * The projects' build states — the read of the workspace's project states
+   * (`ProjectContextCache.readStates`, 2.1.95 M64 `nom564wa`): no request to any
+   * project, the queue order kept, a failed build past its window put back at
+   * the end of the queue.
+   */
   states: () => ListCodeSpecProjectsInput['states'];
   readyName: ListCodeSpecProjectsInput['readyName'];
   capabilitiesOfCopy: ListCodeSpecProjectsInput['capabilitiesOfCopy'];

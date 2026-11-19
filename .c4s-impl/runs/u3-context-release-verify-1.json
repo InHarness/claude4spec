@@ -1,0 +1,49 @@
+{
+ "role": "verifier",
+ "scope": {
+  "kind": "unit",
+  "id": "u3-context-release"
+ },
+ "release": "2.1.95",
+ "rows": [
+  {
+   "slug": "ac-wydanie-kontekstu-innego-projektu-nie",
+   "level": 2,
+   "status": "covered",
+   "evidence": "context-cache.test.ts:777 repeated releases of queued projects keep the build queue order; ready context handed out at once",
+   "type": "ac"
+  },
+  {
+   "slug": "ac-wydanie-kontekstu-innego-projektu-w-s",
+   "level": 2,
+   "status": "covered",
+   "evidence": "context-cache.test.ts:809 needs-activation/failed → state returned, nothing activated or built",
+   "type": "ac"
+  },
+  {
+   "slug": "ac-kontekst-zwolniony-w-trakcie-wywolani",
+   "level": 2,
+   "status": "covered",
+   "evidence": "context-cache.test.ts:844 invalidate/remove during a held call → ProjectContextReleasedError; dispose once (dev-0002 on the release moment)",
+   "type": "ac"
+  },
+  {
+   "slug": "m64-read-keeps-build-queue",
+   "level": 2,
+   "status": "covered",
+   "evidence": "code-spec-projects.test.ts:282 list read leaves the queue; only an expired failed build re-queued at the end",
+   "type": "ac"
+  },
+  {
+   "slug": "goal:u3-context-release",
+   "level": 2,
+   "status": "covered",
+   "evidence": "releaseContext/withReleasedContext/ProjectContextReleasedError/endLoans in context-cache.ts; readStates wiring in index.ts; agent ops deferred to u5a, not built"
+  }
+ ],
+ "suite": {
+  "command": "npm run typecheck && npm run typecheck:test (static verification)",
+  "exitCode": 0,
+  "summary": "typecheck 0; typecheck:test 447 pre-existing, none in touched files — not red"
+ }
+}

@@ -664,13 +664,33 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u3-context-release/p1-l3-l10",
+          "layers": [
+            "L3",
+            "L10"
+          ],
+          "slugs": [
+            "m64-requires-m31",
+            "ac-kontekst-zwolniony-w-trakcie-wywolani",
+            "ac-wydanie-kontekstu-innego-projektu-nie",
+            "ac-wydanie-kontekstu-innego-projektu-w-s",
+            "m64-read-keeps-build-queue"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "1e95983768fc2de05e6261a19ce350d6c82a28b2",
+      "baseCommit": "1e95983768fc2de05e6261a19ce350d6c82a28b2",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

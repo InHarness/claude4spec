@@ -426,10 +426,13 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       signal,
       onTurnFinished: () => cache.reapIdle(),
       runs: runSources,
-      // 2.1.93 (M64 `nom564wa`): the states as they stand (no re-queue, no
-      // build) and the name of a READY project only, without waiting.
+      // 2.1.95 (M64 `nom564wa`, M31 `m31ctx001`): the read of the workspace's
+      // project states — not a request to any project: the queue order stays,
+      // and a failed build past its window goes back to the END of the queue
+      // (rebuilt in the background, without activation). The name of a READY
+      // project only, without waiting.
       projectStates: {
-        states: () => cache.peekStates(),
+        states: () => cache.readStates(),
         readyName: (id) => {
           const live = cache.getLive(id);
           return live ? (readPeerConfigSummary(live.cwd).name ?? null) : null;

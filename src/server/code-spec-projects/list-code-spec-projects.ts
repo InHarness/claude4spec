@@ -32,9 +32,11 @@
  *
  * ## A read without effects (M64 `nom564wa`)
  *
- * The operation sends no request to any project: the build state comes from
- * the workspace's project states as they stand (`peekStates` — no re-queue, no
- * build, no activation, the queue order untouched), the name only from the
+ * The operation activates no project and sends no request to any project: the
+ * build state comes from the read of the workspace's project states (2.1.95:
+ * `readStates` — the queue order untouched, except that a project in the error
+ * state past its failed-build window goes to the END of the queue, so its build
+ * is retried without activation), the name only from the
  * context of a READY project, without waiting; the capability set from the type
  * registry for the type from the copy in the record (M57 `y7od19e7`), without
  * opening the project. The answer waits for no build.
@@ -74,7 +76,7 @@ export interface ListCodeSpecProjectsInput {
   specProjects: readonly string[];
   /** The workspace's composition, in its order. */
   workspaceProjects: readonly CodeSpecWorkspaceProject[];
-  /** The projects' build states as they stand — read without any effect. */
+  /** The projects' build states — the read of the workspace's project states, no request to any project (M31 `m31ctx001`). */
   states: ReadonlyMap<string, ProjectBuildState>;
   /** The name from the context of a ready project, without waiting; `null` otherwise. */
   readyName: (projectId: string) => string | null;
