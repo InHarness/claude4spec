@@ -1,7 +1,11 @@
 import { apiFetch, handle, unwrap } from './api-core.js';
 import { encodeArtifactPath } from './artifact-path.js';
 import { toBriefListItemView, type BriefListItemView } from './briefs-api.js';
-import type { CodeSpecProjectsResponse } from '../../shared/code-spec-projects.js';
+import type {
+  CodeSpecProjectsConfirmationRequest,
+  CodeSpecProjectsConfirmationResponse,
+  CodeSpecProjectsResponse,
+} from '../../shared/code-spec-projects.js';
 import type { ArtifactListItem } from '../../shared/entities.js';
 
 /**
@@ -15,11 +19,28 @@ export const codeSpecProjectsApi = {
   async list(): Promise<CodeSpecProjectsResponse> {
     return unwrap<CodeSpecProjectsResponse>(await apiFetch('/api/code-spec-projects'));
   },
+  /**
+   * 2.1.95 — `PUT /api/code-spec-projects/confirmation` (endpoint
+   * `put-api-code-spec-projects-confirmation`): the machine-local confirmations
+   * of the current code project's spec projects. `keep` — confirmed ids that
+   * stay; `confirm` — ids confirmed now. Confirmed ids outside both lose their
+   * consent.
+   */
+  async confirm(body: CodeSpecProjectsConfirmationRequest): Promise<CodeSpecProjectsConfirmationResponse> {
+    return unwrap<CodeSpecProjectsConfirmationResponse>(
+      await apiFetch('/api/code-spec-projects/confirmation', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+  },
 };
 
 /**
  * M64 L5 `Stan > Zapytania`: `['code-spec-projects']` — the list of spec
- * projects. A save of the `#spec-projects` card invalidates it.
+ * projects. A save of the `#spec-projects` card invalidates it, and so does a
+ * write of the confirmations (2.1.95).
  */
 export const CODE_SPEC_PROJECTS_QUERY_KEY = ['code-spec-projects'] as const;
 

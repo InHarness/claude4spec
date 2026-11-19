@@ -18,3 +18,12 @@
 
 ## u3-context-release — review fix by the orchestrator
 - rev-0001 (non-blocking): `withReleasedContext` passes an `AbortSignal` (second argument of `call`), aborted with the ProjectContextReleasedError when the loan ends, so u5a's read operations can stop work over a released context. Existing callers ignore the extra argument. typecheck and typecheck:test clean for the touched files.
+
+## u4-spec-projects-card — build
+- The card save confirms through the element's `afterSave` (`confirmAfterSave`): the PATCH of `code.specProjects` first, then `PUT /api/code-spec-projects/confirmation` with `keep` = confirmed entries still on the list and `confirm` = ids not among the entries read before the save. The element leaves the entries and the draft's list where `afterSave` finds them (per QueryClient, as the spec-skills card does), because `afterSave` gets no draft.
+- A failed confirmation write sets `Couldn't confirm spec projects. Try again.` in the element through a small per-QueryClient store (the error arises in `afterSave`, outside the element's render tree) and compensates nothing; the list is re-read either way, so the added row reads back `Unconfirmed` from the server. The frame still toasts the save itself as done: the list was written.
+- A `Not in workspace` entry carries the `Unconfirmed` marker too (it is an entry without confirmation, `5ckbmtvt` "Potwierdzenie"), but no `Confirm` action. Candidates carry neither — they are not entries.
+- The row of the checklist is now a `div` holding the checkbox's `label` and the `Confirm` button (a button inside a label would toggle the checkbox). The 2.1.93 marker test now uses confirmed entries so its exact row text stays about status markers only. The card render test's harness renders the frame with the config from `['config']`, as `/settings` does, so a saved list stays ticked after the save.
+
+## u4-spec-projects-card — review fixes by the orchestrator
+- rev-0001/rev-0002 (non-blocking): the confirmation error is cleared when the "Spec projects" element unmounts (leaving the card); `useSyncExternalStore` uses a module-level subscribe. No change to what the card shows while it is open. typecheck green.

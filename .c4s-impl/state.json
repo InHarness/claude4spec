@@ -809,13 +809,39 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u4-spec-projects-card/p1-l5-l17",
+          "layers": [
+            "L5",
+            "L17"
+          ],
+          "slugs": [
+            "m64-card-add-confirms",
+            "m64-card-confirm-error-keeps-row",
+            "m64-card-confirm-error-unconfirmed",
+            "m64-card-confirm-no-card-save",
+            "m64-card-confirm-writes-consent",
+            "m64-card-not-in-workspace-no-confirm",
+            "m64-card-remove-drops-confirmation",
+            "m64-card-unconfirmed-badge",
+            "m64-edge-card-commit-entry-unconfirmed",
+            "m64-edge-card-commit-restored-confirmed",
+            "m64-view-shows-unconfirmed-briefs"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "2198630527949fe74f12ba2742d7e1dd571e7a80",
+      "baseCommit": "2198630527949fe74f12ba2742d7e1dd571e7a80",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
@@ -1317,7 +1343,7 @@
         "u4-spec-projects-card",
         "u5a-spec-project-read-ops"
       ],
-      "startCommit": null
+      "startCommit": "2198630527949fe74f12ba2742d7e1dd571e7a80"
     },
     {
       "n": 3,

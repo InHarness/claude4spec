@@ -400,3 +400,22 @@ describe('Spec briefs view (M64 spec-briefs-list, 2.1.93)', () => {
     expect(section('spec-ready')!.querySelector('[data-spec-brief]')!.textContent).toMatch(/2\.1\.92.*→.*2\.1\.93.*pending/);
   });
 });
+
+describe('Spec briefs view — unconfirmed spec projects (M64 2okosg8t, 2.1.95)', () => {
+  it('[ac:m64-view-shows-unconfirmed-briefs] the view shows the briefs of a spec project not confirmed on this machine — the human view is not gated by the consent', async () => {
+    listResponse = {
+      projects: [
+        { ...row('spec-u', 'ready'), confirmed: false },
+        { ...row('spec-c', 'ready'), confirmed: true },
+      ],
+      candidates: [],
+    };
+    briefsByProject = { 'spec-u': briefs(2), 'spec-c': briefs(1) };
+    await renderView();
+    expect(sectionIds()).toEqual(['spec-u', 'spec-c']);
+    // The unconfirmed project's briefs are read with its prefix and listed, like a confirmed one's.
+    expect(briefReads('spec-u').length).toBeGreaterThan(0);
+    expect(briefRows('spec-u')).toEqual(['b-00.md', 'b-01.md']);
+    expect(briefRows('spec-c')).toEqual(['b-00.md']);
+  });
+});
