@@ -48,3 +48,6 @@
 
 ## system verification round 1 — suite failures fixed by the orchestrator
 env-runner impl-2-1-95-suite at 34bbaaa3e: 5 unit failures, all in tests (no behaviour change needed), each diagnosed by the system verifier to a line. Fixed directly as one fix commit, without reopening the four units (the user asked to run the loop to the end without stopping, 2026-11-19): code-spec-projects.test.ts (u3, spies cleared after cache.start), brief-tools.test.ts (u5a, code-tools renderings excluded from "brief operations"), agent-turn.test.ts (u1, 2.1.95 posture wording), catalog.test.ts (u5b, toolExists recognises the ADAPTERS map), code-reader.test.ts (u5b, regex built from a string so the discovery-core guard does not match it). Proven by a second env-runner run.
+
+## system verification round 2 — suite evidence
+env-runner impl-2-1-95-suite-r2 at 4bcc1a4a3 (seed demo-c4s, no global git identity): npm test 8916/8916 passed. npm run test:e2e 37 failures in 15 files, the same set as round 1: 13 files as in impl-2-1-91-suite-r2 (plugin types inactive in the seed, no plans seeded), editor-l8-contexts (flaky, also failed in 2.1.77 and 2.1.91), generic-entity-embed (page-editor round trip over a diagram embed; the branch touches no editor, page or plugin code). Outside the window, left for the repo.
