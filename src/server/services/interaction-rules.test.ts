@@ -61,14 +61,17 @@ describe('INTERACTION_RULES', () => {
   });
 
   /**
-   * 0.2.87 (M44): brief strips every built-in regardless of
-   * `agent.disableDirectFilesystemAccess` (`PROFILES.brief.builtinTools = 'none'`), so
-   * the rules may state the absence outright — it can no longer contradict `<builtin>`.
+   * 0.2.87 (M44): brief strips its built-ins regardless of
+   * `agent.disableDirectFilesystemAccess`, so the rules may state the absence
+   * outright — it can no longer contradict `<builtin>`. 2.1.95 (M21 `m21bauth`): the
+   * absence is of the file, shell and web groups; delegation is kept for diff-explore.
    */
-  it('brief: states that no built-ins are held, pointing at <builtin>', () => {
+  it('[section:m21bauth] brief: states that no file, shell or web built-ins are held and delegation is kept, pointing at <builtin>', () => {
     const rules = INTERACTION_RULES.brief;
     expect(rules).toContain('<builtin>');
-    expect(rules).toContain('holds no built-in tools');
+    expect(rules).toContain('holds no file, shell or web built-in tools');
+    expect(rules).toContain('The one built-in it keeps is delegation');
+    expect(rules).not.toContain('holds no built-in tools at all');
     expect(rules).toContain('write-denied at the sandbox level');
   });
 

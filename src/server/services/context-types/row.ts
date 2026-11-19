@@ -65,8 +65,10 @@ export interface ContextTypeRow {
   posture: ContextTypePosture;
   /**
    * `Grupy wbudowane` — groups this row ADDITIONALLY denies: `'none'` (`—`),
-   * `'all'` (every group of the agent library) or a set. Only tightens: the turn
-   * unions it with the project setting and the plan preset.
+   * `'all'` (every group of the agent library, `delegation` and future groups
+   * included) or a set. Only tightens: the turn unions it with the project
+   * setting and the plan preset. A row whose `subagent` is not null keeps
+   * `delegation` — neither `'all'` nor a set naming it (M44 `8rnqx0vu`).
    */
   builtinGroups: 'none' | 'all' | readonly ToolGroup[];
   /** `Klasy operacji` — the classes the turn's profile gate admits. */

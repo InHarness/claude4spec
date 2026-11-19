@@ -1,0 +1,27 @@
+{
+  "role": "reviewer",
+  "scope": {
+    "kind": "unit",
+    "id": "u1-delegation-group",
+    "base": "0473ae22e"
+  },
+  "findings": [
+    {
+      "id": "rev-0001",
+      "file": "src/server/services/chat-context.ts",
+      "line": 354,
+      "blocking": false,
+      "reason": "Doc comment on subagentsForRow still says the `brief` row denies every built-in group, contradicting the new row (shell, file-read, file-write, web; delegation kept).",
+      "portion": "u1-delegation-group/p1-l15-l16"
+    },
+    {
+      "id": "rev-0002",
+      "file": "src/server/routes/agent-turn.test.ts",
+      "line": 4,
+      "blocking": false,
+      "reason": "BRIEF_DENIED_GROUPS is still derived as TOOL_GROUPS minus delegation (the removed 2.1.92 rule); tests at 507/550 and the title at 497 still lean on it, and the literal check sits inside the per-flag loop. Define it as the row's literal set.",
+      "portion": "u1-delegation-group/p1-l15-l16"
+    }
+  ],
+  "deviations": []
+}

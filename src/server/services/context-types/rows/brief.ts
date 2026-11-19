@@ -1,15 +1,12 @@
 /**
  * M21 `m21ctxreg` — the `brief` row, contributed by Briefs. M21 exists only in a
  * project with the capability `briefs`, so the row inherits that requirement
- * (empty `Wymaga możliwości` cell). `Grupy wbudowane: wszystkie` — the brief's
- * content arrives through the brief read and the style's through the skill read,
- * so built-ins are not needed; denied whatever the project's file-access setting.
- *
- * 2.1.92 hotfix — every group EXCEPT `delegation`. `'all'` expanded to the library's
- * `TOOL_GROUPS`, which carries `delegation` since agent-adapters 0.9.12, and that took
- * away the `Agent`/`Task` tool the `Subagent: diff-explore` column depends on: a brief
- * turn could no longer fan the diff out and declined to write. The intent of the
- * column (no file, shell or web built-ins) is unchanged.
+ * (empty `Wymaga możliwości` cell). `Grupy wbudowane: shell, file-read, file-write,
+ * web` (2.1.95) — the brief's content arrives through the brief read and the
+ * style's through the skill read, so those built-ins are not needed; denied
+ * whatever the project's file-access setting. `delegation` is kept: the row's
+ * `Subagent` is `diff-explore`, and a row with a subagent must keep that group
+ * (M44 `8rnqx0vu`, checked at start-up by `validateContextTypeRegistry`).
  */
 import { BRIEF_COMPOSITION } from '../../system-prompt/compositions/brief.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';

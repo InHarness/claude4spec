@@ -265,6 +265,13 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, servers: ['c4s-tools'] }))).toThrow(/consultation server/);
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, posture: { kind: 'follow-thread' } }))).toThrow(/pinned or unavailable/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...CONTEXT_TYPE_REGISTRY.brief, promptComposition: { own: [] } }))).toThrow(/no recipe/);
+    // 2.1.95 — a row with a subagent keeps `delegation`: neither `wszystkie` nor a set naming it.
+    const brief = CONTEXT_TYPE_REGISTRY.brief;
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: 'all' }))).toThrow(/must keep the delegation group/);
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: ['web', 'delegation'] }))).toThrow(/must keep the delegation group/);
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, brief))).not.toThrow();
+    // A row without a subagent may deny every group (as `code_reader` does).
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'all' }))).not.toThrow();
   });
 });
 

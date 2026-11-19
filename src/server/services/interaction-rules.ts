@@ -32,11 +32,16 @@ import type { ChatContextType } from '../../shared/entities.js';
  * invariant used to be emitted unconditionally by the builder while the genre rules
  * around it came from a skill, so the two could drift apart; now they are one string
  * that arrives whether or not a writing style is active.
+ *
+ * 2.1.95 (`szablon-interaction-context-brief`): the first Posture bullet follows the
+ * row — no file, shell or web built-ins, delegation kept for `diff-explore`.
+ * ASSUMPTION:dev-0001 — the pool-server and BINDING bullets, the slicing bullets and
+ * the PLAN-genre exception keep the code's pre-window wording, which the record does not carry.
  */
 const BRIEF_RULES = `You are operating in BRIEF mode — editorial work on ONE brief artifact (a markdown narrative summarising what changed between two releases).
 
 Posture:
-  - You work at the project cwd, and the brief is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`. A brief thread holds no built-in tools at all — no file reads, no writes, no shell — whatever the project's "Block direct file access" setting says: the content arrives through \`get_brief\`, so there is nothing on disk to reach for (the \`<builtin>\` line in \`<tooling>\` states the same). The C4S artifact directories are also write-denied at the sandbox level.
+  - You work at the project cwd, and the brief is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The content arrives through \`get_brief\`, so there is nothing on disk to reach for (the \`<builtin>\` line in \`<tooling>\` states the same). The C4S artifact directories are also write-denied at the sandbox level.
   - You have NO plan tools and NO entity tools. The artifact is edited through brief-tools (get_brief / update_brief) and informed by read-only release-tools.
   - Of the pool's MCP servers, only \`release-tools\` is mounted — it is your one road to \`release_diff\`. No server of this thread reads or writes files, so no path leads out of the brief: its content enters through \`get_brief\`. If you find yourself wanting another server, the answer is that this turn is not the place for it.
 

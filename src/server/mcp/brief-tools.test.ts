@@ -1423,9 +1423,9 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect((await call(a, 'list_brief_versions', {})).body.total).toBe(versionsBefore + 3);
   });
 
-  it('[section:m21bauth] a brief thread\'s built-ins are denied by its row (`Grupy wbudowane: wszystkie`), whatever the project flag, its subagent names none, and the brief content arrives through get_brief, in the tool result', async () => {
-    // 2.1.88 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column takes every group away.
-    // 2.1.92: every group but `delegation` — the turn must still spawn diff-explore.
+  it('[section:m21bauth] a brief thread\'s file, shell and web built-ins are denied by its row, whatever the project flag, delegation is kept, its subagent names none, and the brief content arrives through get_brief, in the tool result', async () => {
+    // 2.1.95 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column is `shell`, `file-read`,
+    // `file-write`, `web` — not `wszystkie`: the turn must still spawn diff-explore.
     expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toEqual(['shell', 'file-read', 'file-write', 'web']);
 
     // The denial holds whether the project's "Block direct file access" flag is on or off.

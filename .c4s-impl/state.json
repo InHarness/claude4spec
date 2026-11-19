@@ -245,13 +245,31 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u1-delegation-group/p1-l15-l16",
+          "layers": [
+            "L15",
+            "L16"
+          ],
+          "slugs": [
+            "szablon-interaction-context-brief",
+            "ac-wpis-rejestru-kontekstow-dla-brief-ni",
+            "ac-watek-brief-moze-powolac-subagenta-di"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "f68d7c8e0d7722a2ff4520ee2e6ea2872b8ff4a7",
+      "baseCommit": "f68d7c8e0d7722a2ff4520ee2e6ea2872b8ff4a7",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
@@ -1242,7 +1260,7 @@
         "u2-spec-project-consent",
         "u3-context-release"
       ],
-      "startCommit": null
+      "startCommit": "f68d7c8e0d7722a2ff4520ee2e6ea2872b8ff4a7"
     },
     {
       "n": 2,
@@ -1446,5 +1464,6 @@
         }
       ]
     }
-  ]
+  ],
+  "baselineGreen": true
 }

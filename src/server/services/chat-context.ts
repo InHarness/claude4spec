@@ -351,7 +351,8 @@ export function builtinSubagentForRow(
  * Read/Grep/Glob and simply loses them in a gated posture. `builtinsEnabled` therefore
  * does not gate the LIST; it shapes `spec-explore`'s PROMPT, which must stop promising
  * file tools it will not have. `diff-explore` names no built-in at all, and the `brief`
- * row denies every built-in group whatever the file-access setting.
+ * row denies the file, shell and web groups whatever the file-access setting, keeping
+ * `delegation` so it can spawn `diff-explore`.
  */
 export function subagentsForRow(
   row: Pick<ContextTypeRow, 'value' | 'subagent'>,

@@ -1,7 +1,5 @@
-import { TOOL_GROUPS } from '@inharness-ai/agent-adapters';
-
-/** 2.1.92: the brief row denies every library group but `delegation` — it must still spawn diff-explore. */
-const BRIEF_DENIED_GROUPS = TOOL_GROUPS.filter((g) => g !== 'delegation');
+/** 2.1.95: the brief row denies the file, shell and web groups and keeps `delegation` — it must still spawn diff-explore. */
+const BRIEF_DENIED_GROUPS = ['file-read', 'file-write', 'shell', 'web'];
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { TOOL_RESULT_CEILING_TOKENS } from '../discovery/budget.js';
@@ -127,7 +125,7 @@ import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import { z } from 'zod';
 import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
-import { consultationContextType } from '../services/context-types/registry.js';
+import { consultationContextType, validateContextTypeRegistry } from '../services/context-types/registry.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
 import {
@@ -494,7 +492,7 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
    * 0.2.87 (M44): a brief thread holds no built-ins whatever the project flag says —
    * its content arrives through `get_brief`, so there is no path-traversal surface.
    */
-  it('[ac:ac-grupa-z-grupy-wbudowane-wiersza-jest] a group in the row\'s Grupy wbudowane is denied also with the project setting unchecked — brief denies every group but delegation', async () => {
+  it('[ac:ac-grupa-z-grupy-wbudowane-wiersza-jest] a group in the row\'s Grupy wbudowane is denied also with the project setting unchecked — brief denies the file, shell and web groups', async () => {
     settle();
     hoisted.agent = { disableDirectFilesystemAccess: false };
     const { deps } = makeDeps();
@@ -4669,14 +4667,13 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(JSON.stringify(read.body)).toContain('BRIEF METHODOLOGY — partition the diff by module, then narrate.');
   });
 
-  it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] a brief thread has no built-in tools whatever agent.disableDirectFilesystemAccess says', async () => {
+  it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] a brief thread has no file, shell or web built-in tools whatever agent.disableDirectFilesystemAccess says', async () => {
     for (const flag of [true, false]) {
       hoisted.agent = { disableDirectFilesystemAccess: flag };
       await turnFor('brief', { briefPath: 'b.md' });
       const denied = (hoisted.lastExecute?.disallowedToolGroups ?? []) as string[];
-      // Every group of the agent library but delegation is taken away — not just the file-system ones.
-      expect([...denied].sort(), `flag=${flag}`).toEqual([...BRIEF_DENIED_GROUPS].sort());
-      expect(denied, `flag=${flag}`).not.toContain('delegation');
+      // The file, shell and web groups are taken away — under either flag value.
+      expect([...denied].sort(), `flag=${flag}`).toEqual(['file-read', 'file-write', 'shell', 'web']);
     }
     // The denial is the row's, not the project's: a chat thread with the flag off keeps them.
     hoisted.agent = { disableDirectFilesystemAccess: false };
@@ -4685,6 +4682,25 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     // The brief's content still arrives through brief-tools' get_brief.
     const { toolsOf } = await turnFor('brief', { briefPath: 'b.md' });
     expect(toolsOf('brief-tools')).toContain('get_brief');
+  });
+
+  it('[ac:ac-watek-brief-moze-powolac-subagenta-di] a brief thread can spawn the diff-explore subagent: the turn carries its definition and keeps the delegation group', async () => {
+    for (const flag of [true, false]) {
+      hoisted.agent = { disableDirectFilesystemAccess: flag };
+      await turnFor('brief', { briefPath: 'b.md' });
+      const subs = (hoisted.lastExecute?.subagents ?? []) as { name: string }[];
+      // The row's subagent is in the turn…
+      expect(subs.map((s) => s.name), `flag=${flag}`).toContain('diff-explore');
+      // …and the tool that spawns it (Agent/Task, the `delegation` group) is not taken away.
+      expect((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[], `flag=${flag}`).not.toContain('delegation');
+    }
+    // The registry refuses at start-up a row that injects a subagent and denies delegation.
+    expect(() =>
+      validateContextTypeRegistry(
+        [{ slug: 't', capabilities: ['pages', 'briefs'] }],
+        [CONTEXT_TYPE_REGISTRY.chat, { ...CONTEXT_TYPE_REGISTRY.brief, builtinGroups: 'all' }],
+      ),
+    ).toThrow(/must keep the delegation group/);
   });
 
   it('[ac:ac-liczba-encji-mcp-tool-serwera-brief-t] the number of brief-tools mcp-tool entities equals the number of tools mounted in a brief thread', async () => {

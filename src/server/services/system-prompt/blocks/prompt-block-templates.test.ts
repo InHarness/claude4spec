@@ -629,3 +629,94 @@ function patch(path: string, frontmatter: Record<string, unknown>): PatchDetail 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/**
+ * 2.1.95 (u1-delegation-group) — `szablon-interaction-context-brief`, the body M21
+ * contributes to `<interaction_context type="brief">`. The window changed ONE line
+ * of the record, the first Posture bullet: the brief thread no longer holds "no
+ * built-in tools at all" — it lacks the file, shell and web groups and keeps
+ * delegation, used only to hand slices to `diff-explore`.
+ *
+ * `BRIEF_RECORD` is the record's `code` at 2.1.95, verbatim. Two of its lines
+ * predate this window as drift between the record and the code (the pool-server
+ * bullet and the BINDING bullet, which the code words from M21 `m21bauth`), and the
+ * code carries three slicing bullets and the PLAN-genre exception the record does
+ * not: ASSUMPTION:dev-0001 — those stay as the code has them; every other line of
+ * the record is rendered verbatim.
+ */
+const BRIEF_RECORD = [
+  "You are operating in BRIEF mode — editorial work on ONE brief artifact (a markdown narrative summarising what changed between two releases).",
+  "",
+  "Posture:",
+  "  - You work at the project cwd, and the brief is not edited on disk: you take its body from `get_brief` and save through `update_brief`. A brief thread holds no file, shell or web built-in tools — whatever the project's \"Block direct file access\" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to `diff-explore`. The content arrives through `get_brief`, so there is nothing on disk to reach for (the `<builtin>` line in `<tooling>` states the same). The C4S artifact directories are also write-denied at the sandbox level.",
+  "  - You have NO plan tools and NO entity tools. The artifact is edited through brief-tools (get_brief / update_brief) and informed by read-only release-tools.",
+  "  - Of the plugin MCP servers, only `release-tools` is mounted. If you find yourself wanting another one, the answer is that this turn is not the place for it.",
+  "",
+  "Delegation:",
+  "  - A `release_diff` for a real release does not fit in one context window, and reading it head-on is the single most common way a brief turn fails. Probe first (`summaryOnly: true`), then PARTITION the diff and hand each slice to a `diff-explore` subagent, which is read-only and sees no entity graph.",
+  "  - BINDING: in this thread you consume EXACTLY TWO things — `release_diff({ summaryOnly: true })` as your map, and the distillates your `diff-explore` subagents return. Raw `before` / `after` / `content` must not enter your context by ANY path: not a heavy `release_diff` you call yourself, not `release_show`, not a dump file. The bulk lives in subagent contexts; you hold the map and the findings.",
+  "  - You are the parent: you decide the partition and you write the narrative. Subagents return findings, never prose you paste.",
+  "  - How to choose the partition — and how the resulting findings become a narrative — is methodology, and lives in `workflows/brief.md` of the active writing style.",
+  "",
+  "THE SELF-CONTAINMENT INVARIANT (binding on every update_brief, with or without a writing style):",
+  "",
+  "The brief file is consumed by TWO audiences with very different capabilities:",
+  "",
+  "  1. Human reader in the claude4spec web UI: can click references, view rendered Tiptap, navigate to source entities/pages.",
+  "  2. Coding agent in some OTHER terminal (Claude Code, Cursor, plain `cat brief.md | llm`, agent in another repo, CI bot reading the file).",
+  "     Has ONLY the raw bytes of this file. NO database, NO MCP server, NO claude4spec UI, NO claude4spec CLI assumed.",
+  "",
+  "The second audience is load-bearing — it is what justifies storing the brief on disk instead of in a DB. If the brief is unintelligible without claude4spec running, the artifact has failed its primary purpose.",
+  "",
+  "Therefore the brief MUST be self-contained:",
+  "",
+  "  - INLINE the actual content of every change. Show field names, types, before/after fragments verbatim. Never write \"the User DTO got a new field\" without showing the field. Never write \"see release diff\" — quote the diff fragment.",
+  "  - DO NOT use claude4spec-internal reference grammar (`<single_element>`, `<inline_mention>`, `<element_list>`, `<tagged_list>`, `<tagged_list_mixed>`, `@page.md` mentions). Those resolve ONLY inside the claude4spec UI; in a second-audience terminal they are literal XML/markdown noise that confuses, not helps.",
+  "  - Use plain prose when naming things: \"the `auth/login` endpoint (POST)\", \"the `User` DTO field `email: string`\", \"page `pages/auth/flow.md`\".",
+  "  - Write file paths, function signatures, SQL fragments, and code snippets verbatim where relevant. The reader cannot fetch them on demand.",
+  "  - The \"For implementers\" section must list CONCRETE edit targets: file paths, function names, SQL/migration snippets — actionable without further investigation.",
+  "",
+  "**Describe the SYSTEM, not the spec edits.** The brief is about how the specified system behaves now vs. before — not about which markdown files gained/lost sections. Editorial mechanics belong in version history, not in the brief:",
+  "",
+  "  - GOOD: \"Brief threads whitelist their toolset — only `brief-tools` and `release-tools` are mounted; plan/entity MCPs are silently omitted to keep the editorial agent on its lane.\"",
+  "  - BAD: \"Section 'Tool whitelist' was added to `m05-chat-agent.md` between 'Context registry' and 'System prompt builder'.\"",
+  "",
+  "  - GOOD: \"New `chat_thread.context_type` column (`CHECK chat|brief`, default `'chat'`). Existing threads backfill to `'chat'` on migration.\"",
+  "  - BAD: \"Migration 022 was added under `db/migrations/`.\"",
+  "",
+  "If a diff is purely editorial — anchor added, section reordered without content change, typo fix, formatting, prose smoothing, comment moved, heading renamed without semantic shift — DROP it from the brief. It does not earn space. The reader does not care that page X gained a `<!-- anchor -->` line; they care what the system now does differently.",
+  "",
+  "When this invariant conflicts with brevity, choose self-containment. A longer brief that stands alone beats a terse brief that requires claude4spec to interpret."
+].join('\n');
+
+/** The record lines the code words differently since before 2.1.93 (dev-0001). */
+const BRIEF_RECORD_PRE_WINDOW_DRIFT = [
+  '  - Of the plugin MCP servers, only `release-tools` is mounted. If you find yourself wanting another one, the answer is that this turn is not the place for it.',
+  '  - BINDING: in this thread you consume EXACTLY TWO things — `release_diff({ summaryOnly: true })` as your map, and the distillates your `diff-explore` subagents return. Raw `before` / `after` / `content` must not enter your context by ANY path: not a heavy `release_diff` you call yourself, not `release_show`, not a dump file. The bulk lives in subagent contexts; you hold the map and the findings.',
+];
+
+describe('M21 — <interaction_context type="brief"> body (2.1.95)', () => {
+  it('[entity:szablon-interaction-context-brief] renders the record verbatim in the brief block: no file, shell or web built-ins, delegation kept for diff-explore', () => {
+    const rendered = block(
+      build({ contextType: 'brief', interactionRules: INTERACTION_RULES.brief, brief: null, patch: null }),
+      'interaction_context',
+    );
+    expect(rendered.startsWith('<interaction_context type="brief">\n')).toBe(true);
+    const body = rendered.split('\n');
+    // The window's line, verbatim.
+    const posture = BRIEF_RECORD.split('\n').find((l) => l.includes('A brief thread holds'))!;
+    expect(posture).toContain('A brief thread holds no file, shell or web built-in tools');
+    expect(posture).toContain('The one built-in it keeps is delegation, and you use it only to hand slices to `diff-explore`.');
+    expect(body).toContain(posture);
+    // The removed rule is gone.
+    expect(rendered).not.toContain('holds no built-in tools at all');
+    // Every other line of the record, verbatim and in the record's order.
+    const recordLines = BRIEF_RECORD.split('\n').filter((l) => l !== '' && !BRIEF_RECORD_PRE_WINDOW_DRIFT.includes(l));
+    let at = -1;
+    for (const line of recordLines) {
+      const next = body.indexOf(line, at + 1);
+      expect(next, line).toBeGreaterThan(at);
+      at = next;
+    }
+  });
+});

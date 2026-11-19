@@ -184,7 +184,9 @@ export class ContextTypeRegistryError extends Error {
  * type: exactly one value with `default`; at most one with `consultation`; that
  * one admits only `read`/`plan`, does not name the consultation server and has a
  * pinned or unavailable posture; every `own` composition names an existing
- * recipe. These are construction invariants, not acceptance criteria — a user
+ * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group —
+ * its `Grupy wbudowane` is neither `wszystkie` nor a set naming `delegation`
+ * (2.1.95). These are construction invariants, not acceptance criteria — a user
  * cannot trigger them — so a violation stops the host.
  */
 export function validateContextTypeRegistry(
@@ -234,6 +236,14 @@ export function validateContextTypeRegistry(
       const decl = row.promptComposition;
       if (decl !== 'default' && (!Array.isArray(decl.own) || decl.own.length === 0)) {
         throw new ContextTypeRegistryError(type.slug, `value "${row.value}" declares an own composition with no recipe`);
+      }
+      const deniesDelegation =
+        row.builtinGroups === 'all' || (Array.isArray(row.builtinGroups) && row.builtinGroups.includes('delegation'));
+      if (row.subagent !== null && deniesDelegation) {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `value "${row.value}" injects subagent "${row.subagent}" but its built-in groups deny "delegation" (${row.builtinGroups === 'all' ? 'all' : 'delegation'}); a row with a subagent must keep the delegation group`,
+        );
       }
     }
   }
