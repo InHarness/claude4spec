@@ -34,3 +34,6 @@
 - `szablon-interaction-context-code-reader`: u2's deferred line added; the `[entity:…]` test now compares against the record verbatim (strip removed). Golden snapshot renders no `code_reader` turn — unchanged.
 - SKILL.md's guidance for a NEW local skill's header (`contextTypes … subset of chat, brief, patch, ask; omitted = all four`) is left as is: not in this window's change.
 - review rev-0001 fixed: SKILL.md header template line for `contextTypes` widened to the project registry (matches `skill-registry.ts`, project-rooted: omitted = every registry value). Agent guidance only; the spec does not quote the line.
+
+## system verification — suite evidence
+env-runner impl-2-1-96-suite at b1449da35 (seed demo-c4s, no global git identity): npm test 8933/8935. The two red (`agent-env-auth.test.ts` ENOTEMPTY in the cleanup hook, `page-write.test.ts:2820` 5 vs 4) are in files the branch does not touch and pass 3/3 in isolation in the same container: order/race flakiness, left for the repo. npm run test:e2e 37 failures in 15 files, the same set as impl-2-1-95-suite-r2 (plugin types inactive in the seed, no plans seeded, editor-l8-contexts flaky): outside the window.
