@@ -5673,4 +5673,109 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(line).not.toBeNull();
     for (const tool of SPEC_READS) expect(line![1]!.split(', '), tool).toContain(tool);
   });
+
+  /**
+   * 2.1.96 (M62 `m62ctxreg`, M52 `hdkx97wq`, M44 `3f5ej79s`) — the `code_reader`
+   * row names `spec-skill-tools` and admits `read, write`: outside a peer turn
+   * the turn mounts the write channel of the project's own skill packages and
+   * the M52 line of `<available_skills>` names it; in a peer turn (a thread
+   * founded as a consultation thread) the profile gate narrows the classes to
+   * {read, plan}, `update_skill_file` is cut and the server is not mounted.
+   */
+  async function codeReaderSkillTurn(peer: boolean) {
+    hoisted.events = [{ type: 'result', sessionId: peer ? 's-peer' : 's-own' }];
+    hoisted.executes = [];
+    hoisted.pathScopeCapability = true;
+    const { deps } = codeRootDeps();
+    let built = null as ReturnType<SpecSkillTools['build']>;
+    const element = new SpecSkillTools({ skillsRoot: () => undefined }, 'p1');
+    (deps as unknown as { specSkillTools: Pick<SpecSkillTools, 'build'> }).specSkillTools = {
+      build: () => (built = element.build()),
+    };
+    // The code reads, as the context builds them over the `sources` root.
+    const { buildCodeToolsServer } = await import('../mcp/code-tools.js');
+    const specProjects = {
+      currentProjectId: 'p1',
+      readSpecProjects: () => [],
+      workspaceProjects: () => [],
+      states: () => new Map(),
+      readyName: () => null,
+      capabilitiesOfCopy: () => null,
+      confirmedSpecProjects: () => [],
+      currentPath: () => null,
+      withReleasedSource: async () => ({ state: null }),
+    };
+    (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
+      build: () => buildCodeToolsServer({ reader: {} as never, projectId: 'p1', specProjects }),
+    };
+    (deps.chatService as unknown as { isConsultationThread: (id: string) => boolean }).isConsultationThread = () => peer;
+    await runAgentTurn(deps, codeReaderInput());
+    const opts = hoisted.executes.at(-1)!;
+    const servers = (opts.mcpServers ?? {}) as Record<string, { instance?: { connect: (t: unknown) => Promise<void> } }>;
+    const prompt = String(opts.systemPrompt);
+    const availableSkills = /^<available_skills>\n[\s\S]*?\n<\/available_skills>$/m.exec(prompt)?.[0] ?? null;
+    return { servers, prompt, availableSkills, built: () => built };
+  }
+
+  /** The tool names a mounted server really exposes over MCP. */
+  async function listedTools(instance: { connect: (t: unknown) => Promise<void> }): Promise<string[]> {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'code-reader-skill-test', version: '0.0.0' });
+    await instance.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      return (await client.listTools()).tools.map((t) => t.name);
+    } finally {
+      await client.close();
+    }
+  }
+
+  const M52_UPDATE_LINE = "Write the files of this project's own skills with update_skill_file.";
+
+  it('[ac:ac-w-turze-code-reader-poza-tura-peera-n] in a code_reader turn outside a peer turn the update_skill_file tool is available', async () => {
+    const { servers, prompt, built } = await codeReaderSkillTurn(false);
+    // The row names the server and admits its class …
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).toContain('spec-skill-tools');
+    // … so the turn mounts it, and the mounted server really exposes the tool.
+    expect(Object.keys(servers)).toContain('spec-skill-tools');
+    expect(built()).not.toBeNull();
+    expect(await listedTools(servers['spec-skill-tools']!.instance!)).toEqual(['update_skill_file']);
+    // The inventory announces it beside code-tools.
+    expect(prompt).toContain('<mcp name="spec-skill-tools">update_skill_file</mcp>');
+    expect(prompt).toMatch(/<mcp name="code-tools">/);
+  });
+
+  it('[ac:ac-w-turze-peera-projektu-codebase-narze] in a peer turn of a Codebase project the update_skill_file tool is unavailable', async () => {
+    const { servers, prompt } = await codeReaderSkillTurn(true);
+    // The gate leaves the server no tool, so it is not mounted at all …
+    expect(Object.keys(servers)).not.toContain('spec-skill-tools');
+    // … and the inventory — derived from the same gated set — names it on no server,
+    // while the code reads stay.
+    const tooling = /^<tooling>\n[\s\S]*?\n<\/tooling>$/m.exec(prompt)?.[0] ?? '';
+    expect(tooling).toContain('<mcp name="code-tools">');
+    expect(tooling).not.toContain('update_skill_file');
+    expect(prompt).not.toContain('<mcp name="spec-skill-tools"');
+    expect(Object.keys(servers)).toContain('code-tools');
+    // Outside the peer turn the same deps do mount it (the cut is the peer gate's).
+    expect(Object.keys((await codeReaderSkillTurn(false)).servers)).toContain('spec-skill-tools');
+  });
+
+  it('[ac:ac-blok-available-skills-w-turze-code-re] the <available_skills> block of a code_reader turn outside a peer turn contains the update_skill_file line', async () => {
+    const { availableSkills } = await codeReaderSkillTurn(false);
+    expect(availableSkills).not.toBeNull();
+    // Body lines stand indented by two spaces inside the frame.
+    expect(availableSkills!.split('\n')).toContain(`  ${M52_UPDATE_LINE}`);
+  });
+
+  it('[ac:ac-blok-available-skills-w-turze-peera-c] the <available_skills> block of a peer code_reader turn does not contain the update_skill_file line', async () => {
+    const { availableSkills, prompt } = await codeReaderSkillTurn(true);
+    // The block stands (the skill_ref line is unconditional) …
+    expect(availableSkills).not.toBeNull();
+    expect(availableSkills).toContain('<skill_ref slug="x"/>');
+    // … without the M52 write line.
+    expect(availableSkills).not.toContain('update_skill_file');
+    expect(prompt).not.toContain(M52_UPDATE_LINE);
+  });
 });

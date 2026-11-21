@@ -18,3 +18,11 @@
 ## u4-codebase-without-writing-style — p1-m01-m15
 - The behaviour was already in code since 2.1.89 (M15 `ponc12lm` → `requires: pages` on the `writingStyle` field and element; `mounted('M15')` gates the start check in `buildProjectContext` and `turnMounts('M15')` the style slot in `runAgentTurn`; `writeConfig` copies inactive keys back from the file). It was proven only on a synthetic no-`pages` type; this portion adds the criteria tests on the real Codebase type (`CODEBASE_PROJECT_TYPE`, capabilities `['code-root']`) — no production code changed.
 - `m01-requires-m26` is a context entity (module-dependency): read, not built.
+
+## u2-code-reader-skill-writes — p1-m48-m62
+- Row `code_reader`: servers `code-tools, spec-skill-tools`, classes `read, write`, posture reason reworded. The peer-turn cut is u1's `turnOperationClasses` (no new code): in a peer turn `update_skill_file` is gated out and `spec-skill-tools`, left with no tool, is not mounted — so the `<tooling>` line and the M52 `<available_skills>` line (both derived from the gated mount) disappear with it.
+- M48 inventory item 4: `compositions/code-reader.ts` already derives `<tooling>` from the mount; only its comment named `code-tools` hard-wired, now reworded. No code change needed.
+- `PROFILES.code_reader` (the `mcp`-channel table's mirror; not in `MCP_CHANNEL_PROFILES`, not used by the turn) aligned with the row: `read, write`, `specSkillTools: true`, so the two declarations do not disagree.
+- `szablon-interaction-context-code-reader`: built without the line `- A request for a project skill is handled with the skill-author skill.` (deferred to u3). The `[entity:…]` test keeps the record verbatim and strips exactly that line; u3 adds the line and drops the strip.
+- Sidebar and `#skills` card of a Codebase project: already true in code (the `skills` root is a system root of every type; `Used skill projects` has no capability requirement, `Skill name` requires `skill-exposure`). This portion adds the criteria tests only (client render tests + one server accordion-array test).
+- Golden snapshot: it renders no `code_reader` turn and no Codebase description, so it is unchanged.

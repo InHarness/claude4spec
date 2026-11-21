@@ -30,8 +30,10 @@ export const CODE_READER_COMPOSITION: readonly CompositionEntry[] = [
   // Right behind the identity: what this project's content is, before the
   // inventory names the operations that read it.
   { block: 'project_type' },
-  // The base set plus `code-tools` — derived from the mount, so the `code-tools`
-  // line (`szablon-tooling-code-tools`) is the server's declaration.
+  // The base set plus the servers of the row (2.1.96, M48 `y6n9tgta`: no server
+  // named here) — derived from the turn's mount after the profile gate: the
+  // `code-tools` reads (`szablon-tooling-code-tools`) and, outside a peer turn,
+  // `spec-skill-tools` with `update_skill_file`.
   { block: 'tooling' },
   // Behind the inventory: the channel the catalogue says to open skills with is
   // an operation of the inventory.

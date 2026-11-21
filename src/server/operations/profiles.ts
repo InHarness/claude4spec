@@ -178,10 +178,13 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     runTools: false,
   },
   // 2.1.89 (M62 `m62ctxreg`): `Klasy operacji: read` — the code reader only reads.
+  // 2.1.96 (M62 `m62ctxreg`): `read, write` and `+ spec-skill-tools` — it may write
+  // the project's own skill packages; it still writes no code. A peer turn loses
+  // the write through the turn's profile gate (`turnOperationClasses`).
   code_reader: {
-    operationClasses: new Set<OperationClass>(['read']),
+    operationClasses: new Set<OperationClass>(['read', 'write']),
     requiresExplicitBriefTarget: false,
-    specSkillTools: false,
+    specSkillTools: true,
     transagentTools: false,
     runTools: false,
   },

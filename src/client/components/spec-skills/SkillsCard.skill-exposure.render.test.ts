@@ -29,6 +29,8 @@ import { SettingsCardFrame } from '../settings/SettingsCardFrame.js';
 /** The capability sets of the host's types (M58 / M59). */
 const SPEC = ['briefs', 'entities', 'multi-root'];
 const SKILL = ['skill-exposure'];
+/** The Codebase type's set (M61): `code-root` only — no `pages`, no `skill-exposure`. */
+const CODEBASE = ['code-root'];
 
 const CONFIG = {
   name: 'demo',
@@ -135,5 +137,32 @@ describe('#skills card by the project type (M52, 2.1.77)', () => {
     expect(card.elements.find((e) => e.id === 'skill-entry')!.help).toBe('Projects that use this one read it live and read-only.');
     expect(card.elements.map((e) => e.id)).not.toContain('skill-exposed');
     expect(card.elements.map((e) => e.id)).not.toContain('skill-scope');
+  });
+});
+
+/**
+ * 2.1.96 (M52 L17 `1osy2o5r`, L19; M62 `k5oiyjgd`) — the `#skills` card of a
+ * Codebase project: M52 exists in every type, so the card is there; the
+ * exposure elements require `skill-exposure`, which the type does not carry.
+ */
+describe('#skills card of a Codebase project (M52, 2.1.96)', () => {
+  it('[ac:ac-karta-skills-projektu-typu-codebase-m] the #skills card of a Codebase project has the `Used skill projects` element', async () => {
+    const text = await renderSkillsCard(CODEBASE, 'codebase', ['code_reader']);
+    expect(text).toContain('Skills');
+    expect(text).toContain('Used skill projects');
+    // The list itself is rendered (rows from GET /api/spec-skills/exposed-projects — none here).
+    expect(text).toContain('No project of this workspace is exposed as a skill.');
+  });
+
+  it('[ac:ac-karta-skills-projektu-typu-codebase-n] the #skills card of a Codebase project has no `Skill name` element', async () => {
+    const text = await renderSkillsCard(CODEBASE, 'codebase', ['code_reader']);
+    expect(text).toContain('Used skill projects');
+    expect(text).not.toContain('Skill name');
+    // None of the exposure elements either: they all require `skill-exposure`.
+    expect(text).not.toContain('Skill description');
+    expect(text).not.toContain('Entry page');
+    expect(text).not.toContain('Context types');
+    const card = settingsCards('project', new Set(CODEBASE)).find((c) => c.decl.anchor === 'skills')!;
+    expect(card.elements.map((e) => e.id)).not.toContain('skill-name');
   });
 });

@@ -16,12 +16,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { accordionCase, codeRootsFor } from '../../shared/root-kinds.js';
+import { accordionCase, codeRootsFor, enforceAccordionRules, sidebarReducerOf } from '../../shared/root-kinds.js';
 import type { PageNode, SidebarAccordion } from '../../shared/types.js';
 
 const h = vi.hoisted(() => ({
   config: undefined as undefined | { projectType: string; capabilities: string[] },
   tree: [] as unknown[],
+  /** 2.1.96: the `skills` root's tree (`GET /pages/skills`); `[]` = no package. */
+  skillsTree: [] as PageNode[],
   treeFetches: 0,
   sockets: [] as Array<{ onmessage: ((e: { data: string }) => void) | null }>,
   reloads: 0,
@@ -71,11 +73,46 @@ import { HOST_PROJECT_TYPE_ENTRIES } from '../../server/project-types/entries.js
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-function accordionsOf(capabilities: string[]): SidebarAccordion[] {
-  return codeRootsFor(new Set(capabilities))
-    .filter((r) => r.kind === 'sources')
-    .flatMap((r) => accordionCase(r, 'accordion').map((a) => ({ rootId: r.id, ...a })));
+/** Every file path of a tree, root-relative. */
+function treePaths(nodes: readonly PageNode[]): string[] {
+  return nodes.flatMap((n) => (n.type === 'file' ? [n.path] : treePaths(n.children ?? [])));
 }
+
+/**
+ * The accordion array as the registry implementor computes it: the `sources`
+ * root's `accordion` case, and (2.1.96) the `skills` root through its kind's
+ * reducer over the root's content — the `SKILL.md` titles as their frontmatter.
+ */
+function accordionsOf(capabilities: string[]): SidebarAccordion[] {
+  return codeRootsFor(new Set(capabilities)).flatMap((r): SidebarAccordion[] => {
+    if (r.kind === 'sources') return accordionCase(r, 'accordion').map((a) => ({ rootId: r.id, ...a }));
+    if (r.kind !== 'skills') return [];
+    const reducer = sidebarReducerOf(r.kind)!;
+    const paths = treePaths(h.skillsTree);
+    const frontmatter = new Map(
+      paths.filter((p) => /^[^/]+\/SKILL\.md$/.test(p)).map((p) => [p, { title: SKILL_TITLES[p] }] as const),
+    );
+    return enforceAccordionRules(reducer.reduce({ paths, frontmatter })).map((a) => ({ rootId: r.id, ...a }));
+  });
+}
+
+/** The `title` of each package's `SKILL.md` in {@link SKILLS_TREE}. */
+const SKILL_TITLES: Record<string, string> = { 'release-notes/SKILL.md': 'Release notes' };
+
+/** The `skills` root with one package, `release-notes` (SKILL.md and one subfile). */
+const SKILLS_TREE: PageNode[] = [
+  {
+    type: 'folder',
+    name: 'release-notes',
+    path: 'release-notes',
+    children: [
+      { type: 'file', name: 'SKILL.md', path: 'release-notes/SKILL.md', fileType: 'markdown' },
+      { type: 'folder', name: 'workflows', path: 'release-notes/workflows', children: [
+        { type: 'file', name: 'draft.md', path: 'release-notes/workflows/draft.md', fileType: 'markdown' },
+      ] },
+    ],
+  },
+] as PageNode[];
 
 function codebaseConfig() {
   const entry = HOST_PROJECT_TYPE_ENTRIES.find((e) => e.slug === 'codebase')!;
@@ -118,11 +155,15 @@ beforeEach(() => {
   // `useConfig` is mocked: set the registry mirror its read would set.
   setProjectRegistry([], h.config.capabilities);
   h.tree = MAIN_TREE;
+  h.skillsTree = [];
   h.treeFetches = 0;
   h.sockets = [];
   h.reloads = 0;
   vi.stubGlobal('WebSocket', FakeSocket);
   vi.stubGlobal('fetch', async (url: string) => {
+    if (String(url).endsWith('/pages/skills')) {
+      return new Response(JSON.stringify({ tree: h.skillsTree }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     if (String(url).endsWith('/pages/sources')) {
       h.treeFetches += 1;
       return new Response(JSON.stringify({ tree: h.tree }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -244,5 +285,35 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     // No "changed externally" dialog is raised for a code file.
     const { useFileEventsStore } = await import('../state/fileEvents.js');
     expect(JSON.stringify(useFileEventsStore.getState())).not.toContain('src/main.ts');
+  });
+});
+
+/**
+ * 2.1.96 (M52 `i5frb6it`, L13; M62 `kerdl3xv`) — the `skills` root exists in every
+ * project type, the Codebase one included: the `code_reader` agent may write a
+ * package of the project's own skills there, and the sidebar shows it.
+ */
+describe('M52 — the skills root in the sidebar of a Codebase project (2.1.96)', () => {
+  it('[ac:ac-sidebar-projektu-typu-codebase-pokazu] the sidebar of a Codebase project shows the accordion of a skill package from the `skills` root', async () => {
+    // The registry of a Codebase project carries the `skills` root beside `sources`.
+    expect(codeRootsFor(new Set(h.config!.capabilities)).map((r) => r.id)).toEqual(expect.arrayContaining(['skills', 'sources']));
+    h.skillsTree = SKILLS_TREE;
+    await renderShell();
+    const titles = Array.from(host.querySelectorAll('button[title]')).map((b) => b.getAttribute('title'));
+    // One accordion per package, labelled by its SKILL.md title, beside the Code accordion.
+    expect(titles).toContain('Release notes');
+    expect(titles).toContain('Code');
+    const accordion = Array.from(host.querySelectorAll('button[title]')).find((b) => b.getAttribute('title') === 'Release notes')!;
+    expect(accordion.textContent).toContain('Release notes');
+    // Its subtree is the package directory: its files link to the `skills` root.
+    const skillLinks = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href^="/space/skills/"]')).map((a) => a.getAttribute('href'));
+    expect(skillLinks).toContain('/space/skills/release-notes/SKILL.md');
+  });
+
+  it('without a package the `skills` root has no accordion — the Code accordion alone', async () => {
+    await renderShell();
+    const titles = Array.from(host.querySelectorAll('button[title]')).map((b) => b.getAttribute('title'));
+    expect(titles).not.toContain('Release notes');
+    expect(titles).toContain('Code');
   });
 });

@@ -6,21 +6,30 @@
  * project type pairs `pages` with `code-root` today — such a set would have two
  * `domyślny` values (`chat` and `code_reader`), which the start-up check refuses.
  *
- * - `Serwery: + code-tools` — a row position, not the pool (M44 `7q3ny9bb`): the
- *   row does not take `pula`, so the turn gets the base set plus `code-tools`.
- * - `Postura: niedostępna` — the agent changes nothing, so there is nothing to
- *   plan; `planMode: true` is refused on input (M05 `yazwev1g`).
+ * - `Serwery: + code-tools + spec-skill-tools` — row positions, not the pool (M44
+ *   `7q3ny9bb`): the row does not take `pula`, so the turn gets the base set plus
+ *   `code-tools` and, 2.1.96 (M62 `m62ctxreg`, M52 `hdkx97wq`), `spec-skill-tools`
+ *   for the project's own skill packages (`update_skill_file`).
+ * - `Postura: niedostępna` — the agent changes no code, so there is nothing to
+ *   plan, and a skill package write does not go through a plan; `planMode: true`
+ *   is refused on input (M05 `yazwev1g`).
  * - `Grupy wbudowane: wszystkie` — code is read through the code-root read
- *   operations; built-ins would bypass the exclusions and the read-only rule.
+ *   operations; built-ins would bypass the exclusions and the ban on code writes.
  *   With every group denied the turn has no `delegation` either — that is what
  *   keeps a native subagent from writing: none can be spawned. The project
  *   directory (the `sources` root, `agentDirectFs: nie`) also sits on the
  *   deny-list, so the turn requires the hard sandbox (M05 `lr7b5blv`); that
  *   sandbox's filesystem lists are not a write gate of their own (see
  *   `AgentExecutionScope.claudeSandbox`).
+ * - `Klasy operacji: read, write` (2.1.96) — `write` admits `update_skill_file`;
+ *   the only write the row's servers carry is that one, so the agent still writes
+ *   no code and no git.
  * - `Zadania w tle: wyłączone` — no built-ins, so nothing starts background work.
- * - The consultation conditions of M44 `8rnqx0vu` hold: classes ⊆ {read, plan},
- *   no consultation server, posture `niedostępna`. `ask` (M11) requires `pages`,
+ * - The consultation conditions of M44 `8rnqx0vu` hold: no consultation server,
+ *   posture `niedostępna`. 2.1.96: the row does not take the write away from a
+ *   peer turn — the profile gate does (`turnOperationClasses`, M44 `3f5ej79s`):
+ *   in a consultation of the project `update_skill_file` is cut and
+ *   `spec-skill-tools`, left with no tool, is not mounted. `ask` (M11) requires `pages`,
  *   so in a project with `code-root` and without `pages` (Codebase) `code_reader`
  *   is the one consultation value: a consultation of that project runs here and,
  *   having no `plan` class, answers without a plan line (`routes/threads.ts`).
@@ -38,11 +47,11 @@ export const CODE_READER_ROW: ContextTypeRow = {
   moduleRequires: CODE_READER_MODULE_REQUIRES,
   requiresCapabilities: [],
   entry: ['default', 'consultation'],
-  servers: ['code-tools'],
+  servers: ['code-tools', 'spec-skill-tools'],
   uiChrome: 'overlay',
-  posture: { kind: 'unavailable', reason: 'the agent changes nothing, so there is nothing to plan' },
+  posture: { kind: 'unavailable', reason: 'the agent changes no code, so there is nothing to plan; a skill package write does not go through a plan' },
   builtinGroups: 'all',
-  operationClasses: ['read'],
+  operationClasses: ['read', 'write'],
   subagent: null,
   backgroundTasks: 'disabled',
   // `Reguły domenowe` — M62 `z88ybqlk`, the body of `<interaction_context

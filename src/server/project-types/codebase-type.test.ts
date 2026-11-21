@@ -52,9 +52,9 @@ vi.mock('../routes/agent-turn.js', async (importOriginal) => {
   };
 });
 
-/** code-snippet `opis-typu-codebase-do-promptu`, the record's `code` verbatim. */
+/** code-snippet `opis-typu-codebase-do-promptu`, the record's `code` verbatim (2.1.96: it changes no code; it may write a package of the project's own skills). */
 const SNIPPET =
-  'This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code, its git history, and the briefs and release deltas of the specification projects it declares and this machine has confirmed, and answers; it changes nothing.';
+  "This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code, its git history, and the briefs and release deltas of the specification projects it declares and this machine has confirmed, and answers; it changes no code; the one thing it may write is a package of this project's own skills.";
 
 const codebaseCaps = () => new Set(CODEBASE_PROJECT_TYPE.capabilities);
 

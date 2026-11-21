@@ -1,5 +1,5 @@
 {
-  "iteration": 8,
+  "iteration": 12,
   "systemVerified": false,
   "errors": 0,
   "conventions": [
@@ -36,7 +36,7 @@
       "units": [
         "u2-code-reader-skill-writes"
       ],
-      "startCommit": null
+      "startCommit": "67b2d38d68cc5de579f39fe525b3a56d4727b33c"
     },
     {
       "n": 3,
@@ -532,15 +532,42 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u2-code-reader-skill-writes/p1-m48-m62",
+          "layers": [
+            "M48",
+            "M52",
+            "M62"
+          ],
+          "slugs": [
+            "opis-typu-codebase-do-promptu",
+            "szablon-interaction-context-code-reader",
+            "ac-w-turze-code-reader-poza-tura-peera-n",
+            "ac-w-turze-peera-projektu-codebase-narze",
+            "ac-blok-available-skills-w-turze-code-re",
+            "ac-blok-available-skills-w-turze-peera-c",
+            "ac-sidebar-projektu-typu-codebase-pokazu",
+            "ac-karta-skills-projektu-typu-codebase-m",
+            "ac-karta-skills-projektu-typu-codebase-n"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "67b2d38d68cc5de579f39fe525b3a56d4727b33c",
+      "baseCommit": "67b2d38d68cc5de579f39fe525b3a56d4727b33c",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "jobs": []
+      "jobs": [],
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "u3-skill-author-in-code-reader",

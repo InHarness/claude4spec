@@ -326,25 +326,28 @@ describe('context-type registry rows (M44 2.1.88)', () => {
 });
 
 describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
-  it('[section:m62ctxreg] [section:7q3ny9bb] code_reader: inherits code-root, default + consultation, code-tools as a row position (no pool), posture unavailable, every built-in group, read only, no subagent, no background tasks', () => {
+  it('[section:m62ctxreg] [section:7q3ny9bb] code_reader: inherits code-root, default + consultation, code-tools and spec-skill-tools as row positions (no pool), posture unavailable, every built-in group, classes read + write, no subagent, no background tasks', () => {
     const row = CONTEXT_TYPE_REGISTRY.code_reader;
     expect(row.owner).toBe('M62');
     expect(row.requiresCapabilities).toEqual([]);
     expect(row.moduleRequires).toEqual(['code-root']);
     expect(row.entry).toEqual(['default', 'consultation']);
-    expect(row.servers).toEqual(['code-tools']);
+    // 2.1.96 (M62 `m62ctxreg`): `+ code-tools + spec-skill-tools`.
+    expect(row.servers).toEqual(['code-tools', 'spec-skill-tools']);
     expect(row.servers).not.toContain('pool');
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
     expect(effectivePlanMode(row, true)).toBe(false);
     expect(rowBuiltinGroups(row)).toEqual([...TOOL_GROUPS]);
-    expect(row.operationClasses).toEqual(['read']);
+    // 2.1.96: `read, write` — the write is the skill package; a peer turn narrows it away.
+    expect(row.operationClasses).toEqual(['read', 'write']);
+    expect([...turnOperationClasses(row, { peerTurn: true })]).toEqual(['read']);
     expect(row.subagent).toBeNull();
     expect(row.backgroundTasks).toBe('disabled');
     expect(row.threadArtifact).toBeNull();
     // A type pairing `pages` with `code-root` would have two `domyślny` values — refused at start-up.
     expect(() => validateContextTypeRegistry([{ slug: 'both', capabilities: ['pages', 'code-root'] }])).toThrow(/exactly one/);
-    // The row alone meets the consultation conditions (classes ⊆ {read, plan}, no c4s-tools, posture unavailable).
+    // The row alone meets the consultation conditions (no c4s-tools, posture unavailable; 2.1.96: classes not checked).
     // ASSUMPTION:dev-0900 — `ask` (M11) carries no requirement yet, so the full code map is not checked here.
     expect(() => validateContextTypeRegistry([{ slug: 'codebase', capabilities: ['code-root'] }], [row])).not.toThrow();
   });

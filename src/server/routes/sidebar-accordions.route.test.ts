@@ -401,3 +401,26 @@ describe('2.1.9 — the `skills` root in the sidebar (M52 i5frb6it, M02 m02l1300
     expect(own).toContainEqual({ rootId: 'skills', key: 'writer', label: 'Writer', path: 'writer' });
   });
 });
+
+/**
+ * 2.1.96 (M52 `i5frb6it`; M62 `kerdl3xv`) — the `skills` root is a system root of
+ * every type, so a Codebase project (no user roots, capability `code-root`) gets
+ * a package accordion from it, beside the `Code` accordion of `sources`.
+ */
+describe('2.1.96 — the `skills` root in the sidebar of a Codebase project (M52 i5frb6it)', () => {
+  it('the accordion array of a Codebase project carries one accordion per skill package of the `skills` root, beside `Code`', async () => {
+    const cwd = tmp();
+    put(path.join(cwd, '.claude4spec', 'skills', 'release-notes', 'SKILL.md'), '---\ntitle: Release notes\ndescription: Writes a release note.\n---\n# R\n');
+    const svc = new SidebarAccordionsService({
+      cwd,
+      registry: new RootRegistry([], { capabilities: new Set(['code-root']) }),
+      ws: { broadcast: () => {} },
+      projectKey: cwd,
+    });
+    const res = await request(express().use('/api/sidebar-accordions', sidebarAccordionsRouter(svc))).get('/api/sidebar-accordions');
+    expect(res.status).toBe(200);
+    const data = res.body.data as Array<{ rootId: string; key: string; label: string; path: string }>;
+    expect(data).toContainEqual({ rootId: 'skills', key: 'release-notes', label: 'Release notes', path: 'release-notes' });
+    expect(data).toContainEqual({ rootId: 'sources', key: 'sources', label: 'Code', path: '' });
+  });
+});
