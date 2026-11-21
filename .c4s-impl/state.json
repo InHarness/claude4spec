@@ -1,5 +1,5 @@
 {
-  "iteration": 4,
+  "iteration": 8,
   "systemVerified": false,
   "errors": 0,
   "conventions": [
@@ -279,15 +279,39 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u4-codebase-without-writing-style/p1-m01-m15",
+          "layers": [
+            "M01",
+            "M15"
+          ],
+          "slugs": [
+            "ac-projekt-typu-codebase-z-nierozwiazywa",
+            "ac-get-api-config-w-projekcie-typu-codeb-2",
+            "ac-patch-api-config-z-kluczem-writingsty",
+            "ac-patch-api-config-z-kluczem-writingsty-2",
+            "ac-strona-ustawien-projektu-typu-codebas",
+            "ac-prompt-tury-code-reader-w-projekcie-z",
+            "m01-requires-m26"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "1dc484c1eb531767a44b07c445dbf19335b5dfe4",
+      "baseCommit": "1dc484c1eb531767a44b07c445dbf19335b5dfe4",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "jobs": []
+      "jobs": [],
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "u2-code-reader-skill-writes",

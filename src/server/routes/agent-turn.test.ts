@@ -5545,6 +5545,55 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     }
   });
 
+  /**
+   * 2.1.96 (M15 `m15edg001`, M01 `7yzu5k8u`): in a project without `pages` (the
+   * Codebase type) the `writingStyle` key is not the project's — a `code_reader`
+   * turn carries no `<project_writing_skill/>` block even though `config.json`
+   * names a style the resolver would render.
+   */
+  it('[ac:ac-prompt-tury-code-reader-w-projekcie-z] the prompt of a code_reader turn in a project with `writingStyle` in config.json has no <project_writing_skill/> block', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const { writeConfig } = await import('../config.js');
+    const { CODEBASE_PROJECT_TYPE } = await import('../project-types/entries.js');
+    const { projectCapabilitySet } = await import('../project-types/capabilities.js');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-code-reader-style-'));
+    try {
+      writeConfig(cwd, { writingStyle: 'house-style' });
+      expect(JSON.parse(fs.readFileSync(path.join(cwd, '.claude4spec', 'config.json'), 'utf8')).writingStyle).toBe('house-style');
+      // A resolver that renders the style whenever it is handed a slug.
+      const resolveForContext = vi.fn((_ct: string, cfg: { writingStyle: string | null }) => ({
+        listing: [],
+        writingStyle: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style' } : null,
+      }));
+      hoisted.events = [{ type: 'result', sessionId: 's-code-style' }];
+      hoisted.executes = [];
+      hoisted.pathScopeCapability = true;
+      const { deps } = codeRootDeps();
+      (deps as unknown as { cwd: string }).cwd = cwd;
+      (deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
+      (deps as { capabilities?: ReadonlySet<string> }).capabilities = projectCapabilitySet(CODEBASE_PROJECT_TYPE.capabilities);
+      await runAgentTurn(deps, codeReaderInput());
+      expect(hoisted.executes).toHaveLength(1);
+      // The turn hands the resolver no style, and the prompt carries no style block.
+      expect(resolveForContext).toHaveBeenLastCalledWith('code_reader', { writingStyle: null });
+      const prompt = String(hoisted.executes.at(-1)!.systemPrompt);
+      expect(prompt.length).toBeGreaterThan(0);
+      expect(prompt).not.toContain('<project_writing_skill');
+
+      // Control: the same config and resolver in a project with `pages` do render the block.
+      hoisted.events = [{ type: 'result', sessionId: 's-spec-style' }];
+      const spec = makeDeps();
+      (spec.deps as unknown as { cwd: string }).cwd = cwd;
+      (spec.deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
+      (spec.deps as { capabilities?: ReadonlySet<string> }).capabilities = projectCapabilitySet(['pages']);
+      await runAgentTurn(spec.deps, makeInput());
+      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<project_writing_skill slug="house-style"');
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   it('[ac:ac-natywny-subagent-w-turze-code-reader] a native subagent of a code_reader turn cannot write a file in the project directory', async () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     hoisted.executes = [];

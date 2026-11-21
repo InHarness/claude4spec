@@ -14,3 +14,7 @@
 
 ## loop — baseline
 - `baselineGreen = true` without a new suite run: the app code at the branch base (69991071f) is identical to 13044df96 (`src/`, `plugins/`, `tests/` unchanged), whose full `npm test` + `npm run test:e2e` were green in env-runner at the 2.1.93→2.1.95 system verification (PR #62). Since then only spec commits landed.
+
+## u4-codebase-without-writing-style — p1-m01-m15
+- The behaviour was already in code since 2.1.89 (M15 `ponc12lm` → `requires: pages` on the `writingStyle` field and element; `mounted('M15')` gates the start check in `buildProjectContext` and `turnMounts('M15')` the style slot in `runAgentTurn`; `writeConfig` copies inactive keys back from the file). It was proven only on a synthetic no-`pages` type; this portion adds the criteria tests on the real Codebase type (`CODEBASE_PROJECT_TYPE`, capabilities `['code-root']`) — no production code changed.
+- `m01-requires-m26` is a context entity (module-dependency): read, not built.

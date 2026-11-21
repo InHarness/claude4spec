@@ -169,3 +169,43 @@ describe('#project card — the Writing style element and an attached Skill proj
     expect(values).toEqual(['', ...writingStyles.available.map((s) => s.slug)]);
   });
 });
+
+/**
+ * 2.1.96 (M15 `m6ukdbsc`, `ponc12lm`, M26 `hozcm4w5`) — in a Codebase project (no
+ * `pages`) the `writingStyle` key is not the project's: the settings page does
+ * not render the `Writing style` element. The `#project` card itself (no
+ * requirement) stays — it carries the project's name.
+ */
+describe('#project card — no Writing style element in a Codebase project (2.1.96)', () => {
+  it('[ac:ac-strona-ustawien-projektu-typu-codebas] the settings page of a Codebase project does not render the `Writing style` element', async () => {
+    const { CODEBASE_PROJECT_TYPE } = await import('../../../server/project-types/entries.js');
+    const caps = new Set(CODEBASE_PROJECT_TYPE.capabilities);
+    expect(caps.has('pages')).toBe(false);
+    writingStyles = { active: null, available: [] } as unknown as WritingStylesResponse;
+    // The config a Codebase project's GET /api/config answers: no `pages`-gated keys.
+    const { roots: _roots, writingStyle: _ws, writingStyleUnavailable: _wsu, language: _lang, skill: _skill, ...rest } =
+      CONFIG as unknown as Record<string, unknown>;
+    const codebase = { ...rest, projectType: 'codebase', capabilities: [...caps] } as unknown as ConfigResponse;
+
+    const card = settingsCards('project', caps).find((c) => c.decl.anchor === 'project');
+    expect(card, 'the #project card exists in a Codebase project').toBeDefined();
+    expect(card!.elements.map((e) => e.id)).not.toContain('writing-style');
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(['config'], codebase);
+    await act(async () => {
+      root.render(createElement(QueryClientProvider, { client: qc }, createElement(SettingsCardFrame, { card: card!, config: codebase })));
+    });
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+    }
+    // The card rendered — and without the element: no label, no style select.
+    expect(host.textContent).toContain('Project');
+    expect(host.textContent).not.toContain('Writing style');
+    expect([...host.querySelectorAll('select')].some((s) => s.options[0]?.textContent === '(none — default tone)')).toBe(false);
+
+    // Control: with `pages` the same card carries the element.
+    expect(settingsCards('project', new Set(SPEC)).find((c) => c.decl.anchor === 'project')!.elements.map((e) => e.id)).toContain('writing-style');
+  });
+});
