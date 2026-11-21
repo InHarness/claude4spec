@@ -21,21 +21,22 @@ describe('c4s-plugin-skill-author — the envelope', () => {
     expect('settings' in manifest.contributes).toBe(false);
   });
 
-  it('declares a host API range it can be gated against', () => {
-    expect(manifest.hostApiVersion).toBe('^2.0.0');
+  it('declares a host API range it can be gated against — lower bound 2.3.0, since its skill names code_reader', () => {
+    // M33 `tdap83ol`: naming `code_reader` needs a declared lower bound of at least 2.3.0.
+    expect(manifest.hostApiVersion).toBe('^2.3.0');
     expect(manifest.engines).toEqual({ node: '>=20' });
   });
 });
 
 describe('c4s-plugin-skill-author — the skill it contributes', () => {
-  it('is skill-author, contextual, narrowed to chat and patch', () => {
+  it('is skill-author, contextual, narrowed to chat, patch and code_reader', () => {
     expect(skill.slug).toBe('skill-author');
     expect(skill.title).toBe('Skill Author');
     expect(skill.version).toBe(1);
     expect(skill.language).toBe('en');
     expect(skill.scope).toBe('contextual');
-    // Present-and-equal: omitting the field would mean all four context types.
-    expect(skill.contextTypes).toEqual(['chat', 'patch']);
+    // Present-and-equal: omitting the field would mean every value of the registry.
+    expect(skill.contextTypes).toEqual(['chat', 'patch', 'code_reader']);
     expect(skill.description).toContain('update_skill_file');
   });
 
@@ -108,5 +109,20 @@ describe('c4s-plugin-skill-author — local skills only (2.1.77)', () => {
     expect(c).toContain("You are helping the user write a **local skill** of this project");
     expect(skill.description).toContain("Writes the project's local skills");
     expect(skill.description).toContain('in a project of any type');
+  });
+});
+
+/**
+ * 2.1.96 (pkg `97365qir`) — a peer turn of a Codebase project lists the skill but
+ * the class gate cuts `update_skill_file` (M44 `3f5ej79s`). What the agent does
+ * then is what the skill text instructs: say it will not write in this turn and
+ * stop, with no other way of writing.
+ */
+describe('c4s-plugin-skill-author — a turn without update_skill_file (2.1.96)', () => {
+  it('[section:97365qir] without update_skill_file in the turn — a peer turn of a Codebase project — the skill says it will not write in this turn and stops, with no fallback', () => {
+    const c = skill.content;
+    expect(c).toContain(
+      "If `update_skill_file` is not available in this turn — for example when another project's agent consults this project, where the turn never writes — say that you will not write in this turn and stop. Do not fall back to another way of writing.",
+    );
   });
 });

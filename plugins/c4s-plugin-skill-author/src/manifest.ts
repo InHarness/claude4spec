@@ -23,7 +23,13 @@ import { skillAuthorSkill } from './skills/skill-author.js';
  * "Built-in" means exactly: it ships inside the host package, so it loads with no
  * `trustProjectPlugins` gate, and its `hostApiVersion` agrees by construction.
  * Nothing binds it to the Host API beyond the SHAPE of its one contribution
- * (`skills[]` with `contextTypes`); no `backend`, no MCP server, no UI. No
+ * (`skills[]` with `contextTypes`); no `backend`, no MCP server, no UI.
+ *
+ * `hostApiVersion: '^2.3.0'` (2.1.96, pkg `0n9pjl9k`, M33 `tdap83ol`): the skill
+ * names `code_reader` in `contextTypes`, a value Host API 2.3.0 added. The loader
+ * checks every named value against the set of the DECLARED version — the range's
+ * lower bound — so under `^2.0.0` the whole entry would be skipped with a
+ * warning. No
  * `onUnregister`: the package holds no resource of its own — one
  * `registry.unregisterPlugin(name)` takes the skill off the listing of the next
  * turn, and `load_skill_file` on the slug then answers `SKILL_NOT_FOUND`.
@@ -31,7 +37,7 @@ import { skillAuthorSkill } from './skills/skill-author.js';
 export const manifest: PluginManifest = {
   name: 'c4s-plugin-skill-author',
   version: '2.1.9',
-  hostApiVersion: '^2.0.0',
+  hostApiVersion: '^2.3.0',
   engines: { node: '>=20' },
   contributes: {
     entities: [],

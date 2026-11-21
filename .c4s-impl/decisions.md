@@ -26,3 +26,11 @@
 - `szablon-interaction-context-code-reader`: built without the line `- A request for a project skill is handled with the skill-author skill.` (deferred to u3). The `[entity:…]` test keeps the record verbatim and strips exactly that line; u3 adds the line and drops the strip.
 - Sidebar and `#skills` card of a Codebase project: already true in code (the `skills` root is a system root of every type; `Used skill projects` has no capability requirement, `Skill name` requires `skill-exposure`). This portion adds the criteria tests only (client render tests + one server accordion-array test).
 - Golden snapshot: it renders no `code_reader` turn and no Codebase description, so it is unchanged.
+
+## u3-skill-author-in-code-reader — p1-m52-skill-author
+- Envelope `c4s-plugin-skill-author`: `contextTypes` `['chat', 'patch', 'code_reader']` (contribution + SKILL.md frontmatter) and `hostApiVersion` `^2.3.0` — under `^2.0.0` the loader's declared-version gate (`registry.ts`, M33 `tdap83ol`) would skip the whole entry with a warning. The gate itself already existed (2.1.89, `loader.host-api-2-3-0.test.ts`); no loader change.
+- The hard-coded `chat`/`patch` list was only in the envelope (and in its tests/comments); M52 prose has no code counterpart. Removed/widened there.
+- Peer turn (pkg `97365qir`): the SKILL.md rule "if `update_skill_file` is not available, say so and stop" now names the consulted-project case and says "you will not write in this turn". The skill still reads neither the project type nor capabilities (M52), so the wording keys on the missing tool, not on "Codebase".
+- `szablon-interaction-context-code-reader`: u2's deferred line added; the `[entity:…]` test now compares against the record verbatim (strip removed). Golden snapshot renders no `code_reader` turn — unchanged.
+- SKILL.md's guidance for a NEW local skill's header (`contextTypes … subset of chat, brief, patch, ask; omitted = all four`) is left as is: not in this window's change.
+- review rev-0001 fixed: SKILL.md header template line for `contextTypes` widened to the project registry (matches `skill-registry.ts`, project-rooted: omitted = every registry value). Agent guidance only; the spec does not quote the line.

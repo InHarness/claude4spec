@@ -4,7 +4,7 @@ description: "Writes the project's local skills — procedures, checklists and c
 version: 1
 language: en
 scope: contextual
-contextTypes: [chat, patch]
+contextTypes: [chat, patch, code_reader]
 ---
 
 # Skill Author
@@ -22,7 +22,7 @@ Write every file of a skill package with **`update_skill_file`** (server `spec-s
 - not the built-in file tools (Write, Edit, Bash) — they may be blocked in this project, and even where they are not, a file written past the tool skips the hash guard and the header check;
 - not the page tools (`create_page`, `update_page`, …) — the skills root is not a page root, and a page tool knows nothing about a package.
 
-Because the write goes through an MCP tool and not through the file system, it works the same with direct file access blocked (`agent.disableDirectFilesystemAccess`). If `update_skill_file` is not available in this turn, say so and stop — do not fall back to another way of writing.
+Because the write goes through an MCP tool and not through the file system, it works the same with direct file access blocked (`agent.disableDirectFilesystemAccess`). If `update_skill_file` is not available in this turn — for example when another project's agent consults this project, where the turn never writes — say that you will not write in this turn and stop. Do not fall back to another way of writing.
 
 **Never write a page of the project.** No `create_page`, no `update_sections`, no other page tool, in a project of any type — including a project of type Skill, whose pages are the skill it exposes to other projects. Everything you write is a file of a package in the `skills` root. This works the same in every kind of project: do not read the project's type or its capabilities to decide anything here.
 
@@ -56,7 +56,7 @@ description: "<One or two sentences: WHEN the agent should open this skill, and 
 version: 1
 language: en          # or pl — the language the instruction is written in
 scope: contextual     # REQUIRED for an agent skill; omitting it makes the package a writing style
-contextTypes: [chat]  # optional; subset of chat, brief, patch, ask; omitted = all four
+contextTypes: [chat]  # optional; values of this project's context registry (e.g. chat, brief, patch, ask, code_reader); omitted = every value of it
 ---
 ```
 

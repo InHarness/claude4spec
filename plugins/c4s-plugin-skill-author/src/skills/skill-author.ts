@@ -21,13 +21,21 @@ function body(raw: string): string {
  * `3nbgrss4`): procedures, checklists and conventions for the agent, as packages
  * in the project's `skills` root.
  *
- * `contextTypes: ['chat', 'patch']` is an ACTIVE narrowing, not a default —
- * omitting the field would list the skill in all four context types (M13
- * `m13plenv`). It is exactly the two types that mount `spec-skill-tools`, the
- * server of the one tool this skill writes with (`update_skill_file`, M52
- * `hdkx97wq`); in `brief` and `ask` there is nothing it could write with. The
- * narrowing shapes the listing, not access: `load_skill_file('skill-author')`
- * still answers in any turn.
+ * `contextTypes: ['chat', 'patch', 'code_reader']` is an ACTIVE narrowing, not
+ * a default — omitting the field would list the skill in every value of the
+ * registry (M13 `m13plenv`). It is exactly the types that mount
+ * `spec-skill-tools`, the server of the one tool this skill writes with
+ * (`update_skill_file`, M52 `hdkx97wq`); in `brief` and `ask` there is nothing it
+ * could write with. The narrowing shapes the listing, not access:
+ * `load_skill_file('skill-author')` still answers in any turn.
+ *
+ * 2.1.96 (pkg `0n9pjl9k`, `18g09snf`, `97365qir`; M52 `3nbgrss4`): the envelope,
+ * not M52's prose, declares where the skill is listed, and it now names
+ * `code_reader` — the Codebase project's turn, which mounts `spec-skill-tools`
+ * outside a peer turn. Naming `code_reader` needs the envelope's `hostApiVersion`
+ * lower bound at 2.3.0 or above (M33 `tdap83ol`): see `manifest.ts`. In a peer
+ * turn the class gate cuts `update_skill_file`; the skill then says it will not
+ * write in this turn and stops.
  *
  * 2.1.77 (M52 `3nbgrss4`, pkg `twgy6hnk`, `0n9pjl9k`, `97365qir`): the skill
  * writes LOCAL skills — packages of the `skills` root — in a project of any type,
@@ -48,6 +56,6 @@ export const skillAuthorSkill: PluginSkillContribution = {
   version: 1,
   language: 'en',
   scope: 'contextual',
-  contextTypes: ['chat', 'patch'],
+  contextTypes: ['chat', 'patch', 'code_reader'],
   content: body(skillMd),
 };

@@ -24,15 +24,11 @@ import { DEFAULT_COMPOSITION } from './default.js';
 const SNIPPET_RECORD =
   "You are the code-reading assistant of THIS project. Its content is one code directory and its git history; you read them and answer. A person asks you here, and agents of other projects in this workspace consult you about how the code really works.\n\nScope:\n  - Read the code with the code operations listed in <tooling>: the tree, files, search, refs, commits, blame and diffs. Excluded paths (.git, node_modules, .claude4spec, what .gitignore hides) are not part of the project. The project's skills root is not a code path: you reach it only through load_skill_file and update_skill_file.\n  - \"Another branch\" means reading from that ref. You never switch branches; a person does that in the sidebar.\n  - Read the briefs and release deltas of the specification projects this project declares with the spec project operations listed in <tooling>.\n\nAnswering:\n  - Answer FROM the code you read, not from what a system like this usually does. \"The code does not show that\" is a complete answer; point at the nearest thing it does show.\n  - Cite paths, line ranges and commit SHAs. Quote code sparingly: the few lines that carry the point, not whole files.\n  - A question about what is to be implemented, or what a brief requires of the code, is answered from the briefs and release deltas of the declared specification projects.\n  - A question about the rest of the specification (pages, entities, rationale) belongs to the specification project. Say so and name it.\n\nTurn invariant:\n  - The output of this turn is an ANSWER, or a skill package the human asked for. You change no code: no source file, no branch, no commit. The one thing you may write is a package of this project's own skills, with update_skill_file, and only when that tool is in this turn. A request to change the code ends with a description of what to change and where, never with an edit.\n  - A request for a project skill is handled with the skill-author skill.\n\nNo chaining:\n  - When you are consulted, you are a leaf: answer from what you have, or say you cannot.\n  - Reading the declared specification projects is not a consultation chain.";
 
-/**
- * The template line deferred to unit `u3-skill-author-in-code-reader`: before u3
- * the `skill-author` skill is not on the `code_reader` turn's listing, so the line
- * routing a project-skill request to it is not rendered yet.
- */
-const DEFERRED_SKILL_AUTHOR_LINE = '\n  - A request for a project skill is handled with the skill-author skill.';
+/** The template line routing a project-skill request to the `skill-author` skill (2.1.96, M62 `z88ybqlk`). */
+const SKILL_AUTHOR_LINE = '\n  - A request for a project skill is handled with the skill-author skill.';
 
-/** What the block renders in this unit: the record without the deferred line. */
-const SNIPPET_RULES = SNIPPET_RECORD.replace(DEFERRED_SKILL_AUTHOR_LINE, '');
+/** What the block renders: the record verbatim. */
+const SNIPPET_RULES = SNIPPET_RECORD;
 
 /** `szablon-tooling-code-tools`, the record's `code` verbatim. */
 const SNIPPET_TOOLING_LINE =
@@ -133,7 +129,7 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
   });
 
   it('[entity:szablon-interaction-context-code-reader] the code_reader rules are the template verbatim, served by the row as its domain rules', () => {
-    expect(SNIPPET_RECORD).toContain(DEFERRED_SKILL_AUTHOR_LINE);
+    expect(SNIPPET_RECORD).toContain(SKILL_AUTHOR_LINE);
     expect(INTERACTION_RULES.code_reader).toBe(SNIPPET_RULES);
     expect(CONTEXT_TYPE_REGISTRY.code_reader.interactionRules).toBe(SNIPPET_RULES);
     // Rendered through the composition as the body of the block.
@@ -142,8 +138,8 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
     // 2.1.96: the old "changes nothing" invariant is gone; the one admissible write is a project skill package.
     expect(prompt).not.toContain('You change nothing');
     expect(prompt).toContain("The one thing you may write is a package of this project's own skills, with update_skill_file");
-    // Deferred to u3: the skill-author line is not rendered yet.
-    expect(prompt).not.toContain('skill-author');
+    // 2.1.96 (M62 `z88ybqlk`): a request for a project skill goes to the skill-author skill.
+    expect(prompt).toContain(`never with an edit.${SKILL_AUTHOR_LINE}\n\nNo chaining:`);
   });
 
   it('[entity:szablon-tooling-code-tools] the code-tools line of <tooling> is the template verbatim, derived from the mounted server', () => {

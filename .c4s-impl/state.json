@@ -1,5 +1,5 @@
 {
-  "iteration": 12,
+  "iteration": 16,
   "systemVerified": false,
   "errors": 0,
   "conventions": [
@@ -43,7 +43,7 @@
       "units": [
         "u3-skill-author-in-code-reader"
       ],
-      "startCommit": null
+      "startCommit": "d0d3130f7caf94be327090ebbb96c769c0a8dc26"
     }
   ],
   "units": [
@@ -690,15 +690,35 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u3-skill-author-in-code-reader/p1-m52-skill-author",
+          "layers": [
+            "M52",
+            "M62",
+            "skill-author"
+          ],
+          "slugs": [
+            "szablon-interaction-context-code-reader",
+            "ac-skill-skill-author-jest-na-listingu-w"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "d0d3130f7caf94be327090ebbb96c769c0a8dc26",
+      "baseCommit": "d0d3130f7caf94be327090ebbb96c769c0a8dc26",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "jobs": []
+      "jobs": [],
+      "lastUncovered": 0,
+      "lastBlocking": 0
     }
   ],
   "entityTypes": [

@@ -521,6 +521,9 @@ describe('the single-slot envelope — c4s-plugin-writing-style-author', () => {
  * `plugins/modules/c4s-plugin-skill-author.md`). Its one contribution is the
  * `skill-author` skill, narrowed to `['chat', 'patch']` — the two context types
  * that mount `spec-skill-tools`, the server of the only tool it writes with.
+ * 2.1.96 (pkg `0n9pjl9k`): the narrowing gains `code_reader`, whose row now
+ * mounts `spec-skill-tools` too; the envelope declares `^2.3.0`, so the loader
+ * keeps the entry (M33 `tdap83ol`).
  *
  * Driven through the real loader against the real `plugins/` tree, like every
  * envelope above: the claim is about discovery and the per-context listing, not
@@ -538,7 +541,7 @@ describe('the single-slot envelope — c4s-plugin-skill-author', () => {
 
   let registry: PluginRegistryImpl;
   let tmp: string;
-  const listingIn = (contextType: 'chat' | 'brief' | 'patch' | 'ask'): string[] =>
+  const listingIn = (contextType: 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader'): string[] =>
     new SkillResolver(skillRegistryWith(registry, tmp), tmp)
       .resolveForContext(contextType)
       .listing.map((s) => s.slug);
@@ -561,8 +564,19 @@ describe('the single-slot envelope — c4s-plugin-skill-author', () => {
     const contributed = registry.listSkills().filter((s) => s.slug === SKILL);
     expect(contributed).toHaveLength(1);
     expect(contributed[0].scope).toBe('contextual');
-    expect(contributed[0].contextTypes).toEqual(['chat', 'patch']);
+    expect(contributed[0]?.contextTypes).toEqual(['chat', 'patch', 'code_reader']);
     expect(contributed[0].content).toContain('update_skill_file');
+  });
+
+  it('[ac:ac-skill-skill-author-jest-na-listingu-w] skill-author is on the listing of a code_reader turn', () => {
+    // The envelope names code_reader under a ^2.3.0 range, so the loader kept the entry
+    // (below 2.3.0 it would be skipped with a warning, M33 `tdap83ol`) and the
+    // resolver lists it in a code_reader turn.
+    expect(registry.listSkills().filter((s) => s.slug === SKILL)).toHaveLength(1);
+    expect(listingIn('code_reader')).toContain(SKILL);
+    // Still not in brief or ask: the narrowing is active, not a default.
+    expect(listingIn('brief')).not.toContain(SKILL);
+    expect(listingIn('ask')).not.toContain(SKILL);
   });
 
   it('[ac:pkg-skill-author-listed-in-chat] skill-author is on the listing of a chat turn', () => {

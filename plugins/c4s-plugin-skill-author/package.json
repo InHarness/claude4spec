@@ -1,7 +1,7 @@
 {
   "name": "@inharness-ai/c4s-plugin-skill-author",
   "version": "2.1.9",
-  "description": "claude4spec builtin envelope contributing the `skill-author` contextual skill — the methodology for writing the project's own skills (agent instructions in the project's `skills` root), written only through `update_skill_file`. Contributes NO entity type and exactly one slot (host API 2.0.0).",
+  "description": "claude4spec builtin envelope contributing the `skill-author` contextual skill — the methodology for writing the project's own skills (agent instructions in the project's `skills` root), written only through `update_skill_file`. Contributes NO entity type and exactly one slot (host API 2.3.0).",
   "private": true,
   "type": "module",
   "exports": {
