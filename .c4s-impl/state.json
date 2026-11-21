@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 4,
   "systemVerified": false,
   "errors": 0,
   "conventions": [
@@ -29,7 +29,7 @@
         "u1-peer-gate",
         "u4-codebase-without-writing-style"
       ],
-      "startCommit": null
+      "startCommit": "e00c1d69b98b144e181ca5c3d4dd294bac8361da"
     },
     {
       "n": 2,
@@ -107,15 +107,35 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u1-peer-gate/p1-l15-l15",
+          "layers": [
+            "L15"
+          ],
+          "slugs": [
+            "ac-w-turze-peera-narzedzie-klasy-plan-je",
+            "ac-w-turze-peera-narzedzie-klasy-write-j",
+            "ac-serwer-spec-skill-tools-jest-zamontow",
+            "m44-requires-m05"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "e00c1d69b98b144e181ca5c3d4dd294bac8361da",
+      "baseCommit": "e00c1d69b98b144e181ca5c3d4dd294bac8361da",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
-      "jobs": []
+      "jobs": [],
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "u4-codebase-without-writing-style",
@@ -657,5 +677,6 @@
       "version": 1
     }
   ],
-  "entityParts": []
+  "entityParts": [],
+  "baselineGreen": true
 }

@@ -100,6 +100,26 @@ export function rowOperationClasses(row: ContextTypeRow): ReadonlySet<OperationC
   return new Set(row.operationClasses === 'all' ? ALL_OPERATION_CLASSES : row.operationClasses);
 }
 
+/** 2.1.96 (M44 `3f5ej79s`) — what a peer turn's `Klasy operacji` are narrowed to: a consultation answers, it does not write. */
+export const PEER_TURN_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'plan'];
+
+/**
+ * 2.1.96 (M44 `3f5ej79s`, `uovohiu4`) — the classes the profile gate admits in ONE
+ * turn. Outside a peer turn: the row's `Klasy operacji`. In a peer turn (a turn of
+ * a thread founded as a consultation thread, M05 `6vum1iqz` — the registry reads
+ * the thread's origin, not its value) the row's classes are narrowed, beyond the
+ * row's declaration, to their intersection with {`read`, `plan`}. The narrowing
+ * adds nothing: a row without `plan` does not get it in a peer turn.
+ */
+export function turnOperationClasses(
+  row: ContextTypeRow,
+  turn: { peerTurn?: boolean } = {},
+): ReadonlySet<OperationClass> {
+  const classes = rowOperationClasses(row);
+  if (turn.peerTurn !== true) return classes;
+  return new Set(PEER_TURN_OPERATION_CLASSES.filter((c) => classes.has(c)));
+}
+
 /** `Grupy wbudowane` as the groups the row adds to the turn's deny union. */
 export function rowBuiltinGroups(row: ContextTypeRow): ToolGroup[] {
   if (row.builtinGroups === 'none') return [];
@@ -182,8 +202,9 @@ export class ContextTypeRegistryError extends Error {
 /**
  * M44 `8rnqx0vu` — the start-up check. For the capability set of every project
  * type: exactly one value with `default`; at most one with `consultation`; that
- * one admits only `read`/`plan`, does not name the consultation server and has a
- * pinned or unavailable posture; every `own` composition names an existing
+ * one does not name the consultation server and has a pinned or unavailable
+ * posture (2.1.96: its `Klasy operacji` are no longer checked here — the peer-turn
+ * profile gate narrows them at run time); every `own` composition names an existing
  * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group —
  * its `Grupy wbudowane` is neither `wszystkie` nor a set naming `delegation`
  * (2.1.95). These are construction invariants, not acceptance criteria — a user
@@ -210,15 +231,9 @@ export function validateContextTypeRegistry(
         `expected at most one value with entry "consultation", found ${consultations.map((r) => r.value).join(', ')}`,
       );
     }
+    // 2.1.96: no check of the consultation value's `Klasy operacji` — a peer turn's
+    // classes are narrowed at run time by the profile gate (`turnOperationClasses`).
     for (const row of consultations) {
-      const classes = row.operationClasses === 'all' ? ALL_OPERATION_CLASSES : row.operationClasses;
-      const outside = classes.filter((c) => c !== 'read' && c !== 'plan');
-      if (outside.length > 0) {
-        throw new ContextTypeRegistryError(
-          type.slug,
-          `consultation value "${row.value}" admits operation classes outside {read, plan}: ${outside.join(', ')}`,
-        );
-      }
       if (row.servers.includes(CONSULTATION_SERVER)) {
         throw new ContextTypeRegistryError(
           type.slug,

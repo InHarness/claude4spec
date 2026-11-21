@@ -14,7 +14,9 @@
  *   one. On a name collision a base-set or row-named server built by the handler
  *   wins: its pool factory is never built.
  * - **The profile gate** filters the tools by the row's `Klasy operacji` and
- *   drops a server left with no tools.
+ *   drops a server left with no tools. In a peer turn (2.1.96) those classes are
+ *   first narrowed to their intersection with {`read`, `plan`}
+ *   ({@link turnOperationClasses}), so a write tool is cut whatever the row says.
  *
  * Pure: one function, one result, shared by the `<tooling>` inventory and by
  * every `adapter.execute`, so the set the model is told about and the set it is
@@ -27,7 +29,7 @@ import { RUN_TOOLS_SERVER, runToolsMountCondition } from '../mcp/run-tools.js';
 import { TRANSAGENT_TOOLS_SERVER, transagentToolsMountCondition } from '../mcp/transagent-tools.js';
 import { PLAN_TOOLS_SERVER, planToolsMountCondition } from '../mcp/plan-tools.js';
 import { CODE_TOOLS_SERVER, codeToolsMountCondition } from '../mcp/code-tools.js';
-import { rowOperationClasses } from './context-types/registry.js';
+import { turnOperationClasses } from './context-types/registry.js';
 import { BASE_SERVER_SET, POOL, rowTakesPool, type ContextTypeRow } from './context-types/row.js';
 
 export interface TurnServerEntry {
@@ -43,6 +45,12 @@ export interface TurnMountContext {
   parentThreadId: string | null;
   /** 2.1.89 (L19 `Moduł wymaga`): the project's capability set. Absent (rigs) = every module mounted. */
   capabilities?: ReadonlySet<string>;
+  /**
+   * 2.1.96 (M44 `3f5ej79s`, M05 `6vum1iqz`): a turn of a thread founded as a
+   * consultation thread. The profile gate narrows the row's `Klasy operacji` to
+   * their intersection with {`read`, `plan`}. Absent = not a peer turn.
+   */
+  peerTurn?: boolean;
 }
 
 /**
@@ -121,5 +129,5 @@ export function assembleTurnMcpServers(args: {
     ...args.buildPool(poolSelector(args.row, named, new Set([...handlerNames, ...blocked]))),
     ...handlerEntries,
   ];
-  return gateServers(rowOperationClasses(args.row), merged, args.pluginServerNames, args.overlayServerNames);
+  return gateServers(turnOperationClasses(args.row, args.turn), merged, args.pluginServerNames, args.overlayServerNames);
 }

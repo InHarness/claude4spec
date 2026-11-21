@@ -11,3 +11,6 @@
 
 ## setup — tests
 - Tests never run locally: unit verifiers verify statically (read the test bodies, `npm run typecheck`); the full `npm test` + `npm run test:e2e` runs once, through env-runner, at system verification.
+
+## loop — baseline
+- `baselineGreen = true` without a new suite run: the app code at the branch base (69991071f) is identical to 13044df96 (`src/`, `plugins/`, `tests/` unchanged), whose full `npm test` + `npm run test:e2e` were green in env-runner at the 2.1.93→2.1.95 system verification (PR #62). Since then only spec commits landed.

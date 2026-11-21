@@ -622,6 +622,14 @@ export async function runAgentTurn(
   // POST /api/chat. (Today only `ask` forces; the rest follow the thread flag.)
   // 2.1.88 (M44 `3f5ej79s`): the row's `Postura` — pinned forces its value, unavailable is off.
   const planMode = effectivePlanMode(ctx, thread.planMode);
+  /**
+   * A PEER turn — any turn of a thread founded as a consultation thread
+   * (`chat_thread.consultation`, M05 `6vum1iqz`), whatever its value. It follows
+   * the turn's origin, not the value. 2.1.88 (M05 `057mv7pz`): it switches
+   * background tasks off; 2.1.96 (M44 `3f5ej79s`, `m44-requires-m05`): the
+   * profile gate narrows the row's `Klasy operacji` to {`read`, `plan`} for it.
+   */
+  const peerTurn = deps.chatService.isConsultationThread(thread.id);
 
   const adapter = createAdapter(TURN_ARCHITECTURE);
   const emitter = new EventEmitter();
@@ -1698,11 +1706,12 @@ export async function runAgentTurn(
       /**
        * The pool (`buildMcpServers`, `strict`: this is the mount, where a repeat
        * instance is fatal) is narrowed by the row before any factory runs; the
-       * profile gate filters by the row's `Klasy operacji` inside the same call.
+       * profile gate filters by the row's `Klasy operacji` inside the same call
+       * (2.1.96: narrowed to {`read`, `plan`} in a peer turn).
        */
       return assembleTurnMcpServers({
         row: ctx,
-        turn: { parentThreadId: thread.parentThreadId ?? null, capabilities: deps.capabilities },
+        turn: { parentThreadId: thread.parentThreadId ?? null, capabilities: deps.capabilities, peerTurn },
         buildPool: (include) => deps.pluginHost.buildMcpServers({ strict: true, include }),
         handlerServers,
         pluginServerNames,
@@ -1752,11 +1761,9 @@ export async function runAgentTurn(
      */
     /**
      * 2.1.88 (M05 `057mv7pz`): beyond the row's `Zadania w tle`, the switch also
-     * covers a PEER turn — any turn of a thread founded as a consultation thread
-     * (`chat_thread.consultation`), whatever its value. It follows the turn's
-     * origin, so the same value in a thread a user opened keeps its row's policy.
+     * covers a PEER turn (`peerTurn`, resolved above from the thread's origin), so
+     * the same value in a thread a user opened keeps its row's policy.
      */
-    const peerTurn = deps.chatService.isConsultationThread(thread.id);
     const backgroundTasksDisallowed =
       ctx.backgroundTasks === 'disabled' || thread.parentThreadId != null || peerTurn || shellDenied;
 

@@ -11,6 +11,8 @@ import {
   effectivePlanMode,
   projectContextTypeRows,
   rowBuiltinGroups,
+  rowOperationClasses,
+  turnOperationClasses,
   validateContextTypeRegistry,
 } from './context-types/registry.js';
 import type { ContextTypeRow } from './context-types/row.js';
@@ -73,14 +75,21 @@ function handlerServers(): Record<string, () => McpServerFactory> {
 
 function assemble(
   row: ContextTypeRow,
-  opts: { parent?: string | null; extra?: ReadonlyArray<readonly [string, string[]]>; plugin?: string[]; capabilities?: ReadonlySet<string> } = {},
+  opts: {
+    parent?: string | null;
+    extra?: ReadonlyArray<readonly [string, string[]]>;
+    plugin?: string[];
+    capabilities?: ReadonlySet<string>;
+    peerTurn?: boolean;
+    handlers?: Record<string, () => McpServerFactory>;
+  } = {},
 ) {
   const pool = hostPool(opts.extra);
   const out = assembleTurnMcpServers({
     row,
-    turn: { parentThreadId: opts.parent ?? null, capabilities: opts.capabilities },
+    turn: { parentThreadId: opts.parent ?? null, capabilities: opts.capabilities, peerTurn: opts.peerTurn },
     buildPool: pool.buildPool,
-    handlerServers: handlerServers(),
+    handlerServers: { ...handlerServers(), ...opts.handlers },
     pluginServerNames: new Set(opts.plugin ?? []),
   });
   return { out, built: pool.built };
@@ -103,15 +112,53 @@ describe('assembleTurnMcpServers — base set ∪ the row\'s Serwery, owner cond
     }
   });
 
-  it('[ac:ac-serwer-spec-skill-tools-jest-zamontow] spec-skill-tools is mounted in a thread of a value whose row names it, and in no other', () => {
+  it('[ac:ac-serwer-spec-skill-tools-jest-zamontow] spec-skill-tools is mounted in a thread of a value whose row names it, and in no other — outside a peer turn', () => {
+    // The real server's only tool, `update_skill_file`, is a write-class catalog row.
+    const handlers = { 'spec-skill-tools': () => server('spec-skill-tools', ['update_skill_file']) };
     for (const row of CONTEXT_TYPE_ROWS) {
-      expect(names(assemble(row).out).includes('spec-skill-tools'), row.value).toBe(row.servers.includes('spec-skill-tools'));
+      expect(names(assemble(row, { handlers }).out).includes('spec-skill-tools'), row.value).toBe(row.servers.includes('spec-skill-tools'));
     }
-    expect(mounted('chat')).toContain('spec-skill-tools');
-    expect(mounted('patch')).toContain('spec-skill-tools');
-    // A fresh value whose row names it gets it; without the name it does not.
-    const fresh: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.ask, servers: ['spec-skill-tools'] };
-    expect(names(assemble(fresh).out)).toContain('spec-skill-tools');
+    expect(mounted('chat', { handlers })).toContain('spec-skill-tools');
+    expect(mounted('patch', { handlers })).toContain('spec-skill-tools');
+    // A fresh value whose row names it gets it (when its classes admit the write); without the name it does not.
+    const fresh: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, servers: ['spec-skill-tools'] };
+    expect(names(assemble(fresh, { handlers }).out)).toContain('spec-skill-tools');
+    // In a peer turn the same rows do not mount it: the gate leaves it no tool and drops it.
+    for (const ct of ['chat', 'patch'] as const) {
+      expect(mounted(ct, { handlers, peerTurn: true }), `${ct} peer`).not.toContain('spec-skill-tools');
+    }
+    expect(names(assemble(fresh, { handlers, peerTurn: true }).out)).not.toContain('spec-skill-tools');
+  });
+
+  it('[ac:ac-w-turze-peera-narzedzie-klasy-write-j] in a peer turn a write-class tool is cut, although the row admits that class', () => {
+    const chat = CONTEXT_TYPE_REGISTRY.chat;
+    expect(rowOperationClasses(chat).has('write')).toBe(true);
+    // Outside a peer turn the row's `wszystkie` lets the write through …
+    expect(tools(assemble(chat).out, 'reference-tools')).toEqual(['list_tags', 'create_tag']);
+    // … in a peer turn of the same value it is cut, the read stays.
+    const peer = assemble(chat, { peerTurn: true, extra: [['writes-only', ['create_tag']]] }).out;
+    expect(tools(peer, 'reference-tools')).toEqual(['list_tags']);
+    expect(names(peer)).not.toContain('writes-only');
+    expect(peer.flatMap((e) => (e.server.tools ?? []).map((t) => t.name))).not.toContain('create_tag');
+    // The same for a plugin tool without an `operationClass` declaration (class `write`).
+    const plugin = assemble(chat, { peerTurn: true, extra: [['notes-tools', ['notes_list']]], plugin: ['notes-tools'] }).out;
+    expect(names(plugin)).not.toContain('notes-tools');
+    // The effective classes themselves: the intersection with {read, plan}.
+    expect([...turnOperationClasses(chat, { peerTurn: true })].sort()).toEqual(['plan', 'read']);
+    expect(turnOperationClasses(chat, { peerTurn: false })).toEqual(rowOperationClasses(chat));
+  });
+
+  it('[ac:ac-w-turze-peera-narzedzie-klasy-plan-je] in a peer turn a plan-class tool is available when the row admits that class — and the narrowing adds nothing', () => {
+    const handlers = { 'plan-tools': () => server('plan-tools', ['list_tags', 'update_plan']) };
+    // chat (`wszystkie`) and ask (`read`, `plan`) admit `plan`: the tool survives the peer gate.
+    for (const ct of ['chat', 'ask'] as const) {
+      const out = assemble(CONTEXT_TYPE_REGISTRY[ct], { handlers, peerTurn: true }).out;
+      expect(tools(out, 'plan-tools'), ct).toEqual(expect.arrayContaining(['update_plan']));
+    }
+    // A row without `plan` does not get it in a peer turn: the server keeps only its read tool.
+    const readOnly: ContextTypeRow = { ...CONTEXT_TYPE_REGISTRY.chat, operationClasses: ['read'] };
+    expect(tools(assemble(readOnly, { handlers, peerTurn: true }).out, 'plan-tools')).toEqual(['list_tags']);
+    expect([...turnOperationClasses(readOnly, { peerTurn: true })]).toEqual(['read']);
   });
 
   it('[ac:ac-serwer-spoza-zestawu-bazowego-ktorego] a server outside the base set that the row does not name is not mounted — a new value gets the base set only', () => {
@@ -261,7 +308,10 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(() => validateContextTypeRegistry(types, rows(ask))).toThrow(ContextTypeRegistryError); // no default
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...chat, value: 'patch' }))).toThrow(/exactly one/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...ask, value: 'patch' }))).toThrow(/at most one/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, operationClasses: 'all' }))).toThrow(/outside \{read, plan\}/);
+    // 2.1.96 — a consultation value whose `Klasy operacji` reach beyond {read, plan} is no longer refused:
+    // the peer-turn gate narrows them at run time.
+    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, operationClasses: 'all' }))).not.toThrow();
+    expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, operationClasses: ['read', 'write'] }))).not.toThrow();
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, servers: ['c4s-tools'] }))).toThrow(/consultation server/);
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, posture: { kind: 'follow-thread' } }))).toThrow(/pinned or unavailable/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...CONTEXT_TYPE_REGISTRY.brief, promptComposition: { own: [] } }))).toThrow(/no recipe/);
