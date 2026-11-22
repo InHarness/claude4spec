@@ -1,5 +1,5 @@
 import type { TodoItem, UsageStats } from '@inharness-ai/agent-adapters';
-import type { GitCommitStatus, GitPushField, GitSyncField } from './git.js';
+import type { GitCommitStatus, GitConflictKind, GitPushField, GitSyncField } from './git.js';
 import type { DiffOp } from './plugin-host/data-schema.js';
 
 export type { TodoItem, UsageStats };
@@ -624,6 +624,44 @@ export interface ShadowDiffResponse {
    * entity file's payload`.
    */
   before: Record<string, Record<string, Record<string, unknown>>>;
+}
+
+/**
+ * 2.1.98 (dto `shadow-conflict-response`, M56 `m3ygqn8g`) — one conflict hunk:
+ * a region where the master (`ours`) and the shadow (`theirs`) changed the
+ * content differently. `start` holds the 1-based number of the hunk's first
+ * line in each side's version (`base: null` when there is no base — add/add);
+ * `contextBefore` / `contextAfter` hold up to 3 lines of context, never
+ * repeated between hunks.
+ */
+export interface ShadowConflictHunk {
+  start: { ours: number; base: number | null; theirs: number };
+  contextBefore: string[];
+  ours: string[];
+  base: string[];
+  theirs: string[];
+  contextAfter: string[];
+}
+
+/**
+ * 2.1.98 (dto `shadow-conflict-response`, M56 `m3ygqn8g`) — `GET
+ * /api/shadow-conflict`: the conflict preview of one file of one shadow,
+ * computed on the trial merge of HEAD with the shadow's tip. Not reproducible
+ * (`856sq0nw`): it carries the tip and HEAD SHAs it was computed on.
+ */
+export interface ShadowConflictResponse {
+  /** The conflicted file's path, as in the comparison's `conflicts`. */
+  path: string;
+  /** The kind of the file's conflict (M28 `ng0h4t5o`). */
+  kind: GitConflictKind;
+  /** The conflict hunks (`ours` = master, `theirs` = shadow); `[]` when `kind` is not `content`. */
+  hunks: ShadowConflictHunk[];
+  /** The entity's type and slug — only for the file of one entity in a root of kind `entities`. */
+  entity?: { type: string; slug: string };
+  /** The shadow id and the tip SHA the preview was computed on. */
+  shadow: { id: string; tipSha: string };
+  /** The HEAD SHA the preview was computed on. */
+  head: { sha: string };
 }
 
 // --- v0.1.13: Acceptance Criteria ---

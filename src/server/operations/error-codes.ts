@@ -219,6 +219,9 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // repository refuses instead of answering an empty delta.
   SHADOW_NOT_FOUND: 404,
   GIT_UNAVAILABLE: 400,
+  // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
+  // trial merge computed at the read (every path when the merge is clean or unavailable).
+  SHADOW_CONFLICT_NOT_FOUND: 404,
   // M62 code root (2.1.89, `m62l3ops`) — a path outside the root answers as a
   // missing one; an excluded path, a binary file and an unknown ref have their own code.
   CODE_PATH_NOT_FOUND: 404,

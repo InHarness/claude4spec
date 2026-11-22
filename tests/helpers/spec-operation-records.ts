@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1220,6 +1220,28 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
     kodyBledow: ['INVALID_ARGUMENT', 'INDEX_STALE', 'SEARCH_BUDGET_EXCEEDED'],
     narzedzia: { internal: ['reference-tools-search-pages'], mcp: ['c4s-reader-search-pages'] },
+  },
+  // 2.1.98 — the window 2.1.97 → 2.1.98 adds the M56 conflict preview.
+  {
+    slug: 'shadow-conflict',
+    nazwa: 'shadow_conflict',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)',
+      cli: 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)',
+      mcp: 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
+    kodyBledow: ['SHADOW_NOT_FOUND', 'SHADOW_CONFLICT_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
+    narzedzia: {},
   },
   // 2.1.46 — the window 2.1.45 → 2.1.46 adds the M17 shadow comparison.
   {

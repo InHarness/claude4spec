@@ -22,3 +22,10 @@
 
 ## orchestrator — u1 non-blocking review finding
 - rev-0001 (showFile by SHA accepts any revision expression) was a one-line fix, made by the orchestrator before the unit commit per the user's standing instruction to fix findings and run to the end: the path-less branch returns `null` unless the value is a bare object id (`OBJECT_ID`). typecheck green after the fix.
+
+## u2-shadow-conflict-preview-api/p1-l3-l19 — build
+- `computeShadowConflict` (`src/server/services/release-shadow-conflict.ts`) reuses the comparison's `requireShadowRef` / `gitUnavailable`; refusal order: `VALIDATION` (ref, then path) → `GIT_UNAVAILABLE` → `SHADOW_NOT_FOUND` → trial merge → `SHADOW_CONFLICT_NOT_FOUND` (clean, `unsupported`, or path not among `files`) — all before any blob is read. A trial merge `error` on a supported git is a 500, as in the comparison (dev-4601).
+- The split: line matchings base↔ours and base↔theirs (`diff`'s `diffArrays`), a three-way walk; a region is a hunk only when both sides changed it and differently. add/add (no `versions.base`): the regions where ours and theirs differ, `base: []`, `start.base: null`. No region for `kind: 'content'` → one hunk spanning the three whole versions (`3k0yvmrn`). Context per dev-0907.
+- `entity`: set D is the registry roots of kind `entities` (from `resolveShadowDiffScope().registryRoots`, by kind), the layout is M29's `EntityStore.parseRelPath` (so `tags.json` and unknown types carry none); gated by `hasEntities` (L19 `heqel0ut`). Read for every kind, not only `content`.
+- `ShadowConflictResponse` / `ShadowConflictHunk` live in `src/shared/entities.ts` next to `ShadowDiffResponse` (the client of u3 needs them); `kind` reuses `GitConflictKind`.
+- The client side of "master moved between the list and the expansion" is u3's (Not yet); the server half (computed on current SHAs, carries them, a path that left the conflicts gets `SHADOW_CONFLICT_NOT_FOUND`) is built here.

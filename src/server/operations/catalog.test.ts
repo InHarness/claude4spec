@@ -1879,9 +1879,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 93 records has its row (2.1.97: reject_shadow), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(93);
-    expect(byName.size).toBe(93);
+  it('every one of the 94 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(94);
+    expect(byName.size).toBe(94);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2186,6 +2186,44 @@ describe('the 2.1.46 shadow_diff row', () => {
     expect(httpStatusForCode('SHADOW_NOT_FOUND')).toBe(404);
     expect(httpStatusForCode('GIT_UNAVAILABLE')).toBe(400);
     expect(httpStatusForCode('VALIDATION')).toBe(400);
+  });
+});
+
+/**
+ * 2.1.98 — the M56 conflict preview (record `shadow-conflict`): one row,
+ * rendered only by its REST route `GET /api/shadow-conflict`. Its behaviour
+ * (the split into hunks, the refusals, the entity of a conflicted file) is
+ * tested against real repositories next to the route
+ * (`src/server/routes/shadow-conflict.test.ts`).
+ */
+describe('the 2.1.98 shadow_conflict row', () => {
+  it('[entity:shadow-conflict] shadow_conflict: project, direct, read, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-conflict), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / SHADOW_CONFLICT_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each with their REST statuses, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id and the conflicted file\'s path, one target, no budget and no truncation', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('shadow_conflict');
+    const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(op.opClass).toBe('read');
+    expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
+    expect(op.sideEffects).toEqual(['none']);
+    expect(op.idempotent).toBe(true);
+    expect(op.contentInput).toBeUndefined();
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.renderings).toBeUndefined();
+    // `adresowanie`: the shadow id and the conflicted file's path; `krotnosc`: one target.
+    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'path']);
+    // `zachowanie`: refuses before reading the content, never an empty result; no budget, no truncation.
+    expect(op.summary).toContain('refuses before reading the content, never with an empty result');
+    expect(op.summary).toContain('no budget, no truncation');
+    const statuses: Record<string, number> = {
+      SHADOW_NOT_FOUND: 404,
+      SHADOW_CONFLICT_NOT_FOUND: 404,
+      GIT_UNAVAILABLE: 400,
+      VALIDATION: 400,
+    };
+    expect([...op.errorCodes].sort()).toEqual(Object.keys(statuses).sort());
+    expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
+    for (const [code, status] of Object.entries(statuses)) expect(httpStatusForCode(code), code).toBe(status);
   });
 });
 

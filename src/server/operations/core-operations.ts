@@ -2920,6 +2920,41 @@ export function registerCoreOperations(): void {
   });
 
   /**
+   * 2.1.98 — `shadow_conflict` (record `shadow-conflict`, M56 `m3ygqn8g`): the
+   * conflict preview of one file of one shadow — its conflict hunks off the
+   * trial merge of HEAD with the tip computed at the read — rendered only as
+   * the REST route `GET /api/shadow-conflict` (M56's own router) for the
+   * conflict list of the Shadows tab. Owning core:
+   * `ReleaseService.shadowConflict` → `computeShadowConflict`
+   * (`release-shadow-conflict.ts`). Read-only, no repository lock, no budget
+   * and no truncation (its one channel renders the whole preview); refuses
+   * before reading the file's content, never with an empty result. Addressed
+   * by the shadow id and the conflicted file's path; one target. The `n/a`
+   * reasons are the record's `powody`, verbatim.
+   */
+  registerRow({
+    name: 'shadow_conflict',
+    summary:
+      "The conflict hunks of one file from the trial merge of a shadow with the master — the base, master (ours) and shadow (theirs) lines of each region where both changed the content differently; a conflict that is not a content conflict carries its kind alone. Addressed by the shadow id and the conflicted file's path; refuses before reading the content, never with an empty result; no budget, no truncation.",
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {
+      ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
+      path: z.string().describe("The conflicted file's path, as in the comparison's conflicts."),
+    },
+    errorCodes: ['SHADOW_NOT_FOUND', 'SHADOW_CONFLICT_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: na(SHADOW_DIFF_UI_ONLY),
+      cli: na(SHADOW_DIFF_UI_ONLY),
+      mcp: na(SHADOW_DIFF_UI_ONLY),
+      rest: direct(),
+    },
+  });
+
+  /**
    * 2.1.47 — `accept_shadow` (record `accept-shadow`, M17 `aae2vgem`): a shadow
    * merged into the master and ended as a new release in one step, rendered
    * only as the REST route `POST /api/shadow-accept` (M17's third own router)

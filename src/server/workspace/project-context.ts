@@ -94,6 +94,7 @@ import { releasesRouter } from '../routes/releases.js';
 import { shadowDiffRouter } from '../routes/shadow-diff.js';
 import { shadowAcceptRouter } from '../routes/shadow-accept.js';
 import { shadowRejectRouter } from '../routes/shadow-reject.js';
+import { shadowConflictRouter } from '../routes/shadow-conflict.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
 import { GitService } from '../services/git.js';
 import { gitRouter } from '../routes/git.js';
@@ -1984,6 +1985,8 @@ async function buildInner(
   if (mounted('M56')) router.use('/shadow-accept', shadowAcceptRouter(releaseService, ws));
   // 2.1.97 (M56 2obw0p2u): the shadow rejection — its own router, its own prefix.
   if (mounted('M56')) router.use('/shadow-reject', shadowRejectRouter(releaseService));
+  // 2.1.98 (M56 2obw0p2u): the conflict preview — its own router, its own prefix.
+  if (mounted('M56')) router.use('/shadow-conflict', shadowConflictRouter(releaseService));
   // 0.1.123: on a successful checkout, reuse the same invalidate path as a
   // context-defining config change — no new M31 reload machinery needed.
   // 2.1.10 (M31 ic35jwy6): the same reload after a sync that moved HEAD

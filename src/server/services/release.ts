@@ -18,6 +18,7 @@ import type {
   RawDeltaEntityChange,
   Release,
   ReleaseCountBreakdown,
+  ShadowConflictResponse,
   ShadowDiffResponse,
   ShadowRejectResponse,
   ReleaseDetail,
@@ -68,6 +69,7 @@ import {
 } from './git-two-state-delta.js';
 import type { FileDiff } from './file-serializer.js';
 import { computeShadowDiff, gitUnavailable, requireShadowRef, type ShadowDiffScope } from './release-shadow-diff.js';
+import { computeShadowConflict, requireConflictPath } from './release-shadow-conflict.js';
 import {
   acceptShadow as acceptShadowImpl,
   AcceptedReleaseCommittedError,
@@ -1244,6 +1246,46 @@ export class ReleaseService {
         scope: () => this.resolveShadowDiffScope(),
       },
       ref,
+    );
+  }
+
+  /**
+   * 2.1.98 (M56 `m3ygqn8g`, spec-operation `shadow-conflict`): the conflict
+   * preview of the file `path` of the shadow `ref` — its conflict hunks off the
+   * trial merge computed at the moment of the read. Git only: no git service,
+   * git off or no repository is `GIT_UNAVAILABLE`. Read-only, no repository
+   * lock. The refusals and the split are `computeShadowConflict`'s
+   * (`release-shadow-conflict.ts`); this method hands it the git primitives
+   * and the entity of a conflicted file: set D (M56 `n8q4uesw`) — the roots
+   * of kind `entities` of the registry, read by KIND — mapped by M29's
+   * entity-file layout (`EntityStore.parseRelPath`), and empty without the
+   * capability `entities` (`heqel0ut`).
+   */
+  async shadowConflict(ref: unknown, path: unknown): Promise<ShadowConflictResponse> {
+    const gitService = this.gitService;
+    if (!gitService) {
+      requireShadowRef(ref);
+      requireConflictPath(path);
+      throw gitUnavailable();
+    }
+    return computeShadowConflict(
+      {
+        git: gitService,
+        entityOf: (abs) => {
+          const entityStore = this.entityStore;
+          if (!this.hasEntities || !entityStore) return null;
+          for (const root of this.resolveShadowDiffScope().registryRoots) {
+            if (root.kind !== 'entities') continue;
+            const rel = nodePath.relative(root.dir, abs);
+            if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) continue;
+            const parsed = entityStore.parseRelPath(rel.split(nodePath.sep).join('/'));
+            if (parsed) return parsed;
+          }
+          return null;
+        },
+      },
+      ref,
+      path,
     );
   }
 

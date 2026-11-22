@@ -1,5 +1,5 @@
 {
- "iteration": 3,
+ "iteration": 6,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -15,7 +15,7 @@
    "units": [
     "u2-shadow-conflict-preview-api"
    ],
-   "startCommit": null
+   "startCommit": "f59c09c82e9e0fe66b2db0a3b88f973aa0a68d22"
   },
   {
    "n": 3,
@@ -451,13 +451,51 @@
     }
    ],
    "wave": 2,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "u2-shadow-conflict-preview-api/p1-l3-l19",
+     "layers": [
+      "L3",
+      "L4",
+      "L13",
+      "L19"
+     ],
+     "slugs": [
+      "shadow-conflict",
+      "get-api-shadow-conflict",
+      "shadow-conflict-response",
+      "ac-get-api-shadow-conflict-bez-path-zwra",
+      "ac-get-api-shadow-conflict-dla-cienia-sc",
+      "ac-get-api-shadow-conflict-dla-pliku-enc",
+      "ac-get-api-shadow-conflict-dla-pliku-enc-2",
+      "ac-get-api-shadow-conflict-dla-pliku-kor",
+      "ac-get-api-shadow-conflict-dla-pliku-z-k",
+      "ac-get-api-shadow-conflict-z-nieznanym-r",
+      "ac-get-api-shadow-conflict-ze-sciezka-sp",
+      "ac-hunk-get-api-shadow-conflict-niesie-w",
+      "ac-hunk-get-api-shadow-conflict-niesie-w-2",
+      "ac-hunk-get-api-shadow-conflict-niesie-w-3",
+      "ac-hunk-get-api-shadow-conflict-niesie-w-4",
+      "ac-konflikt-add-add-hunk-get-api-shadow",
+      "ac-konflikt-modyfikacja-usuniecie-get-ap",
+      "ac-konflikt-modyfikacja-usuniecie-get-ap-2",
+      "ac-linia-w-tresci-pliku-w-konflikcie-nie",
+      "ac-przy-git-off-get-api-shadow-conflict",
+      "ac-w-projekcie-bez-mozliwosci-entities-g"
+     ],
+     "status": "implemented",
+     "rounds": 1,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "f59c09c82e9e0fe66b2db0a3b88f973aa0a68d22",
+   "baseCommit": "f59c09c82e9e0fe66b2db0a3b88f973aa0a68d22",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 1
    },
    "jobs": []
   },

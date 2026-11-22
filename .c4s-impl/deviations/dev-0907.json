@@ -1,0 +1,15 @@
+{
+  "id": "dev-0907",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "u2-shadow-conflict-preview-api/m3ygqn8g",
+  "slugs": [
+    "shadow-conflict-response"
+  ],
+  "text": "M56 m3ygqn8g: a hunk carries up to 3 lines of context before and after, and a gap between hunks shorter than 6 lines goes once into the previous hunk's context-after. Two points are not settled: (1) whose version the context lines come from — between two hunks the three versions can differ (a change of one side alone sits there, or the sides number lines differently); (2) whether the whole gap goes into contextAfter (up to 5 lines, more than 'up to 3') or only 3 of its lines. Assumed: context is read off the master's version (`ours`), and a gap shorter than 6 lines goes whole into the previous hunk's contextAfter, with the next hunk's contextBefore empty. Suggest the section name the version and the length of the merged context.",
+  "assumption": "ASSUMPTION:dev-0907 — context lines are taken from the master's version (`ours`), and a gap shorter than 6 lines goes whole into the previous hunk's contextAfter (which may then hold up to 5 lines).",
+  "unit": "u2-shadow-conflict-preview-api",
+  "portion": "u2-shadow-conflict-preview-api/p1-l3-l19",
+  "sent": true,
+  "patchPath": "2-1-97-to-2-1-98-u2-shadow-conflict-preview-api-m3ygqn8g-m56-m3ygqn8g-a-hunk-carries-up-to-3-line.md"
+}
