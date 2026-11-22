@@ -451,7 +451,8 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
     expect(router).toMatch(/ref: z\.string\(\)\.min\(1\)\.optional\(\)\.catch\(undefined\)/);
     expect(router).toMatch(/validateSearch: releasesSearch/);
     expect(router).toMatch(/useLocation\(\{ select: \(l\) => l\.state\.__TSR_key \}\)/);
-    expect(router).toMatch(/<ReleasesPage tab=\{tab\} shadowRef=\{ref\} visit=\{visit\} \/>/);
+    // 2.1.97: the props sit one per line since the route also passes `onClearShadowRef` (u4).
+    expect(router).toMatch(/<ReleasesPage\s+tab=\{tab\}\s+shadowRef=\{ref\}\s+visit=\{visit\}[\s\S]*?onClearShadowRef=\{[\s\S]*?\/>/);
   });
   describe('states arising under an open tab (git:status-changed refetches the list and the delta)', () => {
     it('[entity:releases-list] the list empties under an open tab (no `ref`) → "Shadows — none", the previous delta gone', async () => {
