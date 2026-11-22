@@ -19,6 +19,10 @@ import {
   refactorFrontmatter,
   refactorBody,
 } from './refactor-template.js';
+import {
+  WORKFLOW_IMPLEMENTER_FRONTMATTER,
+  workflowImplementerBody,
+} from './workflow-implementer-template.js';
 
 export type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } from './types.js';
 
@@ -70,6 +74,15 @@ export function renderBriefImplementerSkill(ctx: ExternalSkillContext): string {
 
 export function renderRefactorSkill(ctx: ExternalSkillContext): string {
   return refactorFrontmatter(ctx) + '\n' + refactorBody(ctx);
+}
+
+/**
+ * 2.1.99 (M22 `xu6wkpw8`, `pky5t1o1`): the fourth renderer — `c4s-workflow-implementer`.
+ * Its place in the skill set (`SkillSlug`, `SKILL_META`, the `briefs` condition)
+ * comes with the source-project unit; here it is the renderer alone.
+ */
+export function renderWorkflowImplementerSkill(ctx: ExternalSkillContext): string {
+  return WORKFLOW_IMPLEMENTER_FRONTMATTER + '\n' + workflowImplementerBody(ctx);
 }
 
 interface SkillMeta {

@@ -6,6 +6,7 @@ import {
   renderSpecReaderSkill,
   renderBriefImplementerSkill,
   renderRefactorSkill,
+  renderWorkflowImplementerSkill,
   buildExternalSkillContext,
   buildExternalSkillsBundle,
   writeFileSet,
@@ -39,6 +40,7 @@ describe('renderers', () => {
       'c4s-spec-reader': renderSpecReaderSkill(FIXTURE_CTX),
       'c4s-brief-implementer': renderBriefImplementerSkill(FIXTURE_CTX),
       'c4s-refactor': renderRefactorSkill(FIXTURE_CTX),
+      'c4s-workflow-implementer': renderWorkflowImplementerSkill(FIXTURE_CTX),
     };
     for (const [name, body] of Object.entries(outputs)) {
       expect(body, name).toContain(IDENTITY);
@@ -296,7 +298,8 @@ describe('writeFileSet', () => {
 // c4s-spec-reader body. The page sections below are the spec page
 // `modules/m22-external-skills/c4s-spec-reader.md` at release 2.1.14, verbatim
 // (2.1.58: `sws0pnrn` with the third neighbouring code, `zvd7wn4t` with the
-// WORKSPACE_NOT_REGISTERED paragraph)
+// WORKSPACE_NOT_REGISTERED paragraph; 2.1.99: `h4vfz91m` sends the user to
+// Settings → External Skills)
 // (placeholders `<publicUrl>` / `<id>` unsubstituted); the renderer emits them
 // 1:1 with the placeholders substituted.
 // ---------------------------------------------------------------------------
@@ -304,7 +307,7 @@ describe('writeFileSet', () => {
 const SPEC_READER_PAGE_2_1_14: Record<string, string> = {
   "coz7bila": "This skill is bound to one claude4spec specification project — every `c4s` command below carries its identity (`--server '<publicUrl>' --project '<id>'`), so it works from any cwd, including a foreign code repo whose pages reference this spec's entities. Do NOT `cd` into the spec repo; the identity is baked in, not derived from cwd.\n\n**CLI-only — no filesystem fallback.** Every command below goes through `c4s`. If `c4s` isn't installed, STOP and ask the user to install it — never read the spec repo's pages or entity files directly.",
   "sws0pnrn": "Every `c4s` command in this skill talks to a running `npx @inharness-ai/claude4spec` server. There is no filesystem-scoped subset: since 0.2.13 the CLI opens no database and reads no specification file, so reading a brief, listing entities and running an agent turn all fail the same way when the server is down.\n\n`SERVER_NOT_RUNNING` **(exit 8) from any command — stop.** Ask the user to start the server, and wait. Do not start one yourself (a CLI-spawned server is an unsupervised second process on the user's machine), and do not work around the failure by reading or writing the spec repo's files by hand — that is the thing this skill exists to prevent, and the reason it is CLI-only.\n\nThree neighbouring codes mean something else, and starting a server will not fix any of them: `SERVER_NOT_RECOGNIZED` (something is listening, but it is not claude4spec), `PROJECT_NOT_IN_WORKSPACE` (the server is fine, but it does not serve this skill's project — see \"Stale address\" below) and `WORKSPACE_NOT_REGISTERED` (the project lies in a workspace home directory this machine has never registered). Report those as they are.",
-  "h4vfz91m": "`PROJECT_NOT_IN_WORKSPACE` means the server at `<publicUrl>` does not serve the project `<id>` — the address baked into this skill is stale. **Stop and ask the user to regenerate this skill** (Settings → External Integrations, or `c4s install-skills`). Do not guess another `--project` or `--server` value.",
+  "h4vfz91m": "`PROJECT_NOT_IN_WORKSPACE` means the server at `<publicUrl>` does not serve the project `<id>` — the address baked into this skill is stale. **Stop and ask the user to regenerate this skill** (Settings → External Skills, or `c4s install-skills`). Do not guess another `--project` or `--server` value.",
   "t8xj5140": "Install `claude4spec` (Node 20+) and use the `c4s` CLI. Subcommand names match XML tag names 1:1 — append `--server '<publicUrl>' --project '<id>'` to every command below.\n\n| XML tag | CLI equivalent |\n|---------|----------------|\n| `<inline_mention type=\"endpoint\" slug=\"X\"/>` | `c4s inline_mention --type endpoint --slug X --server '<publicUrl>' --project '<id>'` |\n| `<single_element type=\"dto\" slug=\"X\"/>` | `c4s single_element --type dto --slug X --server '<publicUrl>' --project '<id>'` |\n| `<element_list type=\"endpoint\" slugs=\"a,b,c\"/>` | `c4s element_list --type endpoint --slugs a,b,c --server '<publicUrl>' --project '<id>'` |\n| `<tagged_list type=\"dto\" tags=\"auth\" filter=\"and\"/>` | `c4s tagged_list --type dto --tags auth --filter and --server '<publicUrl>' --project '<id>'` |\n| `<tagged_list_mixed tags=\"public\"/>` | `c4s tagged_list_mixed --tags public --server '<publicUrl>' --project '<id>'` |",
   "foj9tbk4": "```sh\nc4s resolve some-page.md --server '<publicUrl>' --project '<id>'                # writes markdown with tags expanded inline\nc4s resolve some-page.md --format json --server '<publicUrl>' --project '<id>'   # writes { content, resolved: [...] }\n```\n\nThis is a RENDER convenience, and the only surface that still offers it. It takes a path to a markdown file **you already have** — a page in the repo you are working in, for instance. It is not how you read the specification's own pages, and there is no MCP equivalent: expanding a tag pastes the entity's payload over the reference, and the reference is the more useful half. To read a spec page, ask for it with `get-page` (tags stay unexpanded) and follow the embeds you care about by slug (`c4s single_element --type <t> --slug <s>`).",
   "dw3xlkgn": "A whole page is often more than you need. Pages are addressed by the full key `(rootId, path)` — the same relative path can exist in several roots, so `--root-id` is required and there is no silent fallback. Sections are addressed by `anchor` alone (globally unique), so section commands take no root.\n\nThe normal path from \"I have a phrase\" to \"I have the text\" is TWO commands, not three — a search hit already carries the anchor, so there is nothing to look up in between:\n\n```sh\nc4s search-pages --query \"<phrase>\" --server '<publicUrl>' --project '<id>'   # hits carry an anchor\nc4s get-sections --anchors a,b,c --server '<publicUrl>' --project '<id>'      # bodies of several sections in ONE call\n```\n\nFetch sections in **batches** — `get-sections` takes a comma-separated list and returns `{ results: [...] }` in input order. An unknown anchor comes back as an error **inside its own item**, so one bad anchor does not lose the other sections. Asking anchor-by-anchor costs one command per section for no benefit.\n\nTo see what a page contains before pulling any of it, ask for its outline. It comes back as a tree in document order — a table of contents — and every node carries the section's anchor, its heading, its level and the size of its own body, so you can pick exactly the anchors worth fetching:\n\n```sh\nc4s get-page-outline --root-id pages --path some/page.md --server '<publicUrl>' --project '<id>'\nc4s list-pages --root-id pages [--prefix modules/] --server '<publicUrl>' --project '<id>'\n```\n\nWhole page, when you really want all of it:\n\n```sh\nc4s get-page --root-id pages --path some/page.md --server '<publicUrl>' --project '<id>'\n```\n\nThe page comes back as **structure**, not as one text: `{ rootId, path, hash, frontmatter?, preamble?, results[] }`. Each item of `results` is one section — `anchor`, `heading_text`, `heading_level`, `body` — in document order. The anchor is a field, so you pass it straight to `get-sections`; `body` holds neither the anchor line nor the heading line. `frontmatter.raw` is the frontmatter verbatim and `frontmatter.fields` its parsed keys (absent when the YAML does not parse); `preamble` is the text above the first heading. `hash` is what a write expects. Add `--format text` to get the page assembled back into markdown for reading.\n\nXML tags in `body` are left untouched — the tag is the edge to another entity, so expanding it would replace a link with a payload. Resolve the tags you care about with the commands above. On a page over the response budget, some items come back with `truncated: true` and no `body`, and `message` names their anchors — fetch those with `get-sections`. There is no line window on `get-page`: to continue a cut read, go through `get-page-outline` and `get-sections`.",
@@ -368,9 +371,10 @@ describe('M22 shared renderer blocks (2.1.14)', () => {
     'c4s-spec-reader': renderSpecReaderSkill,
     'c4s-brief-implementer': renderBriefImplementerSkill,
     'c4s-refactor': renderRefactorSkill,
+    'c4s-workflow-implementer': renderWorkflowImplementerSkill,
   } as const;
 
-  it('[section:m22dserv] all three renderers carry the same "Server required" block, the same ctx-parameterized "Stale address" block and the quoted identity on every c4s command', () => {
+  it('[section:m22dserv] [section:k2neuedv] all four renderers carry the same "Server required" block, the same ctx-parameterized "Stale address" block and the quoted identity on every c4s command', () => {
     const identity = `--server '${LEAK_CTX.publicUrl}' --project '${LEAK_CTX.id}'`;
     expect(skillIdentity(LEAK_CTX)).toBe(identity);
     for (const [name, render] of Object.entries(renderers)) {
@@ -524,5 +528,107 @@ description: Read claude4spec specification entities (endpoints, DTOs, tables, A
 
   it('[section:zvd7wn4t] "Errors" sends a stale address to regeneration and a spec-side failure to the user', () => {
     expectSectionVerbatim('zvd7wn4t');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2.1.99 (M22 `pky5t1o1`, `jegk03ql`, `k2neuedv`, `m22dortg`) — the fourth
+// renderer, `c4s-workflow-implementer`, and the shared blocks over four skills.
+// ---------------------------------------------------------------------------
+
+describe('M22 set of four renderers (2.1.99)', () => {
+  const RENDERERS = {
+    'c4s-spec-reader': renderSpecReaderSkill,
+    'c4s-brief-implementer': renderBriefImplementerSkill,
+    'c4s-refactor': renderRefactorSkill,
+    'c4s-workflow-implementer': renderWorkflowImplementerSkill,
+  } as const;
+  const identity = `--server '${LEAK_CTX.publicUrl}' --project '${LEAK_CTX.id}'`;
+  const commandLines = (out: string): string[] =>
+    out.split('\n').filter((l) => /^c4s [a-z_-]+ /.test(l) && !l.trimEnd().endsWith('\\'));
+
+  it('[ac:ac-renderery-m22-renderspecreaderskill] all four renderers take an ExternalSkillContext and inject --server <publicUrl> --project <id> into every c4s command — CLI-only, no slug, no project directory, no fallback, no MCP setup', () => {
+    for (const [name, render] of Object.entries(RENDERERS)) {
+      const out = render(LEAK_CTX);
+      const commands = commandLines(out);
+      expect(commands.length, name).toBeGreaterThan(0);
+      for (const c of commands) expect(c, `${name}: ${c}`).toContain(identity);
+      // a different ctx yields a different address — the renderer is parameterized, not hard-coded
+      const other = render({ ...LEAK_CTX, id: 'other-id-k9', publicUrl: 'https://other.example.test' });
+      expect(other, name).toContain(`--server 'https://other.example.test' --project 'other-id-k9'`);
+      expect(other, name).not.toContain(LEAK_CTX.id);
+      // no slug-era selector, no directory, no fallback, no MCP setup
+      expect(out, name).not.toContain('--workspace');
+      // the project is addressed by id — never by the slug-era `--project-slug` selector
+      expect(out, name).not.toContain('--project-slug');
+      expect(out, name).not.toContain('PROJECT_SLUG_NOT_FOUND');
+      expect(out, name).not.toMatch(/--cwd '/);
+      expect(out, name).not.toMatch(/[Ff]allback \(no/);
+      expect(out, name).not.toContain('mcp.json');
+      expect(out, name).not.toMatch(/^#+ .*MCP setup/im);
+    }
+  });
+
+  it('[ac:ac-oba-skill-md-maja-frontmatter-z-name-i] every SKILL.md of the set opens with frontmatter carrying name and a description that starts with a verb', () => {
+    for (const [name, render] of Object.entries(RENDERERS)) {
+      const out = render(LEAK_CTX);
+      const fm = out.match(/^---\n([\s\S]*?)\n---\n/);
+      expect(fm, `${name} frontmatter`).not.toBeNull();
+      expect(fm![1]).toMatch(new RegExp(`^name: ${name}$`, 'm'));
+      const desc = fm![1]!.match(/^description:\s*(\S+)/m)?.[1];
+      expect(desc, `${name} description verb`).toMatch(/^(Read|Implement|Detect)$/);
+    }
+    expect(renderWorkflowImplementerSkill(LEAK_CTX)).toMatch(/^description: Implement a claude4spec workflow brief/m);
+  });
+
+  it('[ac:ac-oba-skill-md-sa-commitowalne-nie-zawie] every SKILL.md of the set is a portable CLI-only client: injected --server/--project on c4s commands, no cwd walk-up or local registry, no filesystem fallback, STOP when c4s is missing', () => {
+    for (const [name, render] of Object.entries(RENDERERS)) {
+      const out = render(LEAK_CTX);
+      for (const c of commandLines(out)) expect(c, `${name}: ${c}`).toContain(identity);
+      expect(out, name).not.toMatch(/walk up the directory tree/);
+      expect(out, name).not.toMatch(/yq -i/);
+      // c4s missing → stop and ask the user to install it
+      expect(out, name).toMatch(/If `c4s` (is not|isn't) installed, \*{0,2}STOP\*{0,2}\s+and\s+ask\s+the\s+user\s+to\s+install\s+it/i);
+    }
+    const wf = renderWorkflowImplementerSkill(LEAK_CTX);
+    expect(wf).toContain('There is no filesystem fallback');
+    expect(wf).toContain('never from a walk-up of your cwd or a local registry');
+  });
+
+  it('[ac:ac-skille-sa-orthogonalne-c4s-brief-impl] the skills are orthogonal — brief-implementer hands a workflow brief to c4s-workflow-implementer, workflow-implementer STOPs a plain brief to c4s-brief-implementer, reader and refactor implement no brief — and any subset of the set renders on its own', () => {
+    const brief = renderBriefImplementerSkill(LEAK_CTX);
+    const workflow = renderWorkflowImplementerSkill(LEAK_CTX);
+    // brief-implementer: plain briefs only; a workflow brief goes to the other skill
+    expect(brief).toContain('Implement it with the **`c4s-workflow-implementer`** skill, not with the steps below.');
+    // workflow-implementer: workflow briefs only; the entry condition stops anything else
+    expect(workflow).toContain('## Workflow\n');
+    expect(workflow).toContain('### 2. Entry condition — is it a workflow brief?');
+    expect(workflow).toContain('A brief that is not a workflow brief ends the work here: **STOP** and tell the user to implement it with the **`c4s-brief-implementer`** skill.');
+    expect(workflow).toContain('`# Workflow brief:` or `# Initial workflow brief:`');
+    expect(workflow).not.toContain('c4s mark-brief-implemented');
+    expect(workflow).not.toContain('c4s create-brief');
+    // reader reads, refactor routes — neither implements a brief
+    for (const out of [renderSpecReaderSkill(LEAK_CTX), renderRefactorSkill(LEAK_CTX)]) {
+      expect(out).not.toContain('c4s mark-brief-implemented');
+      expect(out).not.toContain('c4s get-brief');
+    }
+    // any subset of the set renders on its own, and only what was chosen
+    const slugs = [...ALL_SKILL_SLUGS];
+    for (let mask = 1; mask < 1 << slugs.length; mask++) {
+      const pick = slugs.filter((_, i) => mask & (1 << i));
+      const files = buildExternalSkillsBundle(LEAK_CTX, pick);
+      expect(files.size, pick.join(',')).toBe(pick.length);
+    }
+  });
+
+  it('[ac:ac-wyrenderowany-blok-stale-address-odsy] the rendered "Stale address" block sends the user to Settings → External Skills, in every skill of the set', () => {
+    const block = staleAddressBlock(LEAK_CTX);
+    expect(block).toContain('(Settings → External Skills, or `c4s install-skills`)');
+    expect(block).not.toContain('External Integrations');
+    for (const [name, render] of Object.entries(RENDERERS)) {
+      const out = render(LEAK_CTX);
+      expect(out, name).toContain(block);
+      expect(out, name).not.toContain('External Integrations');
+    }
   });
 });

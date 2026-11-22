@@ -2,7 +2,7 @@ import type { ExternalSkillContext } from './types.js';
 
 /**
  * 0.2.13 item 29 — the "Server required — for every step" invariant, written
- * once and rendered into all three shipped skills.
+ * once and rendered into all shipped skills (four since 2.1.99).
  *
  * ## Why it exists
  *
@@ -36,7 +36,7 @@ import type { ExternalSkillContext } from './types.js';
  * invariant.
  */
 // 2.1.14 (M22 `m22dserv`, page section `sws0pnrn`): one of the three blocks
-// shared by all three renderers, emitted verbatim. 2.1.58: three neighbouring
+// shared by the renderers, emitted verbatim — 2.1.99 (`k2neuedv`): all four. 2.1.58: three neighbouring
 // codes — `WORKSPACE_NOT_REGISTERED` joins the two.
 // ASSUMPTION:m22-dev-0002 — the brief-implementer and refactor renderers carry
 // these shared blocks (and never the workspace) although their own exact-text
@@ -58,7 +58,7 @@ export const WORKSPACE_NOT_REGISTERED_STOP = `\`WORKSPACE_NOT_REGISTERED\` means
 
 /**
  * 2.1.0 (M22) — the address every generated skill bakes into EVERY `c4s`
- * command. 2.1.14 (`m22dserv`): one of the three blocks shared by all three
+ * command. 2.1.14 (`m22dserv`): one of the three blocks shared by all (since 2.1.99: four)
  * renderers — `--server '<publicUrl>' --project '<id>'`, values in apostrophes
  * so a command copied verbatim stays one argv word per value. `--workspace` is
  * not passed — the server implies its workspace.
@@ -68,12 +68,14 @@ export function skillIdentity(ctx: ExternalSkillContext): string {
 }
 
 /**
- * 2.1.0 (M22; 2.1.14 `m22dserv`, page section `h4vfz91m`) — identical hint in all three skills: PROJECT_NOT_IN_WORKSPACE
+ * 2.1.0 (M22; 2.1.14 `m22dserv`, page section `h4vfz91m`) — identical hint in every skill of the set: PROJECT_NOT_IN_WORKSPACE
  * means the baked-in address is stale (the server at `publicUrl` does not serve
- * project `id`); the only repair is regenerating the skill.
+ * project `id`); the only repair is regenerating the skill. 2.1.99 (`k2neuedv`):
+ * shared by all four renderers, and it sends the user to the External Skills
+ * settings card — the old External Integrations card is gone.
  */
 export function staleAddressBlock(ctx: ExternalSkillContext): string {
   return `## Stale address — \`PROJECT_NOT_IN_WORKSPACE\`
 
-\`PROJECT_NOT_IN_WORKSPACE\` means the server at \`${ctx.publicUrl}\` does not serve the project \`${ctx.id}\` — the address baked into this skill is stale. **Stop and ask the user to regenerate this skill** (Settings → External Integrations, or \`c4s install-skills\`). Do not guess another \`--project\` or \`--server\` value.`;
+\`PROJECT_NOT_IN_WORKSPACE\` means the server at \`${ctx.publicUrl}\` does not serve the project \`${ctx.id}\` — the address baked into this skill is stale. **Stop and ask the user to regenerate this skill** (Settings → External Skills, or \`c4s install-skills\`). Do not guess another \`--project\` or \`--server\` value.`;
 }

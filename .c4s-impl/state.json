@@ -1,5 +1,5 @@
 {
- "iteration": 0,
+ "iteration": 4,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -8,7 +8,7 @@
    "units": [
     "m22-workflow-implementer"
    ],
-   "startCommit": null
+   "startCommit": "0af922125be4fe0972b79d2fde1f39812c205092"
   },
   {
    "n": 2,
@@ -312,13 +312,29 @@
    },
    "dependsOn": [],
    "wave": 1,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "m22-workflow-implementer/p1",
+     "slugs": [
+      "ac-oba-skill-md-maja-frontmatter-z-name-i",
+      "ac-oba-skill-md-sa-commitowalne-nie-zawie",
+      "ac-renderery-m22-renderspecreaderskill",
+      "ac-skille-sa-orthogonalne-c4s-brief-impl",
+      "ac-wyrenderowany-blok-stale-address-odsy"
+     ],
+     "status": "implemented",
+     "rounds": 1,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "0af922125be4fe0972b79d2fde1f39812c205092",
+   "baseCommit": "0af922125be4fe0972b79d2fde1f39812c205092",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 1
    },
    "jobs": []
   },
