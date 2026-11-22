@@ -347,14 +347,41 @@ export interface GitShadowsResponse {
 }
 
 /**
+ * 2.1.98 (M28 ng0h4t5o): the kind of a conflicted file of a trial merge,
+ * classified from the stable conflict types of `merge-tree -z`'s structured
+ * output (never from its possibly localized message text).
+ */
+export type GitConflictKind = 'content' | 'modify-delete' | 'rename' | 'binary' | 'other';
+
+/**
+ * 2.1.98 (M28 ng0h4t5o): the object SHAs of a conflicted file at the three
+ * merge stages — 1 (`base`), 2 (`ours`), 3 (`theirs`). A missing stage is a
+ * missing field. Each is read with `gitService.showFile(sha)` (no path).
+ */
+export interface GitConflictVersions {
+  base?: string;
+  ours?: string;
+  theirs?: string;
+}
+
+/** 2.1.98 (M28 ng0h4t5o): one conflicted file of a merge — `{ path, kind, versions }`; `path` repository-relative. */
+export interface GitConflictFile {
+  path: string;
+  kind: GitConflictKind;
+  versions: GitConflictVersions;
+}
+
+/**
  * 2.1.46 (M28 eu1rffp6): result of `gitService.mergeTree()` — a trial merge
  * (`git merge-tree --write-tree`) that touches neither the working tree, HEAD,
  * the index nor any ref. `unsupported` comes from reading git's version
  * (< 2.38), not from a failing command; any other failure is `error`.
+ * 2.1.98: `conflicts` carries `files` (`GitConflictFile[]`); the bare list of
+ * conflicted paths is gone.
  */
 export type GitMergeTreeResult =
   | { status: 'clean'; tree: string }
-  | { status: 'conflicts'; paths: string[] }
+  | { status: 'conflicts'; files: GitConflictFile[] }
   | { status: 'unsupported' }
   | { status: 'error' };
 
@@ -376,7 +403,7 @@ export type GitPendingChangesResult =
 
 /**
  * `mergeIntoIndex(tipSha, changedPaths)` — `merged` leaves `MERGE_HEAD` open; `conflicts` was
- * aborted already. `error` carries `recovery` (kind `merge-abort-failed`) only
+ * aborted already (2.1.98: its `files` in the trial-merge shape). `error` carries `recovery` (kind `merge-abort-failed`) only
  * when aborting a conflicted merge failed and the merge stayed open. 2.1.52:
  * `dirty` — git refused to start the merge over local changes it would
  * overwrite (the paths of its refusal); the repository is untouched.
@@ -385,7 +412,7 @@ export type GitMergeIntoIndexResult =
   | GitMergePrimitiveRefusal
   | { status: 'merged'; changedPaths: string[] }
   | { status: 'dirty'; paths: string[] }
-  | { status: 'conflicts'; paths: string[] }
+  | { status: 'conflicts'; files: GitConflictFile[] }
   | { status: 'error'; message: string; recovery?: GitErrorRecovery };
 
 /** `abortMerge(paths)` — `error` carries the repair context `merge-abort-failed`. */

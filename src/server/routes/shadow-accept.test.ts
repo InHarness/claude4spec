@@ -72,7 +72,7 @@ const entityFile = (payload: Record<string, unknown>): string => JSON.stringify(
 
 type GitVersionHolder = { gitVersion(): Promise<string | null> };
 type ErrorBody = {
-  error: { code: string; message: string; details?: string[]; recovery?: { kind?: string }; gitSync?: { status?: string } };
+  error: { code: string; message: string; details?: unknown[]; recovery?: { kind?: string }; gitSync?: { status?: string } };
 };
 
 /** Files of the registry roots the scenarios touch — the working-tree state a rollback must restore. */
@@ -1010,22 +1010,24 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     await expectUntouched(res, 'ACCEPT_RELEASES_IN_SHADOW', before, dbBefore);
   });
 
-  it('[ac:ac-cien-w-konflikcie-z-masterem-accept-c] a shadow conflicting with the master → 409 ACCEPT_CONFLICTS — from the trial merge, and from the real merge where the trial one is unavailable', async () => {
+  it('[ac:ac-cien-w-konflikcie-z-masterem-accept-c] [section:1v6myis5] a shadow conflicting with the master → 409 ACCEPT_CONFLICTS carrying the conflicted files { path, kind, versions } (2.1.98, no bare list of paths) — from the trial merge, and from the real merge where the trial one is unavailable', async () => {
     tip = await shadow('run-1/spec', c1, () => write('pages/a.md', '# A\n\nA shadow\n'));
     write('pages/a.md', '# A\n\nA master\n');
     headSha = await commitAll('C2');
+    const blob = async (rev: string) => (await git(['rev-parse', `${rev}:pages/a.md`], dir)).trim();
+    const files = [{ path: 'pages/a.md', kind: 'content', versions: { base: await blob(c1), ours: await blob(headSha), theirs: await blob(tip) } }];
     const before = await repoState();
     const dbBefore = dbState();
     const res = await accept();
     expect(res.status).toBe(409);
-    expect((res.body as ErrorBody).error.details).toEqual(['pages/a.md']);
+    expect((res.body as ErrorBody).error.details).toEqual(files);
     await expectUntouched(res, 'ACCEPT_CONFLICTS', before, dbBefore);
 
     // git < 2.38: no trial merge — the real merge conflicts and the primitive aborts it.
     vi.spyOn(GitService.prototype as unknown as GitVersionHolder, 'gitVersion').mockResolvedValue('git version 2.37.1');
     const real = await accept();
     expect(real.status).toBe(409);
-    expect((real.body as ErrorBody).error.details).toEqual(['pages/a.md']);
+    expect((real.body as ErrorBody).error.details).toEqual(files);
     await expectUntouched(real, 'ACCEPT_CONFLICTS', before, dbBefore);
   });
 

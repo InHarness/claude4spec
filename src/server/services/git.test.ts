@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { GitService, SHADOW_SCAN_CONCURRENCY, supportsTrialMerge } from './git.js';
+import { GitService, SHADOW_SCAN_CONCURRENCY, parseMergeTreeConflicts, supportsTrialMerge, unmergedIndexFiles } from './git.js';
 
 const pexec = promisify(execFile);
 
@@ -1846,15 +1846,143 @@ describe('GitService — 2.1.46 shadow layer', () => {
     expect(await repoState()).toEqual(before);
   });
 
-  it('[section:eu1rffp6] mergeTree: a conflicting trial merge returns the conflicted paths and leaves no merge state behind', async () => {
+  it('[section:eu1rffp6] [section:ng0h4t5o] mergeTree: a conflicting trial merge returns the conflicted files { path, kind, versions } — no bare list of paths — and leaves no merge state behind', async () => {
     const tip = await shadow('run-2/spec', first, { 'other.md': '# other (shadow)\n' });
     const svc = new GitService(dir, [dir]);
     const before = await repoState();
 
-    expect(await svc.mergeTree(second, tip)).toEqual({ status: 'conflicts', paths: ['other.md'] });
+    const blob = async (rev: string) => (await git(['rev-parse', `${rev}:other.md`], dir)).trim();
+    const merged = await svc.mergeTree(second, tip);
+    expect(merged).toEqual({
+      status: 'conflicts',
+      files: [{ path: 'other.md', kind: 'content', versions: { base: await blob(first), ours: await blob(second), theirs: await blob(tip) } }],
+    });
+    expect(merged).not.toHaveProperty('paths');
     expect(await svc.mergeTree(second, 'not-a-ref')).toEqual({ status: 'error' });
 
     expect(await repoState()).toEqual(before);
+  });
+
+  it('[section:ng0h4t5o] mergeTree classifies each conflicted file from the structured conflict types — content (add/add too), modify-delete, rename, binary — and a missing stage is a missing field of versions', async () => {
+    const base = await commit(
+      { 'gone.md': '# gone v1\n', 'moved.md': '# moved\n', 'pic.bin': '\u0000\u0001base' },
+      'base of the kinds',
+    );
+    const tmp = 'tmp-kinds';
+    await git(['checkout', '-q', '-b', tmp, base], dir);
+    await git(['rm', '-q', 'gone.md'], dir);
+    await git(['mv', 'moved.md', 'renamed.md'], dir);
+    const tip = await commit({ 'both.md': '# both (shadow)\n', 'pic.bin': '\u0000\u0002shadow' }, 'shadow of the kinds');
+    await git(['update-ref', 'refs/runs/run-k/spec', tip], dir);
+    await git(['checkout', '-q', 'main'], dir);
+    await git(['branch', '-q', '-D', tmp], dir);
+    await git(['rm', '-q', 'moved.md'], dir);
+    const ours = await commit({ 'both.md': '# both (main)\n', 'gone.md': '# gone v2\n', 'pic.bin': '\u0000\u0003main' }, 'main of the kinds');
+
+    const svc = new GitService(dir, [dir]);
+    const before = await repoState();
+    const merged = await svc.mergeTree(ours, tip);
+    expect(merged?.status).toBe('conflicts');
+    const files = merged?.status === 'conflicts' ? merged.files : [];
+    const byPath = Object.fromEntries(files.map((f) => [f.path, f]));
+    const sha = async (rev: string, p: string) => (await git(['rev-parse', `${rev}:${p}`], dir)).trim();
+
+    expect(Object.keys(byPath).sort()).toEqual(['both.md', 'gone.md', 'pic.bin', 'renamed.md']);
+    // add/add: a content conflict with no base stage.
+    expect(byPath['both.md']).toEqual({ path: 'both.md', kind: 'content', versions: { ours: await sha(ours, 'both.md'), theirs: await sha(tip, 'both.md') } });
+    // modify/delete: the shadow deleted it — no theirs stage.
+    expect(byPath['gone.md']).toEqual({ path: 'gone.md', kind: 'modify-delete', versions: { base: await sha(base, 'gone.md'), ours: await sha(ours, 'gone.md') } });
+    // rename/delete: renamed in the shadow, deleted on the master — no ours stage.
+    expect(byPath['renamed.md']).toEqual({ path: 'renamed.md', kind: 'rename', versions: { base: await sha(base, 'moved.md'), theirs: await sha(tip, 'renamed.md') } });
+    expect(byPath['pic.bin']).toEqual({
+      path: 'pic.bin',
+      kind: 'binary',
+      versions: { base: await sha(base, 'pic.bin'), ours: await sha(ours, 'pic.bin'), theirs: await sha(tip, 'pic.bin') },
+    });
+    expect(await repoState()).toEqual(before);
+  });
+
+  it('[section:ng0h4t5o] showFile takes a file\'s object SHA without a path — the versions of a mergeTree conflict read back as their content; a non-blob or unknown SHA → null', async () => {
+    const tip = await shadow('run-2/spec', first, { 'other.md': '# other (shadow)\n' });
+    const svc = new GitService(dir, [dir]);
+    const merged = await svc.mergeTree(second, tip);
+    const versions = merged?.status === 'conflicts' ? merged.files[0]!.versions : {};
+
+    expect(await svc.showFile(versions.base!)).toBe('# other v1\n');
+    expect(await svc.showFile(versions.ours!)).toBe('# other v2 (main)\n');
+    expect(await svc.showFile(versions.theirs!)).toBe('# other (shadow)\n');
+    expect(await svc.showFile(second)).toBeNull();
+    expect(await svc.showFile('0'.repeat(40))).toBeNull();
+    // only a bare object id reaches git — not a revision expression, not an option
+    expect(await svc.showFile(`${tip}:other.md`)).toBeNull();
+    expect(await svc.showFile('HEAD:other.md')).toBeNull();
+    expect(await svc.showFile('--batch')).toBeNull();
+    // The path form is unchanged.
+    expect(await svc.showFile(tip, path.join(dir, 'other.md'))).toBe('# other (shadow)\n');
+  });
+
+  it('[ac:ac-probne-scalenie-nie-zmienia-refow] the trial merge changes no ref — every ref, HEAD and its symbolic target are the same after a clean and after a conflicting trial merge', async () => {
+    const clean = await shadow('run-1/spec', first, { 'spec.md': '# spec (shadow)\n' });
+    const conflicting = await shadow('run-2/spec', first, { 'other.md': '# other (shadow)\n' });
+    const svc = new GitService(dir, [dir]);
+    const refs = async () => ({
+      all: await git(['for-each-ref', '--format=%(refname) %(objectname)'], dir),
+      head: (await git(['rev-parse', 'HEAD'], dir)).trim(),
+      symbolicHead: (await git(['symbolic-ref', '-q', 'HEAD'], dir)).trim(),
+      mergeHead: fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')),
+    });
+    const before = await refs();
+    expect(before.all).toContain('refs/runs/run-1/spec');
+
+    expect((await svc.mergeTree(second, clean))?.status).toBe('clean');
+    expect(await refs()).toEqual(before);
+    expect((await svc.mergeTree(second, conflicting))?.status).toBe('conflicts');
+    expect(await refs()).toEqual(before);
+  });
+
+  it('[section:ng0h4t5o] parseMergeTreeConflicts: content wins among several conflicts of one file, else the first conflict\'s kind; an unrecognised type is other; informational types are ignored; no tree OID → null', () => {
+    const t = 'a'.repeat(40);
+    const o = (c: string) => c.repeat(40);
+    const out = [
+      t,
+      `100644 ${o('1')} 1\tx.md`,
+      `100644 ${o('2')} 2\tx.md`,
+      `100644 ${o('3')} 3\tx.md`,
+      `100644 ${o('4')} 2\ty.md`,
+      `100644 ${o('5')} 3\tz.md`,
+      '',
+      '1', 'x.md', 'CONFLICT (modify/delete)', 'msg',
+      '1', 'x.md', 'Auto-merging', 'Auto-merging x.md',
+      '1', 'x.md', 'CONFLICT (contents)', 'msg',
+      '2', 'y.md', 'z.md', 'CONFLICT (rename/rename)', 'msg',
+      '1', 'y.md', 'CONFLICT (contents)', 'msg',
+      '1', 'z.md', 'CONFLICT (something new)', 'msg',
+      '',
+    ].join('\0');
+    expect(parseMergeTreeConflicts(out)).toEqual([
+      { path: 'x.md', kind: 'content', versions: { base: o('1'), ours: o('2'), theirs: o('3') } },
+      { path: 'y.md', kind: 'content', versions: { ours: o('4') } },
+      { path: 'z.md', kind: 'rename', versions: { theirs: o('5') } },
+    ]);
+    const unknown = [t, `100644 ${o('6')} 2\tq.md`, '', '1', 'q.md', 'CONFLICT (file/directory)', 'msg', ''].join('\0');
+    expect(parseMergeTreeConflicts(unknown)).toEqual([{ path: 'q.md', kind: 'other', versions: { ours: o('6') } }]);
+    expect(parseMergeTreeConflicts('fatal: not a valid object name\n')).toBeNull();
+  });
+
+  it('[section:1v6myis5] unmergedIndexFiles: the real merge\'s unmerged entries in the trial-merge shape — both sides → content, one side beside a base → modify-delete', () => {
+    const o = (c: string) => c.repeat(40);
+    const out = [
+      `100644 ${o('1')} 1\ta.md`,
+      `100644 ${o('2')} 2\ta.md`,
+      `100644 ${o('3')} 3\ta.md`,
+      `100644 ${o('4')} 1\tb.md`,
+      `100644 ${o('5')} 2\tb.md`,
+      '',
+    ].join('\0');
+    expect(unmergedIndexFiles(out)).toEqual([
+      { path: 'a.md', kind: 'content', versions: { base: o('1'), ours: o('2'), theirs: o('3') } },
+      { path: 'b.md', kind: 'modify-delete', versions: { base: o('4'), ours: o('5') } },
+    ]);
   });
 
   it('[section:eu1rffp6] [review:rev-0002] isAncestorOfHead / resolveShadow (its baseSha = merge-base) answer from the commit graph — read-only', async () => {

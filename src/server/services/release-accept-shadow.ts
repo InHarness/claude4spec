@@ -59,7 +59,7 @@
 import nodeFs from 'node:fs';
 import type Database from 'better-sqlite3';
 import type { AcceptedShadow, ShadowAcceptRequest } from '../../shared/entities.js';
-import type { GitCommitResult, GitErrorRecovery, GitPushResult } from '../../shared/git.js';
+import type { GitCommitResult, GitConflictFile, GitErrorRecovery, GitPushResult } from '../../shared/git.js';
 import { readConfig } from '../config.js';
 import type { WatchEventKind } from '../fs/watcher.js';
 import type { SnapshotData } from '../serialization/types.js';
@@ -170,12 +170,26 @@ export class AcceptedReleaseCommittedError extends Error {
 }
 
 /** A refusal or failure of the acceptance with its code (409/500 from the code table). */
-function refuse(code: string, message: string, extra?: { details?: string[]; recovery?: GitErrorRecovery }): DomainError {
+function refuse(
+  code: string,
+  message: string,
+  extra?: { details?: string[] | GitConflictFile[]; recovery?: GitErrorRecovery },
+): DomainError {
   const err = new DomainError(code, message);
   if (extra?.details) Object.assign(err, { details: extra.details });
   if (extra?.recovery) Object.assign(err, { recovery: extra.recovery });
   return err;
 }
+
+/**
+ * 2.1.98 (M56 1v6myis5): `ACCEPT_CONFLICTS` — `details` carries the conflicted
+ * files in the trial-merge shape `{ path, kind, versions }` (M28 ng0h4t5o),
+ * from the trial merge or from the real one; no bare list of paths.
+ */
+const conflicts = (files: GitConflictFile[]): DomainError =>
+  refuse('ACCEPT_CONFLICTS', `The shadow conflicts with the master (${files.map((f) => f.path).join(', ')}).`, {
+    details: files,
+  });
 
 const busy = (): DomainError =>
   refuse('ACCEPT_BUSY', 'A git operation or an agent turn is running — try accepting the shadow again in a moment.');
@@ -332,11 +346,7 @@ async function sequence<R extends { name: string; description: string }>(
     throw refuse('ACCEPT_RELEASES_IN_SHADOW', 'The shadow changes the releases root — a release file is never accepted from a shadow.');
   }
   const trial = await git.mergeTree(shadow.headSha, shadow.tipSha, repo);
-  if (trial?.status === 'conflicts') {
-    throw refuse('ACCEPT_CONFLICTS', `The shadow conflicts with the master (${trial.paths.join(', ')}).`, {
-      details: trial.paths,
-    });
-  }
+  if (trial?.status === 'conflicts') throw conflicts(trial.files);
   if (!trial || trial.status === 'error') throw new Error('Accepting the shadow failed: the trial merge failed.');
 
   // 4. Suppression of the shadow paths' events; the high-water mark of the page versions.
@@ -350,9 +360,7 @@ async function sequence<R extends { name: string; description: string }>(
     if (merged.status === 'dirty') throw dirty(merged.paths);
     if (merged.status === 'conflicts') {
       // The real merge conflicted; the primitive aborted it.
-      throw refuse('ACCEPT_CONFLICTS', `The shadow conflicts with the master (${merged.paths.join(', ')}).`, {
-        details: merged.paths,
-      });
+      throw conflicts(merged.files);
     }
     if (merged.status === 'error' && merged.recovery) {
       git.notifyStatusChanged(false);

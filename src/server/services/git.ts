@@ -41,6 +41,9 @@ import type {
   GitErrorRecovery,
   GitFetchResponse,
   GitMergeTreeResult,
+  GitConflictFile,
+  GitConflictKind,
+  GitConflictVersions,
   GitShadow,
   GitSyncResponse,
   GitPushResult,
@@ -1420,7 +1423,8 @@ export class GitService {
    * M28 es9w55mr — `git merge --no-commit --no-ff <tipSha>`: merge into the
    * index and the working tree without a commit, `MERGE_HEAD` left open.
    * A conflict of the real merge → the merge is aborted here and
-   * `conflicts { paths }` (repository-relative) is returned. Success →
+   * `conflicts { files }` is returned (2.1.98: `{ path, kind, versions }`,
+   * repository-relative, from the index's unmerged entries). Success →
    * `merged { changedPaths }`: the files differing between the merge base and
    * the tip, without rename detection (a move is a deletion and an addition),
    * as ABSOLUTE paths — what the acceptance hands to its watcher suppression.
@@ -1456,8 +1460,10 @@ export class GitService {
             ? { status: 'dirty', paths: blocked.sort() }
             : { status: 'error', message: errMessage(err) };
         }
-        const conflicted = await this.git(['diff', '--name-only', '-z', '--diff-filter=U'], root)
-          .then((r) => splitNul(r.stdout))
+        // 2.1.98: the conflicted files in the trial-merge shape, read off the
+        // index's unmerged entries (stages 1–3) before the abort drops them.
+        const conflicted = await this.git(['ls-files', '-u', '-z'], root)
+          .then((r) => unmergedIndexFiles(r.stdout))
           .catch(() => []);
         try {
           await this.git(['merge', '--abort'], root);
@@ -1471,7 +1477,7 @@ export class GitService {
           };
         }
         return conflicted.length > 0
-          ? { status: 'conflicts', paths: [...new Set(conflicted)] }
+          ? { status: 'conflicts', files: conflicted }
           : { status: 'error', message: errMessage(err) };
       }
       if (!(await this.mergeHeadOpen(root))) {
@@ -2111,7 +2117,9 @@ export class GitService {
 
   /**
    * 0.1.124 read-only: a file's content at a specific commit (`git show
-   * <sha>:<path>`; 2.1.46: `sha` may also be a tree SHA, e.g. a `mergeTree()` result). `status.rootPath` (from `detect()`, via `git rev-parse
+   * <sha>:<path>`; 2.1.46: `sha` may also be a tree SHA, e.g. a `mergeTree()` result;
+   * 2.1.98: with no `absPath`, `sha` is a file's object SHA — a `versions` entry of a
+   * `mergeTree()` conflict — and its content is answered). `status.rootPath` (from `detect()`, via `git rev-parse
    * --show-toplevel`) is always symlink-resolved, so `absPath` is realpath'd
    * first — same reasoning as `diffRefs`'s own per-target realpath loop —
    * tolerating a missing file (it may not exist in the CURRENT working tree
@@ -2130,12 +2138,26 @@ export class GitService {
    */
   async showFile(
     sha: string,
-    absPath: string,
+    absPath?: string,
     precomputedStatus?: GitRepoRoot,
   ): Promise<string | null> {
     if (!this.gitEnabled()) return null;
     const status = precomputedStatus ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
+    if (absPath === undefined) {
+      // 2.1.98 (M28 ng0h4t5o): a file's object SHA, no path — how the
+      // `versions` of a `mergeTree()` conflict are read. A SHA that is not a
+      // blob (a commit, a tree) or is unknown → `null`. Only a bare object id
+      // reaches git: a revision expression (`HEAD:x`, `main~3:x`) or an
+      // option-looking value is not "a blob by its SHA" → `null`.
+      if (!OBJECT_ID.test(sha)) return null;
+      try {
+        const { stdout } = await this.git(['cat-file', 'blob', sha], status.rootPath);
+        return stdout;
+      } catch {
+        return null;
+      }
+    }
     let real: string;
     try {
       real = fs.realpathSync(absPath);
@@ -2688,7 +2710,7 @@ export class GitService {
 
     const merged = await this.trialMerge(root, headSha, upstreamSha);
     if (merged.status === 'conflicts') {
-      return unchanged(syncResult('diverged', { reason: 'conflicts', paths: merged.paths }));
+      return unchanged(syncResult('diverged', { reason: 'conflicts', paths: merged.files.map((f) => f.path) }));
     }
     if (merged.status === 'error') return unchanged(syncResult('error', { message: merged.message }));
     const tree = merged.tree;
@@ -2788,19 +2810,19 @@ export class GitService {
    * `git merge-tree --write-tree <ours> <theirs>` — the in-memory merge shared
    * by `sync()` and `mergeTree()`. Writes objects to the object database only:
    * no working tree, no index, no HEAD, no ref, no merge in progress.
-   * `clean` with the result tree; `conflicts` with the conflicted paths (exit
-   * 1: `<tree>\0<path>\0…\0\0`); `error` with git's message otherwise.
+   * `clean` with the result tree; `conflicts` with the conflicted files (exit
+   * 1, the structured `-z` output parsed by `parseMergeTreeConflicts`: each
+   * file's kind from the stable conflict types, its stage object SHAs from the
+   * conflicted file info — 2.1.98, M28 ng0h4t5o); `error` with git's message
+   * otherwise.
    */
   private async trialMerge(
     root: string,
     ours: string,
     theirs: string,
-  ): Promise<{ status: 'clean'; tree: string } | { status: 'conflicts'; paths: string[] } | { status: 'error'; message: string }> {
+  ): Promise<{ status: 'clean'; tree: string } | { status: 'conflicts'; files: GitConflictFile[] } | { status: 'error'; message: string }> {
     try {
-      const { stdout } = await this.git(
-        ['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', ours, theirs],
-        root,
-      );
+      const { stdout } = await this.git(['merge-tree', '--write-tree', '-z', ours, theirs], root);
       const tree = splitNul(stdout)[0] ?? '';
       if (!tree) return { status: 'error', message: 'git merge-tree returned no tree.' };
       return { status: 'clean', tree };
@@ -2810,11 +2832,8 @@ export class GitService {
       // some git versions (2.39) also exit 1 on an unresolvable revision, with
       // no tree in stdout — that is an error, not a conflict with no paths.
       if (e.code === 1 && typeof e.stdout === 'string') {
-        const [tree, ...rest] = e.stdout.split('\0');
-        if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(tree ?? '')) {
-          const end = rest.indexOf('');
-          return { status: 'conflicts', paths: [...new Set(end === -1 ? rest : rest.slice(0, end))] };
-        }
+        const files = parseMergeTreeConflicts(e.stdout);
+        if (files !== null) return { status: 'conflicts', files };
       }
       return { status: 'error', message: errMessage(err) };
     }
@@ -3738,6 +3757,110 @@ interface ShadowPathsByChange {
 /** `heading:` and one `- path` line per path; nothing when there are none. */
 function shadowPathLines(heading: string, paths: readonly string[] | undefined): string[] {
   return paths && paths.length > 0 ? [`${heading}:`, ...paths.map((p) => `  - ${p}`)] : [];
+}
+
+/** A full object id (SHA-1 or SHA-256). */
+const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * 2.1.98: one `<mode> <object> <stage>\t<path>` entry — the conflicted file
+ * info of `merge-tree -z` and the unmerged entries of `ls-files -u -z` —
+ * folded into `versions` by stage (1 base, 2 ours, 3 theirs). `false` when
+ * the entry is not of that shape.
+ */
+function addStageEntry(byPath: Map<string, GitConflictVersions>, entry: string): boolean {
+  const m = /^[0-7]+ ([0-9a-f]+) ([123])\t(.+)$/s.exec(entry);
+  if (!m) return false;
+  const [, sha, stage, filePath] = m as unknown as [string, string, '1' | '2' | '3', string];
+  const versions = byPath.get(filePath) ?? {};
+  versions[stage === '1' ? 'base' : stage === '2' ? 'ours' : 'theirs'] = sha;
+  byPath.set(filePath, versions);
+  return true;
+}
+
+/**
+ * 2.1.98 (M28 ng0h4t5o): the kind of one conflict type of `merge-tree`'s
+ * informational messages — the stable `CONFLICT (<type>)` strings, never the
+ * message text. Non-conflict types (`Auto-merging`, …) → `null`.
+ */
+function conflictTypeKind(type: string): GitConflictKind | null {
+  if (!type.startsWith('CONFLICT')) return null;
+  if (type === 'CONFLICT (contents)') return 'content';
+  if (type === 'CONFLICT (binary)') return 'binary';
+  if (type === 'CONFLICT (modify/delete)') return 'modify-delete';
+  if (/rename/.test(type)) return 'rename';
+  return 'other';
+}
+
+/**
+ * 2.1.98 (M28 ng0h4t5o): a file's kind from its conflicts, in order. `content`
+ * when a content conflict (add/add included — git reports both as
+ * `CONFLICT (contents)`) is among them, otherwise the first one's kind; none
+ * recognised → `other`.
+ * ASSUMPTION:dev-0905 — git reports a binary file's failed merge as
+ * `CONFLICT (binary)` followed by `CONFLICT (contents)` for the same file; the
+ * pair is one binary conflict, so `binary` wins over the `content` it carries.
+ */
+function conflictFileKind(kinds: readonly GitConflictKind[]): GitConflictKind {
+  if (kinds.includes('binary')) return 'binary';
+  if (kinds.includes('content')) return 'content';
+  return kinds[0] ?? 'other';
+}
+
+/**
+ * 2.1.98 (M28 ng0h4t5o): the conflicted files of `git merge-tree --write-tree
+ * -z` (exit 1) — `<tree>\0`, the conflicted file info (`<mode> <object>
+ * <stage>\t<path>\0` each), `\0`, then the informational messages
+ * (`<n>\0<path1>\0…<pathN>\0<type>\0<message>\0` each). `versions` from the
+ * stages, `kind` from the messages' conflict types; files in path order of
+ * first appearance. `null` when stdout does not open with a tree's OID (some
+ * git versions exit 1 on an unresolvable revision with no tree — an error).
+ */
+export function parseMergeTreeConflicts(stdout: string): GitConflictFile[] | null {
+  const tokens = stdout.split('\0');
+  if (!OBJECT_ID.test(tokens[0] ?? '')) return null;
+  const byPath = new Map<string, GitConflictVersions>();
+  let i = 1;
+  for (; i < tokens.length && tokens[i] !== ''; i++) addStageEntry(byPath, tokens[i]!);
+  i++; // the empty token ending the conflicted file info
+  const kinds = new Map<string, GitConflictKind[]>();
+  while (i < tokens.length) {
+    const n = Number.parseInt(tokens[i] ?? '', 10);
+    if (!Number.isInteger(n) || n < 0) break;
+    const paths = tokens.slice(i + 1, i + 1 + n);
+    const kind = conflictTypeKind(tokens[i + 1 + n] ?? '');
+    i += n + 3;
+    if (kind === null) continue;
+    for (const p of paths) kinds.set(p, [...(kinds.get(p) ?? []), kind]);
+  }
+  return [...byPath].map(([filePath, versions]) => ({
+    path: filePath,
+    kind: conflictFileKind(kinds.get(filePath) ?? []),
+    versions,
+  }));
+}
+
+/**
+ * 2.1.98: the conflicted files of a REAL merge, from the index's unmerged
+ * entries (`git ls-files -u -z`) — there is no `merge-tree` output to read
+ * conflict types from (the path taken when git < 2.38).
+ * ASSUMPTION:dev-0906 — the kind follows the stages present: `ours` and
+ * `theirs` both → `content`; one of them missing beside a `base` →
+ * `modify-delete`; anything else → `other`.
+ */
+export function unmergedIndexFiles(stdout: string): GitConflictFile[] {
+  const byPath = new Map<string, GitConflictVersions>();
+  for (const entry of splitNul(stdout)) addStageEntry(byPath, entry);
+  return [...byPath].map(([filePath, versions]) => ({
+    path: filePath,
+    kind:
+      versions.ours !== undefined && versions.theirs !== undefined
+        ? 'content'
+        : versions.base !== undefined && (versions.ours !== undefined || versions.theirs !== undefined)
+          ? 'modify-delete'
+          : 'other',
+    versions,
+  }));
 }
 
 /** Entries of a `-z` (NUL-terminated) git listing. */

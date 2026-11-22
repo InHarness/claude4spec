@@ -1,0 +1,13 @@
+{
+  "id": "dev-0905",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "u1-trial-merge-conflict-files/ng0h4t5o",
+  "slugs": [],
+  "text": "M28 ng0h4t5o: a file with several conflicts has `content` when a content conflict is among them, else the kind of the first one. git (merge-ort, checked on 2.50) reports a failed merge of a binary file as two conflict types for the same path: `CONFLICT (binary)` followed by `CONFLICT (contents)`. Read literally, the rule makes `binary` unreachable — every binary conflict would be `content`. Assumed: the pair is one binary conflict, so `binary` wins over the `content` it carries; otherwise the rule as written (content, else first; unrecognised → other). Suggest the section say so explicitly.",
+  "assumption": "ASSUMPTION:dev-0905 — git reports a binary file's failed merge as `CONFLICT (binary)` followed by `CONFLICT (contents)` for the same file; the pair is one binary conflict, so `binary` wins over the `content` it carries.",
+  "unit": "u1-trial-merge-conflict-files",
+  "portion": "u1-trial-merge-conflict-files/p1",
+  "sent": true,
+  "patchPath": "2-1-97-to-2-1-98-u1-trial-merge-conflict-files-ng0h4t5o-m28-ng0h4t5o-a-file-with-several-conflict.md"
+}

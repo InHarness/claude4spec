@@ -1,5 +1,5 @@
 {
- "iteration": 0,
+ "iteration": 3,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -8,7 +8,7 @@
    "units": [
     "u1-trial-merge-conflict-files"
    ],
-   "startCommit": null
+   "startCommit": "3a59c96c861a8f91d72da72052a3e3c4b3f3bdb8"
   },
   {
    "n": 2,
@@ -216,13 +216,30 @@
    },
    "dependsOn": [],
    "wave": 1,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "u1-trial-merge-conflict-files/p1",
+     "layers": [
+      "M28",
+      "M56",
+      "L4"
+     ],
+     "slugs": [
+      "ac-probne-scalenie-nie-zmienia-refow"
+     ],
+     "status": "implemented",
+     "rounds": 1,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "3a59c96c861a8f91d72da72052a3e3c4b3f3bdb8",
+   "baseCommit": "3a59c96c861a8f91d72da72052a3e3c4b3f3bdb8",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 1
    },
    "jobs": []
   },

@@ -301,7 +301,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,
-    conflicts: merged.status === 'conflicts' ? merged.paths : [],
+    conflicts: merged.status === 'conflicts' ? merged.files.map((f) => f.path) : [],
     mergePreview: merged.status !== 'unsupported',
     outsideSpecFiles,
     touchesReleases,

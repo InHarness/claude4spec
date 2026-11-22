@@ -267,13 +267,18 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
       expect((await git(['diff', '--cached', '--name-only'], dir)).split('\n')).toContain('pages/c.md');
     });
 
-    it('a real conflict: the merge is aborted here and conflicts lists the paths — HEAD, index, working tree as before', async () => {
+    it('[section:1v6myis5] a real conflict: the merge is aborted here and conflicts lists the files { path, kind, versions } (2.1.98, no bare paths) — HEAD, index, working tree as before', async () => {
       const tip = await shadowWith({ 'pages/a.md': '# a\n\nline 1 — shadow\n' });
       fs.writeFileSync(path.join(pages(), 'a.md'), '# a\n\nline 1 — master\n');
       await git(['commit', '-q', '-am', 'master edit'], dir);
       const headBefore = await sha('HEAD');
+      const base = (await git(['merge-base', 'HEAD', tip], dir)).trim();
+      const blob = async (rev: string) => (await git(['rev-parse', `${rev}:pages/a.md`], dir)).trim();
 
-      expect(await svc.mergeIntoIndex(tip, abs('pages/a.md'))).toEqual({ status: 'conflicts', paths: ['pages/a.md'] });
+      expect(await svc.mergeIntoIndex(tip, abs('pages/a.md'))).toEqual({
+        status: 'conflicts',
+        files: [{ path: 'pages/a.md', kind: 'content', versions: { base: await blob(base), ours: await blob(headBefore), theirs: await blob(tip) } }],
+      });
       expect(await mergeHead()).toBeNull();
       expect(await sha('HEAD')).toBe(headBefore);
       expect((await git(['status', '--porcelain'], dir)).trim()).toBe('');
