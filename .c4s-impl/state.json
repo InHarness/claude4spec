@@ -1,0 +1,957 @@
+{
+ "iteration": 0,
+ "systemVerified": false,
+ "errors": 0,
+ "waves": [
+  {
+   "n": 1,
+   "units": [
+    "m22-workflow-implementer"
+   ],
+   "startCommit": null
+  },
+  {
+   "n": 2,
+   "units": [
+    "m22-source-project"
+   ],
+   "startCommit": null
+  },
+  {
+   "n": 3,
+   "units": [
+    "m22-local-save"
+   ],
+   "startCommit": null
+  },
+  {
+   "n": 4,
+   "units": [
+    "settings-cards"
+   ],
+   "startCommit": null
+  }
+ ],
+ "conventions": [
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 2,
+   "anchor": "l3slice0"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 3,
+   "anchor": "g8adono9"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 4,
+   "anchor": "m2e2kanp"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 5,
+   "anchor": "3jnl3338"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 6,
+   "anchor": "a5qandln"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 7,
+   "anchor": "mzk6gtao"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 8,
+   "anchor": "temm15qp"
+  },
+  {
+   "label": "L3 (Spec Operations) — implementor M43",
+   "key": "pages/layers/L3-spec-operations.md",
+   "offset": 9,
+   "anchor": "vdf5esgb"
+  },
+  {
+   "label": "L4 (API) — implementor M49",
+   "key": "pages/layers/L4-api.md",
+   "offset": 2,
+   "anchor": "pondhd6o"
+  },
+  {
+   "label": "L14 (CLI Commands) — implementor M11",
+   "key": "pages/layers/L14-cli-commands.md",
+   "offset": 1,
+   "anchor": "flt0hm9r"
+  },
+  {
+   "label": "L17 (Project Settings) — implementor M26",
+   "key": "pages/layers/L17-project-settings.md",
+   "offset": 2,
+   "anchor": "ata1r5sz"
+  },
+  {
+   "label": "L19 (Project Type Capabilities) — implementor M57",
+   "key": "pages/layers/L19-project-type-capabilities.md",
+   "offset": 2,
+   "anchor": "5r0h4h6i"
+  },
+  {
+   "label": "User jobs table (module table `moduly-feature` — no user jobs), for the system verifier",
+   "key": "pages/SKILL.md",
+   "offset": 13,
+   "anchor": "oq23nb0j"
+  }
+ ],
+ "entityTypes": [
+  {
+   "type": "ac",
+   "role": "criteria",
+   "checks": "verifies",
+   "observedIn": "per-criterion",
+   "links": [
+    "verifies"
+   ],
+   "inactive": "status = deprecated",
+   "version": 3
+  },
+  {
+   "type": "dto",
+   "role": "built",
+   "inCode": "the request/response TypeScript types of the external-skills routes (exported from `src/server/external-skills/types.ts` or `src/shared/`, next to the existing list response type) — field names, types and optionality as in `fields`",
+   "verify": "an `[entity:<slug>]` test in `src/server/routes/external-skills.test.ts` asserting the answered (or accepted) body has exactly the DTO's fields",
+   "links": [],
+   "version": 2
+  },
+  {
+   "type": "endpoint",
+   "role": "built",
+   "inCode": "an Express route in `src/server/routes/external-skills.ts` mounted by the server — method + path as in the record, linked DTOs as request/response, error DTOs with their status codes",
+   "verify": "an `[entity:<slug>]` supertest in `src/server/routes/external-skills.test.ts` hitting method + path and asserting the success status and the response DTO shape",
+   "links": [
+    "linkedDtos"
+   ],
+   "version": 3
+  },
+  {
+   "type": "spec-operation",
+   "role": "built",
+   "inCode": "an operation row in the catalog `src/server/operations/core-operations.ts` — name, scope, mediation, channels with reasons, effects, idempotency, addressing, error codes, rules",
+   "verify": "an `[entity:save-external-skills-locally]` test in `src/server/operations/catalog.test.ts` asserting the catalog row field by field against the record (pattern of the existing `[entity:<op>]` tests there)",
+   "links": [],
+   "version": 2
+  },
+  {
+   "type": "cli-command",
+   "role": "built",
+   "inCode": "the `install-skills` leaf command in `src/bin/c4s/commands/install-skills.ts`, registered in `src/bin/c4s.ts` — mode, args, own flags (with the `--skills` value set), returns payload, CLI-only error codes",
+   "verify": "an `[entity:cli-command/install-skills]` test in `src/bin/c4s/commands/install-skills.test.ts` asserting flags, accepted slugs, payload and CLI error codes against the record (pattern `confirm-skill-uses.test.ts`, `agent.test.ts`)",
+   "links": [],
+   "version": 1
+  },
+  {
+   "type": "module-dependency",
+   "role": "context",
+   "links": [],
+   "version": 1
+  },
+  {
+   "type": "spreadsheet",
+   "role": "per-entity",
+   "links": [],
+   "version": 3
+  }
+ ],
+ "entityParts": [
+  {
+   "slug": "moduly-feature",
+   "type": "spreadsheet",
+   "why": "The spec's module registry (one row per module: #, name, complexity, layers, scope, file); it describes the specification's structure, and its only change in the window (row M22: layers gain L3, scope names 4 skills, source project and local save) restates what the four units build.",
+   "parts": [
+    {
+     "role": "context",
+     "items": "all rows",
+     "key": "# (column 1, module number)"
+    }
+   ]
+  }
+ ],
+ "units": [
+  {
+   "id": "m22-workflow-implementer",
+   "goal": "Zestaw skilli zewnętrznych M22 zyskuje czwarty renderer — skill wdrażający workflow briefy, z warunkiem wejścia odsyłającym brief innego gatunku do implementera briefów. Bloki wspólne rendererów (wymóg działającego serwera, nieaktualny adres) obejmują cztery skille, a blok nieaktualnego adresu odsyła teraz do nowej karty ustawień skilli zamiast do dawnej karty integracji.",
+   "recipe": {
+    "pages": [
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 3,
+       "limit": 1,
+       "anchors": [
+        "k2neuedv"
+       ]
+      },
+      "deferred": [
+       {
+        "what": "wzmianka o zapisie lokalnym jako trzecim konsumencie FileSet w sekcji `m22dserv`",
+        "to": "m22-local-save",
+        "why": "zapis lokalny powstaje dopiero tam"
+       }
+      ]
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 8,
+       "limit": 3,
+       "anchors": [
+        "pky5t1o1",
+        "jegk03ql",
+        "ereh5cp2"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 16,
+       "limit": 2,
+       "anchors": [
+        "m22dserv",
+        "m22dortg"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "m22cel00",
+        "m22dep00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 4,
+       "limit": 6,
+       "anchors": [
+        "m22dserv",
+        "r1fh1q44",
+        "s5l2ulpz",
+        "xu6wkpw8",
+        "k2neuedv",
+        "xp3y63zg"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 13,
+       "limit": 8,
+       "anchors": [
+        "m22dread",
+        "m22dimpl",
+        "2a8tgd5w",
+        "pky5t1o1",
+        "m22dortg",
+        "jegk03ql",
+        "ereh5cp2",
+        "tdry4riw"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/c4s-spec-reader.md",
+      "change": {
+       "offset": 1,
+       "limit": 1,
+       "anchors": [
+        "h4vfz91m"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/c4s-spec-reader.md",
+      "context": {
+       "offset": 1,
+       "limit": 3,
+       "anchors": [
+        "coz7bila",
+        "sws0pnrn",
+        "h4vfz91m"
+       ]
+      }
+     }
+    ],
+    "entities": [
+     {
+      "type": "ac",
+      "slugs": [
+       "ac-oba-skill-md-maja-frontmatter-z-name-i",
+       "ac-oba-skill-md-sa-commitowalne-nie-zawie",
+       "ac-renderery-m22-renderspecreaderskill",
+       "ac-skille-sa-orthogonalne-c4s-brief-impl",
+       "ac-wyrenderowany-blok-stale-address-odsy"
+      ]
+     }
+    ]
+   },
+   "dependsOn": [],
+   "wave": 1,
+   "status": "pending",
+   "portions": [],
+   "startCommit": null,
+   "baseCommit": null,
+   "rounds": {
+    "review": 0,
+    "unit": 0
+   },
+   "jobs": []
+  },
+  {
+   "id": "m22-source-project",
+   "goal": "Skille M22 renderują się dla projektu źródłowego specyfikacji — bieżącego albo, w projekcie kodu, pierwszej użytecznej z przypisanych specyfikacji — a nie dla projektu żądania. Zestaw (zero, dwa albo cztery skille) wynika z możliwości projektu źródłowego. Lista skilli zwraca tożsamość projektu źródłowego, archiwum ZIP i `c4s install-skills` przyjmują czwarty slug. Znika deklaracja, że moduł wymaga stron bieżącego projektu.",
+   "recipe": {
+    "pages": [
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 0,
+       "limit": 3,
+       "anchors": [
+        "r1fh1q44",
+        "s5l2ulpz",
+        "xu6wkpw8"
+       ]
+      },
+      "deferred": [
+       {
+        "what": "zapis lokalny jako trzecia droga konsumująca builder w sekcji `xu6wkpw8`",
+        "to": "m22-local-save",
+        "why": "operacja zapisu lokalnego powstaje tam"
+       },
+       {
+        "what": "odmowa nieznanego sluga w zapisie lokalnym w sekcji `8tvwx2ry`",
+        "to": "m22-local-save",
+        "why": "operacja zapisu lokalnego powstaje tam"
+       }
+      ]
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 12,
+       "limit": 1,
+       "anchors": [
+        "me0mgrms"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 24,
+       "limit": 1,
+       "anchors": [
+        "8tvwx2ry"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "m22cel00",
+        "m22dep00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 4,
+       "limit": 6,
+       "anchors": [
+        "m22dserv",
+        "r1fh1q44",
+        "s5l2ulpz",
+        "xu6wkpw8",
+        "k2neuedv",
+        "xp3y63zg"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 21,
+       "limit": 1,
+       "anchors": [
+        "m22api00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 30,
+       "limit": 1,
+       "anchors": [
+        "2x68r5a5"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 32,
+       "limit": 2,
+       "anchors": [
+        "ibm48pll",
+        "8tvwx2ry"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m21-briefs.md",
+      "change": "all"
+     },
+     {
+      "key": "pages/modules/m21-briefs.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "m21cel001",
+        "m21zal001"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m21-briefs.md",
+      "context": {
+       "offset": 35,
+       "limit": 3,
+       "anchors": [
+        "hn4x8tao",
+        "dcagtfpe",
+        "msujcqhu"
+       ]
+      }
+     }
+    ],
+    "entities": [
+     {
+      "type": "dto",
+      "slugs": [
+       "external-skills-list-response"
+      ]
+     },
+     {
+      "type": "endpoint",
+      "slugs": [
+       "get-api-external-skills",
+       "get-api-external-skills-bundle"
+      ]
+     },
+     {
+      "type": "cli-command",
+      "slugs": [
+       "install-skills"
+      ]
+     },
+     {
+      "type": "module-dependency",
+      "slugs": [
+       "m22-requires-m02",
+       "m22-requires-m13",
+       "m22-requires-m21",
+       "m22-requires-m31",
+       "m22-requires-m57",
+       "m22-requires-m62",
+       "m22-requires-m64"
+      ]
+     },
+     {
+      "type": "ac",
+      "slugs": [
+       "ac-tozsamosc-projektu-externalskillcontex",
+       "ac-m22-nie-ma-zadnego-side-effectu-bootstra",
+       "ac-cli-c4s-install-skills-project-slug",
+       "ac-reczny-zip-z-settings-get-api-externa",
+       "ac-w-projekcie-typu-skill-c4s-install-sk",
+       "ac-w-projekcie-codebase-bez-przypisanej",
+       "ac-w-projekcie-codebase-ktorego-pierwszy",
+       "ac-w-projekcie-codebase-ktorego-pierwszy-2",
+       "ac-w-projekcie-codebase-odpowiedz-listy",
+       "ac-w-projekcie-codebase-z-dwiema-przypis",
+       "ac-w-projekcie-codebase-z-przypisana-spe"
+      ]
+     }
+    ]
+   },
+   "dependsOn": [
+    {
+     "unit": "m22-workflow-implementer",
+     "why": "zestaw z `briefs` zawiera czwarty skill, którego renderer powstaje tam"
+    }
+   ],
+   "wave": 2,
+   "status": "pending",
+   "portions": [],
+   "startCommit": null,
+   "baseCommit": null,
+   "rounds": {
+    "review": 0,
+    "unit": 0
+   },
+   "jobs": []
+  },
+  {
+   "id": "m22-local-save",
+   "goal": "Nowa operacja katalogu (rest, human-mediated) zapisuje wyrenderowany zestaw skilli projektu źródłowego jako pakiety w korzeniu `skills` bieżącego projektu — przez fasadę korzenia M52, z nadpisaniem bezwarunkowym, historią plików i nagłówkiem rejestru skilli dopisanym do każdego `SKILL.md`. Zapisany pakiet staje na liście skilli agenta od następnego wątku. ZIP i `c4s install-skills` pozostają poza katalogiem operacji.",
+   "recipe": {
+    "pages": [
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 2,
+       "limit": 1,
+       "anchors": [
+        "xu6wkpw8"
+       ]
+      },
+      "completes": [
+       {
+        "what": "zapis lokalny jako trzecia droga konsumująca builder w sekcji `xu6wkpw8`",
+        "from": "m22-source-project"
+       },
+       {
+        "what": "wzmianka o zapisie lokalnym jako trzecim konsumencie FileSet w sekcji `m22dserv`",
+        "from": "m22-workflow-implementer"
+       },
+       {
+        "what": "odmowa nieznanego sluga w zapisie lokalnym w sekcji `8tvwx2ry`",
+        "from": "m22-source-project"
+       }
+      ]
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 4,
+       "limit": 1,
+       "anchors": [
+        "xp3y63zg"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 6,
+       "limit": 2,
+       "anchors": [
+        "fgpzee6h",
+        "ix972143"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 13,
+       "limit": 1,
+       "anchors": [
+        "m22cel00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 16,
+       "limit": 1,
+       "anchors": [
+        "m22dserv"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 18,
+       "limit": 1,
+       "anchors": [
+        "m22mcp00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 21,
+       "limit": 4,
+       "anchors": [
+        "m22edge0",
+        "17d6fyqo",
+        "m22l13rt",
+        "8tvwx2ry"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "m22cel00",
+        "m22dep00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 4,
+       "limit": 9,
+       "anchors": [
+        "m22dserv",
+        "r1fh1q44",
+        "s5l2ulpz",
+        "xu6wkpw8",
+        "k2neuedv",
+        "xp3y63zg",
+        "iiy3ihas",
+        "fgpzee6h",
+        "ix972143"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 22,
+       "limit": 1,
+       "anchors": [
+        "m22mcp00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 27,
+       "limit": 3,
+       "anchors": [
+        "m22edge0",
+        "17d6fyqo",
+        "m22l13rt"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m43-spec-operations-core.md",
+      "change": "all"
+     },
+     {
+      "key": "pages/modules/m43-spec-operations-core.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "zpvxirvp",
+        "gkugsry5"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m43-spec-operations-core.md",
+      "context": {
+       "offset": 4,
+       "limit": 6,
+       "anchors": [
+        "l3admit0",
+        "rddb796n",
+        "hueys3ol",
+        "7i59cujv",
+        "zau5ksd1",
+        "qjs6xw1o"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m52-spec-skills.md",
+      "change": "all"
+     },
+     {
+      "key": "pages/modules/m52-spec-skills.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "q7uurue4",
+        "cppnlv9z"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m52-spec-skills.md",
+      "context": {
+       "offset": 4,
+       "limit": 1,
+       "anchors": [
+        "q6jr8zoj"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m52-spec-skills.md",
+      "context": {
+       "offset": 7,
+       "limit": 1,
+       "anchors": [
+        "9j9cxrsr"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m52-spec-skills.md",
+      "context": {
+       "offset": 10,
+       "limit": 1,
+       "anchors": [
+        "f1nbs7qy"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m52-spec-skills.md",
+      "context": {
+       "offset": 17,
+       "limit": 1,
+       "anchors": [
+        "i5frb6it"
+       ]
+      }
+     }
+    ],
+    "entities": [
+     {
+      "type": "spec-operation",
+      "slugs": [
+       "save-external-skills-locally"
+      ]
+     },
+     {
+      "type": "endpoint",
+      "slugs": [
+       "post-api-external-skills-local"
+      ]
+     },
+     {
+      "type": "dto",
+      "slugs": [
+       "save-external-skills-locally-request",
+       "save-external-skills-locally-response"
+      ]
+     },
+     {
+      "type": "module-dependency",
+      "slugs": [
+       "m22-requires-m52"
+      ]
+     },
+     {
+      "type": "ac",
+      "slugs": [
+       "ac-buildexternalskillsbundle-ctx-selectio",
+       "ac-claude4spec-patches-powstaje-wylaczn",
+       "ac-post-api-external-skills-local-tworzy",
+       "ac-skill-md-zapisany-zapisem-lokalnym-ma",
+       "ac-pakiet-zapisany-zapisem-lokalnym-stoi",
+       "ac-plik-skilla-zmieniony-przy-dzialajacy",
+       "ac-zapis-lokalny-nadpisuje-plik-skilla-z",
+       "ac-zapis-lokalny-nie-usuwa-pliku-spoza-f",
+       "ac-zapis-lokalny-nie-zapisuje-niczego-w",
+       "ac-zapis-lokalny-w-projekcie-codebase-be",
+       "ac-slug-spoza-zestawu-biezacego-projektu"
+      ]
+     }
+    ]
+   },
+   "dependsOn": [
+    {
+     "unit": "m22-source-project",
+     "why": "zapis renderuje zestaw dla projektu źródłowego i waliduje slugi wobec zestawu"
+    }
+   ],
+   "wave": 3,
+   "status": "pending",
+   "portions": [],
+   "startCommit": null,
+   "baseCommit": null,
+   "rounds": {
+    "review": 0,
+    "unit": 0
+   },
+   "jobs": []
+  },
+  {
+   "id": "settings-cards",
+   "goal": "Dawna karta integracji w ustawieniach rozpada się na dwie: karta MCP (M12, nowa kotwica, tylko konfiguracja połączenia, bez pobierania) i własna karta skilli zewnętrznych (M22) z elementem skilli, notą o projekcie źródłowym, akcją zapisu lokalnego bez okna potwierdzenia i stanami pusty/wykonany/błąd. Projekt Codebase widzi kartę skilli, a karty MCP nie. Znika zależność M22 od M12.",
+   "recipe": {
+    "pages": [
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "change": {
+       "offset": 19,
+       "limit": 2,
+       "anchors": [
+        "f9j5likb",
+        "stegqpdx"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "m22cel00",
+        "m22dep00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 24,
+       "limit": 3,
+       "anchors": [
+        "geqbu49h",
+        "f9j5likb",
+        "stegqpdx"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+      "context": {
+       "offset": 33,
+       "limit": 1,
+       "anchors": [
+        "8tvwx2ry"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m12-external-mcp.md",
+      "change": "all"
+     },
+     {
+      "key": "pages/modules/m12-external-mcp.md",
+      "context": {
+       "offset": 1,
+       "limit": 2,
+       "anchors": [
+        "m12cel00",
+        "m12dep00"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m12-external-mcp.md",
+      "context": {
+       "offset": 24,
+       "limit": 3,
+       "anchors": [
+        "umyl9n4b",
+        "9xlpfbip",
+        "5r1il5go"
+       ]
+      }
+     },
+     {
+      "key": "pages/modules/m12-external-mcp.md",
+      "context": {
+       "offset": 29,
+       "limit": 2,
+       "anchors": [
+        "umup8tps",
+        "ikg2bklu"
+       ]
+      }
+     }
+    ],
+    "entities": [
+     {
+      "type": "module-dependency",
+      "slugs": [
+       "m22-requires-m12"
+      ]
+     },
+     {
+      "type": "spreadsheet",
+      "slugs": [
+       "moduly-feature"
+      ]
+     },
+     {
+      "type": "ac",
+      "slugs": [
+       "ac-karta-external-integrations-nie-ma-pr",
+       "ac-karta-external-integrations-pokazuje",
+       "ac-przycisk-kopiowania-w-bloku-mcp-karty",
+       "ac-po-przeniesieniu-repo-specki-najblizsza",
+       "ac-projekt-codebase-nie-ma-karty-externa",
+       "ac-projekt-codebase-ma-karte-external-sk",
+       "ac-karta-external-skills-nie-ma-przycisk",
+       "ac-karta-external-skills-w-projekcie-cod",
+       "ac-save-as-local-skills-nie-otwiera-okna",
+       "ac-sekcja-settings-external-skills-m22-w"
+      ]
+     }
+    ]
+   },
+   "dependsOn": [
+    {
+     "unit": "m22-source-project",
+     "why": "element czyta tożsamość projektu źródłowego i pusty zestaw z listy skilli"
+    },
+    {
+     "unit": "m22-local-save",
+     "why": "akcja zapisu lokalnego woła tę operację"
+    }
+   ],
+   "wave": 4,
+   "status": "pending",
+   "portions": [],
+   "startCommit": null,
+   "baseCommit": null,
+   "rounds": {
+    "review": 0,
+    "unit": 0
+   },
+   "jobs": []
+  }
+ ]
+}
