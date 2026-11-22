@@ -28,7 +28,9 @@ export interface ExternalSkillContext {
    */
   publicUrl: string;
   /**
-   * 2.1.77 (M22 `m22dserv`, `8tvwx2ry`): the project's capability set. Decides the
+   * 2.1.77 (M22 `m22dserv`, `8tvwx2ry`): the project's capability set.
+   * 2.1.99 (M22 `s5l2ulpz`): all four fields are the SOURCE project's
+   * (`r1fh1q44`), never the requesting project's. Decides the
    * skill set (`c4s-brief-implementer` only with `briefs`) and the sections of the
    * texts that depend on briefs (Path 2 of `c4s-refactor`) or on entities (the
    * entity reads of `c4s-spec-reader` and `c4s-refactor`). Never reaches the text.
@@ -36,8 +38,13 @@ export interface ExternalSkillContext {
   capabilities: ReadonlySet<string>;
 }
 
-/** 0.1.104 M22 — the three skills renderable via `buildExternalSkillsBundle`. */
-export type SkillSlug = 'spec-reader' | 'brief-implementer' | 'refactor';
+/**
+ * 0.1.104 M22 — the skills renderable via `buildExternalSkillsBundle`.
+ * 2.1.99 (M22 `s5l2ulpz`): four — the short form is the one selection slug of
+ * every path (`--skills`, `?skills=`, the local-save `skills`); the `c4s-*`
+ * names are package directory names, not selection slugs.
+ */
+export type SkillSlug = 'spec-reader' | 'brief-implementer' | 'refactor' | 'workflow-implementer';
 
 /** relPath (e.g. `c4s-spec-reader/SKILL.md`) -> file content. No disk writes, no side effects. */
 export type FileSet = Map<string, string>;
@@ -49,12 +56,25 @@ export interface ExternalSkillSummary {
   description: string;
 }
 
+/**
+ * 2.1.99 (M22 `r1fh1q44`, DTO `external-skills-list-response`) — the source
+ * project of the specification the set is rendered for: the current project,
+ * or — in a code project — one of its assigned specifications.
+ */
+export interface ExternalSkillsSourceProject {
+  /** The registry id — the `--project` of the CLI note. */
+  id: string;
+  /** The display name — the source-project note. */
+  name: string;
+}
+
+/** DTO `external-skills-list-response` (2.1.99). */
 export interface ExternalSkillsListResponse {
+  /** The skills of the set, zero to four. */
   skills: ExternalSkillSummary[];
   /**
-   * 2.1.0 — the `--project <id>` the generated skills are baked with, for the
-   * settings card's "Same from the terminal" hint. `null` when the project is
-   * not registered yet.
+   * 2.1.99: the source project the set is rendered for; `null` when there is
+   * none — `skills` is then empty. Replaces the 2.1.0 `projectId`.
    */
-  projectId: string | null;
+  sourceProject: ExternalSkillsSourceProject | null;
 }

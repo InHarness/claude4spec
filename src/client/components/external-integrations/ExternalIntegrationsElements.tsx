@@ -12,9 +12,11 @@ interface ExternalSkillSummary {
   description: string;
 }
 
+/** DTO `external-skills-list-response` (2.1.99). */
 interface ExternalSkillsListResponse {
   skills: ExternalSkillSummary[];
-  projectId: string | null;
+  /** The source project of the specification the set is rendered for; `null` = none (empty set). */
+  sourceProject: { id: string; name: string } | null;
 }
 
 /**
@@ -43,8 +45,8 @@ export const EXTERNAL_INTEGRATIONS_SETTINGS: SettingsContribution = {
       weight: 10,
       kind: 'custom',
       owner: 'external-skills',
-      // 2.1.89 (M22 `me0mgrms`): M22 exists only with `pages`.
-      requires: ['pages'],
+      // 2.1.99 (M22 `me0mgrms` removed): M22 requires no capability — the
+      // element exists in every type; its set follows the source project.
       component: SkillsBlock,
     },
     {
@@ -166,7 +168,7 @@ function SkillsBlock() {
         </div>
         <p className="text-[11.5px] text-right" style={{ color: 'var(--c-subtle)' }} data-testid="skills-cli-hint">
           Same from the terminal:{' '}
-          <code className="font-mono">c4s install-skills --project {data?.projectId ?? '<id>'}</code>{' '}
+          <code className="font-mono">c4s install-skills --project {data?.sourceProject?.id ?? '<id>'}</code>{' '}
           (writes directly to <code className="font-mono">.claude/skills</code>).
         </p>
       </div>

@@ -325,7 +325,8 @@ Skills registry (M37 — server-delegating; the project's skills, served from me
 Skills (M22 — filesystem-only, no server; on-demand, no bootstrap side-effect):
   install-skills [--project <id>] [--server <url> --project <id>] [--dir <path>] [--skills <s1,s2>]
                   writes <dir|.claude/skills>/<name>/SKILL.md under process cwd (the
-                  CODE repo), not the --project spec repo; --skills default: all three
+                  CODE repo), not the --project spec repo; --skills: spec-reader,
+                  brief-implementer,refactor,workflow-implementer (default: the project's set)
 
 Workspace registry (M31 — mode \`registry-read\`: no server, no project, no db-slot):
   list-workspaces  reads ~/.claude4spec/workspaces.json (and the workspace.json of every

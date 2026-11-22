@@ -23,6 +23,7 @@ const SKILL_DIRS = [
   'c4s-spec-reader',
   'c4s-brief-implementer',
   'c4s-refactor',
+  'c4s-workflow-implementer',
 ] as const;
 
 // 2.1.0: address injected into every generated SKILL.md — see ExternalSkillContext.
@@ -209,18 +210,19 @@ describe('buildExternalSkillContext', () => {
 });
 
 describe('isSkillSlug / ALL_SKILL_SLUGS', () => {
-  it('recognizes exactly the three known slugs', () => {
-    expect(ALL_SKILL_SLUGS).toEqual(['spec-reader', 'brief-implementer', 'refactor']);
+  it('recognizes exactly the four known slugs (2.1.99 M22 `s5l2ulpz`)', () => {
+    expect(ALL_SKILL_SLUGS).toEqual(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']);
+    expect(isSkillSlug('c4s-workflow-implementer')).toBe(false);
     for (const slug of ALL_SKILL_SLUGS) expect(isSkillSlug(slug)).toBe(true);
     expect(isSkillSlug('bogus')).toBe(false);
   });
 });
 
 describe('externalSkillsMetadata', () => {
-  it('returns exactly three entries with no SKILL.md content', () => {
+  it('returns exactly four entries with no SKILL.md content', () => {
     const meta = externalSkillsMetadata(SPEC_CAPABILITIES);
-    expect(meta).toHaveLength(3);
-    expect(meta.map((m) => m.slug).sort()).toEqual(['brief-implementer', 'refactor', 'spec-reader']);
+    expect(meta).toHaveLength(4);
+    expect(meta.map((m) => m.slug).sort()).toEqual(['brief-implementer', 'refactor', 'spec-reader', 'workflow-implementer']);
     for (const m of meta) {
       expect(typeof m.name).toBe('string');
       expect(typeof m.description).toBe('string');
@@ -229,14 +231,16 @@ describe('externalSkillsMetadata', () => {
 });
 
 describe('buildExternalSkillsBundle', () => {
-  it('defaults to all three skills, keyed by <dirName>/SKILL.md', () => {
+  it('defaults to all four skills, keyed by <dirName>/SKILL.md', () => {
     const bundle = buildExternalSkillsBundle(FIXTURE_CTX);
     expect([...bundle.keys()].sort()).toEqual([
       'c4s-brief-implementer/SKILL.md',
       'c4s-refactor/SKILL.md',
       'c4s-spec-reader/SKILL.md',
+      'c4s-workflow-implementer/SKILL.md',
     ]);
     expect(bundle.get('c4s-refactor/SKILL.md')).toBe(renderRefactorSkill(FIXTURE_CTX));
+    expect(bundle.get('c4s-workflow-implementer/SKILL.md')).toBe(renderWorkflowImplementerSkill(FIXTURE_CTX));
   });
 
   it('narrows to an explicit selection', () => {
@@ -263,7 +267,7 @@ describe('writeFileSet', () => {
   it('writes every entry, creating the target dir lazily', () => {
     const bundle = buildExternalSkillsBundle(FIXTURE_CTX);
     const written = writeFileSet(dir, bundle);
-    expect(written).toHaveLength(3);
+    expect(written).toHaveLength(4);
     for (const d of SKILL_DIRS) {
       expect(fs.existsSync(path.join(dir, d, 'SKILL.md'))).toBe(true);
     }

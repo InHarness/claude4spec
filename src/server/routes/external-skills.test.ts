@@ -37,10 +37,11 @@ describe('externalSkillsRouter', () => {
 
   const app = () => express().use(externalSkillsRouter({ registry, workspace, projectId }));
 
-  it('GET / returns exactly three metadata entries, no SKILL.md content', async () => {
+  it('GET / returns exactly four metadata entries and the source project, no SKILL.md content', async () => {
     const res = await request(app()).get('/');
     expect(res.status).toBe(200);
-    expect(res.body.skills).toHaveLength(3);
+    expect(res.body.skills).toHaveLength(4);
+    expect(res.body.sourceProject?.id).toBe(projectId);
     for (const s of res.body.skills) {
       expect(s).toHaveProperty('slug');
       expect(s).toHaveProperty('name');

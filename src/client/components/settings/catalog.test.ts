@@ -314,17 +314,20 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
 });
 
 /**
- * 2.1.89 (L19 `Moduł wymaga`): M15's writing-style element, M22's agent skills and
- * M12's MCP connection exist only with `pages` — a project without it has none
- * of them on its active page.
+ * 2.1.89 (L19 `Moduł wymaga`): M15's writing-style element and M12's MCP
+ * connection exist only with `pages` — a project without it has neither on its
+ * active page. 2.1.99 (M22 `me0mgrms` removed): M22 requires nothing, so its
+ * agent-skills element is there in every type (its set follows the source
+ * project, `8tvwx2ry`).
  */
 describe('/settings elements of the modules that require `pages` (2.1.89)', () => {
   const ids = (caps: readonly string[]) =>
     assembleSettings(staticSettingsContributions(), 'project', new Set(caps)).flatMap((c) => c.elements.map((e) => e.id));
 
-  it('[goal:pages-capability] without `pages` there is no writing-style, agent-skills or mcp-connection element; with it all three are there', () => {
+  it('[goal:pages-capability] without `pages` there is no writing-style or mcp-connection element, but agent-skills stays; with it all three are there', () => {
     const none = ids([]);
-    for (const id of ['writing-style', 'agent-skills', 'mcp-connection']) expect(none, id).not.toContain(id);
+    for (const id of ['writing-style', 'mcp-connection']) expect(none, id).not.toContain(id);
+    expect(ids(['code-root'])).toContain('agent-skills');
     const withPages = ids(['pages']);
     for (const id of ['writing-style', 'agent-skills', 'mcp-connection']) expect(withPages, id).toContain(id);
   });

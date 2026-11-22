@@ -52,10 +52,12 @@ describe('c4s install-skills in a `skill` project (2.1.77)', () => {
       parseArgs(['install-skills', '--project', project, '--workspace', 'default', '--dir', targetDir, '--skills', skills, ...extra]),
     );
 
-  it('[ac:ac-w-projekcie-typu-skill-c4s-install-sk] in a `skill` project `c4s install-skills --skills c4s-brief-implementer` ends with the refusal `INVALID_ARGS`', async () => {
-    // The skill's name as the criterion spells it, and its selection slug.
-    await expect(run(skillId, 'c4s-brief-implementer')).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+  it('[ac:ac-w-projekcie-typu-skill-c4s-install-sk] in a `skill` project `c4s install-skills --skills brief-implementer` ends with the refusal `INVALID_ARGS`', async () => {
+    // 2.1.99: the criterion names the short selection slug; `workflow-implementer`
+    // (the other `briefs` skill) is refused the same way, and the package name is no slug.
     await expect(run(skillId, 'brief-implementer')).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    await expect(run(skillId, 'workflow-implementer')).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    await expect(run(skillId, 'c4s-brief-implementer')).rejects.toMatchObject({ code: 'INVALID_ARGS' });
     expect(dirEntries(targetDir)).toEqual([]);
 
     // The `--server` path reads the type from the server's project list.
@@ -78,5 +80,7 @@ describe('c4s install-skills in a `skill` project (2.1.77)', () => {
     // Control: a `spec` project accepts the slug.
     await run(specId, 'brief-implementer');
     expect(fs.existsSync(path.join(targetDir, 'c4s-brief-implementer', 'SKILL.md'))).toBe(true);
+    await run(specId, 'workflow-implementer');
+    expect(fs.existsSync(path.join(targetDir, 'c4s-workflow-implementer', 'SKILL.md'))).toBe(true);
   });
 });

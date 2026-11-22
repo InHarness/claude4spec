@@ -74,11 +74,16 @@ describe('a project context without `pages` mounts no module that requires it (2
     expect(cfg.body.projectType).toBe('no-pages-type');
   });
 
-  it('[goal:pages-capability] the other requiring modules (M06, M08, M10, M14, M22, M36, M56) have no route without `pages`', async () => {
-    const paths = ['/sections', '/todos', '/plans', '/page-links', '/external-skills', '/artifacts/plan', '/shadow-diff'];
+  it('[goal:pages-capability] the other requiring modules (M06, M08, M10, M14, M36, M56) have no route without `pages`', async () => {
+    const paths = ['/sections', '/todos', '/plans', '/page-links', '/artifacts/plan', '/shadow-diff'];
     for (const p of paths) {
       expect((await request(none.app).get(`${none.baseUrl}${p}`)).status, p).toBe(404);
     }
+    // 2.1.99 (M22 `me0mgrms` removed): M22 requires nothing — its list answers
+    // without `pages`, with no source project and an empty set (`8tvwx2ry`).
+    const skills = await request(none.app).get(`${none.baseUrl}/external-skills`);
+    expect(skills.status).toBe(200);
+    expect(skills.body).toEqual({ skills: [], sourceProject: null });
     // Control: in `spec` at least the list routes answer.
     expect((await request(spec.app).get(`${spec.baseUrl}/todos`)).status).toBe(200);
     expect((await request(spec.app).get(`${spec.baseUrl}/artifacts/plan`)).status).toBe(200);

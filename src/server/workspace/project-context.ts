@@ -175,6 +175,7 @@ import { pageLinksRouter } from '../routes/page-links.js';
 import { errorHandler } from '../routes/errors.js';
 import { configRouter } from '../routes/config.js';
 import { externalSkillsRouter } from '../routes/external-skills.js';
+import { sourceProjectResolver } from '../external-skills/source-project.js';
 import { contextTypesFor, type PeerProject } from '../services/chat-context.js';
 import type { PluginRegistry, ProjectPluginHost, ProjectPluginOverlay } from '../core/plugin-host/types.js';
 import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
@@ -1681,7 +1682,31 @@ async function buildInner(
     if (!module.data?.schema) continue;
     router.use(module.pathPrefix, generatedCrudRouter(genericCrudDeps, module));
   }
-  if (mounted('M22')) router.use('/external-skills', externalSkillsRouter({ registry, workspace, projectId, capabilities }));
+  // 2.1.99 (M22 `r1fh1q44`, `8tvwx2ry`): M22 requires no capability any more —
+  // the set is rendered for the SOURCE project, read per request: in a project
+  // with `code-root` the first assigned specification whose M64 status is
+  // neither `not-in-workspace` nor `no-briefs`, otherwise the project itself
+  // when it has `pages`.
+  if (mounted('M22')) {
+    router.use(
+      '/external-skills',
+      externalSkillsRouter({
+        registry,
+        workspace,
+        projectId,
+        capabilities,
+        sourceProject: sourceProjectResolver({
+          registry,
+          workspace,
+          projectId,
+          cwd,
+          capabilities,
+          states: () => deps.projectStates?.states() ?? new Map(),
+          readyName: (id) => deps.projectStates?.readyName(id) ?? null,
+        }),
+      }),
+    );
+  }
   // 0.1.58: peer-discovery for the `<workspace_projects>` prompt block. For each
   // workspace project except this one, build a PeerProject. Re-read per turn so
   // peer-config edits surface on the next thread's first turn.

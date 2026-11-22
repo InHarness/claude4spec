@@ -51,7 +51,7 @@ beforeEach(() => {
             { slug: 'c4s-spec-reader', name: 'c4s-spec-reader', description: 'Read the spec' },
             { slug: 'c4s-refactor', name: 'c4s-refactor', description: 'Reconcile spec and code' },
           ],
-          projectId: 'demo',
+          sourceProject: { id: 'demo', name: 'Demo' },
         });
       }
       if (url.startsWith('/api/external-skills/bundle')) return new Response(new Blob(['zip']), { status: 200 });

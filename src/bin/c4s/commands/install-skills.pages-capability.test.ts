@@ -1,8 +1,10 @@
 /**
- * 2.1.89 — M22 (`me0mgrms`) requires `pages` (L19 `Moduł wymaga`): `c4s
- * install-skills` reads the project type's capability set and, without `pages`,
- * writes no skill. No host type lacks `pages` in this window, so the type's set
- * is mocked through the service seam the command reads it from.
+ * 2.1.99 — M22 no longer requires `pages` (`me0mgrms` removed). `c4s
+ * install-skills` does not resolve a source project (cli-command `logic` 1): the
+ * `--project` it is given is the specification, and one without `pages` is no
+ * specification (`8tvwx2ry`: no source → empty set). So it writes no skill and
+ * every `--skills` slug is unknown. The type's set is mocked through the
+ * service seam the command reads it from.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
@@ -25,7 +27,7 @@ const { CliError } = await import('../errors.js');
 const { runInstallSkills } = await import('./install-skills.js');
 const { WorkspaceRegistry } = await import('../../../server/workspace/registry.js');
 
-describe('runInstallSkills — M22 needs `pages` (2.1.89)', () => {
+describe('runInstallSkills — a project without `pages` has an empty set (2.1.99)', () => {
   let registryDir: string;
   let projectDir: string;
   let targetDir: string;
@@ -53,13 +55,17 @@ describe('runInstallSkills — M22 needs `pages` (2.1.89)', () => {
   const run = () =>
     runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--workspace', 'default', '--dir', targetDir]));
 
-  it('[goal:pages-capability] without `pages` the command refuses (INVALID_ARGS) and writes no skill; with it the skills are written', async () => {
+  it('[goal:pages-capability] without `pages` the set is empty — nothing is written and a `--skills` slug is unknown (INVALID_ARGS), with no refusal naming `pages`; with it the skills are written', async () => {
     caps.pages = false;
-    const err = await run().then(() => null, (e: unknown) => e);
+    await run();
+    expect(fs.readdirSync(targetDir)).toEqual([]);
+    const err = await runInstallSkills(
+      parseArgs(['install-skills', '--project', projectId, '--workspace', 'default', '--dir', targetDir, '--skills', 'spec-reader']),
+    ).then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(CliError);
     expect((err as InstanceType<typeof CliError>).code).toBe('INVALID_ARGS');
-    expect((err as Error).message).toContain("'pages'");
-    for (const s of ['c4s-spec-reader', 'c4s-brief-implementer', 'c4s-refactor']) expect(fs.existsSync(path.join(targetDir, s)), s).toBe(false);
+    expect((err as Error).message).toContain("unknown slug 'spec-reader'");
+    expect(fs.readdirSync(targetDir)).toEqual([]);
 
     caps.pages = true;
     await run();

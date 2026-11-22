@@ -34,7 +34,7 @@ export type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } f
  * (`c4s install-skills --server <url>`).
  */
 /** The capability set of a Specification (`spec`) — the full skill set and texts. */
-export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(['entities', 'briefs', 'multi-root']);
+export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(['pages', 'entities', 'briefs', 'multi-root']);
 
 export function buildExternalSkillContext(
   project: Pick<ProjectRecord, 'id'>,
@@ -78,8 +78,7 @@ export function renderRefactorSkill(ctx: ExternalSkillContext): string {
 
 /**
  * 2.1.99 (M22 `xu6wkpw8`, `pky5t1o1`): the fourth renderer — `c4s-workflow-implementer`.
- * Its place in the skill set (`SkillSlug`, `SKILL_META`, the `briefs` condition)
- * comes with the source-project unit; here it is the renderer alone.
+ * In the set with `briefs` of the source project (`8tvwx2ry`).
  */
 export function renderWorkflowImplementerSkill(ctx: ExternalSkillContext): string {
   return WORKFLOW_IMPLEMENTER_FRONTMATTER + '\n' + workflowImplementerBody(ctx);
@@ -123,6 +122,16 @@ const SKILL_META: SkillMeta[] = [
     render: renderRefactorSkill,
     requires: [],
   },
+  // 2.1.99 (M22 `8tvwx2ry`): the fourth skill — like `brief-implementer`, only
+  // with `briefs` of the source project.
+  {
+    slug: 'workflow-implementer',
+    dirName: 'c4s-workflow-implementer',
+    name: 'c4s-workflow-implementer',
+    description: 'Implement workflow briefs in a code repo; any other brief goes to c4s-brief-implementer.',
+    render: renderWorkflowImplementerSkill,
+    requires: ['briefs'],
+  },
 ];
 
 export const ALL_SKILL_SLUGS: SkillSlug[] = SKILL_META.map((m) => m.slug);
@@ -136,7 +145,7 @@ const availableMeta = (capabilities: ReadonlySet<string>) =>
 
 /**
  * 2.1.77 (M22 `8tvwx2ry`): the skill slugs of a project with these capabilities —
- * three with `briefs`, two (`spec-reader`, `refactor`) without. A slug outside
+ * 2.1.99: four with `briefs`, two (`spec-reader`, `refactor`) without. A slug outside
  * this list is, for a selection (`--skills`, `?skills=`), an unknown slug.
  */
 export function skillSlugsFor(capabilities: ReadonlySet<string>): SkillSlug[] {

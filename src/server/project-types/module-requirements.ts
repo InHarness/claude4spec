@@ -25,7 +25,8 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   M14: [PAGES], // Page Links — `89kxcfga`
   M15: [PAGES], // Writing Styles — `ponc12lm`
   M19: [PAGES], // References & Consistency — `l5ti1ui1`
-  M22: [PAGES], // External Skills — `me0mgrms`
+  // 2.1.99 (M22 `me0mgrms` removed): External Skills requires no capability —
+  // it exists in every type; its set follows the SOURCE project (`8tvwx2ry`).
   M36: [PAGES], // Chat Artifacts — `fsexgvc0`
   M46: [PAGES], // Transagent — `tu1lzvra`
   M56: [PAGES], // Shadows — `ss25x10l`

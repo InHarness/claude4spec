@@ -14,7 +14,9 @@ import {
   type SkillSlug,
 } from '../../../server/external-skills/external-skills-service.js';
 import type { CliCommandContribution } from '../registry.js';
-import { moduleMounted } from '../../../server/project-types/module-requirements.js';
+import { PAGES_CAPABILITY } from '../../../server/project-types/capabilities.js';
+
+const PAGES = PAGES_CAPABILITY.name;
 
 /**
  * 0.1.104 M22 — writes the on-demand external skills into a CODE repo's
@@ -30,6 +32,7 @@ import { moduleMounted } from '../../../server/project-types/module-requirements
  *                                                    write (id present + workspace name)
  *
  *   c4s install-skills --project app-spec --skills spec-reader,refactor
+ *   c4s install-skills --project app-spec --skills brief-implementer,workflow-implementer
  *   c4s install-skills --server https://c4s.example.com --project app-spec
  */
 export async function runInstallSkills(args: ParsedArgs): Promise<void> {
@@ -60,14 +63,13 @@ export async function runInstallSkills(args: ParsedArgs): Promise<void> {
     });
     ctx = buildExternalSkillContext(project, workspace, undefined, typeCapabilities(project.projectType));
   }
-  // 2.1.89 (M22 `me0mgrms`, L19 `Moduł wymaga`): M22 exists only with `pages` —
-  // a project without it has no external skills to install, so nothing is written.
-  if (!moduleMounted(ctx.capabilities, 'M22')) {
-    throw new CliError('INVALID_ARGS', "the project has no external skills — its type lacks the capability 'pages'");
-  }
   // 2.1.77 (M22 `8tvwx2ry`): the selectable slugs are the project's skills — without
-  // `briefs`, `brief-implementer` is an unknown slug.
-  const available = skillSlugsFor(ctx.capabilities);
+  // `briefs`, `brief-implementer` and (2.1.99) `workflow-implementer` are unknown slugs.
+  // 2.1.99 (`me0mgrms` removed, `r1fh1q44`): the command does not resolve a source
+  // project — the `--project` it is given is the specification. A project without
+  // `pages` is no specification: its set is empty, every `--skills` slug is unknown,
+  // and nothing is written.
+  const available = ctx.capabilities.has(PAGES) ? skillSlugsFor(ctx.capabilities) : [];
 
   const skillsRaw = optionalStringList(args, 'skills');
   let selection: SkillSlug[] | undefined;
@@ -84,14 +86,18 @@ export async function runInstallSkills(args: ParsedArgs): Promise<void> {
       if (!(available as string[]).includes(s)) {
         throw new CliError(
           'INVALID_ARGS',
-          `--skills: unknown slug '${s}' — expected one of ${available.join(', ')}`,
+          `--skills: unknown slug '${s}' — expected one of ${available.length > 0 ? available.join(', ') : 'none (the project is not a specification — pass --project <spec id>)'}`,
         );
       }
     }
     selection = skillsRaw as SkillSlug[];
   }
 
-  const bundle = buildExternalSkillsBundle(ctx, selection);
+  if (available.length === 0) {
+    // Review rev-0001: the set is empty (not a specification) — say so on stderr; stdout payload and exit code unchanged.
+    process.stderr.write('c4s install-skills: no skills to write — the project is not a specification (pass --project <spec id>)\n');
+  }
+  const bundle = available.length > 0 ? buildExternalSkillsBundle(ctx, selection) : new Map<string, string>();
   const targetDir = path.resolve(process.cwd(), optionalString(args, 'dir') ?? '.claude/skills');
 
   try {

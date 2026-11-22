@@ -120,16 +120,18 @@ describe('GET /api/external-skills in a `skill` project (2.1.77)', () => {
     const skills = res.body.skills as Array<{ slug: string; name: string; description: string }>;
     expect(skills.map((s) => s.name)).not.toContain('c4s-brief-implementer');
     expect(skills.map((s) => s.slug)).not.toContain('brief-implementer');
+    expect(skills.map((s) => s.slug)).not.toContain('workflow-implementer');
     expect(skills.map((s) => s.name)).toEqual(['c4s-spec-reader', 'c4s-refactor']);
     // `?skills=` naming it is an unknown slug → 400.
     const bundle = await request(skill.app).get(`${skill.baseUrl}/external-skills/bundle?skills=brief-implementer`);
     expect(bundle.status).toBe(400);
-    // Control: a `spec` project lists all three.
+    // Control: a `spec` project lists all four (2.1.99).
     const control = await request(spec.app).get(`${spec.baseUrl}/external-skills`);
     expect((control.body.skills as Array<{ name: string }>).map((s) => s.name)).toEqual([
       'c4s-spec-reader',
       'c4s-brief-implementer',
       'c4s-refactor',
+      'c4s-workflow-implementer',
     ]);
   });
 });

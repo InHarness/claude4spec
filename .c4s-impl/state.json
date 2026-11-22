@@ -1,5 +1,5 @@
 {
- "iteration": 4,
+ "iteration": 10,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -15,7 +15,7 @@
    "units": [
     "m22-source-project"
    ],
-   "startCommit": null
+   "startCommit": "ce93459834587ed933921520b0f1eb327ab09e5e"
   },
   {
    "n": 3,
@@ -529,13 +529,52 @@
     }
    ],
    "wave": 2,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "m22-source-project/p1-domain-l19",
+     "layers": [
+      "Domain",
+      "L4",
+      "L14",
+      "L19"
+     ],
+     "slugs": [
+      "external-skills-list-response",
+      "get-api-external-skills",
+      "get-api-external-skills-bundle",
+      "install-skills",
+      "m22-requires-m02",
+      "m22-requires-m13",
+      "m22-requires-m21",
+      "m22-requires-m31",
+      "m22-requires-m57",
+      "m22-requires-m62",
+      "m22-requires-m64",
+      "ac-tozsamosc-projektu-externalskillcontex",
+      "ac-m22-nie-ma-zadnego-side-effectu-bootstra",
+      "ac-cli-c4s-install-skills-project-slug",
+      "ac-reczny-zip-z-settings-get-api-externa",
+      "ac-w-projekcie-typu-skill-c4s-install-sk",
+      "ac-w-projekcie-codebase-bez-przypisanej",
+      "ac-w-projekcie-codebase-ktorego-pierwszy",
+      "ac-w-projekcie-codebase-ktorego-pierwszy-2",
+      "ac-w-projekcie-codebase-odpowiedz-listy",
+      "ac-w-projekcie-codebase-z-dwiema-przypis",
+      "ac-w-projekcie-codebase-z-przypisana-spe"
+     ],
+     "status": "implemented",
+     "rounds": 2,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "0344fd3638523dc31b5df5577a694f6095f97e95",
+   "baseCommit": "ce93459834587ed933921520b0f1eb327ab09e5e",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 2
    },
    "jobs": []
   },
