@@ -19,6 +19,7 @@ import type {
   Release,
   ReleaseCountBreakdown,
   ShadowDiffResponse,
+  ShadowRejectResponse,
   ReleaseDetail,
   SpecSnapshot,
   SpecSnapshotEntityRow,
@@ -75,6 +76,7 @@ import {
   type AcceptReleaseVariant,
   type AcceptShadowRuntime,
 } from './release-accept-shadow.js';
+import { parseShadowRejectRequest, rejectGitUnavailable, rejectShadow as rejectShadowImpl } from './release-reject-shadow.js';
 import { releaseMutexFor } from './release-mutex.js';
 import { indexReleaseFile, unindexReleaseFile } from './release-indexer.js';
 
@@ -785,6 +787,24 @@ export class ReleaseService {
     onAccepted?.(accepted);
     const gitPush = await gitService.pushOnRelease(accepted.gitSync);
     return { ...accepted, gitPush };
+  }
+
+  /**
+   * 2.1.97 (M56 `a6jfkb91`, spec-operation `reject-shadow`): reject the shadow
+   * `body.ref` together with the ancestors of its chain whose only end it is —
+   * `rejectShadow` in `release-reject-shadow.ts` over the M28 primitive
+   * `deleteShadowRefs`. Takes the repository lock (refusing when it is taken),
+   * never the release mutex: no release is created, no file and no row is
+   * written. No git service wired → the body is refused first, then
+   * `GIT_UNAVAILABLE`.
+   */
+  async rejectShadow(body: unknown): Promise<ShadowRejectResponse> {
+    const gitService = this.gitService;
+    if (!gitService) {
+      parseShadowRejectRequest(body);
+      throw rejectGitUnavailable();
+    }
+    return rejectShadowImpl({ git: gitService }, body);
   }
 
   /**

@@ -3,7 +3,7 @@
  * `reguly` (identifiers of the M43 vocabulary; an exclusion carries the
  * record's `wykluczenie` verbatim). Keyed by canonical name and attached by
  * `registerCoreOperations()`; `register()` validates every list against
- * `rules.ts`. One entry per record of the window — 77 (2.1.46 adds `shadow_diff`, 2.1.47 `accept_shadow`, 2.1.55 drops the three M25 release-push rows; 80 since 2.1.64 adds `run_remote`, `get_run`, `cancel_run`; 88 since 2.1.89 adds the eight M62 code-root reads; 89 since 2.1.93 adds M64's `list_code_spec_projects`; 92 since 2.1.95 adds M64's three agent reads) — and none for the plugin
+ * `rules.ts`. One entry per record of the window — 77 (2.1.46 adds `shadow_diff`, 2.1.47 `accept_shadow`, 2.1.55 drops the three M25 release-push rows; 80 since 2.1.64 adds `run_remote`, `get_run`, `cancel_run`; 88 since 2.1.89 adds the eight M62 code-root reads; 89 since 2.1.93 adds M64's `list_code_spec_projects`; 92 since 2.1.95 adds M64's three agent reads; 93 since 2.1.97 adds M56's `reject_shadow`) — and none for the plugin
  * rows the window has no record for.
  */
 
@@ -89,6 +89,8 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   release_restore: [{ id: 'destructive-declared' }, { id: 'operation-only-write' }, { id: 'error-code-once' }, { id: 'echo-free' }],
   release_show: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   release_update: [{ id: 'error-code-once' }, { id: 'echo-free' }],
+  // 2.1.97 (M56 `a6jfkb91`) — the shadow rejection.
+  reject_shadow: [{ id: 'destructive-declared' }, { id: 'error-code-once' }, { id: 'echo-free' }],
   resolve_identity: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   restore_entity_version: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'destructive-declared' }, { id: 'operation-only-write' }],
   run_remote: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],

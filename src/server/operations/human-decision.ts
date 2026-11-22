@@ -46,4 +46,6 @@ export const HUMAN_DECISION_OPERATIONS: Readonly<Record<string, HumanDecisionPre
   mark_plan_applied: 'marks-others-work',
   mark_brief_implemented: 'marks-others-work',
   delete_thread: 'irreversible',
+  // 2.1.97 (M56 `9mtcf3y0`): no catalog operation restores a deleted shadow ref.
+  reject_shadow: 'irreversible',
 });

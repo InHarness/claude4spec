@@ -1,0 +1,38 @@
+{
+  "unit": {
+    "id": "u3-reject-shadow-api",
+    "goal": "System zyskuje operację odrzucenia cienia z jedynym kanałem REST. Operacja waliduje żądanie i bierze blokadę repozytorium, a zajęta blokada oznacza odmowę, nie czekanie. Pod blokadą sprawdza adresowanie, nazwaną gałąź, brak następcy, tip i zbiór odrzucenia. Potem usuwa obejrzany łańcuch przez prymityw z u1 i mapuje jego wynik na odpowiedź 200 albo na kody `REJECT_*`. Nie bierze muteksu wydań, nie tworzy wydania, nie zatrzymuje tur agenta i nie sprawdza rejestru Runów. Opis modułu cieni przestaje wykluczać odrzucanie."
+  },
+  "diff": "git diff f2c731b8f17692ac24dc31787ac4f291b51c5bdf..HEAD",
+  "portions": [
+    {
+      "name": "u3-reject-shadow-api/p1-l3-l4",
+      "slugs": [
+        "shadow-reject-request",
+        "shadow-reject-response",
+        "post-api-shadow-reject",
+        "reject-shadow",
+        "m56-requires-m28",
+        "ac-post-api-shadow-reject-przy-wylaczony",
+        "ac-post-api-shadow-reject-przy-zajetej-b",
+        "ac-post-api-shadow-reject-w-trakcie-trwa",
+        "ac-post-api-shadow-reject-przy-odlaczony",
+        "ac-post-api-shadow-reject-z-ref-cienia-k",
+        "ac-post-api-shadow-reject-z-expectedtips",
+        "ac-post-api-shadow-reject-z-expectedreje",
+        "ac-post-api-shadow-reject-dla-cienia-kto",
+        "ac-po-reject-stale-z-powodu-refa-przepis",
+        "ac-post-api-shadow-reject-ktorego-wypchn",
+        "ac-po-reject-failed-lokalne-refy-wszystk",
+        "ac-post-api-shadow-reject-ktorego-usunie",
+        "ac-udane-post-api-shadow-reject-na-galez",
+        "ac-udane-post-api-shadow-reject-zwraca-r",
+        "ac-udane-post-api-shadow-reject-zwraca-r-2",
+        "ac-udane-post-api-shadow-reject-jednego",
+        "ac-powtorzone-post-api-shadow-reject-po",
+        "ac-cien-odrzucony-na-galezi-z-upstreamem"
+      ]
+    }
+  ],
+  "stateDir": ".c4s-impl/"
+}

@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1083,6 +1083,37 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }],
     kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'RELEASE_FROZEN', 'RELEASE_NAME_CONFLICT', 'RELEASE_NAME_RESERVED', 'RELEASE_DESCRIPTION_REQUIRED', 'RELEASE_DESCRIPTION_TOO_LONG'],
     narzedzia: { internal: ['release-tools-release-update'], mcp: ['release-tools-release-update'] },
+  },
+  // 2.1.97 — the window 2.1.96 → 2.1.97 adds the M56 shadow rejection.
+  {
+    slug: 'reject-shadow',
+    nazwa: 'reject_shadow',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)',
+      cli: 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)',
+      mcp: 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)',
+    },
+    efekty: ['plik', 'ui-notify'],
+    idempotencja: 'nie',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'destructive-declared' }, { id: 'error-code-once' }, { id: 'echo-free' }],
+    kodyBledow: [
+      'VALIDATION',
+      'GIT_UNAVAILABLE',
+      'SHADOW_NOT_FOUND',
+      'REJECT_BUSY',
+      'REJECT_NO_BRANCH',
+      'REJECT_SUPERSEDED',
+      'REJECT_STALE',
+      'REJECT_FAILED',
+    ],
+    narzedzia: {},
   },
   {
     slug: 'resolve-identity',

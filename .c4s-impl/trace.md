@@ -1,3 +1,7 @@
 git-service-contract → src/server/services/git.ts (GitService.deleteShadowRefs) + src/shared/git.ts (GitShadowDeleteResult); test src/server/services/git-delete-shadow-refs.test.ts
 shadow-diff-response → src/shared/entities.ts (ShadowDiffResponse.rejectSet); test src/server/routes/shadow-diff.test.ts
 shadow-diff → src/server/operations/core-operations.ts (row shadow_diff) + src/server/services/release-shadow-diff.ts (computeShadowDiff: rejectSet) + src/server/services/git.ts (resolveShadow opts.rejectSet); tests src/server/operations/catalog.test.ts, src/server/routes/shadow-diff.test.ts
+shadow-reject-request → src/shared/entities.ts (ShadowRejectRequest) + src/server/services/release-reject-shadow.ts (parseShadowRejectRequest); test src/server/routes/shadow-reject.test.ts
+shadow-reject-response → src/shared/entities.ts (ShadowRejectResponse); test src/server/routes/shadow-reject.test.ts
+post-api-shadow-reject → src/server/routes/shadow-reject.ts (shadowRejectRouter, mounted at /api/shadow-reject in src/server/workspace/project-context.ts) + src/server/services/release.ts (ReleaseService.rejectShadow) + src/server/services/release-reject-shadow.ts (rejectShadow) + src/server/operations/error-codes.ts (REJECT_*); test src/server/routes/shadow-reject.test.ts
+reject-shadow → src/server/operations/core-operations.ts (row reject_shadow) + src/server/operations/operation-rules.ts + src/server/operations/human-decision.ts (irreversible); tests src/server/operations/catalog.test.ts, tests/helpers/spec-operation-records.ts (record)

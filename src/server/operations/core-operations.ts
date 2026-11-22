@@ -2977,6 +2977,54 @@ export function registerCoreOperations(): void {
     },
   });
   /**
+   * 2.1.97 — `reject_shadow` (record `reject-shadow`, M56 `a6jfkb91`): the
+   * previewed shadow and the ancestors of its chain whose only end it is,
+   * deleted from the remote and locally in one step, on a human's command —
+   * rendered only as the REST route `POST /api/shadow-reject` (M56's own
+   * router) for the reject window of the Shadows tab. Owning core:
+   * `ReleaseService.rejectShadow` → `rejectShadow` (`release-reject-shadow.ts`)
+   * over M28 `deleteShadowRefs`. The repository lock refuses when taken, no
+   * release mutex, no release; an agent turn is no refusal, the Runs registry
+   * is not consulted. Not idempotent: a repeated call meets a shadow whose ref
+   * is gone (`SHADOW_NOT_FOUND`). Irreversible from the catalog — no operation
+   * restores a deleted ref. The `n/a` reasons are the record's `powody`, verbatim.
+   */
+  const REJECT_SHADOW_UI_ONLY = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
+  registerRow({
+    name: 'reject_shadow',
+    summary:
+      "Reject a shadow: delete the previewed shadow and the ancestors of its chain whose only end it is from the remote and locally, on a human's command — only the previewed (id, tip SHA) pairs, first on the upstream's remote in one atomic SHA-conditioned push, then locally in one transaction. A taken repository lock is a refusal, not a wait; an agent turn is no refusal; the Runs registry is not consulted. No release is created; no operation restores a deleted ref.",
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'write',
+    inputSchema: {
+      ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
+      expectedTipSha: z.string().describe('The tip SHA of the rejected shadow the preview was computed on.'),
+      expectedRejectSet: z
+        .array(z.object({ id: z.string(), tipSha: z.string() }))
+        .describe("The whole rejection set from the preview's rejectSet, the rejected shadow included; only these pairs are deleted."),
+    },
+    errorCodes: [
+      'VALIDATION',
+      'GIT_UNAVAILABLE',
+      'SHADOW_NOT_FOUND',
+      'REJECT_BUSY',
+      'REJECT_NO_BRANCH',
+      'REJECT_SUPERSEDED',
+      'REJECT_STALE',
+      'REJECT_FAILED',
+    ],
+    sideEffects: ['file', 'ui-notify'],
+    idempotent: false,
+    contentInput: 'n/a',
+    channels: {
+      internal: na(REJECT_SHADOW_UI_ONLY),
+      cli: na(REJECT_SHADOW_UI_ONLY),
+      mcp: na(REJECT_SHADOW_UI_ONLY),
+      rest: direct(),
+    },
+  });
+  /**
    * 2.1.64 — `run_remote` (record `run-remote`, M55 `veec5qxa`): dispatch a Run
    * to a runner host and return before it finishes — the catalog's first
    * asynchronous operation (its state is a separate read). Owning core:

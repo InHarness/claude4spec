@@ -32,3 +32,12 @@
 - Order of `rejectSet`: the compared shadow first, then the other members in list (refname) order.
 - An ancestor qualifies when its `supersededBy` is exactly `[K]`; a twin of K (same tip) is not superseded, so it is not in K's set, and it makes K's ancestors have two ends, so they stay out.
 - The `shadow_diff` catalog row has no field that changed in 2.1.97 (only `zachowanie`), so the row and its `[entity:shadow-diff]` catalog test stay as they are; the new behaviour is tested by `[entity:shadow-diff]` route tests in `shadow-diff.test.ts`.
+
+## u3-reject-shadow-api — implementation choices
+- The rejection lives in `src/server/services/release-reject-shadow.ts` (`rejectShadow(deps, body)`), wired through `ReleaseService.rejectShadow` like the acceptance; the route `src/server/routes/shadow-reject.ts` adds no semantics. No release mutex, no agent-turn check, no Runs registry read.
+- Guard order under the lock (taxonomy `e1z9y2lb`): `probeRepo` (else `GIT_UNAVAILABLE`) → `resolveShadow(ref, repo, { supersession, rejectSet })` (else `SHADOW_NOT_FOUND`) → `mergePrimitiveRoot` (`no-branch` → `REJECT_NO_BRANCH`, `skipped` → `GIT_UNAVAILABLE`) → `supersededBy` (`REJECT_SUPERSEDED`, ids in `details`) → tip (`REJECT_STALE`) → set (`REJECT_STALE`). Addressing comes before the branch check, so a detached HEAD with an existing shadow answers `REJECT_NO_BRANCH`, and with a missing one `SHADOW_NOT_FOUND`.
+- Set equality: the same (id, tipSha) pairs in any order (SHA compared lower-cased); duplicates make the sets differ. The pairs passed to `deleteShadowRefs` are the request's (the previewed ones), never the current ref values.
+- `VALIDATION`: `ref` and `expectedTipSha` non-empty strings; `expectedRejectSet` an array of `{ id, tipSha }` with non-empty strings. An empty array is well-shaped and ends as `REJECT_STALE` (the current set always holds the shadow).
+- `REJECT_FAILED`'s message: "The shadow was not rejected — local shadows were not changed: <primitive message>" (the timeout text of u1 rides along).
+- The catalog row is tagged `decyzja-czlowieka` with the premise `irreversible` (M56 `9mtcf3y0`: no catalog operation restores a deleted ref). This makes `plan-execution-agent.test.ts` `[ac:ac-tresc-definicji-plan-execution-wymien]` red until u5 raises the M63 definition to v6 with `reject_shadow` — recorded as a stub closed by u5 (wave 3).
+- `module-dependency` `m56-requires-m28` is context: its new need (removing shadow refs) is met by u1's `deleteShadowRefs`, which this unit calls; nothing is built for it.

@@ -358,6 +358,43 @@ export interface ShadowAcceptRequest {
 }
 
 /**
+ * 2.1.97 (dto `shadow-reject-request`, M56 `a6jfkb91`) — body of
+ * `POST /api/shadow-reject`: reject a shadow together with the ancestors of
+ * its chain. Both guards come from the preview (`ShadowDiffResponse`) and are
+ * required: a tip differing from the current one, or a set differing from the
+ * current rejection set (M56 `r1eeccsx`), is `409 REJECT_STALE` (`e1z9y2lb`).
+ */
+export interface ShadowRejectRequest {
+  /** The shadow id — the ref name without `refs/runs/`, e.g. `<runId>/work`; in the body because it may contain `/`. */
+  ref: string;
+  /** The tip SHA of the rejected shadow the preview was computed on. */
+  expectedTipSha: string;
+  /** The whole rejection set from the preview's `rejectSet`, the rejected shadow included; only these pairs are deleted. */
+  expectedRejectSet: Array<{ id: string; tipSha: string }>;
+}
+
+/**
+ * 2.1.97 (dto `shadow-reject-response`) — the `200` answer of
+ * `POST /api/shadow-reject`. `outcome` is the result of the ref-deletion
+ * primitive (M28 `kbmq3tvb`); the other results map onto error codes
+ * (M56 `e1z9y2lb`). The error envelope `{ error, code }` belongs to the API
+ * convention, not to this DTO.
+ */
+export interface ShadowRejectResponse {
+  /** The ids of the deleted shadows; for `remote-only` — deleted on the remote. */
+  rejected: string[];
+  /**
+   * `deleted` — the refs are gone from the remote and locally; `local-only` —
+   * a branch without an upstream, the refs are gone locally only and may come
+   * back after Fetch; `remote-only` — gone from the remote, the next Fetch
+   * cleans up the local ones.
+   */
+  outcome: 'deleted' | 'local-only' | 'remote-only';
+  /** The cause of the failed local deletion; present only with `outcome: 'remote-only'`. */
+  message?: string;
+}
+
+/**
  * 0.1.124: body of `PATCH /api/releases/:name`. `ReleaseDetail` plus the
  * best-effort `git commit` outcome of `commitPull()` — populated ONLY when
  * the request set `assignUnreleased: true` (the only update path that

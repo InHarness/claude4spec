@@ -240,6 +240,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   ACCEPT_CONFLICTS: 409,
   ACCEPT_FAILED: 500,
   ACCEPT_ABORT_FAILED: 500,
+  // M56 shadow rejection (2.1.97, `e1z9y2lb`) — after every refusal no ref is
+  // gone, on the remote or locally; `REJECT_FAILED` leaves the local refs intact.
+  REJECT_BUSY: 409,
+  REJECT_NO_BRANCH: 409,
+  REJECT_SUPERSEDED: 409,
+  REJECT_STALE: 409,
+  REJECT_FAILED: 500,
   // M37 Skills registry (0.2.99)
   SKILL_NOT_FOUND: 404,
   SKILL_FILE_NOT_FOUND: 404,

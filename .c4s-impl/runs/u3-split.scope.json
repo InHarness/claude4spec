@@ -1,0 +1,193 @@
+{
+  "unit": {
+    "id": "u3-reject-shadow-api",
+    "goal": "System zyskuje operację odrzucenia cienia z jedynym kanałem REST. Operacja waliduje żądanie i bierze blokadę repozytorium, a zajęta blokada oznacza odmowę, nie czekanie. Pod blokadą sprawdza adresowanie, nazwaną gałąź, brak następcy, tip i zbiór odrzucenia. Potem usuwa obejrzany łańcuch przez prymityw z u1 i mapuje jego wynik na odpowiedź 200 albo na kody `REJECT_*`. Nie bierze muteksu wydań, nie tworzy wydania, nie zatrzymuje tur agenta i nie sprawdza rejestru Runów. Opis modułu cieni przestaje wykluczać odrzucanie.",
+    "recipe": {
+      "pages": [
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "change": {
+            "offset": 0,
+            "limit": 13,
+            "anchors": [
+              "e1z9y2lb",
+              "a6jfkb91",
+              "r1eeccsx",
+              "m1fhnd5z",
+              "9mtcf3y0",
+              "wr3crd4d",
+              "ezvnh8pi",
+              "vfk355sm",
+              "jivspiec",
+              "ssdkske7",
+              "22u3o5bx",
+              "34mexgqd",
+              "2obw0p2u"
+            ]
+          },
+          "completes": [
+            {
+              "what": "ponowne wyliczenie zbioru odrzucenia pod blokadą, wymóg zgodności z obejrzanym zbiorem i warunkowe usunięcie na remote w sekcji 2 (`r1eeccsx`)",
+              "from": "u2-shadow-diff-reject-set"
+            }
+          ]
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "change": {
+            "offset": 14,
+            "limit": 5,
+            "anchors": [
+              "spu71m1a",
+              "d884w5ly",
+              "n8q4uesw",
+              "1qbxkbhf",
+              "3k0yvmrn"
+            ]
+          },
+          "deferred": [
+            {
+              "what": "skutek odrzucenia rodzica trwającej lub nowej kontynuacji po stronie Runów w sekcji 18 (`3k0yvmrn`)",
+              "to": "u5-runs-after-reject",
+              "why": "to zachowanie modułu Runs; ta jednostka tylko nie sprawdza rejestru Runów"
+            }
+          ]
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 1,
+            "limit": 9,
+            "anchors": [
+              "ezvnh8pi",
+              "vfk355sm",
+              "jivspiec",
+              "ssdkske7",
+              "22u3o5bx",
+              "rnwev4kg",
+              "1v6myis5",
+              "e8plrvlf",
+              "e1z9y2lb"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 19,
+            "limit": 2,
+            "anchors": [
+              "nk344dz5",
+              "uq78vxm4"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 25,
+            "limit": 5,
+            "anchors": [
+              "a6jfkb91",
+              "r1eeccsx",
+              "m1fhnd5z",
+              "9mtcf3y0",
+              "wr3crd4d"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 31,
+            "limit": 7,
+            "anchors": [
+              "34mexgqd",
+              "2obw0p2u",
+              "mom65nly",
+              "spu71m1a",
+              "d884w5ly",
+              "n8q4uesw",
+              "1qbxkbhf"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 41,
+            "limit": 1,
+            "anchors": [
+              "3k0yvmrn"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 26,
+            "limit": 3,
+            "anchors": [
+              "ezudoqef",
+              "es9w55mr",
+              "kbmq3tvb"
+            ]
+          }
+        }
+      ],
+      "entities": [
+        {
+          "type": "dto",
+          "slugs": [
+            "shadow-reject-request",
+            "shadow-reject-response"
+          ]
+        },
+        {
+          "type": "endpoint",
+          "slugs": [
+            "post-api-shadow-reject"
+          ]
+        },
+        {
+          "type": "spec-operation",
+          "slugs": [
+            "reject-shadow"
+          ]
+        },
+        {
+          "type": "module-dependency",
+          "slugs": [
+            "m56-requires-m28"
+          ]
+        },
+        {
+          "type": "ac",
+          "slugs": [
+            "ac-post-api-shadow-reject-przy-wylaczony",
+            "ac-post-api-shadow-reject-przy-zajetej-b",
+            "ac-post-api-shadow-reject-w-trakcie-trwa",
+            "ac-post-api-shadow-reject-przy-odlaczony",
+            "ac-post-api-shadow-reject-z-ref-cienia-k",
+            "ac-post-api-shadow-reject-z-expectedtips",
+            "ac-post-api-shadow-reject-z-expectedreje",
+            "ac-post-api-shadow-reject-dla-cienia-kto",
+            "ac-po-reject-stale-z-powodu-refa-przepis",
+            "ac-post-api-shadow-reject-ktorego-wypchn",
+            "ac-po-reject-failed-lokalne-refy-wszystk",
+            "ac-post-api-shadow-reject-ktorego-usunie",
+            "ac-udane-post-api-shadow-reject-na-galez",
+            "ac-udane-post-api-shadow-reject-zwraca-r",
+            "ac-udane-post-api-shadow-reject-zwraca-r-2",
+            "ac-udane-post-api-shadow-reject-jednego",
+            "ac-powtorzone-post-api-shadow-reject-po",
+            "ac-cien-odrzucony-na-galezi-z-upstreamem"
+          ]
+        }
+      ]
+    },
+    "jobs": []
+  },
+  "mode": "split",
+  "stateDir": ".c4s-impl/"
+}

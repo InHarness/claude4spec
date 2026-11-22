@@ -1879,9 +1879,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 92 records has its row, and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(92);
-    expect(byName.size).toBe(92);
+  it('every one of the 93 records has its row (2.1.97: reject_shadow), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(93);
+    expect(byName.size).toBe(93);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2247,6 +2247,50 @@ describe('the 2.1.47 accept_shadow row', () => {
 });
 
 /**
+ * 2.1.97 — the M56 shadow rejection (record `reject-shadow`): one row, rendered
+ * only by its REST route `POST /api/shadow-reject`. Its behaviour (guard order,
+ * the mapping of the ref-deletion primitive's result) is tested against real
+ * repositories next to the route (`src/server/routes/shadow-reject.test.ts`).
+ */
+describe('the 2.1.97 reject_shadow row', () => {
+  it('[entity:reject-shadow] reject_shadow: project, direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-reject), effects file+ui-notify, not idempotent, content n/a, the record\'s 8 codes once each with their REST statuses, rules destructive-declared + error-code-once + echo-free, no renderings, input ref + expectedTipSha + expectedRejectSet, tag decyzja-czlowieka; the lock refuses, no release, agent turns and the Runs registry not consulted', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('reject_shadow');
+    const reason = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(op.opClass).toBe('write');
+    expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
+    expect([...op.sideEffects].sort()).toEqual(['file', 'ui-notify']);
+    expect(op.idempotent).toBe(false);
+    expect(op.contentInput).toBe('n/a');
+    expect(op.renderings).toBeUndefined();
+    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'expectedTipSha', 'expectedRejectSet']);
+    expect(op.rules).toEqual([{ id: 'destructive-declared' }, { id: 'error-code-once' }, { id: 'echo-free' }]);
+    expect(op.tags).toEqual([HUMAN_DECISION_TAG]);
+    expect(HUMAN_DECISION_OPERATIONS.reject_shadow).toBe('irreversible');
+    // `zachowanie`: the lock refuses, no release mutex, agent turns and the Runs registry are not consulted.
+    expect(op.summary).toContain('A taken repository lock is a refusal, not a wait');
+    expect(op.summary).toContain('No release is created');
+    expect(op.summary).toContain('an agent turn is no refusal');
+    expect(op.summary).toContain('the Runs registry is not consulted');
+    const statuses: Record<string, number> = {
+      VALIDATION: 400,
+      GIT_UNAVAILABLE: 400,
+      SHADOW_NOT_FOUND: 404,
+      REJECT_BUSY: 409,
+      REJECT_NO_BRANCH: 409,
+      REJECT_SUPERSEDED: 409,
+      REJECT_STALE: 409,
+      REJECT_FAILED: 500,
+    };
+    expect([...op.errorCodes].sort()).toEqual(Object.keys(statuses).sort());
+    expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
+    for (const [code, status] of Object.entries(statuses)) expect(httpStatusForCode(code), code).toBe(status);
+  });
+});
+
+/**
  * 2.1.64 (M43 `l3admit0`, `hueys3ol`; M44 `3f5ej79s`; M55 `7bo43wak`) — the
  * catalog recognises a Run on a runner host as the third form of an agent turn
  * ordered as an operation, and the registry mounts its server only in `chat`.
@@ -2311,6 +2355,7 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     'delete-thread': 'delete_thread',
     'mark-brief-implemented': 'mark_brief_implemented',
     'mark-plan-applied': 'mark_plan_applied',
+    'reject-shadow': 'reject_shadow',
     'release-create': 'release_create',
     'release-restore': 'release_restore',
     'release-update': 'release_update',
