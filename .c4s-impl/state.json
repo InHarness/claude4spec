@@ -1,0 +1,795 @@
+{
+  "iteration": 0,
+  "systemVerified": false,
+  "errors": 0,
+  "waves": [
+    {
+      "n": 1,
+      "units": [
+        "u1-git-delete-shadow-refs",
+        "u2-shadow-diff-reject-set"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 2,
+      "units": [
+        "u3-reject-shadow-api"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 3,
+      "units": [
+        "u4-reject-shadow-ui",
+        "u5-runs-after-reject"
+      ],
+      "startCommit": null
+    }
+  ],
+  "conventions": [
+    {
+      "label": "Tabela warstw (L3 Spec Operations, L4 API, L5 UI, L7 File Change Reactions, L13 Korzenie — each with its implementing module)",
+      "key": "pages/SKILL.md",
+      "offset": 11,
+      "anchor": "rjuyutgc"
+    },
+    {
+      "label": "User jobs table (module table), for the system verifier",
+      "key": "pages/SKILL.md",
+      "offset": 12,
+      "anchor": "45yst8co"
+    },
+    {
+      "label": "User jobs table (module table), for the system verifier",
+      "key": "pages/SKILL.md",
+      "offset": 13,
+      "anchor": "oq23nb0j"
+    }
+  ],
+  "entityTypes": [
+    {
+      "type": "ac",
+      "role": "criteria",
+      "checks": "verifies",
+      "observedIn": "per-criterion",
+      "links": [
+        "verifies"
+      ],
+      "inactive": "status = deprecated",
+      "version": 3
+    },
+    {
+      "type": "code-snippet",
+      "role": "built",
+      "inCode": "the GitService contract the snippet shows — the interface/types in src/server/services/git.ts (here: `deleteShadowRefs` and its result type), signatures and result shapes verbatim",
+      "verify": "an `[entity:git-service-contract]` test (src/server/services/git.test.ts or a sibling git-*.test.ts) that calls the method on a real temp repo and asserts the result shape the snippet declares; the method is also present on every GitService implementation/stub, which `npm run typecheck` proves",
+      "links": [],
+      "version": 1
+    },
+    {
+      "type": "dto",
+      "role": "built",
+      "inCode": "the request/response TypeScript type of the shadow route (exported next to the service in src/server/services/release-*.ts or src/shared/, as the existing shadow-diff-response / shadow-accept-request are) — field names, types and optionality as in `fields`",
+      "verify": "an `[entity:<slug>]` test in the route's test file (src/server/routes/shadow-*.test.ts, pattern: shadow-accept.test.ts `[entity:shadow-accept-request]`) asserting the body the route accepts/answers has exactly the DTO's fields (a missing required request field → 400 VALIDATION)",
+      "links": [],
+      "version": 2
+    },
+    {
+      "type": "endpoint",
+      "role": "built",
+      "inCode": "an Express route in src/server/routes/shadow-*.ts mounted by the server (pattern: routes/shadow-accept.ts), method + path as in the record, linked DTOs as its body/response, error DTOs with their status codes",
+      "verify": "an `[entity:<slug>]` supertest in src/server/routes/shadow-*.test.ts hitting method + path and asserting the success status and the response DTO shape (pattern: shadow-accept.test.ts `[entity:post-api-shadow-accept]`)",
+      "links": [
+        "linkedDtos"
+      ],
+      "version": 3
+    },
+    {
+      "type": "spec-operation",
+      "role": "built",
+      "inCode": "an operation entry in the operations catalog src/server/operations/core-operations.ts (pattern: accept-shadow / shadow-diff) — name, scope, mediation, channels with reasons, effects, idempotency, addressing, error codes, rules — plus human-decision.ts when the operation is a human decision",
+      "verify": "an `[entity:<slug>]` test in src/server/operations/catalog.test.ts asserting the catalog row field by field against the record (pattern: `[entity:accept-shadow]`, `[entity:shadow-diff]`)",
+      "links": [],
+      "version": 2
+    },
+    {
+      "type": "module-dependency",
+      "role": "context",
+      "links": [],
+      "version": 1
+    }
+  ],
+  "entityParts": [],
+  "units": [
+    {
+      "id": "u1-git-delete-shadow-refs",
+      "goal": "Usługa gita zyskuje prymityw usuwania refów odrzuconych cieni. Działa on wyłącznie pod blokadą repozytorium trzymaną przez wywołującego: najpierw jednym atomowym, warunkowym wypchnięciem na upstream, potem jedną transakcją lokalną. Zwraca wynik zamiast rzucać wyjątek. Podlega bramce wyłączonego gita i regułom operacji sieciowych. Po skutecznym usunięciu serwer emituje istniejące zdarzenie zmiany statusu gita bez zmiany HEAD. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "change": {
+              "offset": 0,
+              "limit": 6,
+              "anchors": [
+                "kbmq3tvb",
+                "incf3qhp",
+                "dj6r1sam",
+                "ezudoqef",
+                "h8tvjbdd",
+                "0u6ygyh7"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 1,
+              "limit": 5,
+              "anchors": [
+                "incf3qhp",
+                "dj6r1sam",
+                "snn15dck",
+                "eu1rffp6",
+                "43k2laa1"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 24,
+              "limit": 1,
+              "anchors": [
+                "dadc3w49"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 26,
+              "limit": 4,
+              "anchors": [
+                "ezudoqef",
+                "es9w55mr",
+                "kbmq3tvb",
+                "h8tvjbdd"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 31,
+              "limit": 1,
+              "anchors": [
+                "5eyq89gb"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 42,
+              "limit": 1,
+              "anchors": [
+                "0u6ygyh7"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m49-local-server.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m49-local-server.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "pva0kg5v",
+                "nl0ypj3f"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m49-local-server.md",
+            "context": {
+              "offset": 5,
+              "limit": 2,
+              "anchors": [
+                "6gz7nwk0",
+                "7xmafzkd"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "git-service-contract"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-deleteshadowrefs-dla-pary-ktorej-ref",
+              "ac-deleteshadowrefs-dla-pary-ktorej-refa",
+              "ac-deleteshadowrefs-ktorego-usuniecie-lo",
+              "ac-deleteshadowrefs-na-galezi-bez-upstre",
+              "ac-deleteshadowrefs-wobec-remote-u-bez-o",
+              "ac-po-wyniku-deleted-z-deleteshadowrefs",
+              "ac-po-wyniku-stale-z-deleteshadowrefs-ws"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u2-shadow-diff-reject-set",
+      "goal": "Podgląd cienia zwraca, dla cienia bez następcy w łańcuchu, zbiór odrzucenia. Jest to lista par (id, tip) cieni, które zniknęłyby razem z nim: on sam i każdy przodek z listy cieni projektu, którego jedynym końcem łańcucha jest ten cień. Dla cienia zastąpionego podgląd nadal działa, ale zbioru nie zwraca. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "change": {
+              "offset": 2,
+              "limit": 1,
+              "anchors": [
+                "r1eeccsx"
+              ]
+            },
+            "deferred": [
+              {
+                "what": "ponowne wyliczenie zbioru pod blokadą przy odrzuceniu, wymóg zgodności z obejrzanym zbiorem oraz warunkowe usunięcie refów na remote",
+                "to": "u3-reject-shadow-api",
+                "why": "wymaga operacji odrzucenia i prymitywu z u1"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "ezvnh8pi",
+                "vfk355sm"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 10,
+              "limit": 1,
+              "anchors": [
+                "jssreefn"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 20,
+              "limit": 1,
+              "anchors": [
+                "uq78vxm4"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 26,
+              "limit": 1,
+              "anchors": [
+                "r1eeccsx"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 31,
+              "limit": 2,
+              "anchors": [
+                "34mexgqd",
+                "2obw0p2u"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 24,
+              "limit": 2,
+              "anchors": [
+                "dadc3w49",
+                "ng0h4t5o"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "dto",
+            "slugs": [
+              "shadow-diff-response"
+            ]
+          },
+          {
+            "type": "spec-operation",
+            "slugs": [
+              "shadow-diff"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-rejectset-cienia-z-jednym-przodkiem-b",
+              "ac-odpowiedz-podgladu-dla-cienia-z-super"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u3-reject-shadow-api",
+      "goal": "System zyskuje operację odrzucenia cienia z jedynym kanałem REST. Operacja waliduje żądanie i bierze blokadę repozytorium, a zajęta blokada oznacza odmowę, nie czekanie. Pod blokadą sprawdza adresowanie, nazwaną gałąź, brak następcy, tip i zbiór odrzucenia. Potem usuwa obejrzany łańcuch przez prymityw z u1 i mapuje jego wynik na odpowiedź 200 albo na kody `REJECT_*`. Nie bierze muteksu wydań, nie tworzy wydania, nie zatrzymuje tur agenta i nie sprawdza rejestru Runów. Opis modułu cieni przestaje wykluczać odrzucanie.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "change": {
+              "offset": 0,
+              "limit": 13,
+              "anchors": [
+                "e1z9y2lb",
+                "a6jfkb91",
+                "r1eeccsx",
+                "m1fhnd5z",
+                "9mtcf3y0",
+                "wr3crd4d",
+                "ezvnh8pi",
+                "vfk355sm",
+                "jivspiec",
+                "ssdkske7",
+                "22u3o5bx",
+                "34mexgqd",
+                "2obw0p2u"
+              ]
+            },
+            "completes": [
+              {
+                "what": "ponowne wyliczenie zbioru odrzucenia pod blokadą, wymóg zgodności z obejrzanym zbiorem i warunkowe usunięcie na remote w sekcji 2 (`r1eeccsx`)",
+                "from": "u2-shadow-diff-reject-set"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "change": {
+              "offset": 14,
+              "limit": 5,
+              "anchors": [
+                "spu71m1a",
+                "d884w5ly",
+                "n8q4uesw",
+                "1qbxkbhf",
+                "3k0yvmrn"
+              ]
+            },
+            "deferred": [
+              {
+                "what": "skutek odrzucenia rodzica trwającej lub nowej kontynuacji po stronie Runów w sekcji 18 (`3k0yvmrn`)",
+                "to": "u5-runs-after-reject",
+                "why": "to zachowanie modułu Runs; ta jednostka tylko nie sprawdza rejestru Runów"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 1,
+              "limit": 9,
+              "anchors": [
+                "ezvnh8pi",
+                "vfk355sm",
+                "jivspiec",
+                "ssdkske7",
+                "22u3o5bx",
+                "rnwev4kg",
+                "1v6myis5",
+                "e8plrvlf",
+                "e1z9y2lb"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 19,
+              "limit": 2,
+              "anchors": [
+                "nk344dz5",
+                "uq78vxm4"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 25,
+              "limit": 5,
+              "anchors": [
+                "a6jfkb91",
+                "r1eeccsx",
+                "m1fhnd5z",
+                "9mtcf3y0",
+                "wr3crd4d"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 31,
+              "limit": 7,
+              "anchors": [
+                "34mexgqd",
+                "2obw0p2u",
+                "mom65nly",
+                "spu71m1a",
+                "d884w5ly",
+                "n8q4uesw",
+                "1qbxkbhf"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 41,
+              "limit": 1,
+              "anchors": [
+                "3k0yvmrn"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 26,
+              "limit": 3,
+              "anchors": [
+                "ezudoqef",
+                "es9w55mr",
+                "kbmq3tvb"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "dto",
+            "slugs": [
+              "shadow-reject-request",
+              "shadow-reject-response"
+            ]
+          },
+          {
+            "type": "endpoint",
+            "slugs": [
+              "post-api-shadow-reject"
+            ]
+          },
+          {
+            "type": "spec-operation",
+            "slugs": [
+              "reject-shadow"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m56-requires-m28"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-post-api-shadow-reject-przy-wylaczony",
+              "ac-post-api-shadow-reject-przy-zajetej-b",
+              "ac-post-api-shadow-reject-w-trakcie-trwa",
+              "ac-post-api-shadow-reject-przy-odlaczony",
+              "ac-post-api-shadow-reject-z-ref-cienia-k",
+              "ac-post-api-shadow-reject-z-expectedtips",
+              "ac-post-api-shadow-reject-z-expectedreje",
+              "ac-post-api-shadow-reject-dla-cienia-kto",
+              "ac-po-reject-stale-z-powodu-refa-przepis",
+              "ac-post-api-shadow-reject-ktorego-wypchn",
+              "ac-po-reject-failed-lokalne-refy-wszystk",
+              "ac-post-api-shadow-reject-ktorego-usunie",
+              "ac-udane-post-api-shadow-reject-na-galez",
+              "ac-udane-post-api-shadow-reject-zwraca-r",
+              "ac-udane-post-api-shadow-reject-zwraca-r-2",
+              "ac-udane-post-api-shadow-reject-jednego",
+              "ac-powtorzone-post-api-shadow-reject-po",
+              "ac-cien-odrzucony-na-galezi-z-upstreamem"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "u1-git-delete-shadow-refs",
+          "why": "usunięcie refów i trzymana blokada"
+        },
+        {
+          "unit": "u2-shadow-diff-reject-set",
+          "why": "wyliczenie zbioru odrzucenia, które operacja powtarza pod blokadą"
+        }
+      ],
+      "wave": 2,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u4-reject-shadow-ui",
+      "goal": "Zakładka Shadows ekranu wydań zyskuje przycisk Reject obok Accept. Przycisk jest nieaktywny dla cienia zastąpionego i otwiera okno potwierdzenia, które wymienia cały zbiór odrzucenia. Podczas żądania zakładka jest w stanie blokady. Po odpowiedzi pokazuje toasty dla każdego wyniku i kodu odmowy, unieważnia cache list cieni i podglądu, a po pełnym lub lokalnym odrzuceniu zdejmuje wybór cienia. Tekst stanu „cień nie istnieje” obejmuje też odrzucenie. Przepływ przyjęcia pozostaje bez zmian i nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "change": {
+              "offset": 13,
+              "limit": 1,
+              "anchors": [
+                "mom65nly"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 1,
+              "limit": 1,
+              "anchors": [
+                "ezvnh8pi"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 33,
+              "limit": 1,
+              "anchors": [
+                "mom65nly"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "change": {
+              "offset": 6,
+              "limit": 1,
+              "anchors": [
+                "8i5qf0xx"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m28-git-sync.md",
+            "context": {
+              "offset": 45,
+              "limit": 1,
+              "anchors": [
+                "8i5qf0xx"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-przycisk-reject-w-zakladce-shadows-je",
+              "ac-okno-shadow-reject-wymienia-id-wszyst",
+              "ac-po-odrzuceniu-z-outcome-deleted-odrzu",
+              "ac-odrzucenie-z-outcome-local-only-pokaz"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "u2-shadow-diff-reject-set",
+          "why": "zbiór odrzucenia z podglądu zasila okno i żądanie"
+        },
+        {
+          "unit": "u3-reject-shadow-api",
+          "why": "endpoint, odpowiedź i kody odmów"
+        }
+      ],
+      "wave": 3,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u5-runs-after-reject",
+      "goal": "Moduł Runs traktuje cień odrzucony przez człowieka jak brakujący ref. Nowa kontynuacja od odrzuconego rodzica dostaje odmowę „rodzic bez wyniku”. Trwająca kontynuacja kończy się porażką z powodem „brak rodzica”. Reguła retencji refów nazywa się teraz retencją automatyczną i wyłącza z niej odrzucenie na polecenie człowieka. Wbudowana definicja agenta wykonania planu przechodzi na wersję 6, a jej migawka operacji decyzji człowieka zyskuje odrzucenie cienia. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m55-runs.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "ewqj6w60",
+                "tq1frs04"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 7,
+              "limit": 1,
+              "anchors": [
+                "nosqcr6z"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 15,
+              "limit": 4,
+              "anchors": [
+                "55a63udm",
+                "kcxoa7qg",
+                "fdu51xri",
+                "zozdbd1a"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 20,
+              "limit": 2,
+              "anchors": [
+                "28fe18e4",
+                "1la4achf"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m63-plan-execution-agent.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m63-plan-execution-agent.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "l4yoyjfp",
+                "hgcgqt3y"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m63-plan-execution-agent.md",
+            "context": {
+              "offset": 4,
+              "limit": 1,
+              "anchors": [
+                "qmdm7jz1"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "change": {
+              "offset": 18,
+              "limit": 1,
+              "anchors": [
+                "3k0yvmrn"
+              ]
+            },
+            "completes": [
+              {
+                "what": "skutek odrzucenia rodzica kontynuacji po stronie Runów w sekcji 18 (`3k0yvmrn`)",
+                "from": "u3-reject-shadow-api"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 29,
+              "limit": 1,
+              "anchors": [
+                "wr3crd4d"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m56-shadows.md",
+            "context": {
+              "offset": 41,
+              "limit": 1,
+              "anchors": [
+                "3k0yvmrn"
+              ]
+            }
+          }
+        ],
+        "entities": []
+      },
+      "dependsOn": [
+        {
+          "unit": "u3-reject-shadow-api",
+          "why": "operacja odrzucenia musi istnieć, żeby migawka mogła ją wymienić, a scenariusz odrzuconego rodzica dało się odtworzyć"
+        }
+      ],
+      "wave": 3,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    }
+  ]
+}
