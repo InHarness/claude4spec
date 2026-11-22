@@ -1,5 +1,5 @@
 {
- "iteration": 20,
+ "iteration": 26,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -564,17 +564,17 @@
       "ac-w-projekcie-codebase-z-przypisana-spe"
      ],
      "status": "implemented",
-     "rounds": 2,
+     "rounds": 3,
      "partial": 0,
      "uncovered": [],
      "only": []
     }
    ],
-   "startCommit": "0344fd3638523dc31b5df5577a694f6095f97e95",
+   "startCommit": "2d3c026c75f4e7d12adc972e75e1e0a93d934910",
    "baseCommit": "ce93459834587ed933921520b0f1eb327ab09e5e",
    "rounds": {
     "review": 0,
-    "unit": 2
+    "unit": 3
    },
    "jobs": []
   },
@@ -1053,17 +1053,17 @@
       "moduly-feature#all rows"
      ],
      "status": "implemented",
-     "rounds": 1,
+     "rounds": 2,
      "partial": 0,
      "uncovered": [],
      "only": []
     }
    ],
-   "startCommit": "9f637190c846054dd6453bea1d6af9b905fbadd4",
+   "startCommit": "2d3c026c75f4e7d12adc972e75e1e0a93d934910",
    "baseCommit": "9f637190c846054dd6453bea1d6af9b905fbadd4",
    "rounds": {
     "review": 0,
-    "unit": 1
+    "unit": 2
    },
    "jobs": []
   }

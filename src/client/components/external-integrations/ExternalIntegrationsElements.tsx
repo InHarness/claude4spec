@@ -273,7 +273,7 @@ function SkillsBlock({ config }: ElementContext) {
               {AGENT_SKILLS_SAVED}
             </p>
           ) : save.kind === 'error' ? (
-            <p className="text-[12px] text-right" style={{ color: 'var(--c-danger, #b42318)' }} data-testid="external-skills-save-error">
+            <p className="text-[12px] text-right" style={{ color: 'var(--c-red)' }} data-testid="external-skills-save-error">
               {agentSkillsSaveError(save.reason)}
             </p>
           ) : null}
