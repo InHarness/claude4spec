@@ -395,6 +395,23 @@ export type GitAbortMergeResult =
   | { status: 'error'; message: string; recovery: GitErrorRecovery };
 
 /**
+ * 2.1.97 (M28 kbmq3tvb): `deleteShadowRefs(pairs, held)` — the shadow refs of
+ * a rejection removed on the remote and locally. `deleted`: gone on both
+ * sides (a ref already absent on the remote counts as deleted); `local-only`:
+ * the branch has no upstream, only the local refs went; `stale`: a remote ref
+ * points elsewhere than expected — `ids` are those pairs, nothing was pushed
+ * or deleted; `remote-only`: the remote deletion landed, the local one did
+ * not (the next Fetch prunes it); `error`: the remote read or the atomic push
+ * failed, local refs untouched. No `busy` — it runs only under the caller's
+ * lock. Never throws.
+ */
+export type GitShadowDeleteResult =
+  | { status: 'deleted' | 'local-only' | 'stale'; ids: string[] }
+  | { status: 'remote-only'; ids: string[]; message: string }
+  | { status: 'no-branch' | 'skipped' }
+  | { status: 'error'; message: string };
+
+/**
  * 0.1.118: result of `gitService.statusAheadBehind()` — read-only HEAD status
  * vs. upstream, gated on `config.git.enabled`. Distinct from
  * `GitStatusResponse` (the `detect()` shape, unconditionally available):

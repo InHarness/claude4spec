@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 1,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -9,7 +9,7 @@
         "u1-git-delete-shadow-refs",
         "u2-shadow-diff-reject-set"
       ],
-      "startCommit": null
+      "startCommit": "e8c319d4e577e545e8f505d8dfab68e5c17a2e6f"
     },
     {
       "n": 2,
@@ -229,13 +229,36 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u1-git-delete-shadow-refs/p1-domain-l4",
+          "layers": [
+            "M28-domain",
+            "L4"
+          ],
+          "slugs": [
+            "git-service-contract",
+            "ac-deleteshadowrefs-dla-pary-ktorej-ref",
+            "ac-deleteshadowrefs-dla-pary-ktorej-refa",
+            "ac-deleteshadowrefs-ktorego-usuniecie-lo",
+            "ac-deleteshadowrefs-na-galezi-bez-upstre",
+            "ac-deleteshadowrefs-wobec-remote-u-bez-o",
+            "ac-po-wyniku-deleted-z-deleteshadowrefs",
+            "ac-po-wyniku-stale-z-deleteshadowrefs-ws"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "e8c319d4e577e545e8f505d8dfab68e5c17a2e6f",
+      "baseCommit": "e8c319d4e577e545e8f505d8dfab68e5c17a2e6f",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
@@ -791,5 +814,6 @@
       },
       "jobs": []
     }
-  ]
+  ],
+  "baselineGreen": true
 }

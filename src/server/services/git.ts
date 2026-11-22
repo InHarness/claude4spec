@@ -30,6 +30,7 @@ import path from 'node:path';
 import { configPath, readConfig, type NormalizedGitCommitTargetConfig } from '../config.js';
 import type {
   GitAbortMergeResult,
+  GitShadowDeleteResult,
   GitMergeIntoIndexResult,
   GitMergePrimitiveRefusal,
   GitPendingChangesResult,
@@ -64,8 +65,9 @@ const pexec = promisify(execFile);
 
 /**
  * 2.1.10 (M28 h8tvjbdd): limit for a network git operation (`fetch`, `push`,
- * `sync`) — missing credentials, a rejected auth or a hung remote end as
- * `status: 'error'` instead of a request that never returns.
+ * `sync`; 2.1.97: `deleteShadowRefs`) — missing credentials, a rejected auth
+ * or a hung remote end as `status: 'error'` instead of a request that never
+ * returns.
  */
 export const GIT_NETWORK_TIMEOUT_MS = 60_000;
 
@@ -84,6 +86,9 @@ export const GIT_NETWORK_TIMEOUT_MS = 60_000;
  * primitive called with the live handle runs under the held lock instead of
  * waiting for it (which would hang forever). A handle is live only while its
  * holder runs: after the release it no longer opens anything.
+ *
+ * 2.1.97 (M28 ezudoqef): the deletion of shadow refs on a rejection
+ * (`deleteShadowRefs`) is covered too — only ever under the caller's handle.
  */
 export class GitRepoLock {
   private locked = false;
@@ -164,6 +169,13 @@ export interface GitLockHandle {
 export interface GitHeldRepo {
   root: string;
   lock: GitLockHandle;
+}
+
+/** 2.1.97: one shadow ref of a rejection — its id, full ref name and expected tip SHA. */
+interface ShadowRefDeletion {
+  id: string;
+  ref: string;
+  sha: string;
 }
 
 /** Locks keyed by repository (worktree root) — several projects in one repo share one. */
@@ -446,7 +458,10 @@ export class GitService {
       if (e && (e.killed || e.signal === 'SIGTERM')) {
         const partial = (e.stderr ?? '').trim();
         const timeoutMsg = `git ${args[0]} timed out after ${GIT_NETWORK_TIMEOUT_MS / 1000} s`;
-        throw Object.assign(new Error(timeoutMsg), { stderr: partial ? `${partial}\n${timeoutMsg}` : timeoutMsg });
+        throw Object.assign(new Error(timeoutMsg), {
+          stderr: partial ? `${partial}\n${timeoutMsg}` : timeoutMsg,
+          timedOut: true,
+        });
       }
       throw err;
     }
@@ -1524,6 +1539,150 @@ export class GitService {
       }
     });
     return run ?? { status: 'busy' };
+  }
+
+  /**
+   * 2.1.97 (M28 kbmq3tvb): remove the refs of shadows a human rejected — on
+   * the remote and locally. No REST route; called only by the shadow
+   * rejection (M56) and only under the repository lock its caller holds
+   * (`held`, M28 ezudoqef) — there is no variant taking its own lock, so no
+   * `busy`. The input is the (shadow id, expected tip SHA) pairs; the
+   * rejection set and its guards are the caller's. Independent of
+   * `syncPushOnRelease`. Gate and guards in this order (first match wins):
+   *
+   *   1. gate — `config.git.enabled` and a detected repository, else `skipped`;
+   *   2. HEAD without a named branch → `no-branch`;
+   *   3. no upstream → the local refs only, one transaction → `local-only`;
+   *   4. the pairs' refs on the upstream's remote (the one `fetch()` pulls the
+   *      shadow namespace from): absent counts as already deleted, a different
+   *      SHA → `stale { ids }` (those pairs) — nothing pushed, nothing deleted;
+   *   5. ONE atomic push of the deletions, each conditioned on its expected
+   *      SHA (`--force-with-lease`); a remote without atomic push, a refusal,
+   *      network, auth or timeout → `error { message }` — no non-atomic
+   *      fallback, local refs untouched; on a timeout the message says the
+   *      remote state is unknown;
+   *   6. the local refs in one transaction (all or nothing) → `deleted`; a
+   *      local failure after the remote one landed → `remote-only { message }`
+   *      (the next Fetch prunes them).
+   *
+   * Network rules of M28 h8tvjbdd (non-interactive, 60 s). After `deleted`,
+   * `local-only` or `remote-only`: `git:status-changed { headChanged: false }`
+   * (M49 7xmafzkd). Never throws.
+   */
+  async deleteShadowRefs(pairs: { id: string; tipSha: string }[], held: GitHeldRepo): Promise<GitShadowDeleteResult> {
+    let result: GitShadowDeleteResult;
+    try {
+      result = await this.deleteShadowRefsGuarded(pairs, held);
+    } catch (err) {
+      return { status: 'error', message: errMessage(err) };
+    }
+    if (result.status === 'deleted' || result.status === 'local-only' || result.status === 'remote-only') {
+      this.emitStatusChanged(false);
+    }
+    return result;
+  }
+
+  private async deleteShadowRefsGuarded(
+    pairs: { id: string; tipSha: string }[],
+    held: GitHeldRepo,
+  ): Promise<GitShadowDeleteResult> {
+    // 1. gate
+    if (!this.gitEnabled()) return { status: 'skipped' };
+    const root = await this.probeRoot();
+    if (!root) return { status: 'skipped' };
+    // 2. no-branch
+    const branch = await this.currentBranch(root);
+    if (!branch) return { status: 'no-branch' };
+    // Only under the caller's lock: a handle that does not hold this repository's lock opens nothing.
+    if (!lockForKey(root).holds(held?.lock)) {
+      return { status: 'error', message: 'deleteShadowRefs runs only under the repository lock held by its caller.' };
+    }
+    const refs: ShadowRefDeletion[] = [];
+    for (const { id, tipSha } of pairs) {
+      const ref = `${SHADOW_REF_PREFIX}${id}`;
+      const sha = tipSha.trim().toLowerCase();
+      if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha)) {
+        return { status: 'error', message: `Not a full commit SHA for shadow ${id}: ${tipSha}` };
+      }
+      const valid = await this.git(['check-ref-format', ref], root)
+        .then(() => true)
+        .catch(() => false);
+      if (!valid || id.startsWith('-')) return { status: 'error', message: `Not a shadow ref name: ${ref}` };
+      refs.push({ id, ref, sha });
+    }
+    const ids = refs.map((r) => r.id);
+
+    // 3. no upstream → local refs only
+    const upstream = await this.branchUpstream(root, branch);
+    if (!upstream) {
+      const failure = await this.deleteLocalShadowRefs(root, refs);
+      return failure === null ? { status: 'local-only', ids } : { status: 'error', message: failure };
+    }
+
+    // 4. the pairs' refs on the upstream's remote
+    let onRemote: Map<string, string>;
+    try {
+      const { stdout } = await this.gitNetwork(['ls-remote', upstream.remote, SHADOW_REF_PATTERN], root);
+      onRemote = new Map();
+      for (const line of stdout.split('\n')) {
+        const [sha, name] = line.trim().split(/\s+/);
+        if (sha && name) onRemote.set(name, sha.toLowerCase());
+      }
+    } catch (err) {
+      return { status: 'error', message: errMessage(err) };
+    }
+    const stale = refs.filter((r) => onRemote.has(r.ref) && onRemote.get(r.ref) !== r.sha);
+    if (stale.length > 0) return { status: 'stale', ids: stale.map((r) => r.id) };
+    const toPush = refs.filter((r) => onRemote.has(r.ref));
+
+    // 5. one atomic, SHA-conditioned push of the deletions
+    if (toPush.length > 0) {
+      try {
+        await this.gitNetwork(
+          [
+            'push',
+            '--atomic',
+            ...toPush.map((r) => `--force-with-lease=${r.ref}:${r.sha}`),
+            upstream.remote,
+            ...toPush.map((r) => `:${r.ref}`),
+          ],
+          root,
+        );
+      } catch (err) {
+        const message = errMessage(err);
+        return {
+          status: 'error',
+          message: (err as { timedOut?: boolean })?.timedOut
+            ? `${message}\nThe state of the shadow refs on the remote is unknown.`
+            : message,
+        };
+      }
+    }
+
+    // 6. the local refs, one transaction
+    const failure = await this.deleteLocalShadowRefs(root, refs);
+    return failure === null ? { status: 'deleted', ids } : { status: 'remote-only', ids, message: failure };
+  }
+
+  /**
+   * Delete the local shadow refs of `refs` that exist, in ONE `update-ref`
+   * transaction (all or nothing), each conditioned on its expected SHA.
+   * `null` on success (also when none exists locally), git's message on failure.
+   */
+  private async deleteLocalShadowRefs(root: string, refs: readonly ShadowRefDeletion[]): Promise<string | null> {
+    try {
+      const { stdout } = await this.git(['for-each-ref', '--format=%(refname)', SHADOW_REF_PREFIX], root);
+      const local = new Set(stdout.split('\n').map((l) => l.trim()).filter(Boolean));
+      const present = refs.filter((r) => local.has(r.ref));
+      if (present.length === 0) return null;
+      const input = ['start', ...present.map((r) => `delete ${r.ref} ${r.sha}`), 'prepare', 'commit', ''].join('\n');
+      const run = pexec('git', ['update-ref', '--stdin'], { cwd: root });
+      run.child.stdin?.end(input);
+      await run;
+      return null;
+    } catch (err) {
+      return errMessage(err);
+    }
   }
 
   /**

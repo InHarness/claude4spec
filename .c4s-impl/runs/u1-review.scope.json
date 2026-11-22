@@ -1,0 +1,23 @@
+{
+  "unit": {
+    "id": "u1-git-delete-shadow-refs",
+    "goal": "Usługa gita zyskuje prymityw usuwania refów odrzuconych cieni. Działa on wyłącznie pod blokadą repozytorium trzymaną przez wywołującego: najpierw jednym atomowym, warunkowym wypchnięciem na upstream, potem jedną transakcją lokalną. Zwraca wynik zamiast rzucać wyjątek. Podlega bramce wyłączonego gita i regułom operacji sieciowych. Po skutecznym usunięciu serwer emituje istniejące zdarzenie zmiany statusu gita bez zmiany HEAD. Nic nie jest usuwane."
+  },
+  "diff": "git diff e8c319d4e577e545e8f505d8dfab68e5c17a2e6f..HEAD",
+  "portions": [
+    {
+      "name": "u1-git-delete-shadow-refs/p1-domain-l4",
+      "slugs": [
+        "git-service-contract",
+        "ac-deleteshadowrefs-dla-pary-ktorej-ref",
+        "ac-deleteshadowrefs-dla-pary-ktorej-refa",
+        "ac-deleteshadowrefs-ktorego-usuniecie-lo",
+        "ac-deleteshadowrefs-na-galezi-bez-upstre",
+        "ac-deleteshadowrefs-wobec-remote-u-bez-o",
+        "ac-po-wyniku-deleted-z-deleteshadowrefs",
+        "ac-po-wyniku-stale-z-deleteshadowrefs-ws"
+      ]
+    }
+  ],
+  "stateDir": ".c4s-impl/"
+}

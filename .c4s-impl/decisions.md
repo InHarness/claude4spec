@@ -15,3 +15,14 @@
 
 ## setup — tests
 - Tests never run locally (confirmed again at this setup): unit verifiers verify statically (read the test bodies, `npm run typecheck`, `npm run typecheck:test` read as a diff); the full `npm test` + `npm run test:e2e` runs once, through env-runner, at system verification.
+
+## u1-git-delete-shadow-refs — implementation choices
+- `deleteShadowRefs` emits `git:status-changed { headChanged: false }` itself (like `fetch()`), after `deleted`, `local-only` and `remote-only` — never after `stale`, `error`, `skipped`, `no-branch`.
+- A `held` whose lock is not this repository's live lock → `error` (the snippet has no `busy` and no own-lock variant); checked after the gate and `no-branch`.
+- `ids`: all pairs for `deleted` / `local-only` / `remote-only`; only the stale pairs for `stale`.
+- Remote read is `ls-remote <upstream remote> refs/runs/*` filtered by exact ref name; push is `push --atomic --force-with-lease=<ref>:<sha>… <remote> :<ref>…`, only for refs present on the remote (none present → no push). Pre-push hooks are respected (no `--no-verify`).
+- Local deletion: one `update-ref --stdin` transaction (`start` / `delete <ref> <expected sha>` / `prepare` / `commit`) over the pairs whose local ref exists; none present locally counts as success.
+- Timeout of the push: the message gets "The state of the shadow refs on the remote is unknown." (`gitNetwork` now marks a timeout with `timedOut: true`).
+
+## orchestrator — review portion
+- u1 review findings came back without `portion`; the unit has one portion, so the orchestrator filled it (`u1-git-delete-shadow-refs/p1-domain-l4`) before validating.

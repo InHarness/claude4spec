@@ -1,0 +1,131 @@
+{
+  "unit": {
+    "id": "u1-git-delete-shadow-refs",
+    "goal": "Usługa gita zyskuje prymityw usuwania refów odrzuconych cieni. Działa on wyłącznie pod blokadą repozytorium trzymaną przez wywołującego: najpierw jednym atomowym, warunkowym wypchnięciem na upstream, potem jedną transakcją lokalną. Zwraca wynik zamiast rzucać wyjątek. Podlega bramce wyłączonego gita i regułom operacji sieciowych. Po skutecznym usunięciu serwer emituje istniejące zdarzenie zmiany statusu gita bez zmiany HEAD. Nic nie jest usuwane.",
+    "recipe": {
+      "pages": [
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "change": {
+            "offset": 0,
+            "limit": 6,
+            "anchors": [
+              "kbmq3tvb",
+              "incf3qhp",
+              "dj6r1sam",
+              "ezudoqef",
+              "h8tvjbdd",
+              "0u6ygyh7"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 1,
+            "limit": 5,
+            "anchors": [
+              "incf3qhp",
+              "dj6r1sam",
+              "snn15dck",
+              "eu1rffp6",
+              "43k2laa1"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 24,
+            "limit": 1,
+            "anchors": [
+              "dadc3w49"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 26,
+            "limit": 4,
+            "anchors": [
+              "ezudoqef",
+              "es9w55mr",
+              "kbmq3tvb",
+              "h8tvjbdd"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 31,
+            "limit": 1,
+            "anchors": [
+              "5eyq89gb"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 42,
+            "limit": 1,
+            "anchors": [
+              "0u6ygyh7"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m49-local-server.md",
+          "change": "all"
+        },
+        {
+          "key": "pages/modules/m49-local-server.md",
+          "context": {
+            "offset": 1,
+            "limit": 2,
+            "anchors": [
+              "pva0kg5v",
+              "nl0ypj3f"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m49-local-server.md",
+          "context": {
+            "offset": 5,
+            "limit": 2,
+            "anchors": [
+              "6gz7nwk0",
+              "7xmafzkd"
+            ]
+          }
+        }
+      ],
+      "entities": [
+        {
+          "type": "code-snippet",
+          "slugs": [
+            "git-service-contract"
+          ]
+        },
+        {
+          "type": "ac",
+          "slugs": [
+            "ac-deleteshadowrefs-dla-pary-ktorej-ref",
+            "ac-deleteshadowrefs-dla-pary-ktorej-refa",
+            "ac-deleteshadowrefs-ktorego-usuniecie-lo",
+            "ac-deleteshadowrefs-na-galezi-bez-upstre",
+            "ac-deleteshadowrefs-wobec-remote-u-bez-o",
+            "ac-po-wyniku-deleted-z-deleteshadowrefs",
+            "ac-po-wyniku-stale-z-deleteshadowrefs-ws"
+          ]
+        }
+      ]
+    },
+    "jobs": []
+  },
+  "mode": "split",
+  "stateDir": ".c4s-impl/"
+}
