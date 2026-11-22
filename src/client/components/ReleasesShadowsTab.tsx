@@ -16,6 +16,7 @@ import { shadowDiffKey } from '../lib/release-diff-invalidation.js';
 import { openModal, showGitErrorModal, surfaceGitSync, toast } from '../ui/events.js';
 import { EmptyState } from '../host-ui-kit/list/EmptyState.js';
 import { DeltaSection } from './release/DeltaSection.js';
+import { ShadowConflictEntry } from './release/ShadowConflictEntry.js';
 
 /** The states of the Shadows tab (ui-view `releases-list` → `states`). */
 const SHADOW_NONE_MESSAGE = 'No shadows to compare.';
@@ -147,7 +148,8 @@ const shortSha = (sha: string) => sha.slice(0, 7);
  *   `masterAhead > 0`, „master +N commits since base”; next to it the flag
  *   banners (`outsideSpecFiles`, `touchesReleases`, `mergePreview: false`).
  * - `merge` mode renders the delta as Compare does (`DeltaSection`);
- *   `shadow-only` puts the conflicting files above it.
+ *   `shadow-only` puts the conflicting files above it; 2.1.98: each of them
+ *   expands into its lazily loaded conflict preview (`ShadowConflictEntry`).
  * - The cards are in their shadow form (m17ui002): `added` has no link and
  *   reads `shadow only`, `modified` / `deleted` link to the master's version,
  *   a deleted entity renders the response's `before`.
@@ -524,8 +526,9 @@ function ShadowDiffView({
             {SHADOW_CONFLICTS_HEADING}
           </h3>
           <ul className="space-y-0.5 text-[12px] font-mono" style={{ color: 'var(--c-muted)' }}>
+            {/* 2.1.98: every entry expands into its conflict preview (`GET /api/shadow-conflict`). */}
             {diff.conflicts.map((path) => (
-              <li key={path}>{path}</li>
+              <ShadowConflictEntry key={path} diff={diff} path={path} />
             ))}
           </ul>
         </section>

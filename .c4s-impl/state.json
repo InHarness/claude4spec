@@ -1,5 +1,5 @@
 {
- "iteration": 6,
+ "iteration": 9,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -22,7 +22,7 @@
    "units": [
     "u3-shadow-conflict-preview-ui"
    ],
-   "startCommit": null
+   "startCommit": "260ba6536eeefafb7939d4a2a179a8416dcfd1a4"
   }
  ],
  "conventions": [
@@ -593,13 +593,32 @@
     }
    ],
    "wave": 3,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "u3-shadow-conflict-preview-ui/p1-l5-l5",
+     "layers": [
+      "L5"
+     ],
+     "slugs": [
+      "ac-naglowek-pozycji-pliku-encji-na-lisci",
+      "ac-pozycja-konfliktu-bez-hunkow-w-zaklad",
+      "ac-pozycja-listy-konfliktow-po-bledzie-p",
+      "ac-pozycja-listy-konfliktow-w-trakcie-la",
+      "ac-rozwiniecie-pozycji-listy-konfliktow"
+     ],
+     "status": "implemented",
+     "rounds": 1,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "260ba6536eeefafb7939d4a2a179a8416dcfd1a4",
+   "baseCommit": "260ba6536eeefafb7939d4a2a179a8416dcfd1a4",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 1
    },
    "jobs": []
   }

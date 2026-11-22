@@ -4,7 +4,7 @@ import { releasesApi } from '../lib/releases-api.js';
 import { CURRENT_RELEASE_NAME, type CreateReleaseResponse, type ShadowAcceptRequest, type ShadowRejectRequest, type ShadowRejectResponse } from '../../shared/entities.js';
 import { unreleasedCountOf } from '../../shared/unreleased-counter.js';
 import { releasesService } from '../runtime/releases-service.js';
-import { SHADOW_DIFF_KEY, shadowDiffKey } from '../lib/release-diff-invalidation.js';
+import { SHADOW_CONFLICT_KEY, SHADOW_DIFF_KEY, shadowConflictKey, shadowDiffKey } from '../lib/release-diff-invalidation.js';
 import { GIT_SHADOWS_KEY } from '../lib/git-ws.js';
 import { useGitOpsStore } from '../state/gitOps.js';
 import { ApiError } from '../lib/api-core.js';
@@ -126,6 +126,27 @@ export function useShadowDiff(ref: string | null) {
 }
 
 /**
+ * 2.1.98 (M56 L5 mom65nly) — the conflict preview of one entry of the Shadows
+ * tab's conflict list, `['shadow-conflict', <ref>, <path>, <tipSha>, <headSha>]`
+ * from `GET /api/shadow-conflict`. `diff` is the CURRENT comparison answer: the
+ * SHAs of the key come from it, and the query is enabled only for a path of
+ * its `conflicts` — and only once the entry has been expanded (`enabled`), so
+ * the preview loads on the first expansion. A refusal is an answer: no retry.
+ */
+export function useShadowConflict(
+  diff: { shadow: { id: string; tipSha: string }; head: { sha: string }; conflicts: string[] },
+  path: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: shadowConflictKey(diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
+    queryFn: () => releasesApi.shadowConflict(diff.shadow.id, path),
+    enabled: enabled && diff.conflicts.includes(path),
+    retry: false,
+  });
+}
+
+/**
  * 2.1.47 — the key of the shadow acceptance mutation. While one is in flight
  * the screen is in its `shadow-accepting` state (`useIsMutating` on this key):
  * the Shadows tab shows a spinner and locks its picker, `ReleasesPage` locks
@@ -170,6 +191,8 @@ export function useAcceptShadow(handlers: {
       void qc.invalidateQueries({ queryKey: ['briefs', 'list'] });
       void qc.invalidateQueries({ queryKey: GIT_SHADOWS_KEY });
       void qc.invalidateQueries({ queryKey: SHADOW_DIFF_KEY });
+      // 2.1.98: removed, not invalidated — a re-read of the accepted shadow answers SHADOW_NOT_FOUND.
+      qc.removeQueries({ queryKey: SHADOW_CONFLICT_KEY });
       handlers.onSuccess(release, input);
     },
     onError: (error, input, own) => {
@@ -196,6 +219,7 @@ export const SHADOW_REJECT_KEY = ['shadow-reject'] as const;
  * 2.1.97 (M56 L5 mom65nly, endpoint `post-api-shadow-reject`) — reject a
  * shadow together with the ancestors of its chain. Every `200` answer,
  * whatever its `outcome`, invalidates `['git-shadows']` and `['shadow-diff']`
+ * (2.1.98: and removes `['shadow-conflict']` from the cache)
  * right after the answer, without waiting for the WS event. The rejection
  * moves no HEAD (its `git:status-changed` carries `headChanged: false`), so it
  * takes no own-operation mark. The outcome handlers are mutation-level, so a
@@ -212,6 +236,8 @@ export function useRejectShadow(handlers: {
     onSuccess: (result, input) => {
       void qc.invalidateQueries({ queryKey: GIT_SHADOWS_KEY });
       void qc.invalidateQueries({ queryKey: SHADOW_DIFF_KEY });
+      // 2.1.98: every 200 answer also drops the conflict previews from the cache.
+      qc.removeQueries({ queryKey: SHADOW_CONFLICT_KEY });
       handlers.onSuccess(result, input);
     },
     onError: (error, input) => handlers.onError(error, input),

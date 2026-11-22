@@ -89,3 +89,20 @@ const SHADOW_DIFF: ReadonlySet<string> = new Set(SHADOW_DIFF_EVENTS);
 export function shadowDiffInvalidationFor(kind: WsEvent['kind']): readonly string[] | null {
   return SHADOW_DIFF.has(kind) ? SHADOW_DIFF_KEY : null;
 }
+
+/**
+ * 2.1.98 (M56 L5 mom65nly "Stan → Zapytania") — the conflict preview of one
+ * file of the Shadows tab's conflict list, `['shadow-conflict', <ref>, <path>,
+ * <tipSha>, <headSha>]` (`GET /api/shadow-conflict`). The SHAs come from the
+ * current comparison answer: they replace an invalidation of their own.
+ * `git:status-changed` refetches `['shadow-diff']` only (above); new SHAs give
+ * a new key, so the event never recomputes the trial merge of every expanded
+ * entry. Accepting or rejecting the shadow REMOVES the prefix from the cache
+ * (`useAcceptShadow`, `useRejectShadow`) — a re-read of an accepted shadow
+ * would answer `SHADOW_NOT_FOUND`.
+ */
+export const SHADOW_CONFLICT_KEY = ['shadow-conflict'] as const;
+
+export function shadowConflictKey(ref: string, path: string, tipSha: string, headSha: string) {
+  return [...SHADOW_CONFLICT_KEY, ref, path, tipSha, headSha] as const;
+}

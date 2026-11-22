@@ -4,6 +4,7 @@ import type {
   Release,
   ReleaseDetail,
   ShadowAcceptRequest,
+  ShadowConflictResponse,
   ShadowDiffResponse,
   ShadowRejectRequest,
   ShadowRejectResponse,
@@ -97,6 +98,16 @@ export const releasesApi = {
    */
   async shadowDiff(ref: string): Promise<ShadowDiffResponse> {
     return handle<ShadowDiffResponse>(await apiFetch(`/api/shadow-diff?ref=${encodeURIComponent(ref)}`));
+  },
+  /**
+   * 2.1.98 (M56, endpoint `get-api-shadow-conflict`) — the conflict preview of
+   * one file of the shadow `ref`'s conflict list. Both the id and the path may
+   * contain `/`, so both travel percent-encoded in the query.
+   */
+  async shadowConflict(ref: string, path: string): Promise<ShadowConflictResponse> {
+    return handle<ShadowConflictResponse>(
+      await apiFetch(`/api/shadow-conflict?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`),
+    );
   },
   /**
    * 2.1.47 (M17, endpoint `post-api-shadow-accept`) — accept a shadow as a new
