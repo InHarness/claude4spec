@@ -15,6 +15,7 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   // 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over its spec projects.
   list_spec_project_briefs: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }],
   get_spec_project_brief: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+  save_external_skills_locally: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   spec_project_release_diff: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   // 2.1.89 (M62 `m62l3ops`) — the eight code-root reads.
   list_code_tree: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],

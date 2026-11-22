@@ -1879,9 +1879,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 94 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(94);
-    expect(byName.size).toBe(94);
+  it('every one of the 95 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(95);
+    expect(byName.size).toBe(95);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2722,4 +2722,57 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
       expect(op.tags).toBeUndefined();
     });
   }
+});
+
+/**
+ * 2.1.99 (M22 `m22mcp00`, `ix972143`) — the local save of the rendered external
+ * skills. The row answers for its `spec-operation` record field by field: name,
+ * summary (`podsumowanie`), project scope, human mediation, `internal` / `cli` /
+ * `mcp` `n/a` with the record's `powody`, `rest` direct, effect `plik`,
+ * idempotent, content description `n/d`, the record's `kodyBledow` and `reguly`,
+ * no rendering on an agentic channel. Behaviour:
+ * `src/server/routes/external-skills.test.ts`.
+ */
+describe('2.1.99 — M22 save_external_skills_locally', () => {
+  registerCoreOperations();
+  const USER_INITIATED = 'user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół';
+
+  it('[entity:save-external-skills-locally] save_external_skills_locally: class write, project scope, human-mediated, internal/cli/mcp n/a (the record\'s reasons), rest direct, effect file, idempotent, content n/a, codes INVALID_ARGUMENT and SKILL_READ_ONLY, rules echo-free and error-code-once, the optional `skills` selection', () => {
+    const op = expectOperationMatchesRecord(
+      {
+        nazwa: 'save_external_skills_locally',
+        zasieg: 'project',
+        mediacja: 'human-mediated',
+        channels: {
+          internal: { kind: 'na', reason: USER_INITIATED },
+          cli: { kind: 'na', reason: USER_INITIATED },
+          mcp: { kind: 'na', reason: USER_INITIATED },
+          rest: { kind: 'direct' },
+        },
+        efekty: ['file'],
+        idempotencja: true,
+        opisTresci: 'n/a',
+        kodyBledow: ['INVALID_ARGUMENT', 'SKILL_READ_ONLY'],
+        narzedzia: {},
+      },
+      {}, // `internalTools` / `mcpTools`: [] — no mcp-tool record to resolve
+    );
+    expect(op.summary).toBe(
+      'Zapisuje wyrenderowane skille zewnętrzne jako pakiety korzenia `skills` bieżącego projektu, na żądanie użytkownika z karty ustawień.',
+    );
+    expect(op.opClass).toBe('write');
+    expect(op.renderings).toBeUndefined();
+    expect(op.rules).toEqual([{ id: 'echo-free' }, { id: 'error-code-once' }]);
+    expect(op.contributedBy ?? 'host').toBe('host');
+    expect(op.tags).toBeUndefined();
+    // Multiplicity batch: one optional selection of several skills, no other input.
+    expect(Object.keys(op.inputSchema)).toEqual(['skills']);
+    const skills = op.inputSchema.skills as unknown as z.ZodTypeAny;
+    expect(skills.isOptional()).toBe(true);
+    expect(skills.safeParse(['spec-reader', 'workflow-implementer']).success).toBe(true);
+    expect(skills.safeParse(['bogus']).success).toBe(false);
+    // The ZIP and `c4s install-skills` are not catalog operations (M22 `m22mcp00`).
+    expect(CATALOG.has('install_skills')).toBe(false);
+    expect(CATALOG.has('get_external_skills_bundle')).toBe(false);
+  });
 });

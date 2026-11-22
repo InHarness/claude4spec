@@ -78,3 +78,29 @@ export interface ExternalSkillsListResponse {
    */
   sourceProject: ExternalSkillsSourceProject | null;
 }
+
+/**
+ * 2.1.99 (M22 `ix972143`, DTO `save-external-skills-locally-request`) — the body of
+ * `POST /api/external-skills/local`. Omitted `skills` = the whole set; an empty
+ * array or a slug outside the current project's set refuses the whole call.
+ */
+export interface SaveExternalSkillsLocallyRequest {
+  /** Short selection slugs (`spec-reader`, `brief-implementer`, `refactor`, `workflow-implementer`). */
+  skills?: SkillSlug[];
+}
+
+/** One saved package of {@link SaveExternalSkillsLocallyResponse}. */
+export interface SavedExternalSkill {
+  /** The short selection slug. */
+  slug: string;
+  /** The files written, relative to the `skills` root (`<package>/...`). */
+  files: string[];
+}
+
+/**
+ * 2.1.99 (DTO `save-external-skills-locally-response`) — one entry per saved
+ * package; an empty set (no source project) is `skills: []`, nothing written.
+ */
+export interface SaveExternalSkillsLocallyResponse {
+  skills: SavedExternalSkill[];
+}

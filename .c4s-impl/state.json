@@ -1,5 +1,5 @@
 {
- "iteration": 10,
+ "iteration": 16,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -22,7 +22,7 @@
    "units": [
     "m22-local-save"
    ],
-   "startCommit": null
+   "startCommit": "beb3affe86e5236074c6c42dafeaaba58a06e667"
   },
   {
    "n": 4,
@@ -859,13 +859,45 @@
     }
    ],
    "wave": 3,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "m22-local-save/p1-l3-l17",
+     "layers": [
+      "L3",
+      "L4",
+      "L17"
+     ],
+     "slugs": [
+      "save-external-skills-locally",
+      "post-api-external-skills-local",
+      "save-external-skills-locally-request",
+      "save-external-skills-locally-response",
+      "m22-requires-m52",
+      "ac-buildexternalskillsbundle-ctx-selectio",
+      "ac-claude4spec-patches-powstaje-wylaczn",
+      "ac-post-api-external-skills-local-tworzy",
+      "ac-skill-md-zapisany-zapisem-lokalnym-ma",
+      "ac-pakiet-zapisany-zapisem-lokalnym-stoi",
+      "ac-plik-skilla-zmieniony-przy-dzialajacy",
+      "ac-zapis-lokalny-nadpisuje-plik-skilla-z",
+      "ac-zapis-lokalny-nie-usuwa-pliku-spoza-f",
+      "ac-zapis-lokalny-nie-zapisuje-niczego-w",
+      "ac-zapis-lokalny-w-projekcie-codebase-be",
+      "ac-slug-spoza-zestawu-biezacego-projektu"
+     ],
+     "status": "implemented",
+     "rounds": 2,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "c837b0a61fea40ee368f2f0c6f182216e21b6146",
+   "baseCommit": "beb3affe86e5236074c6c42dafeaaba58a06e667",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 2
    },
    "jobs": []
   },

@@ -1,0 +1,15 @@
+{
+  "id": "dev-9902",
+  "kind": "incorrect",
+  "blocking": false,
+  "address": "m22-local-save/m22edge0",
+  "slugs": [
+    "ac-claude4spec-patches-powstaje-wylaczn"
+  ],
+  "text": "`ac-claude4spec-patches-powstaje-wylaczn` says `.claude4spec/patches/` is created only lazily, by the server process's `mkdir -p` at the first patch filed through `c4s create-patch`. The server's patch write does create the directory when it is missing (`src/core/briefs/create-patch.ts`, reached through `POST /api/patches`). But activation of a project with the `briefs` capability also creates every registry root directory, `patches` included (`createRegistryRootDirs` in `src/server/workspace/bootstrap.ts`, M31 bootstrap; `ac-swiezy-bootstrap-tworzy-katalogi-wszy`). So on a running server the directory usually exists before the first patch. Assumed: \"lazy\" means the patch write creates the directory when it is missing and no skill generation (ZIP, `c4s install-skills`, local save) creates it. The test checks that on the patches route over a project directory that activation did not prepare. Neither bootstrap nor the patch write was changed.",
+  "assumption": "ASSUMPTION:dev-9902 — \"lazy\" is read as the server's patch write creating the directory when it is missing; activation of a project with `briefs` also creates every registry root directory (M31)",
+  "unit": "m22-local-save",
+  "portion": "p1-l3-l17",
+  "sent": true,
+  "patchPath": "2-1-98-to-2-1-99-m22-local-save-m22edge0-claude4spec-patches-is-not-only-lazy-m31-bootstrap-creat.md"
+}

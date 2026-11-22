@@ -1682,6 +1682,23 @@ async function buildInner(
     if (!module.data?.schema) continue;
     router.use(module.pathPrefix, generatedCrudRouter(genericCrudDeps, module));
   }
+  /**
+   * 2.1.99 (M52, hoisted from `spec-skill-tools`) — the facade of this context's root of kind `skills`, and its
+   * read-only refusal: a slug outside this project's `skills` root that the
+   * registry resolves to an exposed project is read-only here — a
+   * `project-rooted` package of that slug outranks it and is writable.
+   * 2.1.99: shared by `spec-skill-tools` and the M22 local save (`ix972143`).
+   */
+  const skillsRootFacade = () => {
+    const root = rootRegistry.byKind(SKILLS_ROOT_KIND)[0];
+    const rt = root ? rootById.get(root.id) : undefined;
+    return rt ? { pages: rt.pages } : undefined;
+  };
+  const skillReadOnlyReason = (slug: string) => {
+    const root = rootRegistry.byKind(SKILLS_ROOT_KIND)[0];
+    const own = root ? fs.existsSync(path.join(rootDirAbs(cwd, root), slug)) : false;
+    return exposedReadOnlyReason(skillRegistry.winnerOf(slug), own);
+  };
   // 2.1.99 (M22 `r1fh1q44`, `8tvwx2ry`): M22 requires no capability any more —
   // the set is rendered for the SOURCE project, read per request: in a project
   // with `code-root` the first assigned specification whose M64 status is
@@ -1704,6 +1721,9 @@ async function buildInner(
           states: () => deps.projectStates?.states() ?? new Map(),
           readyName: (id) => deps.projectStates?.readyName(id) ?? null,
         }),
+        // 2.1.99 (M22 `ix972143`): the local save writes through the M52 facade.
+        skillsRoot: skillsRootFacade,
+        skillReadOnlyReason,
       }),
     );
   }
@@ -1728,19 +1748,10 @@ async function buildInner(
    */
   const specSkillTools = new SpecSkillTools(
     {
-      skillsRoot: () => {
-        const root = rootRegistry.byKind(SKILLS_ROOT_KIND)[0];
-        const rt = root ? rootById.get(root.id) : undefined;
-        return rt ? { pages: rt.pages } : undefined;
-      },
+      skillsRoot: skillsRootFacade,
       // 2.1.9 (M52): a slug outside this project's `skills` root that the
-      // registry resolves to an exposed project is read-only here — a
-      // `project-rooted` package of that slug outranks it and is writable.
-      readOnlyReason: (slug) => {
-        const root = rootRegistry.byKind(SKILLS_ROOT_KIND)[0];
-        const own = root ? fs.existsSync(path.join(rootDirAbs(cwd, root), slug)) : false;
-        return exposedReadOnlyReason(skillRegistry.winnerOf(slug), own);
-      },
+      // registry resolves to an exposed project is read-only here.
+      readOnlyReason: skillReadOnlyReason,
     },
     projectId,
   );

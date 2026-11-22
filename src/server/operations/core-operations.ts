@@ -734,6 +734,53 @@ export function registerCoreOperations(): void {
     },
   });
 
+  // ── M22 External Skills (2.1.99) ─────────────────────────────────────────
+
+  /**
+   * 2.1.99 — `save_external_skills_locally` (record `save-external-skills-locally`,
+   * M22 `m22mcp00`, `ix972143`). Admitted by the BASIC test of M43 `l3admit0`
+   * (`zau5ksd1`): its subject is the packages of THIS project's `skills` root.
+   * Human-mediated — an action of the settings card, rendered on `rest` alone
+   * (`POST /api/external-skills/local`, `routes/external-skills.ts`). The ZIP and
+   * `c4s install-skills` are NOT catalog operations: they hand the FileSet to a
+   * consumer that writes it into a foreign code repo (M43 `hueys3ol`).
+   *
+   * The record's columns without a field here, honoured by the implementation
+   * (`external-skills/local-save.ts`): addressing — the packages `<skill-name>/`
+   * of the `skills` root for the skills of the current project's set; content
+   * description `n/d`; guard `n/d` — deliberate last-write-wins, the previous
+   * version stays in the file's history; multiplicity batch (several skills per
+   * call, validated whole before the first write); rules `echo-free`,
+   * `error-code-once`. `SKILL_READ_ONLY` is the `skills` facade's refusal.
+   */
+  registerRow({
+    name: 'save_external_skills_locally',
+    summary:
+      'Zapisuje wyrenderowane skille zewnętrzne jako pakiety korzenia `skills` bieżącego projektu, na żądanie użytkownika z karty ustawień.',
+    scope: 'project',
+    mediation: 'human-mediated',
+    opClass: 'write',
+    inputSchema: {
+      skills: z
+        .array(z.enum(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']))
+        .optional()
+        .describe(
+          'Short selection slugs narrowing the save to these skills of the set. Omitted = the whole set; an empty array or a slug outside the current project\'s set refuses the whole call.',
+        ),
+    },
+    errorCodes: ['INVALID_ARGUMENT', 'SKILL_READ_ONLY'],
+    sideEffects: ['file'],
+    contentInput: 'n/a',
+    idempotent: true,
+    // The `n/a` reasons are the record's `powody`, verbatim.
+    channels: {
+      internal: na('user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół'),
+      cli: na('user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół'),
+      mcp: na('user-initiated: akcja karty ustawień, która nadpisuje pakiety dostrojone przez zespół'),
+      rest: direct(),
+    },
+  });
+
   // ── M23 Patches ───────────────────────────────────────────────────────────
 
   registerRow({

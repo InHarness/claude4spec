@@ -1,12 +1,39 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import request from 'supertest';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import { externalSkillsRouter } from './external-skills.js';
+import { patchesRouter } from './patches.js';
 import type { WorkspaceRecord } from '../workspace/types.js';
+import matter from 'gray-matter';
+import { configPath } from '../config.js';
+import { RootRegistry } from '../roots/registry.js';
+import { SkillRegistry, SkillResolver } from '../services/skill-registry.js';
+import { registerProjectRootedSkills } from '../services/project-rooted-skills.js';
+import { buildSystemPrompt } from '../services/chat-context.js';
+import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
+import type { ProjectPluginHost } from '../core/plugin-host/types.js';
+import {
+  buildExternalSkillContext,
+  buildExternalSkillsBundle,
+  renderBriefImplementerSkill,
+  renderRefactorSkill,
+  renderSpecReaderSkill,
+  renderWorkflowImplementerSkill,
+  writeFileSet,
+} from '../external-skills/external-skills-service.js';
+import { LOCAL_SKILL_TITLES, withRegistryHeader } from '../external-skills/local-save.js';
+import type {
+  SaveExternalSkillsLocallyRequest,
+  SaveExternalSkillsLocallyResponse,
+  SkillSlug,
+} from '../external-skills/types.js';
+import type { PluginTestApp } from '../../../tests/helpers/plugin-test-setup.js';
 
 describe('externalSkillsRouter', () => {
   let registryDir: string;
@@ -81,6 +108,34 @@ describe('externalSkillsRouter', () => {
   });
 });
 
+/**
+ * The entries of a ZIP, read from its central directory (method 0 stored or 8
+ * deflate) — enough to compare an archive's files against a FileSet.
+ */
+function readZipEntries(zip: Buffer): Map<string, string> {
+  let eocd = zip.length - 22;
+  while (eocd >= 0 && zip.readUInt32LE(eocd) !== 0x06054b50) eocd--;
+  if (eocd < 0) throw new Error('not a ZIP: no end-of-central-directory record');
+  const count = zip.readUInt16LE(eocd + 10);
+  let at = zip.readUInt32LE(eocd + 16);
+  const out = new Map<string, string>();
+  for (let i = 0; i < count; i++) {
+    if (zip.readUInt32LE(at) !== 0x02014b50) throw new Error('bad central directory entry');
+    const method = zip.readUInt16LE(at + 10);
+    const compSize = zip.readUInt32LE(at + 20);
+    const nameLen = zip.readUInt16LE(at + 28);
+    const extraLen = zip.readUInt16LE(at + 30);
+    const commentLen = zip.readUInt16LE(at + 32);
+    const localAt = zip.readUInt32LE(at + 42);
+    const name = zip.subarray(at + 46, at + 46 + nameLen).toString('utf8');
+    const dataAt = localAt + 30 + zip.readUInt16LE(localAt + 26) + zip.readUInt16LE(localAt + 28);
+    const raw = zip.subarray(dataAt, dataAt + compSize);
+    out.set(name, (method === 8 ? zlib.inflateRawSync(raw) : raw).toString('utf8'));
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  return out;
+}
+
 function fetchZipBuffer(app: express.Express, url: string) {
   return request(app)
     .get(url)
@@ -91,3 +146,399 @@ function fetchZipBuffer(app: express.Express, url: string) {
       r.on('end', () => cb(null, Buffer.concat(chunks)));
     });
 }
+
+// ---------------------------------------------------------------------------
+// 2.1.99 — M22 local save (`ix972143`, `fgpzee6h`): `POST /api/external-skills/local`
+// (endpoint `post-api-external-skills-local`, DTOs `save-external-skills-locally-request`
+// / `-response`), the `rest` rendering of `save_external_skills_locally`. Proven on
+// REAL project contexts built by the plugin-test harness: the route as the project
+// context mounts it, the `skills` root with its M52 facade, the M17 capture on
+// its `file_version` track and the project database.
+// ---------------------------------------------------------------------------
+
+const PACKAGES: Record<SkillSlug, string> = {
+  'spec-reader': 'c4s-spec-reader',
+  'brief-implementer': 'c4s-brief-implementer',
+  refactor: 'c4s-refactor',
+  'workflow-implementer': 'c4s-workflow-implementer',
+};
+const ALL_FOUR: SkillSlug[] = ['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer'];
+
+const skillsDirOf = (t: PluginTestApp) => path.join(t.cwd, '.claude4spec', 'skills');
+const claudeSkillsDirOf = (t: PluginTestApp) => path.join(t.cwd, '.claude', 'skills');
+const listTree = (dir: string): string[] =>
+  fs.existsSync(dir) ? (fs.readdirSync(dir, { recursive: true }) as string[]).map(String).sort() : [];
+const saveLocal = (t: PluginTestApp, body?: unknown) => {
+  const req = request(t.app).post(`${t.baseUrl}/external-skills/local`);
+  return body === undefined ? req : req.send(body as object);
+};
+/** The render context the route builds for a source project of the harness workspace. */
+const harnessContext = (t: PluginTestApp, sourceId: string) => {
+  const registry = new WorkspaceRegistry(path.join(path.dirname(t.cwd), 'home'));
+  return buildExternalSkillContext({ id: sourceId }, registry.getWorkspace('plugin-test')!);
+};
+const versionRows = (t: PluginTestApp, relPath: string) =>
+  t.db
+    .prepare("SELECT version, op, changed_by AS changedBy, data FROM file_version WHERE path = ? AND rootId = 'skills' ORDER BY id")
+    .all(relPath) as Array<{ version: number; op: string; changedBy: string; data: string }>;
+
+describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
+  let spec: PluginTestApp;
+
+  beforeAll(async () => {
+    const { createPluginTestApp } = await import('../../../tests/helpers/plugin-test-setup.js');
+    spec = await createPluginTestApp([]);
+  }, 120_000);
+
+  afterAll(async () => {
+    await spec?.cleanup();
+  });
+
+  it('[entity:post-api-external-skills-local] POST /api/external-skills/local answers 200 with the response DTO and writes the set as packages of the `skills` root — also when it only refreshes them; POST only', async () => {
+    const res = await saveLocal(spec, {});
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/json/);
+    expect(Object.keys(res.body)).toEqual(['skills']);
+    expect((res.body as SaveExternalSkillsLocallyResponse).skills.map((s) => s.slug)).toEqual(ALL_FOUR);
+    for (const slug of ALL_FOUR) {
+      expect(fs.existsSync(path.join(skillsDirOf(spec), PACKAGES[slug], 'SKILL.md')), slug).toBe(true);
+    }
+    // A refresh of existing packages is still 200, same answer.
+    const again = await saveLocal(spec, {});
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(res.body);
+    // A refusal travels in the layer's shared envelope.
+    const bad = await saveLocal(spec, { skills: ['bogus'] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('INVALID_ARGUMENT');
+    expect((await request(spec.app).get(`${spec.baseUrl}/external-skills/local`)).status).toBe(404);
+  });
+
+  it('[entity:save-external-skills-locally-request] the request has exactly one optional field `skills` (SkillSlug[]): `{}` saves the whole set, the `selection` example narrows the save to its two skills', async () => {
+    const all: SaveExternalSkillsLocallyRequest = {};
+    const selection: SaveExternalSkillsLocallyRequest = { skills: ['spec-reader', 'workflow-implementer'] };
+    expect(Object.keys(all)).toEqual([]);
+    expect(Object.keys(selection)).toEqual(['skills']);
+
+    const whole = await saveLocal(spec, all);
+    expect(whole.status).toBe(200);
+    expect((whole.body as SaveExternalSkillsLocallyResponse).skills.map((s) => s.slug)).toEqual(ALL_FOUR);
+    // No body at all is the omitted field too.
+    const noBody = await saveLocal(spec);
+    expect(noBody.status).toBe(200);
+    expect((noBody.body as SaveExternalSkillsLocallyResponse).skills.map((s) => s.slug)).toEqual(ALL_FOUR);
+
+    const narrowed = await saveLocal(spec, selection);
+    expect(narrowed.status).toBe(200);
+    expect((narrowed.body as SaveExternalSkillsLocallyResponse).skills.map((s) => s.slug)).toEqual([
+      'spec-reader',
+      'workflow-implementer',
+    ]);
+    // An empty array is a refusal of the whole call, not "all".
+    const empty = await saveLocal(spec, { skills: [] });
+    expect(empty.status).toBe(400);
+    expect(empty.body.error.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('[entity:save-external-skills-locally-response] the response has exactly `skills`: one `{ slug, files }` per saved package — the short selection slug and the written paths relative to the `skills` root (`<package>/...`)', async () => {
+    const res = await saveLocal(spec, { skills: ['spec-reader', 'workflow-implementer'] });
+    expect(res.status).toBe(200);
+    const body = res.body as SaveExternalSkillsLocallyResponse;
+    expect(Object.keys(body)).toEqual(['skills']);
+    // The DTO's `two` example, exactly.
+    expect(body).toEqual({
+      skills: [
+        { slug: 'spec-reader', files: ['c4s-spec-reader/SKILL.md'] },
+        { slug: 'workflow-implementer', files: ['c4s-workflow-implementer/SKILL.md'] },
+      ],
+    });
+    for (const entry of body.skills) {
+      expect(Object.keys(entry).sort()).toEqual(['files', 'slug']);
+      for (const f of entry.files) {
+        expect(path.isAbsolute(f)).toBe(false);
+        expect(f.startsWith(`${PACKAGES[entry.slug as SkillSlug]}/`)).toBe(true);
+        expect(fs.existsSync(path.join(skillsDirOf(spec), f)), f).toBe(true);
+      }
+    }
+  });
+
+  it('[ac:ac-post-api-external-skills-local-tworzy] `POST /api/external-skills/local` creates `c4s-workflow-implementer/SKILL.md` in the `skills` root', async () => {
+    const target = path.join(skillsDirOf(spec), 'c4s-workflow-implementer', 'SKILL.md');
+    fs.rmSync(path.dirname(target), { recursive: true, force: true });
+    expect(fs.existsSync(target)).toBe(false);
+    const res = await saveLocal(spec, { skills: ['workflow-implementer'] });
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(target)).toBe(true);
+    expect(fs.readFileSync(target, 'utf8')).toContain('# c4s-workflow-implementer');
+    expect(fs.readFileSync(target, 'utf8')).toContain(`--project '${spec.projectId}'`);
+  });
+
+  it('[ac:ac-skill-md-zapisany-zapisem-lokalnym-ma] a `SKILL.md` saved by the local save has `scope: contextual` in its header — with the registry fields `title`, `version: 1`, `language: en` and no `contextTypes`', async () => {
+    expect((await saveLocal(spec, {})).status).toBe(200);
+    for (const slug of ALL_FOUR) {
+      const raw = fs.readFileSync(path.join(skillsDirOf(spec), PACKAGES[slug], 'SKILL.md'), 'utf8');
+      const data = matter(raw, {}).data as Record<string, unknown>;
+      expect(data.scope, slug).toBe('contextual');
+      expect(data.title, slug).toBe(LOCAL_SKILL_TITLES[slug]);
+      expect(data.version, slug).toBe(1);
+      expect(data.language, slug).toBe('en');
+      expect(data, slug).not.toHaveProperty('contextTypes');
+      expect(typeof data.description === 'string' && data.description.length > 0, slug).toBe(true);
+    }
+    expect(LOCAL_SKILL_TITLES).toEqual({
+      'spec-reader': 'C4S Spec Reader',
+      'brief-implementer': 'C4S Brief Implementer',
+      refactor: 'C4S Refactor',
+      'workflow-implementer': 'C4S Workflow Implementer',
+    });
+  });
+
+  it('[ac:ac-zapis-lokalny-nadpisuje-plik-skilla-z] the local save overwrites a skill file changed locally', async () => {
+    expect((await saveLocal(spec, { skills: ['refactor'] })).status).toBe(200);
+    const target = path.join(skillsDirOf(spec), 'c4s-refactor', 'SKILL.md');
+    const fresh = fs.readFileSync(target, 'utf8');
+    fs.writeFileSync(target, fresh.replace('# c4s-refactor', '# c4s-refactor (tuned by the team)'), 'utf8');
+    expect(fs.readFileSync(target, 'utf8')).toContain('tuned by the team');
+    const res = await saveLocal(spec, { skills: ['refactor'] });
+    expect(res.status).toBe(200);
+    expect(fs.readFileSync(target, 'utf8')).toBe(fresh);
+    expect(fs.readFileSync(target, 'utf8')).not.toContain('tuned by the team');
+  });
+
+  it('[ac:ac-zapis-lokalny-nie-usuwa-pliku-spoza-f] the local save does not delete a file outside the FileSet in the package directory', async () => {
+    const pkg = path.join(skillsDirOf(spec), 'c4s-spec-reader');
+    fs.mkdirSync(path.join(pkg, 'workflows'), { recursive: true });
+    fs.writeFileSync(path.join(pkg, 'NOTES.md'), 'our own notes\n', 'utf8');
+    fs.writeFileSync(path.join(pkg, 'workflows', 'team.md'), '# Team workflow\n', 'utf8');
+    const res = await saveLocal(spec, { skills: ['spec-reader'] });
+    expect(res.status).toBe(200);
+    expect(fs.readFileSync(path.join(pkg, 'NOTES.md'), 'utf8')).toBe('our own notes\n');
+    expect(fs.readFileSync(path.join(pkg, 'workflows', 'team.md'), 'utf8')).toBe('# Team workflow\n');
+    // Only the FileSet's file is reported (and written).
+    expect(res.body).toEqual({ skills: [{ slug: 'spec-reader', files: ['c4s-spec-reader/SKILL.md'] }] });
+  });
+
+  it('[ac:ac-zapis-lokalny-nie-zapisuje-niczego-w] the local save writes nothing into `.claude/skills`', async () => {
+    const claudeSkills = claudeSkillsDirOf(spec);
+    // A user's own package of the same name there stays as it is.
+    fs.mkdirSync(path.join(claudeSkills, 'c4s-spec-reader'), { recursive: true });
+    fs.writeFileSync(path.join(claudeSkills, 'c4s-spec-reader', 'SKILL.md'), 'mine\n', 'utf8');
+    const before = listTree(claudeSkills);
+    const res = await saveLocal(spec, {});
+    expect(res.status).toBe(200);
+    expect(listTree(claudeSkills)).toEqual(before);
+    expect(fs.readFileSync(path.join(claudeSkills, 'c4s-spec-reader', 'SKILL.md'), 'utf8')).toBe('mine\n');
+    for (const entry of (res.body as SaveExternalSkillsLocallyResponse).skills) {
+      for (const f of entry.files) expect(f.startsWith('.claude')).toBe(false);
+    }
+    fs.rmSync(path.join(spec.cwd, '.claude'), { recursive: true, force: true });
+  });
+
+  it('[ac:ac-plik-skilla-zmieniony-przy-dzialajacy] a skill file changed while the server runs has, after the local save overwrites it, its pre-overwrite version in the history', async () => {
+    const rel = 'c4s-brief-implementer/SKILL.md';
+    expect((await saveLocal(spec, { skills: ['brief-implementer'] })).status).toBe(200);
+    const target = path.join(skillsDirOf(spec), rel);
+    const MARKER = 'LOCAL-TUNING-MARKER-7f3';
+    fs.writeFileSync(target, fs.readFileSync(target, 'utf8') + `\n${MARKER}\n`, 'utf8');
+    // The running server's watcher sees the change (the M40 chain of the `skills` source).
+    await spec.runWatchChain('skills', rel, 'external');
+    const seen = versionRows(spec, rel);
+    expect(seen.some((r) => r.data.includes(MARKER))).toBe(true);
+
+    const res = await saveLocal(spec, { skills: ['brief-implementer'] });
+    expect(res.status).toBe(200);
+    expect(fs.readFileSync(target, 'utf8')).not.toContain(MARKER);
+    const after = versionRows(spec, rel);
+    // The overwrite is a new version on top; the tuned one is still in the history, below it.
+    expect(after.length).toBeGreaterThan(seen.length);
+    const tuned = after.findIndex((r) => r.data.includes(MARKER));
+    expect(tuned).toBeGreaterThanOrEqual(0);
+    expect(after[after.length - 1]!.data).not.toContain(MARKER);
+    expect(after[after.length - 1]!.version).toBeGreaterThan(after[tuned]!.version);
+  });
+
+  it('[ac:ac-slug-spoza-zestawu-biezacego-projektu] a slug outside the current project\'s set in `skills` of the local save request gives `INVALID_ARGUMENT` — the whole call refused before the first write', async () => {
+    const pkg = path.join(skillsDirOf(spec), 'c4s-spec-reader');
+    fs.rmSync(pkg, { recursive: true, force: true });
+    for (const skills of [['bogus'], ['spec-reader', 'bogus'], ['c4s-spec-reader']]) {
+      const res = await saveLocal(spec, { skills });
+      expect(res.status, JSON.stringify(skills)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(skills)).toBe('INVALID_ARGUMENT');
+    }
+    // Validated whole: the valid `spec-reader` of the mixed call was not written.
+    expect(fs.existsSync(pkg)).toBe(false);
+  });
+
+  it('[ac:ac-buildexternalskillsbundle-ctx-selectio] `buildExternalSkillsBundle(ctx, selection?)` is the one core of every path — the CLI writes its FileSet to disk, the endpoint packs the same FileSet into the ZIP, the local save writes the same FileSet into the `skills` root (plus the registry header only); the four renderers are unchanged', async () => {
+    const ctx = harnessContext(spec, spec.projectId);
+    const bundle = buildExternalSkillsBundle(ctx);
+    expect([...bundle.keys()]).toEqual(ALL_FOUR.map((s) => `${PACKAGES[s]}/SKILL.md`));
+    // Renderers unchanged: each FileSet entry is its renderer's output.
+    expect(bundle.get('c4s-spec-reader/SKILL.md')).toBe(renderSpecReaderSkill(ctx));
+    expect(bundle.get('c4s-brief-implementer/SKILL.md')).toBe(renderBriefImplementerSkill(ctx));
+    expect(bundle.get('c4s-refactor/SKILL.md')).toBe(renderRefactorSkill(ctx));
+    expect(bundle.get('c4s-workflow-implementer/SKILL.md')).toBe(renderWorkflowImplementerSkill(ctx));
+    // CLI path: the FileSet verbatim on disk.
+    const cliDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-local-save-cli-'));
+    try {
+      writeFileSet(cliDir, bundle);
+      for (const [rel, content] of bundle) expect(fs.readFileSync(path.join(cliDir, rel), 'utf8')).toBe(content);
+    } finally {
+      fs.rmSync(cliDir, { recursive: true, force: true });
+    }
+    // Endpoint path: `GET /bundle` packs the same FileSet into the ZIP — the same entries, byte for byte.
+    const zipRes = await fetchZipBuffer(spec.app, `${spec.baseUrl}/external-skills/bundle`);
+    expect(zipRes.status).toBe(200);
+    expect(zipRes.headers['content-type']).toBe('application/zip');
+    const zipped = readZipEntries(zipRes.body as Buffer);
+    expect([...zipped.keys()]).toEqual([...bundle.keys()]);
+    for (const [rel, content] of bundle) expect(zipped.get(rel), rel).toBe(content);
+    // Local save: the same FileSet, the registry header added to SKILL.md and nothing else.
+    const res = await saveLocal(spec, {});
+    expect(res.status).toBe(200);
+    for (const slug of ALL_FOUR) {
+      const rel = `${PACKAGES[slug]}/SKILL.md`;
+      const saved = fs.readFileSync(path.join(skillsDirOf(spec), rel), 'utf8');
+      expect(saved).toBe(withRegistryHeader(bundle.get(rel)!, LOCAL_SKILL_TITLES[slug]));
+      // The render's body is byte-identical after the header.
+      expect(matter(saved, {}).content).toBe(matter(bundle.get(rel)!, {}).content);
+    }
+    // A selection narrows the same core the same way on every path.
+    expect([...buildExternalSkillsBundle(ctx, ['refactor']).keys()]).toEqual(['c4s-refactor/SKILL.md']);
+  });
+
+  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] no skill generation creates `.claude4spec/patches/` — the local save leaves it as it was, and no FileSet path names it', async () => {
+    const patches = path.join(spec.cwd, '.claude4spec', 'patches');
+    const existed = fs.existsSync(patches);
+    const before = listTree(patches);
+    const res = await saveLocal(spec, {});
+    expect(res.status).toBe(200);
+    expect(fs.existsSync(patches)).toBe(existed);
+    expect(listTree(patches)).toEqual(before);
+    for (const entry of (res.body as SaveExternalSkillsLocallyResponse).skills) {
+      for (const f of entry.files) expect(f).not.toMatch(/patches/);
+    }
+    for (const [rel] of buildExternalSkillsBundle(harnessContext(spec, spec.projectId))) expect(rel).not.toMatch(/patches/);
+  });
+
+  it('[ac:ac-claude4spec-patches-powstaje-wylaczn] `.claude4spec/patches/` is created lazily by the server process at the first patch filed through `POST /patches` (what `c4s create-patch` delegates to) — absent after a skill generation, present after the first patch', async () => {
+    // ASSUMPTION:dev-9902 — "lazy" is read as the server's patch write creating the directory when it is
+    // missing; activation of a project with `briefs` also creates every registry root directory (M31).
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-lazy-patches-'));
+    try {
+      const briefsDirAbs = path.join(project, '.claude4spec', 'briefs');
+      const patchesDirAbs = path.join(project, '.claude4spec', 'patches');
+      fs.mkdirSync(briefsDirAbs, { recursive: true });
+      fs.writeFileSync(path.join(briefsDirAbs, 'v1-to-v2.md'), '---\ntype: brief\n---\n\n# Brief\n', 'utf8');
+      // A skill generation (the CLI path, the FileSet written into the project) does not create it.
+      writeFileSet(path.join(project, '.claude', 'skills'), buildExternalSkillsBundle(harnessContext(spec, spec.projectId)));
+      expect(fs.existsSync(patchesDirAbs)).toBe(false);
+
+      const server = express().use(express.json()).use('/patches', patchesRouter({ briefsDirAbs, patchesDirAbs }));
+      const res = await request(server)
+        .post('/patches')
+        .send({ brief: 'v1-to-v2.md', desc: 'First drift', body: 'what drifted' });
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({ data: { path: 'v1-to-v2-first-drift.md' } });
+      // `mkdir -p` by the server at the first patch: the directory now exists and holds it.
+      expect(fs.statSync(patchesDirAbs).isDirectory()).toBe(true);
+      expect(fs.readdirSync(patchesDirAbs)).toEqual(['v1-to-v2-first-drift.md']);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () => {
+  let code: PluginTestApp;
+  let specDir: string;
+
+  beforeAll(async () => {
+    const { createPluginTestApp } = await import('../../../tests/helpers/plugin-test-setup.js');
+    code = await createPluginTestApp([], {
+      projectType: 'codebase',
+      beforeBuild: (cwd) => {
+        // A code root needs a git repository with one commit.
+        const git = (...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+        git('init', '-q', '-b', 'main');
+        git('config', 'user.email', 't@example.com');
+        git('config', 'user.name', 'T');
+        fs.mkdirSync(path.join(cwd, 'src'), { recursive: true });
+        fs.writeFileSync(path.join(cwd, 'src', 'main.ts'), 'export const answer = 42;\n');
+        git('add', 'src/main.ts');
+        git('commit', '-q', '-m', 'seed');
+      },
+    });
+    specDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-local-save-spec-'));
+  }, 120_000);
+
+  afterAll(async () => {
+    await code?.cleanup();
+    if (specDir) fs.rmSync(specDir, { recursive: true, force: true });
+  });
+
+  // Runs first: the project has no assigned specification yet.
+  it('[ac:ac-zapis-lokalny-w-projekcie-codebase-be] the local save in a Codebase project without a source project answers `skills: []`', async () => {
+    const res = await saveLocal(code, {});
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ skills: [] });
+    const tree = listTree(skillsDirOf(code));
+    for (const pkg of Object.values(PACKAGES)) expect(tree.some((e) => e.split(path.sep)[0] === pkg), pkg).toBe(false);
+    // Without a source project the set is empty: any slug is outside it.
+    const named = await saveLocal(code, { skills: ['spec-reader'] });
+    expect(named.status).toBe(400);
+    expect(named.body.error.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('[ac:ac-pakiet-zapisany-zapisem-lokalnym-stoi] a package saved by the local save is on the `<available_skills>` list of a `code_reader` turn of a new thread', async () => {
+    // Assign a specification of the harness workspace: it becomes the source project.
+    const registry = new WorkspaceRegistry(path.join(path.dirname(code.cwd), 'home'));
+    const ws = registry.getWorkspace('plugin-test')!;
+    fs.mkdirSync(path.dirname(configPath(specDir)), { recursive: true });
+    fs.writeFileSync(configPath(specDir), JSON.stringify({ name: 'Local Save Spec' }));
+    const specId = registry.registerProject(ws, specDir).id;
+    const patch = await request(code.app).patch(`${code.baseUrl}/config`).send({ code: { specProjects: [specId] } });
+    expect(patch.status).toBe(200);
+
+    const res = await saveLocal(code, { skills: ['workflow-implementer'] });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ skills: [{ slug: 'workflow-implementer', files: ['c4s-workflow-implementer/SKILL.md'] }] });
+    // The saved package carries the SOURCE project's identity, not the code project's.
+    const saved = fs.readFileSync(path.join(skillsDirOf(code), 'c4s-workflow-implementer', 'SKILL.md'), 'utf8');
+    expect(saved).toContain(`--project '${specId}'`);
+    expect(saved).not.toContain(`--project '${code.projectId}'`);
+
+    // A new thread's listing: the project's registry over its `skills` root, as the
+    // context builds it, read for the first turn of a `code_reader` thread.
+    // Only to locate the root of kind `skills` (`.claude4spec/skills`), as the project-rooted source does.
+    const roots = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    expect(path.join(code.cwd, roots.byKind('skills')[0]!.dir)).toBe(skillsDirOf(code));
+    const skillRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    registerProjectRootedSkills(skillRegistry, roots, code.cwd);
+    const { listing } = new SkillResolver(skillRegistry, code.cwd).resolveForContext('code_reader', { writingStyle: null });
+    expect(listing.map((e) => e.slug)).toContain('c4s-workflow-implementer');
+    const prompt = buildSystemPrompt({
+      host: { listEntities: () => [] } as unknown as ProjectPluginHost,
+      projectName: 'shop-code',
+      cwd: code.cwd,
+      roots: [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as unknown as Parameters<typeof buildSystemPrompt>[0]['roots'],
+      currentPagePath: null,
+      currentPageBody: null,
+      contextType: 'code_reader',
+      interactionRules: CONTEXT_TYPE_REGISTRY.code_reader.interactionRules,
+      pages: false,
+      entities: false,
+      projectType: 'codebase',
+      mcpInventory: [{ name: 'skill-tools', tools: ['load_skill_file'] }],
+      availableSkills: listing,
+      specLanguage: 'Polish',
+      conversationalLanguage: 'English',
+      planMode: false,
+      agentPathScope: { allowedPaths: [], disallowedPaths: [], artifactDenyDirs: [], pageRootDirs: [] },
+      agentFilesystemAccess: { enabled: false },
+    });
+    const block = /<available_skills>[\s\S]*?<\/available_skills>/.exec(prompt)?.[0] ?? '';
+    expect(block).toContain('slug="c4s-workflow-implementer"');
+    expect(block).toContain('origin="project-rooted"');
+  });
+});

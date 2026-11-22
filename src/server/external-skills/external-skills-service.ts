@@ -152,6 +152,16 @@ export function skillSlugsFor(capabilities: ReadonlySet<string>): SkillSlug[] {
   return availableMeta(capabilities).map((m) => m.slug);
 }
 
+/**
+ * 2.1.99 (M22 `ix972143`): the package directory of a selection slug — the first
+ * path segment of its FileSet entries (`spec-reader` → `c4s-spec-reader`).
+ */
+export function skillPackageDir(slug: SkillSlug): string {
+  const meta = SKILL_META.find((m) => m.slug === slug);
+  if (!meta) throw new Error(`unknown external skill slug '${slug}'`);
+  return meta.dirName;
+}
+
 /** Metadata for `GET /api/external-skills` — no SKILL.md content; the project's skills only. */
 export function externalSkillsMetadata(capabilities: ReadonlySet<string>): ExternalSkillSummary[] {
   return availableMeta(capabilities).map(({ slug, name, description }) => ({ slug, name, description }));
@@ -159,8 +169,10 @@ export function externalSkillsMetadata(capabilities: ReadonlySet<string>): Exter
 
 /**
  * 0.1.104 M22 — pure content builder shared by `c4s install-skills` (CLI,
- * writes to disk) and `GET /api/external-skills/bundle` (HTTP, packs into a
- * ZIP in memory). No disk writes, no side effects — replaces the old
+ * writes to disk), `GET /api/external-skills/bundle` (HTTP, packs into a
+ * ZIP in memory) and — 2.1.99 (M22 `xu6wkpw8`) — the local save
+ * `POST /api/external-skills/local` (writes it into the project's `skills`
+ * root through the M52 facade, `local-save.ts`). No disk writes, no side effects — replaces the old
  * `ensureExternalSkills` bootstrap hook, which wrote unconditionally into
  * `.claude4spec/skills/` on every project activation/config change.
  */
