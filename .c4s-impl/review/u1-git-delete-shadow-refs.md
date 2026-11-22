@@ -1,5 +1,0 @@
-# Review — u1-git-delete-shadow-refs (non-blocking)
-
-- **rev-0001** `src/server/services/git.ts:1601` — Pairs are not de-duplicated. If the same shadow id appears twice, the push carries two `:refs/runs/<id>` refspecs and `update-ref --stdin` gets two `delete` lines for one ref. Git rejects that transaction ('multiple updates for ref'), so the remote deletion lands while the local one fails, giving `remote-only` for input that is not really an error. If the two pairs have different SHAs, the result is a misleading `stale`. Fix it by de-duplicating by id (or rejecting conflicting duplicates with `error`) before step 3.
-
-- **rev-0002** `src/server/services/git.ts:1573` — An empty `pairs` array still makes a network `ls-remote` call when an upstream exists. It then returns `{ status: 'deleted', ids: [] }` and emits `git:status-changed { headChanged: false }` even though nothing changed. A short-circuit after the gate and lock checks would avoid the network round-trip and the spurious status event.
