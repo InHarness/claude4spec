@@ -11,11 +11,7 @@ import {
   buildExternalSkillsBundle,
   SPEC_CAPABILITIES,
 } from '../../../server/external-skills/external-skills-service.js';
-
-/** Every path under `dir`, relative, sorted. */
-function dirEntriesDeep(dir: string): string[] {
-  return (fs.readdirSync(dir, { recursive: true }) as string[]).map(String).sort();
-}
+import { dirEntries, dirEntriesDeep } from '../../../../tests/helpers/dir-snapshot.js';
 
 /** Captures `process.stdout.write` for one call. */
 function captureStdout(): { text: () => string; restore: () => void } {
@@ -81,7 +77,7 @@ describe('runInstallSkills', () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-install-skills-one-'));
       try {
         await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--workspace', 'default', '--dir', dir, '--skills', slug]));
-        expect(fs.readdirSync(dir), slug).toEqual([`c4s-${slug}`]);
+        expect(dirEntries(dir), slug).toEqual([`c4s-${slug}`]);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -122,7 +118,7 @@ describe('runInstallSkills', () => {
       process.chdir(cwdDir);
       await runInstallSkills(parseArgs(['install-skills', '--project', projectId]));
       const target = path.join(fs.realpathSync(cwdDir), '.claude', 'skills');
-      expect(fs.readdirSync(target).sort()).toEqual([
+      expect(dirEntries(target).sort()).toEqual([
         'c4s-brief-implementer',
         'c4s-refactor',
         'c4s-spec-reader',
@@ -141,7 +137,7 @@ describe('runInstallSkills', () => {
       expect(fs.readFileSync(edited, 'utf8')).not.toBe('hand edit');
       // --dir overrides the target; --skills narrows it.
       await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--dir', targetDir, '--skills', 'spec-reader,workflow-implementer']));
-      expect(fs.readdirSync(targetDir).sort()).toEqual(['c4s-spec-reader', 'c4s-workflow-implementer']);
+      expect(dirEntries(targetDir).sort()).toEqual(['c4s-spec-reader', 'c4s-workflow-implementer']);
     } finally {
       process.chdir(prevCwd);
       vi.unstubAllGlobals();

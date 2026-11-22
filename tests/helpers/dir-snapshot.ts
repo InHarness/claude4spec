@@ -23,3 +23,8 @@ export function snapshotDir(dir: string): Record<string, string> {
 export function dirEntries(dir: string): string[] {
   return fs.readdirSync(dir);
 }
+
+/** Every path under `dir` (files and directories, recursively), relative, sorted. */
+export function dirEntriesDeep(dir: string): string[] {
+  return (fs.readdirSync(dir, { recursive: true }) as string[]).map(String).sort();
+}

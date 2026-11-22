@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { dirEntries } from '../../../../tests/helpers/dir-snapshot.js';
 import { projectCapabilitySet } from '../../../server/project-types/capabilities.js';
 
 const caps = vi.hoisted(() => ({ pages: true }));
@@ -58,14 +59,14 @@ describe('runInstallSkills — a project without `pages` has an empty set (2.1.9
   it('[goal:pages-capability] without `pages` the set is empty — nothing is written and a `--skills` slug is unknown (INVALID_ARGS), with no refusal naming `pages`; with it the skills are written', async () => {
     caps.pages = false;
     await run();
-    expect(fs.readdirSync(targetDir)).toEqual([]);
+    expect(dirEntries(targetDir)).toEqual([]);
     const err = await runInstallSkills(
       parseArgs(['install-skills', '--project', projectId, '--workspace', 'default', '--dir', targetDir, '--skills', 'spec-reader']),
     ).then(() => null, (e: unknown) => e);
     expect(err).toBeInstanceOf(CliError);
     expect((err as InstanceType<typeof CliError>).code).toBe('INVALID_ARGS');
     expect((err as Error).message).toContain("unknown slug 'spec-reader'");
-    expect(fs.readdirSync(targetDir)).toEqual([]);
+    expect(dirEntries(targetDir)).toEqual([]);
 
     caps.pages = true;
     await run();
