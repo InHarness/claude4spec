@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useIsMutating } from '@tanstack/react-query';
 import { GitCommit, Plus } from 'lucide-react';
-import { SHADOW_ACCEPT_KEY, useUnreleasedCount } from '../hooks/useReleases.js';
+import { SHADOW_ACCEPT_KEY, SHADOW_REJECT_KEY, useUnreleasedCount } from '../hooks/useReleases.js';
 import { useConfig } from '../hooks/useConfig.js';
 import { useGitStatus } from '../hooks/useGitStatus.js';
 import { SegmentedControlTabs } from '../host-ui-kit/detail/SegmentedControlTabs.js';
@@ -42,7 +42,9 @@ function compareTabLabel(count: number | undefined): string {
  *
  * 2.1.47: the Shadows tab accepts a shadow; a success lands on the List tab,
  * and while the acceptance runs (`shadow-accepting`) the tab switcher is
- * locked.
+ * locked. 2.1.97: it also rejects one — the switcher is locked while the
+ * rejection runs (`shadow-rejecting`), and a `deleted` / `local-only` outcome
+ * drops the `ref` param (`onClearShadowRef`).
  *
  * A tab switch costs no request: every tab body stays mounted once shown and
  * the inactive one is only hidden, so their queries (release list, pushes,
@@ -55,9 +57,15 @@ export function ReleasesPage({
   tab: requestedTab,
   shadowRef,
   visit,
+  onClearShadowRef,
 }: {
   tab?: ReleasesTab;
   shadowRef?: string;
+  /**
+   * 2.1.97: drops the screen's `ref` param (the route replaces its search),
+   * after a rejection with `outcome` `deleted` or `local-only`.
+   */
+  onClearShadowRef?: () => void;
   /** The history entry's key (`location.state.__TSR_key`): each visit is a new request. */
   visit?: string;
 }) {
@@ -79,7 +87,9 @@ export function ReleasesPage({
   const [showCreate, setShowCreate] = useState(false);
   // 2.1.47 `shadow-accepting`: while a shadow acceptance runs the tab switcher
   // is locked until the sequence ends (success, refusal or failure).
-  const accepting = useIsMutating({ mutationKey: SHADOW_ACCEPT_KEY }) > 0;
+  // 2.1.97 `shadow-rejecting`: the same lock while a shadow rejection runs.
+  const accepting =
+    useIsMutating({ mutationKey: SHADOW_ACCEPT_KEY }) + useIsMutating({ mutationKey: SHADOW_REJECT_KEY }) > 0;
 
   function select(id: ReleasesTab) {
     setTab(id);
@@ -137,7 +147,12 @@ export function ReleasesPage({
       )}
       {shadowsAvailable && shown.has('shadow') && (
         <TabPanel id="shadow" active={activeTab === 'shadow'}>
-          <ReleasesShadowsTab requestedRef={shadowRef} visit={visit} onAccepted={() => select('list')} />
+          <ReleasesShadowsTab
+            requestedRef={shadowRef}
+            visit={visit}
+            onAccepted={() => select('list')}
+            onRejected={shadowRef ? onClearShadowRef : undefined}
+          />
         </TabPanel>
       )}
 

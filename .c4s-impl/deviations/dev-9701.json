@@ -1,0 +1,15 @@
+{
+  "id": "dev-9701",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "u4-reject-shadow-ui/mom65nly",
+  "slugs": [
+    "ac-po-odrzuceniu-z-outcome-deleted-odrzu"
+  ],
+  "text": "M56 L5 'Toasty odrzucenia': outcome 'deleted' is a success toast 'Shadow rejected', 'with the number of rejected ancestors when rejectSet has more than one element' — the exact wording of the count is not given. Assumed: 'Shadow rejected' for a lone shadow, 'Shadow rejected, along with N ancestor(s)' (N = rejectSet.length - 1) otherwise.",
+  "assumption": "ASSUMPTION:dev-9701 — the spec names only „Shadow rejected” and „the number of ancestors”; the joining words are ours.",
+  "unit": "u4-reject-shadow-ui",
+  "portion": "u4-reject-shadow-ui/p1-l5-l5",
+  "sent": true,
+  "patchPath": "2-1-96-to-2-1-97-u4-reject-shadow-ui-mom65nly-wording-of-the-ancestor-count-in-the-shadow-rejecte.md"
+}

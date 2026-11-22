@@ -5,6 +5,8 @@ import type {
   ReleaseDetail,
   ShadowAcceptRequest,
   ShadowDiffResponse,
+  ShadowRejectRequest,
+  ShadowRejectResponse,
   SpecSnapshot,
   UpdateReleaseResponse,
 } from '../../shared/entities.js';
@@ -104,6 +106,21 @@ export const releasesApi = {
   async acceptShadow(input: ShadowAcceptRequest): Promise<CreateReleaseResponse> {
     return handle<CreateReleaseResponse>(
       await apiFetch('/api/shadow-accept', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
+    );
+  },
+  /**
+   * 2.1.97 (M56, endpoint `post-api-shadow-reject`) — reject a shadow together
+   * with the ancestors of its chain (the preview's `rejectSet`). The shadow id
+   * travels in the body (it may contain `/`); a `200` answer is the outcome of
+   * the ref deletion, a refusal the API error envelope (`ApiError`).
+   */
+  async rejectShadow(input: ShadowRejectRequest): Promise<ShadowRejectResponse> {
+    return handle<ShadowRejectResponse>(
+      await apiFetch('/api/shadow-reject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),

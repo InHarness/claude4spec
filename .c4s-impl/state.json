@@ -1,5 +1,5 @@
 {
-  "iteration": 3,
+  "iteration": 5,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -24,7 +24,7 @@
         "u4-reject-shadow-ui",
         "u5-runs-after-reject"
       ],
-      "startCommit": null
+      "startCommit": "060b6e5508b256eb613ed3312ff0a8a4098b5dfb"
     }
   ],
   "conventions": [
@@ -728,13 +728,31 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u4-reject-shadow-ui/p1-l5-l5",
+          "layers": [
+            "L5"
+          ],
+          "slugs": [
+            "ac-przycisk-reject-w-zakladce-shadows-je",
+            "ac-okno-shadow-reject-wymienia-id-wszyst",
+            "ac-po-odrzuceniu-z-outcome-deleted-odrzu",
+            "ac-odrzucenie-z-outcome-local-only-pokaz"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "ea47f5f01a50a1fa8ed309550f2f6740fc1d2b61",
+      "baseCommit": "060b6e5508b256eb613ed3312ff0a8a4098b5dfb",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
       "jobs": []
     },

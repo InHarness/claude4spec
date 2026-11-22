@@ -1,10 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Check, GitMerge, Loader2 } from 'lucide-react';
-import type { CreateReleaseResponse, ShadowAcceptRequest, ShadowDiffResponse } from '../../shared/entities.js';
+import { AlertTriangle, Check, GitMerge, Loader2, X } from 'lucide-react';
+import type {
+  CreateReleaseResponse,
+  ShadowAcceptRequest,
+  ShadowDiffResponse,
+  ShadowRejectRequest,
+  ShadowRejectResponse,
+} from '../../shared/entities.js';
 import type { GitErrorRecovery } from '../../shared/git.js';
 import { useGitShadows } from '../hooks/useGitShadows.js';
-import { useAcceptShadow, useShadowDiff } from '../hooks/useReleases.js';
+import { useAcceptShadow, useRejectShadow, useShadowDiff } from '../hooks/useReleases.js';
 import { ApiError } from '../lib/api-core.js';
 import { shadowDiffKey } from '../lib/release-diff-invalidation.js';
 import { openModal, showGitErrorModal, surfaceGitSync, toast } from '../ui/events.js';
@@ -13,10 +19,57 @@ import { DeltaSection } from './release/DeltaSection.js';
 
 /** The states of the Shadows tab (ui-view `releases-list` → `states`). */
 const SHADOW_NONE_MESSAGE = 'No shadows to compare.';
-const SHADOW_GONE_MESSAGE = 'This shadow no longer exists or has been accepted.';
+const SHADOW_GONE_MESSAGE = 'This shadow no longer exists, has been accepted or rejected.';
 const SHADOW_NO_CHANGES_MESSAGE = 'Accepting this shadow would change nothing in the specification.';
 const SHADOW_CONFLICTS_HEADING = 'Conflicts with master — showing what the shadow changed';
 const SHADOW_ACCEPTING_MESSAGE = 'Accepting the shadow…';
+const SHADOW_REJECTING_MESSAGE = 'Rejecting the shadow…';
+
+/**
+ * 2.1.97 (M56 L5 mom65nly „Toasty odrzucenia”) — the rejection's toasts. Every
+ * refusal below is a `warning` with the reason; `REJECT_STALE` has its own
+ * text (and refetches the preview); `REJECT_FAILED` is an `error`.
+ */
+const REJECT_WARNING_CODES: ReadonlySet<string> = new Set([
+  'REJECT_BUSY',
+  'REJECT_NO_BRANCH',
+  'REJECT_SUPERSEDED',
+  'SHADOW_NOT_FOUND',
+  'GIT_UNAVAILABLE',
+  'VALIDATION',
+]);
+export const REJECT_STALE_MESSAGE = 'The shadow changed since you reviewed it — run Fetch and review it again';
+export const REJECT_FAILED_MESSAGE = 'Shadow was not rejected. Local shadows were not changed.';
+export const REJECT_LOCAL_ONLY_MESSAGE =
+  'Shadow removed locally only — this branch has no upstream, so it may come back after Fetch on a branch that has one';
+export const REJECT_REMOTE_ONLY_MESSAGE = 'Shadow removed from the remote; the local copy will be cleaned up on the next Fetch';
+
+/**
+ * The `success` toast of `outcome: 'deleted'`: „Shadow rejected”, with the
+ * number of rejected ancestors when the reject set has more than one element.
+ */
+export function rejectedToastMessage(rejectSetSize: number): string {
+  const ancestors = rejectSetSize - 1;
+  // ASSUMPTION:dev-9701 — the spec names only „Shadow rejected” and „the number of ancestors”; the joining words are ours.
+  return ancestors > 0 ? `Shadow rejected, along with ${ancestors} ${ancestors === 1 ? 'ancestor' : 'ancestors'}` : 'Shadow rejected';
+}
+
+/**
+ * 2.1.97 — why Reject is inactive, or `null` when it is active: only a shadow
+ * with `supersededBy` cannot be rejected („Superseded by {id} — reject the end
+ * of the chain”).
+ */
+export function rejectBlockedReason(diff: ShadowDiffResponse): string | null {
+  if (diff.supersededBy && diff.supersededBy.length > 0) {
+    return `Superseded by ${diff.supersededBy.join(', ')} — reject the end of the chain`;
+  }
+  return null;
+}
+
+/** The preview's reject set; a server answer without one (an older server) stands for the shadow alone. */
+function rejectSetOf(diff: ShadowDiffResponse): Array<{ id: string; tipSha: string }> {
+  return diff.rejectSet ?? [{ id: diff.shadow.id, tipSha: diff.shadow.tipSha }];
+}
 
 /**
  * 2.1.47 (M17 L5 m17ui001 „Toasty przyjęcia”) — the refusals answered with a
@@ -72,7 +125,8 @@ const shortSha = (sha: string) => sha.slice(0, 7);
  * else's not-yet-accepted version of the specification) would change in the
  * master's specification.
  *
- * 2.1.47 — and its acceptance: the only action of the tab. Accept in the
+ * 2.1.47 — and its acceptance, one of the tab's two actions (2.1.97: with
+ * the rejection below). Accept in the
  * header is active only without `conflicts`, without `outsideSpecFiles`,
  * with `touchesReleases: false` and (2.1.68) without `supersededBy`
  * (otherwise inactive, the reason — the conflicting files, the superseding
@@ -80,6 +134,12 @@ const shortSha = (sha: string) => sha.slice(0, 7);
  * sends `POST /api/shadow-accept`. While the request runs the tab is
  * `shadow-accepting`: a spinner, the picker locked (the screen locks the tab
  * switcher).
+ *
+ * 2.1.97 — and its rejection: Reject next to Accept, inactive only with
+ * `supersededBy`, opens the `shadow-reject` window listing the whole
+ * `rejectSet` and sends `POST /api/shadow-reject`; meanwhile the tab is
+ * `shadow-rejecting` (spinner, picker and tab switcher locked). A `deleted` /
+ * `local-only` outcome lets go of the shadow (selection and `ref`).
  *
  * - The picker „Compare shadow:” is fed by `GET /api/git/shadows` and preset
  *   from the screen's `ref` param (`requestedRef`).
@@ -92,7 +152,7 @@ const shortSha = (sha: string) => sha.slice(0, 7);
  *   reads `shadow only`, `modified` / `deleted` link to the master's version,
  *   a deleted entity renders the response's `before`.
  * - States: `shadow-none` (empty list), `shadow-gone` (`404 SHADOW_NOT_FOUND`
- *   for the chosen ref), `shadow-no-changes`, `shadow-error` (the delta's or
+ *   for the chosen ref — gone, accepted or rejected), `shadow-no-changes`, `shadow-error` (the delta's or
  *   the list's failure). They hold also when they arise under an open tab
  *   (`git:status-changed` invalidates both reads): an emptied list shows
  *   `shadow-none`, an accepted / deleted chosen shadow `shadow-gone`, a failed
@@ -102,11 +162,17 @@ export function ReleasesShadowsTab({
   requestedRef,
   visit,
   onAccepted,
+  onRejected,
 }: {
   requestedRef?: string;
   visit?: string;
   /** 2.1.47: a successful acceptance moves the screen to the List tab. */
   onAccepted?: () => void;
+  /**
+   * 2.1.97: a rejection with `outcome` `deleted` or `local-only` — the screen
+   * drops its `ref` param (the tab has already let go of the shadow).
+   */
+  onRejected?: () => void;
 }) {
   const { data: list, isLoading: listLoading, error: listError } = useGitShadows();
   const shadows = list?.shadows ?? [];
@@ -114,13 +180,27 @@ export function ReleasesShadowsTab({
   // The user's own pick; every new visit (the header's Shadows section, even
   // with the same `ref`) replaces it.
   const [picked, setPicked] = useState<string | null>(null);
+  // 2.1.97: the ids a rejection (`deleted` / `local-only`) has just removed. The
+  // selection lets go of them at once — neither the screen's `ref` nor the
+  // first-listed fallback picks one again while the list refetches.
+  const [dropped, setDropped] = useState<ReadonlySet<string>>(() => new Set());
+  // 2.1.97: set when a rejection has asked the screen to drop its `ref`
+  // (`onRejected`). The screen's answer — the entry replaced without `ref`,
+  // which also brings a new `visit` — is that rejection's own echo, not a new
+  // visit: it must not wipe `dropped` while `['git-shadows']` still refetches,
+  // or the stale list's first entry (a just-rejected shadow) would be picked.
+  const [releasingRef, setReleasingRef] = useState(false);
   const [seen, setSeen] = useState({ ref: requestedRef, visit });
   if (seen.ref !== requestedRef || seen.visit !== visit) {
+    const rejectionEcho = releasingRef && requestedRef === undefined;
     setSeen({ ref: requestedRef, visit });
     setPicked(null);
+    setReleasingRef(false);
+    if (!rejectionEcho) setDropped(new Set());
   }
+  const presetRef = requestedRef && !dropped.has(requestedRef) ? requestedRef : null;
   // ASSUMPTION:dev-4602 — without a `ref` the first listed shadow is preselected, as Compare presets the latest release.
-  const activeRef = picked ?? requestedRef ?? shadows[0]?.id ?? null;
+  const activeRef = picked ?? presetRef ?? shadows.find((s) => !dropped.has(s.id))?.id ?? null;
 
   const { data: diff, isLoading: diffLoading, error } = useShadowDiff(activeRef);
 
@@ -163,6 +243,61 @@ export function ReleasesShadowsTab({
     },
   });
   const accepting = accept.isPending;
+
+  // 2.1.97 — the rejection. Every 200 answer invalidates `['git-shadows']` and
+  // `['shadow-diff']` (the hook). `deleted` / `local-only` also clear the
+  // selection and the screen's `ref`; with `remote-only` the shadow stays in
+  // the picker until the next Fetch.
+  const reject = useRejectShadow({
+    onSuccess: (result: ShadowRejectResponse, input: ShadowRejectRequest) => {
+      if (result.outcome === 'remote-only') {
+        toast.warning(REJECT_REMOTE_ONLY_MESSAGE);
+        return;
+      }
+      if (result.outcome === 'deleted') toast.success(rejectedToastMessage(input.expectedRejectSet.length));
+      else toast.warning(REJECT_LOCAL_ONLY_MESSAGE);
+      const gone = new Set([input.ref, ...result.rejected, ...input.expectedRejectSet.map((s) => s.id)]);
+      setDropped(gone);
+      setPicked(null);
+      if (onRejected) {
+        setReleasingRef(true);
+        onRejected();
+      }
+    },
+    onError: (err: Error, input: ShadowRejectRequest) => {
+      if (err instanceof ApiError) {
+        if (err.code === 'REJECT_STALE') {
+          toast.warning(REJECT_STALE_MESSAGE);
+          void qc.invalidateQueries({ queryKey: shadowDiffKey(input.ref) });
+          return;
+        }
+        if (err.code === 'REJECT_FAILED') {
+          toast.error(`${REJECT_FAILED_MESSAGE} ${err.message}`);
+          return;
+        }
+        if (REJECT_WARNING_CODES.has(err.code)) {
+          toast.warning(err.message);
+          return;
+        }
+      }
+      toast.error(err.message);
+    },
+  });
+  const rejecting = reject.isPending;
+  /** `shadow-accepting` or `shadow-rejecting`: the picker is locked and the view is a spinner. */
+  const busy = accepting || rejecting;
+
+  /** Reject → the `shadow-reject` window over the CURRENT preview answer → the request. */
+  async function onReject(current: ShadowDiffResponse) {
+    const rejectSet = rejectSetOf(current);
+    const confirmed = await openModal('shadow-reject', {
+      shadowId: current.shadow.id,
+      tipSha: current.shadow.tipSha,
+      rejectSet,
+    });
+    if (!confirmed) return;
+    reject.mutate({ ref: current.shadow.id, expectedTipSha: current.shadow.tipSha, expectedRejectSet: rejectSet });
+  }
 
   /** Accept → the `shadow-accept` window over the CURRENT preview answer → the request. */
   async function onAccept(current: ShadowDiffResponse) {
@@ -217,7 +352,7 @@ export function ReleasesShadowsTab({
         <select
           value={activeRef ?? ''}
           onChange={(e) => setPicked(e.target.value || null)}
-          disabled={accepting}
+          disabled={busy}
           className="rounded-md px-2 py-1 text-[12.5px] font-mono"
           style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
           data-shadow-picker
@@ -242,15 +377,29 @@ export function ReleasesShadowsTab({
         </div>
       )}
 
-      {!accepting && diffLoading && (
+      {rejecting && (
+        <div
+          className="flex items-center justify-center gap-2 text-[13px] py-10"
+          style={{ color: 'var(--c-muted)' }}
+          role="status"
+          data-shadow-state="rejecting"
+        >
+          <Loader2 size={14} className="animate-spin" aria-hidden />
+          {SHADOW_REJECTING_MESSAGE}
+        </div>
+      )}
+
+      {!busy && diffLoading && (
         <div className="text-center text-[13px] py-10" style={{ color: 'var(--c-subtle)' }}>
           Loading…
         </div>
       )}
 
-      {!accepting && error && <ShadowDiffFailure error={error} />}
+      {!busy && error && <ShadowDiffFailure error={error} />}
 
-      {!accepting && !diffLoading && !error && diff && <ShadowDiffView diff={diff} onAccept={() => void onAccept(diff)} />}
+      {!busy && !diffLoading && !error && diff && (
+        <ShadowDiffView diff={diff} onAccept={() => void onAccept(diff)} onReject={() => void onReject(diff)} />
+      )}
     </Frame>
   );
 }
@@ -286,9 +435,18 @@ function ShadowDiffFailure({ error }: { error: Error }) {
   );
 }
 
-function ShadowDiffView({ diff, onAccept }: { diff: ShadowDiffResponse; onAccept: () => void }) {
+function ShadowDiffView({
+  diff,
+  onAccept,
+  onReject,
+}: {
+  diff: ShadowDiffResponse;
+  onAccept: () => void;
+  onReject: () => void;
+}) {
   const outside = diff.outsideSpecFiles.length;
   const blocked = acceptBlockedReason(diff);
+  const rejectBlocked = rejectBlockedReason(diff);
   return (
     <div className="space-y-4">
       <div className="space-y-1" data-shadow-header>
@@ -313,6 +471,26 @@ function ShadowDiffView({ diff, onAccept }: { diff: ShadowDiffResponse; onAccept
             >
               <Check size={13} aria-hidden />
               Accept
+            </button>
+          </span>
+          {/* 2.1.97: Reject next to Accept — inactive only for a superseded shadow. */}
+          <span title={rejectBlocked ?? undefined} data-shadow-reject-reason={rejectBlocked ?? undefined}>
+            <button
+              type="button"
+              onClick={onReject}
+              disabled={rejectBlocked !== null}
+              className="rounded-md flex items-center gap-1.5 px-2.5 py-1 text-[12.5px]"
+              style={{
+                background: 'var(--c-card)',
+                border: '1px solid rgba(220,38,38,0.45)',
+                color: '#dc2626',
+                opacity: rejectBlocked !== null ? 0.5 : 1,
+                cursor: rejectBlocked !== null ? 'not-allowed' : 'pointer',
+              }}
+              data-shadow-reject
+            >
+              <X size={13} aria-hidden />
+              Reject
             </button>
           </span>
         </div>

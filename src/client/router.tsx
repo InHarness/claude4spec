@@ -599,9 +599,16 @@ function ReleasesIndexRoute() {
   // Each history entry is a visit: a repeated header click on the same shadow
   // pushes a new entry (GitStatusBadge), so the screen applies it again.
   const visit = useLocation({ select: (l) => l.state.__TSR_key });
+  const navigate = useNavigate();
   return (
     <RoutePane>
-      <ReleasesPage tab={tab} shadowRef={ref} visit={visit} />
+      <ReleasesPage
+        tab={tab}
+        shadowRef={ref}
+        visit={visit}
+        // 2.1.97: a rejected shadow's `ref` leaves the URL (the entry is replaced, the tab stays).
+        onClearShadowRef={() => void navigate({ to: '/releases', search: { tab: 'shadow' }, replace: true })}
+      />
     </RoutePane>
   );
 }

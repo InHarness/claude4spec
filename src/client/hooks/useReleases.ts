@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { releasesApi } from '../lib/releases-api.js';
-import { CURRENT_RELEASE_NAME, type CreateReleaseResponse, type ShadowAcceptRequest } from '../../shared/entities.js';
+import { CURRENT_RELEASE_NAME, type CreateReleaseResponse, type ShadowAcceptRequest, type ShadowRejectRequest, type ShadowRejectResponse } from '../../shared/entities.js';
 import { unreleasedCountOf } from '../../shared/unreleased-counter.js';
 import { releasesService } from '../runtime/releases-service.js';
 import { SHADOW_DIFF_KEY, shadowDiffKey } from '../lib/release-diff-invalidation.js';
@@ -181,6 +181,40 @@ export function useAcceptShadow(handlers: {
       if (releaseCommitLanded(release, error)) ops.answeredWithHeadChange('accept');
       else ops.end('accept');
     },
+  });
+}
+
+/**
+ * 2.1.97 — the key of the shadow rejection mutation. While one is in flight
+ * the screen is in its `shadow-rejecting` state (`useIsMutating` on this key):
+ * the Shadows tab shows a spinner and locks its picker, `ReleasesPage` locks
+ * the tab switcher, until the answer.
+ */
+export const SHADOW_REJECT_KEY = ['shadow-reject'] as const;
+
+/**
+ * 2.1.97 (M56 L5 mom65nly, endpoint `post-api-shadow-reject`) — reject a
+ * shadow together with the ancestors of its chain. Every `200` answer,
+ * whatever its `outcome`, invalidates `['git-shadows']` and `['shadow-diff']`
+ * right after the answer, without waiting for the WS event. The rejection
+ * moves no HEAD (its `git:status-changed` carries `headChanged: false`), so it
+ * takes no own-operation mark. The outcome handlers are mutation-level, so a
+ * toast is not lost when the screen unmounts mid-flight.
+ */
+export function useRejectShadow(handlers: {
+  onSuccess: (result: ShadowRejectResponse, input: ShadowRejectRequest) => void;
+  onError: (error: Error, input: ShadowRejectRequest) => void;
+}) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: SHADOW_REJECT_KEY,
+    mutationFn: (input: ShadowRejectRequest) => releasesApi.rejectShadow(input),
+    onSuccess: (result, input) => {
+      void qc.invalidateQueries({ queryKey: GIT_SHADOWS_KEY });
+      void qc.invalidateQueries({ queryKey: SHADOW_DIFF_KEY });
+      handlers.onSuccess(result, input);
+    },
+    onError: (error, input) => handlers.onError(error, input),
   });
 }
 

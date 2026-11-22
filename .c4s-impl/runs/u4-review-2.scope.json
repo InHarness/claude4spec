@@ -1,0 +1,20 @@
+{
+  "unit": {
+    "id": "u4-reject-shadow-ui",
+    "goal": "Zakładka Shadows ekranu wydań zyskuje przycisk Reject obok Accept. Przycisk jest nieaktywny dla cienia zastąpionego i otwiera okno potwierdzenia, które wymienia cały zbiór odrzucenia. Podczas żądania zakładka jest w stanie blokady. Po odpowiedzi pokazuje toasty dla każdego wyniku i kodu odmowy, unieważnia cache list cieni i podglądu, a po pełnym lub lokalnym odrzuceniu zdejmuje wybór cienia. Tekst stanu „cień nie istnieje” obejmuje też odrzucenie. Przepływ przyjęcia pozostaje bez zmian i nic nie jest usuwane."
+  },
+  "diff": "git diff ea47f5f01a50a1fa8ed309550f2f6740fc1d2b61..HEAD",
+  "previousReview": ".c4s-impl/review/u4-reject-shadow-ui.json",
+  "portions": [
+    {
+      "name": "u4-reject-shadow-ui/p1-l5-l5",
+      "slugs": [
+        "ac-przycisk-reject-w-zakladce-shadows-je",
+        "ac-okno-shadow-reject-wymienia-id-wszyst",
+        "ac-po-odrzuceniu-z-outcome-deleted-odrzu",
+        "ac-odrzucenie-z-outcome-local-only-pokaz"
+      ]
+    }
+  ],
+  "stateDir": ".c4s-impl/"
+}

@@ -306,6 +306,21 @@ export type ModalMap = {
     result: { name: string; description: string };
   };
   /**
+   * 2.1.97 (M56 L5 mom65nly) — the shadow rejection window, opened by Reject
+   * on the Shadows tab of `/releases`. Payload: the shadow id, `tipSha` and
+   * `rejectSet` of the current preview answer. Result: `true` when the user
+   * confirmed with „Reject shadow”; the screen sends the request itself (and
+   * is `shadow-rejecting` meanwhile).
+   */
+  'shadow-reject': {
+    props: {
+      shadowId: string;
+      tipSha: string;
+      rejectSet: Array<{ id: string; tipSha: string }>;
+    };
+    result: true;
+  };
+  /**
    * 2.1.62 (M54 L5 `wzku2ck1`) — the runner-host windows of the `#runner-hosts`
    * card. Each sends its own request (payload `create-runner-host-request` /
    * `update-runner-host-request`) so a refusal stays under its field; the

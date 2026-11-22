@@ -4,6 +4,7 @@ import type { ModalKind } from '../events.js';
 import { ToolJsonView } from './ToolJsonView.js';
 import { GitSyncRecover } from './GitSyncRecover.js';
 import { ShadowAccept } from './ShadowAccept.js';
+import { ShadowReject } from './ShadowReject.js';
 import { PageChanged } from './PageChanged.js';
 import { ChoiceModal } from './ChoiceModal.js';
 import { TrustPluginsModal } from '../../components/TrustPluginsModal.js';
@@ -23,6 +24,7 @@ export const MODAL_RENDERERS: RendererMap = {
   'tool-json-view': ToolJsonView,
   'git-sync-recover': GitSyncRecover,
   'shadow-accept': ShadowAccept,
+  'shadow-reject': ShadowReject,
   'page-resolve': PageChanged,
   'page-reload': PageChanged,
   'onboarding-skip': ChoiceModal,

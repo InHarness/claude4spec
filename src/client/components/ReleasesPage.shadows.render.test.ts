@@ -390,7 +390,7 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
 
     expect(diffRequests()).toEqual(['/api/shadow-diff?ref=run-1%2Fspec']);
     const gone = host.querySelector<HTMLElement>('[data-shadow-state="gone"]');
-    expect(gone?.textContent).toContain('This shadow no longer exists or has been accepted.');
+    expect(gone?.textContent).toContain('This shadow no longer exists, has been accepted or rejected.');
     // Neither a delta nor the generic error state.
     expect(host.querySelector('[data-shadow-delta]')).toBeNull();
     expect(host.querySelector('[data-shadow-state="error"]')).toBeNull();
@@ -478,7 +478,7 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
 
       expect(diffRequests().length).toBe(before + 1);
       expect(host.querySelector('[data-shadow-state="gone"]')?.textContent).toContain(
-        'This shadow no longer exists or has been accepted.',
+        'This shadow no longer exists, has been accepted or rejected.',
       );
       expect(host.querySelector('[data-shadow-delta]')).toBeNull();
       expect(host.querySelector('[data-shadow-header]')).toBeNull();
