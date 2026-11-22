@@ -1,5 +1,5 @@
 {
-  "iteration": 1,
+  "iteration": 2,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -372,13 +372,33 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u2-shadow-diff-reject-set/p1-l3-l4",
+          "layers": [
+            "M56-domain",
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "shadow-diff-response",
+            "shadow-diff",
+            "ac-rejectset-cienia-z-jednym-przodkiem-b",
+            "ac-odpowiedz-podgladu-dla-cienia-z-super"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "707675a334949cc864f6b3c82428ff90e91300ec",
+      "baseCommit": "707675a334949cc864f6b3c82428ff90e91300ec",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

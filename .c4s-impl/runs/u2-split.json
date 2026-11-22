@@ -1,0 +1,1 @@
+{"role":"implementer","unit":"u2-shadow-diff-reject-set","packetBytes":29971,"portions":[{"name":"u2-shadow-diff-reject-set/p1-l3-l4","layers":["M56-domain","L3","L4"],"slugs":["shadow-diff-response","shadow-diff","ac-rejectset-cienia-z-jednym-przodkiem-b","ac-odpowiedz-podgladu-dla-cienia-z-super"]}],"deviations":[]}

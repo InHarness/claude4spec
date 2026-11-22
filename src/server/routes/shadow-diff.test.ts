@@ -285,15 +285,21 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     );
   });
 
-  it('[entity:shadow-diff-response] the payload carries every required field with its type — mode, shadow, head, base, masterAhead, conflicts, mergePreview, outsideSpecFiles, touchesReleases, commits, entities, pages, before — and nothing else', async () => {
+  it('[entity:shadow-diff-response] the payload carries every required field with its type — mode, shadow, head, base, masterAhead, conflicts, mergePreview, outsideSpecFiles, touchesReleases, commits, entities, pages, before — plus (2.1.97) the optional rejectSet of a shadow without supersededBy, and nothing else', async () => {
     const tip = await baseScenario();
     const res = await get('run-1/spec');
     expect(res.status).toBe(200);
     const body = res.body as ShadowDiffResponse;
 
     expect(Object.keys(body).sort()).toEqual(
-      ['base', 'before', 'commits', 'conflicts', 'entities', 'head', 'masterAhead', 'mergePreview', 'mode', 'outsideSpecFiles', 'pages', 'shadow', 'touchesReleases'].sort(),
+      ['base', 'before', 'commits', 'conflicts', 'entities', 'head', 'masterAhead', 'mergePreview', 'mode', 'outsideSpecFiles', 'pages', 'rejectSet', 'shadow', 'touchesReleases'].sort(),
     );
+    // 2.1.97: `rejectSet` — `{ id: string, tipSha: string }[]`; a lone shadow's set is the shadow itself.
+    expect(body.rejectSet).toEqual([{ id: 'run-1/spec', tipSha: tip }]);
+    for (const pair of body.rejectSet!) {
+      expect(Object.keys(pair).sort()).toEqual(['id', 'tipSha']);
+      expect([typeof pair.id, typeof pair.tipSha]).toEqual(['string', 'string']);
+    }
     expect(['merge', 'shadow-only']).toContain(body.mode);
     expect(body.shadow).toEqual({ id: 'run-1/spec', tipSha: tip });
     expect(body.head).toEqual({ sha: c2 });
@@ -368,6 +374,66 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     expect(child.status).toBe(200);
     expect(child.body.shadow).toEqual({ id: 'run-8/work', tipSha: childTip });
     expect(child.body).not.toHaveProperty('supersededBy');
+  });
+
+  // ── 2.1.97: the reject set (M56 r1eeccsx) ───────────────────────────────
+
+  it('[ac:ac-rejectset-cienia-z-jednym-przodkiem-b] [entity:shadow-diff-response] the rejectSet of a shadow with one ancestor and no other end of the chain holds the shadow\'s id and the ancestor\'s id, each with its tip SHA', async () => {
+    const { parentTip, childTip } = await chainScenario();
+    const res = await get('run-8/work');
+    expect(res.status).toBe(200);
+    const body = res.body as ShadowDiffResponse;
+    expect(body).not.toHaveProperty('supersededBy');
+    expect(body.rejectSet).toEqual([
+      { id: 'run-8/work', tipSha: childTip },
+      { id: 'run-7/work', tipSha: parentTip },
+    ]);
+  });
+
+  it('[ac:ac-odpowiedz-podgladu-dla-cienia-z-super] [entity:shadow-diff-response] the answer of the preview for a shadow with supersededBy carries no rejectSet field', async () => {
+    await chainScenario();
+    const res = await get('run-7/work');
+    expect(res.status).toBe(200);
+    expect(res.body.supersededBy).toEqual(['run-8/work']);
+    expect(res.body).not.toHaveProperty('rejectSet');
+  });
+
+  it('[entity:shadow-diff] [section:r1eeccsx] the reject set takes ancestors on every level; an ancestor with another end of the chain (two children, or two shadows with the same tip) stays out; the preview deletes nothing', async () => {
+    const grand = await shadow('grand/work', c1, [{ edit: () => write('pages/a.md', 'A grand'), message: 'grand' }]);
+    const parent = await shadow('parent/work', grand, [{ edit: () => write('pages/a.md', 'A parent'), message: 'parent' }]);
+    const child = await shadow('child/work', parent, [{ edit: () => write('pages/a.md', 'A child'), message: 'child' }]);
+    const before = await repoState();
+
+    // A chain grandparent → parent → child: the child's set is the whole chain.
+    expect((await get('child/work')).body.rejectSet).toEqual([
+      { id: 'child/work', tipSha: child },
+      { id: 'grand/work', tipSha: grand },
+      { id: 'parent/work', tipSha: parent },
+    ]);
+    expect(await repoState()).toEqual(before); // nothing is deleted by the preview
+
+    // A second child of the parent: the parent and the grandparent now have two ends — neither child's set takes them.
+    const sibling = await shadow('sibling/work', parent, [{ edit: () => write('pages/b.md', 'B sibling'), message: 'sibling' }]);
+    expect((await get('child/work')).body.rejectSet).toEqual([{ id: 'child/work', tipSha: child }]);
+    expect((await get('sibling/work')).body.rejectSet).toEqual([{ id: 'sibling/work', tipSha: sibling }]);
+
+    // Two shadows with the same tip: both are ends, so the ancestor stays out of either set, and the twin is not in the set.
+    await git(['update-ref', '-d', 'refs/runs/sibling/work'], dir);
+    await git(['update-ref', 'refs/runs/twin/work', child], dir);
+    expect((await get('child/work')).body.rejectSet).toEqual([{ id: 'child/work', tipSha: child }]);
+    expect((await get('twin/work')).body.rejectSet).toEqual([{ id: 'twin/work', tipSha: child }]);
+  });
+
+  it('[entity:shadow-diff] [section:r1eeccsx] an ancestor that is not on the project\'s shadow list (filtered by the release-root filter) stays out of the reject set', async () => {
+    // The ancestor changes nothing under a release-flag root — it is not listed.
+    const offList = await shadow('off/work', c1, [{ edit: () => write('notes.txt', 'outside'), message: 'off-list' }]);
+    const tip = await shadow('on/work', offList, [{ edit: () => write('pages/a.md', 'A on'), message: 'on-list' }]);
+    const listed = (await gitService.listShadows())!.map((s) => s.id);
+    expect(listed).toEqual(['on/work']);
+    const res = await get('on/work');
+    expect(res.status).toBe(200);
+    expect(res.body.rejectSet).toEqual([{ id: 'on/work', tipSha: tip }]);
+    expect((await git(['for-each-ref', '--format=%(refname)', 'refs/runs/'], dir)).trim().split('\n').sort()).toEqual(['refs/runs/off/work', 'refs/runs/on/work']);
   });
 
   it('[section:nemiv2qh] the comparison of the end of a chain: commits cover the whole chain from merge-base, and outsideSpecFiles skips the ancestor\'s record directory identical in both tips', async () => {

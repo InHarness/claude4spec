@@ -1,0 +1,126 @@
+{
+  "scope": "unit",
+  "unit": {
+    "id": "u2-shadow-diff-reject-set",
+    "goal": "Podgląd cienia zwraca, dla cienia bez następcy w łańcuchu, zbiór odrzucenia. Jest to lista par (id, tip) cieni, które zniknęłyby razem z nim: on sam i każdy przodek z listy cieni projektu, którego jedynym końcem łańcucha jest ten cień. Dla cienia zastąpionego podgląd nadal działa, ale zbioru nie zwraca. Nic nie jest usuwane.",
+    "recipe": {
+      "pages": [
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "change": {
+            "offset": 2,
+            "limit": 1,
+            "anchors": [
+              "r1eeccsx"
+            ]
+          },
+          "deferred": [
+            {
+              "what": "ponowne wyliczenie zbioru pod blokadą przy odrzuceniu, wymóg zgodności z obejrzanym zbiorem oraz warunkowe usunięcie refów na remote",
+              "to": "u3-reject-shadow-api",
+              "why": "wymaga operacji odrzucenia i prymitywu z u1"
+            }
+          ]
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 1,
+            "limit": 2,
+            "anchors": [
+              "ezvnh8pi",
+              "vfk355sm"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 10,
+            "limit": 1,
+            "anchors": [
+              "jssreefn"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 20,
+            "limit": 1,
+            "anchors": [
+              "uq78vxm4"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 26,
+            "limit": 1,
+            "anchors": [
+              "r1eeccsx"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 31,
+            "limit": 2,
+            "anchors": [
+              "34mexgqd",
+              "2obw0p2u"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m28-git-sync.md",
+          "context": {
+            "offset": 24,
+            "limit": 2,
+            "anchors": [
+              "dadc3w49",
+              "ng0h4t5o"
+            ]
+          }
+        }
+      ],
+      "entities": [
+        {
+          "type": "dto",
+          "slugs": [
+            "shadow-diff-response"
+          ]
+        },
+        {
+          "type": "spec-operation",
+          "slugs": [
+            "shadow-diff"
+          ]
+        },
+        {
+          "type": "ac",
+          "slugs": [
+            "ac-rejectset-cienia-z-jednym-przodkiem-b",
+            "ac-odpowiedz-podgladu-dla-cienia-z-super"
+          ]
+        }
+      ]
+    },
+    "jobs": []
+  },
+  "portions": [
+    {
+      "name": "u2-shadow-diff-reject-set/p1-l3-l4",
+      "slugs": [
+        "shadow-diff-response",
+        "shadow-diff",
+        "ac-rejectset-cienia-z-jednym-przodkiem-b",
+        "ac-odpowiedz-podgladu-dla-cienia-z-super"
+      ]
+    }
+  ],
+  "app": null,
+  "stateDir": ".c4s-impl/"
+}

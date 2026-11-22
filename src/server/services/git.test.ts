@@ -2036,6 +2036,39 @@ describe('GitService — 2.1.46 shadow layer', () => {
     expect(await repoState()).toEqual(before);
   });
 
+  it('[section:r1eeccsx] [entity:shadow-diff-response] resolveShadow with `rejectSet: true` gives a shadow without supersededBy its reject set (itself, then every listed shadow whose supersededBy is it alone) and a superseded one none — read-only', async () => {
+    const grand = await shadow('grand/work', first, { 'spec.md': '# spec (grandparent)\n' });
+    const parent = await shadow('parent/work', grand, { 'spec.md': '# spec (parent)\n' });
+    const child = await shadow('child/work', parent, { 'spec.md': '# spec (child)\n' });
+    const svc = new GitService(dir, [dir]);
+    const before = await repoState();
+    const withRejectSet = { rejectSet: true } as const;
+
+    expect(await svc.resolveShadow('child/work', undefined, withRejectSet)).toEqual({
+      id: 'child/work',
+      tipSha: child,
+      baseSha: first,
+      masterAhead: 1,
+      headSha: second,
+      rejectSet: [
+        { id: 'child/work', tipSha: child },
+        { id: 'grand/work', tipSha: grand },
+        { id: 'parent/work', tipSha: parent },
+      ],
+    });
+    const superseded = await svc.resolveShadow('parent/work', undefined, withRejectSet);
+    expect(superseded?.supersededBy).toEqual(['child/work']);
+    expect(superseded).not.toHaveProperty('rejectSet');
+    // Without the option the answer is unchanged — no rejectSet.
+    expect(await svc.resolveShadow('child/work', undefined, { supersession: true })).not.toHaveProperty('rejectSet');
+
+    // A second end of the chain (a twin of the child's tip) keeps the ancestors out.
+    await git(['update-ref', 'refs/runs/twin/work', child], dir);
+    expect((await svc.resolveShadow('child/work', undefined, withRejectSet))?.rejectSet).toEqual([{ id: 'child/work', tipSha: child }]);
+    await git(['update-ref', '-d', 'refs/runs/twin/work'], dir);
+    expect(await repoState()).toEqual(before);
+  });
+
   it('[ac:ac-dwa-cienie-o-tym-samym-tipie-sa-oba-c] [section:dadc3w49] two shadows with the same tip are both terminal shadows — neither supersedes the other, and a shadow below them is superseded by both', async () => {
     const tip = await shadow('one/work', first, { 'spec.md': '# spec (same tip)\n' });
     await git(['update-ref', 'refs/runs/two/work', tip], dir);

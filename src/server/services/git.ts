@@ -3081,12 +3081,32 @@ export class GitService {
    * computes it against the list without a new git-contract method: one
    * `merge-base --independent` plus one `for-each-ref --contains` per
    * non-terminal shadow (`shadowSupersession`).
+   *
+   * 2.1.97 (M56 `r1eeccsx`, dto `shadow-diff-response`): with
+   * `opts.rejectSet: true` (which implies the supersession) a shadow WITHOUT
+   * `supersededBy` also carries `rejectSet` — the (id, tipSha) pairs of the
+   * shadows that would vanish with it on a rejection: itself first, then every
+   * shadow of the same set (the list, plus this shadow) whose `supersededBy`
+   * consists of this id alone, in list order. `supersededBy` holds the ENDS of
+   * the chain, so ancestors on every level qualify; an ancestor with another
+   * end (two children, or two shadows with the same tip) and an ancestor not
+   * on the list (filtered by HEAD or the release-root filter) stay out. A
+   * superseded shadow never carries `rejectSet`. No extra git call: it is read
+   * off the same supersession map.
    */
   async resolveShadow(
     id: string,
     precomputedStatus?: GitRepoRoot,
-    opts: { supersession?: boolean } = {},
-  ): Promise<{ id: string; tipSha: string; baseSha: string; masterAhead: number; headSha: string; supersededBy?: string[] } | null> {
+    opts: { supersession?: boolean; rejectSet?: boolean } = {},
+  ): Promise<{
+    id: string;
+    tipSha: string;
+    baseSha: string;
+    masterAhead: number;
+    headSha: string;
+    supersededBy?: string[];
+    rejectSet?: Array<{ id: string; tipSha: string }>;
+  } | null> {
     const root = precomputedStatus ? precomputedStatus.rootPath : await this.shadowLayerRoot();
     if (!root) return null;
     const [refs, headSha] = await Promise.all([
@@ -3109,7 +3129,7 @@ export class GitService {
       .then((r) => Number(r.stdout.trim()))
       .catch(() => NaN);
     if (!Number.isFinite(masterAhead)) return null;
-    if (!opts.supersession) return { id, tipSha, baseSha, masterAhead, headSha };
+    if (!opts.supersession && !opts.rejectSet) return { id, tipSha, baseSha, masterAhead, headSha };
     // 2.1.68 (M28 dadc3w49 / ng0h4t5o): supersession against the shadows of
     // the list (the same filter, the same HEAD); this shadow joins the set
     // when the list leaves it out — it can then only be superseded, never
@@ -3117,8 +3137,17 @@ export class GitService {
     const listed = await this.filteredShadowsAt(root, headSha);
     const self: GitShadow = refs.find((s) => s.id === id)!;
     const set = listed.some((s) => s.id === id) ? listed : [...listed, self];
-    const supersededBy = (await this.shadowSupersession(root, set)).get(id);
-    return supersededBy ? { id, tipSha, baseSha, masterAhead, headSha, supersededBy } : { id, tipSha, baseSha, masterAhead, headSha };
+    const superseded = await this.shadowSupersession(root, set);
+    const supersededBy = superseded.get(id);
+    if (supersededBy) return { id, tipSha, baseSha, masterAhead, headSha, supersededBy };
+    if (!opts.rejectSet) return { id, tipSha, baseSha, masterAhead, headSha };
+    const rejectSet = [
+      { id, tipSha },
+      ...set
+        .filter((s) => s.id !== id && superseded.get(s.id)?.length === 1 && superseded.get(s.id)![0] === id)
+        .map((s) => ({ id: s.id, tipSha: s.tipSha })),
+    ];
+    return { id, tipSha, baseSha, masterAhead, headSha, rejectSet };
   }
 
   /**

@@ -249,7 +249,11 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
 
   // 2.1.68: with the supersession (M28 `dadc3w49`) — a superseded shadow is
   // compared like any other, and the answer carries its `supersededBy`.
-  const shadow = await deps.git.resolveShadow(ref, repo, { supersession: true });
+  // 2.1.97 (M56 `r1eeccsx`): a shadow without `supersededBy` carries its
+  // `rejectSet` — read off the same supersession of the project's shadow list
+  // (the cost of the list, about n+1 git calls, M28 `ng0h4t5o`). Nothing is
+  // deleted here: the rejection recomputes the set under the lock (u3).
+  const shadow = await deps.git.resolveShadow(ref, repo, { supersession: true, rejectSet: true });
   if (!shadow) {
     throw new DomainError(
       'SHADOW_NOT_FOUND',
@@ -293,6 +297,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     mode,
     shadow: { id: shadow.id, tipSha },
     ...(shadow.supersededBy ? { supersededBy: shadow.supersededBy } : {}),
+    ...(!shadow.supersededBy && shadow.rejectSet ? { rejectSet: shadow.rejectSet } : {}),
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,

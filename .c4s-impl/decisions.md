@@ -26,3 +26,9 @@
 
 ## orchestrator — review portion
 - u1 review findings came back without `portion`; the unit has one portion, so the orchestrator filled it (`u1-git-delete-shadow-refs/p1-domain-l4`) before validating.
+
+## u2-shadow-diff-reject-set — implementation choices
+- The reject set is computed in `GitService.resolveShadow` behind a new option `rejectSet: true` (implies the supersession), read off the same supersession map over the same set (the project's list at one HEAD, plus the shadow itself when the list leaves it out) — no new GitService method (M28 `ng0h4t5o`: "bez nowej metody kontraktu gita"), no extra git call. u3 can call the same option under the lock to recompute the set.
+- Order of `rejectSet`: the compared shadow first, then the other members in list (refname) order.
+- An ancestor qualifies when its `supersededBy` is exactly `[K]`; a twin of K (same tip) is not superseded, so it is not in K's set, and it makes K's ancestors have two ends, so they stay out.
+- The `shadow_diff` catalog row has no field that changed in 2.1.97 (only `zachowanie`), so the row and its `[entity:shadow-diff]` catalog test stay as they are; the new behaviour is tested by `[entity:shadow-diff]` route tests in `shadow-diff.test.ts`.

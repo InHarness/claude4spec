@@ -553,6 +553,14 @@ export interface ShadowDiffResponse {
    * comparison, it can be compared but not accepted.
    */
   supersededBy?: string[];
+  /**
+   * 2.1.97 (dto `shadow-diff-response`, M56 `r1eeccsx`): the reject set — the
+   * (id, tip SHA) pairs of the shadows that would vanish together with the
+   * compared one on a rejection, the compared one included (first). Present
+   * only on a shadow WITHOUT `supersededBy`: a superseded shadow can be
+   * neither rejected nor accepted.
+   */
+  rejectSet?: Array<{ id: string; tipSha: string }>;
   /** The HEAD SHA the result was computed on. */
   head: { sha: string };
   /** `merge-base(HEAD, tip)`. */

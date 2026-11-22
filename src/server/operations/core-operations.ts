@@ -2892,6 +2892,12 @@ export function registerCoreOperations(): void {
    * releases screen. Owning core: `ReleaseService.shadowDiff` →
    * `computeShadowDiff` (`release-shadow-diff.ts`). Read-only, no repository
    * lock, no budget; the `n/a` reasons are the record's `powody`, verbatim.
+   * 2.1.97 (record `zachowanie`, M56 `r1eeccsx`): the answer for a shadow
+   * without `supersededBy` carries `rejectSet` — the (id, tip SHA) pairs that
+   * would vanish with it on a rejection; computed off the supersession of the
+   * whole project shadow list (about n+1 git calls). A superseded shadow can
+   * be compared, but neither accepted nor rejected. The row's fields are
+   * unchanged by it.
    */
   const SHADOW_DIFF_UI_ONLY = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
   registerRow({
