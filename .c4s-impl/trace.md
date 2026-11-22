@@ -6,3 +6,5 @@ save-external-skills-locally → src/server/operations/core-operations.ts (row s
 post-api-external-skills-local → src/server/routes/external-skills.ts (POST /local), mounted in src/server/workspace/project-context.ts with the M52 `skills` facade
 save-external-skills-locally-request → src/server/external-skills/types.ts (SaveExternalSkillsLocallyRequest)
 save-external-skills-locally-response → src/server/external-skills/types.ts (SaveExternalSkillsLocallyResponse, SavedExternalSkill)
+settings-page#external-mcp → src/client/components/external-integrations/ExternalIntegrationsElements.tsx (EXTERNAL_MCP_SETTINGS), registered in src/client/components/settings/SettingsPage.tsx
+settings-page#external-skills → src/client/components/external-integrations/ExternalIntegrationsElements.tsx (EXTERNAL_SKILLS_SETTINGS, SkillsBlock), registered in src/client/components/settings/SettingsPage.tsx

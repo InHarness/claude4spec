@@ -2,7 +2,8 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 
 /**
- * E2E: Settings "External Integrations" card (0.2.93).
+ * E2E: Settings "External MCP" card (0.2.93; 2.1.99 — the old "External
+ * Integrations" card split into `#external-mcp` (M12) and `#external-skills` (M22)).
  *
  * Runs against a LIVE app pointed at by `C4S_E2E_BASE_URL` (normally an
  * env-runner environment built from the branch under test); skips otherwise.
@@ -21,7 +22,7 @@ interface McpConfigResponse {
   variants: Array<{ id: string; label: string; snippet: string }>;
 }
 
-describe.skipIf(!BASE)('settings — External Integrations (0.2.93)', () => {
+describe.skipIf(!BASE)('settings — External MCP and External Skills (0.2.93, 2.1.99)', () => {
   let browser: Browser;
   let context: BrowserContext;
   let page: Page;
@@ -56,7 +57,7 @@ describe.skipIf(!BASE)('settings — External Integrations (0.2.93)', () => {
     page.on('response', (r) => {
       if (r.status() >= 400) failedResponses.push(`${r.status()} ${r.url()}`);
     });
-    await page.goto(`${BASE}/p/${projectId}/settings#external-integrations`, { waitUntil: 'networkidle' });
+    await page.goto(`${BASE}/p/${projectId}/settings#external-mcp`, { waitUntil: 'networkidle' });
   }, 60_000);
 
   afterAll(async () => {
@@ -76,27 +77,33 @@ describe.skipIf(!BASE)('settings — External Integrations (0.2.93)', () => {
     }
   });
 
-  it('the card is renamed and sits between Entities and Agent (Plugin pool is a workspace card now)', async () => {
-    const card = page.locator('#external-integrations');
+  it('2.1.99: two cards, External MCP then External Skills, between Entities and Agent — the old External Integrations card is gone', async () => {
+    const card = page.locator('#external-mcp');
+    const skills = page.locator('#external-skills');
     await expect.poll(() => card.count()).toBe(1);
-    expect(await page.locator('#external-skills').count()).toBe(0);
-    await expect.poll(() => card.getByRole('heading', { name: 'External Integrations' }).count()).toBe(1);
+    await expect.poll(() => skills.count()).toBe(1);
+    expect(await page.locator('#external-integrations').count()).toBe(0);
+    await expect.poll(() => card.getByRole('heading', { name: 'External MCP' }).count()).toBe(1);
+    await expect.poll(() => skills.getByRole('heading', { name: 'External Skills' }).count()).toBe(1);
     const order = await page.evaluate(() =>
       [...document.querySelectorAll('section[id]')].map((s) => s.id),
     );
     const at = (id: string) => order.indexOf(id);
-    expect(at('entities')).toBeLessThan(at('external-integrations'));
-    expect(at('external-integrations')).toBeLessThan(at('agent'));
+    expect(at('entities')).toBeLessThan(at('external-mcp'));
+    expect(at('external-mcp')).toBeLessThan(at('external-skills'));
+    expect(at('external-skills')).toBeLessThan(at('agent'));
     // 2.1.58: the Plugin pool card stands on the workspace settings page.
     expect(at('plugin-pool')).toBe(-1);
     expect(at('about')).toBeLessThan(at('index-status'));
     expect(at('index-status')).toBeLessThan(at('danger-zone'));
-    // No Save in the shared shell.
+    // No Save in either card; the MCP card has no download.
     expect(await card.getByRole('button', { name: /save/i }).count()).toBe(0);
+    expect(await card.getByRole('button', { name: /download/i }).count()).toBe(0);
+    expect(await skills.getByRole('button', { name: 'Save', exact: true }).count()).toBe(0);
   });
 
   it('one snippet at a time — a pill swaps it, Copy copies it verbatim', async () => {
-    const card = page.locator('#external-integrations');
+    const card = page.locator('#external-mcp');
     const snippet = card.locator('[data-testid="mcp-config-snippet"]');
     await expect.poll(() => snippet.count()).toBe(1);
     expect(await snippet.textContent()).toBe(config.variants[0]!.snippet);

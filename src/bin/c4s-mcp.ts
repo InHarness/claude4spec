@@ -20,7 +20,7 @@
  *
  * It exists ONLY for clients that cannot speak HTTP. The server renders the
  * ready-to-copy entry for it (and for the native HTTP entries) on demand — see
- * Settings → External Integrations, or `GET /api/projects/<id>/_meta/mcp-config`.
+ * Settings → External MCP, or `GET /api/projects/<id>/_meta/mcp-config`.
  *
  * ## Two things it deliberately does not do
  *
@@ -81,7 +81,7 @@ Options:
 
 Prefer a native HTTP entry if your client supports one; this bridge is only for
 clients that do not. Ready-to-copy entries for both are in the app under
-Settings → External Integrations (or GET /api/projects/<id>/_meta/mcp-config).
+Settings → External MCP (or GET /api/projects/<id>/_meta/mcp-config).
 The server must already be running: this command never starts one.
 `;
 
@@ -143,7 +143,7 @@ async function main(): Promise<void> {
           'The MCP surface now lives in the server process, so the bridge takes the mount URL instead of a project to open:\n\n' +
           '  c4s-mcp --url http://127.0.0.1:<port>/api/projects/<projectId>/mcp?profile=ask\n\n' +
           "Your project's current entry — URL included — is rendered on demand in the app under\n" +
-          'Settings → External Integrations (or GET /api/projects/<projectId>/_meta/mcp-config); copy it from there.\n' +
+          'Settings → External MCP (or GET /api/projects/<projectId>/_meta/mcp-config); copy it from there.\n' +
           'Better still, use a native HTTP entry if your client supports one; this bridge is only for clients that do not.\n',
       );
       process.exit(2);

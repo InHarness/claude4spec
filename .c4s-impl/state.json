@@ -1,5 +1,5 @@
 {
- "iteration": 16,
+ "iteration": 20,
  "systemVerified": false,
  "errors": 0,
  "waves": [
@@ -29,7 +29,7 @@
    "units": [
     "settings-cards"
    ],
-   "startCommit": null
+   "startCommit": "9f637190c846054dd6453bea1d6af9b905fbadd4"
   }
  ],
  "conventions": [
@@ -1030,13 +1030,40 @@
     }
    ],
    "wave": 4,
-   "status": "pending",
-   "portions": [],
-   "startCommit": null,
-   "baseCommit": null,
+   "status": "verified",
+   "portions": [
+    {
+     "name": "settings-cards/p1-l17-l19",
+     "layers": [
+      "L17",
+      "L19"
+     ],
+     "slugs": [
+      "ac-karta-external-integrations-nie-ma-pr",
+      "ac-karta-external-integrations-pokazuje",
+      "ac-przycisk-kopiowania-w-bloku-mcp-karty",
+      "ac-po-przeniesieniu-repo-specki-najblizsza",
+      "ac-projekt-codebase-nie-ma-karty-externa",
+      "ac-projekt-codebase-ma-karte-external-sk",
+      "ac-karta-external-skills-nie-ma-przycisk",
+      "ac-karta-external-skills-w-projekcie-cod",
+      "ac-save-as-local-skills-nie-otwiera-okna",
+      "ac-sekcja-settings-external-skills-m22-w",
+      "m22-requires-m12",
+      "moduly-feature#all rows"
+     ],
+     "status": "implemented",
+     "rounds": 1,
+     "partial": 0,
+     "uncovered": [],
+     "only": []
+    }
+   ],
+   "startCommit": "9f637190c846054dd6453bea1d6af9b905fbadd4",
+   "baseCommit": "9f637190c846054dd6453bea1d6af9b905fbadd4",
    "rounds": {
     "review": 0,
-    "unit": 0
+    "unit": 1
    },
    "jobs": []
   }

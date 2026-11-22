@@ -33,7 +33,9 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       'git',
       'directories',
       'entities',
-      'external-integrations',
+      // 2.1.99: the old External Integrations card split — M12 `#external-mcp` (10), M22 `#external-skills` (20).
+      'external-mcp',
+      'external-skills',
       'agent',
       'skills',
       'about',
@@ -57,7 +59,8 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ['m26psec', 'directories', 'project'],
     ['4cp5vqa6', 'git', 'project'],
     ['4ckqwi8t', 'entities', 'project'],
-    ['9xlpfbip', 'external-integrations', 'project'],
+    ['9xlpfbip', 'external-mcp', 'project'],
+    ['f9j5likb', 'external-skills', 'project'],
     ['m26agsec', 'agent', 'project'],
     ['1osy2o5r', 'skills', 'project'],
     ['sgayj9tv', 'spec-projects', 'project'],
@@ -111,7 +114,10 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       'disallowed-paths',
       'anthropic-api-key',
     ]);
-    expect(byAnchor.get('external-integrations')!.elements.map((e) => e.id)).toEqual(['agent-skills', 'mcp-connection']);
+    expect(byAnchor.get('external-mcp')!.elements.map((e) => [e.id, e.weight])).toEqual([['mcp-connection', 20]]);
+    expect(byAnchor.get('external-skills')!.elements.map((e) => [e.id, e.weight])).toEqual([['agent-skills', 10]]);
+    // 2.1.99: the old single card is gone.
+    expect(byAnchor.has('external-integrations')).toBe(false);
     // 2.1.9 (M52 `1osy2o5r`): the `#skills` card, "Fork writing style locally" (80) included.
     expect(byAnchor.get('skills')!.elements.map((e) => [e.id, e.kind, e.weight])).toEqual([
       // 2.1.77 (M52 `1osy2o5r`): no exposure toggle, no scope choice.
@@ -129,12 +135,12 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ]);
   });
 
-  it('only file-backed cards get a [Save] — External Integrations never does', () => {
+  it('only file-backed cards get a [Save] — External MCP and External Skills never do', () => {
     const fileBacked = (anchor: string) =>
       byAnchor.get(anchor)!.elements.some((e) => e.configKey !== undefined || (e.keys?.length ?? 0) > 0);
     expect(['project', 'spec-projects', 'directories', 'git', 'entities', 'agent', 'skills'].every(fileBacked)).toBe(true);
     expect(
-      ['user-section', 'appearance', 'external-integrations', 'plugin-pool', 'runner-hosts', 'about', 'index-status', 'danger-zone'].some(
+      ['user-section', 'appearance', 'external-mcp', 'external-skills', 'plugin-pool', 'runner-hosts', 'about', 'index-status', 'danger-zone'].some(
         fileBacked,
       ),
     ).toBe(false);
