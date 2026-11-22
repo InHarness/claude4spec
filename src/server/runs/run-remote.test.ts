@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PUBLISH_FILE_SUBJECT } from '../services/git.js';
 import { RUN_ID_PATTERN } from './run-id.js';
@@ -16,6 +17,7 @@ import {
   type RunRemoteInput,
 } from './run-remote.js';
 import { runConsentNeedsOf } from './run-consent-needs.js';
+import { rejectShadow } from '../services/release-reject-shadow.js';
 import { PLAN_EXECUTION_AGENT, PLAN_EXECUTION_MIN_C4S_VERSION } from './plan-execution-agent.js';
 import type { RunAgentDefinition } from './run-agent-definitions.js';
 import {
@@ -1221,6 +1223,54 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(put().body.continuation).toEqual({ parentRunId: PARENT });
   });
 
+  /** 2.1.97 — the human rejection of the parent's shadow (M56 `a6jfkb91`), through the real rejection over the real primitive. */
+  const rejectParent = async (resultSha: string, id = PARENT) => {
+    const ref = `${id}/work`;
+    return rejectShadow({ git: fx.git }, { ref, expectedTipSha: resultSha, expectedRejectSet: [{ id: ref, tipSha: resultSha }] });
+  };
+
+  it('[section:fdu51xri] [section:zozdbd1a] a parent whose shadow a human rejected is a missing ref: a new continuation from it ends with RUN_PARENT_WITHOUT_RESULT — no row, no PUT', async () => {
+    const resultSha = await parentWithResult();
+    await fetchParentRef();
+    expect(await fx.git.shadowTip(`${PARENT}/work`)).toBe(resultSha);
+
+    const answer = await rejectParent(resultSha);
+    expect(answer).toEqual({ rejected: [`${PARENT}/work`], outcome: 'deleted' });
+    // The rejection removed the ref locally and on the remote: the continuation's fetch() cannot bring it back.
+    expect(await fx.git.shadowTip(`${PARENT}/work`)).toBeNull();
+    expect((await git(['ls-remote', fx.bare, `refs/runs/${PARENT}/work`], fx.repo)).trim()).toBe('');
+    const before = fx.rowsWithParent();
+
+    const err = await refusal(run(fx.deps({ newRunId: () => '01jafterreject000000000000' }), { fromRunId: PARENT }));
+    // The master does not tell a rejected parent from a ref deleted outside the app: the code is that of a parent without a result.
+    expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(fx.registry.get('01jafterreject000000000000')).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[section:3k0yvmrn] [section:28fe18e4] the parent of a continuation in progress is rejected all the same — the Runs registry is not consulted, and a new continuation from it ends with RUN_PARENT_WITHOUT_RESULT', async () => {
+    const resultSha = await parentWithResult();
+    await fetchParentRef();
+    // A child ordered from the parent and still running: a registry row, no result ref yet.
+    const CHILD = '01jchildrunning00000000000';
+    fx.registry.insert({ runId: CHILD, hostId: 'h_a', parentRunId: PARENT });
+    expect(await fx.git.shadowTip(`${CHILD}/work`)).toBeNull();
+
+    // The human's rejection goes through and deletes the parent's ref — the protective rule binds only the automatic retention.
+    const answer = await rejectParent(resultSha);
+    expect(answer.outcome).toBe('deleted');
+    expect(answer.rejected).toEqual([`${PARENT}/work`]);
+    expect(await fx.git.shadowTip(`${PARENT}/work`)).toBeNull();
+    // The registry is left as it was: the child's row stays, its end (`parent-not-found`) is the runner's result.
+    expect(fx.registry.get(CHILD)?.parentRunId).toBe(PARENT);
+    expect(fx.registry.get(PARENT)).not.toBeNull();
+
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
+    expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
+    expect(stub.requests).toHaveLength(0);
+  });
+
   it('[entity:run-remote] the version check and the trust read the base sha of the continuation (the parent\'s result)', async () => {
     // The parent's result pins a c4s lower than the definition's minimum; the upstream does not.
     fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
@@ -1230,5 +1280,26 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
     expect(stub.requests).toHaveLength(0);
+  });
+});
+
+/**
+ * 2.1.97 (M55 `1la4achf`, `28fe18e4`) — the Runs module neither rejects a
+ * shadow nor deletes shadow refs: the rejection is M56's, and the automatic
+ * retention is not performed by the master at all.
+ */
+describe('Runs module after the shadow rejection (M55 1la4achf)', () => {
+  it('[section:1la4achf] [section:28fe18e4] no source of the Runs module rejects a shadow or deletes a shadow ref — the rejection lives in M56', () => {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const sources = fs.readdirSync(dir).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'));
+    expect(sources).toContain('run-remote.ts');
+    for (const file of sources) {
+      const text = fs.readFileSync(path.join(dir, file), 'utf8');
+      expect(text, file).not.toMatch(/\bdeleteShadowRefs\b/);
+      expect(text, file).not.toMatch(/\brejectShadow\b/);
+      expect(text, file).not.toMatch(/update-ref['"]?\s*,\s*['"]-d/);
+    }
+    // The rejection operation is M56's: its service exists outside the Runs module.
+    expect(fs.existsSync(path.join(dir, '../services/release-reject-shadow.ts'))).toBe(true);
   });
 });

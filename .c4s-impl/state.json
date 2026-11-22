@@ -1,5 +1,5 @@
 {
-  "iteration": 5,
+  "iteration": 6,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -881,13 +881,35 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u5-runs-after-reject/p1-m55-m56",
+          "layers": [
+            "M55-domain",
+            "M63-domain",
+            "M56-edge"
+          ],
+          "slugs": [
+            "fdu51xri",
+            "zozdbd1a",
+            "28fe18e4",
+            "1la4achf",
+            "qmdm7jz1",
+            "3k0yvmrn"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "c1e7bf87a19d7a5a79b8cc15920e4b6dea6fdb61",
+      "baseCommit": "c1e7bf87a19d7a5a79b8cc15920e4b6dea6fdb61",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }

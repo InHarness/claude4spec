@@ -1,0 +1,1 @@
+{"role":"implementer","status":"progressed","release":"2.1.97","unit":"u5-runs-after-reject","portion":"u5-runs-after-reject/p1-m55-m56","claimed":["qmdm7jz1","fdu51xri","zozdbd1a","3k0yvmrn","28fe18e4","1la4achf"],"deviations":[],"stubsOpened":[],"stubsClosed":["u3-reject-shadow-api -> u5-runs-after-reject (plan-execution definition v6 with reject_shadow)"],"stoppedEarly":false}

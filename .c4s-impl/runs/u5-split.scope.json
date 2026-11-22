@@ -1,0 +1,124 @@
+{
+  "unit": {
+    "id": "u5-runs-after-reject",
+    "goal": "Moduł Runs traktuje cień odrzucony przez człowieka jak brakujący ref. Nowa kontynuacja od odrzuconego rodzica dostaje odmowę „rodzic bez wyniku”. Trwająca kontynuacja kończy się porażką z powodem „brak rodzica”. Reguła retencji refów nazywa się teraz retencją automatyczną i wyłącza z niej odrzucenie na polecenie człowieka. Wbudowana definicja agenta wykonania planu przechodzi na wersję 6, a jej migawka operacji decyzji człowieka zyskuje odrzucenie cienia. Nic nie jest usuwane.",
+    "recipe": {
+      "pages": [
+        {
+          "key": "pages/modules/m55-runs.md",
+          "change": "all"
+        },
+        {
+          "key": "pages/modules/m55-runs.md",
+          "context": {
+            "offset": 1,
+            "limit": 2,
+            "anchors": [
+              "ewqj6w60",
+              "tq1frs04"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m55-runs.md",
+          "context": {
+            "offset": 7,
+            "limit": 1,
+            "anchors": [
+              "nosqcr6z"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m55-runs.md",
+          "context": {
+            "offset": 15,
+            "limit": 4,
+            "anchors": [
+              "55a63udm",
+              "kcxoa7qg",
+              "fdu51xri",
+              "zozdbd1a"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m55-runs.md",
+          "context": {
+            "offset": 20,
+            "limit": 2,
+            "anchors": [
+              "28fe18e4",
+              "1la4achf"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m63-plan-execution-agent.md",
+          "change": "all"
+        },
+        {
+          "key": "pages/modules/m63-plan-execution-agent.md",
+          "context": {
+            "offset": 1,
+            "limit": 2,
+            "anchors": [
+              "l4yoyjfp",
+              "hgcgqt3y"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m63-plan-execution-agent.md",
+          "context": {
+            "offset": 4,
+            "limit": 1,
+            "anchors": [
+              "qmdm7jz1"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "change": {
+            "offset": 18,
+            "limit": 1,
+            "anchors": [
+              "3k0yvmrn"
+            ]
+          },
+          "completes": [
+            {
+              "what": "skutek odrzucenia rodzica kontynuacji po stronie Runów w sekcji 18 (`3k0yvmrn`)",
+              "from": "u3-reject-shadow-api"
+            }
+          ]
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 29,
+            "limit": 1,
+            "anchors": [
+              "wr3crd4d"
+            ]
+          }
+        },
+        {
+          "key": "pages/modules/m56-shadows.md",
+          "context": {
+            "offset": 41,
+            "limit": 1,
+            "anchors": [
+              "3k0yvmrn"
+            ]
+          }
+        }
+      ],
+      "entities": []
+    },
+    "jobs": []
+  },
+  "mode": "split",
+  "stateDir": ".c4s-impl/"
+}

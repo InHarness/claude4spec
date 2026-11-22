@@ -45,11 +45,13 @@ import {
  * children's runIds) and no plan hint for it; hints for the parent reasons.
  * 2.1.69: hints for `environment-failed` and `reserved-subject`; the latter
  * is a known reason, so it goes verbatim, not as the general outcome.
- * Neither operation deletes a shadow ref (`1la4achf`): the retention of
- * `refs/runs/<runId>/*` belongs to the master, which today deletes nothing —
- * the protective rule of `28fe18e4` (never a ref of an unaccepted continuation
- * chain, nor of a parent whose child is unfinished or unaccepted) binds any
- * deletion that comes later.
+ * Neither operation deletes a shadow ref (`1la4achf`): the automatic
+ * retention of `refs/runs/<runId>/*` belongs to the master, which today
+ * performs none — the protective rule of `28fe18e4` (never a ref of an
+ * unaccepted continuation chain, nor of a parent whose child is unfinished or
+ * unaccepted) binds any automatic deletion that comes later. 2.1.97: a human
+ * rejecting a shadow (M56 `reject_shadow`) is outside that rule — it deletes
+ * the refs of the rejected chain on the human's decision.
  */
 
 export type RunReadErrorCode =

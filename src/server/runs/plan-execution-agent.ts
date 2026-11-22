@@ -33,9 +33,10 @@ export const PLAN_EXECUTION_MIN_C4S_VERSION = '2.1.67';
 
 /**
  * M63 "Wersja bieżąca" (until 2.1.91 M55 `nosqcr6z`) — the operations of the human-decision catalog (M43
- * `rp99fpc1`, tag `decyzja-czlowieka`) as they stand at version `5` (2.1.74:
- * version `4`'s list without `mark_patch_applied`, which left the catalog),
- * named in the definition's content one by one. A SNAPSHOT, not a
+ * `rp99fpc1`, tag `decyzja-czlowieka`) as they stand at version `6` (2.1.97:
+ * version `5`'s list with `reject_shadow`, which joined the catalog; 2.1.74,
+ * version `5`: version `4`'s list without `mark_patch_applied`, which left the
+ * catalog), named in the definition's content one by one. A SNAPSHOT, not a
  * read of the catalog: the Run Agent and the turn in the container do not
  * read the master's specification, so they never see the tag. A change of the
  * catalog's membership raises `version`.
@@ -45,6 +46,7 @@ export const PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS: readonly string[] = Objec
   'release_restore',
   'release_update',
   'accept_shadow',
+  'reject_shadow',
   'mark_plan_applied',
   'mark_brief_implemented',
   'delete_thread',
@@ -55,7 +57,8 @@ const FORBIDDEN = PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS.join(', ');
 export const PLAN_EXECUTION_AGENT: RunAgentDefinition = Object.freeze({
   name: 'plan-execution',
   // 2.1.74 (M55 `nosqcr6z`) — 4 → 5: the catalog lost `mark_patch_applied`.
-  version: '5',
+  // 2.1.97 (M63 `qmdm7jz1`) — 5 → 6: the catalog gained `reject_shadow`.
+  version: '6',
   minC4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION,
   content: [
     'You are the Run Agent: you execute a plan or a prompt over the specification of the whole workspace by running a c4s turn.',

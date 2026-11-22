@@ -1,0 +1,21 @@
+{
+  "unit": {
+    "id": "u5-runs-after-reject",
+    "goal": "Moduł Runs traktuje cień odrzucony przez człowieka jak brakujący ref. Nowa kontynuacja od odrzuconego rodzica dostaje odmowę „rodzic bez wyniku”. Trwająca kontynuacja kończy się porażką z powodem „brak rodzica”. Reguła retencji refów nazywa się teraz retencją automatyczną i wyłącza z niej odrzucenie na polecenie człowieka. Wbudowana definicja agenta wykonania planu przechodzi na wersję 6, a jej migawka operacji decyzji człowieka zyskuje odrzucenie cienia. Nic nie jest usuwane."
+  },
+  "diff": "git diff c1e7bf87a19d7a5a79b8cc15920e4b6dea6fdb61..HEAD",
+  "portions": [
+    {
+      "name": "u5-runs-after-reject/p1-m55-m56",
+      "slugs": [
+        "fdu51xri",
+        "zozdbd1a",
+        "28fe18e4",
+        "1la4achf",
+        "qmdm7jz1",
+        "3k0yvmrn"
+      ]
+    }
+  ],
+  "stateDir": ".c4s-impl/"
+}
