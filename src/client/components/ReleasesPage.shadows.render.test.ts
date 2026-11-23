@@ -371,7 +371,7 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
       diffs[SHADOW] = { status: 200, body: shadowDiff({ masterAhead: 2, plan: { projectId: 'app-spec', path: 'feature-x.md' } }) };
       await mount();
       expect(planLine()?.textContent).toBe('Started from plan: feature-x.md');
-      expect(planLink()?.getAttribute('href')).toBe('/p/app-spec/plans/feature-x');
+      expect(planLink()?.getAttribute('href')).toBe('/p/app-spec/plans/feature-x.md');
       expect(planLink()?.textContent).toBe('feature-x.md');
       // After the "master +N commits since base" line.
       const ahead = host.querySelector('[data-master-ahead]')!;
@@ -391,7 +391,7 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
     it('[ac:ac-gdy-projekt-runu-rozni-sie-od-projekt] when the Run\'s project differs from the tab\'s project, the plan link leads to the plan screen in the Run\'s project', async () => {
       diffs[SHADOW] = { status: 200, body: shadowDiff({ plan: { projectId: 'other-spec', path: 'p.md' } }) };
       await mount();
-      expect(planLink()?.getAttribute('href')).toBe('/p/other-spec/plans/p');
+      expect(planLink()?.getAttribute('href')).toBe('/p/other-spec/plans/p.md');
     });
 
     it('[ac:ac-naglowek-zakladki-shadows-cienia-bez] the Shadows header of a shadow without `plan` shows no plan line', async () => {

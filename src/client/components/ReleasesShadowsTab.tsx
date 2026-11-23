@@ -99,10 +99,11 @@ function recoveryOf(error: ApiError): GitErrorRecovery | null {
 
 /**
  * 2.1.100 (M56 → M31/M10): the plan screen of a shadow's entry plan —
- * `/p/{projectId}/plans/{slug}`, the slug being the path without `.md`.
+ * `/p/{projectId}/plans/{path}`, the plan file path WITH its `.md` — the
+ * plan route's slug is the file name (the brief's "slug without .md" was wrong).
  */
 export function planScreenHref(plan: { projectId: string; path: string }): string {
-  return `/p/${encodeURIComponent(plan.projectId)}/plans/${encodeURIComponent(plan.path.replace(/\.md$/, ''))}`;
+  return `/p/${encodeURIComponent(plan.projectId)}/plans/${encodeURIComponent(plan.path)}`;
 }
 
 /** 2.1.68 — the picker's mark of a shadow with `supersededBy`. */
