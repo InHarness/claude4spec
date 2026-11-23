@@ -285,6 +285,89 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     );
   });
 
+  describe('2.1.100 (M56) — `plan`: the entry plan of the Run, read off the Run record in the shadow tip', () => {
+    const RUN = 'run-plan-0001';
+    /** A `<RUN>/work` shadow whose tip carries `record` (raw text) as the Run's `run.json`; the home is the repo root. */
+    const runShadow = async (record: string | null, id = `${RUN}/work`): Promise<string> => {
+      releaseService.setWorkspaceHome(() => dir);
+      releaseService.setWorkspaceProjects(() => ['app-spec', 'other-spec']);
+      return shadow(id, c1, [
+        {
+          edit: () => {
+            write('pages/a.md', 'A shadow');
+            if (record !== null) write(`.claude4spec/runs/${id.replace(/\/work$/, '')}/run.json`, record);
+          },
+          message: 'Run turn',
+        },
+      ]);
+    };
+    const rec = (input: unknown): string => JSON.stringify({ runId: RUN, input, outcome: 'done' }) + '\n';
+
+    it('[ac:ac-porownanie-cienia-runu-zleconego-z-pl] the comparison of a Run shadow ordered from a plan carries `plan` with the project and path of the record input in the tip — also with no local Run registry row', async () => {
+      await runShadow(rec({ kind: 'plan', projectId: 'other-spec', path: 'feature-x.md' }));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.plan).toEqual({ projectId: 'other-spec', path: 'feature-x.md' });
+      // Between `rejectSet` and `head`.
+      const keys = Object.keys(res.body);
+      expect(keys.indexOf('plan')).toBe(keys.indexOf('head') - 1);
+    });
+
+    it('[ac:ac-porownanie-cienia-runu-zleconego-z-pl] the record is read in the TIP: a record only in the working tree gives no `plan`', async () => {
+      await runShadow(null);
+      write(`.claude4spec/runs/${RUN}/run.json`, rec({ kind: 'plan', projectId: 'app-spec', path: 'p.md' }));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body).not.toHaveProperty('plan');
+    });
+
+    it('[ac:ac-porownanie-cienia-runu-zleconego-z-pr] the comparison of a Run shadow ordered from a prompt carries no `plan`', async () => {
+      await runShadow(rec({ kind: 'prompt', projectId: 'app-spec', prompt: 'do it' }));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body).not.toHaveProperty('plan');
+    });
+
+    it('[ac:ac-porownanie-cienia-runu-ze-sciezka-pla] the comparison of a Run shadow with a plan path containing `/` (or not ending in .md) carries no `plan`', async () => {
+      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'sub/p.md' }));
+      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'p.txt' }));
+      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
+    });
+
+    it("[ac:ac-porownanie-cienia-runu-z-projektem-sp] the comparison of a Run shadow with a project outside the workspace carries no `plan`", async () => {
+      await runShadow(rec({ kind: 'plan', projectId: 'foreign-spec', path: 'p.md' }));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body).not.toHaveProperty('plan');
+    });
+
+    it('[ac:ac-porownanie-cienia-bez-czytelnego-reko] the comparison of a shadow without a readable Run record in the tip carries no `plan` (missing record, invalid JSON, no home, not a Run shadow)', async () => {
+      await runShadow(null);
+      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await runShadow('{not json');
+      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
+      // No workspace home → no record path, no `plan`.
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'p.md' }));
+      releaseService.setWorkspaceHome(() => null);
+      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
+      // A runId off the runner pattern / an id not of the form `<runId>/work`.
+      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'p.md' }), 'run-7/work');
+      expect((await get('run-7/work')).body).not.toHaveProperty('plan');
+    });
+
+    it('[ac:ac-porownanie-cienia-bez-czytelnego-reko-2] the comparison of a shadow without a readable Run record in the tip succeeds (no error from the endpoint)', async () => {
+      await runShadow('{not json');
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.mode).toBe('merge');
+      expect(res.body.shadow.id).toBe(`${RUN}/work`);
+    });
+  });
+
   it('[entity:shadow-diff-response] the payload carries every required field with its type — mode, shadow, head, base, masterAhead, conflicts, mergePreview, outsideSpecFiles, touchesReleases, commits, entities, pages, before — plus (2.1.97) the optional rejectSet of a shadow without supersededBy, and nothing else', async () => {
     const tip = await baseScenario();
     const res = await get('run-1/spec');

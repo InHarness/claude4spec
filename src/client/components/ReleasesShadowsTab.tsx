@@ -97,6 +97,14 @@ function recoveryOf(error: ApiError): GitErrorRecovery | null {
   return recovery && typeof recovery === 'object' ? (recovery as GitErrorRecovery) : null;
 }
 
+/**
+ * 2.1.100 (M56 → M31/M10): the plan screen of a shadow's entry plan —
+ * `/p/{projectId}/plans/{slug}`, the slug being the path without `.md`.
+ */
+export function planScreenHref(plan: { projectId: string; path: string }): string {
+  return `/p/${encodeURIComponent(plan.projectId)}/plans/${encodeURIComponent(plan.path.replace(/\.md$/, ''))}`;
+}
+
 /** 2.1.68 — the picker's mark of a shadow with `supersededBy`. */
 export const SUPERSEDED_MARK = 'superseded';
 
@@ -503,6 +511,23 @@ function ShadowDiffView({
           {diff.masterAhead > 0 && (
             <span data-master-ahead>
               master +{diff.masterAhead} {diff.masterAhead === 1 ? 'commit' : 'commits'} since base
+            </span>
+          )}
+          {/* 2.1.100 (M56): the Run's entry plan — an ABSOLUTE href (the router's basepath
+              is this project's; the plan may lie in another), opened in a new tab. */}
+          {diff.plan && (
+            <span data-shadow-plan>
+              Started from plan:{' '}
+              <a
+                href={planScreenHref(diff.plan)}
+                target="_blank"
+                rel="noopener"
+                className="underline"
+                style={{ color: 'var(--c-accent)' }}
+                data-shadow-plan-link
+              >
+                {diff.plan.path}
+              </a>
             </span>
           )}
         </div>

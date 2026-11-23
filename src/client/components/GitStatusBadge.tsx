@@ -75,6 +75,7 @@ export function GitStatusBadge() {
   // Only fetch the branch list while the dropdown is actually open.
   const { data: branchesData } = useGitBranches({ enabled: open && gated });
   const { data: shadowsData } = useGitShadows({ enabled: open && gated && hasPages });
+  const endShadows = (shadowsData?.shadows ?? []).filter((s) => !(s.supersededBy && s.supersededBy.length > 0));
   const checkout = useGitCheckout();
   const fetchOp = useGitFetch();
   const syncOp = useGitSync();
@@ -306,14 +307,17 @@ export function GitStatusBadge() {
               No local branches
             </span>
           ) : null}
-          {hasPages && shadowsData && shadowsData.shadows.length > 0 ? (
+          {/* 2.1.100 (M28): only END shadows — an entry with `supersededBy` is left out
+              (the API list keeps it; the /releases picker marks it „superseded”). Nothing
+              left after the filter hides the section. */}
+          {hasPages && endShadows.length > 0 ? (
             <div
               className="flex flex-col mt-1 pt-1"
               style={{ borderTop: '1px solid var(--c-hair)' }}
               data-git-shadows
             >
               <SectionLabel>Shadows</SectionLabel>
-              {shadowsData.shadows.map((shadow) => (
+              {endShadows.map((shadow) => (
                 <button
                   key={shadow.id}
                   type="button"

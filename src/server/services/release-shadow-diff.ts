@@ -40,6 +40,8 @@ import { DomainError } from './tags.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import { RUN_RECORD_FILE } from '../runs/run-read.js';
+import { RUN_ID_PATTERN } from '../runs/run-id.js';
+import { runInputLocator } from '../runs/remote-run-registry.js';
 
 /** Where the comparison looks — resolved by the release service from the root registry. */
 export interface ShadowDiffScope {
@@ -62,6 +64,11 @@ export interface ShadowDiffScope {
    * Run's record directory (`ownRunRecordDir`).
    */
   workspaceHome: string | null;
+  /**
+   * 2.1.100 (M56 → M31): the ids of the projects of this instance's workspace
+   * — the projects a shadow's `plan` may point at.
+   */
+  workspaceProjectIds: ReadonlySet<string>;
 }
 
 /**
@@ -163,6 +170,46 @@ export async function exemptRecordDirs(
     current = parent;
   }
   return dirs;
+}
+
+/**
+ * 2.1.100 (M56, dto `shadow-diff-response` `plan`): the entry plan of the Run
+ * that produced the shadow. Only a `<runId>/work` shadow whose runId matches
+ * the runner's pattern (`RUN_ID_PATTERN`); the Run record is read IN THE
+ * SHADOW TIP (`<home>/.claude4spec/runs/<runId>/run.json`), never from the
+ * local Run registry — so a Run ordered from another installation, whose
+ * shadow came in by `git fetch`, gets its plan too, and the same tip always
+ * gives the same `plan`. Project and path come from the record's `input` by
+ * the rule the Run registry rebuilds its row with (M55 `runInputLocator`).
+ * `null` — never an error — when the shadow is not a Run's, the Run started
+ * from a prompt, the path has a `/` or does not end in `.md` (no plan-screen
+ * slug), the project is outside the workspace, the workspace has no home (or
+ * it lies outside the repository), or the record is missing / unreadable.
+ */
+export async function shadowRunPlan(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string },
+  workspaceHome: string | null,
+  repo: GitRepoRoot & { rootPath: string },
+  workspaceProjectIds: ReadonlySet<string>,
+): Promise<{ projectId: string; path: string } | null> {
+  try {
+    const match = /^([^/]+)\/work$/.exec(shadow.id);
+    if (!match || !RUN_ID_PATTERN.test(match[1]!)) return null;
+    const dir = await ownRunRecordDir(git, shadow.id, workspaceHome, repo.rootPath);
+    if (dir === null) return null;
+    const text = await git.showFile(shadow.tipSha, nodePath.join(dir, RUN_RECORD_FILE), repo);
+    if (text === null) return null;
+    const record = JSON.parse(text) as { input?: unknown } | null;
+    if (!record || typeof record !== 'object') return null;
+    const { projectId, planPath } = runInputLocator(record.input);
+    if (projectId === null || planPath === null) return null;
+    if (planPath.includes('/') || !planPath.endsWith('.md')) return null;
+    if (!workspaceProjectIds.has(projectId)) return null;
+    return { projectId, path: planPath };
+  } catch {
+    return null;
+  }
 }
 
 export interface ShadowDiffDeps {
@@ -286,6 +333,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
   const exemptDirs = await exemptRecordDirs(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath });
+  const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath }, scope.workspaceProjectIds);
   const { outsideSpecFiles, touchesReleases } = acceptanceFlags(
     shadowFiles.files.map((f) => f.path),
     scope.registryRoots,
@@ -298,6 +346,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     shadow: { id: shadow.id, tipSha },
     ...(shadow.supersededBy ? { supersededBy: shadow.supersededBy } : {}),
     ...(!shadow.supersededBy && shadow.rejectSet ? { rejectSet: shadow.rejectSet } : {}),
+    ...(plan ? { plan } : {}),
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,

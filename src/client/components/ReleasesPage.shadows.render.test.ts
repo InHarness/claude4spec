@@ -127,7 +127,7 @@ function shadowDiff(over: Record<string, unknown> = {}) {
   };
 }
 
-let shadows: Array<{ id: string; tipSha: string; tipCommittedAt: string; tipSubject: string }>;
+let shadows: Array<{ id: string; tipSha: string; tipCommittedAt: string; tipSubject: string; supersededBy?: string[] }>;
 let diffs: Record<string, { status: number; body: unknown }>;
 let detected: boolean;
 let shadowsFail: boolean;
@@ -361,6 +361,57 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
     expect(host.querySelector('[data-shadow-header]')).not.toBeNull();
     expect(host.querySelector('[data-master-ahead]')).toBeNull();
     expect(host.textContent).not.toContain('since base');
+  });
+
+  describe('2.1.100 (M56) — "Started from plan" in the Shadows header', () => {
+    const planLine = () => host.querySelector<HTMLElement>('[data-shadow-header] [data-shadow-plan]');
+    const planLink = () => planLine()?.querySelector<HTMLAnchorElement>('a') ?? null;
+
+    it('[ac:ac-naglowek-zakladki-shadows-cienia-runu] the Shadows header of a Run shadow ordered from a plan shows a link to the plan screen, after the "master +N" line', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ masterAhead: 2, plan: { projectId: 'app-spec', path: 'feature-x.md' } }) };
+      await mount();
+      expect(planLine()?.textContent).toBe('Started from plan: feature-x.md');
+      expect(planLink()?.getAttribute('href')).toBe('/p/app-spec/plans/feature-x');
+      expect(planLink()?.textContent).toBe('feature-x.md');
+      // After the "master +N commits since base" line.
+      const ahead = host.querySelector('[data-master-ahead]')!;
+      expect(ahead.compareDocumentPosition(planLine()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('[ac:ac-link-do-planu-w-naglowku-zakladki-sha] the plan link in the Shadows header opens the plan screen in a new tab — a plain absolute href, not a router link', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ plan: { projectId: 'app-spec', path: 'feature-x.md' } }) };
+      await mount();
+      const a = planLink()!;
+      expect(a.getAttribute('target')).toBe('_blank');
+      expect(a.getAttribute('rel')).toContain('noopener');
+      expect(a.getAttribute('href')!.startsWith('/p/')).toBe(true);
+      expect(a.hasAttribute('data-to')).toBe(false);
+    });
+
+    it('[ac:ac-gdy-projekt-runu-rozni-sie-od-projekt] when the Run\'s project differs from the tab\'s project, the plan link leads to the plan screen in the Run\'s project', async () => {
+      diffs[SHADOW] = { status: 200, body: shadowDiff({ plan: { projectId: 'other-spec', path: 'p.md' } }) };
+      await mount();
+      expect(planLink()?.getAttribute('href')).toBe('/p/other-spec/plans/p');
+    });
+
+    it('[ac:ac-naglowek-zakladki-shadows-cienia-bez] the Shadows header of a shadow without `plan` shows no plan line', async () => {
+      await mount();
+      expect(host.querySelector('[data-shadow-header]')).not.toBeNull();
+      expect(planLine()).toBeNull();
+      expect(host.textContent).not.toContain('Started from plan');
+    });
+  });
+
+  it('[ac:ac-pozycja-cienia-z-supersededby-w-picke] a shadow entry with `supersededBy` in the Shadows tab picker is marked "superseded"; an end shadow is not', async () => {
+    shadows[1] = { ...shadows[1]!, supersededBy: [SHADOW] };
+    await mount();
+    const options = Array.from(host.querySelectorAll<HTMLOptionElement>('option'));
+    const superseded = options.find((o) => o.value === OTHER)!;
+    const end = options.find((o) => o.value === SHADOW)!;
+    expect(superseded.textContent).toBe(`${OTHER} (superseded)`);
+    expect(superseded.hasAttribute('data-superseded')).toBe(true);
+    expect(end.textContent).toBe(SHADOW);
+    expect(end.hasAttribute('data-superseded')).toBe(false);
   });
 
   it('[ac:ac-w-trybie-shadow-only-zakladka-shadows] in shadow-only mode the Shadows tab shows the list of conflicting files above the render', async () => {

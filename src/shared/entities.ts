@@ -598,6 +598,15 @@ export interface ShadowDiffResponse {
    * neither rejected nor accepted.
    */
   rejectSet?: Array<{ id: string; tipSha: string }>;
+  /**
+   * 2.1.100 (dto `shadow-diff-response`, M56): the entry plan of the Run that
+   * produced the shadow — its project and plan file path, read off the `input`
+   * of the Run's record IN THE SHADOW TIP (never the local Run registry).
+   * Present only for a `<runId>/work` shadow whose Run started from a plan
+   * with a path without `/` ending in `.md`, in a project of this workspace.
+   * Its absence is never a refusal; it is never sent as `null`.
+   */
+  plan?: { projectId: string; path: string };
   /** The HEAD SHA the result was computed on. */
   head: { sha: string };
   /** `merge-base(HEAD, tip)`. */

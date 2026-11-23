@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { apiFetch, handle } from '../lib/api-core.js';
+import { ApiError, apiFetch, handle } from '../lib/api-core.js';
 import { encodeArtifactPath } from '../lib/artifact-path.js';
 import { bodyOf } from '../lib/artifact-frontmatter.js';
 import { beginOwnWrite } from '../lib/own-writes.js';
@@ -116,6 +116,8 @@ export function usePlan(planPath: string | null) {
       return body.data;
     },
     enabled: planPath !== null,
+    // 2.1.100: a missing plan (404) is a state of the page, not a flake — no retry.
+    retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 1,
   });
 }
 

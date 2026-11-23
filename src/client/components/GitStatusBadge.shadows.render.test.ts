@@ -146,6 +146,28 @@ describe('header branch switcher — Shadows section', () => {
     expect(shadowSection()).toBeNull();
   });
 
+  it('[ac:ac-sekcja-shadows-rozwijanej-listy-w-slo] 2.1.100 (M28): the Shadows section of the header dropdown has no item for a shadow with `supersededBy` — only end shadows; the API list keeps it; nothing left after the filter hides the section', async () => {
+    const END: GitShadow = { ...SHADOW, id: 'run-2/work', tipSha: 'eeeeeee5555555555555555555555555555555' };
+    shadows = [{ ...SHADOW, supersededBy: [END.id] }, END];
+    await mount();
+    await openDropdown();
+    const section = shadowSection()!;
+    expect(section).not.toBeNull();
+    expect(section.querySelector(`[data-git-shadow="${END.id}"]`)).not.toBeNull();
+    expect(section.querySelector(`[data-git-shadow="${SHADOW.id}"]`)).toBeNull();
+    // The consumer filters: one GET /api/git/shadows, its answer untouched.
+    expect(requests().filter((r) => r.path === '/api/git/shadows')).toHaveLength(1);
+
+    // Every shadow superseded → no section (a header alone would be meaningless).
+    act(() => root.unmount());
+    root = createRoot(host);
+    qc.clear();
+    shadows = [{ ...SHADOW, supersededBy: ['run-9/work'] }];
+    await mount();
+    await openDropdown();
+    expect(shadowSection()).toBeNull();
+  });
+
   it('[ac:ac-przy-config-git-enabled-false-sekcji] with config.git.enabled = false there is no Shadows section in the sidebar header', async () => {
     cfg.gitEnabled = false;
     await mount();

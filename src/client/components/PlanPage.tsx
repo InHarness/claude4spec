@@ -59,11 +59,16 @@ const ANALYSE_PLAN_PROMPT = 'Analyse the plan 3 times';
  */
 type PlanView = 'plan' | 'threads' | 'history';
 
+/** 2.1.100: the read of the plan answered `404 PLAN_NOT_FOUND`. */
+function isPlanNotFound(err: unknown): boolean {
+  return err instanceof ApiError && (err.code === 'PLAN_NOT_FOUND' || err.status === 404);
+}
+
 export function PlanPage({ planPath }: Props) {
   // 2.1.48 (M36 `r2nekhf5`): the detail route's default projection — the WHOLE
   // plan file whatever its length, no budget, no window, no `truncated`. Save
   // replaces the whole file, so anything less would write a cut copy back.
-  const { data: plan, isLoading, refetch: refetchPlan } = usePlan(planPath);
+  const { data: plan, isLoading, error: planError, refetch: refetchPlan } = usePlan(planPath);
   const savePlan = useSavePlan();
   const createThread = useCreateThreadFromPlan();
   const updateTitle = useUpdatePlanTitle();
@@ -269,6 +274,19 @@ export function PlanPage({ planPath }: Props) {
       setError(err instanceof Error ? err.message : String(err));
     }
   }, [plan, createThread, handleOpenThread]);
+
+  // 2.1.100 (M10): state `plan-not-found` — no plan file under the route's slug
+  // in this project (`404 PLAN_NOT_FOUND`): the text alone, no artifact panel,
+  // no threads panel, no version history.
+  if (!plan && isPlanNotFound(planError)) {
+    return (
+      <div className="flex-1 flex items-center justify-center px-10" data-state="plan-not-found">
+        <div className="text-[13px]" style={{ color: 'var(--c-muted)' }}>
+          This plan does not exist in this project.
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading || !plan) {
     return (

@@ -1199,6 +1199,24 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(pageVersions.listVersions(planPath, systemRootId('plans'))).toHaveLength(1);
     });
 
+    it('[entity:get-api-artifacts-kind-path] 2.1.100 (M36): GET /api/artifacts/:kind/:path on a path with no file is 404 with the kind\'s code (plan PLAN_NOT_FOUND, brief BRIEF_NOT_FOUND, patch PATCH_NOT_FOUND) in both projections — the default and view=operation (with or without range)', async () => {
+      const cases = [
+        { kind: 'plan', code: 'PLAN_NOT_FOUND' },
+        { kind: 'brief', code: 'BRIEF_NOT_FOUND' },
+        { kind: 'patch', code: 'PATCH_NOT_FOUND' },
+      ] as const;
+      for (const c of cases) {
+        for (const query of ['', '?view=operation', '?view=operation&range=1-10']) {
+          const res = await request(app).get(`/api/artifacts/${c.kind}/no-such.md${query}`);
+          expect(res.status, `${c.kind}${query}`).toBe(404);
+          expect(res.body.error.code, `${c.kind}${query}`).toBe(c.code);
+        }
+      }
+      // The rest is unchanged: an unknown view and a range without view=operation are 400 INVALID_ARGUMENT.
+      expect((await request(app).get(`/api/artifacts/plan/${planPath}?view=bogus`)).body.error.code).toBe('INVALID_ARGUMENT');
+      expect((await request(app).get(`/api/artifacts/plan/${planPath}?range=1-2`)).body.error.code).toBe('INVALID_ARGUMENT');
+    });
+
     it('[entity:artifact-frontmatter-update-request] the body is `{ frontmatter }` — a partial map: only the keys it carries change, the rest of the frontmatter is the file\'s; no expectedHash field exists in it', async () => {
       const body: ArtifactFrontmatterUpdateRequest = { frontmatter: { title: 'Only the title' } };
       expectTypeOf<keyof ArtifactFrontmatterUpdateRequest>().toEqualTypeOf<'frontmatter'>();

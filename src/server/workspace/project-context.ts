@@ -1450,6 +1450,10 @@ async function buildInner(
   // 2.1.64 (M17 nemiv2qh): the workspace home gates the exemption of the own
   // Run's record directory (`<home>/.claude4spec/runs/<runId>/`) — re-read per call.
   releaseService.setWorkspaceHome(() => (registry.getWorkspace(workspace.name) ?? workspace).home ?? null);
+  // 2.1.100 (M56 → M31): the workspace's projects — where a shadow's entry `plan` may lie.
+  releaseService.setWorkspaceProjects(() =>
+    listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),
+  );
   // 2.1.47 (M17 aae2vgem / mghvzn0w, M40 c38qf5p5): the shadow acceptance's
   // file-watch side, on THIS context's mounts (the registry roots) — the
   // operation suppression of the merged paths, their chain run in-band as the

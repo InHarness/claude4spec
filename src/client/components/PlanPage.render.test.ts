@@ -190,6 +190,10 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
   const method = init?.method ?? 'GET';
   server.calls.push({ method, url, ...(typeof init?.body === 'string' ? { body: init.body } : {}) });
   const frontmatter = { type: 'plan', title: 'My plan', created_at: '2026-10-23T00:00:00.000Z', applied: server.applied };
+  // 2.1.100: a slug with no plan file in the project.
+  if (method === 'GET' && /\/artifacts\/plan\/gone\.md(\?.*)?$/.test(url)) {
+    return json(404, { error: { code: 'PLAN_NOT_FOUND', message: "plan 'gone.md' not found" } });
+  }
   if (method === 'PATCH' && /\/artifacts\/plan\/my-plan\.md\/frontmatter$/.test(url)) {
     const sent = JSON.parse(String(init!.body)) as { frontmatter: { applied?: boolean } };
     if (typeof sent.frontmatter.applied === 'boolean') server.applied = sent.frontmatter.applied;
@@ -344,6 +348,23 @@ describe('[section:0dy3js11] M10 Host UI Kit slice — plan-page footer is the c
     const history = host.querySelector('[data-testid="file-version-history"]');
     expect(history).not.toBeNull();
     expect(history!.getAttribute('data-kind')).toBe('plan');
+  });
+});
+
+describe('PlanPage (/plans/$slug) — state plan-not-found (2.1.100)', () => {
+  it('[ac:ac-ekran-planu-dla-slugu-bez-pliku-planu] the plan screen for a slug without a plan file in the project shows the state plan-not-found — the text alone, no artifact panel, no threads panel, no version history', async () => {
+    await act(async () => {
+      root.render(createElement(QueryClientProvider, { client: qc }, createElement(PlanPage, { planPath: 'gone.md' })));
+    });
+    for (let i = 0; i < 5; i++) await flush();
+    const state = host.querySelector<HTMLElement>('[data-state="plan-not-found"]');
+    expect(state).not.toBeNull();
+    expect(host.textContent?.trim()).toBe('This plan does not exist in this project.');
+    expect(host.querySelector('[data-testid="plan-editor-doc"]')).toBeNull();
+    expect(host.querySelector('[data-testid="artifact-threads-panel"]')).toBeNull();
+    expect(host.querySelector('[data-testid="file-version-history"]')).toBeNull();
+    expect(button('Threads')).toBeNull();
+    expect(button('History')).toBeNull();
   });
 });
 
