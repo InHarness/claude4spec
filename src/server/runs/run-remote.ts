@@ -58,7 +58,8 @@ import { DEFAULT_RUN_AGENT_NAME, RUN_AGENT_DEFINITIONS, findRunAgentDefinition, 
  * registry row); the base sha = the tip of the local `refs/runs/<parent>/work`;
  * the host — the parent's by default, any explicit one allowed, each needing
  * `run-continuation` (`hcdxxeja`); no publication and no path check on the
- * upstream — the plan is read at the base sha; the project and the plan's path
+ * upstream — the plan is read at the base sha (2.1.101: it may carry
+ * `applied: true`, which blocks nothing); the project and the plan's path
  * from the parent's record; the version check and the trust at the base sha;
  * the registry row with the parent's runId; the `PUT` with `continuation`.
  */
@@ -854,7 +855,10 @@ async function prepareContinuation(
   if (!project) {
     fail('RUN_PROJECT_NOT_FOUND', `project '${projectId}' of the parent Run '${parentRunId}' is not in this workspace`);
   }
-  // 5. No publication: the plan is the parent's plan at the base sha.
+  // 5. No publication: the plan is the parent's plan at the base sha. 2.1.101 (`fdu51xri`): the Run
+  // Agent commits from the plan file at most its field `applied` (M63 `6nyj9gs2`), so the content is
+  // the parent's and the plan may carry `applied: true` — no refusal: only its presence is checked.
+  // M55 itself never marks a plan (`1la4achf`): the flag arrives with the Run's shadow (M63 `41d3hcq3`).
   const planAbs = path.join(project!.plansRoot, planPath);
   const inside = relativeInside(project!.plansRoot, planAbs) !== null;
   if (!inside || (await deps.git.showFile(parent.tipSha, planAbs, repo)) === null) {

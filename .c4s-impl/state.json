@@ -1,5 +1,5 @@
 {
-  "iteration": 14,
+  "iteration": 18,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -24,7 +24,7 @@
       "units": [
         "u5-m55-kontynuacja-z-flaga"
       ],
-      "startCommit": null
+      "startCommit": "f8ae4a13e8a4c553a86bcac4e6d0d9c98f8e1bf1"
     }
   ],
   "conventions": [
@@ -533,13 +533,29 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u5-m55-kontynuacja-z-flaga/p1-m55-m55",
+          "layers": [
+            "M55"
+          ],
+          "slugs": [
+            "fdu51xri",
+            "1la4achf"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "f8ae4a13e8a4c553a86bcac4e6d0d9c98f8e1bf1",
+      "baseCommit": "f8ae4a13e8a4c553a86bcac4e6d0d9c98f8e1bf1",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }

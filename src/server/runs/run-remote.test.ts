@@ -1139,6 +1139,66 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(put().body.continuation).toEqual({ parentRunId: PARENT });
   });
 
+  /**
+   * 2.1.101 (`fdu51xri`): the Run Agent commits from the plan file at most its
+   * field `applied` (M63 `6nyj9gs2`), so the plan at the base sha may carry
+   * `applied: true` — with the parent's content otherwise.
+   */
+  const PLAN_REL = 'ws/app/plans/p1.md';
+  const MARKED_PLAN = '---\ntype: plan\ntitle: P1\napplied: true\n---\n# P1\n';
+  const parentWithMarkedPlan = async (): Promise<string> => {
+    fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
+    return fx.pushRunRecord(PARENT, parentRecord({ outcome: 'done' }), {
+      [`ws/app/pages/${PARENT}.md`]: `# by Run ${PARENT}\n`,
+      [PLAN_REL]: MARKED_PLAN,
+    });
+  };
+
+  it('[section:fdu51xri] a continuation whose plan at the base sha has applied: true is no refusal: the order starts from the parent\'s result with the parent\'s plan', async () => {
+    const resultSha = await parentWithMarkedPlan();
+
+    const result = await run(fx.deps(), { fromRunId: PARENT });
+
+    const { body } = put();
+    expect(put().url).toBe(`/runs/${result.runId}`);
+    expect(body.baseSha).toBe(resultSha);
+    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(body.continuation).toEqual({ parentRunId: PARENT });
+    // The plan at the base sha is the parent's plan, the flag being its only change.
+    expect(await git(['show', `${resultSha}:${PLAN_REL}`], fx.repo)).toBe(MARKED_PLAN.trimEnd());
+    expect(fx.rowsWithParent().find((r) => r.run_id === result.runId)?.parent_run_id).toBe(PARENT);
+  });
+
+  it('[section:fdu51xri] a parent already accepted whose shadow brought applied: true (the flag at HEAD too) is still continued from its result', async () => {
+    const resultSha = await parentWithMarkedPlan();
+    await fx.acceptShadow(PARENT);
+    expect(await git(['show', `HEAD:${PLAN_REL}`], fx.repo)).toContain('applied: true');
+
+    await run(fx.deps(), { fromRunId: PARENT });
+
+    expect(put().body.baseSha).toBe(resultSha);
+    expect(put().body.continuation).toEqual({ parentRunId: PARENT });
+  });
+
+  it('[section:1la4achf] run_remote does not mark the plan as applied — neither a fresh order nor a continuation, also when the parent\'s shadow carries the flag', async () => {
+    await parentWithMarkedPlan();
+    const planAbs = path.join(fx.plansDir, 'p1.md');
+    const before = fs.readFileSync(planAbs, 'utf8');
+    const headBefore = await git(['rev-parse', 'HEAD'], fx.repo);
+    const tipBefore = await fx.upstreamTip();
+
+    await run(fx.deps(), {});
+    await run(fx.deps(), { fromRunId: PARENT });
+
+    expect(stub.requests).toHaveLength(2);
+    // The local plan stays as it was: the flag arrives only with the Run's shadow, never from M55.
+    expect(fs.readFileSync(planAbs, 'utf8')).toBe(before);
+    expect(before).not.toContain('applied');
+    expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
+    expect(await fx.upstreamTip()).toBe(tipBefore);
+    expect(await git(['show', `main:${PLAN_REL}`], fx.bare)).not.toContain('applied');
+  });
+
   it('[entity:run-remote] the plan of the parent\'s record missing at the base sha ends with PLAN_NOT_FOUND; a project of the record outside the workspace with RUN_PROJECT_NOT_FOUND — no row, no PUT', async () => {
     await parentWithResult({ input: { kind: 'plan', projectId: 'app', path: 'gone.md' } });
     expect((await refusal(run(fx.deps(), { fromRunId: PARENT }))).code).toBe('PLAN_NOT_FOUND');
