@@ -1,0 +1,1 @@
+{"unit":"u2-artifact-header-write","round":1,"covered":"10/12","failed":[{"slug":"ac-ustawienie-implemented-true-przez-c4s","where":"src/server/routes/artifacts.test.ts:523 expects [update,create] after header-only PATCH"},{"slug":"mark-brief-implemented","where":"src/server/mcp/brief-tools.test.ts:1684 expects before+1 versions after updateFrontmatter({implemented:true})"}]}

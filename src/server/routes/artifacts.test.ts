@@ -11,7 +11,7 @@ import { runMigrations } from '../db/migrate.js';
 import { MarkdownFileStore } from '../services/pages.js';
 import { FileWatchRuntime } from '../fs/watcher.js';
 import { artifactSource, boundWriter } from '../fs/sources.js';
-import { FileSerializer } from '../services/file-serializer.js';
+import { FileSerializer, fileBodyOf } from '../services/file-serializer.js';
 import { FileVersionService } from '../services/file-version.js';
 import { PagesFrontmatterIndexer } from '../services/pages-frontmatter-indexer.js';
 import { ChatService } from '../services/chat.js';
@@ -497,12 +497,11 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     /**
      * The server half of `c4s mark-brief-implemented` (the CLI half — one PATCH
      * of this route — is in src/core/agent/mark-brief-implemented.test.ts).
-     * ASSUMPTION:dev-0004 — the AC names the version author `filesystem` and says
-     * a brief thread's agent does not read the flag; the window's pages give a
-     * user write the author `user` (M10 `bctqi8sw`) and the brief block carries
-     * `implemented`. Those two halves are filed as a clarification, not asserted.
+     * 2.1.102 — the criterion that had this flip land an `update` on the version
+     * axis (`ac-ustawienie-implemented-true-przez-c4s`) is deprecated: the axis of
+     * `briefs` is content-only (M36 `w0gma02l`), so the flip adds no entry.
      */
-    it('[ac:ac-ustawienie-implemented-true-przez-c4s] setting implemented: true through the route mark-brief-implemented wraps writes the file on the server, emits the briefs source event, lands an `update` on the version axis and flips the listed badge from pending to implemented', async () => {
+    it('setting implemented: true through the route mark-brief-implemented wraps writes the file on the server, emits the briefs source event, adds no entry to the version axis (header-only, M36 `w0gma02l`) and flips the listed badge from pending to implemented', async () => {
       const pending = await request(app).get('/api/artifacts/brief?implemented=false');
       expect(pending.body.data.map((b: { path: string }) => b.path)).toEqual(['v1-to-v2.md']);
       indexerEvents.length = 0;
@@ -518,9 +517,10 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(onDisk.content).toContain('# Brief: v1 -> v2');
       // The source's event.
       expect(indexerEvents).toContainEqual({ kind: 'briefs:changed', path: 'v1-to-v2.md' });
-      // The version axis: one `update` after the seeding `create`.
+      // The version axis is content-only: the header-only flip adds no entry,
+      // the seeding `create` stays the only one.
       const versions = pageVersions.listVersions('v1-to-v2.md', systemRootId('briefs'));
-      expect(versions.map((v) => v.op)).toEqual(['update', 'create']);
+      expect(versions.map((v) => v.op)).toEqual(['create']);
       // The reindex moves the badge: the list now answers it as implemented.
       const done = await request(app).get('/api/artifacts/brief?implemented=true');
       expect(done.body.data.map((b: { path: string }) => b.path)).toEqual(['v1-to-v2.md']);
@@ -1162,7 +1162,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       planPath = (await plans.create({ title: 'Merge Plan', content: '## Step\n\noriginal\n', changedBy: 'agent' })).planPath;
     });
 
-    it('[entity:patch-api-artifacts-kind-path-frontmatter] PATCH /api/artifacts/:kind/:path/frontmatter — the mutable keys of the kind (brief: implemented; plan: title, applied; patch: applied) answer 200 with the write payload, any other key 400 IMMUTABLE_FIELD naming it, an unknown path 404; the route takes no expectedHash; a plan frontmatter-only write adds no file_version', async () => {
+    it('[entity:patch-api-artifacts-kind-path-frontmatter] PATCH /api/artifacts/:kind/:path/frontmatter — the mutable keys of the kind (brief: implemented; plan: title, applied; patch: applied) answer 200 with the write payload, any other key 400 IMMUTABLE_FIELD naming it, an unknown path 404; the route takes no expectedHash; for every kind the write adds no file_version row and leaves the body bytes as they were', async () => {
       const cases = [
         { kind: 'brief', dir: briefsDir, file: BRIEF_FILE, ok: { implemented: true }, bad: 'from_release' },
         { kind: 'patch', dir: patchesDir, file: PATCH_FILE, ok: { applied: true }, bad: 'created_by' },
@@ -1171,7 +1171,10 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       for (const c of cases) {
         const file = typeof c.file === 'function' ? c.file() : c.file;
         const url = `/api/artifacts/${c.kind}/${file}/frontmatter`;
-        const before = matter(await read(c.dir, file));
+        const beforeBytes = await read(c.dir, file);
+        const before = matter(beforeBytes);
+        const rootId = systemRootId(`${c.kind}s` as 'briefs' | 'patches' | 'plans');
+        const versionsBefore = pageVersions.listVersions(file, rootId);
 
         // A stale `expectedHash` beside the frontmatter is not a guard of this route.
         const ok = await request(app).patch(url).send({ frontmatter: c.ok, expectedHash: 'stale' });
@@ -1182,9 +1185,11 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
           frontmatter: { ...before.data, ...c.ok },
           hash: sha256(after),
         });
-        // Only the sent keys changed; the body is the file's.
+        // Only the sent keys changed; the body is the file's, byte for byte.
         expect(matter(after).data, c.kind).toEqual({ ...before.data, ...c.ok });
-        expect(matter(after).content.trim(), c.kind).toBe(before.content.trim());
+        expect(fileBodyOf(after), c.kind).toBe(fileBodyOf(beforeBytes));
+        // 2.1.102 (M36 `w0gma02l`) — no entry in the artifact's version history, for every kind.
+        expect(pageVersions.listVersions(file, rootId), c.kind).toEqual(versionsBefore);
 
         const refused = await request(app).patch(url).send({ frontmatter: { [c.bad]: 'x' } });
         expect(refused.status, c.kind).toBe(400);
@@ -1195,7 +1200,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(missing.status, c.kind).toBe(404);
         expect(missing.body.error.code, c.kind).toMatch(/_NOT_FOUND$/);
       }
-      // kind `plan`: frontmatter-only writes record no version (create only).
+      // kind `plan`: frontmatter-only writes record no version (create only) — as for brief and patch.
       expect(pageVersions.listVersions(planPath, systemRootId('plans'))).toHaveLength(1);
     });
 
@@ -1301,10 +1306,10 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       const onDisk = matter(await read(patchesDir, PATCH_FILE));
       expect(onDisk.content).toContain("the user's concurrent edit");
       expect(onDisk.data).toEqual({ ...PATCH_FM, applied: true });
-      // Both writes are on the patch's version axis: the save, then the flag.
+      // 2.1.102 (M36 `w0gma02l`): the save is on the patch's version axis; the
+      // flag alone, a header-only change, adds no entry.
       const rows = pageVersions.listVersions(PATCH_FILE, systemRootId('patches'));
       expect(rows.map((r) => [r.op, r.changedBy])).toEqual([
-        ['update', 'agent'],
         ['update', 'user'],
         ['create', 'filesystem'],
       ]);
@@ -1510,6 +1515,238 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // Nothing was overwritten: same bytes, no new file_version row.
       expect(await fs.readFile(file, 'utf-8')).toBe(foreign);
       expect((await request(app).get(`${url}/versions`)).body.data.length).toBe(versionsBefore);
+    });
+  });
+
+  /**
+   * 2.1.102 (M36 `m10appl1`) — the version axis of every kind of the family is
+   * content-only, and a header-only write replaces the bytes of the frontmatter
+   * block alone (`k2c1ehy4`): the body, its final newline, its line breaks and a
+   * BOM, stays as it was.
+   */
+  describe('a header-only change adds no version and leaves the body bytes (2.1.102)', () => {
+    const BRIEF_FILE = 'v1-to-v2.md';
+    const PATCH_FILE = 'v1-to-v2-drift.md';
+    let planPath: string;
+    const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
+    const rootOf = (kind: 'brief' | 'patch' | 'plan') => systemRootId(`${kind}s` as 'briefs' | 'patches' | 'plans');
+    const dirOf = (kind: 'brief' | 'patch' | 'plan') =>
+      kind === 'brief' ? briefsDir : kind === 'patch' ? patchesDir : plansDir;
+    const serializerOf = (kind: 'brief' | 'patch' | 'plan') =>
+      kind === 'brief' ? briefsSerializer : kind === 'patch' ? patchesSerializer : undefined;
+    const KINDS = [
+      { kind: 'brief', file: () => BRIEF_FILE, flag: { implemented: true } },
+      { kind: 'patch', file: () => PATCH_FILE, flag: { applied: true } },
+      { kind: 'plan', file: () => planPath, flag: { applied: true } },
+    ] as const;
+    const bytesOf = (kind: 'brief' | 'patch' | 'plan', file: string) =>
+      fs.readFile(path.join(cwd, dirOf(kind), file), 'utf-8');
+    const versionsOf = async (kind: 'brief' | 'patch' | 'plan', file: string) =>
+      (await request(app).get(`/api/artifacts/${kind}/${file}/versions`)).body.data as Array<{ version: number; op: string }>;
+
+    /**
+     * Rewrites the artifact's bytes on disk with `transform` — what an editor
+     * outside the app leaves (no final newline, CRLF, a BOM) — and lets the
+     * version write capture it, as the watcher would.
+     */
+    async function rewrite(kind: 'brief' | 'patch' | 'plan', file: string, transform: (bytes: string) => string): Promise<string> {
+      const next = transform(await bytesOf(kind, file));
+      await fs.writeFile(path.join(cwd, dirOf(kind), file), next, 'utf-8');
+      await frontmatterIndexer.indexPage(rootOf(kind), file);
+      await pageVersions.recordVersion(file, 'update', 'filesystem', undefined, serializerOf(kind) ?? plansSerializerOf(), rootOf(kind));
+      return next;
+    }
+    // The plans serializer is private to the service; a FileSerializer over the same root reads the same bytes.
+    const plansSerializerOf = () =>
+      new FileSerializer(new MarkdownFileStore({ cwd, dir: plansDir, rootId: systemRootId('plans'), kind: 'plans' }));
+
+    beforeEach(async () => {
+      await writeArtifact(
+        'brief',
+        BRIEF_FILE,
+        { type: 'brief', from_release: 'v1', to_release: 'v2', generated_at: '2026-01-01T00:00:00.000Z', implemented: false },
+        '# Brief: v1 -> v2\n\nThe body.\n',
+      );
+      await writeArtifact(
+        'patch',
+        PATCH_FILE,
+        { type: 'patch', brief: BRIEF_FILE, patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'implementer', applied: false },
+        '# Patch — drift\n\nThe body.\n',
+      );
+      planPath = (await plans.create({ title: 'Axis Plan', content: '## Step\n\nThe body.\n', changedBy: 'agent' })).planPath;
+    });
+
+    it('[ac:ac-zapis-samego-frontmatteru-artefaktu-z] a frontmatter-only write leaves the bytes of the body as they were — for brief, patch and plan, with and without a BOM', async () => {
+      for (const c of KINDS) {
+        for (const bom of [false, true]) {
+          const file = c.file();
+          // Odd but legal body bytes: trailing blanks, a blank-line run, a trailing space.
+          const seeded = await rewrite(c.kind, file, (b) => {
+            const odd = b.replace('The body.', 'The body.  \n\n\n  indented line ');
+            return bom && !odd.startsWith('﻿') ? `﻿${odd}` : odd;
+          });
+          const res = await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: c.flag });
+          expect(res.status, `${c.kind} bom=${bom}`).toBe(200);
+          const after = await bytesOf(c.kind, file);
+          // The header took the flag …
+          expect(matter(after).data, `${c.kind} bom=${bom}`).toMatchObject(c.flag);
+          // … and every byte after the frontmatter block is the one that was there.
+          expect(fileBodyOf(after), `${c.kind} bom=${bom}`).toBe(fileBodyOf(seeded));
+          expect(after.endsWith(fileBodyOf(seeded)), `${c.kind} bom=${bom}`).toBe(true);
+          expect(after.startsWith('﻿'), `${c.kind} bom=${bom}`).toBe(bom);
+          // Undo the flag for the next round.
+          const off = Object.fromEntries(Object.keys(c.flag).map((k) => [k, false]));
+          await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: off });
+        }
+      }
+    });
+
+    it('[ac:ac-zapis-samego-frontmatteru-artefaktu-k] a frontmatter-only write on an artifact whose body does not end in a newline does not append one', async () => {
+      for (const c of KINDS) {
+        const file = c.file();
+        const seeded = await rewrite(c.kind, file, (b) => b.replace(/\n+$/, ''));
+        expect(seeded.endsWith('The body.'), c.kind).toBe(true);
+        const res = await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: c.flag });
+        expect(res.status, c.kind).toBe(200);
+        const after = await bytesOf(c.kind, file);
+        expect(matter(after).data, c.kind).toMatchObject(c.flag);
+        // Still no final newline: the last byte is the body's last byte.
+        expect(after.endsWith('The body.'), c.kind).toBe(true);
+        expect(after.endsWith('\n'), c.kind).toBe(false);
+        expect(fileBodyOf(after), c.kind).toBe(fileBodyOf(seeded));
+      }
+    });
+
+    it('[ac:ac-zapis-samego-frontmatteru-artefaktu-z-2] a frontmatter-only write on an artifact with CRLF line breaks leaves the body\'s line breaks as they were', async () => {
+      for (const c of KINDS) {
+        const file = c.file();
+        const seeded = await rewrite(c.kind, file, (b) => b.replace(/\r?\n/g, '\r\n'));
+        const bodyBefore = fileBodyOf(seeded);
+        expect(bodyBefore, c.kind).toContain('\r\n');
+        const res = await request(app).patch(`/api/artifacts/${c.kind}/${file}/frontmatter`).send({ frontmatter: c.flag });
+        expect(res.status, c.kind).toBe(200);
+        const after = await bytesOf(c.kind, file);
+        expect(matter(after).data, c.kind).toMatchObject(c.flag);
+        const bodyAfter = fileBodyOf(after);
+        // Byte for byte the same body: every break is still CRLF, none became a bare LF.
+        expect(bodyAfter, c.kind).toBe(bodyBefore);
+        expect(bodyAfter.split('\r\n').length, c.kind).toBe(bodyBefore.split('\r\n').length);
+        expect(/(^|[^\r])\n/.test(bodyAfter), c.kind).toBe(false);
+      }
+    });
+
+    it('[ac:ac-przestawienie-applied-nie-doklada-wpi] flipping `applied` on a patch adds no entry to its version history — set and unset alike', async () => {
+      const url = `/api/artifacts/patch/${PATCH_FILE}`;
+      const before = await versionsOf('patch', PATCH_FILE);
+      expect(before.length).toBeGreaterThan(0);
+      for (const applied of [true, false, true]) {
+        const res = await request(app).patch(`${url}/frontmatter`).send({ frontmatter: { applied } });
+        expect(res.status).toBe(200);
+        expect(res.body.data.frontmatter.applied).toBe(applied);
+        expect(await versionsOf('patch', PATCH_FILE)).toEqual(before);
+      }
+      // The flag is in the file, and the last version is still the one before the flips.
+      expect(matter(await bytesOf('patch', PATCH_FILE)).data.applied).toBe(true);
+      expect(pageVersions.getLatestForPath(PATCH_FILE, undefined, systemRootId('patches'))?.version).toBe(before[0]!.version);
+    });
+
+    it('[ac:ac-przestawienie-implemented-nie-doklada] flipping `implemented` on a brief adds no entry to its version history — set and unset alike', async () => {
+      const url = `/api/artifacts/brief/${BRIEF_FILE}`;
+      const before = await versionsOf('brief', BRIEF_FILE);
+      expect(before.length).toBeGreaterThan(0);
+      for (const implemented of [true, false, true]) {
+        const res = await request(app).patch(`${url}/frontmatter`).send({ frontmatter: { implemented } });
+        expect(res.status).toBe(200);
+        expect(res.body.data.frontmatter.implemented).toBe(implemented);
+        expect(await versionsOf('brief', BRIEF_FILE)).toEqual(before);
+      }
+      expect(matter(await bytesOf('brief', BRIEF_FILE)).data.implemented).toBe(true);
+      expect(pageVersions.getLatestForPath(BRIEF_FILE, undefined, systemRootId('briefs'))?.version).toBe(before[0]!.version);
+    });
+
+    it('[ac:ac-zapis-tresci-artefaktu-z-edytora-ktor] an editor content save that changes only the frontmatter adds no entry to the version history — for brief, patch and plan', async () => {
+      for (const c of KINDS) {
+        const file = c.file();
+        const url = `/api/artifacts/${c.kind}/${file}`;
+        const detail = await request(app).get(url);
+        const before = await versionsOf(c.kind, file);
+        // What the editor sends: the whole file, the header edited (a key the guard lets through), the body untouched.
+        const edited = detail.body.data.content.replace(/^---\n/, '---\nnote: header only\n');
+        expect(fileBodyOf(edited), c.kind).toBe(fileBodyOf(detail.body.data.content));
+        const res = await request(app).put(`${url}/content`).send({ content: edited, expectedHash: detail.body.data.hash });
+        expect(res.status, c.kind).toBe(200);
+        // The save landed …
+        const after = await bytesOf(c.kind, file);
+        expect(after, c.kind).toBe(edited);
+        expect(res.body.data.hash, c.kind).toBe(sha256(after));
+        expect(matter(after).data.note, c.kind).toBe('header only');
+        // … and the history did not grow.
+        expect(await versionsOf(c.kind, file), c.kind).toEqual(before);
+      }
+    });
+
+    it('[entity:put-api-artifacts-kind-path-content] PUT /api/artifacts/:kind/:path/content — a hash match answers 200 `{ path, frontmatter, hash }`, a mismatch 409 with `{ currentHash, currentContent }`; a body change captures one version keyed (rootId, path), a save whose body equals the last version captures none', async () => {
+      for (const c of KINDS) {
+        const file = c.file();
+        const url = `/api/artifacts/${c.kind}/${file}`;
+        const detail = await request(app).get(url);
+        const before = await versionsOf(c.kind, file);
+
+        const stale = await request(app).put(`${url}/content`).send({ content: detail.body.data.content, expectedHash: 'stale' });
+        expect(stale.status, c.kind).toBe(409);
+        expect(stale.body.currentHash, c.kind).toBe(detail.body.data.hash);
+        expect(stale.body.currentContent, c.kind).toBe(detail.body.data.content);
+
+        const bodyEdit = detail.body.data.content.replace('The body.', 'The body, edited.');
+        const ok = await request(app).put(`${url}/content`).send({ content: bodyEdit, expectedHash: detail.body.data.hash });
+        expect(ok.status, c.kind).toBe(200);
+        expect(Object.keys(ok.body.data).sort(), c.kind).toEqual(['frontmatter', 'hash', 'path']);
+        expect(ok.body.data.path, c.kind).toBe(file);
+        expect(ok.body.data.hash, c.kind).toBe(sha256(bodyEdit));
+        const afterBody = await versionsOf(c.kind, file);
+        expect(afterBody.length, c.kind).toBe(before.length + 1);
+        expect(afterBody[0], c.kind).toMatchObject({ version: before[0]!.version + 1, op: 'update' });
+        const row = pageVersions.getVersion(file, afterBody[0]!.version, rootOf(c.kind));
+        expect(row?.data.content, c.kind).toBe(bodyEdit);
+
+        // The same bytes again: the body equals the last version's — no entry.
+        const again = await request(app).put(`${url}/content`).send({ content: bodyEdit, expectedHash: ok.body.data.hash });
+        expect(again.status, c.kind).toBe(200);
+        expect(await versionsOf(c.kind, file), c.kind).toEqual(afterBody);
+      }
+    });
+
+    it('[ac:ac-artefakt-odtworzony-z-historii-wersji] an artifact restored from its version history carries the frontmatter of the last version of its body, not the flag set afterwards', async () => {
+      const url = `/api/artifacts/brief/${BRIEF_FILE}`;
+      // A body edit under `implemented: false` → a version carrying that header.
+      const first = await request(app).get(url);
+      const edited = first.body.data.content.replace('The body.', 'The body, v2.');
+      const saved = await request(app).put(`${url}/content`).send({ content: edited, expectedHash: first.body.data.hash });
+      expect(saved.status).toBe(200);
+      const [lastBodyVersion] = await versionsOf('brief', BRIEF_FILE);
+      // The flag flipped afterwards: no new version, the file says `implemented: true`.
+      await request(app).patch(`${url}/frontmatter`).send({ frontmatter: { implemented: true } });
+      expect((await versionsOf('brief', BRIEF_FILE))[0]).toEqual(lastBodyVersion);
+      expect(matter(await bytesOf('brief', BRIEF_FILE)).data.implemented).toBe(true);
+
+      // The history's entry for that body holds the header of its own write.
+      const fromHistory = await request(app).get(`${url}/versions/${lastBodyVersion!.version}`);
+      expect(fromHistory.status).toBe(200);
+      expect(fromHistory.body.data.data.frontmatter.implemented).toBe(false);
+      expect(fileBodyOf(fromHistory.body.data.data.content)).toBe(fileBodyOf(edited));
+
+      // Restored — its bytes written back through the editor's save.
+      const current = await request(app).get(url);
+      const restored = await request(app)
+        .put(`${url}/content`)
+        .send({ content: fromHistory.body.data.data.content, expectedHash: current.body.data.hash });
+      expect(restored.status).toBe(200);
+      const onDisk = matter(await bytesOf('brief', BRIEF_FILE));
+      // The frontmatter is the one of the last version of the body …
+      expect(onDisk.data).toEqual(fromHistory.body.data.data.frontmatter);
+      expect(onDisk.data.implemented).toBe(false);
+      // … and the restore, a header-only change against the last version, adds no entry.
+      expect((await versionsOf('brief', BRIEF_FILE))[0]).toEqual(lastBodyVersion);
     });
   });
 });

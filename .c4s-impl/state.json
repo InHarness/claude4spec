@@ -1,5 +1,5 @@
 {
-  "iteration": 8,
+  "iteration": 15,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -28,7 +28,7 @@
         "u2-artifact-header-write",
         "u5-shadow-accept"
       ],
-      "startCommit": null
+      "startCommit": "17ea5198a"
     },
     {
       "n": 3,
@@ -359,13 +359,38 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u2-artifact-header-write/p1-l13-m36",
+          "layers": [
+            "L13",
+            "M36"
+          ],
+          "slugs": [
+            "patch-api-artifacts-kind-path-frontmatter",
+            "put-api-artifacts-kind-path-content",
+            "m36-requires-m17",
+            "ac-artefakt-odtworzony-z-historii-wersji",
+            "ac-zapis-samego-frontmatteru-artefaktu-z",
+            "ac-zapis-samego-frontmatteru-artefaktu-k",
+            "ac-zapis-samego-frontmatteru-artefaktu-z-2",
+            "ac-zapis-tresci-artefaktu-z-edytora-ktor",
+            "ac-przestawienie-applied-nie-doklada-wpi",
+            "ac-przestawienie-implemented-nie-doklada"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "17ea5198a",
+      "baseCommit": "17ea5198a",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
       "jobs": []
     },

@@ -27,7 +27,7 @@ import type { MarkdownRecord } from '../fs/record-adapters.js';
 import type { SelfWriteMarker } from '../fs/sources.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { FileVersionService } from './file-version.js';
-import type { FileSerializer } from './file-serializer.js';
+import { spliceFrontmatter, type FileSerializer } from './file-serializer.js';
 import type { ChatService } from './chat.js';
 import type { ReleaseService } from './release.js';
 import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
@@ -683,7 +683,13 @@ export class BriefService {
      * no event. It used to re-stringify the file and record an empty version.
      */
     if (summaries.length === 0) return this.getBrief(opts.path);
-    const newContent = matter.stringify(current.body, next as Record<string, unknown>);
+    /*
+     * 2.1.102 (M36 `k2c1ehy4`) — only the bytes of the frontmatter block are
+     * replaced; the body (final newline, CRLF, BOM) is the file's as read. The
+     * version write below compares on the content axis of `briefs` (M36
+     * `w0gma02l`), so flipping `implemented` adds no row and returns the last.
+     */
+    const newContent = spliceFrontmatter(current.content, next as Record<string, unknown>);
     await this.writeBytes(opts.path, newContent);
     await this.deps.pageVersions.recordVersion(
       opts.path,

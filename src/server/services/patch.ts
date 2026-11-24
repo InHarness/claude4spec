@@ -30,7 +30,7 @@ import type { MarkdownRecord } from '../fs/record-adapters.js';
 import type { SelfWriteMarker } from '../fs/sources.js';
 import type { FileVersionService } from './file-version.js';
 import { hashContent, toIso } from './artifact-content.js';
-import type { FileSerializer } from './file-serializer.js';
+import { spliceFrontmatter, type FileSerializer } from './file-serializer.js';
 import type { ChatService } from './chat.js';
 import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
 import { DomainError } from './tags.js';
@@ -356,7 +356,10 @@ export class PatchService {
     // Spread-then-set: a legacy `status` key already in the file survives the
     // write untouched (gray-matter pass-through), it is simply never read.
     const next: PatchFrontmatter = { ...current.frontmatter, applied };
-    const newContent = matter.stringify(current.body, next as Record<string, unknown>);
+    // 2.1.102 (M36 `k2c1ehy4`) — the block's bytes alone are replaced, the body
+    // is the file's as read; on the content axis of `patches` (M36 `w0gma02l`)
+    // the version write below adds no row for the flag.
+    const newContent = spliceFrontmatter(current.content, next as Record<string, unknown>);
     await this.writeBytes(current.path, newContent, changedBy);
     await this.deps.pageVersions.recordVersion(
       current.path,

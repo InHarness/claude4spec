@@ -42,7 +42,7 @@ import type { MarkdownRecord } from '../fs/record-adapters.js';
 import type { SelfWriteMarker } from '../fs/sources.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { FileVersionService } from './file-version.js';
-import type { FileSerializer } from './file-serializer.js';
+import { spliceFrontmatter, type FileSerializer } from './file-serializer.js';
 import type { ChatService } from './chat.js';
 import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
 import { DomainError } from './tags.js';
@@ -948,16 +948,19 @@ export class PlanService {
   /**
    * Write the mutable frontmatter keys (`title`, `applied`) of a plan.
    *
-   * 0.2.14 — two rules local to kind `plan`, both deliberate:
+   * 2.1.102 (M36 `m10appl1`) — the plan-only exception is gone. The write
+   * ends in the version write like every write of the family
+   * ({@link persistRaw}), and that write compares on the CONTENT axis of the
+   * `plans` root (M36 `w0gma02l`, M17 `cgtacwtx`): a header-only change adds no
+   * `file_version` row, so `currentVersion`, `list_plan_versions` and the
+   * Version history panel are unchanged by flipping `applied` or renaming the
+   * plan — by the same mechanism that keeps a brief's or a patch's history
+   * unchanged. Only the bytes of the frontmatter block are replaced
+   * (`k2c1ehy4`): the body, its final newline, CRLF and BOM, is the file's.
    *
-   *  - **No `recordVersion`.** A frontmatter-only write does NOT capture a
-   *    `file_version` row, so `currentVersion`, `list_plan_versions` and the
-   *    Version history panel are unchanged by flipping `applied` or renaming
-   *    the plan. Brief and patch still capture every frontmatter write — this
-   *    is not a family-wide rule.
    *  - **`plan:updated` is still emitted**, so the `/plans` list and the detail
    *    header refresh their badge without a reload. `version` carries the
-   *    SAME value as before the write, which follows from the rule above — a
+   *    SAME value as before the write, which follows from the axis — a
    *    consumer must not infer a new version from having received the event.
    *
    * 0.2.15 — `threadId` is passed IN, never derived here. See
@@ -980,15 +983,16 @@ export class PlanService {
         // write, or `applied: false` which the read already treats as pending).
         next.applied = opts.patch.applied ?? false;
       }
-      const newContent = matter.stringify(current.body, next as Record<string, unknown>);
-      await this.writeBytes(opts.path, newContent);
-      await this.deps.frontmatterIndexer.indexPage(this.rootId, opts.path);
-      const updated = await this.getByPath(opts.path);
+      const { version, plan: updated } = await this.persistRaw({
+        planPath: opts.path,
+        fullContent: spliceFrontmatter(current.content, next as Record<string, unknown>),
+        changedBy: opts.changedBy,
+      });
       this.deps.ws.broadcast({
         kind: 'plan:updated',
         planPath: opts.path,
         threadId: opts.threadId,
-        version: updated.currentVersion,
+        version,
         changedBy: opts.changedBy,
       });
       return updated;

@@ -1681,12 +1681,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const marked = await service.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'user' });
     expect(marked.frontmatter.implemented).toBe(true);
     expect(matter(await fileBytes(briefPath)).content).toBe(bodyBefore);
-    expect(service.listVersions(briefPath).length).toBe(before + 1);
+    // 2.1.102 (M36 `w0gma02l`) — the version axis of `briefs` is content-only:
+    // the header-only flip adds no entry.
+    expect(service.listVersions(briefPath).length).toBe(before);
     // A repeat at the value the file holds: no write, no version.
     const bytes = await fileBytes(briefPath);
     await service.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'user' });
     expect(await fileBytes(briefPath)).toBe(bytes);
-    expect(service.listVersions(briefPath).length).toBe(before + 1);
+    expect(service.listVersions(briefPath).length).toBe(before);
     // Another frontmatter key is refused IMMUTABLE_FIELD by the M36 family guard
     // in front of this function (asserted on the rest rendering, artifacts.test.ts).
     await expect(

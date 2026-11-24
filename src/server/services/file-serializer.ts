@@ -79,6 +79,37 @@ export function fileBodyOf(content: string): string {
   return end === null ? content : lines.slice(end + 1).join('\n');
 }
 
+/**
+ * 2.1.102 (M36 `k2c1ehy4`) — `content` with its frontmatter block replaced by
+ * one serializing `data`, and NOTHING else touched: the bytes after the block's
+ * closing line ({@link fileBodyOf}) are carried over as they are — the final
+ * newline (or its absence), the line breaks (CRLF stays CRLF) and a leading BOM.
+ * So `fileBodyOf(spliceFrontmatter(c, d)) === fileBodyOf(c)` for every file
+ * with a closed block, and a header-only write is no change of the body.
+ *
+ * The header is serialized as `matter.stringify` serializes it, its lines ended
+ * like the replaced block's (CRLF when the opening fence ends in `\r`). A file
+ * with no closed block is body as a whole, so the new block is put in front of
+ * it (after a BOM).
+ *
+ * Every header write of the artifact family (plans, briefs, patches) goes
+ * through here instead of `matter.stringify(body, data)`, which re-emits the
+ * body with a newline appended and the block's line breaks normalized.
+ */
+export function spliceFrontmatter(content: string, data: Record<string, unknown>): string {
+  const bom = content.startsWith('﻿') ? '﻿' : '';
+  const lines = content.split('\n');
+  const end = frontmatterEnd(withoutBom(lines));
+  const crlf = end !== null ? (lines[0] ?? '').endsWith('\r') : content.includes('\r\n');
+  const body = end !== null ? lines.slice(end + 1).join('\n') : content.slice(bom.length);
+  // `matter.stringify('', data)` is `---\n<yaml>---\n` followed by the empty
+  // content and the newline it appends; an empty mapping yields no block at all.
+  const serialized = Object.keys(data).length > 0 ? matter.stringify('', data) : '---\n---\n';
+  const block = serialized.endsWith('---\n\n') ? serialized.slice(0, -1) : serialized;
+  const header = crlf ? block.replace(/\r?\n/g, '\r\n') : block;
+  return `${bom}${header}${body}`;
+}
+
 function withoutBom(lines: string[]): string[] {
   const first = lines[0];
   return first !== undefined && first.startsWith('\uFEFF') ? [first.slice(1), ...lines.slice(1)] : lines;
