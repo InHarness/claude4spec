@@ -1281,7 +1281,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         const url = `/api/artifacts/${c.kind}/${file}/frontmatter`;
         const beforeBytes = await read(c.dir, file);
         const before = matter(beforeBytes);
-        const rootId = systemRootId(`${c.kind}s` as 'briefs' | 'patches' | 'plans');
+        const rootId = systemRootId(c.kind === 'brief' ? 'briefs' : c.kind === 'patch' ? 'patches' : 'plans');
         const versionsBefore = pageVersions.listVersions(file, rootId);
 
         // A stale `expectedHash` beside the frontmatter is not a guard of this route.
@@ -1637,7 +1637,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     const PATCH_FILE = 'v1-to-v2-drift.md';
     let planPath: string;
     const sha256 = (text: string) => crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
-    const rootOf = (kind: 'brief' | 'patch' | 'plan') => systemRootId(`${kind}s` as 'briefs' | 'patches' | 'plans');
+    const rootOf = (kind: 'brief' | 'patch' | 'plan') =>
+      systemRootId(kind === 'brief' ? 'briefs' : kind === 'patch' ? 'patches' : 'plans');
     const dirOf = (kind: 'brief' | 'patch' | 'plan') =>
       kind === 'brief' ? briefsDir : kind === 'patch' ? patchesDir : plansDir;
     const serializerOf = (kind: 'brief' | 'patch' | 'plan') =>

@@ -56,3 +56,10 @@
 - `<current_brief>` no longer carries `implemented` (ASSUMPTION:dev-1022). The criterion `ac-prompt-watku-context-type-brief-nie-z` and the unit goal take precedence over the unchanged template `szablon-current-brief` and M21 `s0i0ew6u`. The golden snapshot (9 lines) and the `ac-snapshot-artefaktu-w-prompcie-niesie` expectation were updated by hand. Tests are not run locally.
 - patch-page: the view has had a "Historia wersji" panel since before this window, but PatchDetail had no History tab (old ASSUMPTION:dev-0004, "no version endpoint", which is stale: the generic `/versions` route serves patches). The window changes exactly that panel, so it is now built: a History tab with the shared `FileVersionHistory`, plus a versions invalidation on body save, as on briefs.
 - The ui-view criterion that history shows only content changes is tested in a new render test, src/client/components/ArtifactDetail.history.render.test.ts. It renders the real `FileVersionHistory` against the real router, with fetch bridged through supertest. The flag flip goes through the popover's client call (`briefsApi`/`patchesApi.updateFrontmatter`). Restoring from history has no UI (the panel is read-only). The test checks that the entry of the last content change keeps the flag as it was at that write. u2's route test covers the restore itself.
+
+## system verification — round 1 (env-runner impl-2-1-102-suite, 00:37)
+- e2e: the same 6 red files as the 2.1.101 baseline; nothing new, nothing fixed.
+- unit: 7 red in 3 files. Fixed by the orchestrator (test bugs, the code is right):
+  - `src/server/routes/artifacts.test.ts` (u2): `${kind}s` built 'patchs' and not 'patches', so systemRootId found nothing; the kind is now mapped explicitly (5 tests);
+  - `src/server/fs/multi-file-operation.test.ts:142` (u1): the restore of b.md after its `delete` row is now `create` (M17 fpcgjowg); the expectation is updated;
+  - `src/server/services/page-write.test.ts:3275`: a flake, green 3/3 in isolation; not touched.

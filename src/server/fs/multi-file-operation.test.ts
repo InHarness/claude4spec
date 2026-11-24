@@ -139,10 +139,12 @@ describe('M42 — a multi-file operation', () => {
       ['create', opId],
       ['delete', opId],
     ]);
+    // 2.1.102 (M17 fpcgjowg): a file brought back after its `delete` row is a
+    // `create`, so the restore of b.md under the moved-away path is one too.
     expect(rows('b.md').map((r) => [r.op, r.operation_id])).toEqual([
       ['create', null],
       ['delete', opId],
-      ['update', opId],
+      ['create', opId],
     ]);
     // The refused write left nothing.
     expect(rows('c.md').map((r) => r.operation_id)).toEqual([null]);
