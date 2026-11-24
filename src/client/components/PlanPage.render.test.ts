@@ -173,7 +173,10 @@ const LONG_BODY =
 const server = {
   file: '',
   hash: 'h1',
-  /** One `file_version` row per content save. */
+  /**
+   * One `file_version` row per content save that changes the body (2.1.102, the
+   * content axis of the `plans` root: a header-only write adds none).
+   */
   versions: 3,
   /** The next content PUT fails with a plain 500 (not a conflict). */
   failPut: false,
@@ -181,6 +184,9 @@ const server = {
   applied: false,
   calls: [] as Array<{ method: string; url: string; body?: string }>,
 };
+
+/** The body of a plan file: everything after its frontmatter block. */
+const bodyOf = (file: string) => file.replace(/^---\n[\s\S]*?\n---\n/, '');
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -226,9 +232,9 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
         currentContent: server.file,
       });
     }
+    if (bodyOf(content) !== bodyOf(server.file)) server.versions += 1;
     server.file = content;
     server.hash = `${server.hash}+`;
-    server.versions += 1;
     return json(200, { data: { path: 'my-plan.md', hash: server.hash, frontmatter } });
   }
   return json(404, { error: { code: 'NOT_FOUND', message: url } });
@@ -417,7 +423,7 @@ describe('PlanPage (/plans/$slug) — the whole plan file, Save and the 409 bann
     expect(docText()).toBe(LONG_BODY);
     expect(lastBar()!.actions.map((a) => a.label)).toEqual(['Analyse plan', 'Run plan']);
 
-    // Dirty → Save / Discard; Save writes the whole file and makes a new version.
+    // Dirty → Save / Discard; Save writes the whole file, and a Save changing the content makes a new version.
     await type(editedBody());
     expect(lastBar()!.actions.map((a) => a.label)).toEqual(['Discard', 'Save', 'Analyse plan', 'Run plan']);
     await click(button('Save'));
@@ -524,6 +530,28 @@ describe('PlanPage (/plans/$slug) — the whole plan file, Save and the 409 bann
     expect(button('Save')).toBeNull();
     expect(puts()).toHaveLength(1);
     expect(server.file).toBe(foreign);
+  });
+
+  it('[entity:plan-page] a Save changing the content creates a new version (Plan v{N} moves), flipping `applied` does not (2.1.102)', async () => {
+    await render();
+    const header = () => host.querySelector('header')!;
+    expect(header().textContent).toContain('Plan v3');
+
+    // A Save that changes the content: a new version, the badge moves to v4.
+    await type(editedBody());
+    await click(button('Save'));
+    expect(puts()).toHaveLength(1);
+    expect(server.versions).toBe(4);
+    expect(header().textContent).toContain('Plan v4');
+
+    // The applied toggle writes the header only: no new version, the badge stays v4.
+    const toggle = Array.from(header().querySelectorAll('button')).find((b) => b.textContent?.includes('pending'));
+    await click(toggle ?? null);
+    expect(server.calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+    expect(header().textContent).toContain('applied ✅');
+    expect(server.versions).toBe(4);
+    expect(header().textContent).toContain('Plan v4');
+    expect(header().textContent).not.toContain('Plan v5');
   });
 
   it('[entity:plan-page] the conflict banner replaces an earlier failure\'s error, and Reload leaves no stale error behind', async () => {

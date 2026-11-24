@@ -43,21 +43,32 @@ export interface PlanToolsContext {
 
 
 /**
- * 2.1.26 — `update_plan`'s description, the `plan-tools-update-plan` and
- * `plan-tools-update-plan-explicit` records' text verbatim: one text for both
- * mounts (the records carry the same one). Only the schema differs — the
- * threadless mount requires `path`.
+ * `update_plan`'s description, the records' text verbatim. Only the schema
+ * differs between the mounts — the threadless one requires `path`.
+ *
+ * 2.1.102 — the two records no longer carry the same text. `plan-tools-update-plan`
+ * (thread mount) dropped "one `file_version` entry per call": a write that leaves
+ * the plan's body unchanged adds no version (M10 `jo0r7uh9` step 4, M17
+ * `cgtacwtx`). `plan-tools-update-plan-explicit` was not changed at 2.1.102 and
+ * still says it.
+ * ASSUMPTION:dev-1021 — each mount keeps its own record's text verbatim; the
+ * behaviour is the same on both (at most one version per call).
  */
-const UPDATE_PLAN_DESCRIPTION = [
+const updatePlanDescription = (versionClause: string): string => [
   "Create or update the deployment plan attached to this thread.",
   "EXACTLY ONE of three variants per call, else INVALID_ARGUMENT: `content` — the complete markdown, create-or-replace; `textEdits` — literal find/replaceWith counted over the WHOLE plan; `edits` — a section batch by `anchor` (from get_plan), several actions per anchor.",
   "Batch actions: `replace` (OWN body), `append` (end of OWN body) and `insert_after` (after the subtree) take `content`; `delete` (subtree, heading, anchor) takes nothing; `edit` takes `textEdits`, counted inside the subtree alone; `rename` takes `heading`: the heading line alone, level and anchor kept. Wrong fields for an action, an invalid `rename` heading, or a `content` heading at or above the section's level in `replace`/`append`: INVALID_ARGUMENT for the whole batch. No `dropAnchors`, no ANCHOR_LOSS; each row's `droppedAnchors` names what went.",
   "The batch is TRANSACTIONAL and order-independent. `find` is matched on the plan as read. A `replace` carrying an existing subsection's anchor is INVALID_ARGUMENT. Anchors only: unknown → SECTION_NOT_FOUND, duplicated → AMBIGUOUS_ANCHOR.",
-  "FIRST call in a thread: `title` REQUIRED (creates the file, slug immutable), else MISSING_TITLE; on an empty plan only `content` succeeds. Otherwise `expectedHash` is REQUIRED — the WHOLE plan's hash; missing → INVALID_ARGUMENT, stale → PLAN_CONFLICT (409) with the current hash. One `changeSummary`, one `file_version` entry per call.",
+  `FIRST call in a thread: \`title\` REQUIRED (creates the file, slug immutable), else MISSING_TITLE; on an empty plan only \`content\` succeeds. Otherwise \`expectedHash\` is REQUIRED — the WHOLE plan's hash; missing → INVALID_ARGUMENT, stale → PLAN_CONFLICT (409) with the current hash. ${versionClause}`,
   "Returns { path, version, hash, results }: a row per element in input order, { anchor, action, affectedAnchors, droppedAnchors, replacements?, previousHeading? }; whole-plan variants: one row, null `anchor` and `action`. Content does not come back.",
   "IDEMPOTENT: `content`, `replace`, `rename` (not a `replace` adding a deeper heading). `delete` repeated → SECTION_NOT_FOUND, `edit`/`textEdits` → FIND_NOT_FOUND, `append`/`insert_after` duplicate.",
   "Use in plan_mode or when asked for a plan. It cannot change `applied` — use `mark_plan_applied`.",
 ].join('\n');
+
+/** `plan-tools-update-plan` at 2.1.102. */
+const UPDATE_PLAN_DESCRIPTION = updatePlanDescription('One `changeSummary` per call.');
+/** `plan-tools-update-plan-explicit` (unchanged at 2.1.102). */
+const UPDATE_PLAN_EXPLICIT_DESCRIPTION = updatePlanDescription('One `changeSummary`, one `file_version` entry per call.');
 
 export function buildPlanToolsServer(
   ctx: PlanToolsContext,
@@ -236,7 +247,7 @@ export function buildPlanToolsServer(
 
   const updatePlan = mcpTool(
     'update_plan',
-    UPDATE_PLAN_DESCRIPTION,
+    explicit ? UPDATE_PLAN_EXPLICIT_DESCRIPTION : UPDATE_PLAN_DESCRIPTION,
     {
       ...pathParam,
       content: z

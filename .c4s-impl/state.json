@@ -1,5 +1,5 @@
 {
-  "iteration": 20,
+  "iteration": 25,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -36,7 +36,7 @@
         "u3-plans",
         "u4-briefs-patches"
       ],
-      "startCommit": null
+      "startCommit": "2a2a19b21"
     }
   ],
   "units": [
@@ -639,13 +639,39 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u3-plans",
+          "layers": [
+            "M10-service",
+            "MCP-tools",
+            "systemPrompt",
+            "L1",
+            "L5",
+            "L7"
+          ],
+          "slugs": [
+            "plan-tools-update-plan",
+            "plan-page",
+            "m10-requires-m36",
+            "ac-mark-plan-applied-nie-doklada-wpisu-d",
+            "ac-powtorzenie-tego-samego-zapisu-calej",
+            "ac-zdarzenie-plan-updated-emitowane-po-p",
+            "ac-update-plan-content-zapisuje-podana-t"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "2a2a19b21",
+      "baseCommit": "2a2a19b21",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

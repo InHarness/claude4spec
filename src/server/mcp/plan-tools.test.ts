@@ -836,7 +836,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(planEvents()).toEqual([]);
   });
 
-  it('[entity:plan-tools-update-plan] plan-tools · update_plan (thread mount): the record\'s name, description, its six parameters (no path), no hints — the create branch: a blank title MISSING_TITLE, the file named from the title\'s slug (`plan` when empty), a taken one suffixed -2, a `create` version, the plan pinned, expectedHash unchecked; an existing plan: a missing hash INVALID_ARGUMENT, a stale one PLAN_CONFLICT with the current hash, title without effect; one version per call, then `plan:updated`', async () => {
+  it('[entity:plan-tools-update-plan] plan-tools · update_plan (thread mount): the record\'s name, description, its six parameters (no path), no hints — the create branch: a blank title MISSING_TITLE, the file named from the title\'s slug (`plan` when empty), a taken one suffixed -2, a `create` version, the plan pinned, expectedHash unchecked; an existing plan: a missing hash INVALID_ARGUMENT, a stale one PLAN_CONFLICT with the current hash, title without effect; at most one version per call — none when the body did not change, `version` then the last one — then `plan:updated`', async () => {
     expectToolMatchesToolRecord(await declOf('thread', 'update_plan'), PLAN_TOOL_RECORDS['plan-tools-update-plan']!);
 
     // The variant is settled before anything else: two variants → INVALID_ARGUMENT, no file.
@@ -886,6 +886,85 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
     expect(await fileOf('clash-2.md')).toMatch(/title: Clash\n/);
     expect(pageVersions.listVersions('clash-2.md', service.rootId)).toHaveLength(2);
     expect(planEvents()).toEqual([expect.objectContaining({ kind: 'plan:updated', planPath: 'clash-2.md', version: 2, changedBy: 'agent' })]);
+
+    // 2.1.102 — the returned `version` is the one written or, when the write left
+    // the body as it was, the last one: the same body again adds no row.
+    const settled = (await call(internal, 'get_plan', {})).body.plan.content as string;
+    events.length = 0;
+    const same = await call(internal, 'update_plan', { expectedHash: second.body.hash, content: settled, changeSummary: 'same' });
+    expect(same.isError).toBe(false);
+    expect(same.body).toMatchObject({ path: 'clash-2.md', version: 2, hash: second.body.hash });
+    expect(pageVersions.listVersions('clash-2.md', service.rootId)).toHaveLength(2);
+    expect(planEvents()).toEqual([expect.objectContaining({ kind: 'plan:updated', planPath: 'clash-2.md', version: 2, changedBy: 'agent' })]);
+  });
+
+  // ── 2.1.102 criteria: a plan write adds a version only when the body changed ──
+
+  it('[ac:ac-powtorzenie-tego-samego-zapisu-calej] repeating the same whole-content write of a plan adds no entry to its version history', async () => {
+    const created = await pinPlanToT1();
+    const first = await call(internal, 'update_plan', { expectedHash: created.hash, content: '## Gamma\n\ngamma body\n', changeSummary: 'first' });
+    expect(first.isError).toBe(false);
+    expect(first.body.version).toBe(2);
+    // The body as it now stands (anchors injected by the first write) is the write to repeat.
+    const settled = (await call(internal, 'get_plan', {})).body.plan.content as string;
+    const again = await call(internal, 'update_plan', { expectedHash: first.body.hash, content: settled, changeSummary: 'again' });
+    expect(again.isError).toBe(false);
+    const history = (await call(internal, 'list_plan_versions', {})).body.versions as Array<{ version: number }>;
+    const rows = versionRowCount();
+
+    // The same write, repeated: the file stays byte for byte, the history does not grow.
+    const bytes = await fileOf(created.path);
+    const repeat = await call(internal, 'update_plan', { expectedHash: again.body.hash, content: settled, changeSummary: 'repeat' });
+    expect(repeat.isError).toBe(false);
+    expect(repeat.body.hash).toBe(again.body.hash);
+    expect(await fileOf(created.path)).toBe(bytes);
+    expect(versionRowCount()).toBe(rows);
+    expect((await call(internal, 'list_plan_versions', {})).body.versions).toEqual(history);
+    // The tool answers the last version, not a new one.
+    expect(repeat.body.version).toBe(history[history.length - 1]!.version);
+    expect(repeat.body.version).toBe(again.body.version);
+    expect(pageVersions.listVersions(created.path, service.rootId)).toHaveLength(history.length);
+  });
+
+  it('[ac:ac-mark-plan-applied-nie-doklada-wpisu-d] mark_plan_applied adds no entry to the plan\'s version history', async () => {
+    const created = await pinPlanToT1();
+    const edited = await call(internal, 'update_plan', { expectedHash: created.hash, content: '## Delta\n\ndelta body\n', changeSummary: 'edit' });
+    expect(edited.body.version).toBe(2);
+    const history = (await call(internal, 'list_plan_versions', {})).body.versions;
+    const rows = versionRowCount();
+
+    // Thread mount.
+    expect((await call(internal, 'mark_plan_applied', { applied: true })).body).toEqual({ path: created.path, applied: true });
+    expect(await fileOf(created.path)).toMatch(/applied: true/);
+    expect(versionRowCount()).toBe(rows);
+    expect((await call(internal, 'list_plan_versions', {})).body.versions).toEqual(history);
+
+    // Explicit mount, on a plan the user set back to pending in the UI.
+    await service.updateFrontmatter({ path: created.path, patch: { applied: false }, changedBy: 'user', threadId: null });
+    expect(versionRowCount()).toBe(rows);
+    expect((await call(external, 'mark_plan_applied', { path: created.path, applied: true })).body).toEqual({ path: created.path, applied: true });
+    expect(await fileOf(created.path)).toMatch(/applied: true/);
+    expect(versionRowCount()).toBe(rows);
+    expect((await call(external, 'list_plan_versions', { path: created.path })).body.versions).toEqual(history);
+    expect((await call(internal, 'get_plan', {})).body.plan.currentVersion).toBe(2);
+  });
+
+  it('[ac:ac-zdarzenie-plan-updated-emitowane-po-p] the `plan:updated` event emitted after `applied` is flipped carries the version number from before the flip', async () => {
+    const created = await pinPlanToT1();
+    const edited = await call(internal, 'update_plan', { expectedHash: created.hash, content: '## Epsilon\n\nepsilon body\n', changeSummary: 'edit' });
+    const edited2 = await call(internal, 'update_plan', { expectedHash: edited.body.hash, content: '## Epsilon\n\nepsilon body, again\n', changeSummary: 'edit 2' });
+    expect(edited2.body.version).toBe(3);
+
+    // Flipped on by the agent: the event carries v3, the version before the flip.
+    events.length = 0;
+    await call(internal, 'mark_plan_applied', { applied: true });
+    expect(planEvents()).toEqual([{ kind: 'plan:updated', planPath: created.path, threadId: 't-1', version: 3, changedBy: 'agent' }]);
+
+    // Flipped back off by the user (the header toggle's route): still v3.
+    events.length = 0;
+    await service.updateFrontmatter({ path: created.path, patch: { applied: false }, changedBy: 'user', threadId: null });
+    expect(planEvents()).toEqual([{ kind: 'plan:updated', planPath: created.path, threadId: null, version: 3, changedBy: 'user' }]);
+    expect(pageVersions.listVersions(created.path, service.rootId)).toHaveLength(3);
   });
 
   it('[entity:plan-tools-update-plan-explicit] plan-tools · update_plan (explicit): the record\'s name, description, `path` (required) + the six parameters, no hints — an empty path INVALID_ARGUMENT with a list_plans hint, a path with no plan PLAN_NOT_FOUND listing the project\'s plans before any write, no create branch (title without effect, never MISSING_TITLE), `{ path, version, hash, results }`', async () => {

@@ -782,10 +782,12 @@ export class PlanService {
 
   /**
    * The write tail every plan write shares: suppress the watcher, write, capture
-   * ONE `file_version` row, re-index.
+   * AT MOST ONE `file_version` row, re-index.
    *
-   * One row per CALL, not per edit — a batch touching five sections is one
-   * version carrying one `changeSummary`, because it is one act.
+   * At most one row per CALL, not per edit — a batch touching five sections is
+   * one version carrying one `changeSummary`, because it is one act. A write that
+   * leaves the plan's body as it was adds none (2.1.102, M10 `jo0r7uh9` step 4,
+   * M17 `cgtacwtx`).
    */
 
   /**
@@ -832,9 +834,13 @@ export class PlanService {
    *
    * 2.1.14 (M10 jo0r7uh9 step 4, m10ws000): the file goes through the primitive
    * with the phase chain switched off ({@link writeBytes}), then the service
-   * itself calls `recordVersion` with the caller's `changeSummary` — ONE row per
-   * call. Every caller broadcasts `plan:updated` only after this returns, with
-   * the version just recorded (step 5): file → version → broadcast.
+   * itself calls `recordVersion` with the caller's `changeSummary` — at most ONE
+   * row per call. `recordVersion` compares on the content axis of the `plans`
+   * root (u1): a write whose body equals the last version's — the same content
+   * repeated, a header-only change — adds no row. Every caller broadcasts
+   * `plan:updated` only after this returns, with the version just recorded or,
+   * when no row was added, the last one (step 5): file → version → broadcast.
+   * The same number is what `update_plan` returns as `version`.
    */
   private async persistRaw(args: {
     planPath: string;
