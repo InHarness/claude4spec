@@ -8,12 +8,16 @@
  * `OPERATION_RULES`.
  *
  * The catalog is an axis apart from the mediation class: a row here may be
- * `direct` with an agentic channel (`release_create`, `mark_plan_applied`). The
+ * `direct` with an agentic channel (`release_create`, `accept_shadow`). The
  * tag takes no tool away from an agent — only a profile's operation set does
  * (M43 `l3media0`, point 1) —; it says an agent does not use or approve it
  * without a human.
  *
- * Not in the catalog: `mark_patch_applied` (2.1.74, M23 `m23pctx1`) — it
+ * Not in the catalog: `mark_plan_applied` and `mark_brief_implemented` (2.1.101,
+ * M43 `rp99fpc1`: the second premise narrowed to a shadow accept) — marking a
+ * plan applied or a brief implemented declares the result of the executor's
+ * own work, so triggering it is no human's decision. Nor
+ * `mark_patch_applied` (2.1.74, M23 `m23pctx1`) — it
  * declares the outcome of the patch thread's own work, the thread whose one task
  * is folding that patch in, not someone else's work; the patch thread's agent
  * sets it whether the thread was opened from the UI button, by a turn command
@@ -32,7 +36,7 @@
 export type HumanDecisionPremise =
   /** Freezes or replaces the state of the specification others see (a release, a release restore). */
   | 'freezes-or-replaces-shared-state'
-  /** Marks someone else's work as done or accepted (a plan, a brief; a shadow accept). */
+  /** Marks someone else's work as done or accepted (a shadow accept; 2.1.101: no longer a plan or a brief). */
   | 'marks-others-work'
   /** No catalog operation undoes its effect. */
   | 'irreversible';
@@ -43,8 +47,6 @@ export const HUMAN_DECISION_OPERATIONS: Readonly<Record<string, HumanDecisionPre
   release_update: 'freezes-or-replaces-shared-state',
   release_restore: 'freezes-or-replaces-shared-state',
   accept_shadow: 'marks-others-work',
-  mark_plan_applied: 'marks-others-work',
-  mark_brief_implemented: 'marks-others-work',
   delete_thread: 'irreversible',
   // 2.1.97 (M56 `9mtcf3y0`): no catalog operation restores a deleted shadow ref.
   reject_shadow: 'irreversible',

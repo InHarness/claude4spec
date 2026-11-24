@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 4,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -10,7 +10,7 @@
         "u2-m10-oznaczenie-planu-w-runie",
         "u3-m21-kanaly-oznaczenia-briefu"
       ],
-      "startCommit": null
+      "startCommit": "a367d1732a1d32a44f9c3a424f936783734d3cb1"
     },
     {
       "n": 2,
@@ -143,13 +143,30 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u1-m43-katalog-decyzji-czlowieka/p1-l3-l3",
+          "layers": [
+            "L3"
+          ],
+          "slugs": [
+            "ac-rekord-mark-plan-applied-nie-nosi-tag",
+            "ac-rekord-mark-brief-implemented-nie-nos",
+            "ac-rekord-mark-plan-applied-nosi-tag-dec"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "a367d1732a1d32a44f9c3a424f936783734d3cb1",
+      "baseCommit": "a367d1732a1d32a44f9c3a424f936783734d3cb1",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
@@ -209,7 +226,22 @@
       "dependsOn": [],
       "wave": 1,
       "status": "pending",
-      "portions": [],
+      "portions": [
+        {
+          "name": "u2-m10-oznaczenie-planu-w-runie/p1-l3-l3",
+          "layers": [
+            "L3"
+          ],
+          "slugs": [
+            "mark-plan-applied"
+          ],
+          "status": "pending",
+          "rounds": 0,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
       "startCommit": null,
       "baseCommit": null,
       "rounds": {
@@ -286,7 +318,24 @@
       "dependsOn": [],
       "wave": 1,
       "status": "pending",
-      "portions": [],
+      "portions": [
+        {
+          "name": "u3-m21-kanaly-oznaczenia-briefu/p1-l2-l14",
+          "layers": [
+            "L2",
+            "L3",
+            "L14"
+          ],
+          "slugs": [
+            "mark-brief-implemented"
+          ],
+          "status": "pending",
+          "rounds": 0,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
       "startCommit": null,
       "baseCommit": null,
       "rounds": {

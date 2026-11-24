@@ -2391,8 +2391,6 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
   const TAGGED: Record<string, string> = {
     'accept-shadow': 'accept_shadow',
     'delete-thread': 'delete_thread',
-    'mark-brief-implemented': 'mark_brief_implemented',
-    'mark-plan-applied': 'mark_plan_applied',
     'reject-shadow': 'reject_shadow',
     'release-create': 'release_create',
     'release-restore': 'release_restore',
@@ -2410,9 +2408,24 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     });
   }
 
-  it('[ac:ac-rekord-mark-plan-applied-nosi-tag-dec] the mark_plan_applied record carries the tag decyzja-czlowieka', () => {
-    expect(CATALOG.require('mark_plan_applied').tags).toContain('decyzja-czlowieka');
-    expect(CATALOG.listTagged(HUMAN_DECISION_TAG).map((op) => op.name)).toContain('mark_plan_applied');
+  // 2.1.101 (M43 `rp99fpc1`): the second premise narrowed to a shadow accept — marking a plan applied
+  // or a brief implemented left the catalog; the retired criterion that mark_plan_applied carries the tag is inverted below.
+  it('[ac:ac-rekord-mark-plan-applied-nie-nosi-tag] the mark_plan_applied record does not carry the tag decyzja-czlowieka', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('mark_plan_applied');
+    expect(op.tags ?? []).not.toContain(HUMAN_DECISION_TAG);
+    expect(op.tags).toBeUndefined();
+    expect(Object.hasOwn(HUMAN_DECISION_OPERATIONS, 'mark_plan_applied')).toBe(false);
+    expect(CATALOG.listTagged(HUMAN_DECISION_TAG).map((o) => o.name)).not.toContain('mark_plan_applied');
+  });
+
+  it('[ac:ac-rekord-mark-brief-implemented-nie-nos] the mark_brief_implemented record does not carry the tag decyzja-czlowieka', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('mark_brief_implemented');
+    expect(op.tags ?? []).not.toContain(HUMAN_DECISION_TAG);
+    expect(op.tags).toBeUndefined();
+    expect(Object.hasOwn(HUMAN_DECISION_OPERATIONS, 'mark_brief_implemented')).toBe(false);
+    expect(CATALOG.listTagged(HUMAN_DECISION_TAG).map((o) => o.name)).not.toContain('mark_brief_implemented');
   });
 
   it('[ac:ac-rekord-release-create-nosi-tag-decyzj] the release_create record carries the tag decyzja-czlowieka', () => {
@@ -2437,8 +2450,8 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
           expect(op.sideEffects, op.name).toContain('db');
           break;
         case 'marks-others-work':
-          // Marks a plan, a brief as done, or accepts a shadow (2.1.74: no longer a patch).
-          expect(op.name, op.name).toMatch(/^(mark_(plan_applied|brief_implemented)|accept_shadow)$/);
+          // Accepts a shadow (2.1.74: no longer a patch; 2.1.101: no longer a plan or a brief).
+          expect(op.name, op.name).toBe('accept_shadow');
           break;
         case 'irreversible': {
           // No catalog operation undoes it: it is declared destructive and nothing restores what it removed.
