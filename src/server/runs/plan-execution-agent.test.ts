@@ -81,9 +81,9 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
   const planCommand = lines.find((l) => l.startsWith('- With a plan:'))!.split('`')[1]!;
   const promptCommand = lines.find((l) => l.startsWith('- With a prompt:'))!.split('`')[1]!;
 
-  /** The forbidden list of a `do not perform the operations: <list>.` sentence, name by name. */
+  /** The forbidden list of a `do(es) not perform these/the operations: <list>.` sentence, name by name. */
   const forbiddenIn = (text: string): string[] => {
-    const m = /do not perform (?:these|the) operations: ([^.]+)\./i.exec(text);
+    const m = /do(?:es)? not perform (?:these|the) operations: ([^.]+)\./i.exec(text);
     expect(m, text).not.toBeNull();
     return m![1]!.split(',').map((n) => n.trim());
   };
