@@ -3,6 +3,7 @@ import { bodyOf } from '../lib/artifact-frontmatter.js';
 import { patchesApi, toPatchArtifactView, type PatchDetailResponse } from '../lib/patches-api.js';
 import { beginOwnWrite } from '../lib/own-writes.js';
 import { artifactThreadsKey } from './useArtifactThreads.js';
+import { artifactVersionsKey } from './useArtifactVersions.js';
 
 const keys = {
   list: (brief?: string, applied?: boolean) =>
@@ -59,6 +60,9 @@ export function useUpdatePatchContent(patchPath: string) {
       // Not a duplicate of the watcher: a body-only save broadcasts nothing, and
       // the list's "modified …" follows the file's `updatedAt`.
       qc.invalidateQueries({ queryKey: ['patches', 'list'] });
+      // 2.1.102 — a body save is what adds an entry to the History tab (the
+      // `applied` flip adds none), as in `useUpdateBriefContent`.
+      qc.invalidateQueries({ queryKey: artifactVersionsKey('patch', patchPath) });
     },
   });
 }

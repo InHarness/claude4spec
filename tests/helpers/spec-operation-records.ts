@@ -6,7 +6,8 @@
  * `narzedzia` (mcp-tool slugs per agentic channel). 2.1.27 changed two of them:
  * `create-page` gained INVALID_ARGUMENT, `move-page` swapped VALIDATION for
  * NOT_IMPLEMENTED. 2.1.89 added ROOT_NOT_WRITABLE to `create-page`, `update-page`,
- * `delete-page` and `move-page` (a root of a kind with `zapis = nie`). The whole-catalogue tests in
+ * `delete-page` and `move-page` (a root of a kind with `zapis = nie`). 2.1.102 dropped `db` from the
+ * `efekty` of `mark-brief-implemented` and `mark-patch-applied`. The whole-catalogue tests in
  * `src/server/operations/catalog.test.ts` hold every row against this list.
  *
  * `CATALOGUE_TOOL_RECORDS` resolves every slug a record's `narzedzia` names to
@@ -907,7 +908,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     mcp: 'n/a',
     rest: 'direct',
     powody: { internal: 'operacja deklaruje fakt o kodzie w repozytorium docelowym, którego wątek nie widzi, więc serwer briefu celowo jej nie niesie; znacznik ustawia implementer w terminalu albo użytkownik w UI', mcp: 'serwer zewnętrzny nie niesie narzędzia: znacznik ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI, a połączenie zewnętrzne w profilu `brief` widzi tylko odczyt, edycję i wersje briefu' },
-    efekty: ['plik', 'db', 'ui-notify'],
+    efekty: ['plik', 'ui-notify'],
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
@@ -924,7 +925,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     mcp: 'n/a',
     rest: 'direct',
     powody: { cli: 'jedyny realny wołający kończy wdrożenie patcha w wątku, nie w terminalu', mcp: 'deklarację wdrożenia składa wątek, który patch stosuje; kanał `mcp` nie ma wątku zakotwiczonego w patchu' },
-    efekty: ['plik', 'db', 'ui-notify'],
+    efekty: ['plik', 'ui-notify'],
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],

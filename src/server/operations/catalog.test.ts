@@ -2293,7 +2293,7 @@ describe('the 2.1.47 accept_shadow row', () => {
  * `brief-tools` tool on both mounts in `src/server/mcp/brief-tools.test.ts`.
  */
 describe('the 2.1.101 mark_brief_implemented row', () => {
-  it('[entity:mark-brief-implemented] mark_brief_implemented: project, direct, brief class, internal n/a and mcp n/a with the record\'s reasons, cli direct (cliCommands: c4s mark-brief-implemented), rest direct (restEndpoints: PATCH frontmatter), no internalTools/mcpTools renderings, no via, effects file+db+ui-notify, idempotent, content n/a, input `path` (required) + `implemented`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER once each, rules echo-free + error-code-once + explicit-addressing + operation-only-write, no tag decyzja-czlowieka', () => {
+  it('[entity:mark-brief-implemented] mark_brief_implemented: project, direct, brief class, internal n/a and mcp n/a with the record\'s reasons, cli direct (cliCommands: c4s mark-brief-implemented), rest direct (restEndpoints: PATCH frontmatter), no internalTools/mcpTools renderings, no via, effects file+ui-notify (2.1.102: no db), idempotent, content n/a, input `path` (required) + `implemented`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER once each, rules echo-free + error-code-once + explicit-addressing + operation-only-write, no tag decyzja-czlowieka', () => {
     registerCoreOperations();
     const op = CATALOG.require('mark_brief_implemented');
     expect(op.scope).toBe('project');
@@ -2316,7 +2316,9 @@ describe('the 2.1.101 mark_brief_implemented row', () => {
     expect(op.renderings).toBeUndefined();
     // `cliCommands: [mark-brief-implemented]` — the c4s contribution renders this operation.
     expect(markBriefImplementedCommand).toMatchObject({ name: 'mark-brief-implemented', operation: 'mark_brief_implemented' });
-    expect([...op.sideEffects].sort()).toEqual(['db', 'file', 'ui-notify']);
+    // 2.1.102 — `efekty: [plik, ui-notify]`: the flag flip adds no version row, so no `db`.
+    expect([...op.sideEffects].sort()).toEqual(['file', 'ui-notify']);
+    expect(op.sideEffects).not.toContain('db');
     expect(op.idempotent).toBe(true);
     expect(op.contentInput).toBe('n/a');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'path']);
@@ -2522,7 +2524,7 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     }
   });
 
-  it('[entity:mark-patch-applied] the row mark_patch_applied carries no tag decyzja-czlowieka (2.1.74, M23 m23pctx1) and keeps its record\'s fields', () => {
+  it('[entity:mark-patch-applied] the row mark_patch_applied carries no tag decyzja-czlowieka (2.1.74, M23 m23pctx1) and keeps its record\'s fields: rest direct (restEndpoints: PATCH frontmatter, no restVia), effects file+ui-notify without db (2.1.102)', () => {
     registerCoreOperations();
     const op = CATALOG.require('mark_patch_applied');
     // Out of the human-decision catalog: the flag declares the patch thread's own work, not someone else's.
@@ -2537,7 +2539,11 @@ describe('the human-decision tag (M43 rp99fpc1)', () => {
     expect(op.channels.cli).toEqual(na('jedyny realny wołający kończy wdrożenie patcha w wątku, nie w terminalu'));
     expect(op.channels.mcp).toEqual(na('deklarację wdrożenia składa wątek, który patch stosuje; kanał `mcp` nie ma wątku zakotwiczonego w patchu'));
     expect(op.idempotent).toBe(true);
-    expect(op.sideEffects).toEqual(['file', 'db', 'ui-notify']);
+    // 2.1.102 — `rest: direct` on the generic frontmatter route; the former `via` is gone.
+    expect(op.channels.rest).toEqual(direct());
+    for (const channel of ['internal', 'cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind).not.toBe('via');
+    // 2.1.102 — `efekty: [plik, ui-notify]`: frontmatter only, no version row, so no `db`.
+    expect(op.sideEffects).toEqual(['file', 'ui-notify']);
     expect(op.errorCodes).toEqual(['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER']);
     expect(op.rules?.map((r) => r.id)).toEqual(['echo-free', 'error-code-once', 'explicit-addressing', 'operation-only-write']);
     expect(op.renderings?.internal).toEqual(['patch-tools.mark_patch_applied']);

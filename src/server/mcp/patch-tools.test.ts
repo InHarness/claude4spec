@@ -21,7 +21,8 @@ import { registerCoreOperations } from '../operations/core-operations.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { createPatch } from '../services/patch-write.js';
-import { expectPatchOperationRecord } from '../../../tests/helpers/patch-tool-records.js';
+import { expectPatchOperationRecord, PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
+import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-records.js';
 
 /**
  * 2.1.4 (M23) — `patch-tools`, the patch thread's own server: `get_patch` and
@@ -39,6 +40,8 @@ describe('patch-tools (thread-bound)', () => {
   let client: Client;
   let service: PatchService;
   let broadcast: ReturnType<typeof vi.fn>;
+  let versions: FileVersionService;
+  let patchesSerializer: FileSerializer;
 
   async function connect(patchPath = 'p.md') {
     const { server } = buildPatchToolsServer({ threadId: 't-1', patchPath, patchService: service });
@@ -56,14 +59,15 @@ describe('patch-tools (thread-bound)', () => {
     const runtime = new FileWatchRuntime({ fsEvents: false });
     runtime.mountSource({ source: artifactSource('patch'), dir: patchesPages.root, scope: 'context:test' });
     const watch = runtime.scoped('context:test');
-    const patchesSerializer = new FileSerializer(patchesPages);
+    patchesSerializer = new FileSerializer(patchesPages);
+    versions = new FileVersionService(db, patchesSerializer);
     broadcast = vi.fn();
     const ws: WsEmitter = { broadcast };
     service = new PatchService({
       patchesPages,
       patchesWatcher: boundWriter(watch, artifactSource('patch')),
       patchesSerializer,
-      pageVersions: new FileVersionService(db, patchesSerializer),
+      pageVersions: versions,
       chatService: new ChatService(db),
       frontmatterIndexer: new PagesFrontmatterIndexer(
         new Map([[systemRootId('patches'), patchesPages]]),
@@ -90,6 +94,10 @@ describe('patch-tools (thread-bound)', () => {
 
   const versionCount = (p: string) =>
     (db.prepare(`SELECT COUNT(*) AS n FROM file_version WHERE path = ?`).get(p) as { n: number }).n;
+
+  /** Gives a patch on disk its first history row (`create`, as the disk watcher records it). */
+  const versionPatch = (p: string) =>
+    versions.recordVersion(p, 'create', 'filesystem', undefined, patchesSerializer, systemRootId('patches'));
 
   it('mounts exactly get_patch and mark_patch_applied; get_patch is readOnly', async () => {
     const { tools } = await client.listTools();
@@ -190,7 +198,7 @@ describe('patch-tools (thread-bound)', () => {
     }
   });
 
-  it('mark_patch_applied sets applied: true on the thread\'s patch, records a version and notifies', async () => {
+  it('mark_patch_applied sets applied: true on the thread\'s patch and notifies; on a patch with no history row yet the write records its `create`', async () => {
     const res = await call('mark_patch_applied', { applied: true });
     expect(res.isError).toBe(false);
     expect(res.body).toEqual({ path: 'p.md', applied: true });
@@ -258,6 +266,78 @@ describe('patch-tools (thread-bound)', () => {
     expect(await fs.readFile(path.join(cwd, 'patches', 'done.md'), 'utf-8')).toBe(before);
     expect(versionCount('done.md')).toBe(0);
     expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  /**
+   * 2.1.102 — the `patch-tools-mark-patch-applied` record: name, description,
+   * params and hints unchanged; its `logic` no longer routes the write through
+   * version capture — the write touches only the frontmatter (no version row on
+   * a patch with a history), is idempotent and refuses `false`. Result: the path
+   * and the value set, no content.
+   */
+  it('[entity:patch-tools-mark-patch-applied] patch-tools · mark_patch_applied: the record\'s name, description, `applied` (required) + `path` (optional), no hints — `{ path, applied }` without content, frontmatter only and no version row, a repeat a no-op, `false` refused', async () => {
+    const record = PATCH_TOOL_RECORDS['patch-tools-mark-patch-applied'];
+    expect(record).toBeDefined();
+    const declared = buildPatchToolsServer({ threadId: 't-1', patchPath: 'p.md', patchService: service }).tools;
+    expectToolMatchesToolRecord(declared.find((t) => t.name === 'mark_patch_applied'), record!);
+
+    await versionPatch('p.md');
+    const bodyBefore = (await service.getPatch('p.md', { full: true })).body;
+    const res = await call('mark_patch_applied', { applied: true });
+    expect(res.isError).toBe(false);
+    // The path and the value set — no content of the patch.
+    expect(res.body).toEqual({ path: 'p.md', applied: true });
+    expect(JSON.stringify(res.raw)).not.toContain('line A');
+    // Only the frontmatter is written; the history does not grow.
+    const after = await service.getPatch('p.md', { full: true });
+    expect(after.frontmatter.applied).toBe(true);
+    expect(after.body).toBe(bodyBefore);
+    expect(versionCount('p.md')).toBe(1);
+    // Idempotent: no write, no event.
+    const settled = await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8');
+    const events = broadcast.mock.calls.length;
+    expect((await call('mark_patch_applied', { applied: true })).isError).toBe(false);
+    expect(await fs.readFile(path.join(cwd, 'patches', 'p.md'), 'utf-8')).toBe(settled);
+    expect(broadcast.mock.calls.length).toBe(events);
+    // `false` from the agent channel is refused, pointing at the UI.
+    const unmark = await call('mark_patch_applied', { applied: false });
+    expect(unmark.isError).toBe(true);
+    expect(JSON.stringify(unmark.raw)).toMatch(/UI/);
+  });
+
+  /**
+   * 2.1.102 (M23 `m23mcp01`, M36 `m10appl1`) — the flag lives in the header,
+   * and the `patches` version axis is content-only: flipping `applied` on a
+   * patch that already has a history adds no row to it, whatever the channel
+   * (the thread's own patch, or an explicit `path`). The body stays byte for byte.
+   */
+  it('[ac:ac-mark-patch-applied-nie-doklada-wpisu] mark_patch_applied adds no entry to the patch\'s version history', async () => {
+    const first = await versionPatch('p.md');
+    expect(versionCount('p.md')).toBe(1);
+    const rowsBefore = versions.listVersions('p.md', systemRootId('patches'));
+    const bodyBefore = (await service.getPatch('p.md', { full: true })).body;
+
+    const res = await call('mark_patch_applied', { applied: true });
+    expect(res.isError).toBe(false);
+    expect(res.body).toEqual({ path: 'p.md', applied: true });
+    const after = await service.getPatch('p.md', { full: true });
+    // The flag did flip and the client was notified …
+    expect(after.frontmatter.applied).toBe(true);
+    expect(after.body).toBe(bodyBefore);
+    expect(broadcast).toHaveBeenCalledWith({ kind: 'patches:changed', path: 'p.md' });
+    // … and the history is exactly what it was: one row, the seeding `create`.
+    expect(versionCount('p.md')).toBe(1);
+    const rowsAfter = versions.listVersions('p.md', systemRootId('patches'));
+    expect(rowsAfter).toEqual(rowsBefore);
+    expect(rowsAfter.map((r) => r.version)).toEqual([first.version]);
+    expect(rowsAfter.map((r) => r.op)).toEqual(['create']);
+
+    // Same through an explicit `path` on a second versioned patch.
+    await fs.writeFile(path.join(cwd, 'patches', 'q.md'), patchFile(false, '# Q\n\nbody'), 'utf-8');
+    await versionPatch('q.md');
+    expect((await call('mark_patch_applied', { applied: true, path: 'q.md' })).isError).toBe(false);
+    expect((await service.getPatch('q.md')).frontmatter.applied).toBe(true);
+    expect(versionCount('q.md')).toBe(1);
   });
 
   it('a patch past the response budget keeps its whole body when marked applied', async () => {
@@ -371,7 +451,7 @@ describe('patch-tools (thread-bound)', () => {
     expect(cut.body.content).not.toContain('LAST LINE');
   });
 
-  it('[entity:mark-patch-applied] mark_patch_applied as its record declares it: project, direct, internal direct, cli/mcp n/a and rest direct with the record\'s reasons, file+db+ui-notify, idempotent, no content, addressed by `path`, codes PATCH_NOT_FOUND, INVALID_ARGUMENT, PATCH_INVALID_FRONTMATTER, rendered by patch-tools · mark_patch_applied (internal) — frontmatter only, through version capture, a repeat a no-op, an unknown path PATCH_NOT_FOUND, `false` INVALID_ARGUMENT, a non-patch file PATCH_INVALID_FRONTMATTER', async () => {
+  it('[entity:mark-patch-applied] mark_patch_applied as its record declares it: project, direct, internal direct, cli/mcp n/a and rest direct with the record\'s reasons, file+ui-notify (2.1.102: no db), idempotent, no content, addressed by `path`, codes PATCH_NOT_FOUND, INVALID_ARGUMENT, PATCH_INVALID_FRONTMATTER, rendered by patch-tools · mark_patch_applied (internal) — frontmatter only, no version added to a versioned patch, a repeat a no-op, an unknown path PATCH_NOT_FOUND, `false` INVALID_ARGUMENT, a non-patch file PATCH_INVALID_FRONTMATTER', async () => {
     const op = expectPatchOperationRecord({
       nazwa: 'mark_patch_applied',
       channels: {
@@ -380,7 +460,8 @@ describe('patch-tools (thread-bound)', () => {
         mcp: { kind: 'na', reason: 'deklarację wdrożenia składa wątek, który patch stosuje; kanał `mcp` nie ma wątku zakotwiczonego w patchu' },
         rest: { kind: 'direct' },
       },
-      efekty: ['file', 'db', 'ui-notify'],
+      // 2.1.102 — the record's `efekty` are `[plik, ui-notify]`: no version row, no `db`.
+      efekty: ['file', 'ui-notify'],
       idempotencja: true,
       opisTresci: 'n/a',
       kodyBledow: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
@@ -388,7 +469,9 @@ describe('patch-tools (thread-bound)', () => {
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'path']);
 
-    // Frontmatter only, through version capture (file + db + ui-notify).
+    // Frontmatter only (file + ui-notify): on a patch with a history the flip adds no version row.
+    await versionPatch('p.md');
+    expect(versionCount('p.md')).toBe(1);
     const bodyBefore = (await service.getPatch('p.md', { full: true })).body;
     expect((await call('mark_patch_applied', { applied: true, path: 'p.md' })).isError).toBe(false);
     const after = await service.getPatch('p.md', { full: true });

@@ -423,7 +423,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -540,7 +540,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -657,7 +657,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -805,7 +805,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>"
 `;
@@ -1015,7 +1015,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1121,7 +1121,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1231,7 +1231,7 @@ You do not know its conventions yet, and this block does not summarise them.
   2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
 </project_writing_skill>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="(initial)" to_release="0.2.0" implemented="true">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="(initial)" to_release="0.2.0">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1348,7 +1348,7 @@ This brief is SCOPED to specific page roots: adr. It does NOT cover the whole re
 - This scope does NOT include the base page root \`pages\`, so do not sweep in unrelated entity changes; include only entities relevant to the scoped pages above.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="adr">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1458,7 +1458,7 @@ You do not know its conventions yet, and this block does not summarise them.
   2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
 </project_writing_skill>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false">
+<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 

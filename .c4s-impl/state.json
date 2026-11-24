@@ -1,5 +1,5 @@
 {
-  "iteration": 25,
+  "iteration": 32,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -864,13 +864,49 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u4-briefs-patches/p1-l1-l16",
+          "layers": [
+            "L1",
+            "L2",
+            "L3",
+            "L4",
+            "L5",
+            "L13",
+            "L14",
+            "L16"
+          ],
+          "slugs": [
+            "brief-tools-update-brief",
+            "patch-tools-mark-patch-applied",
+            "mark-brief-implemented",
+            "mark-patch-applied",
+            "brief-page",
+            "patch-page",
+            "ac-mark-patch-applied-nie-doklada-wpisu",
+            "ac-c4s-mark-brief-implemented-nie-doklad",
+            "ac-c4s-mark-brief-implemented-przestawia",
+            "ac-prompt-watku-context-type-brief-nie-z",
+            "ac-zmiana-ciala-briefu-zapisana-z-ui-dok",
+            "ac-zmiana-ciala-briefu-zapisana-przez-ag",
+            "ac-zmiana-ciala-briefu-wprowadzona-z-dys",
+            "ac-ustawienie-implemented-true-przez-c4s",
+            "ac-wersjonowanie-briefu-reuse-uje-tabele"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "22e0212d1",
+      "baseCommit": "22e0212d1",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
       "jobs": []
     }

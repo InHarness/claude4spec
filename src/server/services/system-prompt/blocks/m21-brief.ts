@@ -64,6 +64,12 @@ function buildBriefScope(brief: Brief, roots: readonly Root[]): string | null {
  * 0.2.105 — address and frontmatter only. The body and its `hash` left the block
  * together: `get_brief` is the first and only reach for the content, and the
  * `expectedHash` of the first `update_brief` comes from that read.
+ *
+ * 2.1.102 (`ac-prompt-watku-context-type-brief-nie-z`) — the block no longer
+ * carries `implemented`: the flag is the implementer's or the user's fact about
+ * code the brief thread does not see, and the thread's prompt does not contain
+ * its value. ASSUMPTION:dev-1022 — the criterion wins over the `szablon-current-brief`
+ * template and M21 `s0i0ew6u`, which still list the flag (deviation filed).
  */
 function buildCurrentBrief(brief: Brief): string {
   const fm = brief.frontmatter;
@@ -76,7 +82,6 @@ function buildCurrentBrief(brief: Brief): string {
       // the agent must be able to read that branch off the attribute rather
       // than off its absence. Mirrors `from_release`'s `(initial)`.
       to_release: fm.to_release ?? '(unreleased)',
-      implemented: fm.implemented ? 'true' : 'false',
       ...(scopeRoots.length > 0 ? { roots: scopeRoots.join(', ') } : {}),
     })}>`,
     `The brief's content is NOT in this prompt — read it with get_brief.`,

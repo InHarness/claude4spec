@@ -1833,12 +1833,46 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     const out = build({ contextType: 'brief', brief });
     const block = out.slice(out.indexOf('<current_brief '), out.indexOf('</current_brief>') + '</current_brief>'.length);
     expect(block).toBe(
-      '<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" implemented="false" roots="adr">\n' +
+      '<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="adr">\n' +
         "The brief's content is NOT in this prompt — read it with get_brief.\n" +
         '</current_brief>',
     );
     expect(out).not.toContain('unique-brief-body');
     expect(out).not.toContain('brief-hash-123');
+  });
+
+  /**
+   * 2.1.102 (M21 edge) — the `implemented` flag is the implementer's or the
+   * user's declaration about code the brief thread does not see: the thread's
+   * prompt carries no value of it. The same brief with the flag at `true`, at
+   * `false` and without the key yields the same prompt, and nothing in it states
+   * the flag.
+   */
+  it('[ac:ac-prompt-watku-context-type-brief-nie-z] the prompt of a `context_type=\'brief\'` thread does not contain the value of the `implemented` flag', () => {
+    const briefWith = (implemented: boolean | undefined) =>
+      ({
+        path: '0-1-0-to-0-2-0.md',
+        frontmatter: {
+          type: 'brief',
+          from_release: '0.1.0',
+          to_release: '0.2.0',
+          ...(implemented === undefined ? {} : { implemented }),
+        },
+        body: 'body',
+        content: '---\ntype: brief\n---\nbody',
+        hash: 'h',
+      }) as unknown as SystemPromptInput['brief'];
+    const done = build({ contextType: 'brief', brief: briefWith(true) });
+    const pending = build({ contextType: 'brief', brief: briefWith(false) });
+    const absent = build({ contextType: 'brief', brief: briefWith(undefined) });
+    // The pinned brief is in the prompt (its identity block) …
+    expect(done).toContain('<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="0.2.0">');
+    // … but not its flag: no attribute, no `implemented: <value>` line, and the flag's value changes nothing.
+    for (const out of [done, pending, absent]) {
+      expect(out).not.toMatch(/implemented\s*[=:]\s*"?(true|false)/);
+    }
+    expect(done).toBe(pending);
+    expect(done).toBe(absent);
   });
 
   it('emits the plan block whenever a plan is pinned, an empty one included', () => {

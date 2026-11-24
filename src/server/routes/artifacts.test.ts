@@ -24,10 +24,13 @@ import { errorHandler } from './errors.js';
 import { systemRootId } from '../../shared/root-kinds.js';
 import type { ReleaseService } from '../services/release.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
-import type { ArtifactFrontmatterUpdateRequest } from '../../shared/entities.js';
+import type { ArtifactFrontmatterUpdateRequest, ArtifactListItem } from '../../shared/entities.js';
 import { expectPatchOperationRecord } from '../../../tests/helpers/patch-tool-records.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { runAgent, AgentError } from '../../core/agent/run-agent.js';
+import { markBriefImplemented } from '../../core/agent/mark-brief-implemented.js';
+import { WorkspaceRegistry } from '../workspace/registry.js';
+import { toBriefListItemView } from '../../client/lib/briefs-api.js';
 import { createPatch } from '../services/patch-write.js';
 
 const fakeWs = { broadcast: () => {} } as unknown as WsEmitter;
@@ -525,6 +528,111 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       const done = await request(app).get('/api/artifacts/brief?implemented=true');
       expect(done.body.data.map((b: { path: string }) => b.path)).toEqual(['v1-to-v2.md']);
       expect((await request(app).get('/api/artifacts/brief?implemented=false')).body.data).toEqual([]);
+    });
+
+    /**
+     * 2.1.102 — the UI's save of the brief body (the editor → PUT .../content,
+     * changedBy 'user') adds a `file_version` entry; this replaces the UI part of
+     * the deprecated aggregate `ac-wersjonowanie-briefu-reuse-uje-tabele`.
+     */
+    it('[ac:ac-zmiana-ciala-briefu-zapisana-z-ui-dok] a change of the brief body saved from the UI adds an entry to its version history with changedBy "user"', async () => {
+      const url = '/api/artifacts/brief/v1-to-v2.md';
+      const before = pageVersions.listVersions('v1-to-v2.md', systemRootId('briefs'));
+      expect(before.map((v) => [v.version, v.op, v.changedBy])).toEqual([[1, 'create', 'filesystem']]);
+
+      const detail = await request(app).get(url);
+      const edited = detail.body.data.content.replace('# Brief: v1 -> v2', '# Brief: v1 -> v2\n\nWritten in the editor.');
+      const saved = await request(app).put(`${url}/content`).send({ content: edited, expectedHash: detail.body.data.hash });
+      expect(saved.status).toBe(200);
+
+      const after = pageVersions.listVersions('v1-to-v2.md', systemRootId('briefs'));
+      expect(after).toHaveLength(2);
+      expect(after[0]).toMatchObject({ version: 2, op: 'update', changedBy: 'user', rootId: 'briefs' });
+      // The history route the page's History panel reads answers the same entry.
+      const listed = await request(app).get(`${url}/versions`);
+      expect(listed.body.data[0]).toMatchObject({ version: 2, op: 'update', changedBy: 'user' });
+    });
+
+    /**
+     * 2.1.102 — `c4s mark-brief-implemented` end to end: the command's library
+     * (`markBriefImplemented`, behind the `c4s` contribution) resolves the project
+     * from a real workspace registry and talks to this router through a fetch shim.
+     * Only `/config` (the health-check) is answered by the shim.
+     */
+    describe('c4s mark-brief-implemented over this router (2.1.102)', () => {
+      let home: string;
+      let prevHome: string | undefined;
+      let projectId: string;
+
+      beforeEach(async () => {
+        home = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-mbi-home-'));
+        prevHome = process.env.C4S_HOME;
+        process.env.C4S_HOME = home;
+        const projectDir = path.join(home, 'spec-project');
+        await fs.mkdir(projectDir, { recursive: true });
+        const registry = new WorkspaceRegistry(home);
+        const ws = registry.selectOrCreate({ name: 'default', port: 4531 });
+        projectId = registry.registerProject(ws, projectDir).id;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+            const route = String(url).replace(/^https?:\/\/[^/]+\/api\/projects\/[^/]+/, '/api');
+            const reply = (status: number, body: unknown) => ({ status, ok: status < 400, json: async () => body });
+            if (route === '/api/config') {
+              return reply(200, { name: 'peer', $schemaVersion: 4, configHash: 'sha256:test', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} });
+            }
+            const method = (init?.method ?? 'GET').toLowerCase() as 'get' | 'patch';
+            const res = await request(app)[method](route).send(init?.body ? JSON.parse(init.body) : undefined);
+            return reply(res.status, res.body);
+          }),
+        );
+      });
+      afterEach(async () => {
+        vi.unstubAllGlobals();
+        if (prevHome === undefined) delete process.env.C4S_HOME;
+        else process.env.C4S_HOME = prevHome;
+        await fs.rm(home, { recursive: true, force: true });
+      });
+
+      const mark = () => markBriefImplemented({ briefPath: 'v1-to-v2.md', project: projectId, workspace: 'default' });
+
+      it('[ac:ac-c4s-mark-brief-implemented-nie-doklad] `c4s mark-brief-implemented` adds no entry to the brief\'s version history', async () => {
+        const before = pageVersions.listVersions('v1-to-v2.md', systemRootId('briefs'));
+        expect(before.map((v) => v.op)).toEqual(['create']);
+        const bodyBefore = fileBodyOf(await fs.readFile(path.join(cwd, briefsDir, 'v1-to-v2.md'), 'utf-8'));
+
+        const result = await mark();
+        expect((result.frontmatter as { implemented?: boolean }).implemented).toBe(true);
+        const onDisk = await fs.readFile(path.join(cwd, briefsDir, 'v1-to-v2.md'), 'utf-8');
+        expect(matter(onDisk).data.implemented).toBe(true);
+        expect(fileBodyOf(onDisk)).toBe(bodyBefore);
+
+        // The history is exactly what it was — and stays so on a repeat.
+        expect(pageVersions.listVersions('v1-to-v2.md', systemRootId('briefs'))).toEqual(before);
+        await mark();
+        expect(pageVersions.listVersions('v1-to-v2.md', systemRootId('briefs'))).toEqual(before);
+        expect((await request(app).get('/api/artifacts/brief/v1-to-v2.md/versions')).body.data).toHaveLength(1);
+      });
+
+      it('[ac:ac-c4s-mark-brief-implemented-przestawia] `c4s mark-brief-implemented` flips the brief\'s badge on the /briefs list from pending to implemented', async () => {
+        // The /briefs list renders `ImplementedBadge implemented={row.implemented}` from the
+        // view the client maps each list row to (`toBriefListItemView`): false = `pending`, true = `implemented`.
+        const row = async () => {
+          const items = (await request(app).get('/api/artifacts/brief')).body.data as ArtifactListItem[];
+          return toBriefListItemView(items.find((b) => b.path === 'v1-to-v2.md')!);
+        };
+        expect((await row()).implemented).toBe(false);
+        expect((await request(app).get('/api/artifacts/brief?implemented=false')).body.data.map((b: { path: string }) => b.path)).toEqual(['v1-to-v2.md']);
+        indexerEvents.length = 0;
+
+        await mark();
+
+        // The list the page invalidates on `briefs:changed` now answers the brief as implemented.
+        expect(indexerEvents).toContainEqual({ kind: 'briefs:changed', path: 'v1-to-v2.md' });
+        expect((await row()).implemented).toBe(true);
+        expect((await request(app).get('/api/artifacts/brief?implemented=true')).body.data.map((b: { path: string }) => b.path)).toEqual(['v1-to-v2.md']);
+        expect((await request(app).get('/api/artifacts/brief?implemented=false')).body.data).toEqual([]);
+      });
     });
 
     it('POST .../threads creates a thread bound to this brief', async () => {

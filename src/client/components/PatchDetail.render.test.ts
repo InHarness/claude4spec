@@ -118,6 +118,10 @@ vi.mock('./ArtifactThreadsPanel.js', () => ({
   ArtifactThreadsPanel: (props: { title?: string }) =>
     createElement('div', { 'data-testid': 'artifact-threads-panel' }, props?.title),
 }));
+vi.mock('./FileVersionHistory.js', () => ({
+  FileVersionHistory: (props: { kind?: string; path?: string }) =>
+    createElement('div', { 'data-testid': 'file-version-history' }, `${props?.kind}:${props?.path}`),
+}));
 vi.mock('@tanstack/react-router', () => ({
   Link: (props: { children?: unknown; title?: string }) =>
     createElement('a', { 'data-testid': 'brief-link', title: props?.title }, props?.children as never),
@@ -352,6 +356,22 @@ describe('PatchDetail (/patches/$)', () => {
       { frontmatter: { applied: false } },
     ]);
     expect(server.frontmatter.applied).toBe(false);
+  });
+
+  /**
+   * 2.1.102 — the view's "Historia wersji": the patch file's version axis, the
+   * same panel as briefs and plans (`FileVersionHistory`, its content-only rows
+   * asserted against the real router in ArtifactDetail.history.render.test.ts).
+   */
+  it('[entity:patch-page] History tab: the version history panel of the patch file, the same panel as briefs and plans', async () => {
+    await render();
+    expect(host.querySelector('[data-testid="file-version-history"]')).toBeNull();
+    await click(button('History'));
+    expect(host.querySelector('[data-testid="file-version-history"]')?.textContent).toBe('patch:big.md');
+    // The artifact panel gives way to it, as the threads panel does.
+    expect(host.querySelector('[data-testid="patch-editor-doc"]')).toBeNull();
+    await click(button('Artifact'));
+    expect(host.querySelector('[data-testid="file-version-history"]')).toBeNull();
   });
 
   it('[ac:ac-patch-dluzszy-niz-budzet-odpowiedzi-w] a patch longer than the response budget shows on /patches/$ with its last line', async () => {

@@ -1114,7 +1114,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(window.body.hash).toBe(sha256(bytes));
   });
 
-  it('[entity:brief-tools-update-brief] brief-tools · update_brief (thread mount): the record\'s name, description, parameters without `path`, write hints — VALIDATION before the file is read (empty hash, both shapes or neither, anchor/heading with textEdits, action without content or content without action), a stale hash BRIEF_CONFLICT with the current hash and content, `replace` swapping the whole body, insert_after_section without a target MISSING_TARGET, the frontmatter kept, an `agent` version and a `briefs:changed` event', async () => {
+  it('[entity:brief-tools-update-brief] brief-tools · update_brief (thread mount): the record\'s name, description, parameters without `path`, write hints — VALIDATION before the file is read (empty hash, both shapes or neither, anchor/heading with textEdits, action without content or content without action), a stale hash BRIEF_CONFLICT with the current hash and content, `replace` swapping the whole body, insert_after_section without a target MISSING_TARGET, the frontmatter kept, written as `agent` then a `briefs:changed` event (an `agent` version for a changed body, none for the same body again — 2.1.102)', async () => {
     expectToolMatchesToolRecord(threadDeclared().find((t) => t.name === 'update_brief'), recordOf('brief-tools-update-brief'));
 
     // The VALIDATION refusals come before the file is read: a thread whose brief does not exist still gets them.
@@ -1155,6 +1155,12 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(latest.changedBy).toBe('agent');
     expect(service.listVersions(briefPath)).toHaveLength(2);
     expect(events).toContainEqual(expect.objectContaining({ kind: 'briefs:changed', path: briefPath }));
+    // 2.1.102 — the record's logic no longer promises a new version per call: the
+    // brief's axis is its body, so the same body again adds no entry.
+    const again = await call(internal, 'update_brief', { action: 'replace', content: '# Rewritten\n\nonly this\n', expectedHash: replaced.body.newHash });
+    expect(again.isError).toBe(false);
+    expect(matter(await fileBytes(briefPath)).content).toBe('# Rewritten\n\nonly this\n');
+    expect(service.listVersions(briefPath)).toHaveLength(2);
   });
 
   it('[entity:brief-tools-update-brief-explicit] brief-tools · update_brief (explicit): the record\'s name, description, parameters with a required `path`, write hints — VALIDATION before the file is read, a stale hash BRIEF_CONFLICT with the current hash and content checked before the edits apply, the frontmatter kept', async () => {
@@ -1644,7 +1650,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect((await call(external, 'update_brief', { path: 'nope.md', action: 'append', content: 'x', expectedHash: 'h' })).body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  it('[entity:mark-brief-implemented] mark_brief_implemented as its record declares it: project, direct, internal n/a with the record\'s reason (no brief-tools tool), cli/rest direct, mcp n/a, file+db+ui-notify, idempotent, no content input, `path`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER, no renderings — only the flag changes, a repeat is a no-op without a version, a non-brief file BRIEF_INVALID_FRONTMATTER, an unknown path BRIEF_NOT_FOUND', async () => {
+  it('[entity:mark-brief-implemented] mark_brief_implemented as its record declares it: project, direct, internal n/a with the record\'s reason (no brief-tools tool), cli/rest direct, mcp n/a, file+ui-notify (2.1.102: no db), idempotent, no content input, `path`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER, no renderings — only the flag changes and no version is added, a repeat is a no-op without a version, a non-brief file BRIEF_INVALID_FRONTMATTER, an unknown path BRIEF_NOT_FOUND', async () => {
     const op = expectOperationRecord({
       nazwa: 'mark_brief_implemented',
       channels: {
@@ -1661,7 +1667,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         },
         rest: D,
       },
-      efekty: ['file', 'db', 'ui-notify'],
+      // 2.1.102 — the record's `efekty` are `[plik, ui-notify]`: no version row, no `db`.
+      efekty: ['file', 'ui-notify'],
       idempotencja: true,
       opisTresci: 'n/a',
       kodyBledow: ['BRIEF_NOT_FOUND', 'IMMUTABLE_FIELD', 'BRIEF_INVALID_FRONTMATTER'],

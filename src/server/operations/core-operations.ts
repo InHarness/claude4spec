@@ -887,13 +887,17 @@ export function registerCoreOperations(): void {
     // 2.1.26 — the `mark-patch-applied` record's three codes; PATCH_INVALID_FRONTMATTER
     // comes from the shared loader (`getPatch`) on a file that is not a patch.
     errorCodes: ['PATCH_NOT_FOUND', 'INVALID_ARGUMENT', 'PATCH_INVALID_FRONTMATTER'],
-    sideEffects: ['file', 'db', 'ui-notify'],
+    // 2.1.102 (M36 `m10appl1`) — the record's `efekty` lose `db`: the write
+    // touches only the frontmatter, so it adds no row to the patch's version
+    // history (the `patches` axis is content-only).
+    sideEffects: ['file', 'ui-notify'],
     contentInput: 'n/a',
     idempotent: true,
     channels: {
       internal: direct(),
-      // 2.1.26 — the record's `powody`, verbatim. `rest` is
-      // PATCH /api/artifacts/patch/:path/frontmatter with { applied }.
+      // 2.1.26 — the record's `powody`, verbatim. `rest` is direct (2.1.102: the
+      // record's `restEndpoints` → `patch-api-artifacts-kind-path-frontmatter`,
+      // no `restVia`): PATCH /api/artifacts/patch/:path/frontmatter with { applied }.
       cli: na('jedyny realny wołający kończy wdrożenie patcha w wątku, nie w terminalu'),
       mcp: na('deklarację wdrożenia składa wątek, który patch stosuje; kanał `mcp` nie ma wątku zakotwiczonego w patchu'),
       rest: direct(),
@@ -2243,6 +2247,8 @@ export function registerCoreOperations(): void {
    * `c4s mark-brief-implemented` contribution) and `restEndpoints` is
    * `patch-api-artifacts-kind-path-frontmatter` (`rest: direct`), no `*Via`.
    * Not a human decision (M43 `rp99fpc1`): no `decyzja-czlowieka` tag.
+   *
+   * 2.1.102 — effects `file` + `ui-notify` (no `db`): the flip adds no version.
    */
   registerRow({
     name: 'mark_brief_implemented',
@@ -2258,7 +2264,9 @@ export function registerCoreOperations(): void {
         .describe('The value to set. Omitted = true (the terminal implementer\'s "done"); the UI may set false.'),
     },
     errorCodes: ['BRIEF_NOT_FOUND', 'IMMUTABLE_FIELD', 'BRIEF_INVALID_FRONTMATTER'],
-    sideEffects: ['file', 'db', 'ui-notify'],
+    // 2.1.102 (M36 `m10appl1`) — the record's `efekty` lose `db`: the flag flip
+    // adds no row to the brief's version history (the `briefs` axis is content-only).
+    sideEffects: ['file', 'ui-notify'],
     contentInput: 'n/a',
     idempotent: true,
     channels: {

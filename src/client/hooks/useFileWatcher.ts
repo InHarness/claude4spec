@@ -74,7 +74,7 @@ export function useFileWatcher() {
             // events (`entity:indexed`, release cache).
             if (systemKind === 'briefs') {
               batcher.queue(['briefs', 'list']);
-              batcher.queue(['briefs', 'versions', data.path]);
+              batcher.queue(artifactVersionsKey('brief', data.path));
               if (data.origin === 'external') useFileEventsStore.getState().notifyBriefExternalChange(data.path);
               else batcher.queue(['briefs', 'detail', data.path]);
             } else if (systemKind === 'plans') {
@@ -88,6 +88,7 @@ export function useFileWatcher() {
               // the open detail must refresh (see `lib/own-writes.ts`).
               batcher.queue(['patches', 'list']);
               batcher.queue(['patches', 'detail', data.path]);
+              batcher.queue(artifactVersionsKey('patch', data.path));
             } else if (systemKind === 'releases') {
               // 2.1.49 (m17ui001): a release write of THIS tab in flight
               // refetches the list itself right after its answer — the echo
@@ -195,7 +196,7 @@ export function useFileWatcher() {
           } else if (data.kind === 'briefs:changed') {
             batcher.queue(['briefs', 'list']);
             if (data.path) {
-              batcher.queue(['briefs', 'versions', data.path]);
+              batcher.queue(artifactVersionsKey('brief', data.path));
               if (data.origin === 'external') {
                 // Agent / on-disk edit — route through externalChange so the open
                 // BriefEditor can reload (clean) or confirm (dirty), like pages.
@@ -217,7 +218,12 @@ export function useFileWatcher() {
             // mutation already refetches the detail (`lib/own-writes.ts`). A
             // content save broadcasts nothing, so it has no echo here.
             batcher.queue(['patches', 'list']);
-            if (data.path && !absorbOwnEcho('patches', data.path)) batcher.queue(['patches', 'detail', data.path]);
+            if (data.path && !absorbOwnEcho('patches', data.path)) {
+              batcher.queue(['patches', 'detail', data.path]);
+              // 2.1.102: the History tab (FileVersionHistory) reads this key; a
+              // body change by another writer must refresh it, like plans.
+              batcher.queue(artifactVersionsKey('patch', data.path));
+            }
           } else if (data.kind === 'plans:changed') {
             // v0.1.129 fix: previously unhandled — parsed then silently
             // dropped, so a plan title/frontmatter change or an external edit

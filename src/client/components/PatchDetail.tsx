@@ -8,6 +8,7 @@ import { useChatStore } from '../state/chat.js';
 import { useArtifactThreads } from '../hooks/useArtifactThreads.js';
 import { PatchEditor } from './PatchEditor.js';
 import { ArtifactThreadsPanel } from './ArtifactThreadsPanel.js';
+import { FileVersionHistory } from './FileVersionHistory.js';
 import { AppliedBadge } from './AppliedBadge.js';
 import { Badge } from '../host-ui-kit/actions/Badge.js';
 
@@ -15,17 +16,18 @@ interface Props {
   patchPath: string;
 }
 
-type ViewTab = 'artifact' | 'threads';
+type ViewTab = 'artifact' | 'threads' | 'history';
 
 /**
- * M23 patch detail page. Modelled on BriefDetail — two panes (artifact +
- * threads) collapsed into tabs. A patch has no version history endpoint, so
- * there is no `history` tab. The settings popover toggles the only mutable
- * frontmatter field, `applied`.
-
+ * M23 patch detail page. Modelled on BriefDetail — the artifact, threads and
+ * history panes collapsed into tabs. The settings popover toggles the only
+ * mutable frontmatter field, `applied`.
  *
- * ASSUMPTION:dev-0004 — the view's "version history" panel predates this
- * window's delta and stays unbuilt.
+ * 2.1.102 (ui-view `patch-page`) — the History tab: the patch file's version
+ * axis, the same `FileVersionHistory` panel as briefs and plans, over the
+ * generic `GET /api/artifacts/patch/<path>/versions`. It shows content changes
+ * only: flipping `applied` adds no entry (the `patches` axis is the body,
+ * M36 `m10appl1`).
  */
 export function PatchDetail({ patchPath }: Props) {
   const { data: patch, isLoading } = usePatch(patchPath);
@@ -101,6 +103,7 @@ export function PatchDetail({ patchPath }: Props) {
           options={[
             { value: 'artifact', label: 'Artifact' },
             { value: 'threads', label: 'Threads' },
+            { value: 'history', label: 'History' },
           ]}
         />
         <button
@@ -198,6 +201,7 @@ export function PatchDetail({ patchPath }: Props) {
             onLoadMore={() => void threadsQuery.fetchNextPage()}
           />
         )}
+        {view === 'history' && <FileVersionHistory kind="patch" path={patchPath} />}
       </div>
     </div>
   );

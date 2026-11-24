@@ -262,37 +262,60 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     expect(briefService.listBriefs().map((b) => b.path).sort()).toEqual(['v1-to-v2.md', 'v2-to-v3.md']);
   });
 
-  it('[ac:ac-wersjonowanie-briefu-reuse-uje-tabele] every change — from disk, from the UI, from the agent — adds a `file_version` row under rootId "briefs" with its `changedBy`, and no new table', async () => {
+  /**
+   * 2.1.102 — the aggregate criterion `ac-wersjonowanie-briefu-reuse-uje-tabele`
+   * ("every change … adds a row") is deprecated: the `briefs` axis is the body
+   * (M36 `m10appl1`), so a header-only change adds none. Its replacements are one
+   * criterion per writer of the body. Disk and agent are here, over the real
+   * `m17-capture` reaction; the UI save goes through its REST route in
+   * src/server/routes/artifacts.test.ts.
+   */
+  it('[ac:ac-zmiana-ciala-briefu-wprowadzona-z-dys] a change of the brief body made on disk adds an entry to its version history with changedBy "filesystem"', async () => {
     const { cwd, db, w, mounted, briefService } = await boundArtifactRoots();
+    const file = path.join(cwd, '.claude4spec', 'briefs', 'b.md');
+    const source = mounted.sourceByRootId.get('briefs')!;
+    fs.writeFileSync(file, BRIEF);
+    await w.flush(source, 'b.md');
+    expect(rows(db, 'b.md')).toEqual([{ rootId: 'briefs', op: 'create', changedBy: 'filesystem', version: 1 }]);
 
-    // filesystem: an edit outside the app, captured by the bound reaction.
+    // An edit of the body outside the app, captured by the bound reaction.
+    fs.writeFileSync(file, BRIEF.replace('first draft', 'edited in vim'));
+    await w.flush(source, 'b.md');
+    expect(rows(db, 'b.md')).toEqual([
+      { rootId: 'briefs', op: 'create', changedBy: 'filesystem', version: 1 },
+      { rootId: 'briefs', op: 'update', changedBy: 'filesystem', version: 2 },
+    ]);
+    expect(briefService.listVersions('b.md')[0]).toMatchObject({ version: 2, op: 'update', changedBy: 'filesystem' });
+
+    // Control: a disk edit of the header alone (the flag) is not a body change and adds nothing.
+    fs.writeFileSync(file, BRIEF.replace('first draft', 'edited in vim').replace('implemented: false', 'implemented: true'));
+    await w.flush(source, 'b.md');
+    expect(rows(db, 'b.md')).toHaveLength(2);
+  });
+
+  it('[ac:ac-zmiana-ciala-briefu-zapisana-przez-ag] a change of the brief body written by the agent adds an entry to its version history with changedBy "agent"', async () => {
+    const { cwd, db, w, mounted, briefService } = await boundArtifactRoots();
     fs.writeFileSync(path.join(cwd, '.claude4spec', 'briefs', 'b.md'), BRIEF);
     await w.flush(mounted.sourceByRootId.get('briefs')!, 'b.md');
 
-    // user: a save from the editor (REST PUT content → `updateContent`, changedBy 'user').
-    const read1 = await briefService.getBrief('b.md');
-    await briefService.updateContent({
-      path: 'b.md',
-      content: read1.content.replace('first draft', 'user draft'),
-      expectedHash: read1.hash,
-      changedBy: 'user',
-    });
-
-    // agent: `update_brief` from the brief thread.
+    // `update_brief` from the brief thread, both input shapes.
     const call = await threadTools(briefService, 'b.md');
-    const read2 = await call('get_brief', {});
-    const res = await call('update_brief', { action: 'append', content: 'agent paragraph', expectedHash: read2.body.hash });
-    expect(res.isError).toBe(false);
+    const read1 = await call('get_brief', {});
+    const appended = await call('update_brief', { action: 'append', content: 'agent paragraph', expectedHash: read1.body.hash });
+    expect(appended.isError).toBe(false);
+    const edited = await call('update_brief', {
+      textEdits: [{ find: 'first draft', replaceWith: 'second draft' }],
+      expectedHash: appended.body.newHash,
+    });
+    expect(edited.isError).toBe(false);
 
     expect(rows(db, 'b.md')).toEqual([
       { rootId: 'briefs', op: 'create', changedBy: 'filesystem', version: 1 },
-      { rootId: 'briefs', op: 'update', changedBy: 'user', version: 2 },
+      { rootId: 'briefs', op: 'update', changedBy: 'agent', version: 2 },
       { rootId: 'briefs', op: 'update', changedBy: 'agent', version: 3 },
     ]);
-    expect(briefService.listVersions('b.md').map((v) => v.changedBy)).toEqual(
-      expect.arrayContaining(['filesystem', 'user', 'agent']),
-    );
-    // No table of its own: the brief's history is `file_version` only.
+    expect((await briefService.getBrief('b.md')).body).toContain('second draft');
+    // Still `file_version` only — the brief has no table of its own.
     const briefTables = db
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%brief%'")
       .all() as Array<{ name: string }>;
