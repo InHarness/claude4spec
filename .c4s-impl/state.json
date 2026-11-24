@@ -1,0 +1,473 @@
+{
+  "iteration": 0,
+  "systemVerified": false,
+  "errors": 0,
+  "waves": [
+    {
+      "n": 1,
+      "units": [
+        "u1-m43-katalog-decyzji-czlowieka",
+        "u2-m10-oznaczenie-planu-w-runie",
+        "u3-m21-kanaly-oznaczenia-briefu"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 2,
+      "units": [
+        "u4-m63-definicja-plan-execution-v7"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 3,
+      "units": [
+        "u5-m55-kontynuacja-z-flaga"
+      ],
+      "startCommit": null
+    }
+  ],
+  "conventions": [
+    {
+      "label": "L3 (Spec Operations) — implementor M43",
+      "key": "pages/layers/L3-spec-operations.md",
+      "offset": 1,
+      "anchor": "kehuh3fj"
+    },
+    {
+      "label": "L3 (Spec Operations) — implementor M43",
+      "key": "pages/layers/L3-spec-operations.md",
+      "offset": 2,
+      "anchor": "l3slice0"
+    },
+    {
+      "label": "L3 (Spec Operations) — implementor M43",
+      "key": "pages/layers/L3-spec-operations.md",
+      "offset": 3,
+      "anchor": "g8adono9"
+    },
+    {
+      "label": "User jobs table (module table), for the system verifier",
+      "key": "pages/SKILL.md",
+      "offset": 12,
+      "anchor": "45yst8co"
+    },
+    {
+      "label": "User jobs table (module table), for the system verifier",
+      "key": "pages/SKILL.md",
+      "offset": 13,
+      "anchor": "oq23nb0j"
+    }
+  ],
+  "entityTypes": [
+    {
+      "type": "ac",
+      "role": "criteria",
+      "checks": "verifies",
+      "observedIn": "per-criterion",
+      "links": [
+        "verifies"
+      ],
+      "inactive": "status = deprecated",
+      "version": 3
+    },
+    {
+      "type": "spec-operation",
+      "role": "built",
+      "inCode": "an operation row in the catalog src/server/operations/core-operations.ts (name, scope, mediation, channels with reasons, effects, idempotency, addressing, error codes, rules), plus human-decision.ts for membership in the human-decision catalog",
+      "verify": "an `[entity:<slug>]` test in src/server/operations/catalog.test.ts asserting the catalog row field by field against the record (pattern: existing `[entity:accept-shadow]`, `[entity:mark-plan-applied]` tests)",
+      "links": [],
+      "version": 2
+    },
+    {
+      "type": "module-dependency",
+      "role": "context",
+      "links": [],
+      "version": 1
+    }
+  ],
+  "entityParts": [],
+  "units": [
+    {
+      "id": "u1-m43-katalog-decyzji-czlowieka",
+      "goal": "Katalog operacji decyzji człowieka przestaje obejmować oznaczenie planu i oznaczenie briefu. Kryterium członkostwa zostaje zawężone do przyjęcia cudzej pracy, czyli przyjęcia cienia. Z każdego miejsca w systemie, które wylicza operacje decyzji człowieka (tag rekordu, lista, bramka), znikają `mark_plan_applied` i `mark_brief_implemented`. Kryterium mówiące, że rekord `mark_plan_applied` nosi ten tag, zostaje wycofane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "zpvxirvp",
+                "gkugsry5"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 25,
+              "limit": 1,
+              "anchors": [
+                "k0ddfllq"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m43-spec-operations-core.md",
+            "context": {
+              "offset": 29,
+              "limit": 2,
+              "anchors": [
+                "l3media0",
+                "rp99fpc1"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-rekord-mark-plan-applied-nosi-tag-dec",
+              "ac-rekord-mark-plan-applied-nie-nosi-tag",
+              "ac-rekord-mark-brief-implemented-nie-nos"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u2-m10-oznaczenie-planu-w-runie",
+      "goal": "Tura `c4s agent --plan` w zdalnym Runie udostępnia agentowi `mark_plan_applied` bez bramki. Wykonawca planu, także tura c4s w kontenerze, może w ten sposób zadeklarować wynik własnej pracy. Flaga dociera na mastera z cieniem Runu, a użytkownik dalej może ją cofnąć w UI. Rekord operacji dostaje ustrukturyzowane kanały: narzędzie wewnętrzne, narzędzie MCP i endpoint REST do zmiany frontmatteru. Kierunek jednostronny i brak nowej wersji planu zostają bez zmian.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m10-plans.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m10cel00",
+                "m10dep00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "context": {
+              "offset": 4,
+              "limit": 3,
+              "anchors": [
+                "m10art36",
+                "m10appl0",
+                "m10appl1"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "context": {
+              "offset": 24,
+              "limit": 2,
+              "anchors": [
+                "m10mcp00",
+                "m10opappl"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "spec-operation",
+            "slugs": [
+              "mark-plan-applied"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u3-m21-kanaly-oznaczenia-briefu",
+      "goal": "Kanał MCP przestaje nieść `mark_brief_implemented`: zewnętrzny serwer nie wystawia już tego narzędzia. Flagę `implemented` ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI przez endpoint zmiany frontmatteru. Oznaczenie briefu nie jest decyzją człowieka. Zmienione sekcje frontmatteru M21 poza „Pole mutable `implemented`” to tylko przestawienie treści na podsekcje i nie zmieniają zachowania.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m21cel001",
+                "m21zal001"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 6,
+              "limit": 6,
+              "anchors": [
+                "m21fmtct",
+                "evyvs198",
+                "idycwxul",
+                "4xwwuy3k",
+                "mb8v7ra9",
+                "n0xasyus"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 20,
+              "limit": 1,
+              "anchors": [
+                "01ytpznn"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 26,
+              "limit": 1,
+              "anchors": [
+                "xqksf67f"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "spec-operation",
+            "slugs": [
+              "mark-brief-implemented"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u4-m63-definicja-plan-execution-v7",
+      "goal": "Wbudowana definicja agenta `plan-execution` przechodzi z wersji 6 na 7. Zmiany w treści i w zachowaniu Run Agenta:\n- Tura c4s dostaje polecenie, by po wykonaniu planu w całości oznaczyła go jako zastosowany.\n- Z listy operacji zakazanych turze znika `mark_plan_applied`, zostaje `release_create`.\n- Snapshot katalogu decyzji człowieka traci oba oznaczenia.\n- Minimalna wersja c4s wymaga wydania, w którym tura `c4s agent --plan` udostępnia `mark_plan_applied`.\n- Z pliku planu Run Agent commituje wyłącznie zmianę `applied` na `true`, i tylko gdy handoff nie jest `partial` i `conflicts` jest puste. Pliku briefu nie commituje nigdy.\n- Podsumowanie handoffu mówi, że plan oznaczono.\n- Usunięty zostaje dawny zakaz commitowania pliku planu.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m63-plan-execution-agent.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m63-plan-execution-agent.md",
+            "context": {
+              "offset": 1,
+              "limit": 8,
+              "anchors": [
+                "l4yoyjfp",
+                "hgcgqt3y",
+                "wub1io2n",
+                "qmdm7jz1",
+                "41d3hcq3",
+                "6nyj9gs2",
+                "fmzjz3kn",
+                "jdkazmfg"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "context": {
+              "offset": 5,
+              "limit": 1,
+              "anchors": [
+                "m10appl0"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "context": {
+              "offset": 22,
+              "limit": 1,
+              "anchors": [
+                "m54wlttz"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m10-plans.md",
+            "context": {
+              "offset": 25,
+              "limit": 1,
+              "anchors": [
+                "m10opappl"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m63-requires-m10"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-minimalna-wersja-c4s-definicji-plan-e-2",
+              "ac-podsumowanie-handoffu-runu-ktory-ozna",
+              "ac-tresc-definicji-plan-execution-kaze-t",
+              "ac-tresc-definicji-plan-execution-nie-wy",
+              "ac-tresc-definicji-plan-execution-pozwal",
+              "ac-tresc-definicji-plan-execution-v3-wym",
+              "ac-tresc-definicji-plan-execution-wymien-2",
+              "ac-tresc-definicji-plan-execution-zabran",
+              "ac-tresc-definicji-plan-execution-zabran-2",
+              "ac-tresc-definicji-plan-execution-zabran-3"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "u1-m43-katalog-decyzji-czlowieka",
+          "why": "snapshot w treści definicji odwzorowuje zawężony katalog"
+        },
+        {
+          "unit": "u2-m10-oznaczenie-planu-w-runie",
+          "why": "tura musi mieć operację oznaczenia, a minimalna wersja c4s jest od tego zależna"
+        }
+      ],
+      "wave": 2,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "u5-m55-kontynuacja-z-flaga",
+      "goal": "Kontynuacja Runu przyjmuje plan, który w sha bazy ma już `applied: true`, i flaga nie blokuje kontynuacji. Treść planu w bazie dalej pochodzi od rodzica, bo Run Agent commituje z pliku planu najwyżej flagę. M55 nadal sam nie oznacza planów: flaga przychodzi z cieniem Runu.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m55-runs.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "ewqj6w60",
+                "tq1frs04"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 15,
+              "limit": 3,
+              "anchors": [
+                "55a63udm",
+                "kcxoa7qg",
+                "fdu51xri"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m55-runs.md",
+            "context": {
+              "offset": 21,
+              "limit": 1,
+              "anchors": [
+                "1la4achf"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m63-plan-execution-agent.md",
+            "context": {
+              "offset": 6,
+              "limit": 1,
+              "anchors": [
+                "6nyj9gs2"
+              ]
+            }
+          }
+        ],
+        "entities": []
+      },
+      "dependsOn": [
+        {
+          "unit": "u4-m63-definicja-plan-execution-v7",
+          "why": "baza z `applied: true` powstaje dopiero wtedy, gdy Run Agent commituje flagę"
+        }
+      ],
+      "wave": 3,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    }
+  ]
+}
