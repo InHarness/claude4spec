@@ -1,5 +1,5 @@
 {
-  "iteration": 7,
+  "iteration": 10,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -317,7 +317,7 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
+      "status": "verified",
       "portions": [
         {
           "name": "u3-m21-kanaly-oznaczenia-briefu/p1-l2-l14",
@@ -329,18 +329,18 @@
           "slugs": [
             "mark-brief-implemented"
           ],
-          "status": "pending",
-          "rounds": 0,
+          "status": "implemented",
+          "rounds": 1,
           "partial": 0,
           "uncovered": [],
           "only": []
         }
       ],
-      "startCommit": null,
-      "baseCommit": null,
+      "startCommit": "8d74c04ddb03ae598735bc78b3d639d8740836a6",
+      "baseCommit": "8d74c04ddb03ae598735bc78b3d639d8740836a6",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

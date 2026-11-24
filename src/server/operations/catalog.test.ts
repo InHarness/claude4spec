@@ -23,6 +23,7 @@ import { toolError, toolSuccess } from './envelope.js';
 import { STATUS_FOR_CODE, httpStatusForCode } from './error-codes.js';
 import { OPERATION_RULES } from './operation-rules.js';
 import { HUMAN_DECISION_OPERATIONS } from './human-decision.js';
+import { markBriefImplementedCommand } from '../../bin/c4s/commands/mark-brief-implemented.js';
 import { createC4sReaderServer } from '../mcp/c4s-reader.js';
 import { createReferenceToolsServer, type ReferenceToolsDeps } from '../mcp/reference-tools.js';
 import { buildEntityTools, type EntityToolsDeps } from '../mcp/entity-tools.js';
@@ -2281,6 +2282,55 @@ describe('the 2.1.47 accept_shadow row', () => {
     expect([...op.errorCodes].sort()).toEqual(Object.keys(statuses).sort());
     expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
     for (const [code, status] of Object.entries(statuses)) expect(httpStatusForCode(code), code).toBe(status);
+  });
+});
+
+/**
+ * 2.1.101 — the M21 brief flag (record `mark-brief-implemented`): the MCP channel
+ * no longer carries it. Its rest rendering is held in
+ * `src/server/routes/artifacts.test.ts`, its cli rendering in
+ * `src/core/agent/mark-brief-implemented.test.ts`, and the absence of a
+ * `brief-tools` tool on both mounts in `src/server/mcp/brief-tools.test.ts`.
+ */
+describe('the 2.1.101 mark_brief_implemented row', () => {
+  it('[entity:mark-brief-implemented] mark_brief_implemented: project, direct, brief class, internal n/a and mcp n/a with the record\'s reasons, cli direct (cliCommands: c4s mark-brief-implemented), rest direct (restEndpoints: PATCH frontmatter), no internalTools/mcpTools renderings, no via, effects file+db+ui-notify, idempotent, content n/a, input `path` (required) + `implemented`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER once each, rules echo-free + error-code-once + explicit-addressing + operation-only-write, no tag decyzja-czlowieka', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('mark_brief_implemented');
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(op.opClass).toBe('brief');
+    expect(op.channels).toEqual({
+      internal: na(
+        'operacja deklaruje fakt o kodzie w repozytorium docelowym, którego wątek nie widzi, więc serwer briefu celowo jej nie niesie; znacznik ustawia implementer w terminalu albo użytkownik w UI',
+      ),
+      cli: direct(),
+      // 2.1.101: `mcp` direct → n/a — the external server carries no tool.
+      mcp: na(
+        'serwer zewnętrzny nie niesie narzędzia: znacznik ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI, a połączenie zewnętrzne w profilu `brief` widzi tylko odczyt, edycję i wersje briefu',
+      ),
+      rest: direct(),
+    });
+    // No `*Via`: every cell is direct or n/a.
+    for (const channel of ['internal', 'cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind).not.toBe('via');
+    // `internalTools: []`, `mcpTools: []` — no MCP rendering in either agent channel.
+    expect(op.renderings).toBeUndefined();
+    // `cliCommands: [mark-brief-implemented]` — the c4s contribution renders this operation.
+    expect(markBriefImplementedCommand).toMatchObject({ name: 'mark-brief-implemented', operation: 'mark_brief_implemented' });
+    expect([...op.sideEffects].sort()).toEqual(['db', 'file', 'ui-notify']);
+    expect(op.idempotent).toBe(true);
+    expect(op.contentInput).toBe('n/a');
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'path']);
+    expect((op.inputSchema.path as z.ZodTypeAny).isOptional()).toBe(false);
+    expect(op.errorCodes).toEqual(['BRIEF_NOT_FOUND', 'IMMUTABLE_FIELD', 'BRIEF_INVALID_FRONTMATTER']);
+    expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
+    expect(op.rules).toEqual([
+      { id: 'echo-free' },
+      { id: 'error-code-once' },
+      { id: 'explicit-addressing' },
+      { id: 'operation-only-write' },
+    ]);
+    expect(op.tags).toBeUndefined();
+    expect(Object.hasOwn(HUMAN_DECISION_OPERATIONS, 'mark_brief_implemented')).toBe(false);
   });
 });
 

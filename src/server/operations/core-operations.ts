@@ -2222,8 +2222,7 @@ export function registerCoreOperations(): void {
    * the UI's two-way toggle). `internal` is `direct` with NO `brief-tools` tool:
    * the `brief` context profile does not expose it (M21 `01ytpznn` — "zawężenie
    * na poziomie profilu, a nie wartość komórki"; `implemented` is the
-   * implementer's or the human's fact, not the brief author's). `mcp` is a
-   * declaration ahead of its rendering, as `create_brief`'s is.
+   * implementer's or the human's fact, not the brief author's).
    *
    * Idempotent: a repeat at the value the file already holds writes nothing
    * (`BriefService.updateFrontmatter`). Codes: `BRIEF_NOT_FOUND` for an unknown path,
@@ -2233,6 +2232,17 @@ export function registerCoreOperations(): void {
    * record's reason (the operation states a fact about code the thread does not
    * see), no rendering is named, and `BRIEF_INVALID_FRONTMATTER` joins the codes
    * (the flag write reads the brief first).
+   *
+   * 2.1.101 (M21 `mb8v7ra9`, `01ytpznn`) — the MCP channel does not carry the
+   * flag: `mcp` is `n/a` with the record's `powody.mcp`, so the external server
+   * exposes no `mark_brief_implemented` tool (the external `brief` profile sees
+   * only reading, editing and versions of a brief). The flag is set by the
+   * implementer in the terminal or by the user in the UI. The record's channels
+   * are structured: `internalTools` and `mcpTools` are empty (no `renderings`
+   * here), `cliCommands` is `mark-brief-implemented` (`cli: direct`, the
+   * `c4s mark-brief-implemented` contribution) and `restEndpoints` is
+   * `patch-api-artifacts-kind-path-frontmatter` (`rest: direct`), no `*Via`.
+   * Not a human decision (M43 `rp99fpc1`): no `decyzja-czlowieka` tag.
    */
   registerRow({
     name: 'mark_brief_implemented',
