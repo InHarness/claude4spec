@@ -174,6 +174,8 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       type: 'brief',
       immutable: ['type', 'from_release', 'to_release', 'generated_at', 'roots'],
       mutable: ['implemented'],
+      // 2.1.102 — `nagłówek w osi wersji: nie`: the header is off the version axis.
+      inVersionAxis: false,
     });
 
     const { briefsRoot, briefs, mounted, binder } = await boundArtifactRoots();
@@ -206,6 +208,8 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
       type: 'patch',
       immutable: ['type', 'brief', 'patch_kind', 'created_at', 'created_by'],
       mutable: ['applied'],
+      // 2.1.102 — `nagłówek w osi wersji: nie`: the header is off the version axis.
+      inVersionAxis: false,
     });
 
     const { patchesRoot, patches, mounted, binder } = await boundArtifactRoots();

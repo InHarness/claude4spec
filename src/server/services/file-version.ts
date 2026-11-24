@@ -6,8 +6,16 @@
  */
 
 import type Database from 'better-sqlite3';
-import { FileSerializer, type FileSnapshotData } from './file-serializer.js';
+import { FileSerializer, fileBodyOf, type FileSnapshotData } from './file-serializer.js';
+
+export { fileBodyOf } from './file-serializer.js';
 import { currentOperationId } from '../fs/multi-file-operation.js';
+import {
+  fileMapEntryOf,
+  headerInVersionAxis,
+  registryRootKindOf,
+  type FileMapEntry,
+} from '../../shared/root-kinds.js';
 
 export type FileChangedBy = 'user' | 'agent' | 'filesystem';
 export type FileOp = 'create' | 'update' | 'delete';
@@ -60,6 +68,32 @@ export type RootIdChainResolver = (rootId: string) => readonly string[];
 
 const IDENTITY_CHAIN: RootIdChainResolver = (rootId) => [rootId];
 
+/**
+ * 2.1.102 (M02 `m02l13001`) — resolves a file to the WHOLE file-map entry of its
+ * root's kind that the path matches (first match wins). The version write takes
+ * the file's axis from that entry — never from the root's identifier or kind.
+ * Injected like {@link RootIdChainResolver}: the project context passes the root
+ * registry's `fileMapEntry`.
+ */
+export type FileMapEntryResolver = (rootId: string, relPath: string) => FileMapEntry | undefined;
+
+/**
+ * Without a project registry (a bare service in a test) the entry is resolved in
+ * the registry of the code-source roots — the system roots every project has. An
+ * id it does not hold is a user root, i.e. kind `pages`.
+ */
+const CODE_REGISTRY_ENTRY: FileMapEntryResolver = (rootId, relPath) =>
+  fileMapEntryOf(registryRootKindOf(rootId, []) ?? 'pages', relPath);
+
+/**
+ * 2.1.102 (M17 `66ad6psh`) — the part of a snapshot the file's axis compares:
+ * the whole content on the file axis, only the body on the content axis (an entry
+ * with `nagłówek w osi wersji: nie`).
+ */
+function onAxis(content: string, headerInAxis: boolean): string {
+  return headerInAxis ? content : fileBodyOf(content);
+}
+
 export class FileVersionService {
   /**
    * 0.2.101: every read filters by the identifier CHAIN, never by one value.
@@ -76,7 +110,16 @@ export class FileVersionService {
     private db: Database.Database,
     private serializer: FileSerializer,
     private resolveChain: RootIdChainResolver = IDENTITY_CHAIN,
+    private resolveEntry: FileMapEntryResolver = CODE_REGISTRY_ENTRY,
   ) {}
+
+  /**
+   * 2.1.102 — whether the header of `(rootId, relPath)` is on its version axis,
+   * read from the whole matched file-map entry (M02 `m02l13001`).
+   */
+  headerInAxis(relPath: string, rootId: string): boolean {
+    return headerInVersionAxis(this.resolveEntry(rootId, relPath));
+  }
 
   /** The identifier chain of the space `rootId` names today. */
   private chainOf(rootId: string): string[] {
@@ -124,7 +167,7 @@ export class FileVersionService {
     serializer: FileSerializer | undefined,
     rootId: string,
     changeSummary?: string | null,
-  ): Promise<FileVersionListItem | null> {
+  ): Promise<FileVersionListItem> {
     const ser = serializer ?? this.serializer;
     const data: FileSnapshotData =
       op === 'delete' && fallbackContent !== undefined
@@ -134,39 +177,47 @@ export class FileVersionService {
           : await ser.snapshot(relPath);
 
     /**
-     * 0.2.79 — a write that changes no content records NO row.
+     * 2.1.102 (M17 `66ad6psh`, `cgtacwtx`, `fpcgjowg`) — the comparison with the
+     * last row of the file's AXIS belongs here, to the version write, not to the
+     * capture reaction: it binds equally the watcher, an in-band write, a chain
+     * run by a shadow accept, and an owner of the write calling this directly
+     * with the chain switched off.
      *
-     * The page axis of the same rule the entity axis applies in
-     * `VersionService.captureEntitySnapshot`: "mutation" means a change of
-     * CONTENT, so writing a page's existing bytes back makes no entry. This is
-     * the capture phase's call, not the record-write primitive's — the write
-     * chain (temp -> rename, write-backs) still runs unconditionally above.
+     * The axis is read from the WHOLE matched file-map entry of the root's kind
+     * (M02 `m02l13001`), never from the root's id or kind:
+     *  - the file axis (header in the axis, the default — `pages`): the whole
+     *    snapshot. `content` is that comparison: `snapshot()` reads it byte for
+     *    byte and every other field is derived from it;
+     *  - the content axis (`nagłówek w osi wersji: nie` — `plans`, `briefs`,
+     *    `patches`): only the body after the frontmatter block ({@link fileBodyOf}).
+     *    A change of the header alone is no mutation on that axis.
      *
-     * `content` is the whole comparison: `snapshot()` reads it byte-for-byte
-     * (BOM and line endings preserved) and every other field of the snapshot —
-     * `frontmatter`, `anchors`, `xml_refs` — is DERIVED from it by
-     * `snapshotFromContent`. Identical content therefore means an identical
-     * snapshot, and comparing the one authoritative field says so directly.
+     * When the body differs, the row's snapshot is FULL — the whole file with the
+     * header after the write — so a write changing both body and header makes ONE
+     * row, carrying the new header (`zoa27k9r`).
      *
-     * Only an `update` is suppressed, and only against an existing predecessor
-     * that is not itself a tombstone. A `create` has nothing to compare against;
-     * a `delete` tombstone carries the last-known content that makes the page
-     * restorable — and because it carries exactly that content, a page recreated
-     * with its pre-delete bytes would compare equal to it. Suppressing THAT
-     * write would leave the log's head reading `delete` for a file that exists,
-     * which release restore takes as licence to delete it. A resurrection always
-     * records a row.
+     * `create` and `delete` always record a row, whatever the comparison. A
+     * `create` is the first write of a path with no row yet AND the first write
+     * after a `delete` row — so an `update` landing on either is recorded as a
+     * `create` (a recreated file whose body equals its tombstone's is still a row:
+     * otherwise the log's head would read `delete` for a file that exists).
      *
-     * Applies regardless of `changedBy` — `user`, `agent` and `filesystem` are
-     * all the same write here. Sitting at the single INSERT site is what makes
-     * that true for the watcher-driven page capture and for the artifact
-     * services (brief, plan, patch, release) in one place.
-     *
-     * Returning `null` is SUCCESS: no row was needed. It is not a refusal.
+     * Applies regardless of `changedBy`. A write that recorded no row returns the
+     * axis's LAST version (the predecessor it compared equal to) — success, not a
+     * refusal.
      */
+    let effectiveOp: FileOp = op;
     if (op === 'update') {
       const previous = this.getLatestForPath(relPath, undefined, rootId);
-      if (previous && previous.op !== 'delete' && previous.data.content === data.content) return null;
+      if (!previous || previous.op === 'delete') {
+        effectiveOp = 'create';
+      } else {
+        const headerInAxis = this.headerInAxis(relPath, rootId);
+        if (onAxis(previous.data.content, headerInAxis) === onAxis(data.content, headerInAxis)) {
+          const { data: _unchanged, ...last } = previous;
+          return last;
+        }
+      }
     }
 
     const next = this.nextVersionNumber(relPath, rootId);
@@ -185,7 +236,7 @@ export class FileVersionService {
         `INSERT INTO file_version (path, version, data, serializer_version, op, changed_by, rootId, change_summary, operation_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(relPath, next, JSON.stringify(data), ser.version, op, changedBy, rootId, summary, operationId);
+      .run(relPath, next, JSON.stringify(data), ser.version, effectiveOp, changedBy, rootId, summary, operationId);
     const row = this.db
       .prepare(`SELECT * FROM file_version WHERE id = ?`)
       .get(info.lastInsertRowid) as Row;

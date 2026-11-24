@@ -70,6 +70,15 @@ export interface HeaderContract {
   immutable: readonly string[];
   /** Keys mutable through `PATCH /api/artifacts/:kind/:path/frontmatter`. */
   mutable: readonly string[];
+  /**
+   * 2.1.102 (L13 `l13slice0`, `nagłówek w osi wersji: tak | nie`, omitted = yes) —
+   * whether the header belongs to the file's version axis. `false`: a change of
+   * the header fields alone is no change of the file on its axis (M17 `66ad6psh`,
+   * the content axis) — `FileVersionService.recordVersion` compares only the
+   * body after the frontmatter block. For files whose header declares a state
+   * rather than carrying content (plans, briefs, patches).
+   */
+  inVersionAxis?: boolean;
 }
 
 /**
@@ -203,17 +212,23 @@ export const PLAN_HEADER: HeaderContract = {
   type: 'plan',
   immutable: PLAN_IMMUTABLE_FRONTMATTER_KEYS,
   mutable: ['title', 'applied'],
+  // 2.1.102 — `nagłówek w osi wersji: nie`.
+  inVersionAxis: false,
 };
 export const BRIEF_HEADER: HeaderContract = {
   type: 'brief',
   immutable: BRIEF_IMMUTABLE_FRONTMATTER_KEYS,
   mutable: ['implemented'],
+  // 2.1.102 — `nagłówek w osi wersji: nie`.
+  inVersionAxis: false,
 };
 export const PATCH_HEADER: HeaderContract = {
   type: 'patch',
   immutable: PATCH_IMMUTABLE_FRONTMATTER_KEYS,
   // 0.2.14: `status` → `applied` (boolean), the same flag the plan carries.
   mutable: ['applied'],
+  // 2.1.102 — `nagłówek w osi wersji: nie`.
+  inVersionAxis: false,
 };
 
 /**
@@ -691,6 +706,17 @@ function globBody(glob: string): string {
 export function fileMapEntryOf(kind: RootKind, relPath: string): FileMapEntry | undefined {
   const p = relPath.replace(/\\/g, '/');
   return KIND_DECLARATIONS[kind].fileMap.find((e) => globToRegExp(e.pattern).test(p));
+}
+
+/**
+ * 2.1.102 (L13 `l13slice0`, M02 `m02l13001`) — whether a matched file-map entry
+ * puts the file's header on its version axis: the entry's change contract
+ * `nagłówek w osi wersji`, omitted = yes. Read from the WHOLE matched entry, never
+ * from a root's identifier or kind. No entry (a path outside the map) = yes, the
+ * whole-file axis.
+ */
+export function headerInVersionAxis(entry: FileMapEntry | undefined): boolean {
+  return entry?.header?.inVersionAxis !== false;
 }
 
 /**

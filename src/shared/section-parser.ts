@@ -120,7 +120,15 @@ function emptyResult(lineCount: number): SectionParseResult {
   };
 }
 
-function frontmatterEnd(lines: readonly string[]): number | null {
+/**
+ * THE rule for where a frontmatter block ends — the one definition the section
+ * index, the version axis (`fileBodyOf`) and the snapshot frontmatter share: the
+ * opening fence is the first line being `---`, the closing one the next line
+ * being `---` or `...`, trailing whitespace (a CR included) tolerated on both.
+ * Returns the 0-based index of the closing line, `null` when there is no block or
+ * it is never closed. A leading BOM is the caller's to strip.
+ */
+export function frontmatterEnd(lines: readonly string[]): number | null {
   if ((lines[0] ?? '').trimEnd() !== '---') return null;
   for (let i = 1; i < lines.length; i++) {
     const l = lines[i]!.trimEnd();

@@ -1022,7 +1022,11 @@ async function buildInner(
    */
   const renameTransitions = readRootRenames(cwd).transitions;
   const resolveRootIdChain = (rootId: string): string[] => rootIdChain(renameTransitions, rootId);
-  const pageVersions = new FileVersionService(db.handle, pageSerializer, resolveRootIdChain);
+  // 2.1.102 (M02 `m02l13001`): the version write takes a file's axis from the
+  // whole file-map entry the root registry resolves for it.
+  const pageVersions = new FileVersionService(db.handle, pageSerializer, resolveRootIdChain, (rootId, relPath) =>
+    rootRegistry.fileMapEntry(rootId, relPath),
+  );
   // M02: in-memory frontmatter indexer over every root selecting it (pages,
   // plans, briefs, patches).
   const frontmatterRoots = storesOf(rootRegistry.selecting('m02-frontmatter-indexer'));

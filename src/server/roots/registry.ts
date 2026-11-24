@@ -13,8 +13,10 @@ import type { Root } from '../../shared/types.js';
 import {
   KIND_DECLARATIONS,
   PAGES_KIND,
+  fileMapEntryOf,
   kindHasFacade,
   registryList,
+  type FileMapEntry,
   type KindFlags,
   type RegistryRoot,
   type RootKind,
@@ -108,6 +110,18 @@ export class RootRegistry {
           KIND_DECLARATIONS[r.kind].fileMap.some((e) => e.format === 'markdown'),
       )
       .map((r) => ({ root: { id: r.id, name: r.name, dir: r.dir, builtin: r.builtin }, kind: r.kind }));
+  }
+
+  /**
+   * 2.1.102 (M02 `m02l13001`) — the WHOLE file-map entry a root-relative path of
+   * root `rootId` falls under: format, change contract (with its `nagłówek w osi
+   * wersji` subfield) and version track. First match wins. `undefined` for a
+   * root the registry does not hold or a path outside the kind's map. The version
+   * write takes the file's axis from here, not from the root's id or kind.
+   */
+  fileMapEntry(rootId: string, relPath: string): FileMapEntry | undefined {
+    const root = this.byId.get(rootId);
+    return root ? fileMapEntryOf(root.kind, relPath) : undefined;
   }
 
   /** Roots whose kind selects the reaction. */

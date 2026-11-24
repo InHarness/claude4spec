@@ -113,13 +113,14 @@ describe('a write that changes no content writes no version row', () => {
     await t.pageVersions.recordVersion(relPath, 'delete', 'user', undefined, t.plansSerializer, systemRootId('plans'));
     const afterDelete = t.pageVersions.listVersions(relPath, systemRootId('plans')).length;
 
-    // The path was captured once, so the capture service classifies this as an
-    // `update` — there is no second `create` for a path the log has ever seen.
+    // The path was captured once, so the capture service asks for an `update`;
+    // 2.1.102 (M17 `fpcgjowg`) — the first write after a `delete` row is a
+    // `create`, and the version write records it as one.
     fs.writeFileSync(abs, content, 'utf-8');
     await t.pageVersions.recordVersion(relPath, 'update', 'user', undefined, t.plansSerializer, systemRootId('plans'));
 
     expect(t.pageVersions.listVersions(relPath, systemRootId('plans'))).toHaveLength(afterDelete + 1);
-    expect(t.pageVersions.getLatestForPath(relPath, undefined, systemRootId('plans'))?.op).toBe('update');
+    expect(t.pageVersions.getLatestForPath(relPath, undefined, systemRootId('plans'))?.op).toBe('create');
   });
 
   it('records a row when an entity is renamed back onto a deleted slug', async () => {

@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 8,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -20,7 +20,7 @@
       "units": [
         "u1-version-axis"
       ],
-      "startCommit": null
+      "startCommit": "a48646cc1"
     },
     {
       "n": 2,
@@ -240,13 +240,35 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u1-version-axis/p1-l13",
+          "layers": [
+            "L13"
+          ],
+          "slugs": [
+            "file-version",
+            "ac-zmiana-samego-frontmatteru-pliku-arte",
+            "ac-zapis-zmieniajacy-cialo-i-frontmatter",
+            "ac-migawka-wpisu-dolozonego-przez-zapis",
+            "ac-usuniecie-pliku-artefaktu-doklada-wpi",
+            "ac-plik-artefaktu-odtworzony-po-usunieci",
+            "ac-zmiana-pliku-artefaktu-z-niedomkniety",
+            "ac-zmiana-samego-frontmatteru-strony-kor"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "99be787dc",
+      "baseCommit": "a48646cc1",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
       "jobs": []
     },

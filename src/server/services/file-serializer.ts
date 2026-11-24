@@ -33,6 +33,7 @@ import { diffLines } from 'diff';
 import { ANCHOR_LINE_RE } from '../../shared/anchor-pattern.js';
 import { parseXmlTags } from '../../shared/xml-tags.js';
 import {
+  frontmatterEnd,
   headingPathOf,
   liveAnchorValues,
   parseSections,
@@ -62,6 +63,40 @@ export const FILE_SERIALIZER_VERSION = '1.1.0';
 
 
 export type FileXmlRef = PageXmlRefLite;
+
+/**
+ * 2.1.102 (M17 `zoa27k9r`) — the BODY of a file: the bytes after the line that
+ * closes its frontmatter block. A file with no block, or with a block that is
+ * never closed, is body as a whole. Where the block ends is the shared section
+ * parser's rule ({@link frontmatterEnd}: closer `---` or `...`, trailing
+ * whitespace tolerated), so "the body after the frontmatter block" means the
+ * same thing here as in the index; a leading BOM is tolerated. Bytes are kept as
+ * they are — line endings included.
+ */
+export function fileBodyOf(content: string): string {
+  const lines = content.split('\n');
+  const end = frontmatterEnd(withoutBom(lines));
+  return end === null ? content : lines.slice(end + 1).join('\n');
+}
+
+function withoutBom(lines: string[]): string[] {
+  const first = lines[0];
+  return first !== undefined && first.startsWith('\uFEFF') ? [first.slice(1), ...lines.slice(1)] : lines;
+}
+
+/**
+ * The frontmatter of `content` as a mapping, its block delimited by the same rule
+ * as {@link fileBodyOf}. The block's inner lines are handed to the YAML parser
+ * under plain `---` fences, so a `...` or `--- ` closer reads the same header the
+ * index sees. `{}` when there is no closed block.
+ */
+function frontmatterDataOf(content: string): Record<string, unknown> {
+  const lines = content.split('\n');
+  const end = frontmatterEnd(withoutBom(lines));
+  if (end === null) return {};
+  const inner = lines.slice(1, end).join('\n');
+  return (matter(`---\n${inner}\n---\n`).data ?? {}) as Record<string, unknown>;
+}
 
 export interface FileSnapshotData {
   path: string;
@@ -261,7 +296,9 @@ export class FileSerializer {
 
   /** Build snapshot from already-read content (used for delete tombstones). */
   snapshotFromContent(relPath: string, content: string): FileSnapshotData {
-    const parsed = matter(content);
+    // 2.1.102 (M17 `zoa27k9r`) — a block that is never closed is no header: the
+    // whole file is body, so the snapshot carries no frontmatter (and the YAML
+    // parser is not asked to read the body as a mapping).
     const anchors = extractAnchorsInOrder(content);
     const xml_refs = parseXmlTags(content).map((t) => ({
       tagType: t.kind,
@@ -271,7 +308,7 @@ export class FileSerializer {
     return {
       path: relPath,
       content,
-      frontmatter: (parsed.data ?? {}) as Record<string, unknown>,
+      frontmatter: frontmatterDataOf(content),
       anchors,
       xml_refs,
     };

@@ -15,3 +15,11 @@
 
 ## setup — tests
 - Tests never run locally. Unit verifiers verify statically: `npm run typecheck`, `npm run typecheck:test` read as a diff, and the test bodies read. The full `npm test` + `npm run test:e2e` runs once, through env-runner, at system verification.
+- loop start: baseline suite not run locally (user's standing rule: tests only through env-runner at system verification); the system verifier compares red tests against the 2.1.101 baseline.
+
+## u1-version-axis — build
+- The axis subfield `nagłówek w osi wersji` lives on the markdown entry's change contract (`HeaderContract.inVersionAxis`, omitted = yes), as L13 `l13slice0` places it; `plans`/`briefs`/`patches` set it `false`, `pages` has no header contract and stays on the whole-file axis.
+- `FileVersionService` takes a 4th constructor argument, a `(rootId, relPath) → FileMapEntry` resolver; the project context passes `RootRegistry.fileMapEntry`. A bare service (tests) resolves in the code-source registry, an unknown id as kind `pages`.
+- `recordVersion` now never returns `null`: a write with no difference on the axis returns the axis's last row (its `version` is the last version number). An `update` landing on a path with no row, or right after a `delete` row, is recorded as `create` (M17 `fpcgjowg`); the existing resurrection test in tests/integration/versioning/no-op-write-dedup.test.ts was changed from `update` to `create` accordingly.
+- The snapshot of a file with an unclosed frontmatter block carries `frontmatter: {}` instead of throwing in gray-matter (M17 `zoa27k9r`: such a file is all body); before, the capture failed and recorded nothing.
+- Tests that assert a version row for a header-only artifact write (mark applied/implemented, plan flag) belong to u2/u3/u4 and are left to those units.
