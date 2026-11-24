@@ -22,7 +22,11 @@
  *   5. the merge into the index of the tip SHA from the preview (M28 `es9w55mr`),
  *      handed the `changedPaths` of step 3 — never re-derived;
  *   6. the in-band capture of the merged paths — no rebuild of the project
- *      context (`mghvzn0w`, M31 `hp1z8pox`);
+ *      context (`mghvzn0w`, M31 `hp1z8pox`). 2.1.102: the chat artifacts
+ *      (plans, briefs, patches — M36) pass through the same path chain as the
+ *      pages; their version is written on the axis of their kind (M17
+ *      `cgtacwtx`), so a shadow that changed only an artifact's header adds no
+ *      row to its history (`FileVersionService.recordVersion`);
  *   7. the release, through the acceptance variant of `createRelease`
  *      (file → cache → transaction, `wh8x023p`);
  *   8. its commit under the held lock — a merge commit with two parents.
@@ -95,7 +99,11 @@ export interface AcceptShadowRuntime {
   suppressOperation(absPaths: readonly string[]): { release(): void };
   /** Run the reaction chain of one ABSOLUTE path in-band, as the agent's write; rejects when the chain failed. */
   runChain(absPath: string, event: WatchEventKind): Promise<void>;
-  /** The `(rootId, relPath)` keys `file_version` files this ABSOLUTE path under — none outside the roots. */
+  /**
+   * The `(rootId, relPath)` keys `file_version` files this ABSOLUTE path under —
+   * a page root's id, or a chat artifact root's (`plans`/`briefs`/`patches`);
+   * none outside the roots.
+   */
   pageKeys(absPath: string): Array<{ rootId: string; relPath: string }>;
 }
 
@@ -417,7 +425,8 @@ async function sequence<R extends { name: string; description: string }>(
 
 /**
  * Step 6 (`mghvzn0w`): the chain of every merged path, as the agent's write
- * (`changed_by = 'agent'`); the page versions are written by the chains'
+ * (`changed_by = 'agent'`); the page versions — and, 2.1.102, the chat
+ * artifacts' versions, on the axis of their kind — are written by the chains'
  * capture, the entity versions are returned for the release transaction.
  */
 async function captureMerged(

@@ -1,5 +1,5 @@
 {
-  "iteration": 15,
+  "iteration": 20,
   "conventions": [
     {
       "label": "L13 (Korzenie i rodzaje korzeni) — implementor M02",
@@ -459,13 +459,30 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u5-shadow-accept/p1-l7-l13",
+          "layers": [
+            "L7",
+            "L13"
+          ],
+          "slugs": [
+            "m56-requires-m17",
+            "ac-przyjecie-cienia-ktory-w-pliku-artefa"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "only": [],
+          "uncovered": []
+        }
+      ],
+      "startCommit": "a45b81f05",
+      "baseCommit": "a45b81f05",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

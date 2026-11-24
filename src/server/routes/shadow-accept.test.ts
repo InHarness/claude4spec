@@ -104,6 +104,17 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
   /** Fault injection: runs first in every in-band chain. */
   let chainHook: ((abs: string, event: WatchEventKind) => Promise<void> | void) | null;
   let suppressions: Array<{ paths: string[]; released: boolean }>;
+  /**
+   * 2.1.102 (M56 `mghvzn0w`): the chat-artifact roots (M36: plans, briefs,
+   * patches) select `m17-capture` like pages; when on, the in-band chain of a
+   * path under one of them drives the same capture with that root's id — as the
+   * project context's chain does for every registry mount. Off by default, so
+   * the scenarios that predate it keep their version log.
+   */
+  let artifactChain: boolean;
+  /** rootId → absolute dir of the chat-artifact roots (code-source, ids = kinds). */
+  let artifactDirs: Map<string, string>;
+  let artifactSerializers: Map<string, FileSerializer>;
   let c1: string;
   let n = 0;
 
@@ -196,6 +207,13 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     turnActive = false;
     chainHook = null;
     suppressions = [];
+    artifactChain = false;
+    artifactDirs = new Map(
+      (['plans', 'briefs', 'patches'] as const).map((id) => [id, path.join(dir, '.claude4spec', id)] as [string, string]),
+    );
+    artifactSerializers = new Map(
+      [...artifactDirs].map(([id, abs]) => [id, new FileSerializer({ root: abs } as unknown as MarkdownFileStore)]),
+    );
 
     db = new Database(':memory:');
     runMigrations(db);
@@ -232,7 +250,20 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     releaseService.setEntityStore(
       new EntityStore(dir, '.claude4spec/entities', { suppress: () => {} } as SelfWriteSuppressor, rawReader, host),
     );
-    const capture = new FileVersionCapture(fileVersions, new Map([['pages', serializer]]), () => 'agent');
+    const capture = new FileVersionCapture(
+      fileVersions,
+      new Map([['pages', serializer], ...artifactSerializers]),
+      () => 'agent',
+    );
+    /** The artifact root a path lies in, with its root-relative path — `null` outside them (or with the chain off). */
+    const artifactKey = (abs: string): { rootId: string; relPath: string } | null => {
+      if (!artifactChain) return null;
+      for (const [rootId, rootDir] of artifactDirs) {
+        const rel = path.relative(rootDir, abs);
+        if (!rel.startsWith('..') && !path.isAbsolute(rel)) return { rootId, relPath: rel.split(path.sep).join('/') };
+      }
+      return null;
+    };
     releaseService.setAcceptShadowRuntime({
       suppressOperation: (paths) => {
         const s = { paths: [...paths], released: false };
@@ -248,6 +279,14 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
           else await capture.onChange('context:p', 'pages:pages', relPage, 'server', input);
           return;
         }
+        const artifact = artifactKey(abs);
+        if (artifact) {
+          const input = { rootId: artifact.rootId };
+          const source = `${artifact.rootId}:${artifact.rootId}`;
+          if (event === 'unlink') await capture.onUnlink('context:p', source, artifact.relPath, 'server', input);
+          else await capture.onChange('context:p', source, artifact.relPath, 'server', input);
+          return;
+        }
         const m = /^([a-z0-9-]+)\/([^/]+)\.json$/.exec(path.relative(entitiesDir, abs).split(path.sep).join('/'));
         if (!m) return;
         const key = `${m[1]}/${m[2]}`;
@@ -256,7 +295,9 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       },
       pageKeys: (abs) => {
         const rel = path.relative(pagesDir, abs);
-        return rel.startsWith('..') ? [] : [{ rootId: 'pages', relPath: rel }];
+        if (!rel.startsWith('..')) return [{ rootId: 'pages', relPath: rel }];
+        const artifact = artifactKey(abs);
+        return artifact ? [artifact] : [];
       },
     });
 
@@ -1584,6 +1625,63 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(read('pages/a.md')).toBe('# A\n\nwritten meanwhile\n');
       expect(dbState().releases).toEqual([{ name: 'v0', slug: 'v0' }]);
       expect(suppressions[0]!.released).toBe(true);
+    });
+  });
+
+  // ─── 2.1.102: chat artifacts on the path chain, versioned on their kind's axis ──
+
+  describe('2.1.102 — the acceptance versions chat artifacts through the same path chain, on the axis of their kind (M56 mghvzn0w)', () => {
+    /** A chat artifact: a header that declares a state, a body that carries the content. */
+    const artifact = (header: Record<string, string | boolean>, body: string): string =>
+      `---\n${Object.entries(header).map(([k, v]) => `${k}: ${String(v)}`).join('\n')}\n---\n${body}`;
+    const ARTIFACTS = [
+      { rootId: 'plans', rel: 'p.md', header: { title: 'P', applied: false }, flip: { applied: true } },
+      { rootId: 'briefs', rel: 'b.md', header: { type: 'brief', implemented: false }, flip: { implemented: true } },
+      { rootId: 'patches', rel: 'x.md', header: { type: 'patch', applied: false }, flip: { applied: true } },
+    ] as const;
+    const fileOf = (rootId: string, rel: string): string => `.claude4spec/${rootId}/${rel}`;
+    const artifactRows = (rootId: string, rel: string): Array<{ op: string; changed_by: string; data: string }> =>
+      db
+        .prepare(`SELECT op, changed_by, data FROM file_version WHERE rootId = ? AND path = ? ORDER BY id`)
+        .all(rootId, rel) as never;
+
+    it('[ac:ac-przyjecie-cienia-ktory-w-pliku-artefa] accepting a shadow that changed only the frontmatter of an artifact file adds no row to that artifact\'s version history — while a body change of an artifact in the same shadow does add one, through the same chain', async () => {
+      artifactChain = true;
+      // The master: each artifact written and versioned, plus a plan whose body the shadow edits (the control).
+      for (const a of ARTIFACTS) {
+        write(fileOf(a.rootId, a.rel), artifact(a.header, `# ${a.rel}\n\nThe body.\n`));
+        await fileVersions.recordVersion(a.rel, 'create', 'user', undefined, artifactSerializers.get(a.rootId), a.rootId);
+      }
+      write(fileOf('plans', 'body.md'), artifact({ title: 'Body', applied: false }, '# Body\n\nOld body.\n'));
+      await fileVersions.recordVersion('body.md', 'create', 'user', undefined, artifactSerializers.get('plans'), 'plans');
+      const base = await commitAll('artifacts');
+      tip = await shadow('run-1/spec', base, () => {
+        for (const a of ARTIFACTS) {
+          write(fileOf(a.rootId, a.rel), artifact({ ...a.header, ...a.flip }, `# ${a.rel}\n\nThe body.\n`));
+        }
+        write(fileOf('plans', 'body.md'), artifact({ title: 'Body', applied: false }, '# Body\n\nNew body.\n'));
+      });
+      headSha = base;
+      const before = new Map(ARTIFACTS.map((a) => [a.rootId, artifactRows(a.rootId, a.rel)]));
+
+      const res = await accept();
+      expect(res.status).toBe(201);
+
+      for (const a of ARTIFACTS) {
+        // The merge landed the new header on disk …
+        expect(read(fileOf(a.rootId, a.rel)), a.rootId).toBe(artifact({ ...a.header, ...a.flip }, `# ${a.rel}\n\nThe body.\n`));
+        // … and the artifact's version history is exactly what it was: no entry for a header-only change.
+        expect(artifactRows(a.rootId, a.rel), a.rootId).toEqual(before.get(a.rootId));
+        expect(artifactRows(a.rootId, a.rel), a.rootId).toHaveLength(1);
+      }
+      // The control: the chain did run over the artifact paths — a body change makes one row, as the agent.
+      const control = artifactRows('plans', 'body.md');
+      expect(control).toHaveLength(2);
+      expect(control[1]!.op).toBe('update');
+      expect(control[1]!.changed_by).toBe('agent');
+      expect((JSON.parse(control[1]!.data) as { content: string }).content).toContain('New body.');
+      // The chain was suppressed for, and ran over, every merged artifact path.
+      for (const a of ARTIFACTS) expect(suppressions[0]!.paths).toContain(path.join(dir, fileOf(a.rootId, a.rel)));
     });
   });
 });
