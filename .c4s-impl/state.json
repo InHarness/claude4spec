@@ -1,5 +1,5 @@
 {
-  "iteration": 10,
+  "iteration": 14,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -17,7 +17,7 @@
       "units": [
         "u4-m63-definicja-plan-execution-v7"
       ],
-      "startCommit": null
+      "startCommit": "8b62b01a40e7182e56bcd042aa0e75c5c9fbc2f7"
     },
     {
       "n": 3,
@@ -436,13 +436,38 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "u4-m63-definicja-plan-execution-v7/p1-m63-m63",
+          "layers": [
+            "M63"
+          ],
+          "slugs": [
+            "m63-requires-m10",
+            "ac-minimalna-wersja-c4s-definicji-plan-e-2",
+            "ac-podsumowanie-handoffu-runu-ktory-ozna",
+            "ac-tresc-definicji-plan-execution-kaze-t",
+            "ac-tresc-definicji-plan-execution-nie-wy",
+            "ac-tresc-definicji-plan-execution-pozwal",
+            "ac-tresc-definicji-plan-execution-wymien-2",
+            "ac-tresc-definicji-plan-execution-zabran",
+            "ac-tresc-definicji-plan-execution-zabran-2",
+            "ac-tresc-definicji-plan-execution-zabran-3",
+            "ac-tresc-definicji-plan-execution-v3-wym"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "8b62b01a40e7182e56bcd042aa0e75c5c9fbc2f7",
+      "baseCommit": "8b62b01a40e7182e56bcd042aa0e75c5c9fbc2f7",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

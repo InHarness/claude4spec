@@ -7,7 +7,7 @@
       "why": "the brief cuts the catalog (u1, wave 1) and the v7 definition snapshot (u4, wave 2) into separate units; the snapshot test compares them, so it cannot be green in between",
       "moduleDependency": "m63-requires-m10",
       "closesInWave": 2,
-      "closed": false,
+      "closed": true,
       "openedBy": "u1-m43-katalog-decyzji-czlowieka/p1-l3-l3 (found by the u1 unit verifier)"
     }
   ]
