@@ -1850,6 +1850,19 @@ export function registerCoreOperations(): void {
    * `opClass: 'plan'` matches `get_plan`/`update_plan`, so no profile's reach
    * changes: every profile that already mounts `plan-tools` gets this tool too.
    * That is the intent — the posture gate deliberately does not cover it.
+   *
+   * 2.1.101 (M10 `m10opappl`, M43 `rp99fpc1`) — not a human decision: the flag
+   * declares the plan executor's own work, so the row carries no
+   * `decyzja-czlowieka` tag (it is absent from `HUMAN_DECISION_OPERATIONS`) and
+   * no channel of it is gated. The executor may be the c4s turn of a remote
+   * Run (`c4s agent --plan` opens a thread pinned to the plan, whose
+   * `plan-tools` mount carries this tool); the flag then reaches the master
+   * with the Run's shadow, and the user unsets it in the UI as always.
+   * The record's channels are structured (`internalTools`, `mcpTools`,
+   * `cliCommands`, `restEndpoints`, no `*Via`): `renderings` below is its
+   * `internalTools` / `mcpTools`, `cli` is `n/a` because `cliCommands` is
+   * empty, and `rest` is `direct` on its one `restEndpoints` entry,
+   * `patch-api-artifacts-kind-path-frontmatter`.
    */
   registerRow({
     name: 'mark_plan_applied',
@@ -1890,7 +1903,8 @@ export function registerCoreOperations(): void {
       // 2.1.26 — the record's `powody.cli`, verbatim.
       cli: na('jedyny realny wołający kończy wykonanie planu w wątku, nie w terminalu'),
       mcp: direct(),
-      // 2.1.13 — the row says `direct`: the rendering is
+      // 2.1.13 — the row says `direct`: the rendering (2.1.101: the record's
+      // `restEndpoints` → `patch-api-artifacts-kind-path-frontmatter`) is
       // PATCH /api/artifacts/plan/<path>/frontmatter with { applied }, which calls
       // PlanService.updateFrontmatter — the same core function, not a proxy
       // operation (`update_artifact_frontmatter` is not a catalog row).

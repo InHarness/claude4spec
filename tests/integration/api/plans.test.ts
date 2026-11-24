@@ -190,6 +190,45 @@ describe('PATCH /api/artifacts/plan/:path/frontmatter', () => {
     expect(raw.frontmatter.title).toBe('Renamed legacy plan');
   });
 
+  // 2.1.101 — the `mark-plan-applied` record's `restEndpoints` names this route
+  // (`patch-api-artifacts-kind-path-frontmatter`): its `rest` cell is `direct` on it.
+  it('[entity:mark-plan-applied] rest rendering (restEndpoints → patch-api-artifacts-kind-path-frontmatter): PATCH { applied: true } sets the flag in the frontmatter only, no new plan version, a repeat leaves the same bytes; an unknown path is 404 PLAN_NOT_FOUND, a non-boolean `applied` 400 INVALID_ARGUMENT', async () => {
+    const relPath = await seedPlan(t, 'rest-mark-plan', 'Rest mark plan', 'UNCHANGED-BODY');
+    const versionsBefore = (await request(t.app).get(`/api/artifacts/plan/${relPath}/versions`)).body.data.length;
+
+    const on = await request(t.app)
+      .patch(`/api/artifacts/plan/${relPath}/frontmatter`)
+      .send({ frontmatter: { applied: true } });
+    expect(on.status).toBe(200);
+    expect(on.body.data.frontmatter.applied).toBe(true);
+    const raw = await t.plansPages.read(relPath);
+    expect(raw.frontmatter.applied).toBe(true);
+    expect(raw.frontmatter.title).toBe('Rest mark plan');
+    expect(raw.body).toContain('UNCHANGED-BODY');
+
+    const again = await request(t.app)
+      .patch(`/api/artifacts/plan/${relPath}/frontmatter`)
+      .send({ frontmatter: { applied: true } });
+    expect(again.status).toBe(200);
+    expect(again.body.data.frontmatter.applied).toBe(true);
+    expect(again.body.data.hash).toBe(on.body.data.hash);
+
+    const versionsAfter = (await request(t.app).get(`/api/artifacts/plan/${relPath}/versions`)).body.data.length;
+    expect(versionsAfter).toBe(versionsBefore);
+
+    const unknown = await request(t.app)
+      .patch('/api/artifacts/plan/no-such-plan.md/frontmatter')
+      .send({ frontmatter: { applied: true } });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error.code).toBe('PLAN_NOT_FOUND');
+
+    const bad = await request(t.app)
+      .patch(`/api/artifacts/plan/${relPath}/frontmatter`)
+      .send({ frontmatter: { applied: 'yes' } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('INVALID_ARGUMENT');
+  });
+
   it('400s IMMUTABLE_FIELD on a key outside {title, applied}', async () => {
     const relPath = await seedPlan(t, 'guarded-plan', 'Guarded plan', 'body');
     const res = await request(t.app)

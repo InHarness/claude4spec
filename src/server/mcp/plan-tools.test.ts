@@ -1182,10 +1182,25 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       idempotencja: true,
       opisTresci: 'n/a',
       kodyBledow: ['PLAN_NOT_FOUND', 'INVALID_ARGUMENT', 'NOT_FOUND', 'PLAN_INVALID_FRONTMATTER'],
+      // 2.1.101 — the record's structured channels: `internalTools` and `mcpTools`
+      // (the former `narzedzia`), `cliCommands: []` (cli n/a above), no `*Via`.
       narzedzia: { internal: ['plan-tools-mark-plan-applied'], mcp: ['plan-tools-mark-plan-applied-explicit'] },
     });
+    expect(op.opClass).toBe('plan');
+    // No `*Via` on any channel: every cell is `direct` or `n/a`, none `via`.
+    for (const channel of ['internal', 'cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind).not.toBe('via');
+    expect(op.rules).toEqual([
+      { id: 'echo-free' },
+      { id: 'error-code-once' },
+      { id: 'explicit-addressing' },
+      { id: 'operation-only-write' },
+    ]);
+    // 2.1.101 (M43 `rp99fpc1`): not a human decision — the row carries no tag.
+    expect(op.tags).toBeUndefined();
     expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'path']);
     expect(props(await toolOf(internal, 'mark_plan_applied'))).toEqual(['applied']);
+    // The `mcpTools` rendering addresses the plan explicitly: `path` is required there.
+    expect([...((await toolOf(external, 'mark_plan_applied')).inputSchema.required ?? [])].sort()).toEqual(['applied', 'path']);
 
     // The owning core function.
     await expect(service.setAppliedByThread('t-1', { applied: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });

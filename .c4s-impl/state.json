@@ -1,5 +1,5 @@
 {
-  "iteration": 4,
+  "iteration": 7,
   "systemVerified": false,
   "errors": 0,
   "waves": [
@@ -225,7 +225,7 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
+      "status": "verified",
       "portions": [
         {
           "name": "u2-m10-oznaczenie-planu-w-runie/p1-l3-l3",
@@ -235,18 +235,18 @@
           "slugs": [
             "mark-plan-applied"
           ],
-          "status": "pending",
-          "rounds": 0,
+          "status": "implemented",
+          "rounds": 1,
           "partial": 0,
           "uncovered": [],
           "only": []
         }
       ],
-      "startCommit": null,
-      "baseCommit": null,
+      "startCommit": "9b4ddb1359ce798313609e94f72f51602a605c5e",
+      "baseCommit": "9b4ddb1359ce798313609e94f72f51602a605c5e",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },
