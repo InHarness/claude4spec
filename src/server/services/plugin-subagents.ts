@@ -373,7 +373,7 @@ export function resolvePluginSubagents(opts: ResolveSubagentsOptions): SubagentD
       continue;
     }
     const contextTypes = c.contextTypes ?? ['chat'];
-    if (!contextTypes.includes(contextType)) continue;
+    if (!(contextTypes as readonly string[]).includes(contextType)) continue;
 
     if (RESERVED_SUBAGENT_NAMES.has(name) || taken.has(name)) {
       warn(`[subagents] plugin subagent "${name}" collides with a built-in name; the host's own definition wins and this contribution is skipped`);

@@ -15,6 +15,7 @@ import { SPEC_SKILLS_SETTINGS } from '../spec-skills/specSkillsSettings.js';
 import { PLUGIN_HOST_SETTINGS } from '../../core/plugin-host/pluginSettings.js';
 import { RUNNER_HOSTS_SETTINGS } from '../runner-hosts/runnerHostsSettings.js';
 import { CODE_SPEC_PROJECTS_SETTINGS } from '../code-spec-projects/codeSpecProjectsSettings.js';
+import { IMPLEMENTATION_SETTINGS } from '../implementations/implementationSettings.js';
 
 /**
  * 0.2.113 — every module that declares something on a settings page. The order
@@ -49,6 +50,8 @@ export function staticSettingsContributions(): SettingsContribution[] {
     RUNNER_HOSTS_SETTINGS,
     // 2.1.93 (M64 L17 `sgayj9tv`): `#spec-projects`, only with `code-root`.
     CODE_SPEC_PROJECTS_SETTINGS,
+    // 2.1.103 (M65 L17 `9zd3z8sa`): `#implementation`, only with `code-write`.
+    IMPLEMENTATION_SETTINGS,
   ];
 }
 

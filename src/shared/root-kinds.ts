@@ -44,6 +44,13 @@ export const PAGES_KIND = 'pages' as const;
 export const CODE_ROOT_CAPABILITY_NAME = 'code-root' as const;
 
 /**
+ * 2.1.103 — the name of M65's capability (`code-write`, `x2soqpwu`): brief
+ * implementation with code writes and commits in the code root. Depends on
+ * `code-root`.
+ */
+export const CODE_WRITE_CAPABILITY_NAME = 'code-write' as const;
+
+/**
  * A kind whose single root is registered in code (`source: 'code'`). The list
  * of such kinds is {@link SYSTEM_ROOT_KINDS}, derived from the declarations.
  */

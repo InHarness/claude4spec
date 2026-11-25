@@ -306,9 +306,11 @@ export class BriefService {
    * miss is a nearly-right slug or a briefs-root-relative path written with
    * a directory prefix, both of which the list answers instantly.
    *
-   * It matters most for the agent that is not allowed to look. The
-   * brief-implementer skill forbids reading the spec repo by hand, so
-   * without alternatives its only correct move is to stop.
+   * It matters most for the agent that is not allowed to look. The external
+   * harness implementing a brief (M21 `xqksf67f`, a portable client of the
+   * brief commands) is forbidden to read the spec repo by hand, so without
+   * alternatives its only correct move is to stop. The built-in implementation
+   * process (M65) reads the brief in the server and does not need the commands.
    */
   async assertBriefExists(path: string): Promise<void> {
     if (!(await this.deps.briefsPages.exists(path))) {

@@ -138,6 +138,55 @@ export function resolveAgentExecutionScope(
   };
 }
 
+/** The directory a brief-implementation builder may not touch, relative to the code root (M65 `8042q158`). */
+export const IMPLEMENTATION_BUILDER_BANNED_DIR = '.claude4spec';
+
+/**
+ * 2.1.103 (M65 `8042q158`, `iwlvtnj7`, `m65-requires-m05`) — the path scope of a
+ * brief-implementation BUILDER turn: the code root is the scope (allowed for read
+ * and write), `.claude4spec/` under it is banned. The SYSTEM deny entry that
+ * covers the code root (the `sources` root's `agentDirectFs: nie`, which puts the
+ * project base on the deny-list for every other value — an `artifactDenyDirs`
+ * entry equal to the code root or an ancestor of it) is lifted for this turn
+ * alone. Every other deny entry stays: the other artifact dirs, and every user
+ * `agent.disallowedPaths` entry — even one that covers the code root or the
+ * project base (the user's word wins; such a builder cannot touch the code, and
+ * that is the user's choice). The banned directory joins them. The page roots do
+ * not apply (a Codebase project has none). The other roles hold no built-in at
+ * all, so they keep the scope as resolved.
+ *
+ * `cwd` is the base the user's relative entries resolve against (as
+ * `resolveAgentPathScope` resolved them).
+ */
+export function implementationBuilderScope(
+  scope: AgentExecutionScope,
+  codeRoot: string,
+  cwd: string,
+): AgentExecutionScope {
+  const root = path.resolve(codeRoot);
+  const banned = path.join(root, IMPLEMENTATION_BUILDER_BANNED_DIR);
+  const coversRoot = (p: string): boolean => {
+    const rel = path.relative(path.resolve(p), root);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const userDeny = new Set(scope.userDisallowedPaths.map((p) => path.resolve(cwd, p)));
+  const lifted = new Set(scope.artifactDenyDirs.map((p) => path.resolve(p)).filter((p) => coversRoot(p) && !userDeny.has(p)));
+  const disallowedPaths = [...new Set([...scope.disallowedPaths.filter((p) => !lifted.has(path.resolve(p))), banned])];
+  const artifactDenyDirs = [...new Set([...scope.artifactDenyDirs.filter((p) => !coversRoot(p)), banned])];
+  const allowedPaths = [root];
+  return {
+    ...scope,
+    allowedPaths,
+    disallowedPaths,
+    artifactDenyDirs,
+    pageRootDirs: [],
+    claudeSandbox: {
+      enabled: true,
+      filesystem: { denyRead: disallowedPaths, denyWrite: disallowedPaths, allowWrite: allowedPaths },
+    },
+  };
+}
+
 /**
  * 0.2.113: the scope is fixed for a SESSION's lifetime. On a resumed turn whose
  * snapshot records the resolved scope under the 0.2.113 contract (`lockedConfig`

@@ -155,8 +155,13 @@ export interface CliCommandContribution {
  * The list is short and has to stay that way. Its purpose is to make each
  * exception a decision someone wrote down, rather than the check quietly
  * admitting anything it does not recognise.
+ *
+ * `implement` (2.1.103, M65) is the fourth: it orders the brief implementation
+ * loop of the code project's server (`POST /api/implementations`). M65 owns no
+ * catalog operation (the loop is a server process, not an operation on
+ * specification content), so there is nothing to name.
  */
-const NON_CATALOG_DELEGATING = new Set(['agent', 'resolve', 'plugins']);
+const NON_CATALOG_DELEGATING = new Set(['agent', 'resolve', 'plugins', 'implement']);
 
 /**
  * Item 26 — the contribution invariant, in both directions.

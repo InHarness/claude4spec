@@ -1,0 +1,1005 @@
+/**
+ * 2.1.103 — M65 (Brief Implementation): the implementation loop (M65
+ * `ao0op0lo`, `dagpb1rf`, `sxj0oq1u`, `q1eqh2kp`, `7x7v80zd`, `1zgve19j`,
+ * `iwlvtnj7`; L10 `iyzsanl9`), over real temporary git repositories.
+ *
+ * The role turns never reach a model: `runTurn` (the M05 "open thread and run
+ * turn") is a fake that plays each role — it writes code as the builder would,
+ * and hands the role's result over the pending results exactly as
+ * `submit_result` does.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import {
+  ANSWER_NOT_EXPECTED,
+  ANSWER_REQUIRED,
+  ANSWERED_BY_USER,
+  IMPLEMENTATION_DONE,
+  IMPLEMENTATION_RUNNING,
+  IMPLEMENTATIONS_DIR_IGNORED,
+  ImplementationLoopLocks,
+  ImplementationLoopMemory,
+  implementationState,
+  MAX_NUDGES,
+  startImplementation,
+  WORKTREE_NOT_CLEAN,
+  type ImplementationLoopDeps,
+  type ImplementationSpecPort,
+  type StartImplementationInput,
+} from './implementation-loop.js';
+import { PendingRoleResults, type RoleResult } from './role-results.js';
+import { implementationRelPath, parseImplementationFile, readImplementationFile } from './implementation-file.js';
+import { implementationsDirIgnored, IMPLEMENTATIONS_DIR_UNIGNORE_LINE } from './code-git.js';
+import type { PlanDraftWave } from './plan-validator.js';
+import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult, ServerTurnOutcome } from '../services/server-turn.js';
+import {
+  BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
+  type ImplementationPin,
+  type ImplementationRole,
+  type ImplementationSettings,
+} from '../../shared/implementations.js';
+import { DomainError } from '../services/tags.js';
+
+// ── the repository ────────────────────────────────────────────────────────────
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function makeRepo(gitignore = 'node_modules/\n'): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-loop-'));
+  dirs.push(root);
+  git(root, 'init', '-q');
+  git(root, 'config', 'user.email', 't@example.com');
+  git(root, 'config', 'user.name', 't');
+  git(root, 'config', 'commit.gpgsign', 'false');
+  fs.mkdirSync(path.join(root, 'src'));
+  fs.writeFileSync(path.join(root, 'src', 'a.ts'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(root, '.gitignore'), gitignore);
+  git(root, 'add', '-A');
+  git(root, 'commit', '-q', '-m', 'base');
+  return root;
+}
+
+const head = (root: string) => git(root, 'rev-parse', 'HEAD').trim();
+const status = (root: string) => git(root, 'status', '--porcelain', '--untracked-files=all');
+
+interface CommitInfo {
+  sha: string;
+  subject: string;
+  body: string;
+  files: string[];
+}
+
+/** The commits after `since`, oldest first. */
+function commitsSince(root: string, since: string): CommitInfo[] {
+  const shas = git(root, 'rev-list', '--reverse', `${since}..HEAD`).split('\n').filter(Boolean);
+  return shas.map((sha) => ({
+    sha,
+    subject: git(root, 'log', '-1', '--format=%s', sha).trim(),
+    body: git(root, 'log', '-1', '--format=%B', sha),
+    files: git(root, 'show', '--name-only', '--format=', sha).split('\n').filter(Boolean),
+  }));
+}
+
+function trailers(c: CommitInfo): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of c.body.trim().split('\n')) {
+    const m = /^(C4s-[A-Za-z]+): (.*)$/.exec(line);
+    if (m) out[m[1]!] = m[2]!;
+  }
+  return out;
+}
+
+function fileAt(root: string, sha: string, id: string) {
+  return parseImplementationFile(git(root, 'show', `${sha}:${implementationRelPath(id)}`));
+}
+
+// ── the spec project and the roles ───────────────────────────────────────────
+
+const BRIEF = { projectId: 'app-spec', path: '2-1-102-to-2-1-103.md' };
+const ID = '2-1-102-to-2-1-103';
+
+interface FakeSpec extends ImplementationSpecPort {
+  implemented: boolean;
+  patches: Array<{ kind: string; desc: string; body: string }>;
+  failPatch: boolean;
+  failMark: boolean;
+}
+
+function fakeSpec(): FakeSpec {
+  const spec: FakeSpec = {
+    implemented: false,
+    patches: [],
+    failPatch: false,
+    failMark: false,
+    readBrief: async (ref) => {
+      if (ref.path !== BRIEF.path) throw new DomainError('BRIEF_NOT_FOUND', `brief '${ref.path}' not found`);
+      return { fromRelease: '2.1.102', toRelease: '2.1.103', implemented: spec.implemented };
+    },
+    createPatch: async (ref, input) => {
+      if (spec.failPatch) throw new DomainError('SPEC_PROJECT_UNAVAILABLE', 'unreachable');
+      spec.patches.push(input);
+      return { path: `${ref.path.replace(/\.md$/, '')}-p${spec.patches.length}.md` };
+    },
+    markBriefImplemented: async () => {
+      if (spec.failMark) throw new DomainError('SPEC_PROJECT_UNAVAILABLE', 'unreachable');
+      spec.implemented = true;
+    },
+  };
+  return spec;
+}
+
+interface TurnCall {
+  pin: ImplementationPin;
+  threadId: string;
+  /** 0 = the thread's first turn; 1, 2 = the nudges. */
+  turn: number;
+  /** The n-th thread (0-based) of this role at this unit / portion. */
+  attempt: number;
+  prompt: string;
+  root: string;
+  submit: (result: RoleResult) => void;
+}
+
+/** A handler may return the turn's outcome (default `completed`), as M05 reports a failed turn. */
+type RoleHandler = (call: TurnCall) => void | ServerTurnOutcome | Promise<void | ServerTurnOutcome>;
+
+interface FakeThread {
+  id: string;
+  pin: ImplementationPin;
+  prompts: string[];
+}
+
+function unitPlan(units: Array<{ wave: string; id: string; portions?: string[] }>): PlanDraftWave[] {
+  const waves: PlanDraftWave[] = [];
+  for (const u of units) {
+    let w = waves.find((x) => x.id === u.wave);
+    if (!w) waves.push((w = { id: u.wave, title: `Wave ${u.wave}`, units: [] }));
+    const prev = waves.flatMap((x) => x.units).filter((x) => x.id !== u.id);
+    w.units.push({
+      id: u.id,
+      title: `Unit ${u.id}`,
+      goal: `Goal of ${u.id}`,
+      dependsOn: prev.length > 0 && waves.indexOf(w) > 0 ? [prev[prev.length - 1]!.id] : [],
+      read: [{ kind: 'page', path: 'pages/m65.md', sections: ['#x'] }],
+      portions: (u.portions ?? []).map((p) => ({ id: p, scope: `scope ${p}` })),
+    });
+  }
+  return waves;
+}
+
+const DEFAULT_ROLES = (plan: PlanDraftWave[]): Record<ImplementationRole, RoleHandler> => ({
+  planner: (c) => c.submit({ role: 'planner', waves: plan }),
+  builder: (c) => {
+    const name = `${c.pin.unitId}${c.pin.portionId ? `-${c.pin.portionId}` : ''}`;
+    fs.writeFileSync(path.join(c.root, 'src', `${name}.ts`), `export const v = '${name} r${c.attempt}';\n`);
+    c.submit({ role: 'builder', status: 'finished', deviations: [] });
+  },
+  verifier: (c) => c.submit({ role: 'verifier', verdict: 'covered', findings: [] }),
+  reviewer: (c) => c.submit({ role: 'reviewer', verdict: 'approve', findings: [] }),
+});
+
+interface Harness {
+  root: string;
+  spec: FakeSpec;
+  threads: FakeThread[];
+  roles: Record<ImplementationRole, RoleHandler>;
+  deps: ImplementationLoopDeps;
+  locks: ImplementationLoopLocks;
+  start: (input: StartImplementationInput) => ReturnType<typeof startImplementation>;
+  /** A server restart: the locks, the memory and the pending results start empty. */
+  restart: () => void;
+  threadsOf: (role: ImplementationRole, unitId?: string) => FakeThread[];
+}
+
+function harness(opts: {
+  root?: string;
+  plan?: PlanDraftWave[];
+  settings?: Partial<ImplementationSettings>;
+  roles?: Partial<Record<ImplementationRole, RoleHandler>>;
+} = {}): Harness {
+  const root = opts.root ?? makeRepo();
+  const spec = fakeSpec();
+  const plan = opts.plan ?? unitPlan([{ wave: 'w1', id: 'u1' }]);
+  const roles = { ...DEFAULT_ROLES(plan), ...opts.roles };
+  const threads: FakeThread[] = [];
+  let results = new PendingRoleResults();
+  let locks = new ImplementationLoopLocks();
+  let memory = new ImplementationLoopMemory();
+  let n = 0;
+  const attempts = new Map<string, number>();
+
+  const runTurn = async (input: OpenThreadAndRunTurnInput): Promise<OpenThreadAndRunTurnResult> => {
+    let thread: FakeThread;
+    let attempt: number;
+    if ('threadId' in input.thread) {
+      thread = threads.find((t) => t.id === (input.thread as { threadId: string }).threadId)!;
+      attempt = attempts.get(thread.id)!;
+    } else {
+      expect(input.thread.contextType).toBe(BRIEF_IMPLEMENTATION_CONTEXT_TYPE);
+      const pin = input.thread.implementationPin!;
+      thread = { id: `t${++n}`, pin, prompts: [] };
+      const key = `${pin.role}/${pin.unitId ?? ''}/${pin.portionId ?? ''}`;
+      attempt = threads.filter((t) => `${t.pin.role}/${t.pin.unitId ?? ''}/${t.pin.portionId ?? ''}` === key).length;
+      threads.push(thread);
+      attempts.set(thread.id, attempt);
+    }
+    thread.prompts.push(input.prompt);
+    const r = results;
+    const outcome = await roles[thread.pin.role]({
+      pin: thread.pin,
+      threadId: thread.id,
+      turn: thread.prompts.length - 1,
+      attempt,
+      prompt: input.prompt,
+      root,
+      submit: (result) => r.submit(thread.id, result),
+    });
+    return { threadId: thread.id, outcome: outcome ?? { status: 'completed' } };
+  };
+
+  const settings: ImplementationSettings = { gates: 'none', review: true, maxRounds: 3, ...opts.settings };
+  const h: Harness = {
+    root,
+    spec,
+    threads,
+    roles,
+    get locks() {
+      return locks;
+    },
+    get deps(): ImplementationLoopDeps {
+      return {
+        projectId: 'code',
+        codeRoot: root,
+        runTurn,
+        spec,
+        defaults: () => settings,
+        results,
+        locks,
+        memory,
+        now: () => new Date('2026-11-25T10:00:00Z'),
+      };
+    },
+    start: (input) => startImplementation(h.deps, input),
+    restart: () => {
+      results = new PendingRoleResults();
+      locks = new ImplementationLoopLocks();
+      memory = new ImplementationLoopMemory();
+    },
+    threadsOf: (role, unitId) => threads.filter((t) => t.pin.role === role && (unitId === undefined || t.pin.unitId === unitId)),
+  };
+  return h;
+}
+
+async function runToEnd(h: Harness, input: StartImplementationInput = { brief: BRIEF }) {
+  const { id, run } = await h.start(input);
+  return { id, end: await run };
+}
+
+// ── criteria ──────────────────────────────────────────────────────────────────
+
+describe('M65 implementation loop — start and the plan', () => {
+  it('[ac:ac-start-implementacji-briefu-tworzy-w-r] a start creates one implementation file in the code repo, and the first commit is the processed plan with C4s-Implementation', async () => {
+    const h = harness({ plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]) });
+    const base = head(h.root);
+    const { id, end } = await runToEnd(h);
+    expect(id).toBe(ID);
+    expect(end).toEqual({ state: 'done' });
+
+    // one file under .claude4spec/implementations/, and no other new state
+    expect(fs.readdirSync(path.join(h.root, '.claude4spec', 'implementations'))).toEqual([`${ID}.json`]);
+    expect(fs.readdirSync(path.join(h.root, '.claude4spec'))).toEqual(['implementations']);
+
+    const [first] = commitsSince(h.root, base);
+    expect(trailers(first!)).toEqual({ 'C4s-Implementation': ID, 'C4s-Unit': 'plan' });
+    expect(first!.files).toEqual([implementationRelPath(ID)]);
+    const planned = fileAt(h.root, first!.sha, ID);
+    expect(planned.baseSha).toBe(base);
+    expect(planned.brief).toEqual({ ...BRIEF, fromRelease: '2.1.102', toRelease: '2.1.103' });
+    expect(planned.waves.map((w) => w.units.map((u) => [u.id, u.status, u.round, u.baseSha]))).toEqual([
+      [
+        ['u1', 'pending', 0, null],
+        ['u2', 'pending', 0, null],
+      ],
+    ]);
+    // the planner's thread is pinned without a unit
+    expect(h.threadsOf('planner').map((t) => t.pin)).toEqual([{ implementationPath: implementationRelPath(ID), role: 'planner' }]);
+  });
+});
+
+describe('M65 implementation loop — the unit commit', () => {
+  it('[ac:ac-kazdy-unit-konczy-sie-dokladnie-jedny] every unit ends with exactly one commit carrying its code, the file with the unit committed, and C4s-Implementation + C4s-Unit', async () => {
+    const h = harness({ plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w2', id: 'u2' }]) });
+    const base = head(h.root);
+    await runToEnd(h);
+    const commits = commitsSince(h.root, base).slice(1); // after the plan
+    expect(commits.map((c) => trailers(c)['C4s-Unit'])).toEqual(['u1', 'u2']);
+    for (const c of commits) {
+      const unitId = trailers(c)['C4s-Unit']!;
+      expect(trailers(c)['C4s-Implementation']).toBe(ID);
+      expect(c.subject).toBe(`Unit ${unitId}`);
+      expect(c.files.sort()).toEqual([implementationRelPath(ID), `src/${unitId}.ts`].sort());
+      const f = fileAt(h.root, c.sha, ID);
+      const u = f.waves.flatMap((w) => w.units).find((x) => x.id === unitId)!;
+      expect(u.status).toBe('committed');
+      expect(u.findings).toEqual([]);
+    }
+  });
+
+  it('[ac:ac-commit-ostatniego-unitu-niesie-done-t] the last unit commit carries done: true and C4s-Done: true; the file holds no sha of a unit commit', async () => {
+    const h = harness({ plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]) });
+    const base = head(h.root);
+    await runToEnd(h);
+    const commits = commitsSince(h.root, base);
+    const last = commits[commits.length - 1]!;
+    expect(trailers(last)).toEqual({ 'C4s-Implementation': ID, 'C4s-Unit': 'u2', 'C4s-Done': 'true' });
+    expect(fileAt(h.root, last.sha, ID).done).toBe(true);
+    // only the last carries C4s-Done, and only its file says done
+    for (const c of commits.slice(0, -1)) {
+      expect(trailers(c)['C4s-Done']).toBeUndefined();
+      expect(fileAt(h.root, c.sha, ID).done).toBe(false);
+    }
+    // No unit's own commit sha is in the file — neither in the committed one nor in the working tree.
+    const text = fs.readFileSync(path.join(h.root, implementationRelPath(ID)), 'utf8');
+    for (const c of commits.slice(1)) {
+      const own = git(h.root, 'show', `${c.sha}:${implementationRelPath(ID)}`);
+      expect(own).not.toContain(c.sha);
+      const unitId = trailers(c)['C4s-Unit']!;
+      const u = parseImplementationFile(text).waves.flatMap((w) => w.units).find((x) => x.id === unitId)!;
+      expect(u.baseSha).not.toBe(c.sha);
+    }
+    expect(text).not.toContain(last.sha);
+  });
+
+  it('[ac:ac-w-repo-kodu-po-implementacji-nie-ma-k] after the implementation there is no .c4s-impl/ and no commit after the last unit commit that changes only the implementation file', async () => {
+    const h = harness({ plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w2', id: 'u2' }]) });
+    const base = head(h.root);
+    await runToEnd(h);
+    expect(fs.existsSync(path.join(h.root, '.c4s-impl'))).toBe(false);
+    const commits = commitsSince(h.root, base);
+    // HEAD is the last unit's commit; nothing is left uncommitted behind it
+    expect(head(h.root)).toBe(commits[commits.length - 1]!.sha);
+    expect(trailers(commits[commits.length - 1]!)['C4s-Done']).toBe('true');
+    expect(status(h.root)).toBe('');
+    // the only commit that changes nothing but the file is the plan's
+    const stateOnly = commits.filter((c) => c.files.length === 1 && c.files[0] === implementationRelPath(ID));
+    expect(stateOnly.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
+  });
+});
+
+describe('M65 implementation loop — deviations and the brief flag', () => {
+  it('[ac:ac-odchylenie-zgloszone-przez-buildera-s] a builder deviation becomes a patch at the brief, and its path is in the unit deviations of that unit commit', async () => {
+    const h = harness({
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), 'export const u1 = 1;\n');
+          c.submit({ role: 'builder', status: 'finished', deviations: [{ kind: 'missing', description: 'The brief does not say X.' }] });
+        },
+      },
+    });
+    const base = head(h.root);
+    await runToEnd(h);
+    expect(h.spec.patches).toHaveLength(1);
+    expect(h.spec.patches[0]!.kind).toBe('missing');
+    expect(h.spec.patches[0]!.body).toContain('The brief does not say X.');
+    const unitCommit = commitsSince(h.root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
+    const u = fileAt(h.root, unitCommit.sha, ID).waves[0]!.units[0]!;
+    expect(u.deviations).toEqual([{ projectId: BRIEF.projectId, kind: 'missing', patchPath: '2-1-102-to-2-1-103-p1.md' }]);
+  });
+
+  it('[ac:ac-odchylenie-ktore-petla-implementacji] a deviation already filed is not filed again after a resume of an interrupted unit commit, because its path is already in deviations', async () => {
+    const root = makeRepo();
+    // The unit's commit fails once (after the file was written), as an interruption would leave it.
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    fs.writeFileSync(hook, '#!/bin/sh\nif git diff --cached --name-only | grep -q "^src/"; then exit 1; fi\nexit 0\n');
+    fs.chmodSync(hook, 0o755);
+    const h = harness({
+      root,
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), 'export const u1 = 1;\n');
+          c.submit({ role: 'builder', status: 'finished', deviations: [{ kind: 'drift', description: 'Drift D.' }] });
+        },
+      },
+    });
+    const base = head(root);
+    const first = await runToEnd(h);
+    expect(first.end.state).toBe('interrupted');
+    expect(h.spec.patches).toHaveLength(1);
+    const working = readImplementationFile(root, ID)!;
+    expect(working.waves[0]!.units[0]!.deviations.map((d) => d.patchPath)).toEqual(['2-1-102-to-2-1-103-p1.md']);
+    expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
+
+    fs.rmSync(hook);
+    const second = await runToEnd(h, { id: ID });
+    expect(second.end).toEqual({ state: 'done' });
+    expect(h.spec.patches).toHaveLength(1);
+    const unitCommit = commitsSince(root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
+    expect(fileAt(root, unitCommit.sha, ID).waves[0]!.units[0]!.deviations).toEqual([
+      { projectId: BRIEF.projectId, kind: 'drift', patchPath: '2-1-102-to-2-1-103-p1.md' },
+    ]);
+    // the unit was not built again
+    expect(h.threadsOf('builder')).toHaveLength(1);
+  });
+
+  it('[ac:ac-po-zakonczeniu-implementacji-brief-w] after the implementation ends the brief has implemented: true — also when the brief project was unreachable at the end and a resume retries it', async () => {
+    const h = harness();
+    await runToEnd(h);
+    expect(h.spec.implemented).toBe(true);
+
+    const h2 = harness();
+    h2.spec.failMark = true;
+    const first = await runToEnd(h2);
+    expect(first.end).toEqual({ state: 'done' });
+    expect(h2.spec.implemented).toBe(false);
+    expect(implementationState(readImplementationFile(h2.root, ID)!, 'code', h2.locks)).toBe('done');
+    h2.spec.failMark = false;
+    const before = head(h2.root);
+    const resumed = await runToEnd(h2, { id: ID });
+    expect(resumed.end).toEqual({ state: 'done' });
+    expect(h2.spec.implemented).toBe(true);
+    // the resume only marked the brief: no thread, no commit
+    expect(head(h2.root)).toBe(before);
+    await expect(h2.start({ id: ID })).rejects.toMatchObject({ code: IMPLEMENTATION_DONE });
+  });
+});
+
+describe('M65 implementation loop — the unit state machine', () => {
+  it('[ac:ac-przy-review-false-unit-przechodzi-z-v] with review: false a unit goes from verifying to committed without a reviewer thread', async () => {
+    const h = harness({ settings: { review: false } });
+    const base = head(h.root);
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'done' });
+    expect(h.threadsOf('verifier')).toHaveLength(1);
+    expect(h.threadsOf('reviewer')).toHaveLength(0);
+    const unitCommit = commitsSince(h.root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
+    expect(fileAt(h.root, unitCommit.sha, ID).waves[0]!.units[0]!.status).toBe('committed');
+  });
+
+  it('[ac:ac-gdy-runda-przekroczy-maxrounds-unit-z] when the round passes maxRounds the unit keeps its status and the implementation waits with reason max-rounds', async () => {
+    const h = harness({
+      settings: { maxRounds: 2 },
+      roles: { verifier: (c) => c.submit({ role: 'verifier', verdict: 'gaps', findings: [{ file: 'src/u1.ts', line: 1, text: 'gap' }] }) },
+    });
+    const base = head(h.root);
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'waiting', reason: 'max-rounds' });
+    const f = readImplementationFile(h.root, ID)!;
+    const u = f.waves[0]!.units[0]!;
+    expect(u.status).toBe('building');
+    expect(u.round).toBe(3);
+    expect(f.waiting).toMatchObject({ reason: 'max-rounds', at: { wave: 'w1', unit: 'u1' } });
+    expect(h.threadsOf('builder')).toHaveLength(2); // rounds 1 and 2; round 3 did not start
+    expect(commitsSince(h.root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
+
+    // The answer: a `from: user` finding, the limit counted afresh, the builder starts.
+    h.roles.verifier = (c) => c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+    const resumed = await runToEnd(h, { id: ID, answer: 'Drop the gap, ship it.' });
+    expect(resumed.end).toEqual({ state: 'done' });
+    expect(h.threadsOf('builder')).toHaveLength(3);
+    const done = readImplementationFile(h.root, ID)!;
+    expect(done.decisions).toEqual([
+      expect.objectContaining({ reason: 'max-rounds', answer: 'Drop the gap, ship it.', answeredBy: ANSWERED_BY_USER, at: { wave: 'w1', unit: 'u1' } }),
+    ]);
+  });
+
+  it('[section:dagpb1rf] portions split the first round only; gaps open a round of the whole unit with the verifier findings; changes with the reviewer findings', async () => {
+    let verdicts = 0;
+    let reviews = 0;
+    const h = harness({
+      plan: unitPlan([{ wave: 'w1', id: 'u1', portions: ['p1', 'p2'] }]),
+      roles: {
+        verifier: (c) => {
+          verdicts++;
+          c.submit(verdicts === 1
+            ? { role: 'verifier', verdict: 'gaps', findings: [{ file: 'src/a.ts', line: 1, text: 'v-gap' }] }
+            : { role: 'verifier', verdict: 'covered', findings: [] });
+        },
+        reviewer: (c) => {
+          reviews++;
+          c.submit(reviews === 1
+            ? { role: 'reviewer', verdict: 'changes', findings: [{ file: 'src/a.ts', line: 2, text: 'r-change' }] }
+            : { role: 'reviewer', verdict: 'approve', findings: [] });
+        },
+      },
+    });
+    const base = head(h.root);
+    await runToEnd(h);
+    // round 1: p1, p2; round 2 (after gaps) and round 3 (after changes): the whole unit, no portion
+    expect(h.threadsOf('builder').map((t) => t.pin.portionId ?? null)).toEqual(['p1', 'p2', null, null]);
+    expect(h.threadsOf('builder')[2]!.prompts[0]).toContain('round 2');
+    expect(h.threadsOf('builder')[3]!.prompts[0]).toContain('round 3');
+    const unitCommit = commitsSince(h.root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
+    // the commit message carries the verdicts and findings of every round
+    expect(unitCommit.body).toContain('Round 1 — verifier: gaps');
+    expect(unitCommit.body).toContain('src/a.ts:1 v-gap');
+    expect(unitCommit.body).toContain('Round 2 — reviewer: changes');
+    expect(unitCommit.body).toContain('src/a.ts:2 r-change');
+    expect(unitCommit.body).toContain('Round 3 — reviewer: approve');
+    expect(fileAt(h.root, unitCommit.sha, ID).waves[0]!.units[0]!.round).toBe(3);
+  });
+
+  it('[section:dagpb1rf] a builder stopped-early repeats the same portion in a fresh thread', async () => {
+    const h = harness({
+      plan: unitPlan([{ wave: 'w1', id: 'u1', portions: ['p1'] }]),
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', `u1-${c.attempt}.ts`), 'x\n');
+          c.submit({ role: 'builder', status: c.attempt === 0 ? 'stopped-early' : 'finished', deviations: [] });
+        },
+      },
+    });
+    await runToEnd(h);
+    const builders = h.threadsOf('builder');
+    expect(builders.map((t) => [t.pin.portionId, t.prompts.length])).toEqual([['p1', 1], ['p1', 1]]);
+    expect(new Set(builders.map((t) => t.id)).size).toBe(2);
+  });
+});
+
+describe('M65 implementation loop — role turns without a valid result', () => {
+  it(`[ac:ac-tura-roli-bez-poprawnego-submit-resul] a role turn without a valid submit_result gets at most ${MAX_NUDGES} nudges in the same thread, then the step starts again in a fresh thread`, async () => {
+    const h = harness({
+      roles: {
+        builder: (c) => {
+          if (c.attempt === 0) return; // never submits
+          fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), 'x\n');
+          c.submit({ role: 'builder', status: 'finished', deviations: [] });
+        },
+      },
+    });
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'done' });
+    const [first, second] = h.threadsOf('builder');
+    expect(first!.prompts).toHaveLength(1 + MAX_NUDGES);
+    expect(first!.prompts.slice(1).every((p) => p.includes('submit_result'))).toBe(true);
+    expect(second!.id).not.toBe(first!.id);
+    expect(second!.prompts).toHaveLength(1);
+  });
+
+  it('[section:1zgve19j] after maxRounds failed attempts of the same step the implementation waits no-valid-result; the answer restarts the step with it as an instruction', async () => {
+    const h = harness({ settings: { maxRounds: 2 }, roles: { verifier: () => {} } });
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'waiting', reason: 'no-valid-result' });
+    expect(h.threadsOf('verifier')).toHaveLength(2);
+    expect(h.threadsOf('verifier').every((t) => t.prompts.length === 1 + MAX_NUDGES)).toBe(true);
+
+    h.roles.verifier = (c) => c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+    const resumed = await runToEnd(h, { id: ID, answer: 'Look at src/u1.ts only.' });
+    expect(resumed.end).toEqual({ state: 'done' });
+    expect(h.threadsOf('verifier')[2]!.prompts[0]).toContain('Look at src/u1.ts only.');
+  });
+});
+
+describe('M65 implementation loop — the second layer and outside changes', () => {
+  it('[ac:ac-zmiana-pliku-sledzonego-po-watku-roli] a tracked-file change after a role thread other than the builder ends the step waiting unclear-state, and the change stays in the tree', async () => {
+    const h = harness({
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'a.ts'), 'export const a = 2;\n');
+          c.submit({ role: 'builder', status: 'finished', deviations: [] });
+        },
+        // edits a file the builder already modified: the status letters stay ` M`, the content changes
+        verifier: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'a.ts'), 'export const a = 3;\n');
+          c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+        },
+      },
+    });
+    const base = head(h.root);
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(fs.readFileSync(path.join(h.root, 'src', 'a.ts'), 'utf8')).toBe('export const a = 3;\n');
+    const f = readImplementationFile(h.root, ID)!;
+    expect(f.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'w1', unit: 'u1' } });
+    expect(f.waves[0]!.units[0]!.status).toBe('verifying');
+    expect(commitsSince(h.root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
+  });
+
+  it('[ac:ac-commit-spoza-petli-na-head-w-trakcie] a commit outside the loop on HEAD during a unit ends the step waiting unclear-state, and the loop undoes nothing', async () => {
+    let foreign = '';
+    const h = harness({
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), 'x\n');
+          fs.writeFileSync(path.join(c.root, 'other.txt'), 'someone else\n');
+          git(c.root, 'add', 'other.txt');
+          git(c.root, 'commit', '-q', '-m', 'outside the loop');
+          foreign = head(c.root);
+          c.submit({ role: 'builder', status: 'finished', deviations: [] });
+        },
+      },
+    });
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'waiting', reason: 'unclear-state' });
+    // nothing undone: the foreign commit is HEAD, the builder's change is in the tree
+    expect(head(h.root)).toBe(foreign);
+    expect(fs.existsSync(path.join(h.root, 'src', 'u1.ts'))).toBe(true);
+    expect(readImplementationFile(h.root, ID)!.waiting!.reason).toBe('unclear-state');
+
+    // The answer takes the tree and HEAD as expected: the unit's base moves to HEAD and the step repeats.
+    h.roles.builder = (c) => c.submit({ role: 'builder', status: 'finished', deviations: [] });
+    const resumed = await runToEnd(h, { id: ID, answer: 'Keep it.' });
+    expect(resumed.end).toEqual({ state: 'done' });
+    const f = readImplementationFile(h.root, ID)!;
+    expect(f.waves[0]!.units[0]!.baseSha).toBe(foreign);
+    expect(f.decisions[0]).toMatchObject({ reason: 'unclear-state', answer: 'Keep it.', answeredBy: 'user' });
+    expect(h.threadsOf('builder')[1]!.prompts[0]).toContain('Keep it.');
+  });
+
+  it('[ac:ac-wznowienie-implementacji-przerwanej-p] a resume after a server restart does not repeat committed units and continues the unit in progress on its working-tree changes', async () => {
+    let crash = true;
+    const h = harness({
+      plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w2', id: 'u2' }]),
+      roles: {
+        verifier: (c) => {
+          if (c.pin.unitId === 'u2' && crash) throw new Error('server went down');
+          c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+        },
+      },
+    });
+    const base = head(h.root);
+    const first = await runToEnd(h);
+    expect(first.end.state).toBe('interrupted');
+    expect(commitsSince(h.root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1']);
+    expect(fs.readFileSync(path.join(h.root, 'src', 'u2.ts'), 'utf8')).toContain('u2 r0');
+
+    h.restart();
+    crash = false;
+    const f = readImplementationFile(h.root, ID)!;
+    expect(implementationState(f, 'code', h.locks)).toBe('interrupted');
+    expect(f.waves[1]!.units[0]!.status).toBe('verifying');
+    const resumed = await runToEnd(h, { id: ID });
+    expect(resumed.end).toEqual({ state: 'done' });
+    // no builder thread again — neither for the committed u1 nor for u2 in progress
+    expect(h.threadsOf('builder').map((t) => t.pin.unitId)).toEqual(['u1', 'u2']);
+    const commits = commitsSince(h.root, base);
+    expect(commits.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1', 'u2']);
+    // u2's commit carries the change made before the restart
+    expect(commits[2]!.files).toContain('src/u2.ts');
+    expect(git(h.root, 'show', `${commits[2]!.sha}:src/u2.ts`)).toContain('u2 r0');
+  });
+});
+
+describe('M65 implementation loop — waiting, gates and answers', () => {
+  it('[section:sxj0oq1u] gates: wave stops after the last unit of a wave but the last wave; its waiting enters the unit commit; the answer goes on', async () => {
+    const h = harness({
+      settings: { gates: 'wave' },
+      plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }, { wave: 'w2', id: 'u3' }]),
+    });
+    const base = head(h.root);
+    const first = await runToEnd(h);
+    expect(first.end).toEqual({ state: 'waiting', reason: 'gate' });
+    const commits = commitsSince(h.root, base);
+    expect(commits.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1', 'u2']);
+    expect(fileAt(h.root, commits[2]!.sha, ID).waiting).toMatchObject({ reason: 'gate', at: { wave: 'w1', unit: 'u2' } });
+    expect(fileAt(h.root, commits[1]!.sha, ID).waiting).toBeNull();
+
+    await expect(h.start({ id: ID })).rejects.toMatchObject({ code: ANSWER_REQUIRED });
+    const resumed = await runToEnd(h, { id: ID, answer: 'go' });
+    expect(resumed.end).toEqual({ state: 'done' });
+    const last = commitsSince(h.root, base).pop()!;
+    expect(trailers(last)['C4s-Unit']).toBe('u3');
+    const f = fileAt(h.root, last.sha, ID);
+    expect(f.waiting).toBeNull();
+    expect(f.decisions).toEqual([expect.objectContaining({ reason: 'gate', answer: 'go', answeredBy: 'user' })]);
+    await expect(h.start({ id: ID, answer: 'again' })).rejects.toMatchObject({ code: IMPLEMENTATION_DONE });
+  });
+
+  it('[section:sxj0oq1u] gates: unit stops after every unit but the last; an answer without waiting is ANSWER_NOT_EXPECTED', async () => {
+    const h = harness({ settings: { gates: 'unit' }, plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]) });
+    expect((await runToEnd(h)).end).toEqual({ state: 'waiting', reason: 'gate' });
+    expect((await runToEnd(h, { id: ID, answer: 'next' })).end).toEqual({ state: 'done' });
+
+    const h2 = harness({ settings: { maxRounds: 1 }, roles: { verifier: (c) => { if (c.attempt === 0 && c.turn === 0) throw new Error('down'); c.submit({ role: 'verifier', verdict: 'covered', findings: [] }); } } });
+    expect((await runToEnd(h2)).end.state).toBe('interrupted');
+    await expect(h2.start({ id: ID, answer: 'unasked' })).rejects.toMatchObject({ code: ANSWER_NOT_EXPECTED });
+  });
+});
+
+describe('M65 implementation loop — the lock and the refusals of a start (L10 iyzsanl9, ao0op0lo)', () => {
+  it('[section:iyzsanl9] the loop lock is keyed by the Codebase project: a start while it is held is IMPLEMENTATION_RUNNING, also for another implementation; it is released at the end of the run', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const h = harness({
+      roles: {
+        planner: async (c) => {
+          await gate;
+          c.submit({ role: 'planner', waves: unitPlan([{ wave: 'w1', id: 'u1' }]) });
+        },
+      },
+    });
+    const { id, run } = await h.start({ brief: BRIEF });
+    expect(h.locks.isHeld('code')).toBe(true);
+    expect(implementationState(readImplementationFile(h.root, id)!, 'code', h.locks)).toBe('running');
+    await expect(h.start({ id })).rejects.toMatchObject({ code: IMPLEMENTATION_RUNNING });
+    await expect(h.start({ brief: BRIEF, new: true })).rejects.toMatchObject({ code: IMPLEMENTATION_RUNNING });
+    release();
+    expect(await run).toEqual({ state: 'done' });
+    expect(h.locks.isHeld('code')).toBe(false);
+    // the lock is per project: another project's loop is not blocked by it
+    expect(h.locks.tryTake('other')).toBe(true);
+  });
+
+  it('[section:ao0op0lo] a start refuses an ignored implementations directory (naming the line to add), an unclean tree for a new implementation, and a done brief', async () => {
+    const ignored = makeRepo('.claude4spec/\n');
+    expect(await implementationsDirIgnored(ignored)).toBe(true);
+    const hi = harness({ root: ignored });
+    const err = (await hi.start({ brief: BRIEF }).catch((e: unknown) => e)) as DomainError;
+    expect(err).toBeInstanceOf(DomainError);
+    expect(err.code).toBe(IMPLEMENTATIONS_DIR_IGNORED);
+    expect(err.hint).toContain(IMPLEMENTATIONS_DIR_UNIGNORE_LINE);
+    expect(hi.locks.isHeld('code')).toBe(false);
+    expect(fs.existsSync(path.join(ignored, '.claude4spec'))).toBe(false);
+
+    const dirty = harness();
+    fs.writeFileSync(path.join(dirty.root, 'src', 'a.ts'), 'dirty\n');
+    await expect(dirty.start({ brief: BRIEF })).rejects.toMatchObject({ code: WORKTREE_NOT_CLEAN });
+    expect(fs.existsSync(path.join(dirty.root, '.claude4spec'))).toBe(false);
+
+    const done = harness();
+    await runToEnd(done);
+    await expect(done.start({ brief: BRIEF })).rejects.toMatchObject({ code: IMPLEMENTATION_DONE });
+    // an explicit new implementation gets the `-2` suffix
+    const again = await runToEnd(done, { brief: BRIEF, new: true });
+    expect(again.id).toBe(`${ID}-2`);
+  });
+
+  it('[section:ao0op0lo] a start passes on the refusal of the brief project read (not confirmed on this machine) and takes the lock back', async () => {
+    const h = harness();
+    h.spec.readBrief = async () => {
+      throw new DomainError('SPEC_PROJECT_NOT_CONFIRMED', 'not confirmed');
+    };
+    await expect(h.start({ brief: BRIEF })).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
+    expect(h.locks.isHeld('code')).toBe(false);
+    expect(fs.existsSync(path.join(h.root, '.claude4spec'))).toBe(false);
+  });
+
+  it('[section:ao0op0lo] a plain start of a brief with an unfinished implementation is its resume', async () => {
+    let crash = true;
+    const h = harness({ roles: { reviewer: (c) => { if (crash) throw new Error('down'); c.submit({ role: 'reviewer', verdict: 'approve', findings: [] }); } } });
+    expect((await runToEnd(h)).end.state).toBe('interrupted');
+    crash = false;
+    const resumed = await runToEnd(h, { brief: BRIEF });
+    expect(resumed.id).toBe(ID);
+    expect(resumed.end).toEqual({ state: 'done' });
+    expect(h.threadsOf('planner')).toHaveLength(1);
+  });
+});
+
+// ── review round: the unit commit, stopped-early, failed turns, late filings ──
+
+/** A repository whose code root is its subdirectory `app/`. */
+function makeNestedRepo(): { top: string; app: string } {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-loop-nested-'));
+  dirs.push(top);
+  git(top, 'init', '-q');
+  git(top, 'config', 'user.email', 't@example.com');
+  git(top, 'config', 'user.name', 't');
+  git(top, 'config', 'commit.gpgsign', 'false');
+  const app = path.join(top, 'app');
+  fs.mkdirSync(path.join(app, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'src', 'a.ts'), 'export const a = 1;\n');
+  fs.writeFileSync(path.join(top, 'outside.txt'), 'v1\n');
+  git(top, 'add', '-A');
+  git(top, 'commit', '-q', '-m', 'base');
+  return { top, app };
+}
+
+const staged = (root: string) => git(root, 'diff', '--cached', '--name-only').split('\n').filter(Boolean);
+
+describe('M65 implementation loop — review findings (implementation-loop round 2)', () => {
+  it('[section:7x7v80zd] a change staged outside the code root stays out of the plan and unit commits and stays staged', async () => {
+    const { top, app } = makeNestedRepo();
+    fs.writeFileSync(path.join(top, 'outside.txt'), 'v2 staged by the user\n');
+    git(top, 'add', 'outside.txt');
+    const h = harness({ root: app, plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]) });
+    const base = head(top);
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'done' });
+    const commits = commitsSince(top, base);
+    expect(commits.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1', 'u2']);
+    for (const c of commits) expect(c.files).not.toContain('outside.txt');
+    expect(commits[1]!.files).toContain('app/src/u1.ts');
+    // still staged, with the user's content; nothing of the loop is left staged
+    expect(staged(top)).toEqual(['outside.txt']);
+    expect(git(top, 'show', ':outside.txt')).toBe('v2 staged by the user\n');
+    expect(git(top, 'show', 'HEAD:outside.txt')).toBe('v1\n');
+  });
+
+  it('[section:7x7v80zd] a failed unit commit leaves nothing staged, and the resume retries it without asking the gate again; the gate is asked once after it', async () => {
+    const root = makeRepo();
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    fs.writeFileSync(hook, '#!/bin/sh\nif git diff --cached --name-only | grep -q "^src/"; then exit 1; fi\nexit 0\n');
+    fs.chmodSync(hook, 0o755);
+    const h = harness({ root, settings: { gates: 'unit' }, plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]) });
+    const base = head(root);
+    const first = await runToEnd(h);
+    expect(first.end.state).toBe('interrupted');
+    expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
+    // the failed attempt staged nothing in the repository's index
+    expect(staged(root)).toEqual([]);
+    // step (2) already wrote the gate
+    expect(readImplementationFile(root, ID)!.waiting).toMatchObject({ reason: 'gate', at: { unit: 'u1' } });
+
+    fs.rmSync(hook);
+    const retried = await runToEnd(h, { id: ID });
+    expect(retried.end).toEqual({ state: 'waiting', reason: 'gate' });
+    expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1']);
+    expect(readImplementationFile(root, ID)!.decisions).toEqual([]);
+    expect(h.threadsOf('builder', 'u1')).toHaveLength(1);
+
+    const resumed = await runToEnd(h, { id: ID, answer: 'go' });
+    expect(resumed.end).toEqual({ state: 'done' });
+    const f = readImplementationFile(root, ID)!;
+    expect(f.decisions).toEqual([expect.objectContaining({ reason: 'gate', answer: 'go', at: { wave: 'w1', unit: 'u1' } })]);
+    expect(status(root)).toBe('');
+  });
+
+  it('[section:dagpb1rf] a builder that keeps stopping early ends waiting no-valid-result after maxRounds attempts', async () => {
+    const h = harness({
+      settings: { maxRounds: 2 },
+      plan: unitPlan([{ wave: 'w1', id: 'u1', portions: ['p1'] }]),
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), `x${c.attempt}\n`);
+          c.submit({ role: 'builder', status: 'stopped-early', deviations: [] });
+        },
+      },
+    });
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'waiting', reason: 'no-valid-result' });
+    expect(h.threadsOf('builder')).toHaveLength(2);
+    const f = readImplementationFile(h.root, ID)!;
+    expect(f.waiting).toMatchObject({ reason: 'no-valid-result', at: { wave: 'w1', unit: 'u1' } });
+    expect(f.waves[0]!.units[0]!.status).toBe('building');
+    expect(f.waves[0]!.units[0]!.portions[0]!.status).toBe('pending');
+  });
+
+  it('[section:1zgve19j] a turn that ends with an error outcome gets no nudges; the step goes on in a fresh thread', async () => {
+    const h = harness({
+      roles: {
+        verifier: (c) => {
+          if (c.attempt === 0) return { status: 'error', code: 'STREAM_IN_PROGRESS', message: 'a stream is in progress' };
+          c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+        },
+      },
+    });
+    const logs: string[] = [];
+    const { id, run } = await startImplementation({ ...h.deps, log: (m) => logs.push(m) }, { brief: BRIEF });
+    expect(id).toBe(ID);
+    expect(await run).toEqual({ state: 'done' });
+    const [first, second] = h.threadsOf('verifier');
+    expect(first!.prompts).toHaveLength(1);
+    expect(second!.id).not.toBe(first!.id);
+    expect(second!.prompts).toHaveLength(1);
+    expect(logs.some((m) => m.includes('STREAM_IN_PROGRESS'))).toBe(true);
+  });
+
+  it('[section:ao0op0lo] the run does not reject when the implementation file is removed before its waiting is written', async () => {
+    const h = harness({
+      roles: {
+        verifier: (c) => {
+          fs.rmSync(path.join(c.root, implementationRelPath(ID)));
+          c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+        },
+      },
+    });
+    const { run } = await h.start({ brief: BRIEF });
+    const end = await run;
+    expect(end.state).toBe('interrupted');
+    expect(h.locks.isHeld('code')).toBe(false);
+  });
+
+  it('[section:q1eqh2kp] a deviation filed late, after the last unit commit, leaves the tree clean and the brief is marked only once it is filed', async () => {
+    const h = harness({
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), 'export const u1 = 1;\n');
+          c.submit({ role: 'builder', status: 'finished', deviations: [{ kind: 'missing', description: 'Late D.' }] });
+        },
+      },
+    });
+    h.spec.failPatch = true;
+    const first = await runToEnd(h);
+    expect(first.end).toEqual({ state: 'done' });
+    expect(h.spec.patches).toHaveLength(0);
+    // the pending filing keeps the brief unmarked, so the done implementation stays resumable
+    expect(h.spec.implemented).toBe(false);
+    expect(status(h.root)).toBe('');
+    const last = head(h.root);
+
+    h.spec.failPatch = false;
+    const resumed = await runToEnd(h, { id: ID });
+    expect(resumed.end).toEqual({ state: 'done' });
+    expect(h.spec.patches.map((p) => p.body)).toEqual([expect.stringContaining('Late D.')]);
+    expect(h.spec.implemented).toBe(true);
+    // ASSUMPTION:implementation-late-deviation-tree — no commit and no change in the tree after the last unit commit
+    expect(head(h.root)).toBe(last);
+    expect(status(h.root)).toBe('');
+    // so a new implementation of the brief is not refused as WORKTREE_NOT_CLEAN
+    expect((await runToEnd(h, { brief: BRIEF, new: true })).id).toBe(`${ID}-2`);
+  });
+});
+
+describe('M65 implementation loop — review findings (implementation-loop round 3)', () => {
+  /** A reviewer that holds the repository's `index.lock` from the given unit's review until the test lets go of it. */
+  /**
+   * Leaves `index.lock` behind once — at the first review of `unitId` — so the index
+   * sync after that unit's commit fails. One-shot: a later run of the same harness
+   * reviews `unitId` again and must not fail its sync a second time.
+   */
+  function lockingReviewer(unitId: string, lockPath: string): RoleHandler {
+    let locked = false;
+    return (c) => {
+      if (c.pin.unitId === unitId && !locked) {
+        locked = true;
+        fs.writeFileSync(lockPath, '');
+      }
+      c.submit({ role: 'reviewer', verdict: 'approve', findings: [] });
+    };
+  }
+
+  it('[section:7x7v80zd] a failed index sync after a unit commit is logged, the commit is reported, and the resume cleans the stale entries instead of refusing', async () => {
+    const root = makeRepo();
+    const lock = path.join(root, '.git', 'index.lock');
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]);
+    const h = harness({ root, plan, settings: { gates: 'unit' }, roles: { reviewer: lockingReviewer('u1', lock) } });
+    const base = head(root);
+    const logs: string[] = [];
+    const deps = { ...h.deps, log: (m: string) => logs.push(m) };
+
+    const first = await (await startImplementation(deps, { brief: BRIEF })).run;
+    // the commit exists and the run goes on to the gate — not `interrupted`
+    expect(first).toEqual({ state: 'waiting', reason: 'gate' });
+    const commits = commitsSince(root, base);
+    expect(commits.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1']);
+    expect(head(root)).toBe(commits[1]!.sha);
+    expect(logs.some((m) => m.includes(`implementation '${ID}'`) && m.includes('syncing the repository index'))).toBe(true);
+
+    // the sync did not happen: the repository's index still holds u1's pre-commit state
+    fs.rmSync(lock);
+    expect(staged(root)).toContain('src/u1.ts');
+    expect(status(root)).not.toBe('');
+
+    // the resume brings the stale entries in line and is not refused
+    const resumed = await (await startImplementation(deps, { id: ID, answer: 'go' })).run;
+    expect(resumed).toEqual({ state: 'done' });
+    expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1', 'u2']);
+    expect(readImplementationFile(root, ID)!.decisions.map((d) => d.reason)).toEqual(['gate']);
+    expect(staged(root)).toEqual([]);
+    expect(status(root)).toBe('');
+  });
+
+  it('[section:7x7v80zd] a failed index sync after the last unit commit does not refuse a new implementation as WORKTREE_NOT_CLEAN, and a real change still does', async () => {
+    const root = makeRepo();
+    const lock = path.join(root, '.git', 'index.lock');
+    const h = harness({ root, roles: { reviewer: lockingReviewer('u1', lock) } });
+    const first = await runToEnd(h);
+    expect(first.end).toEqual({ state: 'done' });
+    expect(trailers(commitsSince(root, 'HEAD~1')[0]!)).toMatchObject({ 'C4s-Unit': 'u1', 'C4s-Done': 'true' });
+    fs.rmSync(lock);
+    expect(staged(root)).toContain('src/u1.ts');
+
+    // a path changed in the working tree after the commit is a real change, not a stale entry
+    fs.writeFileSync(path.join(root, 'src', 'u1.ts'), 'changed by hand\n');
+    await expect(h.start({ brief: BRIEF, new: true })).rejects.toMatchObject({ code: WORKTREE_NOT_CLEAN });
+    expect(staged(root)).toContain('src/u1.ts');
+
+    // back to HEAD's content by hand — the index is left as the failed sync left it
+    fs.writeFileSync(path.join(root, 'src', 'u1.ts'), git(root, 'show', 'HEAD:src/u1.ts'));
+    expect(staged(root)).toContain('src/u1.ts');
+    const second = await runToEnd(h, { brief: BRIEF, new: true });
+    expect(second.id).toBe(`${ID}-2`);
+    expect(second.end).toEqual({ state: 'done' });
+    expect(status(root)).toBe('');
+  });
+});

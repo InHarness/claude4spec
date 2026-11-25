@@ -8,6 +8,7 @@ import {
   builtinRoot,
   configHash,
   normalizeCodeConfig,
+  normalizeImplementationConfig,
   type Config,
   type NormalizedConfig,
 } from '../config.js';
@@ -128,6 +129,12 @@ function configResponse(
   // capability); elsewhere the project does not have it.
   if (capabilities && !inactiveKeys.includes('code.specProjects')) {
     (body as unknown as Record<string, unknown>).code = { specProjects: normalizeCodeConfig(c).specProjects };
+  }
+  // 2.1.103 (M65 `8chskqxk`): `implementation.*` — answered at their file paths,
+  // with their defaults, only where the keys are active (the `code-write`
+  // capability); elsewhere the project does not have them.
+  if (capabilities && !inactiveKeys.includes('implementation.gates')) {
+    (body as unknown as Record<string, unknown>).implementation = normalizeImplementationConfig(c);
   }
   // 2.1.77 (M57 `rdztxzb8`, M26 `7f76eszm`): the project's capability set, as the
   // context factory gave it — the client assembles the ACTIVE settings cards and

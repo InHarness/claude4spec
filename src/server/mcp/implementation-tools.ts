@@ -1,0 +1,408 @@
+/**
+ * `implementation-tools` — M65's in-process MCP server: the tools of a role
+ * thread of a brief implementation (M65 L3 `g6kq8zug`, `1zgve19j`).
+ *
+ * The thread is pinned (`chat_thread.implementation_pin`, M65 `aj9u2eyh`) to
+ * `{ implementationPath, role, unitId?, portionId? }`, and the tools know the
+ * pin: no tool takes a path or an id of the implementation, its unit or its
+ * portion. The server is mounted according to the pin's role
+ * ({@link IMPLEMENTATION_TOOLS_BY_ROLE}): each role gets only the tools it uses.
+ *
+ * The module is in the SECOND posture of L3: it owns no catalog operation —
+ * these tools work on the implementation file in the code repository, not on
+ * the specification's content. Of the specification it only reads (the brief,
+ * through the code project's read of its declared, confirmed spec projects,
+ * M64), so the value's profile gate admits class `read` alone. Every tool reads
+ * the implementation file afresh at its call; none writes it — only the loop
+ * does. `submit_result` hands the result to the loop in the server's memory
+ * ({@link PendingRoleResults}).
+ */
+import { z } from 'zod';
+import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
+import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
+import { DomainError } from '../services/tags.js';
+import {
+  IMPLEMENTATIONS_DIR,
+  type ImplementationBriefRef,
+  type ImplementationFile,
+  type ImplementationPin,
+  type ImplementationRole,
+  type ImplementationUnit,
+} from '../../shared/implementations.js';
+import {
+  ImplementationFileError,
+  ImplementationIdError,
+  isValidImplementationId,
+  readImplementationFile,
+} from '../implementations/implementation-file.js';
+import { validatePlanDraft, type PlanReadResolver } from '../implementations/plan-validator.js';
+import { PENDING_ROLE_RESULTS, validateRoleResult, type PendingRoleResults } from '../implementations/role-results.js';
+import { unitDiff } from '../implementations/unit-diff.js';
+import {
+  getSpecProjectBrief,
+  specProjectReleaseDiff,
+  SpecProjectReadError,
+  type SpecProjectReadsDeps,
+} from '../code-spec-projects/spec-project-reads.js';
+import type { MCPEntityDelta, MCPPageDeltaLight } from './release-tools/types.js';
+import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+
+export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
+
+// ── the records' text, verbatim ────────────────────────────────────────────────
+
+export const GET_BRIEF_DESCRIPTION =
+  'Read the brief this implementation turns into a plan, from the specification project that owns it. Takes no arguments.';
+export const GET_DEPENDENCIES_DESCRIPTION =
+  'List the units your unit depends on, with their title, goal and status, so you can build on what they delivered. Takes no arguments.';
+export const GET_IMPLEMENTATION_OVERVIEW_DESCRIPTION =
+  'Show all waves and units of this implementation with their status, to see where your work sits. Takes no arguments.';
+export const GET_MY_UNIT_DESCRIPTION =
+  'Read the unit this thread is pinned to: its goal, the spec pages and entities to read, the current round, the scope of your portion when you have one, and the open findings of this round. Takes no arguments: the pin decides the unit.';
+export const GET_UNIT_DIFF_DESCRIPTION =
+  'Read the changes your unit made to the code since it started (its base commit), tracked and new untracked files alike, without the implementation file itself.';
+export const SUBMIT_RESULT_DESCRIPTION =
+  "Hand your role's result to the implementation loop. This is the only way your work is recorded. The result is validated against your role's schema; on error, fix it and call again in the same turn.";
+export const VALIDATE_PLAN_DESCRIPTION =
+  'Check a draft of waves and units against the implementation plan schema before you submit it. Returns every problem at once; an empty list means submit_result will accept it.';
+
+/** The records' hints: the reads are read-only and idempotent; `submit_result` is not idempotent. */
+const READ_HINTS = { readOnlyHint: true, idempotentHint: true } as const;
+const SUBMIT_HINTS = { idempotentHint: false } as const;
+
+/**
+ * The tools each role mounts, in the order of the `<tooling>` line
+ * (`szablon-tooling-implementation-tools`). `get_brief` is the planner's,
+ * `get_unit_diff` the verifier's and the reviewer's (their records say so).
+ * ASSUMPTION:implementation-tools-by-role — the rest follows from the pin: the
+ * unit tools (`get_my_unit`, `get_dependencies`) go to the roles that have a
+ * unit, `validate_plan` to the planner, the overview and `submit_result` to all.
+ */
+export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly string[]>> = Object.freeze({
+  planner: ['get_implementation_overview', 'get_brief', 'validate_plan', 'submit_result'],
+  builder: ['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'submit_result'],
+  verifier: ['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'get_unit_diff', 'submit_result'],
+  reviewer: ['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'get_unit_diff', 'submit_result'],
+});
+
+// ── refusals ──────────────────────────────────────────────────────────────────
+
+/** The thread's pin has no unit (the planner) and the tool needs one. */
+export const PIN_MISSING = 'PIN_MISSING';
+/**
+ * ASSUMPTION:implementation-tools-refusals — the records name only
+ * `PIN_MISSING` and `RESULT_ALREADY_SUBMITTED`; a pin naming a file, unit or
+ * portion the file does not have is `PIN_INVALID`, a missing file
+ * `IMPLEMENTATION_NOT_FOUND`, and a diff of a unit that has not entered
+ * `building` (no `baseSha`) `UNIT_NOT_STARTED`.
+ */
+export const PIN_INVALID = 'PIN_INVALID';
+export const IMPLEMENTATION_NOT_FOUND = 'IMPLEMENTATION_NOT_FOUND';
+export const UNIT_NOT_STARTED = 'UNIT_NOT_STARTED';
+
+// ── what the server reads of the specification ────────────────────────────────
+
+/** The reads of the brief's specification project the tools need. */
+export interface ImplementationSpecSources {
+  /** The brief's text (`get_brief`). */
+  readBrief(ref: ImplementationBriefRef): Promise<{ body: string; truncated?: boolean; truncationHint?: string }>;
+  /** What the plan validator checks `read` against, at the brief's `toRelease`. */
+  planReads(ref: ImplementationBriefRef): PlanReadResolver;
+}
+
+/** Entity reads are paged by this many slugs (the release diff's window). */
+const ENTITY_READ_CHUNK = 50;
+
+/**
+ * The release delta's answer that a read names nothing of the brief's project:
+ * a page key whose root is no page root of the project (`INVALID_PATHS_FILTER`
+ * — a well-formed key that is absent is an empty delta, not an error), and an
+ * entity type the delta refuses as a filter. Only these become "does not
+ * exist"; every other refusal — the spec project's own (`SpecProjectReadError`:
+ * not declared, not confirmed, unavailable), an unresolvable `toRelease`
+ * (`RELEASE_NOT_FOUND`, `VALIDATION`, `INVALID_DIFF_RANGE`) — propagates as the
+ * tool's error, so the planner sees the real refusal instead of every read
+ * reported missing.
+ */
+const UNKNOWN_PAGE_CODES: ReadonlySet<string> = new Set(['INVALID_PATHS_FILTER']);
+const UNKNOWN_ENTITY_TYPE_CODES: ReadonlySet<string> = new Set(['INVALID_ENTITY_TYPES_FILTER']);
+
+function isUnknownRead(err: unknown, codes: ReadonlySet<string>): boolean {
+  return !(err instanceof SpecProjectReadError) && err instanceof DomainError && codes.has(err.code);
+}
+
+/**
+ * M65 requires of M64 (`m65-requires-m64`): the brief and the release deltas are
+ * read from the specification project confirmed on this machine, the same way
+ * the code project's agent reads them (`get_spec_project_brief`,
+ * `spec_project_release_diff`) — so without the consent there is no brief.
+ */
+export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSpecSources {
+  return {
+    readBrief: async (ref) => {
+      const brief = await getSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
+      return {
+        body: brief.body,
+        ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
+      };
+    },
+    planReads: (ref) => ({
+      page: async (key) => {
+        try {
+          const diff = await specProjectReleaseDiff(deps, {
+            specProject: ref.projectId,
+            fromReleaseName: null,
+            toReleaseName: ref.toRelease,
+            include: ['pages'],
+            paths: [key],
+            summaryOnly: true,
+          });
+          const page = (diff.pages as MCPPageDeltaLight[] | undefined)?.[0];
+          if (!page || page.op === 'delete') return null;
+          return { sections: (page.sectionMap ?? []).map((s) => ({ anchor: s.anchor, size: s.size })) };
+        } catch (err) {
+          if (isUnknownRead(err, UNKNOWN_PAGE_CODES)) return null; // a key outside the project's page roots
+          throw err;
+        }
+      },
+      entities: async (type, slugs) => {
+        const out = new Map<string, number>();
+        for (let i = 0; i < slugs.length; i += ENTITY_READ_CHUNK) {
+          const chunk = slugs.slice(i, i + ENTITY_READ_CHUNK);
+          try {
+            const diff = await specProjectReleaseDiff(deps, {
+              specProject: ref.projectId,
+              fromReleaseName: null,
+              toReleaseName: ref.toRelease,
+              include: ['entities'],
+              entityTypes: [type],
+              slugs: chunk,
+              limit: chunk.length,
+            });
+            for (const e of (diff.entities ?? []) as MCPEntityDelta[]) {
+              if (e.op === 'delete') continue;
+              out.set(e.slug, e.after ? JSON.stringify(e.after).length : 0);
+            }
+          } catch (err) {
+            if (isUnknownRead(err, UNKNOWN_ENTITY_TYPE_CODES)) return out; // a type the delta refuses: none of its slugs exist
+            throw err;
+          }
+        }
+        return out;
+      },
+    }),
+  };
+}
+
+// ── the server ────────────────────────────────────────────────────────────────
+
+export interface ImplementationToolsContext {
+  /** The role thread — the key of its pending result. */
+  threadId: string;
+  /** The thread's pin, from `chat_thread.implementation_pin`. */
+  pin: ImplementationPin;
+  /** The code root of the Codebase project; `pin.implementationPath` is relative to it. */
+  codeRoot: string;
+  projectId: string | null;
+  sources: ImplementationSpecSources;
+  /** Where `submit_result` hands the result; the process's store by default. */
+  results?: PendingRoleResults;
+}
+
+/** `<id>` of `.claude4spec/implementations/<id>.json`; `null` when the path is not one. */
+export function implementationIdFromPath(implementationPath: string): string | null {
+  const prefix = `${IMPLEMENTATIONS_DIR}/`;
+  const p = implementationPath.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!p.startsWith(prefix) || !p.endsWith('.json')) return null;
+  const id = p.slice(prefix.length, -'.json'.length);
+  return isValidImplementationId(id) ? id : null;
+}
+
+function readPinnedFile(ctx: ImplementationToolsContext): ImplementationFile {
+  const id = implementationIdFromPath(ctx.pin.implementationPath);
+  if (id === null) {
+    throw new DomainError(PIN_INVALID, `the pin's implementationPath '${ctx.pin.implementationPath}' is not an implementation file`);
+  }
+  const file = readImplementationFile(ctx.codeRoot, id);
+  if (!file) {
+    throw new DomainError(IMPLEMENTATION_NOT_FOUND, `the implementation file '${ctx.pin.implementationPath}' does not exist`);
+  }
+  return file;
+}
+
+function pinnedUnit(ctx: ImplementationToolsContext, file: ImplementationFile): ImplementationUnit {
+  const unitId = ctx.pin.unitId;
+  if (unitId === undefined) {
+    throw new DomainError(PIN_MISSING, `this thread is pinned without a unit (role ${ctx.pin.role})`, 'the planner has no unit: read the brief with get_brief and the plan with get_implementation_overview');
+  }
+  for (const w of file.waves) for (const u of w.units) if (u.id === unitId) return u;
+  throw new DomainError(PIN_INVALID, `the pinned unit '${unitId}' is not in the implementation file`);
+}
+
+export function buildImplementationToolsServer(ctx: ImplementationToolsContext): CapturedMcpServer {
+  const results = ctx.results ?? PENDING_ROLE_RESULTS;
+  const ok = (data: unknown, operation: string) => toolSuccess(data, { operation, channel: 'internal', project: ctx.projectId });
+  const guarded = (operation: string, run: (args: Record<string, unknown>) => Promise<unknown> | unknown) =>
+    async (args: Record<string, unknown>) => {
+      try {
+        return ok(await run(args), operation);
+      } catch (err) {
+        if (err instanceof SpecProjectReadError) return toolError(err.code, err.message, err.hint, err.extra);
+        if (err instanceof ImplementationFileError || err instanceof ImplementationIdError) {
+          return toolError(err.code, err.message);
+        }
+        return toolFailure(err);
+      }
+    };
+
+  const all = {
+    get_my_unit: mcpTool(
+      'get_my_unit',
+      GET_MY_UNIT_DESCRIPTION,
+      {},
+      guarded('get_my_unit', () => {
+        const file = readPinnedFile(ctx);
+        const unit = pinnedUnit(ctx, file);
+        let portion: { id: string; scope: string } | null = null;
+        if (ctx.pin.role === 'builder' && unit.round === 1 && ctx.pin.portionId !== undefined) {
+          const p = unit.portions.find((x) => x.id === ctx.pin.portionId);
+          if (!p) throw new DomainError(PIN_INVALID, `the pinned portion '${ctx.pin.portionId}' is not in unit '${unit.id}'`);
+          portion = { id: p.id, scope: p.scope };
+        }
+        return {
+          id: unit.id,
+          title: unit.title,
+          goal: unit.goal,
+          read: unit.read,
+          round: unit.round,
+          portion,
+          findings: unit.findings.map((f) => ({ from: f.from, file: f.file, line: f.line, text: f.text })),
+        };
+      }),
+      READ_HINTS,
+    ),
+    get_dependencies: mcpTool(
+      'get_dependencies',
+      GET_DEPENDENCIES_DESCRIPTION,
+      {},
+      guarded('get_dependencies', () => {
+        const file = readPinnedFile(ctx);
+        const unit = pinnedUnit(ctx, file);
+        const byId = new Map(file.waves.flatMap((w) => w.units.map((u) => [u.id, u] as const)));
+        const units = unit.dependsOn
+          .map((id) => byId.get(id))
+          .filter((u): u is ImplementationUnit => u !== undefined)
+          .map((u) => ({ id: u.id, title: u.title, goal: u.goal, status: u.status }));
+        return { units };
+      }),
+      READ_HINTS,
+    ),
+    get_implementation_overview: mcpTool(
+      'get_implementation_overview',
+      GET_IMPLEMENTATION_OVERVIEW_DESCRIPTION,
+      {},
+      guarded('get_implementation_overview', () => {
+        const file = readPinnedFile(ctx);
+        return {
+          waves: file.waves.map((w) => ({
+            id: w.id,
+            title: w.title,
+            units: w.units.map((u) => ({ id: u.id, title: u.title, status: u.status })),
+          })),
+          waiting: file.waiting ? { reason: file.waiting.reason, question: file.waiting.question } : null,
+        };
+      }),
+      READ_HINTS,
+    ),
+    get_unit_diff: mcpTool(
+      'get_unit_diff',
+      GET_UNIT_DIFF_DESCRIPTION,
+      {
+        path: z
+          .string()
+          .optional()
+          .describe('Limit the diff to one file path relative to the repository root.'),
+      },
+      guarded('get_unit_diff', async (args) => {
+        const file = readPinnedFile(ctx);
+        const unit = pinnedUnit(ctx, file);
+        if (unit.baseSha === null) {
+          throw new DomainError(UNIT_NOT_STARTED, `unit '${unit.id}' has not started: it has no base commit yet`);
+        }
+        return unitDiff(ctx.codeRoot, unit.baseSha, args.path as string | undefined);
+      }),
+      READ_HINTS,
+    ),
+    get_brief: mcpTool(
+      'get_brief',
+      GET_BRIEF_DESCRIPTION,
+      {},
+      guarded('get_brief', async () => {
+        const file = readPinnedFile(ctx);
+        const brief = await ctx.sources.readBrief(file.brief);
+        return {
+          body: brief.body,
+          fromRelease: file.brief.fromRelease,
+          toRelease: file.brief.toRelease,
+          ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
+        };
+      }),
+      READ_HINTS,
+    ),
+    validate_plan: mcpTool(
+      'validate_plan',
+      VALIDATE_PLAN_DESCRIPTION,
+      {
+        waves: z
+          .array(z.object({}).passthrough())
+          .describe(
+            'Draft waves: each with id, title and units; each unit with id, title, goal, dependsOn, read and portions (id, scope).',
+          ),
+      },
+      guarded('validate_plan', async (args) => {
+        const file = readPinnedFile(ctx);
+        const { problems } = await validatePlanDraft(args.waves, ctx.sources.planReads(file.brief));
+        return { problems };
+      }),
+      READ_HINTS,
+    ),
+    submit_result: mcpTool(
+      'submit_result',
+      SUBMIT_RESULT_DESCRIPTION,
+      {
+        result: z
+          .object({})
+          .passthrough()
+          .describe(
+            'planner: { waves }. builder: { status: finished|stopped-early, deviations: [{ kind: drift|missing|incorrect|clarification, description }] }. verifier: { verdict: covered|gaps, findings: [{ file, line, text }] }. reviewer: { verdict: approve|changes, findings: [{ file, line, text }] }.',
+          ),
+      },
+      guarded('submit_result', async (args) => {
+        const file = readPinnedFile(ctx);
+        if (ctx.pin.role !== 'planner') pinnedUnit(ctx, file);
+        const checked = await validateRoleResult(ctx.pin.role, args.result, ctx.sources.planReads(file.brief));
+        if (!checked.result) return { accepted: false, problems: checked.problems };
+        results.submit(ctx.threadId, checked.result);
+        return { accepted: true };
+      }),
+      SUBMIT_HINTS,
+    ),
+  } as const;
+
+  const tools = IMPLEMENTATION_TOOLS_BY_ROLE[ctx.pin.role].map((name) => all[name as keyof typeof all]);
+  return createMcpServer({ name: IMPLEMENTATION_TOOLS_SERVER, tools });
+}
+
+/**
+ * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`) — the owner's mount
+ * condition: the server exists only with the capability `code-write`, like the
+ * value whose row names it. Absent capability set (rigs) = mounted.
+ */
+export function implementationToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
+  return turn.capabilities === undefined || turn.capabilities.has(CODE_WRITE_CAPABILITY_NAME);
+}
+
+/** What a project context hands the turn of a role thread: a fresh server per query. */
+export interface ImplementationToolsFactory {
+  build(input: { threadId: string; pin: ImplementationPin }): CapturedMcpServer;
+}

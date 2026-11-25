@@ -53,8 +53,10 @@ import { M52_AVAILABLE_SKILLS_LINES } from './m52-spec-skills.js';
  * OTHER modules add to this block with their own prompt contribution
  * (`AVAILABLE_SKILLS_LINES`); their wording is theirs and is not repeated here.
  */
-function buildAvailableSkills(ctx: PromptContext): string {
-  const entries = ctx.availableSkills;
+function buildAvailableSkills(ctx: PromptContext, onlySlugs?: readonly string[]): string {
+  // 2.1.103 (M65 `8042q158`): a composition may narrow the listing to named
+  // slugs; the channel rule below stays whole.
+  const entries = onlySlugs ? ctx.availableSkills.filter((e) => onlySlugs.includes(e.slug)) : ctx.availableSkills;
   const lines = [`<available_skills>`];
   for (const e of entries) {
     lines.push(
@@ -102,5 +104,12 @@ export interface AvailableSkillsLineContribution {
 export const AVAILABLE_SKILLS_LINES: readonly AvailableSkillsLineContribution[] = [M52_AVAILABLE_SKILLS_LINES];
 
 export const M37_PROMPT_BLOCKS: readonly PromptBlock[] = [
-  { name: 'available_skills', render: (c) => buildAvailableSkills(c) },
+  {
+    name: 'available_skills',
+    render: (c, options) =>
+      buildAvailableSkills(
+        c,
+        Array.isArray(options?.onlySlugs) ? (options.onlySlugs as unknown[]).filter((s): s is string => typeof s === 'string') : undefined,
+      ),
+  },
 ];

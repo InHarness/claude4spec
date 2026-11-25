@@ -47,6 +47,20 @@ import { listCodeSpecProjects, type ListCodeSpecProjectsInput } from './list-cod
 export interface SpecProjectReadSource {
   briefs: Pick<BriefService, 'getBrief' | 'listBriefs' | 'rootDir'>;
   release: ReleaseOperationDeps;
+  /**
+   * 2.1.103 (M65 `q1eqh2kp`, `g6kq8zug`) — the two writes the brief
+   * implementation loop of a Codebase project calls in the brief's project:
+   * `create-patch` (a builder's deviation) and `mark-brief-implemented` (after
+   * the last unit). The loop is their caller, not their owner. Absent on
+   * hand-built sources.
+   */
+  writes?: SpecProjectWriteSource;
+}
+
+/** The spec project's own operations, as the loop calls them in that project. */
+export interface SpecProjectWriteSource {
+  createPatch(input: { brief: string; desc: string; patchKind: string; body: string; createdBy: string }): Promise<{ path: string }>;
+  markBriefImplemented(path: string): Promise<void>;
 }
 
 /** Everything the three reads read — each source as it stands at the call, none waited for. */
@@ -414,4 +428,27 @@ export async function specProjectReleaseDiff(
     ...diff,
     truncationHint: `${diff.truncationHint} (Call ${SPEC_PROJECT_RELEASE_DIFF} with specProject: "${specProject}" and the same parameters.)`,
   };
+}
+
+// --- the loop's writes (M65) -------------------------------------------------------
+
+/**
+ * 2.1.103 (M65 `q1eqh2kp`) — one write of the brief implementation loop in a
+ * declared spec project, through the same gate as the reads (declared → in the
+ * workspace → confirmed → ready) and over its context released for this call.
+ */
+export async function specProjectWrite<T>(
+  deps: SpecProjectReadsDeps,
+  specProject: string,
+  call: (writes: SpecProjectWriteSource) => Promise<T>,
+): Promise<T> {
+  gate(deps, specProject);
+  return overReleased(deps, specProject, async (source) => {
+    if (!source.writes) {
+      throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${specProject}' takes no writes of the loop`, undefined, {
+        status: 'no-briefs',
+      });
+    }
+    return call(source.writes);
+  });
 }

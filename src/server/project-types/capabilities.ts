@@ -20,7 +20,7 @@
  * file only collects the declarations (name, owner, dependencies).
  */
 
-import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 export const PROJECT_TYPE_REGISTRY_INVALID = 'PROJECT_TYPE_REGISTRY_INVALID';
 
@@ -81,6 +81,20 @@ export const CODE_ROOT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
   dependsOn: [],
 };
 
+/**
+ * 2.1.103 — M65 (`Wnoszone możliwości`, `x2soqpwu`): brief implementation —
+ * the `brief_implementation` value with its blocks, the `implementation-tools`
+ * server, the `/api/implementations` routes, the implementation views, the
+ * `Implement` action on a brief, the `#implementation` card with the
+ * `implementation.*` keys and the `.claude4spec/implementations/` directory as
+ * the process's record. `Zależy od: code-root`. Carried by the Codebase type (M61).
+ */
+export const CODE_WRITE_CAPABILITY_DECLARATION: CapabilityDeclaration = {
+  name: CODE_WRITE_CAPABILITY_NAME,
+  owner: 'M65',
+  dependsOn: [CODE_ROOT_CAPABILITY_NAME],
+};
+
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   PAGES_CAPABILITY,
@@ -89,6 +103,7 @@ export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   MULTI_ROOT_CAPABILITY,
   SKILL_EXPOSURE_CAPABILITY,
   CODE_ROOT_CAPABILITY_DECLARATION,
+  CODE_WRITE_CAPABILITY_DECLARATION,
 ];
 
 /** The validated capability registry. Immutable after construction. */

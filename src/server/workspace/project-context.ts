@@ -6,6 +6,7 @@ import {
   configMigrationPending,
   migrateConfigToV4,
   normalizeCodeConfig,
+  normalizeImplementationConfig,
   normalizeSkillConfig,
   readConfig,
   validateRootDirs,
@@ -140,6 +141,25 @@ import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/proje
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
+import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
+import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
+import { createPatch as createPatchOperation } from '../services/patch-write.js';
+import {
+  IMPLEMENTATION_LOOP_LOCKS,
+  implementationState,
+  specProjectPort,
+  startImplementation,
+  type ImplementationState,
+  type StartImplementationInput,
+  type StartImplementationResult,
+} from '../implementations/implementation-loop.js';
+import type { ImplementationFile } from '../../shared/implementations.js';
+import { implementationsRouter } from '../routes/implementations.js';
+import {
+  openThreadAndRunTurn,
+  type OpenThreadAndRunTurnInput,
+  type OpenThreadAndRunTurnResult,
+} from '../services/server-turn.js';
 import { codeRouter } from '../routes/code.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
@@ -409,6 +429,26 @@ export interface ProjectContext {
    */
   readExposedSkill: () => Promise<ExposedSkillPackage>;
   /**
+   * 2.1.103 (M05 `nue74ncb`) — "open thread and run turn": founds (or takes) a
+   * thread and runs one turn in it on the headless runtime, with no HTTP route
+   * and no client. Called by a process running in the server (the brief
+   * implementation loop, M65); the CLI never calls it. Optional so hand-built
+   * test contexts need not supply it.
+   */
+  openThreadAndRunTurn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
+  /**
+   * 2.1.103 (M65 `ao0op0lo`) — the brief implementation loop of this Codebase
+   * project: `start` orders a start, a resume or a resume with an answer and
+   * returns before the loop's first step (the refusals are thrown); `state`
+   * is the implementation's state as seen from outside. Present only where M65
+   * is mounted (`code-write`). The API router and `c4s implement` call it.
+   */
+  implementationLoop?: {
+    codeRoot: string;
+    start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
+    state: (file: ImplementationFile) => ImplementationState;
+  };
+  /**
    * 2.1.17 (M33 L11) — resolves once the context's fire-and-forget boot work
    * (sidebar rebuild, section/todos/link indexers' initial passes, file-version
    * and frontmatter baselines) has finished, successfully or not. Never rejects.
@@ -607,6 +647,10 @@ async function buildInner(
   // envelopes that did not load — into this project's SkillRegistry. Overlay
   // skills only on the trusted path (see `fanPluginSkills`).
   fanPluginSkills(skillRegistry, deps.pluginRegistry, overlayResult);
+  // 2.1.103 (M37 `zscui1qz`, M65 `1zgve19j`): the `host` source with the
+  // `brief-implementation` package — registered by M65, so only where M65 is
+  // mounted (`code-write`); pushed once, at the context's start.
+  if (moduleMounted(capabilities, 'M65')) registerBriefImplementationSkill(skillRegistry);
 
   // 2.1.77 (M13 L19 `pmm7cm4c`, M31 m31ctx001): without the capability
   // `entities` the set of active types is EMPTY without reading the key — no
@@ -1838,6 +1882,24 @@ async function buildInner(
     codeReader && specProjectReads
       ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId, specProjects: specProjectReads }) }
       : undefined;
+  /**
+   * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`): the
+   * `implementation-tools` factory — only where M65 is mounted (`code-write`),
+   * over the `sources` root as the code root, the brief read through M64's
+   * consented reads (`m65-requires-m64`). One fresh server per query, built
+   * from the role thread's pin.
+   */
+  const implementationTools: (ImplementationToolsFactory & { codeRoot: string }) | undefined =
+    mounted('M65') && sourcesRoot && specProjectReads
+      ? (() => {
+          const codeRoot = path.resolve(cwd, sourcesRoot.dir);
+          const sources = specProjectSources(specProjectReads);
+          return {
+            codeRoot,
+            build: ({ threadId, pin }) => buildImplementationToolsServer({ threadId, pin, codeRoot, projectId, sources }),
+          };
+        })()
+      : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   /**
    * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`) — `run-tools`: a fresh server per
@@ -1934,6 +1996,7 @@ async function buildInner(
     specSkillTools,
     runTools,
     codeTools,
+    implementationTools,
     // 2.1.70 (M55): every runner-host record the supervisor tracks, connected or not.
     runnerHosts: runSources ? () => runSources.hosts() : undefined,
   };
@@ -1968,6 +2031,30 @@ async function buildInner(
     skillResolver,
     projectId,
   });
+  /**
+   * 2.1.103 (M65 `ao0op0lo`): the loop of this Codebase project — only where
+   * M65 is mounted (`code-write`). Built here, before the routes, because the
+   * router `/implementations` (M65 `yll3aauz`) and the context field share it.
+   */
+  const implementationLoop: ProjectContext['implementationLoop'] =
+    implementationTools && specProjectReads
+      ? {
+          codeRoot: implementationTools.codeRoot,
+          start: (input: StartImplementationInput) =>
+            startImplementation(
+              {
+                projectId,
+                codeRoot: implementationTools.codeRoot,
+                runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
+                spec: specProjectPort(specProjectReads),
+                defaults: () => normalizeImplementationConfig(readConfig(cwd)),
+                log: (message, err) => console.warn(`[implementation] ${message}`, err ?? ''),
+              },
+              input,
+            ),
+          state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
+        }
+      : undefined;
   // `project-bound`: the project parameter's default comes from the URL this
   // router is already mounted under. See `routes/mcp.ts`.
   // 2.1.89 (M12 `umup8tps`): the project-bound protocol mount exists only with `pages`.
@@ -2069,6 +2156,9 @@ async function buildInner(
     );
   }
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
+  // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
+  // — the module's own router, only where M65 is mounted (`code-write`).
+  if (implementationLoop) router.use('/implementations', implementationsRouter(implementationLoop));
   // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
   if (mounted('M36')) router.use(
     '/artifacts',
@@ -2572,9 +2662,25 @@ async function buildInner(
     hasInFlightTurn: () => activeAdapters.size > 0,
     mcpSurfaceDeps,
     readExposedSkill,
+    // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
+    openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
+    // 2.1.103 (M65): the loop over the `sources` root, its role turns on this context's server turn.
+    ...(implementationLoop ? { implementationLoop } : {}),
     runProject: { projectId, git: gitService },
     ...(hasBriefs
-      ? { specProjectReads: { briefs: briefService, release: { releaseService, roots: () => rootRegistry.pages() } } }
+      ? {
+          specProjectReads: {
+            briefs: briefService,
+            release: { releaseService, roots: () => rootRegistry.pages() },
+            // 2.1.103 (M65 `q1eqh2kp`): the loop of a Codebase project calls these two operations here.
+            writes: {
+              createPatch: (input) => createPatchOperation(patchWriteDeps, input, input.createdBy),
+              markBriefImplemented: async (briefPath) => {
+                await briefService.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'agent' });
+              },
+            },
+          },
+        }
       : {}),
     bootSettled: Promise.allSettled(bootWork).then(() => undefined),
     // M31 dispose sequence: turn registries → this scope's mounts → MCP

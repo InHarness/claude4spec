@@ -74,8 +74,8 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
       [
         'codebase',
         'Codebase',
-        'Browse a code directory read-only and let agents of other projects ask about it.',
-        ['code-root'],
+        'Browse a code directory, let agents of other projects ask about it, and implement briefs in it.',
+        ['code-root', 'code-write'],
       ],
     ]);
     expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40]);
@@ -375,7 +375,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) has neither (2.1.89)', () => {
     for (const e of hostProjectTypeRegistry().list()) {
       if (e.slug === 'codebase') {
-        expect(e.capabilities).toEqual(['code-root']);
+        expect(e.capabilities).toEqual(['code-root', 'code-write']);
         expect(e.starterContent).toBeNull();
         continue;
       }

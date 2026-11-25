@@ -26,11 +26,16 @@ import type { PluginManifest, PluginSkillContribution } from '../../shared/plugi
 
 const host = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
+/** The code capabilities a spec project lacks. */
+const NO_CODE = new Set(['code-root', 'code-write']);
+
 /** The two project registries every criterion is checked in. */
 const REGISTRIES: Array<{ name: string; values: ChatContextType[] }> = [
   // 2.1.89: a spec project has every capability but `code-root` (no host type pairs it with `pages`).
-  { name: 'spec project (every capability but code-root)', values: contextTypesFor({ has: (c) => c !== 'code-root' }) },
-  { name: 'project without briefs', values: contextTypesFor({ has: (c) => c !== 'briefs' && c !== 'code-root' }) },
+  // 2.1.103: nor `code-write`, which depends on `code-root` and only the Codebase type carries
+  // (M65 `hjyxv7m3`); without it the registry has no `brief_implementation` (M44 `k3gkrn09`).
+  { name: 'spec project (every capability but code-root)', values: contextTypesFor({ has: (c) => !NO_CODE.has(c) }) },
+  { name: 'project without briefs', values: contextTypesFor({ has: (c) => c !== 'briefs' && !NO_CODE.has(c) }) },
 ];
 
 function build(cwd: string, overrides: Partial<SystemPromptInput>): string {

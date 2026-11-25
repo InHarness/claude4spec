@@ -37,6 +37,10 @@ import { buildWorkspaceToolsServer } from '../mcp/workspace-tools.js';
 import { SPEC_SKILL_TOOLS_SERVER, type SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { RUN_TOOLS_SERVER, type RunToolsFactory } from '../mcp/run-tools.js';
 import { CODE_TOOLS_SERVER, type CodeToolsFactory } from '../mcp/code-tools.js';
+import { IMPLEMENTATION_TOOLS_SERVER, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
+import { interactionRulesForTurn } from '../services/interaction-rules.js';
+import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
+import { implementationBuilderScope } from '../services/agent-execution-scope.js';
 import { overlayServerNamesFor, pluginServerNamesFor } from '../operations/profile-gate.js';
 import { assembleTurnMcpServers, turnServerNames, type TurnServerEntry } from '../services/turn-mcp-servers.js';
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
@@ -206,6 +210,14 @@ export interface AgentTurnDeps {
    * outside the pool, for a value whose row names it. Absent ⇒ not mounted.
    */
   codeTools?: CodeToolsFactory;
+  /**
+   * 2.1.103 (M65 `pj3hrslu`, `g6kq8zug`): the `implementation-tools` server of a
+   * role thread, built per query from the thread's pin. Built by the project
+   * context only with the capability `code-write`; mounted for a value whose row
+   * names it, and only on a thread that has a pin. `codeRoot` is the absolute
+   * code root — the builder's path scope. Absent ⇒ not mounted.
+   */
+  implementationTools?: ImplementationToolsFactory & { codeRoot: string };
   /**
    * 2.1.70 (M55): the runner-host records (M54) of the workspace — every record,
    * whatever its connection status. Read per turn and COUNTED (never filtered) for
@@ -630,6 +642,15 @@ export async function runAgentTurn(
    * profile gate narrows the row's `Klasy operacji` to {`read`, `plan`} for it.
    */
   const peerTurn = deps.chatService.isConsultationThread(thread.id);
+  /**
+   * 2.1.103 (M65 `aj9u2eyh`): the role thread's pin, read once per turn — it is
+   * immutable from the thread's founding. It picks the row's built-in groups
+   * (M44 `k3gkrn09`), the `{role}` of the rules body, the builder's path scope,
+   * and the tool set of `implementation-tools`.
+   */
+  // Read only for the pinned value: pin ⇔ `brief_implementation` (the store's invariant).
+  const implementationPin =
+    thread.contextType === BRIEF_IMPLEMENTATION_CONTEXT_TYPE ? deps.chatService.getImplementationPin(thread.id) : null;
 
   const adapter = createAdapter(TURN_ARCHITECTURE);
   const emitter = new EventEmitter();
@@ -1199,8 +1220,13 @@ export async function runAgentTurn(
     // opened with (`withSessionScope`), so neither a config edit nor a change of
     // `roots[]` moves it mid-session — a change of a locked field is refused on resume
     // instead (`checkResumeConfigLock`), and a change of `roots[]` waits for a new thread.
+    // 2.1.103 (M65 `8042q158`, `m65-requires-m05`): the builder of a brief
+    // implementation is scoped to the code root, with `.claude4spec/` banned.
+    const freshPathScope = resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities });
     const resolvedPathScope = withSessionScope(
-      resolveAgentExecutionScope({ cwd: deps.cwd, roots: deps.roots, capabilities: deps.capabilities }),
+      implementationPin?.role === 'builder' && deps.implementationTools
+        ? implementationBuilderScope(freshPathScope, deps.implementationTools.codeRoot, deps.cwd)
+        : freshPathScope,
       session,
     );
     /**
@@ -1212,7 +1238,7 @@ export async function runAgentTurn(
      * well: the library unions the preset with what we pass, and passing both is
      * how plan mode keeps working on a project that left the flag off.
      */
-    const disallowedToolGroups = resolveAgentToolGroups({ cwd: deps.cwd, planMode, rowGroups: rowBuiltinGroups(ctx) });
+    const disallowedToolGroups = resolveAgentToolGroups({ cwd: deps.cwd, planMode, rowGroups: rowBuiltinGroups(ctx, { pinRole: implementationPin?.role ?? null }) });
     const shellDenied = disallowedToolGroups.includes('shell');
     /**
      * The PROJECT-CONSTANT half, isolated: `file-read` is the one group only
@@ -1350,7 +1376,8 @@ export async function runAgentTurn(
       availableSkills,
       // M05 m05ctxreg dim 6 (0.2.19): domain rules of this interaction type, owned by
       // the genre's module and rendered verbatim as <interaction_context type="…">.
-      interactionRules: ctx.interactionRules,
+      // 2.1.103 (M65 `rcs4dsha`): a pinned role thread fills `{role}` and its write rule from the pin.
+      interactionRules: interactionRulesForTurn(thread.contextType, implementationPin),
       // 2.1.89 (M01 `kt5gesnm`): `<spec_language>` goes away with the `language`
       // key — a project without `pages` has no spec language.
       specLanguage: !deps.capabilities || deps.capabilities.has('pages') ? (promptConfig.language ?? undefined) : undefined,
@@ -1381,6 +1408,7 @@ export async function runAgentTurn(
       contextType: thread.contextType,
       brief: briefSnapshot,
       patch: patchSnapshot,
+      implementationPin,
     });
 
     // claude-code CLI po resumeSessionId ignoruje kolejne systemPrompty —
@@ -1696,6 +1724,12 @@ export async function runAgentTurn(
         [RUN_TOOLS_SERVER]: () => (deps.runTools ? deps.runTools.build(thread.id) : null),
         // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with `code-root` (its owner's condition).
         [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
+        // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a pinned role thread, with
+        // the tools of the pin's role; only with `code-write` (its owner's condition).
+        [IMPLEMENTATION_TOOLS_SERVER]: () =>
+          deps.implementationTools && implementationPin
+            ? deps.implementationTools.build({ threadId: thread.id, pin: implementationPin })
+            : null,
         // 0.2.13 workspace-tools — base set. Absent only in hand-rolled rigs without a workspace.
         'workspace-tools': () =>
           deps.listWorkspaceProjects ? buildWorkspaceToolsServer(deps.listWorkspaceProjects) : null,

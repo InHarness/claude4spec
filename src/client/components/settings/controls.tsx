@@ -12,7 +12,8 @@ export function GeneratedElement({ decl, config, draft }: ElementContext & { dec
   const key = decl.configKey;
   if (!key) return null;
   const value = draft.get(key);
-  const set = (v: unknown) => draft.set(key, decl.emptyAsNull && v === '' ? null : v);
+  const set = (v: unknown) =>
+    draft.set(key, decl.emptyAsNull && v === '' ? null : decl.integer ? integerOrText(v) : v);
   const live = decl.validate?.(value, { config, draft }) ?? null;
   const error = draft.error(key) ?? live?.error ?? null;
   const disabled = draft.saving;
@@ -59,6 +60,11 @@ export function GeneratedElement({ decl, config, draft }: ElementContext & { dec
   );
 }
 
+/** `integer` text: a whole number typed in the field is saved as a number; anything else as the text. */
+export function integerOrText(v: unknown): unknown {
+  return typeof v === 'string' && /^\s*-?\d+\s*$/.test(v) ? Number(v.trim()) : v;
+}
+
 function Control({
   decl,
   value,
@@ -77,7 +83,7 @@ function Control({
         <div className="flex items-center gap-2">
           <input
             type="text"
-            value={typeof value === 'string' ? value : ''}
+            value={typeof value === 'string' ? value : decl.integer && typeof value === 'number' ? String(value) : ''}
             onChange={(e) => set(e.target.value)}
             disabled={disabled}
             placeholder={decl.placeholder}

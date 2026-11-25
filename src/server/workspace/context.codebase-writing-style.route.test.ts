@@ -38,7 +38,8 @@ describe('a Codebase project with an unresolvable `writingStyle` in config.json 
 
   it('[ac:ac-projekt-typu-codebase-z-nierozwiazywa] a Codebase project with an unresolvable slug in `writingStyle` in config.json starts', async () => {
     // The project is a Codebase one, and its file does carry the unresolvable slug.
-    expect(app.contextTypes).toEqual(['code_reader']);
+    // 2.1.103: plus the loop-only `brief_implementation` (the type carries `code-write`).
+    expect(app.contextTypes).toEqual(['code_reader', 'brief_implementation']);
     expect(readFile(app.cwd).writingStyle).toBe(SLUG);
     // It started: the context was built and answers its routes (no 500 PROJECT_BUILD_FAILED).
     const cfg = await request(app.app).get(`${app.baseUrl}/config`);

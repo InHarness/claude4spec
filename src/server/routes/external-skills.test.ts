@@ -273,7 +273,7 @@ describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
     expect(fs.readFileSync(target, 'utf8')).toContain(`--project '${spec.projectId}'`);
   });
 
-  it('[ac:ac-skill-md-zapisany-zapisem-lokalnym-ma] a `SKILL.md` saved by the local save has `scope: contextual` in its header — with the registry fields `title`, `version: 1`, `language: en` and no `contextTypes`', async () => {
+  it('[ac:ac-skill-md-zapisany-zapisem-lokalnym-ma] [section:ix972143] a `SKILL.md` saved by the local save has `scope: contextual` in its header — with the registry fields `title`, `version: 1`, `language: en` and `contextTypes: [chat]`', async () => {
     expect((await saveLocal(spec, {})).status).toBe(200);
     for (const slug of ALL_FOUR) {
       const raw = fs.readFileSync(path.join(skillsDirOf(spec), PACKAGES[slug], 'SKILL.md'), 'utf8');
@@ -282,7 +282,9 @@ describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
       expect(data.title, slug).toBe(LOCAL_SKILL_TITLES[slug]);
       expect(data.version, slug).toBe(1);
       expect(data.language, slug).toBe('en');
-      expect(data, slug).not.toHaveProperty('contextTypes');
+      // 2.1.103 (`ix972143` point 2): the content calls `c4s`, which a turn without a shell cannot run.
+      expect(data.contextTypes, slug).toEqual(['chat']);
+      expect(raw, slug).toMatch(/\ncontextTypes: \[chat\]\n/);
       expect(typeof data.description === 'string' && data.description.length > 0, slug).toBe(true);
     }
     expect(LOCAL_SKILL_TITLES).toEqual({
@@ -477,6 +479,22 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     if (specDir) fs.rmSync(specDir, { recursive: true, force: true });
   });
 
+  // Assigns a specification of the harness workspace as the source project, once
+  // per suite: each test that needs a source project calls it in its own arrange step.
+  let sourceId: string | undefined;
+  async function assignSourceProject(): Promise<string> {
+    if (sourceId) return sourceId;
+    const registry = new WorkspaceRegistry(path.join(path.dirname(code.cwd), 'home'));
+    const ws = registry.getWorkspace('plugin-test')!;
+    fs.mkdirSync(path.dirname(configPath(specDir)), { recursive: true });
+    fs.writeFileSync(configPath(specDir), JSON.stringify({ name: 'Local Save Spec' }));
+    const id = registry.registerProject(ws, specDir).id;
+    const patch = await request(code.app).patch(`${code.baseUrl}/config`).send({ code: { specProjects: [id] } });
+    expect(patch.status).toBe(200);
+    sourceId = id;
+    return id;
+  }
+
   // Runs first: the project has no assigned specification yet.
   it('[ac:ac-zapis-lokalny-w-projekcie-codebase-be] the local save in a Codebase project without a source project answers `skills: []`', async () => {
     const res = await saveLocal(code, {});
@@ -490,23 +508,59 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     expect(named.body.error.code).toBe('INVALID_ARGUMENT');
   });
 
-  it('[ac:ac-pakiet-zapisany-zapisem-lokalnym-stoi] a package saved by the local save is on the `<available_skills>` list of a `code_reader` turn of a new thread', async () => {
+  it('[section:nv0d2znd] [section:8tvwx2ry] [section:ix972143] the local save in a Codebase project (`code-write`) copies the set without `c4s-brief-implementer` and `c4s-workflow-implementer` — skipped, also when the selection names them', async () => {
     // Assign a specification of the harness workspace: it becomes the source project.
-    const registry = new WorkspaceRegistry(path.join(path.dirname(code.cwd), 'home'));
-    const ws = registry.getWorkspace('plugin-test')!;
-    fs.mkdirSync(path.dirname(configPath(specDir)), { recursive: true });
-    fs.writeFileSync(configPath(specDir), JSON.stringify({ name: 'Local Save Spec' }));
-    const specId = registry.registerProject(ws, specDir).id;
-    const patch = await request(code.app).patch(`${code.baseUrl}/config`).send({ code: { specProjects: [specId] } });
-    expect(patch.status).toBe(200);
+    const specId = await assignSourceProject();
 
-    const res = await saveLocal(code, { skills: ['workflow-implementer'] });
+    // The source project has `briefs`: its set (`8tvwx2ry` row `Zestaw skilli`) is all four…
+    const list = await request(code.app).get(`${code.baseUrl}/external-skills`);
+    expect(list.status).toBe(200);
+    expect((list.body.skills as Array<{ slug: string }>).map((e) => e.slug)).toEqual(ALL_FOUR);
+    // …but the local save in a `code-write` project copies it without the implementers.
+    const res = await saveLocal(code, {});
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ skills: [{ slug: 'workflow-implementer', files: ['c4s-workflow-implementer/SKILL.md'] }] });
+    expect((res.body as SaveExternalSkillsLocallyResponse).skills.map((e) => e.slug)).toEqual(['spec-reader', 'refactor']);
+    const tree = listTree(skillsDirOf(code));
+    expect(tree.some((e) => e.split(path.sep)[0] === 'c4s-spec-reader')).toBe(true);
+    expect(tree.some((e) => e.split(path.sep)[0] === 'c4s-refactor')).toBe(true);
+    expect(tree.some((e) => e.split(path.sep)[0] === 'c4s-brief-implementer')).toBe(false);
+    expect(tree.some((e) => e.split(path.sep)[0] === 'c4s-workflow-implementer')).toBe(false);
     // The saved package carries the SOURCE project's identity, not the code project's.
-    const saved = fs.readFileSync(path.join(skillsDirOf(code), 'c4s-workflow-implementer', 'SKILL.md'), 'utf8');
+    const saved = fs.readFileSync(path.join(skillsDirOf(code), 'c4s-refactor', 'SKILL.md'), 'utf8');
     expect(saved).toContain(`--project '${specId}'`);
     expect(saved).not.toContain(`--project '${code.projectId}'`);
+
+    // The UI's default: every listed slug, implementers included. The save skips
+    // them instead of refusing the call (the goal: "the local save skips…").
+    const all = await saveLocal(code, { skills: ALL_FOUR });
+    expect(all.status).toBe(200);
+    expect((all.body as SaveExternalSkillsLocallyResponse).skills.map((e) => e.slug)).toEqual(['spec-reader', 'refactor']);
+    const mixed = await saveLocal(code, { skills: ['spec-reader', 'brief-implementer'] });
+    expect(mixed.status).toBe(200);
+    expect((mixed.body as SaveExternalSkillsLocallyResponse).skills.map((e) => e.slug)).toEqual(['spec-reader']);
+    // Only implementers named: nothing to copy, nothing written.
+    const before = listTree(skillsDirOf(code));
+    const only = await saveLocal(code, { skills: ['workflow-implementer'] });
+    expect(only.status).toBe(200);
+    expect(only.body).toEqual({ skills: [] });
+    expect(listTree(skillsDirOf(code))).toEqual(before);
+    expect(listTree(skillsDirOf(code)).some((e) => e.split(path.sep)[0] === 'c4s-brief-implementer')).toBe(false);
+    expect(listTree(skillsDirOf(code)).some((e) => e.split(path.sep)[0] === 'c4s-workflow-implementer')).toBe(false);
+    // A slug outside the source project's set still refuses the whole call.
+    const unknown = await saveLocal(code, { skills: ['spec-reader', 'nope'] });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('[section:ix972143] a package saved by the local save in a Codebase project declares `contextTypes: [chat]`, so it is not on the `<available_skills>` list of a `code_reader` turn (no shell to run `c4s`)', async () => {
+    // Arrange on its own: a source project with `briefs`, and a local save of `c4s-refactor`
+    // and `c4s-spec-reader` (no state taken from another test).
+    await assignSourceProject();
+    const saved = await saveLocal(code, { skills: ['spec-reader', 'refactor'] });
+    expect(saved.status).toBe(200);
+    expect((saved.body as SaveExternalSkillsLocallyResponse).skills.map((e) => e.slug)).toEqual(['spec-reader', 'refactor']);
+    const raw = fs.readFileSync(path.join(skillsDirOf(code), 'c4s-refactor', 'SKILL.md'), 'utf8');
+    expect(matter(raw, {}).data.contextTypes).toEqual(['chat']);
 
     // A new thread's listing: the project's registry over its `skills` root, as the
     // context builds it, read for the first turn of a `code_reader` thread.
@@ -516,7 +570,11 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
     const skillRegistry = SkillRegistry.load([], { rescanTtlMs: 0 });
     registerProjectRootedSkills(skillRegistry, roots, code.cwd);
     const { listing } = new SkillResolver(skillRegistry, code.cwd).resolveForContext('code_reader', { writingStyle: null });
-    expect(listing.map((e) => e.slug)).toContain('c4s-workflow-implementer');
+    expect(listing.map((e) => e.slug)).not.toContain('c4s-refactor');
+    expect(listing.map((e) => e.slug)).not.toContain('c4s-spec-reader');
+    // The package is a valid registry entry: the same registry resolves it for a `chat` turn.
+    const chat = new SkillResolver(skillRegistry, code.cwd).resolveForContext('chat', { writingStyle: null });
+    expect(chat.listing.map((e) => e.slug)).toEqual(expect.arrayContaining(['c4s-refactor', 'c4s-spec-reader']));
     const prompt = buildSystemPrompt({
       host: { listEntities: () => [] } as unknown as ProjectPluginHost,
       projectName: 'shop-code',
@@ -538,7 +596,7 @@ describe('POST /api/external-skills/local on a Codebase project (2.1.99)', () =>
       agentFilesystemAccess: { enabled: false },
     });
     const block = /<available_skills>[\s\S]*?<\/available_skills>/.exec(prompt)?.[0] ?? '';
-    expect(block).toContain('slug="c4s-workflow-implementer"');
-    expect(block).toContain('origin="project-rooted"');
+    expect(block).not.toContain('slug="c4s-refactor"');
+    expect(block).not.toContain('slug="c4s-spec-reader"');
   });
 });

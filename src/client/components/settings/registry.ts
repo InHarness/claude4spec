@@ -112,6 +112,12 @@ export interface SettingsElementDecl {
   /** `text` / `textarea`: an empty value saves as `null` (a nullable field). */
   emptyAsNull?: boolean;
   /**
+   * 2.1.103 (M65 `9zd3z8sa`: `Max rounds` is a `text` element over an integer
+   * key): the control shows the number as text and saves a whole number typed
+   * in it as a number. Anything else stays text, for `validate` to refuse.
+   */
+  integer?: boolean;
+  /**
    * The value the control shows when the file says nothing — `entities` absent
    * means "every type active", which a multiselect must render as all ticked.
    * Also the baseline an edit is compared against.

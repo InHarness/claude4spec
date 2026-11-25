@@ -1182,6 +1182,10 @@ describe('POST /threads — values of the project registry and the consultation 
         contextType: r.value,
         ...(r.value === 'brief' ? { briefPath: 'v1.md' } : {}),
         ...(r.value === 'patch' ? { patchPath: 'p.md' } : {}),
+        // 2.1.103: a role thread is founded with its pin (the store's invariant).
+        ...(r.value === 'brief_implementation'
+          ? { implementationPin: { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'planner' as const } }
+          : {}),
       }),
     );
     for (const t of threads) {

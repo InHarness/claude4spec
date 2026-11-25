@@ -294,7 +294,7 @@ describe('create-project-page (/create-project)', () => {
           {
             slug: 'codebase',
             name: 'Codebase',
-            description: 'Browse a code directory read-only and let agents of other projects ask about it.',
+            description: 'Browse a code directory, let agents of other projects ask about it, and implement briefs in it.',
           },
         ],
       },
@@ -303,7 +303,7 @@ describe('create-project-page (/create-project)', () => {
     const names = cards().map((c) => c.textContent ?? '');
     const at = names.findIndex((n) => n.includes('Codebase'));
     expect(at).toBe(names.findIndex((n) => n.includes('Skill')) + 1);
-    expect(names[at]).toContain('Browse a code directory read-only and let agents of other projects ask about it.');
+    expect(names[at]).toContain('Browse a code directory, let agents of other projects ask about it, and implement briefs in it.');
     await click(card('Codebase'));
     await enter('repo');
     await click(button('Create project'));

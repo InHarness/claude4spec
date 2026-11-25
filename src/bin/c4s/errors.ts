@@ -153,7 +153,23 @@ export type CliErrorCode =
   // `isText: false` announced it).
   | 'SKILL_NOT_FOUND'
   | 'SKILL_FILE_NOT_FOUND'
-  | 'NOT_TEXT';
+  | 'NOT_TEXT'
+  // 2.1.103 M65 — `c4s implement`. `IMPLEMENT_ARGS_CONFLICT` is the command's own
+  // (argv: `brief` with `--resume`, `--answer` without `--resume`), raised before
+  // the server is addressed; the generic exit 1. The rest are the refusals of
+  // `POST /api/implementations`, passed through 1:1 from the code project's
+  // server, with no exit status of their own.
+  | 'IMPLEMENT_ARGS_CONFLICT'
+  | 'IMPLEMENTATION_RUNNING'
+  | 'IMPLEMENTATION_DONE'
+  | 'IMPLEMENTATION_NOT_FOUND'
+  | 'IMPLEMENTATIONS_DIR_IGNORED'
+  | 'WORKTREE_NOT_CLEAN'
+  | 'HEAD_MOVED'
+  | 'SPEC_PROJECT_NOT_CONFIRMED'
+  | 'ANSWER_NOT_EXPECTED'
+  | 'ANSWER_REQUIRED'
+  | 'BRIEF_FILE_NAME_INVALID';
 
 export class CliError extends Error {
   /**

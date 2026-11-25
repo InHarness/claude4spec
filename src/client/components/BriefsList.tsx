@@ -349,7 +349,7 @@ export function ImplementedBadge({ implemented }: { implemented: boolean }) {
       mono
       small
       foreground="var(--c-green)"
-      title="Brief implemented (declared by implementer-agent or user)"
+      title="Brief implemented (declared by the implementation loop, an external harness or user)"
     />
   ) : (
     <TitledBadge

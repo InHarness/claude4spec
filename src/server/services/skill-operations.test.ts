@@ -14,6 +14,18 @@ import {
 import { KNOWN_CONTEXT_TYPES } from './chat-context.js';
 import { DomainError } from './tags.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
+import { HOST_API_CONTEXT_TYPES } from '../../shared/plugin-host/manifest.js';
+
+/**
+ * The listing a plugin contextual skill that omits `contextTypes` gets under one
+ * value: the skill reaches the Host API version's set (M13 `irsmg4jn`, M37
+ * `uo5ybjxr`). 2.1.103: `brief_implementation` is a code-map value outside that
+ * set — its listing carries the `host` skill only (M65 `8042q158`) — so such a
+ * plugin skill is not a row there.
+ */
+function pluginReach(ct: string, slugs: string[]): string[] {
+  return (HOST_API_CONTEXT_TYPES as readonly string[]).includes(ct) ? slugs : [];
+}
 
 /**
  * 0.2.99 M37 — the two registry operations as core functions. Every channel
@@ -100,7 +112,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     it('[ac:ac-komunikat-odmowy-list-skills-przy-con] names every legal value in the refusal', () => {
       const resolver = new SkillResolver(SkillRegistry.load([]), tmp);
       const err = refusal(() => listSkills(resolver, 'breif'));
-      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader']);
+      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader', 'brief_implementation']);
       for (const legal of KNOWN_CONTEXT_TYPES) expect(err.message).toContain(legal);
     });
 
@@ -112,10 +124,13 @@ describe('M37 core — list_skills / load_skill_file', () => {
       setWritingStyle('house-style');
       const resolver = new SkillResolver(registry, tmp);
 
-      for (const res of [listSkills(resolver), ...KNOWN_CONTEXT_TYPES.map((ct) => listSkills(resolver, ct))]) {
-        expect(res.writingStyle).toEqual({ slug: 'house-style', title: 'house-style title' });
+      for (const [ct, res] of [
+        [undefined, listSkills(resolver)] as const,
+        ...KNOWN_CONTEXT_TYPES.map((ct) => [ct, listSkills(resolver, ct)] as const),
+      ]) {
+        expect(res.writingStyle, ct).toEqual({ slug: 'house-style', title: 'house-style title' });
         const slugs = res.listing.map((s) => s.slug);
-        expect(slugs).toEqual(['mockups']);
+        expect(slugs, ct).toEqual(ct === undefined ? ['mockups'] : pluginReach(ct, ['mockups']));
         // Neither the active style nor an inactive one is a listing row.
         expect(slugs).not.toContain('house-style');
         expect(slugs).not.toContain('other-style');
@@ -142,8 +157,9 @@ describe('M37 core — list_skills / load_skill_file', () => {
       addPluginContextual(registry, 'from-plugin');
       const resolver = new SkillResolver(registry, tmp);
 
-      for (const res of [listSkills(resolver), ...KNOWN_CONTEXT_TYPES.map((ct) => listSkills(resolver, ct))]) {
-        expect(res.listing.map((s) => s.slug)).toEqual(['from-plugin']);
+      expect(listSkills(resolver).listing.map((s) => s.slug)).toEqual(['from-plugin']);
+      for (const ct of KNOWN_CONTEXT_TYPES) {
+        expect(listSkills(resolver, ct).listing.map((s) => s.slug), ct).toEqual(pluginReach(ct, ['from-plugin']));
       }
     });
 

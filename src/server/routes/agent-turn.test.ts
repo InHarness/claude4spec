@@ -5779,3 +5779,152 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     expect(prompt).not.toContain(M52_UPDATE_LINE);
   });
 });
+
+/**
+ * 2.1.103 (unit role-context) — the `brief_implementation` turn (M65 `pj3hrslu`,
+ * `iwlvtnj7`, `8042q158`, `rcs4dsha`; M44 `k3gkrn09`): the row mounts
+ * `implementation-tools` (the pin's role's tools) and `code-tools`, its built-in
+ * groups follow the pin's `role`, the rules body is filled from the pin, and
+ * only the builder gets `<agent_path_scope>` — the code root with `.claude4spec/`
+ * banned.
+ */
+describe('runAgentTurn — brief_implementation (2.1.103)', () => {
+  afterEach(() => {
+    hoisted.agent = undefined;
+    hoisted.pathScopeCapability = null;
+  });
+
+  async function roleTurn(role: 'planner' | 'builder' | 'verifier' | 'reviewer', capabilities = ['code-root', 'code-write']) {
+    hoisted.events = [{ type: 'result', sessionId: `s-${role}` }];
+    hoisted.executes = [];
+    hoisted.pathScopeCapability = true;
+    // The project lets built-ins through, so what is withheld is the row's alone.
+    hoisted.agent = { disableDirectFilesystemAccess: false };
+    const made = makeDeps();
+    const deps = made.deps;
+    (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(capabilities);
+    (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'brief_implementation'];
+    const pin = { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) };
+    (deps.chatService as unknown as { getImplementationPin: (id: string) => unknown }).getImplementationPin = () => pin;
+    const { buildImplementationToolsServer } = await import('../mcp/implementation-tools.js');
+    const codeRoot = process.cwd();
+    const built: string[][] = [];
+    (deps as { implementationTools?: AgentTurnDeps['implementationTools'] }).implementationTools = {
+      codeRoot,
+      build: ({ threadId, pin: p }) => {
+        const server = buildImplementationToolsServer({
+          threadId,
+          pin: p,
+          codeRoot,
+          projectId: 'p1',
+          sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
+        });
+        built.push(server.tools.map((t) => t.name));
+        return server;
+      },
+    };
+    const { buildCodeToolsServer } = await import('../mcp/code-tools.js');
+    (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
+      build: () =>
+        buildCodeToolsServer({
+          reader: {} as never,
+          projectId: 'p1',
+          specProjects: {
+            currentProjectId: 'p1',
+            readSpecProjects: () => [],
+            workspaceProjects: () => [],
+            states: () => new Map(),
+            readyName: () => null,
+            capabilitiesOfCopy: () => null,
+            confirmedSpecProjects: () => [],
+            currentPath: () => null,
+            withReleasedSource: async () => ({ state: null }),
+          },
+        }),
+    };
+    const input = makeInput();
+    (input.thread as { contextType: string }).contextType = 'brief_implementation';
+    await runAgentTurn(deps, input);
+    const opts = hoisted.executes.at(-1)!;
+    return {
+      opts,
+      prompt: String(opts.systemPrompt),
+      servers: Object.keys((opts.mcpServers ?? {}) as Record<string, unknown>),
+      built,
+      codeRoot,
+    };
+  }
+
+  it('[section:pj3hrslu] [section:217rn60s] a role turn mounts implementation-tools with the tools of the pin\'s role, and code-tools', async () => {
+    const builder = await roleTurn('builder');
+    expect(builder.servers).toEqual(expect.arrayContaining(['implementation-tools', 'code-tools', 'skill-tools']));
+    // `buildMcpEntries` runs twice per turn by design (the `<tooling>` inventory and
+    // the mount, each with fresh handles), so every build carries the role's tools.
+    expect(builder.built.length).toBeGreaterThan(0);
+    for (const tools of builder.built) {
+      expect(tools).toEqual(['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'submit_result']);
+    }
+    // The `<tooling>` line names exactly what the role mounts.
+    expect(builder.prompt).toContain(
+      '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, submit_result</mcp>',
+    );
+    const planner = await roleTurn('planner');
+    expect(planner.prompt).toContain(
+      '  <mcp name="implementation-tools">get_implementation_overview, get_brief, validate_plan, submit_result</mcp>',
+    );
+  });
+
+  it('[section:pj3hrslu] completes implementation-data: without code-write the turn mounts no implementation-tools', async () => {
+    // The value itself does not exist without `code-write` (its row inherits M65's requirement) …
+    const { projectContextTypeRows } = await import('../services/context-types/registry.js');
+    expect(projectContextTypeRows(new Set(['code-root'])).map((r) => r.value)).not.toContain('brief_implementation');
+    // … and the server's owner condition withholds the mount on its own.
+    const without = await roleTurn('builder', ['code-root']);
+    expect(without.servers).not.toContain('implementation-tools');
+    expect(without.prompt).not.toContain('<mcp name="implementation-tools"');
+  });
+
+  it('[section:iwlvtnj7] [section:k3gkrn09] built-in groups follow the pin\'s role: none taken from the builder, all from planner, verifier and reviewer', async () => {
+    const builder = await roleTurn('builder');
+    expect(builder.opts.disallowedToolGroups).toEqual([]);
+    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+      const turn = await roleTurn(role);
+      expect(new Set(turn.opts.disallowedToolGroups as string[]), role).toEqual(
+        new Set(['shell', 'file-read', 'file-write', 'web', 'delegation']),
+      );
+    }
+  });
+
+  it('[section:rcs4dsha] [section:mn0svltc] the rules body is the template filled from the pin\'s role', async () => {
+    const builder = await roleTurn('builder');
+    expect(builder.prompt.startsWith('<interaction_context type="brief_implementation">\nYou are the builder of ONE step')).toBe(true);
+    expect(builder.prompt).toContain('load_skill_file("brief-implementation", "modes/builder.md")');
+    expect(builder.prompt).not.toContain('{role}');
+    expect(builder.prompt).not.toContain('{role_write_rule}');
+    expect(builder.prompt).toContain('You change the code of your portion only, inside the code root');
+    const verifier = await roleTurn('verifier');
+    expect(verifier.prompt).toContain('You are the verifier of ONE step');
+    expect(verifier.prompt).toContain('You write nothing: no file, no code, no git state.');
+  });
+
+  it('[section:8042q158] only the builder gets <agent_path_scope>: the code root as scope, .claude4spec/ banned; no identity, discovery or plan-mode block', async () => {
+    const builder = await roleTurn('builder');
+    const scope = /^<agent_path_scope>\n[\s\S]*?\n<\/agent_path_scope>$/m.exec(builder.prompt)?.[0] ?? '';
+    expect(scope).toContain(`ALLOWED (you may read/write here): ${builder.codeRoot}`);
+    expect(scope).toContain(path.join(builder.codeRoot, '.claude4spec'));
+    // The hard layer agrees: the code root is writable, `.claude4spec/` denied.
+    const sandbox = (builder.opts.architectureConfig as { claude_sandbox?: { filesystem?: Record<string, string[]> } } | undefined)
+      ?.claude_sandbox?.filesystem;
+    expect(sandbox).toBeDefined();
+    expect(sandbox!.allowWrite).toEqual([builder.codeRoot]);
+    expect(sandbox!.denyWrite).toContain(path.join(builder.codeRoot, '.claude4spec'));
+    expect(sandbox!.denyWrite).not.toContain(builder.codeRoot);
+    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+      const turn = await roleTurn(role);
+      expect(turn.prompt, role).not.toContain('<agent_path_scope');
+    }
+    for (const tag of ['<claude4spec_identity>', '<discovery_and_impact', '<claude4spec_plan_mode']) {
+      expect(builder.prompt).not.toContain(tag);
+    }
+  });
+});
