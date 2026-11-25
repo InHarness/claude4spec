@@ -1,0 +1,1318 @@
+{
+  "iteration": 0,
+  "conventions": [
+    {
+      "label": "L1 (DB) — implementor M41",
+      "key": "pages/layers/L1-db.md",
+      "offset": 3,
+      "anchor": "l1schema"
+    },
+    {
+      "label": "L3 (Spec Operations) — implementor M43",
+      "key": "pages/layers/L3-spec-operations.md",
+      "offset": 2,
+      "anchor": "l3slice0"
+    },
+    {
+      "label": "L4 (API) — implementor M49",
+      "key": "pages/layers/L4-api.md",
+      "offset": 2,
+      "anchor": "pondhd6o"
+    },
+    {
+      "label": "L5 (UI) — implementor M50",
+      "key": "pages/layers/L5-ui.md",
+      "offset": 2,
+      "anchor": "tehej2wz"
+    },
+    {
+      "label": "L14 (CLI Commands) — implementor M11",
+      "key": "pages/layers/L14-cli-commands.md",
+      "offset": 1,
+      "anchor": "flt0hm9r"
+    },
+    {
+      "label": "L15 (Context Types) — implementor M44",
+      "key": "pages/layers/L15-context-types.md",
+      "offset": 2,
+      "anchor": "6jkqb2h4"
+    },
+    {
+      "label": "L16 (System Prompt Contribution) — implementor M48",
+      "key": "pages/layers/L16-system-prompt-contribution.md",
+      "offset": 2,
+      "anchor": "6g3aicw4"
+    },
+    {
+      "label": "L17 (Project Settings) — implementor M26",
+      "key": "pages/layers/L17-project-settings.md",
+      "offset": 2,
+      "anchor": "ata1r5sz"
+    },
+    {
+      "label": "L19 (Project Type Capabilities) — implementor M57",
+      "key": "pages/layers/L19-project-type-capabilities.md",
+      "offset": 2,
+      "anchor": "5r0h4h6i"
+    },
+    {
+      "label": "L20 (Project Type) — implementor M57",
+      "key": "pages/layers/L20-project-type.md",
+      "offset": 2,
+      "anchor": "0ws3sjd4"
+    },
+    {
+      "label": "System goal for the system verifier (no user-jobs table at 2.1.103)",
+      "key": "pages/modules/m65-brief-implementation.md",
+      "offset": 1,
+      "anchor": "g9lvs7pk"
+    }
+  ],
+  "waves": [
+    {
+      "n": 1,
+      "units": [
+        "implementation-data"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 2,
+      "units": [
+        "implementation-tools",
+        "external-skills-code-write"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 3,
+      "units": [
+        "role-context"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 4,
+      "units": [
+        "implementation-loop"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 5,
+      "units": [
+        "implementation-api-cli"
+      ],
+      "startCommit": null
+    },
+    {
+      "n": 6,
+      "units": [
+        "implementation-ui"
+      ],
+      "startCommit": null
+    }
+  ],
+  "units": [
+    {
+      "id": "implementation-data",
+      "goal": "Typ projektu `codebase` zyskuje drugą możliwość, `code-write`, zależną od `code-root`, a także nowy opis dla użytkownika i do promptu. Powstaje format pliku implementacji briefu w repo kodu z dwiema warstwami stanu. Wątek czatu dostaje kolumnę przypięcia roli implementacji. Dochodzą klucze konfiguracji `implementation.*`, czytane tylko przy tworzeniu implementacji. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 0,
+              "limit": 6,
+              "anchors": [
+                "2q8lgmim",
+                "g9lvs7pk",
+                "htbzdvjr",
+                "6mloxrvo",
+                "spivppxm",
+                "qrtk4std"
+              ]
+            },
+            "deferred": [
+              {
+                "what": "uzależnienie od `code-write` wartości typu kontekstu i montażu serwera `implementation-tools`",
+                "to": "role-context",
+                "why": "oba powstają dopiero tam"
+              },
+              {
+                "what": "uzależnienie od `code-write` tras implementacji i komendy CLI",
+                "to": "implementation-api-cli",
+                "why": "trasy i komenda powstają dopiero tam"
+              },
+              {
+                "what": "uzależnienie od `code-write` widoków i karty ustawień",
+                "to": "implementation-ui",
+                "why": "widoki i karta powstają dopiero tam"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 21,
+              "limit": 1,
+              "anchors": [
+                "aj9u2eyh"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 28,
+              "limit": 1,
+              "anchors": [
+                "wjkt8pcm"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 35,
+              "limit": 2,
+              "anchors": [
+                "t7fw7nwq",
+                "8chskqxk"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 39,
+              "limit": 3,
+              "anchors": [
+                "3yd0cb2a",
+                "x2soqpwu",
+                "kku0ujzx"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m61-project-type-codebase.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m61-project-type-codebase.md",
+            "context": {
+              "offset": 4,
+              "limit": 4,
+              "anchors": [
+                "1rzf80qj",
+                "lirtv2ee",
+                "noxcjuor",
+                "ed29txvc"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 61,
+              "limit": 1,
+              "anchors": [
+                "wc3gvler"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "database-table",
+            "slugs": [
+              "chat-thread"
+            ]
+          },
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "plik-implementacji-briefu",
+              "opis-typu-codebase-do-promptu"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m61-requires-m65",
+              "m65-requires-m26",
+              "m65-requires-m57",
+              "m65-requires-m62"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [],
+      "wave": 1,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "implementation-tools",
+      "goal": "Powstaje serwer MCP `implementation-tools` z siedmioma narzędziami ról. Jedno czyta brief z potwierdzonego projektu specyfikacji, inne zwracają przegląd fal i unitów, przypięty unit, jego zależności i diff drzewa roboczego. Jest też walidator szkicu planu i oddanie wyniku roli. Wynik oddany przez rolę czeka na pętlę pod kluczem identyfikatora wątku. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 22,
+              "limit": 1,
+              "anchors": [
+                "g6kq8zug"
+              ]
+            },
+            "deferred": [
+              {
+                "what": "wywołania operacji `create-patch` i `mark-brief-implemented`",
+                "to": "implementation-loop",
+                "why": "woła je pętla przy commicie unitu i po ostatnim unicie"
+              },
+              {
+                "what": "blokada pętli i bieg pętli kluczowane `projectId`",
+                "to": "implementation-loop",
+                "why": "należą do silnika pętli"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 27,
+              "limit": 1,
+              "anchors": [
+                "iyzsanl9"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "g9lvs7pk",
+                "htbzdvjr"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 4,
+              "limit": 1,
+              "anchors": [
+                "spivppxm"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "1zgve19j"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 11,
+              "limit": 1,
+              "anchors": [
+                "dagpb1rf"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 21,
+              "limit": 1,
+              "anchors": [
+                "aj9u2eyh"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "mcp-tool",
+            "slugs": [
+              "implementation-tools-get-brief",
+              "implementation-tools-get-dependencies",
+              "implementation-tools-get-implementation-overview",
+              "implementation-tools-get-my-unit",
+              "implementation-tools-get-unit-diff",
+              "implementation-tools-submit-result",
+              "implementation-tools-validate-plan"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m65-requires-m64"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "implementation-data",
+          "why": "narzędzia czytają plik implementacji i przypięcie wątku z kolumny wątku czatu."
+        }
+      ],
+      "wave": 2,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "external-skills-code-write",
+      "goal": "W projekcie z możliwością `code-write` zapis lokalny skilli zewnętrznych pomija `c4s-brief-implementer` i `c4s-workflow-implementer`, bo brief wdraża proces wbudowany. Kopiowane skille dostają w nagłówku `contextTypes: [chat]`. Brief przestaje wskazywać te dwa skille jako swoich konsumentów: zostaje zewnętrzna uprząż wdrażająca, a proces wbudowany czyta brief po stronie serwera. Usunięte zostaje kopiowanie obu implementerów w projekcie `code-write`.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m22cel00",
+                "m22dep00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+            "context": {
+              "offset": 4,
+              "limit": 1,
+              "anchors": [
+                "m22dserv"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+            "context": {
+              "offset": 17,
+              "limit": 1,
+              "anchors": [
+                "m22dortg"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m22-external-skills/m22-external-skills.md",
+            "context": {
+              "offset": 33,
+              "limit": 1,
+              "anchors": [
+                "ibm48pll"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "change": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "xqksf67f",
+                "dcagtfpe"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m21cel001",
+                "m21zal001"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 40,
+              "limit": 1,
+              "anchors": [
+                "hn4x8tao"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m22-requires-m65"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "implementation-data",
+          "why": "reguła pomijania jest kluczowana możliwością `code-write` typu `codebase`."
+        }
+      ],
+      "wave": 2,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "role-context",
+      "goal": "Powstaje wartość typu kontekstu `brief_implementation`. Montuje `implementation-tools` i `code-tools`, ma tylko klasę odczytu, nie ma trybu planu, subagentów ani zadań w tle. Grupy narzędzi wbudowanych wybiera według roli z przypięcia. Ma też własną kompozycję promptu z blokami `<interaction_context type=\"brief_implementation\">` i linią `implementation-tools` w `<tooling>`. Rejestr skilli zyskuje źródło `host` z wbudowanym skillem `brief-implementation`, który niesie pliki trybów ról. Runtime agenta wystawia procesowi serwera funkcję „otwórz wątek i uruchom turę” bez trasy HTTP. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 9,
+              "limit": 2,
+              "anchors": [
+                "mn0svltc",
+                "iwlvtnj7"
+              ]
+            },
+            "deferred": [
+              {
+                "what": "drugowarstwowe wykrycie zmiany HEAD lub pliku śledzonego po wątku roli innej niż builder (`unclear-state`)",
+                "to": "implementation-loop",
+                "why": "to krok pętli po turze roli"
+              }
+            ],
+            "completes": [
+              {
+                "what": "uzależnienie od `code-write` wartości typu kontekstu i montażu serwera `implementation-tools`",
+                "from": "implementation-data"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 19,
+              "limit": 2,
+              "anchors": [
+                "u8q0d4zj",
+                "hjyxv7m3"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 30,
+              "limit": 5,
+              "anchors": [
+                "pj3hrslu",
+                "8042q158",
+                "2zbutmzh",
+                "rcs4dsha",
+                "217rn60s"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "g9lvs7pk",
+                "htbzdvjr"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "1zgve19j"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 21,
+              "limit": 1,
+              "anchors": [
+                "aj9u2eyh"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 1,
+              "limit": 4,
+              "anchors": [
+                "iv1lmc33",
+                "t3fsdybv",
+                "qi69o94d",
+                "pi9lgqow"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m05-agent-runtime.md",
+            "context": {
+              "offset": 20,
+              "limit": 1,
+              "anchors": [
+                "za3t91al"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m44-context-types.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m44-context-types.md",
+            "context": {
+              "offset": 1,
+              "limit": 4,
+              "anchors": [
+                "x91ni6uh",
+                "uovohiu4",
+                "kegqwiy9",
+                "zvy49ysg"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 1,
+              "limit": 3,
+              "anchors": [
+                "m37cel01",
+                "m37dep01",
+                "m37dom01"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 5,
+              "limit": 1,
+              "anchors": [
+                "2k3yrou1"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 8,
+              "limit": 1,
+              "anchors": [
+                "0sym01nb"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m37-internal-skills-registry.md",
+            "context": {
+              "offset": 32,
+              "limit": 1,
+              "anchors": [
+                "2ury2bsa"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "code-snippet",
+            "slugs": [
+              "szablon-interaction-context-brief-implementation",
+              "szablon-tooling-implementation-tools"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m65-requires-m05",
+              "m65-requires-m37",
+              "m65-requires-m44",
+              "m65-requires-m48"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "implementation-data",
+          "why": "kolumna przypięcia i możliwość `code-write`"
+        },
+        {
+          "unit": "implementation-tools",
+          "why": "typ kontekstu montuje ten serwer, a linia `<tooling>` wymienia jego narzędzia."
+        }
+      ],
+      "wave": 3,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "implementation-loop",
+      "goal": "Lokalna pętla po stronie serwera, będąca skryptem, a nie agentem, prowadzi implementację briefu falami i unitami. Uruchamia role planner, builder, verifier i reviewer jako wątki z przypięciem i działa według maszyny stanów unitu z rundami, `maxRounds`, `review` i bramkami. Na człowieka czeka plikowo (`waiting`), a odpowiedzi zapisuje w dzienniku `decisions`. Każdy unit kończy dokładnie jednym commitem z trailerami. Odchylenia zgłasza jako patche, a po ostatnim unicie oznacza brief jako wdrożony. Wznawia pracę po restarcie i wykrywa zmiany poza pętlą. Ustawiać `implemented` w briefie przestaje zewnętrzny implementer: robi to pętla, a zewnętrzna uprząż może nadal przez `c4s`.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 6,
+              "limit": 3,
+              "anchors": [
+                "7x7v80zd",
+                "ao0op0lo",
+                "1zgve19j"
+              ]
+            },
+            "deferred": [
+              {
+                "what": "kryteria sprawdzane przez start, wznowienie i odpowiedź na endpoincie",
+                "to": "implementation-api-cli",
+                "why": "endpoint powstaje dopiero tam"
+              },
+              {
+                "what": "kryterium bramki `gates: unit` z odpowiedzią z widoku implementacji",
+                "to": "implementation-ui",
+                "why": "widok powstaje dopiero tam"
+              }
+            ],
+            "completes": [
+              {
+                "what": "wywołania operacji `create-patch` i `mark-brief-implemented`",
+                "from": "implementation-tools"
+              },
+              {
+                "what": "blokada pętli i bieg pętli kluczowane `projectId`",
+                "from": "implementation-tools"
+              },
+              {
+                "what": "drugowarstwowe wykrycie zmiany HEAD lub pliku śledzonego po wątku roli innej niż builder (`unclear-state`)",
+                "from": "role-context"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 11,
+              "limit": 8,
+              "anchors": [
+                "dagpb1rf",
+                "sxj0oq1u",
+                "q1eqh2kp",
+                "3tmej7b9",
+                "3esjqqzi",
+                "yobq3eyb",
+                "m737nwsx",
+                "bfkmw9v8"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 42,
+              "limit": 2,
+              "anchors": [
+                "s5q9f5eg",
+                "255z2uhi"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "g9lvs7pk",
+                "htbzdvjr"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 4,
+              "limit": 2,
+              "anchors": [
+                "spivppxm",
+                "qrtk4std"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 9,
+              "limit": 2,
+              "anchors": [
+                "mn0svltc",
+                "iwlvtnj7"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 22,
+              "limit": 1,
+              "anchors": [
+                "g6kq8zug"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 27,
+              "limit": 1,
+              "anchors": [
+                "iyzsanl9"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "change": {
+              "offset": 0,
+              "limit": 1,
+              "anchors": [
+                "mb8v7ra9"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "m21cel001",
+                "m21zal001"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m21-briefs.md",
+            "context": {
+              "offset": 6,
+              "limit": 1,
+              "anchors": [
+                "m21fmtct"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-commit-ostatniego-unitu-niesie-done-t",
+              "ac-commit-spoza-petli-na-head-w-trakcie",
+              "ac-gdy-runda-przekroczy-maxrounds-unit-z",
+              "ac-kazdy-unit-konczy-sie-dokladnie-jedny",
+              "ac-odchylenie-ktore-petla-implementacji",
+              "ac-odchylenie-zgloszone-przez-buildera-s",
+              "ac-po-zakonczeniu-implementacji-brief-w",
+              "ac-przy-review-false-unit-przechodzi-z-v",
+              "ac-start-implementacji-briefu-tworzy-w-r",
+              "ac-tura-roli-bez-poprawnego-submit-resul",
+              "ac-w-repo-kodu-po-implementacji-nie-ma-k",
+              "ac-wznowienie-implementacji-przerwanej-p",
+              "ac-zmiana-pliku-sledzonego-po-watku-roli"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m65-requires-m21",
+              "m65-requires-m23"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "implementation-data",
+          "why": "plik implementacji i ustawienia"
+        },
+        {
+          "unit": "implementation-tools",
+          "why": "wynik roli i walidator planu"
+        },
+        {
+          "unit": "role-context",
+          "why": "tury ról w kontekście `brief_implementation` przez funkcję serwera z runtime'u."
+        }
+      ],
+      "wave": 4,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "implementation-api-cli",
+      "goal": "Powstaje własny router `/api/implementations`: lista, szczegół oraz start, wznowienie i odpowiedź, która zwraca `202` bez czekania i odmawia kodami 409, 422 i 404. Powstaje też komenda `c4s implement`, klient HTTP, który tylko zleca start procesu i nie czeka na żadną turę. Silnik tury `ask`/`agent` w CLI nie prowadzi kroków pętli. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 23,
+              "limit": 1,
+              "anchors": [
+                "yll3aauz"
+              ]
+            },
+            "completes": [
+              {
+                "what": "uzależnienie od `code-write` tras implementacji i komendy CLI",
+                "from": "implementation-data"
+              },
+              {
+                "what": "kryteria sprawdzane przez start, wznowienie i odpowiedź na endpoincie",
+                "from": "implementation-loop"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 29,
+              "limit": 1,
+              "anchors": [
+                "w10lobd7"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "g9lvs7pk",
+                "htbzdvjr"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 7,
+              "limit": 1,
+              "anchors": [
+                "ao0op0lo"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 12,
+              "limit": 1,
+              "anchors": [
+                "sxj0oq1u"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 42,
+              "limit": 2,
+              "anchors": [
+                "s5q9f5eg",
+                "255z2uhi"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "change": "all"
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 1,
+              "limit": 3,
+              "anchors": [
+                "m11cel00",
+                "m11dep00",
+                "m11dom00"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 17,
+              "limit": 1,
+              "anchors": [
+                "ihakwlks"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m11-c4s/m11-c4s.md",
+            "context": {
+              "offset": 26,
+              "limit": 1,
+              "anchors": [
+                "m11dcmds"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "endpoint",
+            "slugs": [
+              "get-api-implementations",
+              "get-api-implementations-id",
+              "post-api-implementations"
+            ]
+          },
+          {
+            "type": "cli-command",
+            "slugs": [
+              "implement"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-start-odmawia-implementations-dir-ign",
+              "ac-start-drugiej-petli-na-tym-samym-drze",
+              "ac-start-dla-briefu-z-projektu-specyfika",
+              "ac-odpowiedz-na-waiting-trafia-do-dzienn"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m65-requires-m11",
+              "m65-requires-m49"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "implementation-loop",
+          "why": "endpoint startuje, wznawia i odpowiada pętli."
+        }
+      ],
+      "wave": 5,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    },
+    {
+      "id": "implementation-ui",
+      "goal": "Dochodzą widoki listy implementacji i strony implementacji: fale, unity, statusy, odpowiedź na `waiting` i wznowienie. Lista briefów dostaje akcję `Implement` z plakietką stanu, a odmowa startu pokazuje się jako toast. Zapytania unieważnia zdarzenie zmiany pliku. Ustawienia projektu zyskują kartę `Implementation` z bramkami, przeglądem i limitem rund. Moduł trafia na listę modułów indeksu. Nic nie jest usuwane.",
+      "recipe": {
+        "pages": [
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 24,
+              "limit": 3,
+              "anchors": [
+                "4e4yjrq8",
+                "omy0eneq",
+                "612urvwq"
+              ]
+            },
+            "completes": [
+              {
+                "what": "uzależnienie od `code-write` widoków i karty ustawień",
+                "from": "implementation-data"
+              },
+              {
+                "what": "kryterium bramki `gates: unit` z odpowiedzią z widoku implementacji",
+                "from": "implementation-loop"
+              }
+            ]
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "change": {
+              "offset": 37,
+              "limit": 2,
+              "anchors": [
+                "9zd3z8sa",
+                "1f5yfbkw"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 1,
+              "limit": 2,
+              "anchors": [
+                "g9lvs7pk",
+                "htbzdvjr"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 12,
+              "limit": 1,
+              "anchors": [
+                "sxj0oq1u"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 23,
+              "limit": 1,
+              "anchors": [
+                "yll3aauz"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 36,
+              "limit": 1,
+              "anchors": [
+                "8chskqxk"
+              ]
+            }
+          },
+          {
+            "key": "pages/modules/m65-brief-implementation.md",
+            "context": {
+              "offset": 42,
+              "limit": 2,
+              "anchors": [
+                "s5q9f5eg",
+                "255z2uhi"
+              ]
+            }
+          }
+        ],
+        "entities": [
+          {
+            "type": "ui-view",
+            "slugs": [
+              "implementations-list",
+              "implementation-page"
+            ]
+          },
+          {
+            "type": "ac",
+            "slugs": [
+              "ac-przy-gates-unit-petla-po-commicie-kaz"
+            ]
+          },
+          {
+            "type": "spreadsheet",
+            "slugs": [
+              "moduly-feature"
+            ]
+          },
+          {
+            "type": "module-dependency",
+            "slugs": [
+              "m65-requires-m50",
+              "m65-requires-m53"
+            ]
+          }
+        ]
+      },
+      "dependsOn": [
+        {
+          "unit": "implementation-api-cli",
+          "why": "widoki czytają endpointy i wysyłają przez nie odpowiedź i wznowienie"
+        },
+        {
+          "unit": "implementation-data",
+          "why": "karta zapisuje klucze `implementation.*`."
+        }
+      ],
+      "wave": 6,
+      "status": "pending",
+      "portions": [],
+      "startCommit": null,
+      "baseCommit": null,
+      "rounds": {
+        "review": 0,
+        "unit": 0
+      },
+      "jobs": []
+    }
+  ],
+  "entityTypes": [
+    {
+      "type": "ac",
+      "role": "criteria",
+      "checks": "verifies",
+      "observedIn": "per-criterion",
+      "links": [
+        "verifies"
+      ],
+      "inactive": "status = deprecated",
+      "version": 3
+    },
+    {
+      "type": "module-dependency",
+      "role": "context",
+      "links": [],
+      "version": 1
+    },
+    {
+      "type": "database-table",
+      "role": "built",
+      "inCode": "the table's DDL in a new migration under src/server/db/migrations (for `chat-thread`: the implementation-role pin column) and its reads/writes in the thread store (src/server/services / db layer that owns chat threads)",
+      "verify": "an `[entity:<slug>]` test next to the store asserting the table's columns (incl. the new one) and that the store writes and reads it",
+      "links": [],
+      "version": 3
+    },
+    {
+      "type": "mcp-tool",
+      "role": "built",
+      "inCode": "a tool definition in the new src/server/mcp/implementation-tools.ts (pattern: plan-tools.ts / brief-tools.ts): name, description, params and annotation hints verbatim from the record, and the result it returns",
+      "verify": "an `[entity:<slug>]` test in src/server/mcp/implementation-tools.test.ts asserting name, description, input schema params, hints and the result shape",
+      "links": [],
+      "version": 1
+    },
+    {
+      "type": "endpoint",
+      "role": "built",
+      "inCode": "an Express route in the new router src/server/routes/implementations.ts mounted at /api/implementations: method + path as in the record, request/response bodies, error codes",
+      "verify": "an `[entity:<slug>]` supertest in src/server/routes/implementations.test.ts hitting method + path and asserting the success status and the response shape (and the refusal codes the record lists)",
+      "links": [
+        "linkedDtos"
+      ],
+      "version": 3
+    },
+    {
+      "type": "ui-view",
+      "role": "built",
+      "inCode": "a React screen under src/client/ (implementations list and implementation page, routed like the other artifact screens) rendering the view's elements and states",
+      "verify": "a render test src/client/**/<View>.render.test.tsx (pattern PlanPage.render.test.ts) asserting the view's elements and each of its `states`",
+      "links": [],
+      "version": 4
+    },
+    {
+      "type": "cli-command",
+      "role": "built",
+      "inCode": "a leaf command of the `c4s` binary: src/bin/c4s/commands/<name>.ts plus its entry in src/bin/c4s/registry.ts — argv flags, input source, output shape and CLI-only error codes as in the record",
+      "verify": "an `[entity:<slug>]` test in src/bin/c4s/commands/<name>.test.ts asserting the flags it accepts/refuses, the HTTP request it makes and the output/exit code",
+      "links": [],
+      "version": 1
+    },
+    {
+      "type": "code-snippet",
+      "role": "built",
+      "inCode": "the canonical form the snippet shows, produced by code: the implementation-file schema + serializer/parser (plik-implementacji-briefu), the `codebase` project type description text (opis-typu-codebase-do-promptu), the prompt template blocks of the `brief_implementation` context type (szablon-*)",
+      "verify": "an `[entity:<slug>]` test next to the producing code asserting the produced text/structure matches the snippet (fields, order, literal template lines)",
+      "links": [],
+      "version": 1
+    },
+    {
+      "type": "spreadsheet",
+      "role": "per-entity",
+      "links": [],
+      "version": 3
+    }
+  ],
+  "entityParts": [
+    {
+      "slug": "moduly-feature",
+      "type": "spreadsheet",
+      "why": "The specification's own module index (columns: #, Moduł, Złożoność, Warstwy, Zakres, Plik); the unit only adds row M65 to it, and nothing in the code repo mirrors this table.",
+      "parts": [
+        {
+          "role": "context",
+          "items": "row M65 (column `#` = M65)",
+          "key": "#"
+        }
+      ]
+    }
+  ]
+}
