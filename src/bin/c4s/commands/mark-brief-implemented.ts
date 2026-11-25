@@ -6,8 +6,10 @@ import { markBriefImplemented } from '../../../core/agent/mark-brief-implemented
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
 /**
- * `c4s mark-brief-implemented` — the terminal implementer-agent's server-backed
- * way to flip a brief's `implemented` flag (0.1.106). Like every command of the
+ * `c4s mark-brief-implemented` — an external harness's server-backed way to
+ * flip a brief's `implemented` flag (0.1.106). 2.1.103 (M21 `mb8v7ra9`): the
+ * built-in brief implementation loop (M65) sets the flag itself after its last
+ * unit; this command stays for the harness working outside it. Like every command of the
  * brief/patch family (`list-briefs`/`get-brief`/`create-patch`), it requires a
  * running `npx @inharness-ai/claude4spec` server: it wraps the generic
  * `PATCH /api/artifacts/brief/:path/frontmatter`, and the field restriction

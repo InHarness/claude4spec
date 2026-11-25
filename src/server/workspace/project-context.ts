@@ -6,6 +6,7 @@ import {
   configMigrationPending,
   migrateConfigToV4,
   normalizeCodeConfig,
+  normalizeImplementationConfig,
   normalizeSkillConfig,
   readConfig,
   validateRootDirs,
@@ -142,6 +143,17 @@ import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
+import { createPatch as createPatchOperation } from '../services/patch-write.js';
+import {
+  IMPLEMENTATION_LOOP_LOCKS,
+  implementationState,
+  specProjectPort,
+  startImplementation,
+  type ImplementationState,
+  type StartImplementationInput,
+  type StartImplementationResult,
+} from '../implementations/implementation-loop.js';
+import type { ImplementationFile } from '../../shared/implementations.js';
 import {
   openThreadAndRunTurn,
   type OpenThreadAndRunTurnInput,
@@ -423,6 +435,18 @@ export interface ProjectContext {
    * test contexts need not supply it.
    */
   openThreadAndRunTurn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
+  /**
+   * 2.1.103 (M65 `ao0op0lo`) — the brief implementation loop of this Codebase
+   * project: `start` orders a start, a resume or a resume with an answer and
+   * returns before the loop's first step (the refusals are thrown); `state`
+   * is the implementation's state as seen from outside. Present only where M65
+   * is mounted (`code-write`). The API router and `c4s implement` call it.
+   */
+  implementationLoop?: {
+    codeRoot: string;
+    start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
+    state: (file: ImplementationFile) => ImplementationState;
+  };
   /**
    * 2.1.17 (M33 L11) — resolves once the context's fire-and-forget boot work
    * (sidebar rebuild, section/todos/link indexers' initial passes, file-version
@@ -2612,9 +2636,42 @@ async function buildInner(
     readExposedSkill,
     // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
+    ...(implementationTools && specProjectReads
+      ? {
+          // 2.1.103 (M65): the loop over the `sources` root, its role turns on this context's server turn.
+          implementationLoop: {
+            codeRoot: implementationTools.codeRoot,
+            start: (input: StartImplementationInput) =>
+              startImplementation(
+                {
+                  projectId,
+                  codeRoot: implementationTools.codeRoot,
+                  runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
+                  spec: specProjectPort(specProjectReads),
+                  defaults: () => normalizeImplementationConfig(readConfig(cwd)),
+                  log: (message, err) => console.warn(`[implementation] ${message}`, err ?? ''),
+                },
+                input,
+              ),
+            state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
+          },
+        }
+      : {}),
     runProject: { projectId, git: gitService },
     ...(hasBriefs
-      ? { specProjectReads: { briefs: briefService, release: { releaseService, roots: () => rootRegistry.pages() } } }
+      ? {
+          specProjectReads: {
+            briefs: briefService,
+            release: { releaseService, roots: () => rootRegistry.pages() },
+            // 2.1.103 (M65 `q1eqh2kp`): the loop of a Codebase project calls these two operations here.
+            writes: {
+              createPatch: (input) => createPatchOperation(patchWriteDeps, input, input.createdBy),
+              markBriefImplemented: async (briefPath) => {
+                await briefService.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'agent' });
+              },
+            },
+          },
+        }
       : {}),
     bootSettled: Promise.allSettled(bootWork).then(() => undefined),
     // M31 dispose sequence: turn registries → this scope's mounts → MCP

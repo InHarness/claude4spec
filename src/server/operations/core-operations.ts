@@ -2241,7 +2241,12 @@ export function registerCoreOperations(): void {
    * flag: `mcp` is `n/a` with the record's `powody.mcp`, so the external server
    * exposes no `mark_brief_implemented` tool (the external `brief` profile sees
    * only reading, editing and versions of a brief). The flag is set by the
-   * implementer in the terminal or by the user in the UI. The record's channels
+   * implementer in the terminal or by the user in the UI. 2.1.103 (M21
+   * `mb8v7ra9`, M65 `q1eqh2kp`): after the last unit the brief implementation
+   * loop of a Codebase project calls this operation in the brief's project (the
+   * spec project's own `BriefService.updateFrontmatter`, `specProjectWrite`);
+   * an external harness still may, through `c4s mark-brief-implemented`. The
+   * record's channels
    * are structured: `internalTools` and `mcpTools` are empty (no `renderings`
    * here), `cliCommands` is `mark-brief-implemented` (`cli: direct`, the
    * `c4s mark-brief-implemented` contribution) and `restEndpoints` is

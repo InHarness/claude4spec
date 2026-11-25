@@ -1,5 +1,5 @@
 {
-  "iteration": 21,
+  "iteration": 29,
   "conventions": [
     {
       "label": "L1 (DB) — implementor M41",
@@ -96,7 +96,7 @@
       "units": [
         "implementation-loop"
       ],
-      "startCommit": null
+      "startCommit": "10815fa2ee77676793300f0d1bf44218305fcd25"
     },
     {
       "n": 5,
@@ -1010,13 +1010,58 @@
         }
       ],
       "wave": 4,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "implementation-loop/p1-l2-l10",
+          "layers": [
+            "L2",
+            "L3",
+            "L10"
+          ],
+          "slugs": [
+            "ac-commit-ostatniego-unitu-niesie-done-t",
+            "ac-commit-spoza-petli-na-head-w-trakcie",
+            "ac-gdy-runda-przekroczy-maxrounds-unit-z",
+            "ac-kazdy-unit-konczy-sie-dokladnie-jedny",
+            "ac-odchylenie-ktore-petla-implementacji",
+            "ac-odchylenie-zgloszone-przez-buildera-s",
+            "ac-po-zakonczeniu-implementacji-brief-w",
+            "ac-przy-review-false-unit-przechodzi-z-v",
+            "ac-start-implementacji-briefu-tworzy-w-r",
+            "ac-tura-roli-bez-poprawnego-submit-resul",
+            "ac-w-repo-kodu-po-implementacji-nie-ma-k",
+            "ac-wznowienie-implementacji-przerwanej-p",
+            "ac-zmiana-pliku-sledzonego-po-watku-roli",
+            "7x7v80zd",
+            "ao0op0lo",
+            "1zgve19j",
+            "dagpb1rf",
+            "sxj0oq1u",
+            "q1eqh2kp",
+            "3tmej7b9",
+            "3esjqqzi",
+            "yobq3eyb",
+            "m737nwsx",
+            "bfkmw9v8",
+            "s5q9f5eg",
+            "255z2uhi",
+            "mb8v7ra9",
+            "m65-requires-m21",
+            "m65-requires-m23"
+          ],
+          "status": "implemented",
+          "rounds": 3,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "1828e819bf44eeab8dcb4d63820c258bd1a347c2",
+      "baseCommit": "10815fa2ee77676793300f0d1bf44218305fcd25",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 2
       },
       "jobs": []
     },

@@ -1,0 +1,14 @@
+{
+  "id": "dev-0013",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "implementation-loop/7x7v80zd",
+  "slugs": [
+    "ac-commit-ostatniego-unitu-niesie-done-t"
+  ],
+  "text": "The criterion says the file contains no SHA of a unit commit (`7x7v80zd`: \"Plik nie trzyma żadnego SHA commitu unitu\"). But the unit's `baseSha` is HEAD when the unit enters `building` (`spivppxm`), and that is the previous unit's commit. So from the second unit on, the file holds the SHA of an earlier unit's commit. The implementer reads the rule as stated in its reason: a unit's own commit SHA is never in the file. The test asserts that no unit's entry, and no committed copy of the file, holds the SHA of that unit's own commit. Suggestion: say \"its own commit's SHA\" in the criterion and in `7x7v80zd`, or say that `baseSha` is the one SHA of an earlier commit the file may hold.",
+  "unit": "implementation-loop",
+  "portion": "implementation-loop/p1-l2-l10",
+  "sent": true,
+  "patchPath": "2-1-102-to-2-1-103-implementation-loop-7x7v80zd-no-unit-commit-sha-vs-basesha-holding-the-previous-.md"
+}

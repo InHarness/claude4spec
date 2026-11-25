@@ -22,6 +22,7 @@ import type { GitService } from '../services/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { RawDelta, SpecSnapshot } from '../../shared/entities.js';
 import { SpecProjectReadError, type SpecProjectReadSource, type SpecProjectReadsDeps } from './spec-project-reads.js';
+import { PATCH_CREATED_BY, specProjectPort } from '../implementations/implementation-loop.js';
 
 /**
  * 2.1.95 — M64 `ygpbjnpf`, `2okosg8t`, `nom564wa`, `x55i1srr`: the three reads
@@ -147,14 +148,25 @@ async function world(opts: { specProjects?: string[] } = {}) {
     'spec-q': 'building',
   };
   const composition = [{ id: 'code', projectType: 'codebase' }, ...Object.keys(outcomes).map((id) => ({ id }))];
-  const sources = new Map<string, SpecProjectReadSource & { dir: string; diffCalls: unknown[] }>();
+  const sources = new Map<string, SpecProjectReadSource & { dir: string; diffCalls: unknown[]; writeCalls: unknown[][] }>();
   for (const id of Object.keys(outcomes)) {
     const dir = path.join(tmp(`c4s-${id}-`), '.claude4spec', 'briefs');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'v1-to-v2.md'), briefFile('v1', 'v2', false, `# Brief v1 → v2 of ${id}\n\nWhat to build.\n`));
     fs.writeFileSync(path.join(dir, 'initial-v1.md'), briefFile(null, 'v1', true, `# First brief of ${id}\n`));
     const { releaseService, diffCalls, roots } = releasesOf();
-    sources.set(id, { briefs: briefsOver(dir), release: { releaseService, roots }, dir, diffCalls });
+    const writeCalls: unknown[][] = [];
+    // 2.1.103 (M65): the spec project's own two operations the loop calls, recorded.
+    const writes = {
+      createPatch: async (input: Record<string, unknown>) => {
+        writeCalls.push(['createPatch', input]);
+        return { path: `patch-of-${String(input.brief)}` };
+      },
+      markBriefImplemented: async (briefPath: string) => {
+        writeCalls.push(['markBriefImplemented', briefPath]);
+      },
+    };
+    sources.set(id, { briefs: briefsOver(dir), release: { releaseService, roots }, writes, dir, diffCalls, writeCalls });
   }
   const started: string[] = [];
   const activated: string[] = [];
@@ -229,6 +241,7 @@ async function world(opts: { specProjects?: string[] } = {}) {
     return res.body.specProjects as Array<Record<string, any>>;
   };
   return {
+    deps,
     cache,
     started,
     activated,
@@ -609,5 +622,36 @@ describe('M64 — the reads of the code project\'s agent have no effects (2.1.95
     expect(w.started).toEqual(startedBefore);
     expect(w.cache.peekStates().get('spec-n')).toBe('needs-activation');
     expect(w.cache.getLive('spec-n')).toBeNull();
+  });
+});
+
+describe('M65 — the loop reads and writes the brief project through the M64 gate (2.1.103, m65-requires-m21, m65-requires-m23)', () => {
+  const ref = { projectId: 'spec-a', path: 'v1-to-v2.md', fromRelease: 'v1', toRelease: 'v2' };
+
+  it('[section:q1eqh2kp] create-patch and mark-brief-implemented are called in the brief project, confirmed on this machine; unconfirmed, nothing is written', async () => {
+    const w = await world();
+    const port = specProjectPort(w.deps);
+    await expect(port.createPatch(ref, { kind: 'drift', desc: 'd', body: 'b' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
+    await expect(port.markBriefImplemented(ref)).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
+    expect(w.sources.get('spec-a')!.writeCalls).toEqual([]);
+
+    w.confirm('spec-a');
+    expect(await port.createPatch(ref, { kind: 'missing', desc: 'd', body: 'b' })).toEqual({ path: 'patch-of-v1-to-v2.md' });
+    await port.markBriefImplemented(ref);
+    expect(w.sources.get('spec-a')!.writeCalls).toEqual([
+      ['createPatch', { brief: 'v1-to-v2.md', desc: 'd', patchKind: 'missing', body: 'b', createdBy: PATCH_CREATED_BY }],
+      ['markBriefImplemented', 'v1-to-v2.md'],
+    ]);
+    // the other spec project is untouched
+    expect(w.sources.get('spec-b')!.writeCalls).toEqual([]);
+  });
+
+  it('[section:ao0op0lo] the brief read of a start refuses an unconfirmed spec project and answers the window and the flag of a confirmed one', async () => {
+    const w = await world();
+    const port = specProjectPort(w.deps);
+    await expect(port.readBrief({ projectId: 'spec-a', path: 'v1-to-v2.md' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
+    w.confirm('spec-a');
+    expect(await port.readBrief({ projectId: 'spec-a', path: 'v1-to-v2.md' })).toEqual({ fromRelease: 'v1', toRelease: 'v2', implemented: false });
+    expect(await port.readBrief({ projectId: 'spec-a', path: 'initial-v1.md' })).toEqual({ fromRelease: null, toRelease: 'v1', implemented: true });
   });
 });
