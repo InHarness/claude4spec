@@ -3,7 +3,8 @@ dist/
 data/
 sandbox/
 .worktrees/
-.claude4spec/
+.claude4spec/*
+!.claude4spec/implementations/
 .DS_Store
 
 # docker/environments/*/runtime/ holds generated, per-checkout container
@@ -47,28 +48,4 @@ CLAUDE.md
 
 # claude4spec (auto-added)
 *.deprecated
-c4s-cpanel/app.cjs
-c4s-cpanel/package.json
-.nvmrc
-
-# The unanchored data/, .claude4spec/, and pages/ rules above would otherwise
-# blanket-ignore committed SEED fixture content nested under
-# docker/environments/*/seed/project/. Un-ignore just that subtree (both the
-# directory itself and its contents — git won't recurse into an ignored dir
-# for negations unless the dir itself is un-ignored too). Must stay LAST in
-# this file: gitignore rules apply in order, and a later match wins — these
-# negations only take effect appearing after the pages/ and .claude4spec/
-# rules above.
-!docker/environments/*/seed/project/pages/
-!docker/environments/*/seed/project/pages/**
-!docker/environments/*/seed/project/.claude4spec/
-!docker/environments/*/seed/project/.claude4spec/**
-
-# Prebuilt envelopes ship their ready dist/ in the repo (the host copies it,
-# never builds it — the source lives in the plugin's own repo). Source maps stay out.
-!plugins/c4s-plugin-diagram/dist/
-!plugins/c4s-plugin-diagram/dist/**
-plugins/c4s-plugin-diagram/dist/**/*.map
-
-# One-off local migration script (0.2.24 name→title); never part of the source tree.
-fix-name.sh
+# /claude4spec (auto-added)
