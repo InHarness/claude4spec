@@ -1,0 +1,124 @@
+finished=2026-11-25 19:08:31
+container=4ee65f502519
+app_url=http://localhost:3600	(kontener
+mono_sha=e355d38469ee5d5ee9e440d4e2e2e812ba5338d4 (impl/2-1-102-to-2-1-103, worktree, niepushowana)
+data=empty
+runda=2 (env re-użyte z rundy 1, bez create/up; runda 1: impl-2-1-103-suite.DONE @9213bcf6f)
+health=0
+copy=0
+git_version=0
+git_identity=0
+npm_ci=0
+build=0
+test=0
+unit_rerun=0
+dns=0
+pw_deps=0
+pw_browser=0
+e2e=1
+--- test exit=exit=0
+Test Files  773 passed (773)
+Tests  9280 passed (9280)
+--- e2e exit=exit=1
+Test Files  7 failed | 33 passed (40)
+Tests  11 failed | 205 passed | 12 skipped (228)
+--- czerwone (unit):
+  razem czerwonych: 0 w 0 plikach
+--- czerwone (e2e):
+  - (błąd pliku / suite)
+    plik: tests/e2e/artifact-threads-panel.test.ts
+    błąd: 
+    linia: ?
+  - background-task detail projection serves backgroundTasks on the thread detail and withholds it from the list
+    plik: tests/e2e/background-task-projection.test.ts
+    błąd: AssertionError: expected 500 to be 201 // Object.is equality
+    linia: tests/e2e/background-task-projection.test.ts:51
+  - background-task detail projection opens a thread whose detail carries the collections with a clean console
+    plik: tests/e2e/background-task-projection.test.ts
+    błąd: AssertionError: expected 500 to be 201 // Object.is equality
+    linia: tests/e2e/background-task-projection.test.ts:51
+  - chat turn-resume contract [ac:ac-islive-odzwierciedla-zywa-ture-i-giei] serves isLive on both the thread detail and the thread list
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: AssertionError: expected 500 to be 201 // Object.is equality
+    linia: tests/e2e/chat-live-join.test.ts:67
+  - chat turn-resume contract [ac:ac-dolaczenie-do-martwej-tury-404-bez-ot] live-join on a thread with no running turn 404s instead of opening a stream
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:92
+  - chat turn-resume contract restores the chat overlay on a thread with no running turn as plain history, with a clean console
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:148
+  - chat turn-resume contract omits replayTruncated and live from the connected frame of a quiet join
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:203
+  - chat turn-resume contract renders a thread with the reworked turn blocks without a console error
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:260
+  - entity version history — EntityVersionHistoryView [ac:ac-entityversionhistoryview-dla-encji-bez] renders the empty state for an entity with no versions at all
+    plik: tests/e2e/entity-version-history.test.ts
+    błąd: Error: no unversioned entity in this environment — cannot exercise the empty state
+    linia: tests/e2e/entity-version-history.test.ts:259
+  - generated SQLite projection — end to end [ac:ac-pole-z-flaga-contentbearing-nie-jest] a diagram reports its body’s size, never the body
+    plik: tests/e2e/generated-projection.test.ts
+    błąd: AssertionError: expected 'graph TD; A-->B;' to be undefined
+    linia: tests/e2e/generated-projection.test.ts:147
+  - generated SQLite projection — end to end [ac:ac-host-generuje-domyslna-operacje-wydaj] the content route hands the body over
+    plik: tests/e2e/generated-projection.test.ts
+    błąd: AssertionError: expected 404 to be 200 // Object.is equality
+    linia: tests/e2e/generated-projection.test.ts:156
+  - (błąd pliku / suite)
+    plik: tests/e2e/plan-footer.test.ts
+    błąd: 
+    linia: ?
+  - 0.2.22 — title on screen, select on the wire [ac:ac-komponent-frontendu-renderujacy-encje] an embedded diagram renders a body no generic read carries
+    plik: tests/e2e/title-and-select.test.ts
+    błąd: AssertionError: expected 'graph TD;\n  Browser-->Route;\n  Rout…' to be undefined
+    linia: tests/e2e/title-and-select.test.ts:177
+  razem czerwonych: 13 w 7 plikach
+--- powtórki 3x w izolacji (unit):
+--- e2e: porównanie plików z impl-2-1-102-suite (baseline 2.1.102)
+tylko w 2.1.103 (nowe):
+tests/e2e/background-task-projection.test.ts
+tests/e2e/chat-live-join.test.ts
+tylko w 2.1.102 (naprawione):
+tests/e2e/envelope-entity-pages.test.ts
+wspólne:
+tests/e2e/artifact-threads-panel.test.ts
+tests/e2e/entity-version-history.test.ts
+tests/e2e/generated-projection.test.ts
+tests/e2e/plan-footer.test.ts
+tests/e2e/title-and-select.test.ts
+--- unit: porównanie plików z rundą 1 (@9213bcf6f)
+naprawione w rundzie 2:
+plugins/c4s-plugin-ac/test/frontend/ac-detail-and-list.render.test.ts
+src/server/implementations/implementation-loop.test.ts
+src/server/mcp/skill-tools.test.ts
+src/server/routes/agent-turn.test.ts
+src/server/routes/implementations.test.ts
+src/server/services/skill-operations.test.ts
+src/server/services/skill-scope.test.ts
+src/server/services/system-prompt/blocks/m37-skills.test.ts
+src/server/services/transagent-dispatcher.test.ts
+src/server/workspace/context.codebase-code-tools.route.test.ts
+tests/integration/architecture/discovery-core.test.ts
+nowe w rundzie 2:
+nadal czerwone:
+--- e2e: porównanie plików z rundą 1 (@9213bcf6f)
+naprawione w rundzie 2:
+tests/e2e/envelope-entity-pages.test.ts
+nowe w rundzie 2:
+nadal czerwone:
+tests/e2e/artifact-threads-panel.test.ts
+tests/e2e/background-task-projection.test.ts
+tests/e2e/chat-live-join.test.ts
+tests/e2e/entity-version-history.test.ts
+tests/e2e/generated-projection.test.ts
+tests/e2e/plan-footer.test.ts
+tests/e2e/title-and-select.test.ts
+logs=/Users/michael/Code/ctowiec/claude4spec-private/codebase/tools/env-runner/envs/impl-2-1-103-suite.round2.verify/
+(-1 = nie uruchomiono)
+destroy=pominięty (środowisko zostawione do iteracji)
+env=impl-2-1-103-suite port=3600 (re-użyte)
