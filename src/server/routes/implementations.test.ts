@@ -37,6 +37,7 @@ import type { PlanDraftWave } from '../implementations/plan-validator.js';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { DomainError } from '../services/tags.js';
+import { implementationAnswerBody } from '../../shared/implementations.js';
 import type {
   ImplementationDetail,
   ImplementationListRow,
@@ -379,9 +380,60 @@ describe('POST /api/implementations for a brief whose file name is not an id (re
   });
 });
 
+// ── the list view's signals (implementation-ui) ──────────────────────────────
+
+describe('GET /api/implementations — what the list view reads', () => {
+  it('[entity:implementations-list] the list body says whether git ignores .claude4spec/implementations/ and names the exception line, before any start (state `dir-ignored`)', async () => {
+    const ignored = harness({ root: makeRepo('.claude4spec/\n') });
+    const res = await request(ignored.app).get('/api/implementations');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ data: [], total: 0, dirIgnored: true, unignoreLine: '!.claude4spec/implementations/' });
+
+    const clean = harness();
+    expect((await request(clean.app).get('/api/implementations')).body.dirIgnored).toBe(false);
+  });
+});
+
 // ── criteria checked through the endpoint ────────────────────────────────────
 
 describe('M65 criteria on POST /api/implementations', () => {
+  it('[ac:ac-przy-gates-unit-petla-po-commicie-kaz] with gates: unit the loop stops after the commit of every unit but the last with `waiting` reason `gate`, and the answer the implementation view sends resumes it from the next unit', async () => {
+    const h = harness({ plan: unitPlan(['u1', 'u2', 'u3']), settings: { gates: 'unit' } });
+    const units = () =>
+      git(h.root, 'log', '--reverse', '--format=%(trailers:key=C4s-Unit,valueonly)')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+    const fileAtHead = () =>
+      JSON.parse(git(h.root, 'show', `HEAD:.claude4spec/implementations/${ID}.json`)) as {
+        waiting: { reason: string; at: { wave: string; unit?: string } } | null;
+      };
+    const builds = () => h.turns.filter((r) => r === 'builder').length;
+
+    // (1) after u1's commit: `waiting` reason `gate`, at u1, inside u1's commit.
+    expect((await runToEnd(h)).end).toEqual({ state: 'waiting', reason: 'gate' });
+    expect(units()).toEqual(['plan', 'u1']);
+    expect(fileAtHead().waiting).toMatchObject({ reason: 'gate', at: { wave: 'w1', unit: 'u1' } });
+    expect(builds()).toBe(1);
+
+    // (2) the view's answer (window `implementation-answer` → `{ id, answer }`)
+    // resumes from u2 — u1 is not built again — and the gate stops after u2.
+    const body = implementationAnswerBody(ID, 'Go on');
+    expect(body).toEqual({ id: ID, answer: 'Go on' });
+    const res = await post(h, body);
+    expect(res.status).toBe(202);
+    expect(await h.runs[1]).toEqual({ state: 'waiting', reason: 'gate' });
+    expect(units()).toEqual(['plan', 'u1', 'u2']);
+    expect(fileAtHead().waiting).toMatchObject({ reason: 'gate', at: { wave: 'w1', unit: 'u2' } });
+    expect(builds()).toBe(2);
+
+    // The last unit has no gate: the next answer runs u3 to the end.
+    expect((await runToEnd(h, implementationAnswerBody(ID, 'Finish'))).end).toEqual({ state: 'done' });
+    expect(units()).toEqual(['plan', 'u1', 'u2', 'u3']);
+    expect(fileAtHead().waiting).toBeNull();
+    expect(builds()).toBe(3);
+  });
+
   it('[ac:ac-start-odmawia-implementations-dir-ign] a start answers 409 IMPLEMENTATIONS_DIR_IGNORED when `git check-ignore` takes .claude4spec/implementations/ as ignored, and writes nothing', async () => {
     const root = makeRepo('.claude4spec/\n');
     // The precondition of the criterion, as git itself sees it.
@@ -488,7 +540,7 @@ describe('GET /api/implementations', () => {
     const h = harness({ plan: unitPlan(['u1', 'u2']), settings: { gates: 'unit' } });
     const empty = await request(h.app).get('/api/implementations');
     expect(empty.status).toBe(200);
-    expect(empty.body).toEqual({ data: [], total: 0 });
+    expect(empty.body).toEqual({ data: [], total: 0, dirIgnored: false, unignoreLine: '!.claude4spec/implementations/' });
 
     await runToEnd(h);
     const res = await request(h.app).get('/api/implementations');
@@ -619,7 +671,7 @@ describe('/api/implementations is mounted only where M65 is (code-write)', () =>
   it('[entity:get-api-implementations] a Codebase project (code-write) answers GET /api/implementations; a spec project has no such route', async () => {
     const ok = await request(codebase.app).get(`${codebase.baseUrl}/implementations`);
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ data: [], total: 0 });
+    expect(ok.body).toEqual({ data: [], total: 0, dirIgnored: false, unignoreLine: '!.claude4spec/implementations/' });
 
     const absent = await request(spec.app).get(`${spec.baseUrl}/implementations`);
     expect(absent.status).toBe(404);

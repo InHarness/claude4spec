@@ -1,5 +1,5 @@
 {
-  "iteration": 34,
+  "iteration": 39,
   "conventions": [
     {
       "label": "L1 (DB) — implementor M41",
@@ -110,7 +110,7 @@
       "units": [
         "implementation-ui"
       ],
-      "startCommit": null
+      "startCommit": "80ab570a1817d0f555ae2b38095ae8a2341e5b85"
     }
   ],
   "units": [
@@ -1388,13 +1388,42 @@
         }
       ],
       "wave": 6,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "implementation-ui/p1-l5-l18",
+          "layers": [
+            "L5",
+            "L7",
+            "L8",
+            "L17",
+            "L18"
+          ],
+          "slugs": [
+            "implementations-list",
+            "implementation-page",
+            "ac-przy-gates-unit-petla-po-commicie-kaz",
+            "4e4yjrq8",
+            "omy0eneq",
+            "612urvwq",
+            "9zd3z8sa",
+            "1f5yfbkw",
+            "m65-requires-m50",
+            "m65-requires-m53",
+            "moduly-feature"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "f87d766c6321041373be90024e6caa28eeee39c0",
+      "baseCommit": "80ab570a1817d0f555ae2b38095ae8a2341e5b85",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     }

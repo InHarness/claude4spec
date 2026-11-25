@@ -206,3 +206,39 @@ export interface ImplementationStartResponse {
   id: string;
   state: ImplementationStateValue;
 }
+
+/**
+ * The body of `GET /api/implementations`: the page of rows and the layer's
+ * `total`, plus whether the code repository ignores the implementations
+ * directory. The list view (`implementations-list`, state `dir-ignored`) shows
+ * the exception line to add to `.gitignore` and blocks the start.
+ */
+// ASSUMPTION:implementations-list-dir-ignored — the endpoint record names no
+// such field; the view's `dir-ignored` state has no other source (dev-0018).
+export interface ImplementationsListResponse {
+  data: ImplementationListRow[];
+  total: number;
+  /** `git check-ignore` takes `.claude4spec/implementations/` as ignored. */
+  dirIgnored: boolean;
+  /** The line that lifts the ignore: `!.claude4spec/implementations/`. */
+  unignoreLine: string;
+}
+
+/**
+ * The request the implementation view sends for an answer to `waiting`
+ * (window `implementation-answer`): a resume of `id` with the answer. The
+ * answer is sent as the person wrote it; the loop records it in `decisions`.
+ */
+export function implementationAnswerBody(id: string, answer: string): ImplementationStartRequest {
+  return { id, answer };
+}
+
+/** The request of the view's "Resume" (an interrupted implementation, no answer). */
+export function implementationResumeBody(id: string): ImplementationStartRequest {
+  return { id };
+}
+
+/** The request of the `Implement` action at a brief of `spec-briefs-list`. */
+export function implementationStartBody(brief: { projectId: string; path: string }): ImplementationStartRequest {
+  return { brief: { projectId: brief.projectId, path: brief.path } };
+}

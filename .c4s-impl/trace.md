@@ -15,3 +15,5 @@ get-api-implementations → src/server/routes/implementations.ts
 get-api-implementations-id → src/server/routes/implementations.ts
 post-api-implementations → src/server/routes/implementations.ts
 implement → src/bin/c4s/commands/implement.ts
+implementations-list → src/client/components/implementations/ImplementationsList.tsx
+implementation-page → src/client/components/implementations/ImplementationPage.tsx

@@ -9,7 +9,7 @@ import {
   listImplementationIds,
   readImplementationFile,
 } from '../implementations/implementation-file.js';
-import { unitCommitShas } from '../implementations/code-git.js';
+import { implementationsDirIgnored, IMPLEMENTATIONS_DIR_UNIGNORE_LINE, unitCommitShas } from '../implementations/code-git.js';
 import {
   ANSWER_NOT_EXPECTED,
   ANSWER_REQUIRED,
@@ -27,6 +27,7 @@ import type {
   ImplementationDetail,
   ImplementationFile,
   ImplementationListRow,
+  ImplementationsListResponse,
   ImplementationStartResponse,
 } from '../../shared/implementations.js';
 
@@ -98,7 +99,7 @@ const MAX_LIMIT = 200;
 export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
   const router = Router();
 
-  router.get('/', (req, res, next) => {
+  router.get('/', async (req, res, next) => {
     try {
       const q = req.query as Record<string, unknown>;
       const limit = windowParam(q.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
@@ -131,7 +132,17 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
           totalUnits: units.length,
         });
       }
-      res.json({ data: rows.slice(offset, offset + limit), total: rows.length });
+      // ASSUMPTION:implementations-list-dir-ignored (dev-0018) — the view's
+      // `dir-ignored` state (ui-view `implementations-list`) needs to know,
+      // before any start, that the code repository ignores the directory; the
+      // record names no field for it, so the body carries it beside `total`.
+      const body: ImplementationsListResponse = {
+        data: rows.slice(offset, offset + limit),
+        total: rows.length,
+        dirIgnored: await dirIgnored(deps.codeRoot),
+        unignoreLine: IMPLEMENTATIONS_DIR_UNIGNORE_LINE,
+      };
+      res.json(body);
     } catch (err) {
       handle(err, res, next);
     }
@@ -179,6 +190,15 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
 
   router.use(errorHandler);
   return router;
+}
+
+/** `git check-ignore` over the directory; a code root git cannot read is not "ignored" (the start says why). */
+async function dirIgnored(codeRoot: string): Promise<boolean> {
+  try {
+    return await implementationsDirIgnored(codeRoot);
+  } catch {
+    return false;
+  }
 }
 
 /** The body of `POST /`, or the reason it is malformed (`400 VALIDATION`). */

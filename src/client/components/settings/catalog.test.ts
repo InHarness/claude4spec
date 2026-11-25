@@ -38,6 +38,8 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
       'external-skills',
       'agent',
       'skills',
+      // 2.1.103 (M65 `9zd3z8sa`): Agent group, weight 50 — no capability set here, nothing filtered.
+      'implementation',
       'about',
       'index-status',
       'danger-zone',
@@ -64,6 +66,7 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     ['m26agsec', 'agent', 'project'],
     ['1osy2o5r', 'skills', 'project'],
     ['sgayj9tv', 'spec-projects', 'project'],
+    ['9zd3z8sa', 'implementation', 'project'],
     ['7f76eszm', 'about', 'project'],
     ['7f76eszm', 'index-status', 'project'],
     ['nvqp58hv', 'danger-zone', 'project'],

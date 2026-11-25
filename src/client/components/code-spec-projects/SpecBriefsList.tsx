@@ -17,6 +17,11 @@
  *   window and — while some project is `building` — at an interval. No events of
  *   other projects are subscribed.
  *
+ * 2.1.103 (M65 L5 `4e4yjrq8`, „Wkład w cudze ekrany”): where the project has
+ * `code-write`, each brief row carries M65's fragment — the `Implement` action
+ * and the badge of its implementation's state (`BriefImplementAction`). The
+ * implementations list is read once for the whole view.
+ *
  * The "Spec briefs" entry of the sidebar's OTHERS list is M50's (unit
  * `m50-others-spec-briefs`); this file brings only the route's screen.
  *
@@ -49,6 +54,11 @@ import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { ImplementedBadge } from '../BriefsList.js';
+import { useConfig } from '../../hooks/useConfig.js';
+import { hasCodeWriteCapability, implementationOfBrief } from '../../lib/implementations-api.js';
+import { useImplementationsList } from '../implementations/ImplementationsList.js';
+import { BriefImplementAction } from '../implementations/BriefImplementAction.js';
+import type { ImplementationsListResponse } from '../../../shared/implementations.js';
 
 export type SpecBriefsFilter = 'all' | 'done' | 'pending';
 
@@ -93,6 +103,10 @@ export function SpecBriefsList() {
   const [filter, setFilter] = useState<SpecBriefsFilter>('all');
   const implemented = implementedOf(filter);
   const navigate = useNavigate();
+  const { data: config } = useConfig();
+  const canImplement = hasCodeWriteCapability(config?.capabilities);
+  const implementations = useImplementationsList(canImplement);
+  const impl = canImplement ? (implementations.data ?? null) : null;
 
   const list = useQuery({
     queryKey: CODE_SPEC_PROJECTS_QUERY_KEY,
@@ -155,7 +169,7 @@ export function SpecBriefsList() {
           label: <span data-spec-section-header={p.id}>{sectionHeader(p)}</span>,
           items: [p],
         }))}
-        renderRow={(p) => <SpecProjectSection key={p.id} project={p} implemented={implemented} />}
+        renderRow={(p) => <SpecProjectSection key={p.id} project={p} implemented={implemented} implementations={impl} />}
       />
     );
   }
@@ -187,9 +201,12 @@ export function SpecBriefsList() {
 function SpecProjectSection({
   project,
   implemented,
+  implementations,
 }: {
   project: CodeSpecProjectRow;
   implemented: boolean | null;
+  /** M65's fragment: the implementations list where the project has `code-write`, else `null`. */
+  implementations: ImplementationsListResponse | null;
 }) {
   const wrap = (state: string, children: ReactNode) => (
     <div data-spec-section={project.id} data-status={project.status} data-section-state={state}>
@@ -198,7 +215,10 @@ function SpecProjectSection({
   );
   switch (project.status) {
     case 'ready':
-      return wrap('ready', <ReadySectionBriefs projectId={project.id} implemented={implemented} />);
+      return wrap(
+        'ready',
+        <ReadySectionBriefs projectId={project.id} implemented={implemented} implementations={implementations} />,
+      );
     case 'building':
       return wrap('loading', <LoadingState lines={3} height={14} />);
     case 'needs-activation':
@@ -234,7 +254,15 @@ function SectionMessage({ text, action }: { text: string; action?: ReactNode }) 
 }
 
 /** A `ready` project's briefs: page by page, through the spec project's prefix. */
-function ReadySectionBriefs({ projectId, implemented }: { projectId: string; implemented: boolean | null }) {
+function ReadySectionBriefs({
+  projectId,
+  implemented,
+  implementations,
+}: {
+  projectId: string;
+  implemented: boolean | null;
+  implementations: ImplementationsListResponse | null;
+}) {
   const briefs = useInfiniteQuery({
     queryKey: specProjectBriefsQueryKey(projectId, implemented),
     queryFn: ({ pageParam }) =>
@@ -263,7 +291,7 @@ function ReadySectionBriefs({ projectId, implemented }: { projectId: string; imp
   return (
     <div>
       {rows.map((b) => (
-        <SpecBriefRow key={b.path} projectId={projectId} brief={b} />
+        <SpecBriefRow key={b.path} projectId={projectId} brief={b} implementations={implementations} />
       ))}
       {briefs.hasNextPage && (
         <div className="pt-1">
@@ -280,8 +308,16 @@ function ReadySectionBriefs({ projectId, implemented }: { projectId: string; imp
 }
 
 /** A brief row: its path, its window `from → to` and the implemented marker of `briefs-list`. */
-function SpecBriefRow({ projectId, brief }: { projectId: string; brief: BriefListItemView }) {
-  return (
+function SpecBriefRow({
+  projectId,
+  brief,
+  implementations,
+}: {
+  projectId: string;
+  brief: BriefListItemView;
+  implementations: ImplementationsListResponse | null;
+}) {
+  const row = (
     <EntityListRow icon={FileText} tagLookup={NO_TAGS} onClick={() => openSpecBrief(projectId, brief.path)}>
       <span data-spec-brief={brief.path} className="flex items-baseline gap-2 flex-wrap">
         <span className="text-[13px] font-mono font-semibold truncate" style={{ color: 'var(--c-ink)' }}>
@@ -293,6 +329,20 @@ function SpecBriefRow({ projectId, brief }: { projectId: string; brief: BriefLis
         <ImplementedBadge implemented={brief.implemented} />
       </span>
     </EntityListRow>
+  );
+  if (!implementations) return row;
+  // M65's fragment sits beside the row, not inside it: the row is a button.
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex-1 min-w-0">{row}</div>
+      <BriefImplementAction
+        projectId={projectId}
+        briefPath={brief.path}
+        implementation={implementationOfBrief(implementations.data, { projectId, path: brief.path })}
+        dirIgnored={implementations.dirIgnored}
+        unignoreLine={implementations.unignoreLine}
+      />
+    </div>
   );
 }
 

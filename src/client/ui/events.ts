@@ -321,6 +321,16 @@ export type ModalMap = {
     result: true;
   };
   /**
+   * 2.1.103 (M65 L5 `4e4yjrq8` „Okna”) — the answer to an implementation's
+   * `waiting`, opened from the implementation page. Payload `{ id, reason,
+   * question }`; the result is the answer the person wrote. The page sends
+   * the resume `{ id, answer }` itself.
+   */
+  'implementation-answer': {
+    props: { id: string; reason: string; question: string };
+    result: { answer: string };
+  };
+  /**
    * 2.1.62 (M54 L5 `wzku2ck1`) — the runner-host windows of the `#runner-hosts`
    * card. Each sends its own request (payload `create-runner-host-request` /
    * `update-runner-host-request`) so a refusal stays under its field; the
