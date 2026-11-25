@@ -121,3 +121,8 @@
 ## System verification round 2 (e355d3846): unit green, e2e from a stale environment
 - unit: 9280/9280 green. All 11 round-1 red files are fixed, and nothing new is red.
 - e2e: background-task-projection and chat-live-join are still 500. Round 2 reused the round-1 environment without create/up, so the app container (up 35 min) still ran the 9213bcf6f build. Its DB had already gone through the old plan-migration rebuild that dropped `implementation_pin` (container log: `SqliteError: table chat_thread has no column named implementation_pin` at dist/server/routes/threads.js). This is an environment artifact, not the code at e355d3846. Round 3 runs on an environment created fresh (destroy + create + up) from HEAD.
+
+## System verification round 3 (17ea53dc8, fresh env: destroy -v + create + up): suite green apart from baseline and a flake
+- The container fingerprint matches 17ea53dc8: every file changed since 9213bcf6f is present and identical in the image, and the container log after e2e has 0 SqliteError.
+- unit: 9279/9280. The one red, `src/server/routes/agent-env-auth.test.ts:127`, is ENOTEMPTY on rmdir of a /tmp dir under load. It is green 3/3 in isolation, and this branch does not touch the file (last change e70d4118c), so it is a flake.
+- e2e: no new red file vs the 2.1.102 baseline. Its 6 red files are exactly the baseline's 6. background-task-projection and chat-live-join are fixed; round 2 had run on a stale app.

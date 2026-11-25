@@ -1,0 +1,119 @@
+finished=2026-11-25 19:27:35
+container=1f191c624396
+app_url=http://localhost:3600	(kontener
+mono_sha=17ea53dc821156c4b6c853f2f972e96dd24f8fe9 (impl/2-1-102-to-2-1-103, worktree, niepushowana)
+data=empty
+runda=3 (świeże env: destroy -v + create + up)
+container_started=2026-11-25T18:18:18.06256405Z
+image=sha256:0fe629de8cfe18bd604c9a1261860b7ffdf7cae73f0997a7da050541fe9769c6
+src_sha=b0c45db488da41b4f9fe8298b6a65faf45a189c6 (want b0c45db488da41b4f9fe8298b6a65faf45a189c6)
+predestroy=0
+create=0
+create_fallback=skip
+up=0
+fingerprint=0
+health=0
+copy=0
+git_version=0
+git_identity=0
+npm_ci=0
+build=0
+test=1
+unit_rerun=0
+dns=0
+pw_deps=0
+pw_browser=0
+e2e=1
+--- test exit=exit=1
+Test Files  1 failed | 772 passed (773)
+Tests  1 failed | 9279 passed (9280)
+--- e2e exit=exit=1
+Test Files  6 failed | 34 passed (40)
+Tests  5 failed | 204 passed | 19 skipped (228)
+--- czerwone (unit):
+  - M05 — the turn authenticates from the server process env when no key is saved a key saved in settings takes precedence over ANTHROPIC_API_KEY in the server env
+    plik: src/server/routes/agent-env-auth.test.ts
+    błąd: Error: ENOTEMPTY: directory not empty, rmdir '/tmp/c4s-env-auth-AIv1LF/claude-config'
+    linia: src/server/routes/agent-env-auth.test.ts:127
+  razem czerwonych: 1 w 1 plikach
+--- czerwone (e2e):
+  - (błąd pliku / suite)
+    plik: tests/e2e/artifact-threads-panel.test.ts
+    błąd: 
+    linia: ?
+  - (błąd pliku / suite)
+    plik: tests/e2e/entity-version-history.test.ts
+    błąd: 
+    linia: ?
+  - envelope-contributed entity pages [ac:ac-pilotowa-koperta-wbudowana-c4s-plugin-a] a detail deep link survives a hard refresh
+    plik: tests/e2e/envelope-entity-pages.test.ts
+    błąd: Error: environment has no endpoint to exercise — seed one first
+    linia: tests/e2e/envelope-entity-pages.test.ts:159
+  - envelope-contributed entity pages [ac:ac-pilotowa-koperta-wbudowana-c4s-plugin-a] the detail body scrolls under a pinned breadcrumb bar
+    plik: tests/e2e/envelope-entity-pages.test.ts
+    błąd: Error: environment has no endpoint to exercise — seed one first
+    linia: tests/e2e/envelope-entity-pages.test.ts:200
+  - generated SQLite projection — end to end [ac:ac-pole-z-flaga-contentbearing-nie-jest] a diagram reports its body’s size, never the body
+    plik: tests/e2e/generated-projection.test.ts
+    błąd: AssertionError: expected 'graph TD; A-->B;' to be undefined
+    linia: tests/e2e/generated-projection.test.ts:147
+  - generated SQLite projection — end to end [ac:ac-host-generuje-domyslna-operacje-wydaj] the content route hands the body over
+    plik: tests/e2e/generated-projection.test.ts
+    błąd: AssertionError: expected 404 to be 200 // Object.is equality
+    linia: tests/e2e/generated-projection.test.ts:156
+  - (błąd pliku / suite)
+    plik: tests/e2e/plan-footer.test.ts
+    błąd: 
+    linia: ?
+  - 0.2.22 — title on screen, select on the wire [ac:ac-komponent-frontendu-renderujacy-encje] an embedded diagram renders a body no generic read carries
+    plik: tests/e2e/title-and-select.test.ts
+    błąd: AssertionError: expected 'graph TD;\n  Browser-->Route;\n  Rout…' to be undefined
+    linia: tests/e2e/title-and-select.test.ts:177
+  razem czerwonych: 8 w 6 plikach
+--- powtórki 3x w izolacji (unit):
+  - src/server/routes/agent-env-auth.test.ts :: a key saved in settings takes precedence over ANTHROPIC_API_KEY in the server env
+    próba 1: exit=0 Tests  1 passed | 2 skipped (3)
+    próba 2: exit=0 Tests  1 passed | 2 skipped (3)
+    próba 3: exit=0 Tests  1 passed | 2 skipped (3)
+--- e2e: porównanie plików z impl-2-1-102-suite (baseline 2.1.102)
+tylko w 2.1.103 (nowe):
+tylko w 2.1.102 (naprawione):
+wspólne:
+tests/e2e/artifact-threads-panel.test.ts
+tests/e2e/entity-version-history.test.ts
+tests/e2e/envelope-entity-pages.test.ts
+tests/e2e/generated-projection.test.ts
+tests/e2e/plan-footer.test.ts
+tests/e2e/title-and-select.test.ts
+--- unit: porównanie plików z rundą 2 (@e355d3846, stary kontener)
+naprawione w rundzie 3:
+nowe w rundzie 3:
+src/server/routes/agent-env-auth.test.ts
+nadal czerwone:
+--- e2e: porównanie plików z rundą 2 (@e355d3846, stary kontener)
+naprawione w rundzie 3:
+tests/e2e/background-task-projection.test.ts
+tests/e2e/chat-live-join.test.ts
+nowe w rundzie 3:
+tests/e2e/envelope-entity-pages.test.ts
+nadal czerwone:
+tests/e2e/artifact-threads-panel.test.ts
+tests/e2e/entity-version-history.test.ts
+tests/e2e/generated-projection.test.ts
+tests/e2e/plan-footer.test.ts
+tests/e2e/title-and-select.test.ts
+--- fingerprint kontenera:
+[2026-11-25 19:18:19] fingerprint start
+container=1f191c624396 started=2026-11-25T18:18:18.06256405Z created=2026-11-25T18:18:16.814548299Z
+image=sha256:0fe629de8cfe18bd604c9a1261860b7ffdf7cae73f0997a7da050541fe9769c6 image_created=2026-11-25T18:18:05.273453127Z
+src clone HEAD: b0c45db488da41b4f9fe8298b6a65faf45a189c6 envr src impl/2-1-102-to-2-1-103@17ea53dc8 codebase/apps/claude4spec-app
+workdir=/app
+pliki zmienione 9213bcf6f..17ea53dc8 obecne w obrazie: zgodne z 17ea53dc8=0, różne=0
+implementation_pin w obrazie (pliki): 15
+[2026-11-25 19:18:21] fingerprint exit=0
+--- SqliteError w logu kontenera (po e2e):
+0
+logs=/Users/michael/Code/ctowiec/claude4spec-private/codebase/tools/env-runner/envs/impl-2-1-103-suite.round3.verify/
+(-1 = nie uruchomiono)
+destroy=pominięty (środowisko zostawione do iteracji)
+env=impl-2-1-103-suite port=3600 (świeże)
