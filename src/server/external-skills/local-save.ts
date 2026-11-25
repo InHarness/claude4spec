@@ -9,19 +9,26 @@
  * on the root's `file_version` track (M52 `i5frb6it`: the FileSet is Markdown
  * only, so every saved file has a history).
  *
- * Process (`ix972143`):
- *  1. render the bundle for the source project;
+ * Process (`ix972143`, 2.1.103):
+ *  1. render the bundle for the source project; in a project with the
+ *     `code-write` capability (M65) the save skips `brief-implementer` and
+ *     `workflow-implementer`, because there the brief is implemented by the
+ *     built-in process (`nv0d2znd`, `8tvwx2ry` row `Zapis lokalny`);
  *  2. add the skill registry's header fields (M37 `2k3yrou1`) to every
- *     `SKILL.md`: `title`, `version: 1`, `language: en`, `scope: contextual`,
- *     no `contextTypes` (`description` is already in the render, `name` the
- *     registry ignores);
+ *     `SKILL.md`: `title`, `version: 1`, `language: en`, `scope: contextual`
+ *     and `contextTypes: [chat]` — the content tells the agent to call `c4s`,
+ *     which a turn without a shell (`code_reader`, `brief_implementation`)
+ *     cannot run (`description` is already in the render, `name` the registry
+ *     ignores);
  *  3. write through the `skills` root facade;
  *  4. the package is on the agent's skill listing from the next thread (M52
  *     `9j9cxrsr`) — nothing here, the registry reads the root like any other.
  *
  * Behaviour (the record's `zachowanie`): the whole call is validated before the
- * first write — a slug outside the current project's set, or an empty `skills`
- * array, refuses the call (`INVALID_ARGUMENT`); omitted `skills` = the whole set;
+ * first write — a slug outside the source project's set (`8tvwx2ry` row
+ * `Zestaw skilli`), or an empty `skills` array, refuses the call
+ * (`INVALID_ARGUMENT`); in a `code-write` project an implementer slug is in the
+ * set but skipped, not refused; omitted `skills` = the whole set;
  * an empty set (no source project) answers `skills: []` with nothing written.
  * Every FileSet file is overwritten unconditionally (no hash guard — deliberate
  * last-write-wins, the previous version stays in the file's history); a file
@@ -30,6 +37,7 @@
  * mid-way ends the call with its code, the packages written before stay — a
  * retry is safe, the operation is idempotent. M22 does not track the copy.
  */
+import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import type { PagesService } from '../services/pages.js';
 import { DomainError } from '../services/tags.js';
 import { buildExternalSkillsBundle, skillPackageDir, skillSlugsFor } from './external-skills-service.js';
@@ -51,7 +59,35 @@ export const LOCAL_SKILL_TITLES: Readonly<Record<SkillSlug, string>> = {
 
 const SKILL_ENTRY = 'SKILL.md';
 
+/**
+ * 2.1.103 (M22 `nv0d2znd`, `8tvwx2ry`): the skills the local save does not copy
+ * into a project with `code-write` — there the brief is implemented by the
+ * built-in process (M65), not by a skill.
+ */
+export const BUILT_IN_IMPLEMENTATION_SKIPPED: readonly SkillSlug[] = ['brief-implementer', 'workflow-implementer'];
+
+/**
+ * 2.1.103 (M22 `8tvwx2ry` row `Zapis lokalny — zbiór kopiowanych skilli`): the
+ * set the local save copies — the source project's set, minus the implementers
+ * when the CURRENT project has `code-write`.
+ */
+export function localSaveSlugs(
+  sourceSet: readonly SkillSlug[],
+  currentCapabilities: { has(name: string): boolean } | undefined,
+): SkillSlug[] {
+  if (!currentCapabilities?.has(CODE_WRITE_CAPABILITY_NAME)) return [...sourceSet];
+  return sourceSet.filter((s) => !BUILT_IN_IMPLEMENTATION_SKIPPED.includes(s));
+}
+
+/** 2.1.103 (`ix972143` point 2): the context types every saved `SKILL.md` declares. */
+export const LOCAL_SKILL_CONTEXT_TYPES = ['chat'] as const;
+
 export interface SaveExternalSkillsLocallyDeps {
+  /**
+   * 2.1.103 (M22 `8tvwx2ry`): the CURRENT project's capability set — with
+   * `code-write` the implementers are not copied. Absent = no `code-write`.
+   */
+  currentCapabilities?: { has(name: string): boolean };
   /** The source project, resolved per request (`source-project.ts`); `null` = none. */
   sourceProject: () => SourceProject | null;
   /** The render context of the source project (identity + effective `publicUrl`). */
@@ -76,7 +112,13 @@ function invalid(message: string, hint?: string): DomainError {
  */
 export function withRegistryHeader(skillMd: string, title: string): string {
   const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(skillMd);
-  const fields = [`title: ${JSON.stringify(title)}`, 'version: 1', 'language: en', 'scope: contextual'];
+  const fields = [
+    `title: ${JSON.stringify(title)}`,
+    'version: 1',
+    'language: en',
+    'scope: contextual',
+    `contextTypes: [${LOCAL_SKILL_CONTEXT_TYPES.join(', ')}]`,
+  ];
   if (!match) return `---\n${fields.join('\n')}\n---\n${skillMd}`;
   const block = match[0];
   const close = block.lastIndexOf('---');
@@ -84,7 +126,7 @@ export function withRegistryHeader(skillMd: string, title: string): string {
   return head + fields.join('\n') + '\n' + block.slice(close) + skillMd.slice(block.length);
 }
 
-/** Validates the whole selection before anything is written. */
+/** Validates the whole selection against the source project's set before anything is written. */
 function parseSelection(raw: unknown, available: readonly SkillSlug[]): SkillSlug[] | undefined {
   if (raw === undefined) return undefined;
   if (!Array.isArray(raw)) {
@@ -113,12 +155,20 @@ export async function saveExternalSkillsLocally(
   }
   const body = (input ?? {}) as { skills?: unknown };
   const source = deps.sourceProject();
-  const available = source ? skillSlugsFor(source.capabilities) : [];
-  const selection = parseSelection(body.skills, available);
+  // The selection is checked against the source project's set (`8tvwx2ry` row
+  // `Zestaw skilli`): the implementers are known slugs whenever it has `briefs`.
+  const sourceSet = source ? skillSlugsFor(source.capabilities) : [];
+  const selection = parseSelection(body.skills, sourceSet);
 
   // No source project → an empty set: nothing to write, the root untouched.
   if (!source) return { skills: [] };
-  const slugs = selection ?? available;
+  // ASSUMPTION:local-save-code-write-selection (dev-0005, superseding dev-0004):
+  // in a `code-write` project the save SKIPS `brief-implementer` and
+  // `workflow-implementer` (`ix972143` point 1, `8tvwx2ry` row `Zapis lokalny`),
+  // also when the selection names them — the call is not refused. The UI
+  // preselects the whole listed set, which still carries both.
+  const available = localSaveSlugs(sourceSet, deps.currentCapabilities);
+  const slugs = (selection ?? available).filter((s) => available.includes(s));
   if (slugs.length === 0) return { skills: [] };
 
   const files = buildExternalSkillsBundle(deps.contextFor(source), slugs);

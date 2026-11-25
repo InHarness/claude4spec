@@ -28,6 +28,10 @@ export function refactorFrontmatter(ctx: ExternalSkillContext): string {
  *    go to Report + STOP as a description for a human (what the spec says, what
  *    the code does, what to change) — nothing saved, no `briefPath`. Path 1 and
  *    the `none` bucket unchanged.
+ *    ASSUMPTION:refactor-names-brief-implementer (dev-0006) — the text names
+ *    `c4s-brief-implementer` as the brief's consumer, as M22 at 2.1.103 says,
+ *    also in a copy saved into a `code-write` project, where the local save
+ *    skips that skill and the built-in process (M65) implements the brief.
  *  - `entities`: the entity read commands (`list-tags`, `list-entities`,
  *    `single_element`, `tagged_list`) beside `catalog` and `resolve`, and slugs
  *    of AC and entities in the brief body. Without it the spec is read through

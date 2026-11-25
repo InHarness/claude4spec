@@ -1,0 +1,16 @@
+{
+  "id": "dev-0005",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "external-skills-code-write/ix972143",
+  "slugs": [
+    "save-external-skills-locally",
+    "post-api-external-skills-local"
+  ],
+  "text": "Supersedes the second point of dev-0004. In a `code-write` project the local save no longer refuses a selection that names `brief-implementer` or `workflow-implementer`: it skips them. The selection is validated against the source project's set (M22 `8tvwx2ry` row `Zestaw skilli`), where both are known slugs when the source has `briefs`; the save then copies only the set of row `Zapis lokalny` (no implementers), as `ix972143` point 1 says (\"pomija\"). Naming only implementers answers 200 `skills: []` with nothing written; a slug outside the source set still gives INVALID_ARGUMENT. Reason: GET /api/external-skills lists all four in a Codebase project (row `Zestaw skilli` covers that list, the ZIP and install-skills), and the 'Agent skills' element preselects and POSTs every listed slug, so a refusal made 'Save as local skills' fail by default in every Codebase project whose source has briefs. GET and the UI are unchanged, as `8tvwx2ry` says.",
+  "assumption": "ASSUMPTION:local-save-code-write-selection",
+  "unit": "external-skills-code-write",
+  "portion": "external-skills-code-write/p1-l3-l3",
+  "sent": true,
+  "patchPath": "2-1-102-to-2-1-103-external-skills-code-write-8tvwx2ry-local-save-skips-implementer-slugs-in-code-w.md"
+}

@@ -167,6 +167,8 @@ export function externalSkillsRouter(deps: ExternalSkillsRouterDeps): Router {
     try {
       const body: SaveExternalSkillsLocallyResponse = await saveExternalSkillsLocally(
         {
+          // 2.1.103 (M22 `8tvwx2ry`): with `code-write` the implementers are not copied.
+          currentCapabilities: deps.capabilities,
           sourceProject,
           contextFor: (source) =>
             buildExternalSkillContext(
