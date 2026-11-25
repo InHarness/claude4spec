@@ -44,6 +44,8 @@ export type FieldType =
   | 'string'
   | 'string|null'
   | 'boolean'
+  // 2.1.103 (M65 `implementation.maxRounds`): a whole JSON number.
+  | 'integer'
   | 'string[]'
   | 'object'
   | { enum: readonly string[] };
@@ -318,6 +320,8 @@ export function checkFieldType(key: string, type: FieldType, value: unknown): st
         return value === null || typeof value === 'string';
       case 'boolean':
         return typeof value === 'boolean';
+      case 'integer':
+        return Number.isInteger(value);
       case 'string[]':
         return Array.isArray(value) && value.every((v) => typeof v === 'string');
       case 'object':

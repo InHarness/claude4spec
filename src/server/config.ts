@@ -11,6 +11,8 @@ import {
   systemRootDir,
   type SystemRootKind,
 } from '../shared/root-kinds.js';
+import { IMPLEMENTATION_GATES, type ImplementationGates, type ImplementationSettings } from '../shared/implementations.js';
+import { DEFAULT_IMPLEMENTATION_SETTINGS, MAX_ROUNDS_MAX, MAX_ROUNDS_MIN } from './implementations/implementation-file.js';
 
 export interface Config {
   $schemaVersion: number;
@@ -95,6 +97,44 @@ export interface Config {
    * `$schemaVersion` bump. Read through {@link normalizeCodeConfig}.
    */
   code?: CodeConfig;
+  /**
+   * 2.1.103 (M65 `8chskqxk`): the defaults of a NEW brief implementation —
+   * `implementation.gates`, `.review`, `.maxRounds`. Read only when an
+   * implementation is founded and copied into its file; active only with the
+   * `code-write` capability. Additive — no `$schemaVersion` bump. Read through
+   * {@link normalizeImplementationConfig}.
+   */
+  implementation?: ImplementationConfig;
+}
+
+/** 2.1.103 (M65) — `implementation.*` as the file holds it; every key optional. */
+export interface ImplementationConfig {
+  gates?: ImplementationGates;
+  review?: boolean;
+  maxRounds?: number;
+}
+
+/** 2.1.103 (M65) — `implementation.*` with every default applied. */
+export type NormalizedImplementationConfig = ImplementationSettings;
+
+/**
+ * 2.1.103 (M65 `8chskqxk`): the single place the `implementation.*` defaults
+ * are applied — `gates` `none`, `review` `true`, `maxRounds` `3`. The result is
+ * what a new implementation copies into its `settings`.
+ */
+export function normalizeImplementationConfig(c: Pick<Config, 'implementation'>): NormalizedImplementationConfig {
+  const k = c.implementation ?? {};
+  return {
+    gates: k.gates ?? DEFAULT_IMPLEMENTATION_SETTINGS.gates,
+    review: k.review ?? DEFAULT_IMPLEMENTATION_SETTINGS.review,
+    // A hand-edited file may carry an integer outside MAX_ROUNDS_MIN..MAX_ROUNDS_MAX
+    // (`validate` checks only the type): it falls back to the default, so a new
+    // implementation never writes a `settings.maxRounds` its parser refuses.
+    maxRounds:
+      k.maxRounds !== undefined && k.maxRounds >= MAX_ROUNDS_MIN && k.maxRounds <= MAX_ROUNDS_MAX
+        ? k.maxRounds
+        : DEFAULT_IMPLEMENTATION_SETTINGS.maxRounds,
+  };
 }
 
 /** 2.1.93 (M64) — `code.*` as the file holds it; every key optional. */
@@ -1034,6 +1074,31 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.code = code;
   }
+  // 2.1.103 (M65 `8chskqxk`): `implementation.*` — the type of each key (the
+  // `gates` enum included); the `maxRounds` range is the field rule, applied on save.
+  if ('implementation' in r) {
+    const k = r.implementation;
+    if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('implementation', 'object', k);
+    const kr = k as Record<string, unknown>;
+    const implementation: ImplementationConfig = {};
+    if ('gates' in kr) {
+      if (typeof kr.gates !== 'string' || !(IMPLEMENTATION_GATES as readonly string[]).includes(kr.gates)) {
+        throw new Error(
+          `config.json: field 'implementation.gates' expected ${IMPLEMENTATION_GATES.map((g) => `'${g}'`).join(' | ')}, got ${JSON.stringify(kr.gates)}`,
+        );
+      }
+      implementation.gates = kr.gates as ImplementationGates;
+    }
+    if ('review' in kr) {
+      if (typeof kr.review !== 'boolean') throw typeError('implementation.review', 'boolean', kr.review);
+      implementation.review = kr.review;
+    }
+    if ('maxRounds' in kr) {
+      if (!Number.isInteger(kr.maxRounds)) throw typeError('implementation.maxRounds', 'integer', kr.maxRounds);
+      implementation.maxRounds = kr.maxRounds as number;
+    }
+    out.implementation = implementation;
+  }
   return out;
 }
 
@@ -1529,6 +1594,10 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // 2.1.93 (M64): the same deep-merge for `code`.
   if (validated.code) {
     merged.code = { ...current.code, ...validated.code };
+  }
+  // 2.1.103 (M65): the same deep-merge for `implementation`.
+  if (validated.implementation) {
+    merged.implementation = { ...current.implementation, ...validated.implementation };
   }
   for (const key of remove) delete merged[key];
   // 2.1.77 (M26 `hozcm4w5`): a key of a capability the project lacks stays in

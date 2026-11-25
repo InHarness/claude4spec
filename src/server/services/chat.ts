@@ -20,6 +20,11 @@ import type {
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
 import {
+  BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
+  IMPLEMENTATION_ROLES,
+  type ImplementationPin,
+} from '../../shared/implementations.js';
+import {
   rowOfValue,
   assertPlanModeAvailable,
   defaultContextType,
@@ -182,6 +187,13 @@ export class ChatService {
        * of the row is a peer turn. Absent ⇒ false.
        */
       consultation?: boolean;
+      /**
+       * 2.1.103 (M65 `aj9u2eyh`, `chat_thread.implementation_pin`): the pin of a
+       * brief-implementation role thread, written once, here, by the
+       * implementation loop, and never changed. Invariant:
+       * `context_type = 'brief_implementation'` ⇔ a pin. Absent ⇒ NULL.
+       */
+      implementationPin?: ImplementationPin | null;
     } = {},
   ): ChatThread {
     const id = nanoid(12);
@@ -215,10 +227,20 @@ export class ChatService {
     if (contextType === 'patch' && !patchPath) {
       throw new DomainError('VALIDATION', "context_type='patch' requires patch_path");
     }
+    // 2.1.103 (M65 `aj9u2eyh`): context_type='brief_implementation' ⇔ implementation_pin IS NOT NULL.
+    const implementationPin = opts.implementationPin ?? null;
+    const isImplementationValue = (contextType as string) === BRIEF_IMPLEMENTATION_CONTEXT_TYPE;
+    if (isImplementationValue !== (implementationPin !== null)) {
+      throw new DomainError(
+        'VALIDATION',
+        `context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}' requires implementation_pin, and implementation_pin requires that context_type`,
+      );
+    }
+    if (implementationPin) assertImplementationPin(implementationPin);
     this.db
       .prepare(
-        `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, implementation_pin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -231,6 +253,7 @@ export class ChatService {
         planMode ? 1 : 0,
         planPath,
         consultation ? 1 : 0,
+        implementationPin ? serializeImplementationPin(implementationPin) : null,
       );
     return this.getThreadRow(id);
   }
@@ -406,6 +429,18 @@ export class ChatService {
     return row?.consultation === 1;
   }
 
+  /**
+   * 2.1.103 (M65 `aj9u2eyh`, `chat_thread.implementation_pin`): the pin of a
+   * role thread — `null` for every other thread and for an unknown id (and for
+   * a value the column cannot be read back as a pin from).
+   */
+  getImplementationPin(threadId: string): ImplementationPin | null {
+    const row = this.db
+      .prepare(`SELECT implementation_pin FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { implementation_pin: string | null } | undefined;
+    return parseImplementationPin(row?.implementation_pin ?? null);
+  }
+
   getThreadPlanPath(threadId: string): string | null {
     const row = this.db
       .prepare(`SELECT plan_path FROM chat_thread WHERE id = ?`)
@@ -436,9 +471,9 @@ export class ChatService {
       .prepare(
         `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, plan_path, plan_mode,
                                   initial_architecture_config_json, last_session_id,
-                                  parent_thread_id, spawned_by_tool_use_id)
+                                  parent_thread_id, spawned_by_tool_use_id, implementation_pin)
          SELECT ?, title, context_type, brief_path, patch_path, plan_path, plan_mode,
-                initial_architecture_config_json, last_session_id, ?, ?
+                initial_architecture_config_json, last_session_id, ?, ?, implementation_pin
            FROM chat_thread WHERE id = ?`,
       )
       .run(id, opts.parentThreadId, opts.spawnedByToolUseId, sourceThreadId);
@@ -1185,6 +1220,43 @@ function hydrateSubagentStatus(raw: string): SubagentTaskStatus {
 function planPostureOfValue(raw: string): ChatThread['planPosture'] {
   const row = rowOfValue(raw);
   return row ? planPostureOf(row) : 'tracks';
+}
+
+/** The column's JSON, keys in the record's order; absent optional keys are not written. */
+function serializeImplementationPin(pin: ImplementationPin): string {
+  const out: ImplementationPin = { implementationPath: pin.implementationPath, role: pin.role };
+  if (pin.unitId !== undefined) out.unitId = pin.unitId;
+  if (pin.portionId !== undefined) out.portionId = pin.portionId;
+  return JSON.stringify(out);
+}
+
+function assertImplementationPin(pin: ImplementationPin): void {
+  if (typeof pin.implementationPath !== 'string' || pin.implementationPath === '') {
+    throw new DomainError('VALIDATION', 'implementation_pin.implementationPath must be a non-empty path');
+  }
+  if (!(IMPLEMENTATION_ROLES as readonly string[]).includes(pin.role)) {
+    throw new DomainError('VALIDATION', `implementation_pin.role must be one of ${IMPLEMENTATION_ROLES.join(' | ')}`);
+  }
+  for (const k of ['unitId', 'portionId'] as const) {
+    if (pin[k] !== undefined && typeof pin[k] !== 'string') {
+      throw new DomainError('VALIDATION', `implementation_pin.${k} must be a string`);
+    }
+  }
+}
+
+function parseImplementationPin(raw: string | null): ImplementationPin | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (!v || typeof v !== 'object' || typeof v.implementationPath !== 'string') return null;
+    if (typeof v.role !== 'string' || !(IMPLEMENTATION_ROLES as readonly string[]).includes(v.role)) return null;
+    const pin: ImplementationPin = { implementationPath: v.implementationPath, role: v.role as ImplementationPin['role'] };
+    if (typeof v.unitId === 'string') pin.unitId = v.unitId;
+    if (typeof v.portionId === 'string') pin.portionId = v.portionId;
+    return pin;
+  } catch {
+    return null;
+  }
 }
 
 function hydrateContextType(raw: string): ChatContextType {

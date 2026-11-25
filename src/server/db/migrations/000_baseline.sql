@@ -107,7 +107,8 @@ CREATE TABLE chat_thread (
   parent_thread_id                 TEXT REFERENCES chat_thread(id) ON DELETE CASCADE,
   spawned_by_tool_use_id           TEXT,
   plan_path                        TEXT,
-  consultation                     INTEGER NOT NULL DEFAULT 0  -- 064: 1 = consultation thread (origin, set once)
+  consultation                     INTEGER NOT NULL DEFAULT 0, -- 064: 1 = consultation thread (origin, set once)
+  implementation_pin               TEXT                        -- 065: role-thread pin (M65), JSON, set once
 );
 CREATE TABLE entity_tag (
   entity_type TEXT NOT NULL,

@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 5,
   "conventions": [
     {
       "label": "L1 (DB) — implementor M41",
@@ -74,7 +74,7 @@
       "units": [
         "implementation-data"
       ],
-      "startCommit": null
+      "startCommit": "12654e28ff12050f9ec205815c496f828bea142f"
     },
     {
       "n": 2,
@@ -249,13 +249,33 @@
       },
       "dependsOn": [],
       "wave": 1,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "implementation-data/p1-l1-l20",
+          "layers": [
+            "L1",
+            "L17",
+            "L19",
+            "L20"
+          ],
+          "slugs": [
+            "chat-thread",
+            "plik-implementacji-briefu",
+            "opis-typu-codebase-do-promptu"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "12654e28ff12050f9ec205815c496f828bea142f",
+      "baseCommit": "12654e28ff12050f9ec205815c496f828bea142f",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

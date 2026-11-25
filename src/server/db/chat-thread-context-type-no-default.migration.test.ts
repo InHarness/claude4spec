@@ -152,7 +152,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     const indexesBefore = indexNames(db);
     expect(column(db, 'context_type')?.dflt_value).toBe("'chat'");
 
-    expect(runMigrations(db)).toEqual(['064_chat_thread_context_type_no_default']);
+    // 2.1.103: 065 (`implementation_pin`) follows 064 in the same batch.
+    expect(runMigrations(db)).toEqual(['064_chat_thread_context_type_no_default', '065_chat_thread_implementation_pin']);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 1, dflt_value: null });
     expect(column(db, 'consultation')).toMatchObject({ type: 'INTEGER', notnull: 1, dflt_value: '0' });
@@ -180,7 +181,8 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
 
     runMigrations(db);
 
-    expect(columns(db).map((c) => c.name)).toEqual([...before, 'consultation']);
+    // 2.1.103: 065 appends `implementation_pin` after 064's `consultation`.
+    expect(columns(db).map((c) => c.name)).toEqual([...before, 'consultation', 'implementation_pin']);
     expect(column(db, 'context_type')?.dflt_value).toBeNull();
     expect(indexNames(db)).toEqual([
       'idx_chat_thread_brief_path',

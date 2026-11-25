@@ -1,0 +1,164 @@
+/**
+ * 2.1.103 — M65 (Brief Implementation): the shape of the implementation file
+ * (code-snippet `plik-implementacji-briefu`, M65 `spivppxm`, `qrtk4std`) and
+ * of a role thread's pin (`chat_thread.implementation_pin`, M65 `aj9u2eyh`).
+ * Shared by the server (the file's parser and serializer, the thread store)
+ * and the client (the implementation views, later units).
+ *
+ * The file is `.claude4spec/implementations/<id>.json` in the tree of the
+ * Codebase project. It is a plan processed from the brief, not a copy of it:
+ * the skeleton of waves, units and portions is written once, in the plan's
+ * commit, and only statuses, rounds, findings, deviations, `waiting`,
+ * `decisions` and `done` change after that.
+ */
+
+/** The file's `$schemaVersion`. */
+export const IMPLEMENTATION_SCHEMA_VERSION = 1 as const;
+
+/** The directory of implementation files, relative to the code root. */
+export const IMPLEMENTATIONS_DIR = '.claude4spec/implementations' as const;
+
+/**
+ * The context-type value of a role thread (M65). Its registry row arrives with
+ * the role-context unit; the thread store already keeps the L1 invariant
+ * `context_type = 'brief_implementation' ⇔ implementation_pin IS NOT NULL`.
+ */
+export const BRIEF_IMPLEMENTATION_CONTEXT_TYPE = 'brief_implementation' as const;
+
+/** `settings.gates` — where the loop stops for a person (key `implementation.gates`). */
+export const IMPLEMENTATION_GATES = ['none', 'wave', 'unit'] as const;
+export type ImplementationGates = (typeof IMPLEMENTATION_GATES)[number];
+
+/** A unit's status. `pending` and `committed` are durable; the rest are working-layer only. */
+export const IMPLEMENTATION_UNIT_STATUSES = ['pending', 'building', 'verifying', 'reviewing', 'committed'] as const;
+export type ImplementationUnitStatus = (typeof IMPLEMENTATION_UNIT_STATUSES)[number];
+
+export const IMPLEMENTATION_PORTION_STATUSES = ['pending', 'done'] as const;
+export type ImplementationPortionStatus = (typeof IMPLEMENTATION_PORTION_STATUSES)[number];
+
+export const IMPLEMENTATION_FINDING_SOURCES = ['verifier', 'reviewer', 'user'] as const;
+export type ImplementationFindingSource = (typeof IMPLEMENTATION_FINDING_SOURCES)[number];
+
+export const IMPLEMENTATION_DEVIATION_KINDS = ['drift', 'missing', 'incorrect', 'clarification'] as const;
+export type ImplementationDeviationKind = (typeof IMPLEMENTATION_DEVIATION_KINDS)[number];
+
+export const IMPLEMENTATION_WAITING_REASONS = ['gate', 'max-rounds', 'unclear-state', 'no-valid-result'] as const;
+export type ImplementationWaitingReason = (typeof IMPLEMENTATION_WAITING_REASONS)[number];
+
+/** The four roles of the loop; a role thread is pinned to one (M65 `aj9u2eyh`). */
+export const IMPLEMENTATION_ROLES = ['planner', 'builder', 'verifier', 'reviewer'] as const;
+export type ImplementationRole = (typeof IMPLEMENTATION_ROLES)[number];
+
+/** `brief` — the brief the implementation implements, in the specification project. */
+export interface ImplementationBriefRef {
+  projectId: string;
+  /** The brief's path in the specification project's briefs root. */
+  path: string;
+  fromRelease: string;
+  toRelease: string;
+}
+
+/** `settings` — copied from the project config at start; binding for the implementation's life. */
+export interface ImplementationSettings {
+  gates: ImplementationGates;
+  review: boolean;
+  maxRounds: number;
+}
+
+/** One entry of a unit's `read` — what the unit's roles read in the specification. */
+export type ImplementationRead =
+  | { kind: 'page'; path: string; sections: string[] }
+  | { kind: 'entity'; type: string; slugs: string[] };
+
+export interface ImplementationPortion {
+  id: string;
+  scope: string;
+  status: ImplementationPortionStatus;
+}
+
+export interface ImplementationFinding {
+  from: ImplementationFindingSource;
+  file: string;
+  line: number;
+  text: string;
+}
+
+export interface ImplementationDeviation {
+  projectId: string;
+  kind: ImplementationDeviationKind;
+  patchPath: string;
+}
+
+export interface ImplementationUnit {
+  id: string;
+  title: string;
+  goal: string;
+  dependsOn: string[];
+  read: ImplementationRead[];
+  portions: ImplementationPortion[];
+  status: ImplementationUnitStatus;
+  round: number;
+  /** HEAD when the unit entered `building`; `null` before it did. */
+  baseSha: string | null;
+  findings: ImplementationFinding[];
+  deviations: ImplementationDeviation[];
+}
+
+export interface ImplementationWave {
+  id: string;
+  title: string;
+  units: ImplementationUnit[];
+}
+
+/** A position in the plan: a wave and, optionally, one of its units. */
+export interface ImplementationPosition {
+  wave: string;
+  unit?: string;
+}
+
+export interface ImplementationWaiting {
+  at: ImplementationPosition;
+  since: string;
+  reason: ImplementationWaitingReason;
+  question: string;
+}
+
+export interface ImplementationDecision {
+  at: ImplementationPosition;
+  reason: ImplementationWaitingReason;
+  question: string;
+  answer: string;
+  answeredAt: string;
+  answeredBy: string;
+}
+
+/** The whole file (code-snippet `plik-implementacji-briefu`). */
+export interface ImplementationFile {
+  $schemaVersion: typeof IMPLEMENTATION_SCHEMA_VERSION;
+  /** The brief's file name without its extension; `-2`, `-3` for a later implementation of the same brief. */
+  id: string;
+  brief: ImplementationBriefRef;
+  createdAt: string;
+  createdBy: string;
+  /** HEAD at start, before the plan's commit. */
+  baseSha: string;
+  settings: ImplementationSettings;
+  done: boolean;
+  waves: ImplementationWave[];
+  // ASSUMPTION:implementation-file-waiting-null — the snippet shows `waiting` as
+  // an object; a file that is not waiting writes `null` there (the key is always present).
+  waiting: ImplementationWaiting | null;
+  decisions: ImplementationDecision[];
+}
+
+/**
+ * `chat_thread.implementation_pin` — the pin of a role thread, JSON. Set once
+ * when the loop founds the thread, never changed. `implementationPath` is
+ * relative to the code root.
+ */
+export interface ImplementationPin {
+  implementationPath: string;
+  role: ImplementationRole;
+  unitId?: string;
+  portionId?: string;
+}

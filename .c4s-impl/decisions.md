@@ -20,3 +20,12 @@
 
 ## setup — isolation
 - The worktree is at the monorepo root, `.worktrees/2-1-102-to-2-1-103`, branch `impl/2-1-102-to-2-1-103` from local main `73cd7be37`, and `.c4s-impl/` is in the app directory. This matches the earlier loops.
+
+## loop — baseline
+- `startMode: resume` would run the full suite before the first unit, but tests never run locally (the user's standing rule). As in 2-1-101-to-2-1-102, there is no local baseline. The baseline is the env-runner result of the previous window (2.1.102, PR #69: unit green apart from known env flakes, e2e no new red). The system verification compares against it ("no new red vs 2.1.102").
+
+## implementation-data — build
+- `implementation.maxRounds` is an integer key. The field registry's closed `FieldType` set gets `'integer'`, checked with `Number.isInteger`, and the 1..10 range is the field rule. This is the only change to the M26 runtime.
+- The role-thread pin is read through `ChatService.getImplementationPin(threadId)`, next to `isConsultationThread`. It is not a field of the `ChatThread` DTO, because the DTO record does not list it. `createThread` keeps the L1 invariant `context_type = 'brief_implementation' ⇔ pin` with the string constant from `src/shared/implementations.ts`. The value's registry row comes with role-context. A continuation row copies the pin with `context_type`.
+- `code-write` is declared (owner M65, depends on `code-root`) and carried by the Codebase type, and `MODULE_REQUIREMENTS.M65 = ['code-write']`. Nothing is mounted on it yet: the context-type value, `implementation-tools`, the routes, the CLI, the views and the card are deferred to their units.
+- Review round 1 (implementation-data): rev-0001 — `normalizeImplementationConfig` falls back to the default `maxRounds` when the file holds an integer outside 1..10 (`readConfig` still accepts the file, as for other field rules). rev-0002 — `implementationAbsPath` / `implementationRelPath` refuse an id outside `^[A-Za-z0-9._-]+$` or containing `..` with `ImplementationIdError` (`IMPLEMENTATION_ID_INVALID`); reads and writes go through it. rev-0003 — `DURABLE_UNIT_STATUSES` is dropped, not used: `durableLayer` keeps only `committed` units as they are and resets `pending` ones too (round, findings, portions), so a "keep every durable status" check would change its behaviour.

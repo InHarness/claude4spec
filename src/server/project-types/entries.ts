@@ -24,7 +24,7 @@ export const WRITING_STYLE_PROMPT_DESCRIPTION =
 
 /** M61 `noxcjuor` — code-snippet `opis-typu-codebase-do-promptu`, verbatim. */
 export const CODEBASE_PROMPT_DESCRIPTION =
-  "This project is a Codebase: its content is one code directory, browsed read-only. It has no pages and no entities. Its agent reads the code, its git history, and the briefs and release deltas of the specification projects it declares and this machine has confirmed, and answers; it changes no code; the one thing it may write is a package of this project's own skills.";
+  "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the briefs and release deltas of the specification projects it declares and this machine has confirmed, and answers; it changes no code; the one thing it may write is a package of this project's own skills. Code changes come only from a brief implementation a person starts: a separate process that commits one commit per unit on the current branch.";
 
 /**
  * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),
@@ -171,18 +171,19 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
 };
 
 /**
- * 2.1.89 — M61 — Project Type: Codebase (`lirtv2ee`): one code directory, browsed
- * read-only. Its only capability is `code-root` (M62, `ed29txvc`) — no `pages`,
- * so the starter content is `— brak` (`04pej948`) and the onboarding is the
- * common steps only (`wxblih36`). Position 40: right after Skill (30).
+ * 2.1.89 — M61 — Project Type: Codebase (`lirtv2ee`): one code directory. No
+ * `pages`, so the starter content is `— brak` (`04pej948`) and the onboarding
+ * is the common steps only (`wxblih36`). Position 40: right after Skill (30).
+ * 2.1.103 (`ed29txvc`): two capabilities — `code-root` (M62) and `code-write`
+ * (M65, brief implementation), the latter depending on the former.
  */
 export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'codebase',
   name: 'Codebase',
-  description: 'Browse a code directory read-only and let agents of other projects ask about it.',
+  description: 'Browse a code directory, let agents of other projects ask about it, and implement briefs in it.',
   position: 40,
   promptDescription: CODEBASE_PROMPT_DESCRIPTION,
-  capabilities: ['code-root'],
+  capabilities: ['code-root', 'code-write'],
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
   starterContent: null,
 };

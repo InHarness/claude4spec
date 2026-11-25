@@ -16,8 +16,10 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     expect(moduleMounted(projectCapabilitySet(['code-root']), 'M22')).toBe(true);
     for (const m of pagesModules) expect(MODULE_REQUIREMENTS[m]).toEqual(['pages']);
     // 2.1.93 (M64 `mj4u0rz8`): the one module requiring another capability — `code-root`.
-    expect(Object.keys(MODULE_REQUIREMENTS).filter((m) => !pagesModules.includes(m))).toEqual(['M64']);
+    // 2.1.103 (M65 `kku0ujzx`): and Brief Implementation, requiring `code-write`.
+    expect(Object.keys(MODULE_REQUIREMENTS).filter((m) => !pagesModules.includes(m))).toEqual(['M64', 'M65']);
     expect(MODULE_REQUIREMENTS.M64).toEqual(['code-root']);
+    expect(MODULE_REQUIREMENTS.M65).toEqual(['code-write']);
     expect(hostCapabilityRegistry().get('pages')).toEqual({ name: 'pages', owner: 'M02', dependsOn: [] });
   });
 

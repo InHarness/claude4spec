@@ -324,7 +324,8 @@ describe('M57 L20 — the capability set handed to M64 (2.1.93, `y7od19e7`)', ()
     const types = hostProjectTypeRegistry();
     expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
     expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
-    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual(['code-root']);
+    // 2.1.103 (M61 `ed29txvc`): `code-write` (M65) next to `code-root`.
+    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual(['code-root', 'code-write']);
     expect(types.capabilitiesOfCopy('skill')!.has('briefs')).toBe(false);
     expect(types.capabilitiesOfCopy('not-a-type')).toBeNull();
   });

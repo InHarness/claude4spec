@@ -9,6 +9,7 @@ import { CONSISTENCY_SETTINGS_FIELDS } from '../discovery/ops/consistency-settin
 import { entitySettingsFields } from '../core/plugin-host/entity-settings-fields.js';
 import { PROJECT_TYPE_SETTINGS_FIELDS } from '../project-types/project-type-settings-fields.js';
 import { CODE_SPEC_PROJECTS_SETTINGS_FIELDS } from '../code-spec-projects/code-spec-projects-settings-fields.js';
+import { IMPLEMENTATION_SETTINGS_FIELDS } from '../implementations/implementation-settings-fields.js';
 
 export interface BuildFieldRegistryInput {
   /** Entity types the host knows, for the `entities` unknown-slug warning. */
@@ -34,6 +35,7 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
       ...CONSISTENCY_SETTINGS_FIELDS,
       ...entitySettingsFields(input.knownEntityTypes),
       ...CODE_SPEC_PROJECTS_SETTINGS_FIELDS,
+      ...IMPLEMENTATION_SETTINGS_FIELDS,
     )
     .registerCrossFieldRule(ROOTS_OVERLAP_RULE)
     .registerCrossFieldRule(GIT_COMMIT_TARGET_RULE);
