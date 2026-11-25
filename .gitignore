@@ -3,8 +3,7 @@ dist/
 data/
 sandbox/
 .worktrees/
-.claude4spec/*
-!.claude4spec/implementations/
+.claude4spec/local/
 .DS_Store
 
 # docker/environments/*/runtime/ holds generated, per-checkout container
