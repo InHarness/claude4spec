@@ -1,0 +1,235 @@
+finished=2026-11-25 18:47:57
+container=4ee65f502519
+app_url=http://localhost:3600	(kontener
+mono_sha=9213bcf6f1fcbf617ef14c6109d177a0a133cab4 (impl/2-1-102-to-2-1-103, worktree, niepushowana)
+data=empty
+src_sha=9fe8d145074708f7f231d962ff41f037a3c5ab21 (want 9fe8d145074708f7f231d962ff41f037a3c5ab21)
+create=0
+create_fallback=skip
+up=0
+health=0
+copy=0
+git_version=0
+git_identity=0
+npm_ci=0
+build=0
+test=1
+unit_rerun=0
+dns=0
+pw_deps=0
+pw_browser=0
+e2e=1
+--- test exit=exit=1
+Test Files  11 failed | 762 passed (773)
+Tests  16 failed | 9263 passed (9279)
+--- e2e exit=exit=1
+Test Files  8 failed | 32 passed (40)
+Tests  12 failed | 197 passed | 19 skipped (228)
+--- czerwone (unit):
+  - M65 implementation loop — review findings (implementation-loop round 3) [section:7x7v80zd] a failed index sync after the last unit commit does not refuse a new implementation as WORKTREE_NOT_CLEAN, and a real change still does
+    plik: src/server/implementations/implementation-loop.test.ts
+    błąd: AssertionError: expected 'MM .claude4spec/implementations/2-1-1…' to be '' // Object.is equality
+    linia: src/server/implementations/implementation-loop.test.ts:994
+  - skill-tools — load_skill_file [entity:list-skills] list_skills: project, direct, internal n/a with the record's reason, cli/mcp/rest direct, no effects, idempotent, code INVALID_ARGUMENT, rendered by c4s-reader · list_skills, addressed by the context type — omitted it is the whole registry, an unknown one is INVALID_ARGUMENT with the legal values
+    plik: src/server/mcp/skill-tools.test.ts
+    błąd: AssertionError: expected [ 'chat', 'ask', …(1) ] to deeply equal [ 'chat', 'ask' ]
+    linia: src/server/mcp/skill-tools.test.ts:513
+  - runAgentTurn — brief_implementation (2.1.103) [section:pj3hrslu] [section:217rn60s] a role turn mounts implementation-tools with the tools of the pin's role, and code-tools
+    plik: src/server/routes/agent-turn.test.ts
+    błąd: AssertionError: expected [ [ 'get_my_unit', …(3) ], …(1) ] to deeply equal [ [ 'get_my_unit', …(3) ] ]
+    linia: src/server/routes/agent-turn.test.ts:5861
+  - GET /api/implementations/:id [entity:get-api-implementations-id] 404 IMPLEMENTATION_NOT_FOUND for an unknown id and for an id that is not a file name
+    plik: src/server/routes/implementations.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'code')
+    linia: src/server/routes/implementations.test.ts:643
+  - a Codebase project context mounts code-tools for its code_reader thread (2.1.89, rev-0001) [ac-watek-zalozony-bez-wskazania-typu-kon] [goal:codebase-type] context build → `sources` root registered → a thread opened without a context type is code_reader and its turn mounts code-tools → one list_code_tree call answers over the project code
+    plik: src/server/workspace/context.codebase-code-tools.route.test.ts
+    błąd: AssertionError: expected 500 to be 200 // Object.is equality
+    linia: src/server/workspace/context.codebase-code-tools.route.test.ts:103
+  - a Codebase project context mounts code-tools for its code_reader thread (2.1.89, rev-0001) [goal:codebase-type] the chat turn of a Codebase project runs with the sources root (the base) on its deny-list, and POST /chat refuses SANDBOX_REQUIRED without a native sandbox
+    plik: src/server/workspace/context.codebase-code-tools.route.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'disallowedPaths')
+    linia: src/server/workspace/context.codebase-code-tools.route.test.ts:130
+  - M37 core — list_skills / load_skill_file list_skills [ac:ac-list-skills-zwraca-wskazanie-aktywneg] reports the active writing style beside the listing, never as a row
+    plik: src/server/services/skill-operations.test.ts
+    błąd: AssertionError: expected [] to deeply equal [ 'mockups' ]
+    linia: src/server/services/skill-operations.test.ts:118
+  - M37 core — list_skills / load_skill_file list_skills [ac:ac-skill-scope-contextual-upuszczony-prz] leaves out a scope: contextual skill a user dropped into .claude/skills
+    plik: src/server/services/skill-operations.test.ts
+    błąd: AssertionError: expected [] to deeply equal [ 'from-plugin' ]
+    linia: src/server/services/skill-operations.test.ts:146
+  - skill scope in every value of the project registry (2.1.88) <available_skills> [ac:ac-blok-available-skills-jest-emitowany] in every value of the registry <available_skills> carries the description of each skill attached to that value
+    plik: src/server/services/skill-scope.test.ts
+    błąd: AssertionError: spec project (every capability but code-root)/brief_implementation: expected 0 to be greater than 0
+    linia: src/server/services/skill-scope.test.ts:134
+  - skill scope in every value of the project registry (2.1.88) reach of a contribution [ac:ac-skill-projektu-bez-contexttypes-jest] a project skill without contextTypes is an <available_skills> row in every value of the project registry
+    plik: src/server/services/skill-scope.test.ts
+    błąd: AssertionError: spec project (every capability but code-root)/brief_implementation: expected '<available_skills>\n  A <skill_ref sl…' to contain '<skill slug="local-procedure" descrip…'
+    linia: src/server/services/skill-scope.test.ts:242
+  - TransagentDispatcher — planMode (0.2.30) [ac:ac-plan-mode-jest-kolumna-chat-thread-ws] plan_mode is a chat_thread column shared by threads of every registry value
+    plik: src/server/services/transagent-dispatcher.test.ts
+    błąd: DomainError: context_type='brief_implementation' requires implementation_pin, and implementation_pin requires that context_type
+    linia: src/server/services/transagent-dispatcher.test.ts:238
+  - M39 — Discovery Core [ac:ac-registry-l9-jest-wolane-wylacznie-prz] no global serializer registry exists, and no transport reaches the engine
+    plik: tests/integration/architecture/discovery-core.test.ts
+    błąd: AssertionError: expected [ …(3) ] to deeply equal []
+    linia: tests/integration/architecture/discovery-core.test.ts:123
+  - [entity:ac-list] /acs [entity:ac-list] 2.1.28 composition — rows are kit EntityListRows whose kind badge and deprecated-only status badge render through Badge and whose tag chips render through TagChip (2.1.39); the Analyze consistency action sits in the kit ActionBar
+    plik: plugins/c4s-plugin-ac/test/frontend/ac-detail-and-list.render.test.ts
+    błąd: AssertionError: expected [ …(2) ] to deeply equal [ Array(1) ]
+    linia: plugins/c4s-plugin-ac/test/frontend/ac-detail-and-list.render.test.ts:246
+  - <available_skills> — M37 frame (2.1.9) fed by the real resolver [ac:ac-skill-pluginowy-trafia-wylacznie-na-i] a plugin skill is only a { slug, description, origin } row of <available_skills>
+    plik: src/server/services/system-prompt/blocks/m37-skills.test.ts
+    błąd: AssertionError: expected [] to deeply equal [ { slug: 'mockups', …(2) } ]
+    linia: src/server/services/system-prompt/blocks/m37-skills.test.ts:111
+  - <available_skills> — M37 frame (2.1.9) fed by the real resolver <available_skills> is emitted in every row of the code map, with the description of each skill attached to that type and the channel rule (the per-project registry: skill-scope.test.ts)
+    plik: src/server/services/system-prompt/blocks/m37-skills.test.ts
+    błąd: AssertionError: expected [ 'ask', 'brief', …(4) ] to deeply equal [ 'ask', 'brief', 'chat', …(2) ]
+    linia: src/server/services/system-prompt/blocks/m37-skills.test.ts:151
+  - <available_skills> — M37 frame (2.1.9) fed by the real resolver a scope: contextual skill in ~/.claude/skills is ignored by the registry (M37 m37edge01) — no <available_skills> row
+    plik: src/server/services/system-prompt/blocks/m37-skills.test.ts
+    błąd: AssertionError: expected '<available_skills>\n  A <skill_ref sl…' to contain '<skill slug="mockups"'
+    linia: src/server/services/system-prompt/blocks/m37-skills.test.ts:194
+  razem czerwonych: 16 w 11 plikach
+--- czerwone (e2e):
+  - (błąd pliku / suite)
+    plik: tests/e2e/artifact-threads-panel.test.ts
+    błąd: 
+    linia: ?
+  - background-task detail projection serves backgroundTasks on the thread detail and withholds it from the list
+    plik: tests/e2e/background-task-projection.test.ts
+    błąd: AssertionError: expected 500 to be 201 // Object.is equality
+    linia: tests/e2e/background-task-projection.test.ts:51
+  - background-task detail projection opens a thread whose detail carries the collections with a clean console
+    plik: tests/e2e/background-task-projection.test.ts
+    błąd: AssertionError: expected 500 to be 201 // Object.is equality
+    linia: tests/e2e/background-task-projection.test.ts:51
+  - chat turn-resume contract [ac:ac-islive-odzwierciedla-zywa-ture-i-giei] serves isLive on both the thread detail and the thread list
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: AssertionError: expected 500 to be 201 // Object.is equality
+    linia: tests/e2e/chat-live-join.test.ts:67
+  - chat turn-resume contract [ac:ac-dolaczenie-do-martwej-tury-404-bez-ot] live-join on a thread with no running turn 404s instead of opening a stream
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:92
+  - chat turn-resume contract restores the chat overlay on a thread with no running turn as plain history, with a clean console
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:148
+  - chat turn-resume contract omits replayTruncated and live from the connected frame of a quiet join
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:203
+  - chat turn-resume contract renders a thread with the reworked turn blocks without a console error
+    plik: tests/e2e/chat-live-join.test.ts
+    błąd: TypeError: Cannot read properties of undefined (reading 'id')
+    linia: tests/e2e/chat-live-join.test.ts:260
+  - (błąd pliku / suite)
+    plik: tests/e2e/entity-version-history.test.ts
+    błąd: 
+    linia: ?
+  - envelope-contributed entity pages [ac:ac-pilotowa-koperta-wbudowana-c4s-plugin-a] a detail deep link survives a hard refresh
+    plik: tests/e2e/envelope-entity-pages.test.ts
+    błąd: Error: environment has no endpoint to exercise — seed one first
+    linia: tests/e2e/envelope-entity-pages.test.ts:159
+  - envelope-contributed entity pages [ac:ac-pilotowa-koperta-wbudowana-c4s-plugin-a] the detail body scrolls under a pinned breadcrumb bar
+    plik: tests/e2e/envelope-entity-pages.test.ts
+    błąd: Error: environment has no endpoint to exercise — seed one first
+    linia: tests/e2e/envelope-entity-pages.test.ts:200
+  - generated SQLite projection — end to end [ac:ac-pole-z-flaga-contentbearing-nie-jest] a diagram reports its body’s size, never the body
+    plik: tests/e2e/generated-projection.test.ts
+    błąd: AssertionError: expected 'graph TD; A-->B;' to be undefined
+    linia: tests/e2e/generated-projection.test.ts:147
+  - generated SQLite projection — end to end [ac:ac-host-generuje-domyslna-operacje-wydaj] the content route hands the body over
+    plik: tests/e2e/generated-projection.test.ts
+    błąd: AssertionError: expected 404 to be 200 // Object.is equality
+    linia: tests/e2e/generated-projection.test.ts:156
+  - (błąd pliku / suite)
+    plik: tests/e2e/plan-footer.test.ts
+    błąd: 
+    linia: ?
+  - 0.2.22 — title on screen, select on the wire [ac:ac-komponent-frontendu-renderujacy-encje] an embedded diagram renders a body no generic read carries
+    plik: tests/e2e/title-and-select.test.ts
+    błąd: AssertionError: expected 'graph TD;\n  Browser-->Route;\n  Rout…' to be undefined
+    linia: tests/e2e/title-and-select.test.ts:177
+  razem czerwonych: 15 w 8 plikach
+--- powtórki 3x w izolacji (unit):
+  - src/server/implementations/implementation-loop.test.ts :: [section:7x7v80zd] a failed index sync after the last unit commit does not refuse a new implementation as WORKTREE_NOT_CLEAN, and a real change still does
+    próba 1: exit=1 Tests  1 failed | 29 skipped (30)
+    próba 2: exit=1 Tests  1 failed | 29 skipped (30)
+    próba 3: exit=1 Tests  1 failed | 29 skipped (30)
+  - src/server/mcp/skill-tools.test.ts :: [entity:list-skills] list_skills: project, direct, internal n/a with the record's reason, cli/mcp/rest direct, no effects, idempotent, code INVALID_ARGUMENT, rendered by c4s-reader · list_skills, addressed by the context type — omitted it is the whole registry, an unknown one is INVALID_ARGUMENT with the legal values
+    próba 1: exit=1 Tests  1 failed | 29 skipped (30)
+    próba 2: exit=1 Tests  1 failed | 29 skipped (30)
+    próba 3: exit=1 Tests  1 failed | 29 skipped (30)
+  - src/server/routes/agent-turn.test.ts :: [section:pj3hrslu] [section:217rn60s] a role turn mounts implementation-tools with the tools of the pin's role, and code-tools
+    próba 1: exit=1 Tests  1 failed | 240 skipped (241)
+    próba 2: exit=1 Tests  1 failed | 240 skipped (241)
+    próba 3: exit=1 Tests  1 failed | 240 skipped (241)
+  - src/server/routes/implementations.test.ts :: [entity:get-api-implementations-id] 404 IMPLEMENTATION_NOT_FOUND for an unknown id and for an id that is not a file name
+    próba 1: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 2: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 3: exit=1 Tests  1 failed | 16 skipped (17)
+  - src/server/workspace/context.codebase-code-tools.route.test.ts :: [ac-watek-zalozony-bez-wskazania-typu-kon] [goal:codebase-type] context build → `sources` root registered → a thread opened without a context type is code_reader and its turn mounts code-tools → one list_code_tree call answers over the project code
+    próba 1: exit=1 Tests  1 failed | 1 skipped (2)
+    próba 2: exit=1 Tests  1 failed | 1 skipped (2)
+    próba 3: exit=1 Tests  1 failed | 1 skipped (2)
+  - src/server/workspace/context.codebase-code-tools.route.test.ts :: [goal:codebase-type] the chat turn of a Codebase project runs with the sources root (the base) on its deny-list, and POST /chat refuses SANDBOX_REQUIRED without a native sandbox
+    próba 1: exit=1 Tests  1 failed | 1 skipped (2)
+    próba 2: exit=1 Tests  1 failed | 1 skipped (2)
+    próba 3: exit=1 Tests  1 failed | 1 skipped (2)
+  - src/server/services/skill-operations.test.ts :: [ac:ac-list-skills-zwraca-wskazanie-aktywneg] reports the active writing style beside the listing, never as a row
+    próba 1: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 2: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 3: exit=1 Tests  1 failed | 16 skipped (17)
+  - src/server/services/skill-operations.test.ts :: [ac:ac-skill-scope-contextual-upuszczony-prz] leaves out a scope: contextual skill a user dropped into .claude/skills
+    próba 1: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 2: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 3: exit=1 Tests  1 failed | 16 skipped (17)
+  - src/server/services/skill-scope.test.ts :: [ac:ac-blok-available-skills-jest-emitowany] in every value of the registry <available_skills> carries the description of each skill attached to that value
+    próba 1: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 2: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 3: exit=1 Tests  1 failed | 16 skipped (17)
+  - src/server/services/skill-scope.test.ts :: [ac:ac-skill-projektu-bez-contexttypes-jest] a project skill without contextTypes is an <available_skills> row in every value of the project registry
+    próba 1: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 2: exit=1 Tests  1 failed | 16 skipped (17)
+    próba 3: exit=1 Tests  1 failed | 16 skipped (17)
+  - src/server/services/transagent-dispatcher.test.ts :: [ac:ac-plan-mode-jest-kolumna-chat-thread-ws] plan_mode is a chat_thread column shared by threads of every registry value
+    próba 1: exit=1 Tests  1 failed | 46 skipped (47)
+    próba 2: exit=1 Tests  1 failed | 46 skipped (47)
+    próba 3: exit=1 Tests  1 failed | 46 skipped (47)
+  - tests/integration/architecture/discovery-core.test.ts :: [ac:ac-registry-l9-jest-wolane-wylacznie-prz] no global serializer registry exists, and no transport reaches the engine
+    próba 1: exit=1 Tests  1 failed | 15 skipped (16)
+    próba 2: exit=1 Tests  1 failed | 15 skipped (16)
+    próba 3: exit=1 Tests  1 failed | 15 skipped (16)
+  - plugins/c4s-plugin-ac/test/frontend/ac-detail-and-list.render.test.ts :: [entity:ac-list] 2.1.28 composition — rows are kit EntityListRows whose kind badge and deprecated-only status badge render through Badge and whose tag chips render through TagChip (2.1.39); the Analyze consistency action sits in the kit ActionBar
+    próba 1: exit=1 Tests  1 failed | 24 skipped (25)
+    próba 2: exit=1 Tests  1 failed | 24 skipped (25)
+    próba 3: exit=1 Tests  1 failed | 24 skipped (25)
+  - src/server/services/system-prompt/blocks/m37-skills.test.ts :: [ac:ac-skill-pluginowy-trafia-wylacznie-na-i] a plugin skill is only a { slug, description, origin } row of <available_skills>
+    próba 1: exit=1 Tests  1 failed | 3 skipped (4)
+    próba 2: exit=1 Tests  1 failed | 3 skipped (4)
+    próba 3: exit=1 Tests  1 failed | 3 skipped (4)
+  - src/server/services/system-prompt/blocks/m37-skills.test.ts :: <available_skills> is emitted in every row of the code map, with the description of each skill attached to that type and the channel rule (the per-project registry: skill-scope.test.ts)
+    próba 1: exit=1 Tests  1 failed | 3 skipped (4)
+    próba 2: exit=1 Tests  1 failed | 3 skipped (4)
+    próba 3: exit=1 Tests  1 failed | 3 skipped (4)
+  - src/server/services/system-prompt/blocks/m37-skills.test.ts :: a scope: contextual skill in ~/.claude/skills is ignored by the registry (M37 m37edge01) — no <available_skills> row
+    próba 1: exit=1 Tests  1 failed | 3 skipped (4)
+    próba 2: exit=1 Tests  1 failed | 3 skipped (4)
+    próba 3: exit=1 Tests  1 failed | 3 skipped (4)
+--- e2e: porównanie plików z impl-2-1-102-suite (baseline 2.1.102)
+tylko w 2.1.103 (nowe):
+tests/e2e/background-task-projection.test.ts
+tests/e2e/chat-live-join.test.ts
+tylko w 2.1.102 (naprawione):
+wspólne:
+tests/e2e/artifact-threads-panel.test.ts
+tests/e2e/entity-version-history.test.ts
+tests/e2e/envelope-entity-pages.test.ts
+tests/e2e/generated-projection.test.ts
+tests/e2e/plan-footer.test.ts
+tests/e2e/title-and-select.test.ts
+logs=/Users/michael/Code/ctowiec/claude4spec-private/codebase/tools/env-runner/envs/impl-2-1-103-suite.verify/
+(-1 = nie uruchomiono)
+destroy=pominięty (środowisko zostawione do iteracji)
