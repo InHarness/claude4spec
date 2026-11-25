@@ -45,6 +45,7 @@ import {
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
 import type { MCPEntityDelta, MCPPageDeltaLight } from './release-tools/types.js';
+import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
@@ -378,6 +379,15 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
 
   const tools = IMPLEMENTATION_TOOLS_BY_ROLE[ctx.pin.role].map((name) => all[name as keyof typeof all]);
   return createMcpServer({ name: IMPLEMENTATION_TOOLS_SERVER, tools });
+}
+
+/**
+ * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`) — the owner's mount
+ * condition: the server exists only with the capability `code-write`, like the
+ * value whose row names it. Absent capability set (rigs) = mounted.
+ */
+export function implementationToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
+  return turn.capabilities === undefined || turn.capabilities.has(CODE_WRITE_CAPABILITY_NAME);
 }
 
 /** What a project context hands the turn of a role thread: a fresh server per query. */

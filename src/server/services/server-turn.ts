@@ -1,0 +1,156 @@
+/**
+ * 2.1.103 (M05 `nue74ncb`, `m65-requires-m05`) — a turn ordered by a process
+ * running in the server: the server function "open thread and run turn".
+ *
+ * A process that drives agent steps itself — today only the brief
+ * implementation loop (M65) — runs a turn through this function, with no HTTP
+ * route and no client:
+ *
+ *   - **Founding.** It founds a thread of the given context-type value, with the
+ *     artifact pin of that value, under the same validation as
+ *     `POST /api/threads` (the value must be in THIS project's registry; the
+ *     store keeps the pin invariant), or takes an existing thread to continue.
+ *     A value whose thread is founded on an artifact file (`brief_path`,
+ *     `patch_path`, `plan_path`) has its own founders and is refused here.
+ *   - **Turn.** It runs on the runtime of the headless turn (M05 `za3t91al`):
+ *     `runAgentTurn` with the same posture, the groups taken away, the clocks,
+ *     the active-turn registry and `STREAM_IN_PROGRESS` on a busy thread. A
+ *     client may join such a turn live like any other — it is in
+ *     `activeAdapters`.
+ *   - **Result.** It returns the thread id and how the turn ended. The
+ *     substantive result is taken by the process through its own server tools
+ *     (`submit_result`), never from the answer's text.
+ *
+ * The CLI commands do not call it: the terminal's turn engine stays an HTTP client.
+ */
+import { nanoid } from 'nanoid';
+import { readConfig } from '../config.js';
+import { AgentTurnError, runAgentTurn, type AgentTurnDeps, type AgentTurnInput, type AgentTurnResult } from '../routes/agent-turn.js';
+import { checkResumeConfigLock, isSessionInFlight } from '../routes/resume-lock.js';
+import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from '../routes/headless-user-input.js';
+import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
+import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
+import type { ChatContextType, ChatThread } from '../../shared/entities.js';
+import type { ImplementationPin } from '../../shared/implementations.js';
+import { assertRegisteredContextType } from './chat-context.js';
+import { opensNewThread, rowsOfRegistry } from './context-types/registry.js';
+import { DomainError } from './tags.js';
+import type { Model } from '../routes/models.js';
+
+/** Found a new thread of a value (with its pin), or continue an existing one. */
+export type ServerTurnThread =
+  | { threadId: string }
+  | { contextType: ChatContextType; title?: string | null; implementationPin?: ImplementationPin | null };
+
+export interface OpenThreadAndRunTurnInput {
+  thread: ServerTurnThread;
+  prompt: string;
+  /** Absent = the runtime default, as for a headless turn without `model`. */
+  model?: Model;
+  /** Absent = the headless turn's bound (`ASK_TURN_TIMEOUT_MS`). */
+  timeoutMs?: number;
+}
+
+/** How the turn ended: completed, or the turn family's error code (`AGENT_ERROR`, `TIMEOUT`, `ABORTED`, …). */
+export type ServerTurnOutcome = { status: 'completed' } | { status: 'error'; code: string; message: string };
+
+export interface OpenThreadAndRunTurnResult {
+  threadId: string;
+  outcome: ServerTurnOutcome;
+}
+
+/** The one turn runner — `runAgentTurn`, replaceable only so the function can be exercised without a model. */
+export type ServerTurnRunner = (deps: AgentTurnDeps, input: AgentTurnInput) => Promise<AgentTurnResult>;
+
+/**
+ * Founds the thread (or reads the one to continue). Refusals are `DomainError`s:
+ * `VALIDATION` (a value outside the project registry, a value founded on an
+ * artifact file, a broken pin — the store's own refusal) and `NOT_FOUND`.
+ */
+function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
+  const chat = deps.chatService;
+  if ('threadId' in spec) {
+    const thread = chat.getThreadMeta(spec.threadId);
+    if (!thread) throw new DomainError('NOT_FOUND', `thread ${spec.threadId} not found`);
+    assertRegisteredContextType(thread, deps.contextTypes);
+    return thread;
+  }
+  const rows = rowsOfRegistry(deps.contextTypes);
+  const row = rows.find((r) => r.value === spec.contextType);
+  if (!row) {
+    throw new DomainError(
+      'VALIDATION',
+      `context_type '${spec.contextType}' is not a value of this project's context-type registry; expected one of ${rows.map((r) => r.value).join(', ')}`,
+    );
+  }
+  // The pinned value is founded here with its pin; a value that opens a plain
+  // new thread is founded as `POST /api/threads` founds it. A value founded on an
+  // artifact file has its own founder.
+  if (row.threadArtifact !== 'implementation_pin' && !opensNewThread(row)) {
+    throw new DomainError(
+      'VALIDATION',
+      `context_type '${spec.contextType}' requires an existing artifact file — its thread is founded by the artifact kind's owner, not here`,
+    );
+  }
+  return chat.createThread(spec.title ?? null, {
+    contextType: row.value,
+    ...(spec.implementationPin ? { implementationPin: spec.implementationPin } : {}),
+  });
+}
+
+export async function openThreadAndRunTurn(
+  deps: AgentTurnDeps,
+  input: OpenThreadAndRunTurnInput,
+  run: ServerTurnRunner = runAgentTurn,
+): Promise<OpenThreadAndRunTurnResult> {
+  if (!input.prompt.trim()) throw new DomainError('VALIDATION', 'prompt required');
+  const chat = deps.chatService;
+  const thread = threadOf(deps, input.thread);
+  const model = input.model ?? DEFAULT_MODEL;
+  // The same architecture config as the headless turn: the server wins on `claude_usePreset`.
+  const architectureConfig: Record<string, unknown> = { claude_usePreset: readConfig(deps.cwd).agent.claudeUsePreset };
+  const credential = await deps.agentCredentialService.getDecrypted();
+  if (credential) architectureConfig.custom_env = { ANTHROPIC_API_KEY: credential.apiKey };
+
+  const resumeLock = checkResumeConfigLock({
+    snapshotJson: chat.getInitialArchitectureConfig(thread.id),
+    lastSessionId: thread.lastSessionId,
+    model,
+    architectureConfig,
+    cwd: deps.cwd,
+    roots: deps.roots,
+    capabilities: deps.capabilities,
+  });
+  if (resumeLock) throw new DomainError(resumeLock.error.code, resumeLock.error.message);
+  // One stream per thread (per session), shared with `POST /api/chat` and the headless turn.
+  if (isSessionInFlight(deps.activeAdapters, thread.id, thread.lastSessionId)) {
+    throw new DomainError(
+      'STREAM_IN_PROGRESS',
+      'Thread already streaming',
+      'join the running turn over the resume stream, or abort it first with POST /api/chat/abort/:threadId',
+    );
+  }
+
+  try {
+    await run(deps, {
+      thread,
+      prompt: input.prompt,
+      model,
+      architectureConfig,
+      requestId: nanoid(12),
+      consoleObserver: null,
+      onEvent: () => {},
+      // No human on the other end: every question is declined at the moment it is written.
+      onUserInput: createHeadlessUserInputHandler({ chat, threadId: thread.id, activeAdapters: deps.activeAdapters }),
+      headless: true,
+      agentPromptNote: HEADLESS_TURN_PROMPT_NOTE,
+      timeoutMs: input.timeoutMs ?? ASK_TURN_TIMEOUT_MS,
+    });
+    return { threadId: thread.id, outcome: { status: 'completed' } };
+  } catch (err) {
+    if (err instanceof AgentTurnError) {
+      return { threadId: thread.id, outcome: { status: 'error', code: err.code, message: err.message } };
+    }
+    throw err;
+  }
+}

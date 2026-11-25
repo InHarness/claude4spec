@@ -44,11 +44,22 @@ export interface HostToolLocation {
   readonly channel?: HostToolChannel;
 }
 
+/**
+ * 2.1.103 (M65 L3, second posture) — host servers whose module owns NO catalog
+ * operation: none of their tools has a record, by name or by rendering. Without
+ * this, `implementation-tools.get_brief` (the planner's read of the brief in the
+ * spec project) would be classed by M21's `get_brief` row (`brief`) merely by
+ * sharing its name, and the `read`-only `brief_implementation` profile would cut
+ * it. ASSUMPTION:catalog-free-host-servers (dev-0011).
+ */
+export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools']);
+
 export function resolveHostToolRecord(
   tool: string | { readonly name: string },
   where: HostToolLocation = {},
 ): OperationDeclaration | undefined {
   const name = typeof tool === 'string' ? tool : tool.name;
+  if (where.server !== undefined && CATALOG_FREE_HOST_SERVERS.has(where.server)) return undefined;
   const byName = CATALOG.get(name);
   if (byName && byName.contributedBy !== 'plugin') return byName;
   if (where.server === undefined) return undefined;

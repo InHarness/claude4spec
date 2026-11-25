@@ -100,7 +100,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
     it('[ac:ac-komunikat-odmowy-list-skills-przy-con] names every legal value in the refusal', () => {
       const resolver = new SkillResolver(SkillRegistry.load([]), tmp);
       const err = refusal(() => listSkills(resolver, 'breif'));
-      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader']);
+      expect(KNOWN_CONTEXT_TYPES).toEqual(['chat', 'brief', 'patch', 'ask', 'code_reader', 'brief_implementation']);
       for (const legal of KNOWN_CONTEXT_TYPES) expect(err.message).toContain(legal);
     });
 

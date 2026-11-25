@@ -1,0 +1,116 @@
+/**
+ * 2.1.103 (M65 `1zgve19j`, `hjyxv7m3`; M37 `fgehgc8h`, `zscui1qz`) — the
+ * built-in skill `brief-implementation`: the instructions of the four roles of
+ * a brief implementation, one mode file per role (`modes/<role>.md`), read by
+ * the role thread through `load_skill_file("brief-implementation",
+ * "modes/{role}.md")` (the first line of its rules body).
+ *
+ * The role instructions are a skill, not rules in the prompt: the prompt
+ * carries only the role, its result and its turn invariant
+ * (`szablon-interaction-context-brief-implementation`). The package is
+ * carried by the host's own source (`host`), which no plugin and no project
+ * can edit, and is listed only in `brief_implementation` turns.
+ *
+ * ASSUMPTION:brief-implementation-skill-wording — the specification fixes the
+ * package's shape (slug, mode files per role, `contextTypes`) and each role's
+ * duties (M65 `mn0svltc`), not the wording of the files; the text below is
+ * the implementer's, built from those duties and the role result schemas.
+ */
+import { HostSkillSource, type HostSkillPackage, type SkillRegistry } from '../services/skill-registry.js';
+import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE, IMPLEMENTATION_ROLES, type ImplementationRole } from '../../shared/implementations.js';
+
+import { BRIEF_IMPLEMENTATION_SKILL_SLUG } from '../services/system-prompt/compositions/brief-implementation.js';
+
+export { BRIEF_IMPLEMENTATION_SKILL_SLUG };
+
+/** The mode file of a role, as the rules body names it. */
+export function roleModeFile(role: ImplementationRole): string {
+  return `modes/${role}.md`;
+}
+
+const SKILL_BODY = `# Brief implementation — role instructions
+
+You are one role thread of a brief implementation run by c4s. The implementation loop opens one thread per step, pins it to an implementation file and a role, and reads your result from submit_result. You never see the loop's other threads.
+
+Open the mode file of your role and follow it:
+
+- planner — ${roleModeFile('planner')}
+- builder — ${roleModeFile('builder')}
+- verifier — ${roleModeFile('verifier')}
+- reviewer — ${roleModeFile('reviewer')}
+
+Common to every role:
+
+- The pin of your thread decides the implementation, the unit and the portion; the implementation-tools take no paths or ids.
+- Your result reaches the loop only through submit_result, once, validated against your role's schema. A refused result is fixed and submitted again in the same turn.
+- You never commit and never touch .claude4spec/implementations/. Only the builder changes files.
+`;
+
+const MODES: Record<ImplementationRole, string> = {
+  planner: `# Mode: planner
+
+Turn the brief into the plan of this implementation.
+
+1. Read the brief with get_brief, and the current plan with get_implementation_overview.
+2. Split the brief into waves, units and portions. A unit is one goal with its dependencies; a portion is the part of a unit a builder reads and changes in one turn, so the reading of every portion fits the packet threshold (packetKB).
+3. For every unit name what its roles read in the specification (\`read\`): the pages with their sections, the entity types with their slugs.
+4. Check the draft with validate_plan until it returns no problems.
+5. Submit \`{ waves }\` with submit_result.
+
+You write nothing: no file, no code, no git state.
+`,
+  builder: `# Mode: builder
+
+Change the code of your portion so that the unit's goal and criteria hold.
+
+1. Read your unit with get_my_unit: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
+2. Read what the units you depend on delivered with get_dependencies, and the specification only where \`read\` points.
+3. Change the code inside the code root. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit.
+4. Use the static analysis the environment gives you. Do not run tests.
+5. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description.
+
+Leave the working tree as it is: no commit, no amend, no reset, no checkout, no stash, nothing under .claude4spec/.
+`,
+  verifier: `# Mode: verifier
+
+Judge whether the unit covers its goal and criteria.
+
+1. Read your unit with get_my_unit and its changes with get_unit_diff.
+2. Read the specification where \`read\` points, and the code with the code reads.
+3. Submit \`{ verdict, findings }\` with submit_result: \`covered\` when the unit's goal and every criterion hold in the code, \`gaps\` otherwise, each finding with its file, line and text.
+
+You write nothing: no file, no code, no git state.
+`,
+  reviewer: `# Mode: reviewer
+
+Judge the quality of the unit's changes.
+
+1. Read your unit with get_my_unit and its changes with get_unit_diff.
+2. Read the surrounding code with the code reads where the diff needs it.
+3. Submit \`{ verdict, findings }\` with submit_result: \`approve\` when the diff can be committed as it is, \`changes\` otherwise, each finding with its file, line and text.
+
+You write nothing: no file, no code, no git state.
+`,
+};
+
+/** The package as the host declares it: `contextTypes: [brief_implementation]` from code. */
+export const BRIEF_IMPLEMENTATION_SKILL: HostSkillPackage = {
+  slug: BRIEF_IMPLEMENTATION_SKILL_SLUG,
+  title: 'Brief implementation',
+  description: 'Instructions of the roles of a brief implementation (planner, builder, verifier, reviewer), one mode file per role.',
+  version: 1,
+  language: 'en',
+  contextTypes: [BRIEF_IMPLEMENTATION_CONTEXT_TYPE],
+  content: SKILL_BODY,
+  files: Object.fromEntries(IMPLEMENTATION_ROLES.map((role) => [roleModeFile(role), MODES[role]])),
+};
+
+/**
+ * Registers the `host` source with the M65 package in one project's registry.
+ * Called by the project context when M65 is mounted (`code-write`).
+ */
+export function registerBriefImplementationSkill(registry: SkillRegistry): HostSkillSource {
+  const source = new HostSkillSource([BRIEF_IMPLEMENTATION_SKILL]);
+  registry.registerSource(source);
+  return source;
+}

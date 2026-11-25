@@ -95,8 +95,9 @@ describe('a Codebase project context mounts code-tools for its code_reader threa
   });
 
   it('[ac-watek-zalozony-bez-wskazania-typu-kon] [goal:codebase-type] context build → `sources` root registered → a thread opened without a context type is code_reader and its turn mounts code-tools → one list_code_tree call answers over the project code', async () => {
-    // The project's context-type registry has exactly `code_reader`.
-    expect(app.contextTypes).toEqual(['code_reader']);
+    // The project's context-type registry has `code_reader` and (2.1.103, `code-write`)
+    // the loop-only `brief_implementation`; a thread opened without a type is `code_reader`.
+    expect(app.contextTypes).toEqual(['code_reader', 'brief_implementation']);
 
     const res = await request(app.app).post(`${app.baseUrl}/chat`).send({ prompt: 'what is in src?' });
     expect(res.status).toBe(200);

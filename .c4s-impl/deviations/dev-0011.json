@@ -1,0 +1,15 @@
+{
+  "id": "dev-0011",
+  "kind": "incorrect",
+  "blocking": false,
+  "address": "role-context/3f5ej79s",
+  "slugs": [
+    "implementation-tools-get-brief"
+  ],
+  "text": "M44 `3f5ej79s` (\"Klasa narzędzia dla bramki profilu\") takes a host-server tool's record from the catalog row named after the tool, before any rendering. `implementation-tools.get_brief` shares its name with M21's catalog row `get_brief` (class `brief`, rendered only as `brief-tools.get_brief`). Read literally, the planner's `get_brief` gets class `brief`, and the `brief_implementation` profile (`Klasy operacji: read`, M65 `pj3hrslu`) cuts it from the turn, so the planner cannot read its brief. M65 owns no catalog operation (L3, second posture), so none of its tools should have a record. The implementer added `CATALOG_FREE_HOST_SERVERS = {implementation-tools}` in `src/server/operations/host-tool-record.ts`: a tool of such a server has no record, and the gate passes it as it passes any host tool without a record. Suggestion: in `3f5ej79s`, say that the by-name row is the record only when the tool is that row's (its renderings in the channel name the tool's server), or that a server of a module in the second L3 posture has no records.",
+  "assumption": "ASSUMPTION:catalog-free-host-servers",
+  "unit": "role-context",
+  "portion": "role-context/p1-l15-l16",
+  "sent": true,
+  "patchPath": "2-1-102-to-2-1-103-role-context-3f5ej79s-get-brief-name-collides-with-m21-catalog-row-for-tool-clas.md"
+}

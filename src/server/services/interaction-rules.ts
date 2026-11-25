@@ -1,4 +1,5 @@
 import type { ChatContextType } from '../../shared/entities.js';
+import type { ImplementationRole } from '../../shared/implementations.js';
 
 /* ─────────────────── 0.2.19: domain rules per interaction type ───────────────────
  *
@@ -169,8 +170,71 @@ No chaining:
   - Reading the declared specification projects is not a consultation chain.`;
 
 /**
+ * 2.1.103 (M65 `rcs4dsha`, `mn0svltc`) — the body of `<interaction_context
+ * type="brief_implementation">`, code-snippet
+ * `szablon-interaction-context-brief-implementation` verbatim. It is a template:
+ * `{role}` and `{role_write_rule}` come from the pin of the role thread
+ * (`chat_thread.implementation_pin`), filled per turn by
+ * {@link briefImplementationRules}. The rules of each role are M65 `mn0svltc`.
+ */
+export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are the {role} of ONE step of a brief implementation run by c4s. The implementation loop, not you, decides what happens next, writes the implementation file and commits.
+
+Your step:
+  - Start with load_skill_file("brief-implementation", "modes/{role}.md") and follow it.
+  - Read what your step is about with the implementation-tools listed in <tooling>; you never pass paths or ids, the pin of this thread decides them.
+  - Read the specification only where your unit's \`read\` points.
+
+Your result:
+  - End the turn by calling submit_result exactly once with your role's result. A result that fails validation is fixed and submitted again in this same turn.
+  - A turn without an accepted submit_result is a failed step.
+
+Turn invariant:
+  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.
+  - {role_write_rule}
+  - Leave the working tree as it is when you finish; never revert changes you did not make.`;
+
+/**
+ * 2.1.103 (M65 `mn0svltc`) — the role's write rule, the `{role_write_rule}` line
+ * of the template. Only the builder changes code ("role inne niż builder
+ * niczego nie zapisują"); every role leaves the working tree as it is and never
+ * commits (the template's own lines).
+ * ASSUMPTION:brief-implementation-role-write-rule — the specification names the
+ * rule ("reguła zapisu roli pochodzi z przypięcia") but not its wording; the
+ * wording below is the implementer's, built from `mn0svltc`.
+ */
+export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES: Readonly<Record<ImplementationRole, string>> = {
+  planner: 'You write nothing: no file, no code, no git state. Your plan reaches the loop only through submit_result.',
+  builder:
+    'You change the code of your portion only, inside the code root; in a fix round, the code of the whole unit, by the open findings. Deviations from the brief go into your result, by kind and description.',
+  verifier: 'You write nothing: no file, no code, no git state. You read the unit diff and the code and judge them.',
+  reviewer: 'You write nothing: no file, no code, no git state. You read the unit diff and the code and judge them.',
+};
+
+/** The body of one role thread's `<interaction_context>`: the template filled from the pin's role. */
+export function briefImplementationRules(role: ImplementationRole): string {
+  return BRIEF_IMPLEMENTATION_RULES_TEMPLATE.replaceAll('{role_write_rule}', BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES[role]).replaceAll(
+    '{role}',
+    role,
+  );
+}
+
+/**
+ * 2.1.103 (M65 `rcs4dsha`) — the rules a turn renders: the row's, and for a
+ * thread with an implementation pin the template filled from the pin. A
+ * `brief_implementation` row reached without a pin keeps the unfilled template
+ * (the store refuses such a thread; this is never a turn's real state).
+ */
+export function interactionRulesForTurn(
+  contextType: ChatContextType,
+  pin: { role: ImplementationRole } | null | undefined,
+): string {
+  if (pin && contextType === 'brief_implementation') return briefImplementationRules(pin.role);
+  return INTERACTION_RULES[contextType];
+}
+
+/**
  * Dim 6 of the `context_type` registry, by owning module: `brief` → M21,
- * `patch` → M23, `ask` → M11, `code_reader` → M62, `chat` → none (an empty body is legitimate and emits a
+ * `patch` → M23, `ask` → M11, `code_reader` → M62, `brief_implementation` → M65, `chat` → none (an empty body is legitimate and emits a
  * self-closing block; the block itself is never omitted).
  */
 export const INTERACTION_RULES: Record<ChatContextType, string> = {
@@ -179,4 +243,6 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   patch: PATCH_RULES,
   ask: ASK_RULES,
   code_reader: CODE_READER_RULES,
+  // 2.1.103 (M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc`): the template, filled per turn from the pin.
+  brief_implementation: BRIEF_IMPLEMENTATION_RULES_TEMPLATE,
 };

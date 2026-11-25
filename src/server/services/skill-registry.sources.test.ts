@@ -214,7 +214,8 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
   it('keeps one precedence chain per scope, and a collision across scopes goes to the contextual entry', () => {
     expect(SKILL_PRECEDENCE).toEqual({
       'writing-style': ['project-rooted', 'user-project', 'project-exposed', 'user-global', 'plugin'],
-      contextual: ['plugin', 'project-rooted', 'project-exposed'],
+      // 2.1.103: the `host` registration (M37 `zscui1qz`) ranks first among contextual entries.
+      contextual: ['host', 'plugin', 'project-rooted', 'project-exposed'],
     });
     const entry = (slug: string, scope: SkillScope) => ({ slug, title: slug, description: slug, version: 1, language: 'en' as const, scope });
     writeSkill(projectRoot, 'ws');

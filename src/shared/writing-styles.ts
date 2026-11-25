@@ -12,11 +12,14 @@
  *  - `user` — a `.claude/skills` root (project or global), scanned on demand;
  *  - `plugin` — contributed by a plugin envelope;
  *  - `project-rooted` — a package of this project's `skills` root (M52);
- *  - `project-exposed` — an attached project exposed as a skill (M52).
+ *  - `project-exposed` — an attached project exposed as a skill (M52);
+ *  - `host` — 2.1.103 (M37 `zscui1qz`, M65 `1zgve19j`): the host's own package,
+ *    literals in the host's code registered by the module whose process the skill
+ *    serves (today only `brief-implementation`); read-only, never a writing style.
  *
  * `bundled` is not a source: the npm package carries no skills root.
  */
-export const SKILL_SOURCES = ['user', 'plugin', 'project-rooted', 'project-exposed'] as const;
+export const SKILL_SOURCES = ['user', 'plugin', 'project-rooted', 'project-exposed', 'host'] as const;
 
 export type SkillSource = (typeof SKILL_SOURCES)[number];
 
@@ -60,6 +63,9 @@ export const WRITING_STYLE_SOURCE_BADGE: Readonly<Record<SkillSource, string>> =
   plugin: 'plugin',
   'project-rooted': 'project skill',
   'project-exposed': 'attached project',
+  // 2.1.103 (M37 `zscui1qz`): the host source admits no writing style, so the
+  // label is never shown on a style; the map stays complete over the sources.
+  host: 'built-in',
 };
 
 /** The badge label of a style's source — read from {@link WRITING_STYLE_SOURCE_BADGE} only. */

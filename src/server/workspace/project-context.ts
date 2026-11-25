@@ -140,6 +140,13 @@ import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/proje
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
+import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
+import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
+import {
+  openThreadAndRunTurn,
+  type OpenThreadAndRunTurnInput,
+  type OpenThreadAndRunTurnResult,
+} from '../services/server-turn.js';
 import { codeRouter } from '../routes/code.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
@@ -409,6 +416,14 @@ export interface ProjectContext {
    */
   readExposedSkill: () => Promise<ExposedSkillPackage>;
   /**
+   * 2.1.103 (M05 `nue74ncb`) — "open thread and run turn": founds (or takes) a
+   * thread and runs one turn in it on the headless runtime, with no HTTP route
+   * and no client. Called by a process running in the server (the brief
+   * implementation loop, M65); the CLI never calls it. Optional so hand-built
+   * test contexts need not supply it.
+   */
+  openThreadAndRunTurn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
+  /**
    * 2.1.17 (M33 L11) — resolves once the context's fire-and-forget boot work
    * (sidebar rebuild, section/todos/link indexers' initial passes, file-version
    * and frontmatter baselines) has finished, successfully or not. Never rejects.
@@ -607,6 +622,10 @@ async function buildInner(
   // envelopes that did not load — into this project's SkillRegistry. Overlay
   // skills only on the trusted path (see `fanPluginSkills`).
   fanPluginSkills(skillRegistry, deps.pluginRegistry, overlayResult);
+  // 2.1.103 (M37 `zscui1qz`, M65 `1zgve19j`): the `host` source with the
+  // `brief-implementation` package — registered by M65, so only where M65 is
+  // mounted (`code-write`); pushed once, at the context's start.
+  if (moduleMounted(capabilities, 'M65')) registerBriefImplementationSkill(skillRegistry);
 
   // 2.1.77 (M13 L19 `pmm7cm4c`, M31 m31ctx001): without the capability
   // `entities` the set of active types is EMPTY without reading the key — no
@@ -1838,6 +1857,24 @@ async function buildInner(
     codeReader && specProjectReads
       ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId, specProjects: specProjectReads }) }
       : undefined;
+  /**
+   * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`): the
+   * `implementation-tools` factory — only where M65 is mounted (`code-write`),
+   * over the `sources` root as the code root, the brief read through M64's
+   * consented reads (`m65-requires-m64`). One fresh server per query, built
+   * from the role thread's pin.
+   */
+  const implementationTools: (ImplementationToolsFactory & { codeRoot: string }) | undefined =
+    mounted('M65') && sourcesRoot && specProjectReads
+      ? (() => {
+          const codeRoot = path.resolve(cwd, sourcesRoot.dir);
+          const sources = specProjectSources(specProjectReads);
+          return {
+            codeRoot,
+            build: ({ threadId, pin }) => buildImplementationToolsServer({ threadId, pin, codeRoot, projectId, sources }),
+          };
+        })()
+      : undefined;
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   /**
    * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`) — `run-tools`: a fresh server per
@@ -1934,6 +1971,7 @@ async function buildInner(
     specSkillTools,
     runTools,
     codeTools,
+    implementationTools,
     // 2.1.70 (M55): every runner-host record the supervisor tracks, connected or not.
     runnerHosts: runSources ? () => runSources.hosts() : undefined,
   };
@@ -2572,6 +2610,8 @@ async function buildInner(
     hasInFlightTurn: () => activeAdapters.size > 0,
     mcpSurfaceDeps,
     readExposedSkill,
+    // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
+    openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
     runProject: { projectId, git: gitService },
     ...(hasBriefs
       ? { specProjectReads: { briefs: briefService, release: { releaseService, roots: () => rootRegistry.pages() } } }

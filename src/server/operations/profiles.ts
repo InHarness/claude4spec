@@ -188,6 +188,15 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     transagentTools: false,
     runTools: false,
   },
+  // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a role thread reads the
+  // specification; only the builder writes, and only code, with built-ins.
+  brief_implementation: {
+    operationClasses: new Set<OperationClass>(['read']),
+    requiresExplicitBriefTarget: false,
+    specSkillTools: false,
+    transagentTools: false,
+    runTools: false,
+  },
 };
 
 /** An external connection that names no profile gets this one. */

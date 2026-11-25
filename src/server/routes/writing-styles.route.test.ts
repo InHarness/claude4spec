@@ -140,7 +140,8 @@ describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.
     const list = await available(app);
     const sources = new Set(list.map((s) => s.source));
     for (const s of list) expect(SKILL_SOURCES, s.slug).toContain(s.source);
-    expect([...sources].sort()).toEqual([...SKILL_SOURCES].sort());
+    // 2.1.103: `host` (M37 `zscui1qz`) admits `contextual` only, so it never delivers a style.
+    expect([...sources].sort()).toEqual(SKILL_SOURCES.filter((x) => x !== 'host').sort());
     expect(JSON.stringify(list)).not.toContain('bundled');
   });
 
@@ -263,6 +264,8 @@ describe('the style source badge map (M15 L2 `ssh0om79`, 2.1.17)', () => {
       plugin: 'plugin',
       'project-rooted': 'project skill',
       'project-exposed': 'attached project',
+      // 2.1.103: complete over the source set; `host` delivers no style, so the label is never shown.
+      host: 'built-in',
     });
     expect(Object.keys(WRITING_STYLE_SOURCE_BADGE).sort()).toEqual([...SKILL_SOURCES].sort());
     expect(new Set(Object.values(WRITING_STYLE_SOURCE_BADGE)).size).toBe(SKILL_SOURCES.length);
@@ -275,7 +278,7 @@ describe('the style source badge map (M15 L2 `ssh0om79`, 2.1.17)', () => {
     writeUserStyle('team-voice', 'Team Voice');
     writeRootedStyle('project-voice', 'Project Voice');
     const emitted = new Set((await available(app)).map((s) => s.source));
-    expect([...emitted].sort()).toEqual([...SKILL_SOURCES].sort());
+    expect([...emitted].sort()).toEqual(SKILL_SOURCES.filter((x) => x !== 'host').sort());
 
     // The two `user` registrations: a style of the project root and one of the
     // global root both come out as `source: user`, so both read `yours`.

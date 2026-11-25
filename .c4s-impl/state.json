@@ -1,5 +1,5 @@
 {
-  "iteration": 16,
+  "iteration": 21,
   "conventions": [
     {
       "label": "L1 (DB) — implementor M41",
@@ -89,7 +89,7 @@
       "units": [
         "role-context"
       ],
-      "startCommit": null
+      "startCommit": "5da3be26f728fa9f4b658c3d8ecd96a69c0c4c50"
     },
     {
       "n": 4,
@@ -764,13 +764,50 @@
         }
       ],
       "wave": 3,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "role-context/p1-l15-l16",
+          "layers": [
+            "L15",
+            "L16"
+          ],
+          "slugs": [
+            "szablon-interaction-context-brief-implementation",
+            "szablon-tooling-implementation-tools",
+            "m65-requires-m05",
+            "m65-requires-m37",
+            "m65-requires-m44",
+            "m65-requires-m48",
+            "mn0svltc",
+            "iwlvtnj7",
+            "u8q0d4zj",
+            "hjyxv7m3",
+            "pj3hrslu",
+            "8042q158",
+            "2zbutmzh",
+            "rcs4dsha",
+            "217rn60s",
+            "nue74ncb",
+            "k3gkrn09",
+            "3f5ej79s",
+            "fgehgc8h",
+            "ddj327uy",
+            "zscui1qz",
+            "uo5ybjxr"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "8706286bfea482322b61c910e37ddb4c09ef2459",
+      "baseCommit": "5da3be26f728fa9f4b658c3d8ecd96a69c0c4c50",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

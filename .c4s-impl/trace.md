@@ -9,3 +9,5 @@ implementation-tools-get-unit-diff → src/server/mcp/implementation-tools.ts
 implementation-tools-submit-result → src/server/mcp/implementation-tools.ts
 implementation-tools-validate-plan → src/server/mcp/implementation-tools.ts
 m22-requires-m65 → src/server/external-skills/local-save.ts
+szablon-interaction-context-brief-implementation → src/server/services/interaction-rules.ts
+szablon-tooling-implementation-tools → src/server/mcp/implementation-tools.ts

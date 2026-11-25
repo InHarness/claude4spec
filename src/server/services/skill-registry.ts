@@ -28,12 +28,18 @@ export type { SkillSource } from '../../shared/writing-styles.js';
  * order, one per `scope`; a source's declaration cites its rung per admitted
  * scope and never repeats the order.
  */
-export type SkillRung = 'project-rooted' | 'user-project' | 'project-exposed' | 'user-global' | 'plugin';
+export type SkillRung = 'host' | 'project-rooted' | 'user-project' | 'project-exposed' | 'user-global' | 'plugin';
 
 /** Highest rank first. A rung absent from a scope's chain cannot rank there. */
 export const SKILL_PRECEDENCE: Readonly<Record<SkillScope, readonly SkillRung[]>> = {
   'writing-style': ['project-rooted', 'user-project', 'project-exposed', 'user-global', 'plugin'],
-  contextual: ['plugin', 'project-rooted', 'project-exposed'],
+  /**
+   * 2.1.103 (M37 `zscui1qz`): `host` admits `contextual` only. ASSUMPTION:host-skill-rank —
+   * the specification gives the `host` registration no rung; it stands first, because a
+   * host package is "not editable by the project" (M37 `fgehgc8h`): no project or plugin
+   * package may shadow the instructions of a host process under the same slug.
+   */
+  contextual: ['host', 'plugin', 'project-rooted', 'project-exposed'],
 };
 
 /** How a source refreshes its metadata (declaration field `skan`). */
@@ -764,6 +770,71 @@ class PluginSkillSource implements SkillSourceRegistration {
 
   unresolved(): UnresolvedSkillSlug[] {
     return Array.from(this.unloaded.values()).filter((u) => !this.meta.has(u.slug));
+  }
+}
+
+/** One package of the host's own (M37 `fgehgc8h`, carrier "Paczka hosta"): literals in the host's code. */
+export interface HostSkillPackage {
+  slug: string;
+  title: string;
+  description: string;
+  version: number;
+  language: 'en' | 'pl';
+  /** `contextTypes` from the declaration in code. */
+  contextTypes: readonly string[];
+  /** `SKILL.md` body, without frontmatter. */
+  content: string;
+  /** Subfiles, POSIX-relative to the package (e.g. `modes/builder.md`). */
+  files: Readonly<Record<string, string>>;
+}
+
+/**
+ * 2.1.103 (M37 `zscui1qz`, `fgehgc8h`, `ddj327uy`) — the `host` registration
+ * (`source: "host"`), declared by the module that brings the process the skill
+ * serves (M65 for `brief-implementation`): admits `contextual` only, not
+ * writable, scan push at process start (the packages are handed to the
+ * constructor and never change), file read from memory — body without
+ * frontmatter, no `hash`, no manifest limit. `contextTypes` comes from the
+ * declaration in code, never from a frontmatter.
+ */
+export class HostSkillSource implements SkillSourceRegistration {
+  readonly name = 'host';
+  readonly source = 'host' as const;
+  readonly scopes = ['contextual'] as const;
+  readonly rank = { contextual: 'host' } as const;
+  readonly writable = false;
+  readonly scan = 'push' as const;
+
+  private readonly meta: SkillMetadata[];
+  private readonly bodies = new Map<string, SkillFileRead>();
+
+  constructor(packages: readonly HostSkillPackage[]) {
+    this.meta = packages.map((p) => ({
+      slug: p.slug,
+      title: p.title,
+      description: p.description,
+      version: p.version,
+      language: p.language,
+      scope: 'contextual' as const,
+      source: 'host' as const,
+      contextTypes: [...p.contextTypes],
+      path: '',
+    }));
+    for (const p of packages) this.bodies.set(p.slug, { content: p.content.trimStart(), files: toPackageFiles({ ...p.files }) });
+  }
+
+  list(): SkillSourceScan {
+    return { entries: this.meta.map((m) => ({ ...m, contextTypes: [...(m.contextTypes ?? [])] })), skipped: [] };
+  }
+
+  read(metadata: SkillMetadata): SkillFileRead {
+    const body = this.bodies.get(metadata.slug);
+    if (!body) throw new Error(`SkillRegistry.resolve: host skill "${metadata.slug}" has no body`);
+    return body;
+  }
+
+  unresolved(): UnresolvedSkillSlug[] {
+    return [];
   }
 }
 

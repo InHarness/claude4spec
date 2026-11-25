@@ -768,8 +768,11 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * 0.1.79 'ask' = read-only peer-consult thread. Forced plan-mode every turn
  * (the 'file-write' + 'shell' deny-groups); answers without ever mutating its own spec. No
  * brief_path/patch_path; created via POST /api/threads with context_type='ask'.
+ * 2.1.103 'brief_implementation' = a role thread of a brief implementation (M65
+ * `pj3hrslu`): founded only by the implementation loop, pinned through
+ * `chat_thread.implementation_pin`; exists only with the capability `code-write`.
  */
-export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader';
+export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader' | 'brief_implementation';
 
 /**
  * 2.1.89 (dto `chat-thread`, M53 `fpo8oq66`) — the plan-mode posture of the

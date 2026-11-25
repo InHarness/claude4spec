@@ -15,6 +15,10 @@ import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { ChatContextType } from '../../../shared/entities.js';
 import type { OperationClass } from '../../operations/catalog.js';
 import type { PromptCompositionDecl } from '../system-prompt/types.js';
+import type { ImplementationRole } from '../../../shared/implementations.js';
+
+/** One posture of the `Grupy wbudowane` column: `—`, `wszystkie` or a set. */
+export type BuiltinGroupsPosture = 'none' | 'all' | readonly ToolGroup[];
 
 /** `Wejście` — the ways a thread of this value comes into being. */
 export type ContextTypeEntryPoint = 'default' | 'new-thread' | 'consultation';
@@ -69,8 +73,13 @@ export interface ContextTypeRow {
    * included) or a set. Only tightens: the turn unions it with the project
    * setting and the plan preset. A row whose `subagent` is not null keeps
    * `delegation` — neither `'all'` nor a set naming it (M44 `8rnqx0vu`).
+   *
+   * 2.1.103 (M44 `k3gkrn09`, M65 `pj3hrslu`): `{ byPinRole }` — the one value
+   * whose built-in groups branch on the `role` field of the thread's
+   * implementation pin, not on the value alone (`brief_implementation`, the
+   * exception named in its own row). A turn without a pin gets `'all'`.
    */
-  builtinGroups: 'none' | 'all' | readonly ToolGroup[];
+  builtinGroups: BuiltinGroupsPosture | { byPinRole: Readonly<Record<ImplementationRole, BuiltinGroupsPosture>> };
   /** `Klasy operacji` — the classes the turn's profile gate admits. */
   operationClasses: 'all' | readonly OperationClass[];
   /**
@@ -87,7 +96,7 @@ export interface ContextTypeRow {
   /** `Kompozycja` — `'default'` or the contributor's own recipe. */
   promptComposition: PromptCompositionDecl;
   /** `Wątek` — the thread column carrying the artifact reference, or `null` (`—`). */
-  threadArtifact: 'plan_path' | 'brief_path' | 'patch_path' | null;
+  threadArtifact: 'plan_path' | 'brief_path' | 'patch_path' | 'implementation_pin' | null;
 }
 
 /** Every capability the row needs to exist in a project: the module's plus its own. */
