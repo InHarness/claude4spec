@@ -57,7 +57,7 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
 };
 
 export const RUN_REMOTE_DESCRIPTION =
-  'Starts a Run on a runner host: an agent turn over the specification of the whole workspace, executed on a remote machine. Use it when the user asks to execute a plan (or a prompt) remotely (Remote execution), or when the user asks to continue a Run that did not finish its work. The call returns as soon as the host accepts the Run; it does not wait for the Run to finish. The result reaches the master only as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.';
+  'Starts a Run on a runner host: an agent turn over the specification of the Run\'s project, reading the workspace composition, executed on a remote machine. Use it when the user asks to execute a plan (or a prompt) remotely (Remote execution), or when the user asks to continue a Run that did not finish its work. The call returns as soon as the host accepts the Run; it does not wait for the Run to finish. The result reaches the master only as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.';
 
 export const RUN_REMOTE_SUMMARY =
-  "Zleca Run na hoście runnera — turę agenta nad specyfikacją całego workspace'u na zdalnej maszynie — i wraca, zanim Run się skończy.";
+  "Zleca Run na hoście runnera — turę agenta nad specyfikacją projektu Runu, czytającą skład workspace'u, na zdalnej maszynie — i wraca, zanim Run się skończy.";

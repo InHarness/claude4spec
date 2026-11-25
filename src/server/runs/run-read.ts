@@ -160,11 +160,28 @@ export const KNOWN_RUN_STATES: ReadonlySet<string> = new Set(['queued', 'prepari
 /** The record file inside the Run's record directory (`c4s-runner` dto `run-record`). */
 export const RUN_RECORD_FILE = 'run.json';
 
+/**
+ * 2.1.106 (M55 `0e8792bl`, M63 `wg5976ia`) — one plan proposal of a Run's handoff
+ * (`c4s-runner` dto `run-handoff`, field `planProposals`): a plan the Run wanted to
+ * create or change and did not write. The master does not carry it out.
+ */
+export interface RunPlanProposal {
+  projectId: string;
+  kind: 'create' | 'update';
+  /** Present with `update` only. */
+  path?: string;
+  title: string;
+  content: string;
+  reason: string;
+}
+
 export interface RunHandoff {
   summary: string;
   decisions: string[];
   conflicts: string[];
   commits: string[];
+  /** 2.1.106: the handoff's plan proposals, as the runner gives them; absent when the handoff carries none. */
+  planProposals?: RunPlanProposal[];
 }
 
 /** The Run as both operations report it — no logs, no other runner field. */
@@ -287,7 +304,39 @@ function isObject(v: unknown): v is Record<string, unknown> {
 function pickHandoff(v: unknown): RunHandoff | undefined {
   if (!isObject(v) || typeof v.summary !== 'string') return undefined;
   const strings = (a: unknown): string[] => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : []);
-  return { summary: v.summary, decisions: strings(v.decisions), conflicts: strings(v.conflicts), commits: strings(v.commits) };
+  const handoff: RunHandoff = {
+    summary: v.summary,
+    decisions: strings(v.decisions),
+    conflicts: strings(v.conflicts),
+    commits: strings(v.commits),
+  };
+  const proposals = pickPlanProposals(v.planProposals);
+  if (proposals) handoff.planProposals = proposals;
+  return handoff;
+}
+
+/**
+ * 2.1.106 (M55 `0e8792bl`: `get_run` gives the plan proposals in the handoff) — the
+ * handoff's `planProposals`, item by item in the DTO's shape. An absent or empty list
+ * means no proposal (the DTO: an empty list means the same as no field), so it is left
+ * out; an item not of the shape is dropped rather than reported half-read.
+ */
+function pickPlanProposals(v: unknown): RunPlanProposal[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: RunPlanProposal[] = [];
+  for (const item of v) {
+    if (!isObject(item)) continue;
+    const { projectId, kind, path, title, content, reason } = item;
+    if (typeof projectId !== 'string' || typeof title !== 'string' || typeof content !== 'string' || typeof reason !== 'string') continue;
+    if (kind !== 'create' && kind !== 'update') continue;
+    const proposal: RunPlanProposal = { projectId, kind, title, content, reason };
+    if (kind === 'update') {
+      if (typeof path !== 'string') continue;
+      proposal.path = path;
+    }
+    out.push(proposal);
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /** `h6qxem12`: an unknown reason is reported as the general outcome — the reason is left out. */

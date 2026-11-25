@@ -30,8 +30,8 @@ describe('agent definition "plan-execution" (M63)', () => {
     expect(Object.hasOwn(RUN_AGENT_DEFINITIONS, 'shadow')).toBe(false);
   });
 
-  it('[section:qmdm7jz1] is version 7 (2.1.101) and carries the minimal c4s version only', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[section:qmdm7jz1] is version 9 (2.1.106) and carries the minimal c4s version only', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(PLAN_EXECUTION_AGENT.minC4sVersion).toBe(PLAN_EXECUTION_MIN_C4S_VERSION);
     expect(Object.keys(PLAN_EXECUTION_AGENT).sort()).toEqual(['content', 'minC4sVersion', 'name', 'version']);
   });
@@ -69,13 +69,13 @@ describe('agent definition "plan-execution" (M63)', () => {
 
 /**
  * M63 "Wersja bieżąca" `qmdm7jz1` (until 2.1.91 M55 `nosqcr6z`, `41d3hcq3`; 2.1.68; 2.1.74: v5; 2.1.97: v6;
- * 2.1.101: v7) — the human-decision operations by name, and the minimal c4s
+ * 2.1.101: v7; 2.1.106: v9, the list unchanged) — the human-decision operations by name, and the minimal c4s
  * version. v7 is v6's list without `mark_plan_applied` and
  * `mark_brief_implemented`, which left the catalog (M43 `rp99fpc1`); v6 was v5's
  * list with `reject_shadow`, which joined it; v5 was v4's list without
  * `mark_patch_applied`, which left it.
  */
-describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
+describe('agent definition "plan-execution" v9 (M63 Wersja bieżąca)', () => {
   const content = PLAN_EXECUTION_AGENT.content;
   const lines = content.split('\n');
   const planCommand = lines.find((l) => l.startsWith('- With a plan:'))!.split('`')[1]!;
@@ -92,7 +92,7 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
   // 2.1.101 — the v6 criterion that forbade release_create AND mark_plan_applied is
   // deprecated; the two criteria below split it, with mark_plan_applied inverted.
   it('[ac:ac-tresc-definicji-plan-execution-wymien-2] the content names release_create as an operation the c4s turn does not perform', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(forbiddenIn(rule)).toContain('release_create');
     // The instruction the c4s turn receives forbids it by name, in both forms of the call.
     for (const command of [planCommand, promptCommand]) {
@@ -105,7 +105,7 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
   });
 
   it('[ac:ac-tresc-definicji-plan-execution-nie-wy] the content does not name mark_plan_applied among the operations the c4s turn does not perform', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS).not.toContain('mark_plan_applied');
     expect(forbiddenIn(rule)).not.toContain('mark_plan_applied');
     for (const command of [planCommand, promptCommand]) {
@@ -122,7 +122,7 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
   });
 
   it('[ac:ac-tresc-definicji-plan-execution-kaze-t] the content tells the c4s turn to mark the plan as applied once it has executed it in full', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     // In the instruction the plan turn receives, after the forbidden list, as its last step.
     const marking = planCommand.split(/end the turn with a question\./)[1]!;
     expect(marking).toMatch(/When you have executed the plan in full, mark it as applied with mark_plan_applied as the last step\./);
@@ -130,8 +130,8 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
     expect(promptCommand).not.toMatch(/mark_plan_applied/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-v3-kaz] the v7 content ends the Run with an entry in `conflicts` when the turn asks about a human-decision operation', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[ac:ac-tresc-definicji-plan-execution-v3-kaz] the v9 content ends the Run with an entry in `conflicts` when the turn asks about a human-decision operation', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     const question = lines.find((l) => l.includes('ends with a question about an operation of the list above'))!;
     expect(question).toBeDefined();
     expect(question).toMatch(/do not continue the thread/);
@@ -153,8 +153,8 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
     }
   });
 
-  it('[section:qmdm7jz1] [section:nosqcr6z] v7 names release_create, release_restore, release_update, accept_shadow, reject_shadow and delete_thread — mark_plan_applied, mark_brief_implemented and mark_patch_applied no longer', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[section:qmdm7jz1] [section:nosqcr6z] v9 names release_create, release_restore, release_update, accept_shadow, reject_shadow and delete_thread — mark_plan_applied, mark_brief_implemented and mark_patch_applied no longer', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect([...PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS]).toEqual([
       'release_create',
       'release_restore',
@@ -178,8 +178,8 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
     }
   });
 
-  it('[ac:ac-minimalna-wersja-c4s-definicji-plan-e] the minimal c4s version of v7 is a release containing `c4s register-home`', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[ac:ac-minimalna-wersja-c4s-definicji-plan-e] the minimal c4s version of v9 is a release containing `c4s register-home`', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
     // `register-home` (and `confirm-skill-uses`) are registered commands of this c4s.
     expect(registerHomeCommand.name).toBe('register-home');
@@ -192,8 +192,8 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
     expect(PLAN_EXECUTION_MIN_C4S_VERSION).toBe('2.1.67');
   });
 
-  it('[ac:ac-minimalna-wersja-c4s-definicji-plan-e-2] the minimal c4s version of v7 is a release in which the `c4s agent --plan` turn offers the agent mark_plan_applied', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[ac:ac-minimalna-wersja-c4s-definicji-plan-e-2] the minimal c4s version of v9 is a release in which the `c4s agent --plan` turn offers the agent mark_plan_applied', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
     // `c4s agent --plan` opens a thread of the default value, `chat` (no `--ct` goes with it)…
     const agentCommand = fs.readFileSync(path.join(appRoot, 'src/bin/c4s/commands/agent.ts'), 'utf8');
@@ -213,45 +213,45 @@ describe('agent definition "plan-execution" v7 (M63 Wersja bieżąca)', () => {
   });
 });
 
-/** M63 `6nyj9gs2` "Granice zapisu" and `41d3hcq3` "Handoff o oznaczeniu" (2.1.101, v7) — the plan file, the brief files and the handoff. */
-describe('agent definition "plan-execution" v7 — plan file, brief files and the handoff (M63)', () => {
+/** M63 `6nyj9gs2` "Granice zapisu" and `41d3hcq3` "Handoff o oznaczeniu" (2.1.101, v7; 2.1.106, v9: the input plan file) — the plan file, the brief files and the handoff. */
+describe('agent definition "plan-execution" v9 — plan file, brief files and the handoff (M63)', () => {
   const lines = PLAN_EXECUTION_AGENT.content.split('\n');
   const start = lines.findIndex((l) => l === 'Write boundaries:');
   const end = lines.findIndex((l, i) => i > start && l === '');
   const boundaries = lines.slice(start, end);
-  const planFile = boundaries.find((l) => l.startsWith('- From the plan file'))!;
+  const planFile = boundaries.find((l) => l.startsWith('- From the input plan file'))!;
   const flagCondition = boundaries.find((l) => l.startsWith('- Commit the change of `applied` only when'))!;
 
-  it('[ac:ac-tresc-definicji-plan-execution-pozwal] the content allows committing from the plan file only the change of the field `applied`', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[ac:ac-tresc-definicji-plan-execution-pozwal] the content allows committing from the input plan file only the change of the field `applied`', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(start).toBeGreaterThan(-1);
-    expect(planFile).toMatch(/^- From the plan file, commit only the change of the field `applied` to `true`\./);
+    expect(planFile).toMatch(/^- From the input plan file, commit only the change of the field `applied` to `true`\./);
     expect(planFile).toMatch(/Leave out every other change of that file, the anchors the c4s server injected among them/);
   });
 
   it('[ac:ac-tresc-definicji-plan-execution-zabran] the content forbids committing the change of `applied` with a `partial` handoff', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(flagCondition).toMatch(/only when the handoff is not `partial`/);
     expect(flagCondition).toMatch(/do not commit it with a `partial` handoff/);
   });
 
   it('[ac:ac-tresc-definicji-plan-execution-zabran-2] the content forbids committing the change of `applied` with a non-empty `conflicts`', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(flagCondition).toMatch(/its `conflicts` is empty/);
     expect(flagCondition).toMatch(/do not commit it with a non-empty `conflicts`/);
   });
 
   it('[ac:ac-tresc-definicji-plan-execution-zabran-3] the content forbids committing a change of a brief file', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     const brief = boundaries.find((l) => l.includes('brief file'))!;
     expect(brief).toMatch(/^- Do not commit any change of a brief file/);
     expect(brief).toMatch(/does not implement a brief/);
     // A shadow carrying only the plan's flag is not listed; the plan stays unmarked.
-    expect(boundaries.some((l) => /only change is the plan's flag does not reach the list of shadows; the plan then stays unmarked/.test(l))).toBe(true);
+    expect(boundaries.some((l) => /only change is the input plan's flag does not reach the list of shadows; the plan then stays unmarked/.test(l))).toBe(true);
   });
 
   it('[ac:ac-podsumowanie-handoffu-runu-ktory-ozna] the content makes the handoff summary of a Run that marked the plan say the plan was marked as applied', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     const hStart = lines.findIndex((l) => l === 'Handoff:');
     expect(hStart).toBeGreaterThan(-1);
     const handoff = lines.slice(hStart);
@@ -262,16 +262,16 @@ describe('agent definition "plan-execution" v7 — plan file, brief files and th
   });
 });
 
-/** M63 (until 2.1.91 M55 `fmzjz3kn`; 2.1.68, unchanged in v5, v6 and v7) — the obligations of a continuation Run. */
-describe('agent definition "plan-execution" v7 — continuation Run (M63)', () => {
+/** M63 (until 2.1.91 M55 `fmzjz3kn`; 2.1.68, unchanged in v5, v6, v7 and v9) — the obligations of a continuation Run. */
+describe('agent definition "plan-execution" v9 — continuation Run (M63)', () => {
   const content = PLAN_EXECUTION_AGENT.content;
   const lines = content.split('\n');
   const start = lines.findIndex((l) => l.startsWith('Continuation Run'));
   const end = lines.findIndex((l, i) => i > start && l === '');
   const section = lines.slice(start, end);
 
-  it('[ac:ac-tresc-definicji-plan-execution-v4-kaz-2] the v7 content, under `continuation`, reads the parent\'s history as `git log <continuation.parentBaseSha>..HEAD`', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[ac:ac-tresc-definicji-plan-execution-v4-kaz-2] the v9 content, under `continuation`, reads the parent\'s history as `git log <continuation.parentBaseSha>..HEAD`', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(start).toBeGreaterThan(-1);
     expect(section[0]).toMatch(/when the Run context carries `continuation`/);
     const history = section.find((l) => l.includes('the parent\'s history'))!;
@@ -284,8 +284,8 @@ describe('agent definition "plan-execution" v7 — continuation Run (M63)', () =
     expect(noHandoff).toMatch(/only from `git log <continuation\.parentBaseSha>\.\.HEAD`/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-v4-kaz] the v7 content, under `continuation`, does not repeat the points the parent already did', () => {
-    expect(PLAN_EXECUTION_AGENT.version).toBe('7');
+  it('[ac:ac-tresc-definicji-plan-execution-v4-kaz] the v9 content, under `continuation`, does not repeat the points the parent already did', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(start).toBeGreaterThan(-1);
     const next = section.find((l) => l.includes('Carry out the rest of the plan'))!;
     expect(next).toMatch(/the rest of the plan and the continuation instruction/);
@@ -294,5 +294,103 @@ describe('agent definition "plan-execution" v7 — continuation Run (M63)', () =
     const conflicts = section.find((l) => l.includes('parent\'s `conflicts`'))!;
     expect(conflicts).toMatch(/only when the continuation instruction resolves it; otherwise move it into your own `conflicts`/);
     expect(section.some((l) => /Do not change the records of other Runs/.test(l))).toBe(true);
+  });
+});
+
+/**
+ * M63 2.1.106 (v9) — the write scope of the Run's project (`6nyj9gs2` "Zakres", "Warunek flagi",
+ * "Inne plany"), the turn's instruction on plans and other projects (`z9uzcvp9`), the held point of
+ * the plan written into `planProposals` (`wg5976ia`) and the handoff summary naming it (`dbyg1mn8`).
+ */
+describe('agent definition "plan-execution" v9 — the Run\'s project as the write scope, plan proposals (M63)', () => {
+  const content = PLAN_EXECUTION_AGENT.content;
+  const lines = content.split('\n');
+  const planCommand = lines.find((l) => l.startsWith('- With a plan:'))!.split('`')[1]!;
+  const promptLine = lines.find((l) => l.startsWith('- With a prompt:'))!;
+  const start = lines.findIndex((l) => l === 'Write boundaries:');
+  const end = lines.findIndex((l, i) => i > start && l === '');
+  const boundaries = lines.slice(start, end);
+  const scope = boundaries.find((l) => l.startsWith('- Commit only changes in the specification roots'))!;
+  const flagCondition = boundaries.find((l) => l.startsWith('- Commit the change of `applied` only when'))!;
+  const otherPlans = boundaries.find((l) => l.startsWith('- Do not create, change or commit any other plan file'))!;
+  const proposalQuestion = lines.find((l) => l.includes('ends with a question about a plan or about writing in another project'))!;
+
+  it('[section:l4yoyjfp] the Run Agent works over the specification of the Run\'s project and reads the workspace composition — no longer the whole workspace', () => {
+    expect(lines[0]).toMatch(/over the specification of the Run's project, reading the workspace composition/);
+    expect(content).not.toMatch(/specification of the whole workspace/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-4] the content forbids committing a file outside the spec roots of the Run\'s project without the plans root, except the input plan\'s flag and the own Run record directory', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(scope).toBeDefined();
+    expect(scope).toMatch(/^- Commit only changes in the specification roots of the Run's project \(without the plans root and without the briefs root\)/);
+    expect(scope).toMatch(/the flag of the input plan file and the directory of your own Run's record\./);
+    expect(scope).toMatch(/Do not commit any other file\./);
+    expect(scope).toMatch(/Never commit a file of another project of the workspace, even when the checkout holds it/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-5] the content forbids the c4s turn to create plans', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    // In the instruction the plan turn receives.
+    expect(planCommand).toMatch(/Do not create plans,/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-6] the content forbids the c4s turn to change plans other than the input plan', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(planCommand).toMatch(/do not change plans other than the input plan/);
+    // The input plan itself is never the subject of a proposed change.
+    expect(planCommand).toMatch(/the input plan is never the subject of a proposed change/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-8] the content forbids the c4s turn to ask another project through ask for a change', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(planCommand).toMatch(/do not write anything in another project and do not ask another project through ask for a change/);
+    // When a point of the plan needs it, the turn ends with a question naming the target project and the full proposed plan.
+    expect(planCommand).toMatch(/when a point of the plan needs that, end the turn with a question naming the target project and the full content of the proposed plan/);
+    // The prompt turn gets no such instruction: only the accept of the shadow enforces its scope.
+    expect(promptLine.split('`')[1]).not.toMatch(/another project/);
+    expect(promptLine).toMatch(/does not get the instruction about plans and other projects: its scope is enforced only by the accept of the shadow/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-7] the content forbids committing the flag `applied` of a plan other than the input plan', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(otherPlans).toBeDefined();
+    expect(otherPlans).toMatch(/^- Do not create, change or commit any other plan file in any project, its flag `applied` included/);
+    expect(otherPlans).toMatch(/do not commit the flag `applied` of a plan other than the input plan\./);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-9] the content forbids committing a plan file the c4s turn left in the checkout', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(otherPlans).toMatch(/Do not commit a plan file the c4s turn left in the checkout \(for example through ask at a peer\)/);
+    expect(otherPlans).toMatch(/report it as a proposal in `planProposals` of the handoff instead/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-zabran-10] the content forbids committing the flag `applied` with a non-empty `planProposals` of the handoff', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(flagCondition).toMatch(/only when the handoff is not `partial`, its `conflicts` is empty and its `planProposals` is empty/);
+    expect(flagCondition).toMatch(/do not commit it with a non-empty `planProposals`/);
+  });
+
+  it('[ac:ac-tresc-definicji-plan-execution-kaze-w-2] the content tells the Run Agent to write the proposed plan into the field `planProposals` of the handoff', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    expect(proposalQuestion).toBeDefined();
+    expect(proposalQuestion).toMatch(/do not continue the thread: hold that point of the plan/);
+    expect(proposalQuestion).toMatch(/write the proposed plan into the field `planProposals` of the handoff/);
+    // The proposal's shape (`c4s-runner` dto `run-handoff`, field `planProposals`).
+    expect(proposalQuestion).toMatch(/the target project `projectId`, `kind` \(`create` or `update`, with `path` for `update`\), `title`, the full `content` and `reason`/);
+    expect(proposalQuestion).toMatch(/A non-empty `planProposals` blocks the commit of the plan's flag/);
+    // The removed rule: such a point no longer goes into `conflicts` with the plan's content.
+    expect(proposalQuestion).not.toMatch(/`conflicts`/);
+    expect(proposalQuestion).not.toMatch(/--thread/);
+  });
+
+  it('[ac:ac-podsumowanie-handoffu-runu-z-wstrzyma] the content makes the handoff summary of a Run with a held plan proposal name that proposal', () => {
+    expect(PLAN_EXECUTION_AGENT.version).toBe('9');
+    const hStart = lines.findIndex((l) => l === 'Handoff:');
+    expect(hStart).toBeGreaterThan(-1);
+    const held = lines.slice(hStart).find((l) => l.includes('held a point of the plan'))!;
+    expect(held).toMatch(/^- When the Run held a point of the plan with a proposed plan, the summary of the handoff names that proposal/);
+    expect(held).toMatch(/its content is in the field `planProposals`/);
+    expect(held).toMatch(/which the human reviews when comparing the shadow and which get_run also gives in the thread that ordered the Run/);
   });
 });

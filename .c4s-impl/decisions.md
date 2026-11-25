@@ -22,3 +22,8 @@
 ## setup — briefs
 - After this brief is marked implemented, `2-1-103-to-2-1-105.md` is marked implemented too, because window 2.1.103→2.1.106 covers it (the user's decision at setup).
 - Baseline at c738ccb24: `npm run typecheck` green; `npm run typecheck:test` 446 pre-existing `error TS` lines.
+
+## u2-run-write-scope — implementer
+- `plan-execution` goes 7 → 9 directly, as M63 `qmdm7jz1` at 2.1.106 states; no v8 existed in code.
+- `get_run` passes `planProposals` of the handoff (`c4s-runner` dto `run-handoff`) item by item in the DTO's shape; an empty list is left out (the DTO: same as no field), a malformed item is dropped. Read from both the host answer and the Run record.
+- The turn's instruction (plan form) names "ask" without backticks: the definition's command sits inside a backtick span, and existing tests read it as `split('`')[1]`.

@@ -18,7 +18,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'run-tools',
     name: 'run_remote',
     description:
-      'Starts a Run on a runner host: an agent turn over the specification of the whole workspace, executed on a remote machine. Use it when the user asks to execute a plan (or a prompt) remotely (Remote execution), or when the user asks to continue a Run that did not finish its work. The call returns as soon as the host accepts the Run; it does not wait for the Run to finish. The result reaches the master only as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.',
+      'Starts a Run on a runner host: an agent turn over the specification of the Run\'s project, reading the workspace composition, executed on a remote machine. Use it when the user asks to execute a plan (or a prompt) remotely (Remote execution), or when the user asks to continue a Run that did not finish its work. The call returns as soon as the host accepts the Run; it does not wait for the Run to finish. The result reaches the master only as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.',
     params: [
       {
         name: 'planPath',
@@ -377,6 +377,71 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     expect(unknown).not.toHaveProperty('reasonHint');
   });
 
+  it('[ac:ac-get-run-runu-z-propozycjami-planow-w] get_run of a Run whose handoff carries plan proposals returns them in the handoff — from the host and from the Run record', async () => {
+    // `c4s-runner` dto `run-handoff`, field `planProposals`: a `create` without `path`, an `update` with it.
+    const planProposals = [
+      {
+        projectId: 'docs',
+        kind: 'create',
+        title: 'Eksport do CSV',
+        content: '# Eksport do CSV\n\n## Intencja\n\nUżytkownik eksportuje listę zamówień do pliku CSV.\n',
+        reason: 'Wpis 6 planu `p1.md` wymaga osobnego planu dla eksportu CSV.',
+      },
+      {
+        projectId: 'app',
+        kind: 'update',
+        path: 'p2.md',
+        title: 'Import',
+        content: '# Import\n\nCała nowa treść.\n',
+        reason: 'Wpis 3 planu `p1.md` zmienia zakres planu importu.',
+      },
+    ];
+    const handoff = {
+      outcome: 'partial',
+      summary: 'Wykonano wpisy 1–5 z 6; wpis 6 wstrzymany — propozycja planu „Eksport do CSV” jest w `planProposals`.',
+      decisions: [],
+      conflicts: [],
+      commits: [],
+      planProposals,
+    };
+    fx.registry.insert({ runId: RUN, hostId: 'h_a' });
+    stub.reply = () => ({
+      status: 200,
+      body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'partial', resultRef: `refs/runs/${RUN}/work`, handoff },
+    });
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    const fromHost = await call(client, { runId: RUN }, 'get_run');
+    expect(fromHost.isError).toBe(false);
+    expect(fromHost.body.source).toBe('host');
+    const hostHandoff = fromHost.body.handoff as Record<string, unknown>;
+    expect(hostHandoff.planProposals).toEqual(planProposals);
+    expect(hostHandoff.summary).toBe(handoff.summary);
+    // A `create` carries no `path`.
+    expect((hostHandoff.planProposals as Array<Record<string, unknown>>)[0]).not.toHaveProperty('path');
+
+    // The same from the Run record in git, once the runner no longer knows the Run.
+    stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'runner: run_not_found' } });
+    await fx.pushRunRecord(RUN, {
+      runId: RUN,
+      hostId: 'h_a',
+      outcome: 'partial',
+      input: { kind: 'plan', projectId: 'app', path: 'p1.md' },
+      handoff,
+    });
+    const fromRecord = await call(client, { runId: RUN }, 'get_run');
+    expect(fromRecord.isError).toBe(false);
+    expect(fromRecord.body.source).toBe('record');
+    expect((fromRecord.body.handoff as Record<string, unknown>).planProposals).toEqual(planProposals);
+
+    // A handoff without proposals (or with an empty list — the same per the DTO) carries no `planProposals`.
+    stub.reply = () => ({
+      status: 200,
+      body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'done', handoff: { ...handoff, outcome: 'done', planProposals: [] } },
+    });
+    const none = await call(client, { runId: RUN }, 'get_run');
+    expect(none.body.handoff).not.toHaveProperty('planProposals');
+  });
+
   it('[entity:run-tools-cancel-run] lists cancel_run with the record\'s name, description, one required string `runId` and the hints destructiveHint, idempotentHint and openWorldHint true', async () => {
     const { client, server } = await connectTo(fx.deps(), fx.readDeps())();
     expectToolMatchesToolRecord(server.tools.find((t) => t.name === 'cancel_run'), RUN_TOOL_RECORDS['run-tools-cancel-run']!);
@@ -506,7 +571,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
       RUN_TOOL_RECORDS,
     );
     expect(op.summary).toBe(
-      "Zleca Run na hoście runnera — turę agenta nad specyfikacją całego workspace'u na zdalnej maszynie — i wraca, zanim Run się skończy.",
+      "Zleca Run na hoście runnera — turę agenta nad specyfikacją projektu Runu, czytającą skład workspace'u, na zdalnej maszynie — i wraca, zanim Run się skończy.",
     );
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     // The row's input is the tool's wire contract.

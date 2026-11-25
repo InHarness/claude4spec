@@ -1,5 +1,5 @@
 {
-  "iteration": 7,
+  "iteration": 10,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -366,15 +366,44 @@
       "dependsOn": [],
       "jobs": [],
       "wave": 1,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u2-run-write-scope/p1-l3-l4",
+          "layers": [
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "run-tools-run-remote",
+            "run-remote",
+            "ac-tresc-definicji-plan-execution-kaze-w-2",
+            "ac-tresc-definicji-plan-execution-pozwal",
+            "ac-tresc-definicji-plan-execution-zabran-4",
+            "ac-tresc-definicji-plan-execution-zabran-5",
+            "ac-tresc-definicji-plan-execution-zabran-6",
+            "ac-tresc-definicji-plan-execution-zabran-7",
+            "ac-tresc-definicji-plan-execution-zabran-8",
+            "ac-tresc-definicji-plan-execution-zabran-9",
+            "ac-tresc-definicji-plan-execution-zabran-10",
+            "ac-podsumowanie-handoffu-runu-z-wstrzyma",
+            "ac-get-run-runu-z-propozycjami-planow-w"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "5c4a0face0ab7681bb7557d95a019ba0e7e96bf0",
+      "baseCommit": "5c4a0face0ab7681bb7557d95a019ba0e7e96bf0",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 1
+      },
+      "lastBlocking": 0
     },
     {
       "id": "u3-accept-entry-plan-flag",

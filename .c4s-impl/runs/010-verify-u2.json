@@ -1,0 +1,99 @@
+{
+  "role": "verifier",
+  "scope": {
+    "kind": "unit",
+    "id": "u2-run-write-scope"
+  },
+  "release": "2.1.106",
+  "rows": [
+    {
+      "slug": "run-tools-run-remote",
+      "level": 1,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "run-remote",
+      "level": 1,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-kaze-w-2",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-pozwal",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-4",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-5",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-6",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-7",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-8",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-9",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-tresc-definicji-plan-execution-zabran-10",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-podsumowanie-handoffu-runu-z-wstrzyma",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "ac-get-run-runu-z-propozycjami-planow-w",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    },
+    {
+      "slug": "goal:u2-run-write-scope",
+      "level": 2,
+      "status": "covered",
+      "evidence": "see unit verifier run 2026-11-26"
+    }
+  ],
+  "suite": {
+    "command": "npm run typecheck && npm run typecheck:test (diff)",
+    "exitCode": 0,
+    "summary": "typecheck clean; typecheck:test 446 = baseline"
+  }
+}

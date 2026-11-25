@@ -36,8 +36,9 @@
  * OPERATION in three forms — a child turn ordered from inside a turn
  * (`run_turn`), a peer's turn in the peer's project (`ask`), and a **Run on a
  * runner host** (`run_remote`, with its reads `get_run` / `cancel_run`): an
- * agent turn over the whole workspace's specification, executed on a remote
- * host and ordered from inside a turn. A turn the caller holds in its own
+ * agent turn over the specification of the Run's project, reading the
+ * workspace composition (2.1.106; until then the whole workspace's
+ * specification), executed on a remote host and ordered from inside a turn. A turn the caller holds in its own
  * top-level thread has no row. Git under a Run does not take the order out of
  * the catalog: ordering a Run may commit and push the plan file before the Run
  * starts, but that commit and push are an effect of a lower layer — the

@@ -37,7 +37,7 @@ export const PLAN_EXECUTION_MIN_C4S_VERSION = '2.1.67';
 
 /**
  * M63 "Wersja bieżąca" (until 2.1.91 M55 `nosqcr6z`) — the operations of the human-decision catalog (M43
- * `rp99fpc1`, tag `decyzja-czlowieka`) as they stand at version `7` (2.1.101:
+ * `rp99fpc1`, tag `decyzja-czlowieka`) as they stand at version `9` (2.1.106: version `7`'s list unchanged; 2.1.101, version `7`:
  * version `6`'s list without `mark_plan_applied` and `mark_brief_implemented`,
  * which left the catalog; 2.1.97, version `6`:
  * version `5`'s list with `reject_shadow`, which joined the catalog; 2.1.74,
@@ -64,24 +64,30 @@ export const PLAN_EXECUTION_AGENT: RunAgentDefinition = Object.freeze({
   // 2.1.97 (M63 `qmdm7jz1`) — 5 → 6: the catalog gained `reject_shadow`.
   // 2.1.101 (M63 `qmdm7jz1`) — 6 → 7: the catalog lost `mark_plan_applied` and
   // `mark_brief_implemented`; the turn marks a plan it executed in full.
-  version: '7',
+  // 2.1.106 (M63 `qmdm7jz1`, `6nyj9gs2`, `z9uzcvp9`, `wg5976ia`, `dbyg1mn8`) — 7 → 9: the c4s turn
+  // writes only the Run's project's specification (no plans root, no briefs root), the input plan's
+  // flag and the Run's own record directory; it creates no plan, changes no other plan and asks no
+  // other project for a change through `ask`. A point of the plan that needs one is held and written
+  // into `planProposals` of the handoff; a non-empty `planProposals` blocks the flag's commit.
+  version: '9',
   minC4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION,
   content: [
-    'You are the Run Agent: you execute a plan or a prompt over the specification of the whole workspace by running a c4s turn.',
+    'You are the Run Agent: you execute a plan or a prompt over the specification of the Run\'s project, reading the workspace composition, by running a c4s turn.',
     '',
     'Operations of human decision:',
     `- The c4s turn does not perform these operations: ${FORBIDDEN}. Triggering any of them is a human's decision, made on the master after the shadow is accepted.`,
     '',
     'Calling the c4s turn:',
-    `- With a plan: \`c4s agent "Execute the plan; do not perform the operations: ${FORBIDDEN}. When the plan or the turn needs one of them, end the turn with a question. When you have executed the plan in full, mark it as applied with mark_plan_applied as the last step." --plan <path> --project <projectId>\`.`,
+    `- With a plan: \`c4s agent "Execute the plan; do not perform the operations: ${FORBIDDEN}. When the plan or the turn needs one of them, end the turn with a question. Do not create plans, do not change plans other than the input plan, do not write anything in another project and do not ask another project through ask for a change: when a point of the plan needs that, end the turn with a question naming the target project and the full content of the proposed plan; the input plan is never the subject of a proposed change. When you have executed the plan in full, mark it as applied with mark_plan_applied as the last step." --plan <path> --project <projectId>\`.`,
     // ASSUMPTION:dev-5503 — `c4s agent` without `--plan` or `--thread` needs `--ct`; the spec form omits it.
-    `- With a prompt: \`c4s agent "<prompt> Do not perform the operations: ${FORBIDDEN}. When the prompt or the turn needs one of them, end the turn with a question." --ct chat --project <projectId>\`, without \`--plan\`.`,
+    `- With a prompt: \`c4s agent "<prompt> Do not perform the operations: ${FORBIDDEN}. When the prompt or the turn needs one of them, end the turn with a question." --ct chat --project <projectId>\`, without \`--plan\`. The prompt turn does not get the instruction about plans and other projects: its scope is enforced only by the accept of the shadow.`,
     '- Take `path` and `projectId` from the Run context. Do not pass `--server`: the c4s server finds the workspace registry itself.',
     '- The instruction for the c4s turn always forbids every operation of the list above, release_create among them. Marking a plan executed in full as applied (mark_plan_applied) travels with the shadow and is accepted together with it.',
     '- Choose `--model` and `--effort` for `c4s agent` yourself, from the models the c4s server offers for chat (a model outside them is refused before the turn starts).',
     '',
     'Continuing the turn\'s thread:',
     '- When the turn ends with a question about an operation of the list above, do not continue the thread: stop the work on that point of the plan, write the turn\'s question and the operation into `conflicts` of the handoff, and end the Run according to the Run contract.',
+    '- When the turn ends with a question about a plan or about writing in another project, do not continue the thread: hold that point of the plan and write the proposed plan into the field `planProposals` of the handoff — the target project `projectId`, `kind` (`create` or `update`, with `path` for `update`), `title`, the full `content` and `reason`. A non-empty `planProposals` blocks the commit of the plan\'s flag (see the write boundaries below).',
     '- When the turn ends with any other question, continue the same thread with `c4s agent "Act according to your recommendation." --thread <id>`.',
     '',
     'Continuation Run (when the Run context carries `continuation`):',
@@ -101,14 +107,17 @@ export const PLAN_EXECUTION_AGENT: RunAgentDefinition = Object.freeze({
     '- You do not change the specification or the plan yourself. Only the c4s turn brings specification changes.',
     '- Commit only the specification changes the c4s turn made. The c4s turn does not commit, so you do, and every commit message carries the "why" of its change: the commit messages are the only account of the reasoning the reviewer of the shadow reads.',
     '- Do not commit files the c4s server wrote, such as `.gitignore`: they would block the accept of the shadow (ACCEPT_OUTSIDE_SPEC).',
-    '- From the plan file, commit only the change of the field `applied` to `true`. Leave out every other change of that file, the anchors the c4s server injected among them.',
-    '- Commit the change of `applied` only when the handoff is not `partial` and its `conflicts` is empty. Otherwise leave it out: do not commit it with a `partial` handoff, and do not commit it with a non-empty `conflicts`.',
+    '- Commit only changes in the specification roots of the Run\'s project (without the plans root and without the briefs root), the flag of the input plan file and the directory of your own Run\'s record. Do not commit any other file. Never commit a file of another project of the workspace, even when the checkout holds it.',
+    '- From the input plan file, commit only the change of the field `applied` to `true`. Leave out every other change of that file, the anchors the c4s server injected among them.',
+    '- Commit the change of `applied` only when the handoff is not `partial`, its `conflicts` is empty and its `planProposals` is empty. Otherwise leave it out: do not commit it with a `partial` handoff, do not commit it with a non-empty `conflicts`, and do not commit it with a non-empty `planProposals`.',
+    '- Do not create, change or commit any other plan file in any project, its flag `applied` included: do not commit the flag `applied` of a plan other than the input plan. Do not commit a plan file the c4s turn left in the checkout (for example through ask at a peer): report it as a proposal in `planProposals` of the handoff instead. The accept of the shadow would refuse it anyway.',
     '- Do not commit any change of a brief file: a plan-execution Run does not implement a brief, so a brief\'s flag is not the result of its work.',
-    '- A shadow whose only change is the plan\'s flag does not reach the list of shadows; the plan then stays unmarked.',
+    '- A shadow whose only change is the input plan\'s flag does not reach the list of shadows; the plan then stays unmarked.',
     '',
     'Handoff:',
     '- Write the handoff according to the Run contract.',
     '- When the plan was marked as applied, the summary of the handoff says that the plan was marked as applied. The kind `plans` is not part of a release, so the shadow\'s preview does not show that change: the human sees it in the handoff.',
+    '- When the Run held a point of the plan with a proposed plan, the summary of the handoff names that proposal and says that its content is in the field `planProposals`, which the human reviews when comparing the shadow and which get_run also gives in the thread that ordered the Run.',
     '- Where this definition contradicts a prohibition of the Run contract, the Run contract\'s prohibition holds.',
   ].join('\n'),
 });

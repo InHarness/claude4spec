@@ -2394,7 +2394,7 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     for (const name of ['run_remote', 'get_run', 'cancel_run']) {
       const row = CATALOG.require(name);
       expect(row.opClass).toBe('turn');
-      // The subject of a Run is the whole workspace's specification.
+      // A Run reads the workspace composition (scope `workspace`); its write scope is the Run's project (2.1.106, M43 `l3admit0`).
       expect(row.scope).toBe('workspace');
       // Ordered from inside a turn: the internal channel, rendered on run-tools.
       expect(row.channels.internal.kind).toBe('direct');
