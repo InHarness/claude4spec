@@ -30,7 +30,8 @@ export interface WriteToolRecord {
     | 'c4s-tools'
     | 'reference-tools'
     | 'run-tools'
-    | 'code-tools';
+    | 'code-tools'
+    | 'implementation-tools';
   name: string;
   description: string;
   params: Array<{ name: string; type: string; required: boolean; description?: string }>;

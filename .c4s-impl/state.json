@@ -1,5 +1,5 @@
 {
-  "iteration": 5,
+  "iteration": 10,
   "conventions": [
     {
       "label": "L1 (DB) — implementor M41",
@@ -82,7 +82,7 @@
         "implementation-tools",
         "external-skills-code-write"
       ],
-      "startCommit": null
+      "startCommit": "b439104c77b0f9ca2bf3eab285d12d9a30be32be"
     },
     {
       "n": 3,
@@ -396,13 +396,36 @@
         }
       ],
       "wave": 2,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "implementation-tools/p1-l3-l10",
+          "layers": [
+            "L3",
+            "L10"
+          ],
+          "slugs": [
+            "implementation-tools-get-brief",
+            "implementation-tools-get-dependencies",
+            "implementation-tools-get-implementation-overview",
+            "implementation-tools-get-my-unit",
+            "implementation-tools-get-unit-diff",
+            "implementation-tools-submit-result",
+            "implementation-tools-validate-plan",
+            "m65-requires-m64"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "b439104c77b0f9ca2bf3eab285d12d9a30be32be",
+      "baseCommit": "b439104c77b0f9ca2bf3eab285d12d9a30be32be",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

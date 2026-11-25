@@ -1,0 +1,15 @@
+{
+  "id": "dev-0002",
+  "kind": "clarification",
+  "blocking": false,
+  "address": "implementation-tools/mn0svltc",
+  "slugs": [
+    "implementation-tools-validate-plan"
+  ],
+  "text": "validate_plan checks that a portion's reading fits the `packetKB` threshold. M65 calls `packetKB` a packet constant (`mn0svltc`, `bfkmw9v8`) but gives no value. It also does not say how a portion's reading is measured: a portion carries only a free-text `scope`, while `read` belongs to the unit. Assumed: `packetKB` = 64 (1 KB = 1024 characters of section or record content at the brief's `toRelease`). A portion's reading is the size of the unit's `read` divided evenly among the unit's portions. A page read with no sections counts the whole page.",
+  "assumption": "ASSUMPTION:implementation-packet-kb",
+  "unit": "implementation-tools",
+  "portion": "implementation-tools/p1-l3-l10",
+  "sent": true,
+  "patchPath": "2-1-102-to-2-1-103-implementation-tools-mn0svltc-packetkb-value-and-how-a-portion-s-reading-is-meas.md"
+}

@@ -1,3 +1,10 @@
 chat-thread → src/server/db/migrations/065_chat_thread_implementation_pin.sql
 plik-implementacji-briefu → src/server/implementations/implementation-file.ts
 opis-typu-codebase-do-promptu → src/server/project-types/entries.ts
+implementation-tools-get-brief → src/server/mcp/implementation-tools.ts
+implementation-tools-get-dependencies → src/server/mcp/implementation-tools.ts
+implementation-tools-get-implementation-overview → src/server/mcp/implementation-tools.ts
+implementation-tools-get-my-unit → src/server/mcp/implementation-tools.ts
+implementation-tools-get-unit-diff → src/server/mcp/implementation-tools.ts
+implementation-tools-submit-result → src/server/mcp/implementation-tools.ts
+implementation-tools-validate-plan → src/server/mcp/implementation-tools.ts
