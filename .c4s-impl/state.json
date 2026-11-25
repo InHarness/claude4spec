@@ -1,5 +1,5 @@
 {
-  "iteration": 29,
+  "iteration": 34,
   "conventions": [
     {
       "label": "L1 (DB) — implementor M41",
@@ -103,7 +103,7 @@
       "units": [
         "implementation-api-cli"
       ],
-      "startCommit": null
+      "startCommit": "c8ed39b86a99ed6a921548a8ee3efc8e3499817f"
     },
     {
       "n": 6,
@@ -1219,13 +1219,41 @@
         }
       ],
       "wave": 5,
-      "status": "pending",
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "status": "verified",
+      "portions": [
+        {
+          "name": "implementation-api-cli/p1-l4-l14",
+          "layers": [
+            "L4",
+            "L14"
+          ],
+          "slugs": [
+            "get-api-implementations",
+            "get-api-implementations-id",
+            "post-api-implementations",
+            "implement",
+            "ac-start-odmawia-implementations-dir-ign",
+            "ac-start-drugiej-petli-na-tym-samym-drze",
+            "ac-start-dla-briefu-z-projektu-specyfika",
+            "ac-odpowiedz-na-waiting-trafia-do-dzienn",
+            "yll3aauz",
+            "w10lobd7",
+            "m11dcore",
+            "m65-requires-m11",
+            "m65-requires-m49"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "86ad6bb1759624a6f7a3c397bdb4f30f334aa4ca",
+      "baseCommit": "c8ed39b86a99ed6a921548a8ee3efc8e3499817f",
       "rounds": {
         "review": 0,
-        "unit": 0
+        "unit": 1
       },
       "jobs": []
     },

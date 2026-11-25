@@ -1,0 +1,18 @@
+{
+  "id": "dev-0016",
+  "kind": "missing",
+  "blocking": false,
+  "address": "implementation-api-cli/yll3aauz",
+  "slugs": [
+    "get-api-implementations",
+    "get-api-implementations-id",
+    "post-api-implementations",
+    "implement"
+  ],
+  "text": "The M65 endpoint records name the content of the answers but not their field names, and the module links no DTOs (`linkedDtos: []`). The implementer chose this (ASSUMPTION:implementation-api-shapes). The list row is `{ id, brief: { projectId, path }, state, committedUnits, totalUnits }`, in `{ data, total }` with the layer's window (`limit`/`offset`, 50, max 200). The detail is the file plus `state`, with `commitSha` on each unit (`null` unless `committed`). The `202` payload is `{ id, state }`, which `c4s implement` prints. The refusals the records do not list are mapped like this: a malformed body or window is `400 VALIDATION`, a resume of an unknown id (or an id that is not a file name) is `404 IMPLEMENTATION_NOT_FOUND`, and `SPEC_PROJECT_NOT_DECLARED` is `422` like `SPEC_PROJECT_NOT_CONFIRMED` (ASSUMPTION:implementation-spec-project-not-declared), because `yll3aauz` puts the refusals of the pin to the spec project under `422`. The other M64 refusal, `SPEC_PROJECT_UNAVAILABLE`, keeps the shared status. For `c4s implement`, `--spec-project` or `--new` together with `--resume`, a brief without `--spec-project`, and neither a brief nor `--resume` are refused with the record's one code `IMPLEMENT_ARGS_CONFLICT` (ASSUMPTION:implement-resume-flags), exit 1. Suggestion: add DTOs for the list row, the detail and the start answer, and list the 400/404 codes and the other M64 codes in the record.",
+  "unit": "implementation-api-cli",
+  "portion": "implementation-api-cli/p1-l4-l14",
+  "assumption": "ASSUMPTION:implementation-api-shapes",
+  "sent": true,
+  "patchPath": "2-1-102-to-2-1-103-implementation-api-cli-yll3aauz-field-names-of-the-implementation-list-detail-st.md"
+}

@@ -154,6 +154,7 @@ import {
   type StartImplementationResult,
 } from '../implementations/implementation-loop.js';
 import type { ImplementationFile } from '../../shared/implementations.js';
+import { implementationsRouter } from '../routes/implementations.js';
 import {
   openThreadAndRunTurn,
   type OpenThreadAndRunTurnInput,
@@ -2030,6 +2031,30 @@ async function buildInner(
     skillResolver,
     projectId,
   });
+  /**
+   * 2.1.103 (M65 `ao0op0lo`): the loop of this Codebase project — only where
+   * M65 is mounted (`code-write`). Built here, before the routes, because the
+   * router `/implementations` (M65 `yll3aauz`) and the context field share it.
+   */
+  const implementationLoop: ProjectContext['implementationLoop'] =
+    implementationTools && specProjectReads
+      ? {
+          codeRoot: implementationTools.codeRoot,
+          start: (input: StartImplementationInput) =>
+            startImplementation(
+              {
+                projectId,
+                codeRoot: implementationTools.codeRoot,
+                runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
+                spec: specProjectPort(specProjectReads),
+                defaults: () => normalizeImplementationConfig(readConfig(cwd)),
+                log: (message, err) => console.warn(`[implementation] ${message}`, err ?? ''),
+              },
+              input,
+            ),
+          state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
+        }
+      : undefined;
   // `project-bound`: the project parameter's default comes from the URL this
   // router is already mounted under. See `routes/mcp.ts`.
   // 2.1.89 (M12 `umup8tps`): the project-bound protocol mount exists only with `pages`.
@@ -2131,6 +2156,9 @@ async function buildInner(
     );
   }
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
+  // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
+  // — the module's own router, only where M65 is mounted (`code-write`).
+  if (implementationLoop) router.use('/implementations', implementationsRouter(implementationLoop));
   // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
   if (mounted('M36')) router.use(
     '/artifacts',
@@ -2636,27 +2664,8 @@ async function buildInner(
     readExposedSkill,
     // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
-    ...(implementationTools && specProjectReads
-      ? {
-          // 2.1.103 (M65): the loop over the `sources` root, its role turns on this context's server turn.
-          implementationLoop: {
-            codeRoot: implementationTools.codeRoot,
-            start: (input: StartImplementationInput) =>
-              startImplementation(
-                {
-                  projectId,
-                  codeRoot: implementationTools.codeRoot,
-                  runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
-                  spec: specProjectPort(specProjectReads),
-                  defaults: () => normalizeImplementationConfig(readConfig(cwd)),
-                  log: (message, err) => console.warn(`[implementation] ${message}`, err ?? ''),
-                },
-                input,
-              ),
-            state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
-          },
-        }
-      : {}),
+    // 2.1.103 (M65): the loop over the `sources` root, its role turns on this context's server turn.
+    ...(implementationLoop ? { implementationLoop } : {}),
     runProject: { projectId, git: gitService },
     ...(hasBriefs
       ? {

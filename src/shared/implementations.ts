@@ -162,3 +162,47 @@ export interface ImplementationPin {
   unitId?: string;
   portionId?: string;
 }
+
+// ── the API (M65 L4 `yll3aauz`, router `/api/implementations`) ────────────────
+
+/** The state of an implementation as seen from outside (M65 `ao0op0lo`): computed, never stored. */
+export const IMPLEMENTATION_STATES = ['running', 'waiting', 'interrupted', 'done'] as const;
+export type ImplementationStateValue = (typeof IMPLEMENTATION_STATES)[number];
+
+/** One row of `GET /api/implementations` (endpoint `get-api-implementations`). */
+export interface ImplementationListRow {
+  id: string;
+  brief: { projectId: string; path: string };
+  state: ImplementationStateValue;
+  /** Units with status `committed`. */
+  committedUnits: number;
+  /** All units of the plan (0 before the plan exists). */
+  totalUnits: number;
+}
+
+/** A unit of `GET /api/implementations/:id`: the file's unit plus the sha of its commit, found in history. */
+export interface ImplementationDetailUnit extends ImplementationUnit {
+  /** The commit carrying `C4s-Implementation: <id>` and `C4s-Unit: <unit>`; `null` for a unit not `committed` (or one whose commit is not in history). */
+  commitSha: string | null;
+}
+
+export interface ImplementationDetailWave extends Omit<ImplementationWave, 'units'> {
+  units: ImplementationDetailUnit[];
+}
+
+/** `GET /api/implementations/:id` (endpoint `get-api-implementations-id`): the file, its state and the unit commits. */
+export interface ImplementationDetail extends Omit<ImplementationFile, 'waves'> {
+  state: ImplementationStateValue;
+  waves: ImplementationDetailWave[];
+}
+
+/** The body of `POST /api/implementations` (endpoint `post-api-implementations`). */
+export type ImplementationStartRequest =
+  | { brief: { projectId: string; path: string }; new?: boolean }
+  | { id: string; answer?: string };
+
+/** The `202` payload of `POST /api/implementations`: the id and the state at the moment of the order. */
+export interface ImplementationStartResponse {
+  id: string;
+  state: ImplementationStateValue;
+}

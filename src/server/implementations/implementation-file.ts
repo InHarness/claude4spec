@@ -135,7 +135,12 @@ export function nextImplementationId(briefPath: string, existingIds: Iterable<st
   }
 }
 
-/** The ids of the implementation files under `codeRoot`, sorted; `[]` when the directory is absent. */
+/**
+ * The ids of the implementation files under `codeRoot`, sorted; `[]` when the
+ * directory is absent. A `*.json` name that is not a valid id (a stray
+ * `notes v2.json`) names no implementation, so it is not listed: no read of
+ * the list stops on it.
+ */
 export function listImplementationIds(codeRoot: string): string[] {
   const dir = path.join(codeRoot, ...IMPLEMENTATIONS_DIR.split('/'));
   let names: string[];
@@ -147,6 +152,7 @@ export function listImplementationIds(codeRoot: string): string[] {
   return names
     .filter((n) => n.endsWith('.json'))
     .map((n) => n.slice(0, -'.json'.length))
+    .filter(isValidImplementationId)
     .sort();
 }
 

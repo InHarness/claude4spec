@@ -42,6 +42,7 @@ import { getBriefCommand } from './c4s/commands/get-brief.js';
 import { createPatchCommand } from './c4s/commands/create-patch.js';
 import { listPatchesCommand } from './c4s/commands/list-patches.js';
 import { markBriefImplementedCommand } from './c4s/commands/mark-brief-implemented.js';
+import { implementCommand } from './c4s/commands/implement.js';
 import { createPlanCommand } from './c4s/commands/create-plan.js';
 import { listSkillsCommand } from './c4s/commands/list-skills.js';
 import { loadSkillFileCommand } from './c4s/commands/load-skill-file.js';
@@ -101,6 +102,8 @@ const COMMANDS: CliCommandContribution[] = [
   createPatchCommand,
   listPatchesCommand,
   markBriefImplementedCommand,
+  // 2.1.103 (M65 `w10lobd7`) — orders the code project's server to start or resume a brief implementation.
+  implementCommand,
   createPlanCommand,
   listSkillsCommand,
   loadSkillFileCommand,
@@ -302,6 +305,16 @@ Brief/patch (M11 — server-delegating, like every read above):
   mark-brief-implemented <brief-path> [--project <id>]
                                      wraps PATCH /api/artifacts/brief/:path/frontmatter
                                      ('implemented' is the only mutable frontmatter key)
+
+Brief implementation (M65 — server-delegating, against the CODE project's server; needs code-write):
+  implement <brief> --spec-project <id> [--new]
+                                    orders a new implementation of the brief in this code repository
+                                    (--new: another one, suffixed -2, -3, instead of a refusal)
+  implement --resume <implementationId> [--answer <text>]
+                                    resumes it; --answer answers its current waiting. Ends without
+                                    waiting for any turn: POST /api/implementations answers 202 before
+                                    the loop's first step. Prints { id, state }. A brief together with
+                                    --resume, or --answer without --resume → IMPLEMENT_ARGS_CONFLICT
 
 Plans (M10 — server-delegating; the one plan command, the rest are agent/UI operations):
   create-plan --title <t> --body-file <f>

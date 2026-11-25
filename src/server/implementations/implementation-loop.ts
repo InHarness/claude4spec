@@ -55,6 +55,8 @@ import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../s
 import {
   implementationRelPath,
   listImplementationIds,
+  implementationBaseId,
+  isValidImplementationId,
   nextImplementationId,
   readImplementationFile,
   writeImplementationFile,
@@ -90,6 +92,14 @@ export const WORKTREE_NOT_CLEAN = 'WORKTREE_NOT_CLEAN';
 export const ANSWER_REQUIRED = 'ANSWER_REQUIRED';
 export const ANSWER_NOT_EXPECTED = 'ANSWER_NOT_EXPECTED';
 export const IMPLEMENTATION_NOT_FOUND = 'IMPLEMENTATION_NOT_FOUND';
+/**
+ * ASSUMPTION:implementation-brief-file-name — the id of an implementation is
+ * the brief's file name without its extension (M65), and the spec does not say
+ * what happens when that name is not a plain id (`[A-Za-z0-9._-]`, no `..`).
+ * A start of such a brief is refused under this code before anything is read
+ * or written, naming the file name; the id is never rewritten (dev-0017).
+ */
+export const BRIEF_FILE_NAME_INVALID = 'BRIEF_FILE_NAME_INVALID';
 
 /** A turn without a valid result gets at most this many nudges in the same thread (M65 `1zgve19j`, a constant). */
 export const MAX_NUDGES = 2;
@@ -306,6 +316,14 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
 
   if ('brief' in input) {
     const ref = input.brief;
+    const baseId = implementationBaseId(ref.path);
+    if (!isValidImplementationId(baseId)) {
+      throw new DomainError(
+        BRIEF_FILE_NAME_INVALID,
+        `the brief's file name '${baseId}' cannot be an implementation id: the id is the file name without its extension, and it may hold only letters A-Z a-z, digits, '.', '_' and '-' (never '..')`,
+        'rename the brief file in the spec project so that its name holds only those characters, then start again',
+      );
+    }
     const mine = listImplementationIds(codeRoot)
       .map((id) => readImplementationFile(codeRoot, id))
       .filter((f): f is ImplementationFile => f !== null && f.brief.projectId === ref.projectId && f.brief.path === ref.path);
