@@ -8,6 +8,7 @@
  */
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -309,5 +310,19 @@ describe('history reads — review fixes (git-multi-root rev-0001…rev-0003)', 
     const whole = await svc.readFileAtRef('HEAD', 'big.txt', 4 * 1024 * 1024);
     expect(whole?.status === 'ok' && [whole.content.length, whole.truncated]).toEqual([2 * 1024 * 1024, false]);
     expect(await svc.readFileAtRef('HEAD', 'latin1.txt', 100)).toEqual({ status: 'binary' });
+  });
+
+  it('hashFileAtRef is the sha256 of the whole blob at the ref, streamed; null without a repository or for a missing object', async () => {
+    const big = 'y'.repeat(3 * 1024 * 1024);
+    fs.writeFileSync(path.join(repo, 'big.txt'), big);
+    await git(['add', '-A'], repo);
+    await git(['commit', '-m', 'big'], repo);
+    const svc = new GitService(repo, [repo]);
+    expect(await svc.hashFileAtRef('HEAD', 'big.txt')).toBe(createHash('sha256').update(big, 'utf8').digest('hex'));
+    expect(await svc.hashFileAtRef('HEAD', 'missing.txt')).toBeNull();
+    const plain = path.join(base, 'plain-hash');
+    fs.mkdirSync(plain);
+    writeConfigJson(plain, { enabled: false });
+    expect(await new GitService(plain, [plain]).hashFileAtRef('HEAD', 'big.txt')).toBeNull();
   });
 });

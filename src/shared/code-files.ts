@@ -25,6 +25,11 @@ export interface CodeFileResponse {
   totalLines: number;
   /** The file has lines outside the window — the view shows the `too-large` state with a further window. */
   truncated: boolean;
+  /**
+   * 2.1.106 — sha256 of the raw bytes of the whole file (BOM and line endings
+   * included), also for a line window; with `ref`, of the version at that ref.
+   */
+  hash: string;
   /** The highlighting grammar inferred from the file name; `null` when unknown. */
   language?: string | null;
 }

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import vm from 'node:vm';
 import { kindDeclaration, type RegistryRoot } from '../../shared/root-kinds.js';
@@ -29,7 +30,8 @@ import type { CodeRootErrorCode } from './code-tools-schema.js';
  * - Text vs binary is decided by content (a NUL byte, or bytes that are not
  *   UTF-8), never by extension.
  * - History reads go through the M28 history primitives (`GitService.log`,
- *   `showCommit`, `blame`, `diffText`, `readFileAtRef`, `listRefs`): no lock, no
+ *   `showCommit`, `blame`, `diffText`, `readFileAtRef`, `hashFileAtRef`,
+ *   `listRefs`): no lock, no
  *   dependence on `git.enabled`, never a checkout. No repository → only these
  *   refuse, with `GIT_UNAVAILABLE`; the file operations go on working.
  *
@@ -50,7 +52,7 @@ export class CodeRootError extends Error {
 }
 
 /** The M28 history primitives this module reads through. */
-export type CodeHistoryGit = Pick<GitService, 'log' | 'showCommit' | 'blame' | 'diffText' | 'readFileAtRef' | 'listRefs'>;
+export type CodeHistoryGit = Pick<GitService, 'log' | 'showCommit' | 'blame' | 'diffText' | 'readFileAtRef' | 'hashFileAtRef' | 'listRefs'>;
 
 export interface CodeRootReaderOptions {
   /** The project directory. */
@@ -87,6 +89,14 @@ export interface CodeFileResult {
   endLine: number;
   totalLines: number;
   truncated: boolean;
+  /**
+   * 2.1.106 (M62 `m62l3ops`, mcp-tool `code-tools-get-code-file`) — sha256 (hex)
+   * of the raw bytes of the WHOLE file (BOM and line endings included), the
+   * same for a line window as for the whole file; with `ref`, of the version
+   * at that ref. The conflict guard of the code write tools compares it; the
+   * hash of a `ref` read is not an `expectedHash` input.
+   */
+  hash: string;
 }
 
 export interface CodeSearchHit {
@@ -333,7 +343,7 @@ export class CodeRootReader {
     ref: string | null,
     text: string,
     args: { startLine?: number; endLine?: number },
-  ): CodeFileResult {
+  ): Omit<CodeFileResult, 'hash'> {
     const start = nonNegativeInt(args.startLine ?? 1, 'startLine', 1);
     const end = args.endLine === undefined ? undefined : nonNegativeInt(args.endLine, 'endLine', 1);
     if (end !== undefined && end < start) throw new CodeRootError('INVALID_ARGUMENT', '`endLine` is before `startLine`');
@@ -395,7 +405,9 @@ export class CodeRootReader {
       if (!stat.isFile()) throw new CodeRootError('INVALID_ARGUMENT', `path '${rel}' is a directory, not a file`);
       const { buf, truncated } = await readCapped(abs, this.maxFileBytes);
       if (isBinaryContent(buf)) throw new CodeRootError('CODE_FILE_BINARY', `file '${rel}' is binary`);
-      return markCut(this.window(rel, null, buf.toString('utf8'), args), truncated);
+      const win = markCut(this.window(rel, null, buf.toString('utf8'), args), truncated);
+      // The hash is of the whole file: a capped read hashes the file again, streamed.
+      return { ...win, hash: truncated ? await hashFile(abs) : sha256(buf) };
     }
     const prefix = await this.repoPrefix();
     if (prefix === null) throw gitUnavailable();
@@ -406,7 +418,15 @@ export class CodeRootReader {
       throw new CodeRootError('CODE_PATH_NOT_FOUND', `path '${rel}' does not exist at ref '${ref}'`);
     }
     if (result.status === 'binary') throw new CodeRootError('CODE_FILE_BINARY', `file '${rel}' is binary`);
-    return markCut(this.window(rel, ref, result.content, args), result.truncated);
+    const win = markCut(this.window(rel, ref, result.content, args), result.truncated);
+    // An uncapped read is the whole blob, and valid UTF-8, so its text gives back
+    // the exact bytes; a capped one hashes the blob at the ref through the M28
+    // primitive, streamed — its failure is GIT_UNAVAILABLE, as every history read.
+    const hash = result.truncated
+      ? await this.opts.git.hashFileAtRef(ref, this.toRepo(prefix, rel))
+      : sha256(Buffer.from(result.content, 'utf8'));
+    if (hash === null) throw gitUnavailable();
+    return { ...win, hash };
   }
 
   /**
@@ -689,8 +709,24 @@ async function readCapped(abs: string, max: number): Promise<{ buf: Buffer; trun
   }
 }
 
+/** sha256 (hex) of a byte buffer. */
+function sha256(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+/** sha256 (hex) of a whole file on disk, streamed — never held in memory at once. */
+function hashFile(abs: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const h = createHash('sha256');
+    fs.createReadStream(abs)
+      .on('data', (chunk) => h.update(chunk))
+      .on('error', reject)
+      .on('end', () => resolve(h.digest('hex')));
+  });
+}
+
 /** A window of a file that was read only up to its cap is marked `truncated`. */
-function markCut(result: CodeFileResult, cut: boolean): CodeFileResult {
+function markCut<T extends Omit<CodeFileResult, 'hash'>>(result: T, cut: boolean): T {
   return cut ? { ...result, truncated: true } : result;
 }
 

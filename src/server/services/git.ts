@@ -23,6 +23,7 @@
 
 import { KIND_DECLARATIONS, SYSTEM_ROOTS } from '../../shared/root-kinds.js';
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -3511,6 +3512,23 @@ export class GitService {
     }
   }
 
+  /**
+   * 2.1.106 (`get_code_file` hash) — sha256 (hex) of the whole blob of `path`
+   * at `ref`, streamed from `git cat-file` (no lock, nothing written, never
+   * held in memory at once). `null` when there is no repository or the read
+   * fails, as the other history reads.
+   */
+  async hashFileAtRef(ref: string, relPath: string): Promise<string | null> {
+    const root = await this.probeRoot();
+    if (!root) return null;
+    try {
+      return await hashOutput(['--no-optional-locks', 'cat-file', 'blob', `${ref}:${relPath}`], root);
+    } catch (err) {
+      console.warn('[git] hashFileAtRef failed:', errMessage(err));
+      return null;
+    }
+  }
+
   /** Local and remote branches, tags and HEAD. */
   async listRefs(): Promise<GitRefs | null> {
     const root = await this.probeRoot();
@@ -3971,6 +3989,24 @@ function realpathOfNearestAncestor(p: string): string | null {
       current = parent;
     }
   }
+}
+
+/** sha256 (hex) of a git command's whole stdout, streamed. */
+function hashOutput(args: string[], cwd: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const h = createHash('sha256');
+    const child = spawn('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stdout.on('data', (chunk: Buffer) => h.update(chunk));
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve(h.digest('hex'));
+      else reject(new Error(`git ${args.join(' ')} exited ${code}: ${stderr.trim()}`));
+    });
+  });
 }
 
 /**

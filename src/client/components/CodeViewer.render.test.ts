@@ -32,7 +32,7 @@ function window(path: string, content: string, extra: Partial<CodeFileResponse> 
   const lines = content.split('\n').length;
   return {
     status: 200,
-    body: { rootId: 'sources', path, ref: null, content, startLine: 1, endLine: lines, totalLines: lines, truncated: false, language: 'typescript', ...extra },
+    body: { rootId: 'sources', path, ref: null, content, startLine: 1, endLine: lines, totalLines: lines, truncated: false, hash: 'h', language: 'typescript', ...extra },
   };
 }
 const refusal = (status: number, code: string) => ({ status, body: { error: { code, message: code } } });

@@ -51,6 +51,7 @@ export function codeRouter(reader: Pick<CodeRootReader, 'rootId' | 'getFile'>): 
         endLine: file.endLine,
         totalLines: file.totalLines,
         truncated: file.truncated,
+        hash: file.hash,
         language: codeLanguageOf(file.path),
       };
       res.json(body);

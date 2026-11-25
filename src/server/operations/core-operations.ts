@@ -3365,6 +3365,10 @@ function registerCodeRootOperations(): void {
     CODE.LIST_CODE_TREE_ERROR_CODES,
     na('drzewo w UI daje fasada korzenia, a nie renderowanie tej operacji'),
   );
+  // 2.1.106 (record `zachowanie`): the answer carries `hash`, sha256 of the raw
+  // bytes of the whole file — also for a line window; with `ref`, of the version
+  // at that ref, and then not an `expectedHash` input of the code write tools
+  // (`CodeRootReader.getFile`).
   row('get_code_file', CODE.GET_CODE_FILE_SUMMARY, CODE.GET_CODE_FILE_INPUT_SCHEMA, CODE.GET_CODE_FILE_ERROR_CODES, direct());
   row('search_code', CODE.SEARCH_CODE_SUMMARY, CODE.SEARCH_CODE_INPUT_SCHEMA, CODE.SEARCH_CODE_ERROR_CODES, na(UI_FILE_ONLY));
   row('list_code_refs', CODE.LIST_CODE_REFS_SUMMARY, CODE.LIST_CODE_REFS_INPUT_SCHEMA, CODE.LIST_CODE_REFS_ERROR_CODES, na(UI_FILE_ONLY));

@@ -1,0 +1,1 @@
+{"role":"implementer","unit":"u1-code-file-hash","packetBytes":24186,"portions":[{"name":"u1-code-file-hash/p1-l3-l4","layers":["L3","L4"],"slugs":["code-tools-get-code-file","code-file-response","get-code-file","ac-get-code-file-zwraca-ten-sam-hash-prz"]}],"deviations":[]}

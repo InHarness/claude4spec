@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildCodeToolsServer, codeToolsMountCondition, codeToolsOperations, CODE_TOOLS_SERVER } from './code-tools.js';
@@ -216,6 +217,9 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
   return { isError: res.isError === true, body: JSON.parse(text) as Record<string, any> };
 }
 
+/** sha256 (hex) of a file's raw bytes. */
+const sha256Of = (abs: string): string => createHash('sha256').update(fs.readFileSync(abs)).digest('hex');
+
 const entryPaths = (body: Record<string, any>): string[] => (body.entries as Array<{ path: string }>).map((e) => e.path);
 
 /** Every path of a facade tree, depth first. */
@@ -346,8 +350,8 @@ describe('code-tools — logic of each tool', () => {
     expect(result.hasMore).toBe(true);
   });
 
-  it('[entity:code-tools-get-code-file] [entity:get-code-file] the whole text with startLine/endLine/totalLines and ref null; a line window; a binary file (by content) → CODE_FILE_BINARY; a file without extension is text', async () => {
-    const { reader } = project();
+  it('[entity:code-tools-get-code-file] [entity:get-code-file] the whole text with startLine/endLine/totalLines, ref null and the file\'s sha256 `hash`; a line window; a binary file (by content) → CODE_FILE_BINARY; a file without extension is text', async () => {
+    const { reader, cwd } = project();
     const { client } = await connect(reader);
     const whole = await call(client, 'get_code_file', { path: 'src/util.ts' });
     expect(whole.body).toEqual({
@@ -358,6 +362,7 @@ describe('code-tools — logic of each tool', () => {
       endLine: 3,
       totalLines: 3,
       truncated: false,
+      hash: sha256Of(path.join(cwd, 'src/util.ts')),
     });
     const win = await call(client, 'get_code_file', { path: 'src/util.ts', startLine: 2, endLine: 2 });
     expect(win.body).toMatchObject({ content: '  return 2;', startLine: 2, endLine: 2, totalLines: 3, truncated: false });
@@ -365,6 +370,88 @@ describe('code-tools — logic of each tool', () => {
     expect((await call(client, 'get_code_file', { path: 'logo.txt' })).body.code).toBe('CODE_FILE_BINARY');
     expect((await call(client, 'get_code_file', { path: 'src/util.ts', startLine: 9 })).body.code).toBe('INVALID_ARGUMENT');
     expect((await call(client, 'get_code_file', { path: 'src' })).body.code).toBe('INVALID_ARGUMENT');
+  });
+
+  it('[ac:ac-get-code-file-zwraca-ten-sam-hash-prz] [entity:code-tools-get-code-file] [entity:get-code-file] get_code_file returns the same `hash` for a line window and for the whole file — sha256 of the raw bytes of the whole file (BOM and CRLF included), also for a window cut by the budget; with `ref`, of the version at that ref', async () => {
+    const { reader, cwd } = project({ repo: true, budgetChars: 2_000 });
+    // BOM + CRLF line endings: the hash is of the raw bytes, not of the text the window shows.
+    const raw = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('alpha\r\nbeta\r\ngamma\r\n', 'utf8')]);
+    fs.writeFileSync(path.join(cwd, 'src/crlf.ts'), raw);
+    const expected = createHash('sha256').update(raw).digest('hex');
+    const { client } = await connect(reader);
+    const whole = await call(client, 'get_code_file', { path: 'src/crlf.ts' });
+    expect(whole.isError).toBe(false);
+    expect(whole.body.hash).toBe(expected);
+    const win = await call(client, 'get_code_file', { path: 'src/crlf.ts', startLine: 2, endLine: 2 });
+    expect(win.body.startLine).toBe(2);
+    expect(win.body.endLine).toBe(2);
+    expect(win.body.hash).toBe(whole.body.hash);
+
+    // A file longer than the budget: every window (the first, the next) carries the hash of the whole file.
+    const long = Array.from({ length: 500 }, (_, i) => `const line${i} = ${i};`).join('\n') + '\n';
+    write(cwd, 'src/long.ts', long);
+    const longHash = sha256Of(path.join(cwd, 'src/long.ts'));
+    const first = await call(client, 'get_code_file', { path: 'src/long.ts' });
+    expect(first.body.truncated).toBe(true);
+    expect(first.body.hash).toBe(longHash);
+    const next = await call(client, 'get_code_file', { path: 'src/long.ts', startLine: first.body.endLine + 1 });
+    expect(next.body.hash).toBe(longHash);
+
+    // With `ref`: the hash of the version at that ref, the same for a window and the whole file.
+    const featureBytes = Buffer.from('export const main = 42; // feature\nconsole.log(main);\n', 'utf8');
+    const featureHash = createHash('sha256').update(featureBytes).digest('hex');
+    const atRef = await call(client, 'get_code_file', { path: 'src/main.ts', ref: 'feature' });
+    expect(atRef.body.hash).toBe(featureHash);
+    expect((await call(client, 'get_code_file', { path: 'src/main.ts', ref: 'feature', startLine: 2, endLine: 2 })).body.hash).toBe(featureHash);
+    expect((await call(client, 'get_code_file', { path: 'src/main.ts' })).body.hash).not.toBe(featureHash);
+  });
+
+  it('[ac:ac-get-code-file-zwraca-ten-sam-hash-prz] a blob at a ref larger than the read cap still hashes the whole blob, the same in every window', async () => {
+    const cwd = tmp();
+    const big = Array.from({ length: 2_000 }, (_, i) => `row ${i}`).join('\n') + '\n';
+    write(cwd, 'pages/doc.md', '# Doc\n');
+    write(cwd, 'src/big.ts', big);
+    git(cwd, 'init', '-q', '-b', 'main');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'big');
+    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
+    const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
+    const reader = new CodeRootReader({ cwd, root: registry.system('sources')!, git: gitService, maxFileBytes: 1_000 });
+    const expected = createHash('sha256').update(big, 'utf8').digest('hex');
+    const fromDisk = await reader.getFile({ path: 'src/big.ts' });
+    expect(fromDisk.truncated).toBe(true);
+    expect(fromDisk.hash).toBe(expected);
+    const atRef = await reader.getFile({ path: 'src/big.ts', ref: 'main' });
+    expect(atRef.truncated).toBe(true);
+    expect(atRef.hash).toBe(expected);
+    expect((await reader.getFile({ path: 'src/big.ts', ref: 'main', startLine: 3, endLine: 4 })).hash).toBe(expected);
+  });
+
+  it('the whole-blob hash at a ref goes through the injected history primitive `hashFileAtRef`, and its failure is GIT_UNAVAILABLE (rev-0001)', async () => {
+    const cwd = tmp();
+    write(cwd, 'pages/doc.md', '# Doc\n');
+    write(cwd, 'src/big.ts', 'x'.repeat(5_000) + '\n');
+    git(cwd, 'init', '-q', '-b', 'main');
+    git(cwd, 'add', '-A');
+    git(cwd, 'commit', '-q', '-m', 'big');
+    const registry = new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) });
+    const gitService = new GitService(cwd, [path.join(cwd, 'pages')], () => false, null, null, { sourceRootDirs: [cwd], hasPages: true });
+    const asked: Array<[string, string]> = [];
+    const withHash = (hash: string | null) =>
+      new CodeRootReader({
+        cwd,
+        root: registry.system('sources')!,
+        git: Object.assign(Object.create(gitService) as GitService, {
+          hashFileAtRef: async (ref: string, relPath: string) => {
+            asked.push([ref, relPath]);
+            return hash;
+          },
+        }),
+        maxFileBytes: 1_000,
+      });
+    expect((await withHash('f'.repeat(64)).getFile({ path: 'src/big.ts', ref: 'main' })).hash).toBe('f'.repeat(64));
+    expect(asked).toEqual([['main', 'src/big.ts']]);
+    await expect(withHash(null).getFile({ path: 'src/big.ts', ref: 'main' })).rejects.toMatchObject({ code: 'GIT_UNAVAILABLE' });
   });
 
   it('[ac-get-code-file-dla-pliku-dluzszego-niz] a file longer than the limit returns a line window with truncated: true and the totalLines of the whole file, ending on a full line', async () => {

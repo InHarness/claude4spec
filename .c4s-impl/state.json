@@ -1,5 +1,5 @@
 {
-  "iteration": 0,
+  "iteration": 7,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -59,7 +59,7 @@
         "u3-accept-entry-plan-flag",
         "u4-shadow-file-preview"
       ],
-      "startCommit": null
+      "startCommit": "0c0512c43a0b1bf44db56b967bb10b9c2a686c18"
     },
     {
       "n": 2,
@@ -152,15 +152,36 @@
       "dependsOn": [],
       "jobs": [],
       "wave": 1,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u1-code-file-hash/p1-l3-l4",
+          "layers": [
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "code-tools-get-code-file",
+            "code-file-response",
+            "get-code-file",
+            "ac-get-code-file-zwraca-ten-sam-hash-prz"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "811a481c537a64996f9512ce669d549604c0dce6",
+      "baseCommit": "0c0512c43a0b1bf44db56b967bb10b9c2a686c18",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 2
+      },
+      "lastUncovered": 0,
+      "lastBlocking": 0
     },
     {
       "id": "u2-run-write-scope",

@@ -6,6 +6,7 @@
  * Codebase sidebar stands on: the `Code` accordion and the code root's tree.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
@@ -23,6 +24,7 @@ const DTO_FIELDS: Array<keyof CodeFileResponse> = [
   'endLine',
   'totalLines',
   'truncated',
+  'hash',
   'language',
 ];
 
@@ -131,6 +133,8 @@ describe('GET /api/code/files in a Codebase project (2.1.89, M62)', () => {
     expect(typeof res.body.content).toBe('string');
     for (const n of ['startLine', 'endLine', 'totalLines'] as const) expect(typeof res.body[n]).toBe('number');
     expect(typeof res.body.truncated).toBe('boolean');
+    // 2.1.106: `hash` — sha256 of the raw bytes of the whole file.
+    expect(res.body.hash).toBe(createHash('sha256').update(fs.readFileSync(path.join(app.cwd, 'src', 'main.ts'))).digest('hex'));
     expect(res.body.language).toBe('typescript');
   });
 
