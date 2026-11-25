@@ -1,6 +1,15 @@
 ---
 name: c4s-workflow-implementer
-description: Implement a claude4spec workflow brief (heading `# Workflow brief:` or `# Initial workflow brief:`) in a code repository. A workflow brief is a plan of work units — each with a goal, a reading recipe naming what to read at the brief's release window (pages and section ranges, entity types and slugs), and its dependencies — grouped into waves. This skill builds and runs the loop that implements it: set-up of `.c4s-impl/` state, fresh implementer runs per portion, verifier and reviewer runs per unit, one commit per unit, gates, and deviations shipped as `c4s create-patch`. Use when the user asks to implement a workflow brief, or when `c4s-brief-implementer` hands one over.
+description: >-
+  Implement a claude4spec workflow brief (heading `# Workflow brief:` or `#
+  Initial workflow brief:`) in a code repository. A workflow brief is a plan of
+  work units — each with a goal, a reading recipe naming what to read at the
+  brief's release window (pages and section ranges, entity types and slugs), and
+  its dependencies — grouped into waves. This skill builds and runs the loop
+  that implements it: set-up of `.c4s-impl/` state, fresh implementer runs per
+  portion, verifier and reviewer runs per unit, one commit per unit, gates, and
+  deviations shipped as `c4s create-patch`. Use when the user asks to implement
+  a workflow brief, or when `c4s-brief-implementer` hands one over.
 ---
 
 # c4s-workflow-implementer

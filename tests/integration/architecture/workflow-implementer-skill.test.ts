@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import matter from 'gray-matter';
 import { describe, expect, it } from 'vitest';
 import { PATCH_KINDS } from '../../../src/core/briefs/types.js';
 
@@ -89,6 +90,21 @@ describe('the c4s-workflow-implementer skill', () => {
     expect(part.role.enum).toEqual(['criteria', 'built', 'context']);
     const setup = files.find(([f]) => f === 'setup.md')?.[1] ?? '';
     expect(setup).toContain('`entityParts`');
+  });
+
+  /**
+   * Claude Code reads a skill's frontmatter leniently, but the server's skill
+   * scan (`scanRoot` in skill-registry.ts) parses it as strict YAML through gray-matter. A
+   * `": "` inside a plain-scalar `description` is a new mapping pair there, so
+   * the scan throws and logs `[skill] c4s-workflow-implementer (user-project):
+   * incomplete explicit mapping pair …` on every start.
+   */
+  it('has a frontmatter that parses as strict YAML', () => {
+    const skill = files.find(([f]) => f === 'SKILL.md')?.[1] ?? '';
+    const { data } = matter(skill);
+    expect(data.name).toBe('c4s-workflow-implementer');
+    expect(typeof data.description).toBe('string');
+    expect(data.description).toContain('runs the loop that implements it: set-up');
   });
 
   it('ships schemas that parse', () => {
