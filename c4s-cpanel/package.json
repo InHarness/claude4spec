@@ -1,0 +1,7 @@
+{
+  "name": "claude4spec-host",
+  "private": true,
+  "dependencies": {
+    "@inharness-ai/claude4spec": "^1.0.18"
+  }
+}
