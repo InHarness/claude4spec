@@ -63,3 +63,10 @@
   - `src/server/routes/artifacts.test.ts` (u2): `${kind}s` built 'patchs' and not 'patches', so systemRootId found nothing; the kind is now mapped explicitly (5 tests);
   - `src/server/fs/multi-file-operation.test.ts:142` (u1): the restore of b.md after its `delete` row is now `create` (M17 fpcgjowg); the expectation is updated;
   - `src/server/services/page-write.test.ts:3275`: a flake, green 3/3 in isolation; not touched.
+
+## System verification round 2 (a066257d8) — verdict: all covered
+- unit: 9132/9142; 10 red, none in code touched by this brief:
+  - 9× EACCES writing `.resolve-probe-*.mts` / `.runtime-probe-*.mts` into the app root (base-entry-resolver, plugin-runtime-resolver.subprocess): the round-2 copy ran `tar -x` as root and only chowned `src/` and `.c4s-impl/`, so the app root became unwritable for uid 1000. This is an env artifact; the same files were green in round 1.
+  - chat.live-join: flake, 3/3 green in isolation.
+- artifacts.test.ts 80/80 and multi-file-operation.test.ts 5/5, each green 3× in isolation (the round-1 fixes hold).
+- e2e: unchanged from round 1 (same 6 red files as the 2.1.101 baseline).
