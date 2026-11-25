@@ -1,1 +1,0 @@
-{"unit":"u4-briefs-patches","round":1,"covered":"16/17","failed":[{"slug":"ac-c4s-mark-brief-implemented-przestawia","status":"test-not-verifying","why":"artifacts.test.ts:617 asserts only list data; nothing renders BriefsList/ImplementedBadge (BriefsList.tsx:345)"}]}
