@@ -66,12 +66,6 @@ export const SUBMIT_RESULT_DESCRIPTION =
 export const VALIDATE_PLAN_DESCRIPTION =
   'Check a draft of waves and units against the implementation plan schema before you submit it. Returns every problem at once; an empty list means submit_result will accept it.';
 
-const GET_UNIT_DIFF_PATH_PARAM = 'Limit the diff to one file path relative to the repository root.';
-const SUBMIT_RESULT_PARAM =
-  'planner: { waves }. builder: { status: finished|stopped-early, deviations: [{ kind: drift|missing|incorrect|clarification, description }] }. verifier: { verdict: covered|gaps, findings: [{ file, line, text }] }. reviewer: { verdict: approve|changes, findings: [{ file, line, text }] }.';
-const VALIDATE_PLAN_PARAM =
-  'Draft waves: each with id, title and units; each unit with id, title, goal, dependsOn, read and portions (id, scope).';
-
 /** The records' hints: the reads are read-only and idempotent; `submit_result` is not idempotent. */
 const READ_HINTS = { readOnlyHint: true, idempotentHint: true } as const;
 const SUBMIT_HINTS = { idempotentHint: false } as const;
@@ -323,7 +317,12 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     get_unit_diff: mcpTool(
       'get_unit_diff',
       GET_UNIT_DIFF_DESCRIPTION,
-      { path: z.string().optional().describe(GET_UNIT_DIFF_PATH_PARAM) },
+      {
+        path: z
+          .string()
+          .optional()
+          .describe('Limit the diff to one file path relative to the repository root.'),
+      },
       guarded('get_unit_diff', async (args) => {
         const file = readPinnedFile(ctx);
         const unit = pinnedUnit(ctx, file);
@@ -353,7 +352,13 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     validate_plan: mcpTool(
       'validate_plan',
       VALIDATE_PLAN_DESCRIPTION,
-      { waves: z.array(z.object({}).passthrough()).describe(VALIDATE_PLAN_PARAM) },
+      {
+        waves: z
+          .array(z.object({}).passthrough())
+          .describe(
+            'Draft waves: each with id, title and units; each unit with id, title, goal, dependsOn, read and portions (id, scope).',
+          ),
+      },
       guarded('validate_plan', async (args) => {
         const file = readPinnedFile(ctx);
         const { problems } = await validatePlanDraft(args.waves, ctx.sources.planReads(file.brief));
@@ -364,7 +369,14 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     submit_result: mcpTool(
       'submit_result',
       SUBMIT_RESULT_DESCRIPTION,
-      { result: z.object({}).passthrough().describe(SUBMIT_RESULT_PARAM) },
+      {
+        result: z
+          .object({})
+          .passthrough()
+          .describe(
+            'planner: { waves }. builder: { status: finished|stopped-early, deviations: [{ kind: drift|missing|incorrect|clarification, description }] }. verifier: { verdict: covered|gaps, findings: [{ file, line, text }] }. reviewer: { verdict: approve|changes, findings: [{ file, line, text }] }.',
+          ),
+      },
       guarded('submit_result', async (args) => {
         const file = readPinnedFile(ctx);
         if (ctx.pin.role !== 'planner') pinnedUnit(ctx, file);

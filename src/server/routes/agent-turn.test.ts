@@ -5858,7 +5858,12 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
   it('[section:pj3hrslu] [section:217rn60s] a role turn mounts implementation-tools with the tools of the pin\'s role, and code-tools', async () => {
     const builder = await roleTurn('builder');
     expect(builder.servers).toEqual(expect.arrayContaining(['implementation-tools', 'code-tools', 'skill-tools']));
-    expect(builder.built).toEqual([['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'submit_result']]);
+    // `buildMcpEntries` runs twice per turn by design (the `<tooling>` inventory and
+    // the mount, each with fresh handles), so every build carries the role's tools.
+    expect(builder.built.length).toBeGreaterThan(0);
+    for (const tools of builder.built) {
+      expect(tools).toEqual(['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'submit_result']);
+    }
     // The `<tooling>` line names exactly what the role mounts.
     expect(builder.prompt).toContain(
       '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, submit_result</mcp>',

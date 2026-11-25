@@ -932,9 +932,18 @@ describe('M65 implementation loop — review findings (implementation-loop round
 
 describe('M65 implementation loop — review findings (implementation-loop round 3)', () => {
   /** A reviewer that holds the repository's `index.lock` from the given unit's review until the test lets go of it. */
+  /**
+   * Leaves `index.lock` behind once — at the first review of `unitId` — so the index
+   * sync after that unit's commit fails. One-shot: a later run of the same harness
+   * reviews `unitId` again and must not fail its sync a second time.
+   */
   function lockingReviewer(unitId: string, lockPath: string): RoleHandler {
+    let locked = false;
     return (c) => {
-      if (c.pin.unitId === unitId) fs.writeFileSync(lockPath, '');
+      if (c.pin.unitId === unitId && !locked) {
+        locked = true;
+        fs.writeFileSync(lockPath, '');
+      }
       c.submit({ role: 'reviewer', verdict: 'approve', findings: [] });
     };
   }

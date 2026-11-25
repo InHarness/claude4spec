@@ -6,6 +6,16 @@ import { buildSystemPrompt, KNOWN_CONTEXT_TYPES, type SystemPromptInput } from '
 import { SkillRegistry, SkillResolver } from '../../skill-registry.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { AVAILABLE_SKILLS_LINES } from './m37-skills.js';
+import { HOST_API_CONTEXT_TYPES } from '../../../../shared/plugin-host/manifest.js';
+
+/**
+ * 2.1.103: `brief_implementation` is a row of the code map (M44 `k3gkrn09`) outside
+ * the Host API version's set, so a plugin skill that omits `contextTypes` (reach =
+ * that set, M13 `irsmg4jn`) is no row of its listing; its `<available_skills>`
+ * carries the `host` skill only (M65 `8042q158`, tested in
+ * `compositions/brief-implementation.test.ts`).
+ */
+const pluginReached = (ct: string): boolean => (HOST_API_CONTEXT_TYPES as readonly string[]).includes(ct);
 
 /**
  * 2.1.9 — `<available_skills>` (template `szablon-available-skills`): the frame
@@ -108,6 +118,10 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
 
       for (const contextType of KNOWN_CONTEXT_TYPES) {
         const { listing, writingStyle } = resolver.resolveForContext(contextType);
+        if (!pluginReached(contextType)) {
+          expect(listing, contextType).toEqual([]);
+          continue;
+        }
         expect(listing).toEqual([{ slug: 'mockups', description: 'author mockups', origin: 'plugin' }]);
         const out = build({
           contextType,
@@ -148,9 +162,13 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
       });
       const resolver = new SkillResolver(registry, tmp);
 
-      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief', 'chat', 'code_reader', 'patch']);
+      expect([...KNOWN_CONTEXT_TYPES].sort()).toEqual(['ask', 'brief', 'brief_implementation', 'chat', 'code_reader', 'patch']);
       for (const contextType of KNOWN_CONTEXT_TYPES) {
         const { listing } = resolver.resolveForContext(contextType);
+        if (!pluginReached(contextType)) {
+          expect(listing, contextType).toEqual([]);
+          continue;
+        }
         const out = block(build({ contextType, brief: null, availableSkills: listing }));
         expect(out, contextType).not.toBe('');
         // The description of every skill attached to this context type…
@@ -188,7 +206,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
       });
       const resolver = new SkillResolver(registry, tmp);
 
-      for (const contextType of KNOWN_CONTEXT_TYPES) {
+      for (const contextType of KNOWN_CONTEXT_TYPES.filter(pluginReached)) {
         const { listing } = resolver.resolveForContext(contextType);
         const out = block(build({ contextType, brief: null, availableSkills: listing }));
         expect(out).toContain('<skill slug="mockups"');

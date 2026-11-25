@@ -103,3 +103,17 @@
   - thread/loop/api cluster (implementation-data/-loop/-api-cli): context.codebase-code-tools.route (500), implementations.test 404, implementation-loop index-sync test, discovery-core architecture test.
 - e2e: 2 new red files vs 2.1.102, background-task-projection and chat-live-join (thread create 500). The 6 shared red files are the baseline.
 - Fix: two fixers, each owning a disjoint area, then run the suite again (round 2).
+
+## System-fix round 1 — role-context area
+- No code regression in plugin skill resolution. A plugin skill that omits `contextTypes` reaches the Host API version's set (M13 `irsmg4jn`, M37 `uo5ybjxr`; `HOST_API_CONTEXT_TYPES`, unchanged in this window). `brief_implementation` is outside that set, and its listing carries only the `host` skill (M65 `8042q158`). The tests in skill-operations and m37-skills that walk every code-map value (M44 `k3gkrn09`) now expect no plugin row under `brief_implementation`, and the code-map list includes it.
+- `brief_implementation` does not belong to a spec project's registry. It exists only with `code-write`, which depends on `code-root` and only the Codebase type carries (M65 `hjyxv7m3`, M44 `k3gkrn09`). The rigs `has: c => c !== 'code-root'` in skill-scope and skill-tools claimed an impossible capability set, so they now also leave out `code-write`.
+- transagent-dispatcher plan_mode: a `brief_implementation` thread is created with its pin (M65 `aj9u2eyh`).
+- agent-turn: `buildMcpEntries` runs twice per turn by design (inventory and mount), so the test checks every build instead of expecting one.
+- ac plugin render test: this branch caused it. `BriefImplementAction`'s clickable state badge carried the kit `Badge` marker `value-badge`, and the kit `Badge` is non-interactive. The marker was removed from the button.
+
+## system-fix round 1 (implementation-data / implementation-loop / implementation-api-cli)
+
+- Thread creation 500 (e2e background-task-projection, chat-live-join; context.codebase-code-tools): `SqliteError: table chat_thread has no column named implementation_pin`. Every fresh project runs `backfillPlansToFilesystem` (src/server/workspace/plan-migration.ts) after the baseline, because the baseline still creates the legacy `plan` table, and that rebuilds `chat_thread` from a fixed column list that did not have 065's column. Code fix: the rebuild carries `implementation_pin`. Regression test `[entity:chat-thread]` in tests/integration/db/plan-migration.test.ts.
+- implementations.test.ts 404 test: a lone `..` path segment is resolved by the client's URL parser (`/api/implementations/..` → `/api/`) and never reaches the route, so the body had no `error`. The test was wrong. It now sends the traversal case as one encoded segment (`..%2Fx` → `../x`) plus `a/b`. The route is unchanged, and the assertion still covers "an id that is not a file name" (M65 endpoint `get-api-implementations-id`).
+- implementation-loop.test.ts "failed index sync after the last unit commit": the harness's `lockingReviewer` left `index.lock` again on the second run's review of u1, so the second run's sync failed too. The test was wrong. The helper is now one-shot. The loop code (code-git stale-entry sync, rev-0007) is unchanged.
+- discovery-core architecture guard: three zod `.describe(CONST)` calls in src/server/mcp/implementation-tools.ts matched the "transport calls the engine" pattern. These calls do not reach the engine. The descriptions are now inline literals, as in brief-tools.ts, and the guard is unchanged.

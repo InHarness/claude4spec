@@ -59,7 +59,7 @@ export function BriefImplementAction({
           data-brief-implementation-badge={implementation.state}
           title={`Implementation ${implementation.id}: ${implementation.committedUnits}/${implementation.totalUnits} units`}
           onClick={() => void navigate({ to: '/implementations/$id', params: { id: implementation.id } })}
-          className="value-badge inline-flex items-center rounded-full font-mono font-semibold tracking-wide"
+          className="inline-flex items-center rounded-full font-mono font-semibold tracking-wide"
           style={{
             padding: '1px 7px',
             fontSize: 10.5,

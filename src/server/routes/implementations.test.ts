@@ -637,7 +637,10 @@ describe('GET /api/implementations/:id', () => {
 
   it('[entity:get-api-implementations-id] 404 IMPLEMENTATION_NOT_FOUND for an unknown id and for an id that is not a file name', async () => {
     const h = harness();
-    for (const id of ['nope', '..', 'a..b']) {
+    // A lone `..` segment never reaches the route: the client's URL parser resolves
+    // `/api/implementations/..` to `/api/` (a dot segment), so the traversal case is
+    // sent as one encoded segment, `..%2Fx`, which the route decodes to `../x`.
+    for (const id of ['nope', '../x', 'a/b', 'a..b']) {
       const res = await request(h.app).get(`/api/implementations/${encodeURIComponent(id)}`);
       expect(res.status, id).toBe(404);
       expect(res.body.error.code).toBe('IMPLEMENTATION_NOT_FOUND');
