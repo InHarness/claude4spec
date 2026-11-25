@@ -1,0 +1,567 @@
+{
+  "$schemaVersion": 1,
+  "id": "2-1-103-to-2-1-105",
+  "brief": {
+    "projectId": "app-spec",
+    "path": "2-1-103-to-2-1-105.md",
+    "fromRelease": "2.1.103",
+    "toRelease": "2.1.105"
+  },
+  "createdAt": "2026-11-25T20:02:58.238Z",
+  "createdBy": "user",
+  "baseSha": "82ab5f1c2e15a895eff6a4b79f263d937e48acb2",
+  "settings": {
+    "gates": "none",
+    "review": true,
+    "maxRounds": 5
+  },
+  "done": false,
+  "waves": [
+    {
+      "id": "wave-1",
+      "title": "Podgląd pliku cienia, wyjątek flagi planu wejścia, definicja plan-execution v9",
+      "units": [
+        {
+          "id": "shadow-file-preview-api",
+          "title": "Operacja i endpoint różnicy jednego pliku spoza specyfikacji",
+          "goal": "Nowa operacja tylko do odczytu, wystawiona własnym routerem REST. Zwraca różnicę jednego pliku z listy plików spoza specyfikacji danego cienia, liczoną między merge-base a tipem: status pliku, ścieżkę źródłową przy przeniesieniu, znacznik pliku binarnego, hunki i projekt workspace'u, do którego należy ścieżka. Ścieżkę spoza tej listy odrzuca przed odczytem treści. Nic nie jest usuwane.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m56-shadows.md",
+              "sections": [
+                "ezvnh8pi",
+                "vfk355sm",
+                "jivspiec",
+                "ssdkske7",
+                "22u3o5bx",
+                "u4sqkp7d",
+                "upfhq49v",
+                "jssreefn",
+                "pu2g4dms",
+                "ce8plh8i",
+                "m3ygqn8g",
+                "pxj5amp1",
+                "34mexgqd",
+                "2obw0p2u"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "shadow-file-diff"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-shadow-file-diff"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "shadow-file-diff-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m56-requires-m31"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-get-api-shadow-file-diff-bez-dostepu",
+                "ac-get-api-shadow-file-diff-bez-path-zwr",
+                "ac-get-api-shadow-file-diff-dla-pliku-bi",
+                "ac-get-api-shadow-file-diff-dla-przenies",
+                "ac-get-api-shadow-file-diff-dla-sciezki-2",
+                "ac-get-api-shadow-file-diff-dla-sciezki",
+                "ac-get-api-shadow-file-diff-dla-usuniete",
+                "ac-get-api-shadow-file-diff-z-nieznanym",
+                "ac-get-api-shadow-file-diff-ze-sciezka-s"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "service-and-dto",
+              "scope": "Serwis operacji shadow-file-diff (nowy plik obok src/server/services/release-shadow-diff.ts, z ponownym użyciem jego wyznaczania merge-base, tipu i listy outsideSpecFiles) oraz typ DTO shadow-file-diff-response w src/shared/entities.ts: status, ścieżka źródłowa przy rename, znacznik binarny, hunki, projekt workspace'u ścieżki; odrzucenie ścieżki spoza listy przed odczytem treści. Testy jednostkowe serwisu.",
+              "status": "pending"
+            },
+            {
+              "id": "rest-router",
+              "scope": "Własny router REST GET /api/shadow-file-diff w src/server/routes/ (wzorem shadow-diff), podpięcie w aplikacji, mapowanie odmów (brak dostępu, brak path, nieznany cień, ścieżka spoza listy) i testy trasy pokrywające AC get-api-shadow-file-diff.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "input-plan-flag-exemption",
+          "title": "Korzenie plans jako obszar spoza specyfikacji z wyjątkiem flagi planu wejścia",
+          "goal": "Porównanie i akceptacja cienia liczą korzenie rodzaju `plans` jako obszar spoza specyfikacji, więc każda zmiana pliku planu trafia na listę plików spoza specyfikacji i blokuje przyjęcie. Jedyny wyjątek to zmiana flagi wykonania planu wejścia Runu na prawdę, przy niezmienionym ciele i semantycznie równym nagłówku; plan wejścia jest brany z łańcucha Runów, a flaga wchodzi na master w commicie scalającym. Nic nie jest usuwane.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m56-shadows.md",
+              "sections": [
+                "ezvnh8pi",
+                "vfk355sm",
+                "rnwev4kg",
+                "1v6myis5",
+                "nemiv2qh",
+                "arybnj78",
+                "cd3mxjn7",
+                "88o6tt2w",
+                "856sq0nw",
+                "1kvkuthm",
+                "n8q4uesw",
+                "3k0yvmrn"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m10-plans.md",
+              "sections": [
+                "m10cel00",
+                "m10dep00",
+                "m10art36",
+                "m10appl0",
+                "m10opappl"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "accept-shadow"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "shadow-diff-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m56-requires-m10"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-cien-dodajacy-plik-planu-w-innym-proj",
+                "ac-cien-dodajacy-plik-planu-w-projekcie",
+                "ac-cien-kontynuacji-z-wejsciem-prompt-us",
+                "ac-cien-przenoszacy-plik-planu-wejscia-k",
+                "ac-cien-runu-ktorego-lancuch-nie-niesie",
+                "ac-cien-ustawiajacy-applied-false-w-plan",
+                "ac-cien-ustawiajacy-applied-true-w-plani",
+                "ac-cien-ustawiajacy-applied-true-w-plani-2",
+                "ac-cien-ustawiajacy-applied-true-w-plani-3",
+                "ac-cien-ustawiajacy-applied-true-w-plani-4",
+                "ac-cien-ustawiajacy-applied-true-w-plani-5",
+                "ac-cien-ustawiajacy-applied-true-w-plani-6",
+                "ac-cien-ustawiajacy-applied-true-w-plani-7",
+                "ac-cien-ustawiajacy-applied-true-w-plani-8",
+                "ac-cien-usuwajacy-plik-planu-wejscia-kon",
+                "ac-cien-zmieniajacy-cialo-planu-wejscia",
+                "ac-cien-zmieniajacy-tresc-planu-projektu",
+                "ac-drugi-z-dwoch-cieni-ustawiajacych-app"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "comparison-flags",
+              "scope": "src/server/services/release-shadow-diff.ts (acceptanceFlags i okolice): korzenie rodzaju plans przestają być obszarem specyfikacji; wyznaczenie planu wejścia z łańcucha Runów; wyjątek dla zmiany wyłącznie flagi applied na true przy niezmienionym ciele i semantycznie równym nagłówku. Testy w src/server/routes/shadow-diff.test.ts dla AC porównania.",
+              "status": "pending"
+            },
+            {
+              "id": "accept-merge",
+              "scope": "src/server/services/release-accept-shadow.ts: ta sama reguła przy akceptacji (odmowa przy niepustej liście), wniesienie flagi planu wejścia na master w commicie scalającym, przypadek drugiego z dwóch cieni ustawiających applied. Testy akceptacji dla pozostałych AC.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "plan-execution-definition-v9",
+          "title": "Definicja agenta plan-execution w wersji 9 i opisy run_remote",
+          "goal": "Wbudowana definicja agenta `plan-execution` przechodzi z wersji 7 na 9: tura c4s nie tworzy planów, nie zmienia planów innych niż plan wejścia, nie pisze do innego projektu i nie prosi przez `ask` o zmianę w innym projekcie; taki punkt planu jest wstrzymywany i trafia do propozycji planów w handoffie. Commit obejmuje tylko korzenie specyfikacji projektu Runu, flagę planu wejścia i katalog rekordu własnego Runu; flaga jest blokowana przy niepustych propozycjach. Opisy operacji i narzędzia `run_remote` mówią o specyfikacji projektu Runu zamiast całego workspace'u. Usunięte zostaje pisanie takich punktów do konfliktów handoffu. Kryterium powstałe w oknie jako wycofane i zastąpione nie jest budowane.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m63-plan-execution-agent.md",
+              "sections": [
+                "l4yoyjfp",
+                "hgcgqt3y",
+                "wub1io2n",
+                "qmdm7jz1",
+                "41d3hcq3",
+                "z9uzcvp9",
+                "dbyg1mn8",
+                "wg5976ia",
+                "4r16zzlw",
+                "6nyj9gs2",
+                "fmzjz3kn",
+                "jdkazmfg"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": [
+                "ewqj6w60",
+                "tq1frs04",
+                "6l3newyc",
+                "ffb3rhrs",
+                "jlgucjnq",
+                "gsw1z1h3"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m43-spec-operations-core.md",
+              "sections": [
+                "zpvxirvp",
+                "gkugsry5",
+                "l3admit0",
+                "rddb796n",
+                "hueys3ol",
+                "7i59cujv"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "run-remote"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "run-tools-run-remote"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-podsumowanie-handoffu-runu-z-wstrzyma",
+                "ac-tresc-definicji-plan-execution-kaze-w-2",
+                "ac-tresc-definicji-plan-execution-kaze-w",
+                "ac-tresc-definicji-plan-execution-pozwal",
+                "ac-tresc-definicji-plan-execution-zabran-4",
+                "ac-tresc-definicji-plan-execution-zabran-5",
+                "ac-tresc-definicji-plan-execution-zabran-6",
+                "ac-tresc-definicji-plan-execution-zabran-7",
+                "ac-tresc-definicji-plan-execution-zabran-8",
+                "ac-tresc-definicji-plan-execution-zabran-9",
+                "ac-tresc-definicji-plan-execution-zabran-10"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "definition-content",
+              "scope": "src/server/runs/plan-execution-agent.ts: treść i wersja 9 definicji (zakazy tworzenia planów i pisania do innych projektów, wstrzymanie punktu do propozycji planów w handoffie, zasięg commita, blokada flagi przy niepustych propozycjach, usunięcie kierowania takich punktów do conflicts) oraz src/server/runs/plan-execution-agent.test.ts z testami AC treści definicji.",
+              "status": "pending"
+            },
+            {
+              "id": "run-remote-descriptions",
+              "scope": "Opisy operacji run-remote i narzędzia MCP run_remote (src/server/mcp/run-tools.ts i rejestr opisu operacji) mówiące o specyfikacji projektu Runu; podsumowanie handoffu z wstrzymanymi punktami (ac-podsumowanie-handoffu-runu-z-wstrzyma); testy w src/server/mcp/run-tools.test.ts.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "wave-2",
+      "title": "Propozycje planów w porównaniu i lista plików spoza specyfikacji w UI",
+      "units": [
+        {
+          "id": "plan-proposals-in-comparison",
+          "title": "Propozycje planów z handoffu w porównaniu cienia i odczycie Runu",
+          "goal": "Porównanie cienia Runu niesie propozycje planów z handoffu w rekordzie własnego Runu przy tipie. Propozycje wskazujące plan wejścia albo projekt spoza workspace'u są pomijane. Dla propozycji aktualizacji porównanie dolicza treść i hash planu przy merge-base oraz znacznik nieaktualności względem HEAD. Lista cieni wpuszcza cień, którego jedyną zmianą są propozycje planów. Odczyt Runu zwraca propozycje w handoffie. Propozycje nie wpływają na listę plików spoza specyfikacji ani na prognozę odmów. Nic nie jest usuwane.",
+          "dependsOn": [
+            "input-plan-flag-exemption"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m56-shadows.md",
+              "sections": [
+                "ezvnh8pi",
+                "vfk355sm",
+                "jssreefn",
+                "1kvkuthm",
+                "zp99d7b2",
+                "watspjml"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "incf3qhp",
+                "snn15dck",
+                "dadc3w49",
+                "ng0h4t5o"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": [
+                "ewqj6w60",
+                "tq1frs04",
+                "e1dwekyc",
+                "nosqcr6z",
+                "c6n15wxj",
+                "0e8792bl",
+                "veec5qxa"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "shadow-diff-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "shadow-diff"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m28-requires-m56"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-porownanie-cienia-runu-z-propozycja-p",
+                "ac-propozycja-planu-w-handoffie-nie-zmie",
+                "ac-propozycja-update-wskazujaca-plan-wej",
+                "ac-propozycja-z-projektem-spoza-workspac",
+                "ac-cien-runu-ktorego-jedyna-zmiana-jest",
+                "ac-get-run-runu-z-propozycjami-planow-w"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "diff-proposals",
+              "scope": "Pole propozycji planów w DTO shadow-diff-response (src/shared/entities.ts) i jego wyliczenie w src/server/services/release-shadow-diff.ts: odczyt handoffu z rekordu własnego Runu przy tipie, pomijanie planu wejścia i projektu spoza workspace'u, dla update treść i hash planu przy merge-base oraz znacznik nieaktualności względem HEAD; bez wpływu na outsideSpecFiles i prognozę odmów. Testy w src/server/routes/shadow-diff.test.ts (w tym aktualizacja testu kompletu pól DTO).",
+              "status": "pending"
+            },
+            {
+              "id": "list-and-get-run",
+              "scope": "Lista cieni wpuszczająca cień, którego jedyną zmianą są propozycje planów (serwis listy cieni M28/M56), oraz odczyt Runu (get_run / GET runu) zwracający propozycje w handoffie. Testy dla ac-cien-runu-ktorego-jedyna-zmiana-jest i ac-get-run-runu-z-propozycjami-planow-w.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "outside-spec-files-ui",
+          "title": "Baner plików spoza specyfikacji z rozwijanym podglądem",
+          "goal": "Baner zakładki cieni wymienia każdą ścieżkę spoza specyfikacji zamiast samej liczby. Każdą pozycję da się rozwinąć do podglądu z operacji shadow-file-diff (spinner, błąd w miejscu hunków, projekt, ścieżka źródłowa, znacznik binarny). Accept jest nieaktywny przy niepustej liście, a podpowiedź wymienia ścieżki. Klucz zapytania podglądu jest wiązany z SHA odpowiedzi i czyszczony po przyjęciu i po odrzuceniu cienia. Usunięty zostaje licznik plików w banerze.",
+          "dependsOn": [
+            "shadow-file-preview-api"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m56-shadows.md",
+              "sections": [
+                "ezvnh8pi",
+                "vfk355sm",
+                "pxj5amp1",
+                "mom65nly"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-shadow-file-diff"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "shadow-file-diff-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-baner-outsidespecfiles-zakladki-shado",
+                "ac-rozwinieta-pozycja-banera-outsidespec",
+                "ac-rozwinieta-pozycja-banera-outsidespec-2",
+                "ac-podpowiedz-nieaktywnego-accept-przy-n"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "banner-and-preview",
+              "scope": "src/client/components/ReleasesShadowsTab.tsx: baner outside-spec z listą ścieżek zamiast licznika, rozwijana pozycja z zapytaniem do GET /api/shadow-file-diff (klucz z SHA odpowiedzi, czyszczony po accept i reject), spinner, błąd w miejscu hunków, projekt, ścieżka źródłowa, znacznik binarny; podpowiedź nieaktywnego Accept wymieniająca ścieżki. Testy renderu w src/client/components/ReleasesPage.shadows.render.test.ts i pokrewnych (shadow-accept, shadow-reject).",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "wave-3",
+      "title": "Wnoszenie propozycji planów po przyjęciu cienia",
+      "units": [
+        {
+          "id": "plan-proposals-landing",
+          "title": "Sekcja Proposed plans i okno wnoszenia propozycji",
+          "goal": "Pod banerami zakładki cieni pojawia się sekcja propozycji planów, przed przyjęciem tylko do odczytu. Po udanym przyjęciu otwiera się okno wnoszenia, w którym człowiek pojedynczo tworzy albo aktualizuje plan w projekcie propozycji istniejącymi operacjami zapisu planu; aktualizacja idzie ze strażnikiem hasha bazowego. Okno otwiera się dopiero po zamknięciu okna naprawy git, aktualizacja nieaktualnej propozycji jest niedostępna, odmowy kończą się toastem bez zmian. Run ani master nie tworzą planów z propozycji same. Nic nie jest usuwane.",
+          "dependsOn": [
+            "plan-proposals-in-comparison",
+            "outside-spec-files-ui"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m56-shadows.md",
+              "sections": [
+                "ezvnh8pi",
+                "vfk355sm",
+                "zp99d7b2",
+                "watspjml",
+                "bp1ykq66",
+                "yi8ghc1h",
+                "mom65nly"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m10-plans.md",
+              "sections": [
+                "m10cel00",
+                "m10dep00",
+                "m10dserv",
+                "ww4lujgo",
+                "353mb55m",
+                "r2xkum62",
+                "m10mcp00"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": [
+                "ewqj6w60",
+                "1la4achf"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "u5vl07ch"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m56-requires-m10",
+                "m56-requires-m31"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-sekcja-proposed-plans-przed-przyjecie",
+                "ac-przy-sukcesie-przyjecia-z-bledem-push",
+                "ac-przycisk-create-plan-wysyla-title-i-c",
+                "ac-przycisk-update-plan-przy-propozycji",
+                "ac-przycisk-update-plan-wysyla-expectedh",
+                "ac-odmowa-plan-already-exists-przy-creat",
+                "ac-odmowa-plan-conflict-przy-update-plan"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "proposed-plans-section",
+              "scope": "Sekcja „Proposed plans” w src/client/components/ReleasesShadowsTab.tsx (lub wydzielonym komponencie obok) pod banerami, tylko do odczytu przed przyjęciem, z danymi z pola propozycji porównania. Test renderu dla ac-sekcja-proposed-plans-przed-przyjecie.",
+              "status": "pending"
+            },
+            {
+              "id": "landing-window",
+              "scope": "Okno wnoszenia po udanym przyjęciu, otwierane dopiero po zamknięciu okna naprawy git (przypadek błędu push); przyciski Create plan (title i content do istniejącego endpointu tworzenia planu w projekcie propozycji) i Update plan (z expectedHash, nieaktywny dla nieaktualnej propozycji); toasty odmów PLAN_ALREADY_EXISTS i konfliktu hasha bez zmian. Testy renderu dla pozostałych AC.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    }
+  ],
+  "waiting": null,
+  "decisions": []
+}
