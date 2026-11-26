@@ -1,5 +1,5 @@
 {
-  "iteration": 41,
+  "iteration": 42,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -1816,7 +1816,7 @@
       ],
       "jobs": [],
       "wave": 4,
-      "status": "verified",
+      "status": "in-progress",
       "blockedBy": null,
       "portions": [
         {
@@ -1850,15 +1850,21 @@
             "ac-submit-result-buildera-bez-zmian-drze",
             "ac-submit-result-buildera-bez-zmian-drze-2"
           ],
-          "status": "implemented",
+          "status": "pending",
           "rounds": 2,
           "partial": 0,
-          "uncovered": [],
-          "only": []
+          "uncovered": [
+            "ac-odchylenie-ktore-petla-implementacji"
+          ],
+          "only": [
+            {
+              "slug": "ac-odchylenie-ktore-petla-implementacji"
+            }
+          ]
         }
       ],
-      "startCommit": "a2cfb63770a80464e3d356c1daea580c25e3d1ef",
-      "baseCommit": "252e9647f051e5d4ae93e48106ce57c524acc0be",
+      "startCommit": "9511c01ce08cb87761bfc437652ec70a9e759251",
+      "baseCommit": "9511c01ce08cb87761bfc437652ec70a9e759251",
       "rounds": {
         "review": 0,
         "unit": 2

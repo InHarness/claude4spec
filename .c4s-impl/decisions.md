@@ -90,3 +90,8 @@
 - Settings: the helper of "Block direct file access" is the M05 `m26agsec` text verbatim (`BLOCK_DIRECT_FILE_ACCESS_HELPER`), followed by the existing resume sentence and regression note.
 - Stub u5 → u9 closed: the tooling-line test asserts the 2.1.106 template exactly, no exclusion.
 - u9 review: rev-0001, rev-0002 and rev-0003 were non-blocking, but they are real defects and were fixed in a reopen round (the user's standing rule).
+
+## system verification — run 1 (env-runner impl-2-1-106-suite)
+- Unit reds that pass 3/3 in isolation (tag-type, database-tables live-type, chat.live-join, endpoint-link-dto) are known load flakes, not failures.
+- The new e2e red files compared with impl-2-1-97-suite (ac-envelope, entity-version-history, envelope-entity-pages) all fail on the empty environment: "no endpoint/plan in this environment — seed one first", and the `diagram` type is not installed. No unit of this window touches them, so they are not counted against the branch.
+- The one real red, implementation-loop.test.ts:416 `[ac:ac-odchylenie-ktore-petla-implementacji]`, reopens u9: it owns the implementation loop's commit path.
