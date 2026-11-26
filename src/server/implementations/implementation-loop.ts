@@ -261,8 +261,10 @@ export function implementationState(
   projectId: string,
   locks: ImplementationLoopLocks = IMPLEMENTATION_LOOP_LOCKS,
 ): ImplementationState {
-  if (file.done) return 'done';
+  // A failed commit of the last unit leaves `done` (step 2) and the `unclear-state` waiting together:
+  // until its answered retry makes the commit, the implementation waits.
   if (file.waiting) return 'waiting';
+  if (file.done) return 'done';
   if (locks.holder(projectId) === file.id) return 'running';
   return 'interrupted';
 }
@@ -330,7 +332,7 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
       .filter((f): f is ImplementationFile => f !== null && f.brief.projectId === ref.projectId && f.brief.path === ref.path);
     if (!input.new && mine.length > 0) {
       // A start for a brief with an implementation is its resume (unfinished) or a refusal (done).
-      const open = mine.find((f) => !f.done);
+      const open = mine.find((f) => !f.done || f.waiting);
       if (!open) {
         throw new DomainError(IMPLEMENTATION_DONE, `the brief's implementation '${mine[mine.length - 1]!.id}' is done`, 'start a new one explicitly (`new: true`)');
       }
@@ -372,8 +374,9 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
   if (!file) throw new DomainError(IMPLEMENTATION_NOT_FOUND, `implementation '${input.id}' not found`);
   const brief = await deps.spec.readBrief(file.brief);
   const answer = typeof input.answer === 'string' && input.answer.trim() !== '' ? input.answer.trim() : null;
-  if (file.done) {
+  if (file.done && !file.waiting) {
     // A done implementation is resumable only for its pending marking of the brief.
+    // (`done` with a `waiting`: the last unit's commit failed after step (2) — it is answered below.)
     if (brief.implemented) throw new DomainError(IMPLEMENTATION_DONE, `implementation '${file.id}' is done`);
     if (answer !== null) throw new DomainError(ANSWER_NOT_EXPECTED, `implementation '${file.id}' is not waiting`);
     return { id: file.id, instruction: null, acceptState: false };

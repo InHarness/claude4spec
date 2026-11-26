@@ -401,7 +401,8 @@ describe('M65 implementation loop — deviations and the brief flag', () => {
     // The unit's commit fails once (after the file was written: `committed`, the patch path in
     // `deviations`), as an interruption would leave it. A held lock of the branch ref makes it fail —
     // a git hook no longer can, the loop turns hooks off (2.1.106, 7x7v80zd) — and the failed commit
-    // ends the run waiting `unclear-state` instead of interrupted.
+    // ends the run waiting `unclear-state` instead of interrupted. u1 is the last unit, so step (2)
+    // also wrote `done: true`: the waiting must still be the state the resume answers.
     const refLock = path.join(root, '.git', `${git(root, 'symbolic-ref', 'HEAD').trim()}.lock`);
     const h = harness({
       root,
@@ -419,15 +420,22 @@ describe('M65 implementation loop — deviations and the brief flag', () => {
     expect(h.spec.patches).toHaveLength(1);
     const working = readImplementationFile(root, ID)!;
     expect(working.waves[0]!.units[0]!.status).toBe('committed');
+    expect(working.done).toBe(true);
+    expect(working.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'w1', unit: 'u1' } });
+    expect(implementationState(working, 'code', h.locks)).toBe('waiting');
     expect(working.waves[0]!.units[0]!.deviations.map((d) => d.patchPath)).toEqual(['2-1-102-to-2-1-103-p1.md']);
     expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
 
     fs.rmSync(refLock);
+    await expect(h.start({ id: ID })).rejects.toMatchObject({ code: ANSWER_REQUIRED });
     const second = await runToEnd(h, { id: ID, answer: 'commit again' });
     expect(second.end).toEqual({ state: 'done' });
     expect(h.spec.patches).toHaveLength(1);
     const unitCommit = commitsSince(root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
-    expect(fileAt(root, unitCommit.sha, ID).waves[0]!.units[0]!.deviations).toEqual([
+    const committed = fileAt(root, unitCommit.sha, ID);
+    expect(committed.waiting).toBeNull();
+    expect(committed.decisions).toEqual([expect.objectContaining({ reason: 'unclear-state', answer: 'commit again' })]);
+    expect(committed.waves[0]!.units[0]!.deviations).toEqual([
       { projectId: BRIEF.projectId, kind: 'drift', patchPath: '2-1-102-to-2-1-103-p1.md' },
     ]);
     // the unit was not built again

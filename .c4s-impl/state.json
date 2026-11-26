@@ -1,5 +1,5 @@
 {
-  "iteration": 45,
+  "iteration": 46,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -1850,17 +1850,13 @@
             "ac-submit-result-buildera-bez-zmian-drze",
             "ac-submit-result-buildera-bez-zmian-drze-2"
           ],
-          "status": "pending",
-          "rounds": 3,
+          "status": "implemented",
+          "rounds": 4,
           "partial": 0,
           "uncovered": [
             "ac-odchylenie-ktore-petla-implementacji"
           ],
-          "only": [
-            {
-              "slug": "ac-odchylenie-ktore-petla-implementacji"
-            }
-          ]
+          "only": []
         }
       ],
       "startCommit": "ee6cea2c9986089e4b59b996962bc65b7ecad529",
