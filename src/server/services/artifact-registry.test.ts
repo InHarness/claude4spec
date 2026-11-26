@@ -12,7 +12,15 @@ import {
   type ArtifactRootKind,
 } from './artifact-registry.js';
 import { OWNER_THREAD_ISOLATION, artifactAddressingShape } from '../operations/addressing.js';
-import { KIND_DECLARATIONS, SYSTEM_ROOT_KINDS, headerContractOf } from '../../shared/root-kinds.js';
+import {
+  CODE_ROOT_CAPABILITY_NAME,
+  CODE_ROOT_KINDS,
+  KIND_DECLARATIONS,
+  SYSTEM_ROOTS,
+  SYSTEM_ROOT_KINDS,
+  codeRootsFor,
+  headerContractOf,
+} from '../../shared/root-kinds.js';
 
 /**
  * 2.1.8 — M36 `artifactRegistry` (m36reg01, m36bind01, m36csch1). The registry
@@ -34,6 +42,63 @@ const REMOVED_FIELDS = [
   'anchorInjection',
   'sectionIndexed',
 ];
+
+/**
+ * M02 `m02l13001` / M62 `fxwttx2v` — the root registry enumerates its kinds from
+ * the declarations: `sources` is one of them (source `code`, gated by the
+ * `code-root` capability), so it is a code kind but not a system kind every
+ * project has, and its root enters the registry only with the capability.
+ */
+describe('root registry — the kind enumeration includes `sources`', () => {
+  it('[section:m02l13001] every declared kind, `sources` included, is enumerated; code kinds are derived from `source`, system kinds exclude the capability-gated `sources`', () => {
+    expect(Object.keys(KIND_DECLARATIONS)).toEqual([
+      'pages',
+      'plans',
+      'briefs',
+      'patches',
+      'entities',
+      'releases',
+      'skills',
+      'sources',
+    ]);
+    for (const [key, decl] of Object.entries(KIND_DECLARATIONS)) expect(decl.kind).toBe(key);
+
+    // Code kinds: every declaration with source `code`, in declaration order.
+    expect([...CODE_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills', 'sources']);
+    expect([...CODE_ROOT_KINDS]).toEqual(
+      Object.values(KIND_DECLARATIONS)
+        .filter((d) => d.source === 'code')
+        .map((d) => d.kind),
+    );
+
+    // System kinds: the code kinds without a capability — not `sources`.
+    expect([...SYSTEM_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills']);
+    expect(SYSTEM_ROOT_KINDS as readonly string[]).not.toContain('sources');
+    expect(SYSTEM_ROOTS.map((r) => r.kind)).toEqual([...SYSTEM_ROOT_KINDS]);
+    for (const root of SYSTEM_ROOTS) {
+      expect(root.id).toBe(root.kind);
+      expect(root.dir).toBe(`.claude4spec/${root.kind}`);
+      expect(root.builtin).toBe(false);
+    }
+
+    // `sources` (M62): declared unchanged — dir `.`, name `Code`, gated by `code-root`.
+    const sources = KIND_DECLARATIONS.sources;
+    expect(sources.source).toBe('code');
+    expect(sources.dir).toBe('.');
+    expect(sources.name).toBe('Code');
+    expect(sources.capability).toBe(CODE_ROOT_CAPABILITY_NAME);
+    expect(sources.reactions).toEqual([]);
+    expect(sources.flags).toEqual({ release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false });
+
+    // Its root enters the registry only with the capability, after the system roots.
+    expect(codeRootsFor(undefined)).toEqual([...SYSTEM_ROOTS]);
+    expect(codeRootsFor(new Set())).toEqual([...SYSTEM_ROOTS]);
+    expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME]))).toEqual([
+      ...SYSTEM_ROOTS,
+      { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
+    ]);
+  });
+});
 
 describe('M36 artifactRegistry — keyed by root kind (2.1.8)', () => {
   it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] one entry per root kind (plans / briefs / patches), each carrying only `binding` (mode + contextType + chat_thread column) and `danglingPolicy`', () => {

@@ -64,19 +64,30 @@
             {
               "id": "p1",
               "scope": "Rejestr rodzajów: src/shared/root-kinds.ts (KIND_DECLARATIONS, CODE_ROOT_KINDS, SYSTEM_ROOT_KINDS, SYSTEM_ROOTS) z testami src/server/services/artifact-registry.test.ts i tests/integration/architecture/root-kind-gating.test.ts — wyliczenie rodzajów z `sources`; wpisu `implementations` jeszcze nie dodawać (u3).",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "Reakcja bazowa i zdarzenie file:changed: src/server/fs/notifications.ts, src/server/fs/reactions*.ts, src/server/workspace/root-registry-runtime*.ts — reakcja bazowa montowana na każdym korzeniu rejestru, emisja file:changed z rootId dla dowolnego korzenia; testy src/server/fs/reactions.test.ts i src/server/workspace/root-registry-runtime.test.ts.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "44e44f0285d4ce93c2e707eecd705216e850c2b7",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-kod-produkcyjny-portion-p2-juz-spe-nia-cel-bindroot-w-root-registry-runtime.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-106-to-2-1-107-rodzaj-implementations-nie-istnieje-jeszcze-w-rootkind-ani-w-kind-declarati.md"
+            }
+          ]
         },
         {
           "id": "u2-stagowanie-korzeni-zapisywalnych",

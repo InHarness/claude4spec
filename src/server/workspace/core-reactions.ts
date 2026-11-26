@@ -54,10 +54,13 @@ export function registerCoreReactions(): void {
   registered = true;
 
   // M02 — the base reaction, bound on every registry root (no kind can opt out).
+  // It accepts EVERY file-map format, so a change of any file of any root is
+  // announced — also the `text` entries of the `sources` kind (M62), which a
+  // narrower list would filter out at the binding.
   defineReaction<CoreReactionContext>({
     id: BASE_REACTION_ID,
     phase: 'notification',
-    accepts: ['markdown', 'json', 'raw'],
+    accepts: ['markdown', 'json', 'raw', 'text'],
     factory: (ctx) => fileChangedNotifier(ctx.ws),
   });
 

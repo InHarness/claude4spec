@@ -5,7 +5,7 @@ import path from 'node:path';
 import { FileWatchRuntime, type WatchSubscriber } from './watcher.js';
 import { ReactionBinder, defineReaction, validateKindRequirements } from './reactions.js';
 import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
-import { KIND_DECLARATIONS, PAGES_KIND, fileMapEntryOf, type KindDeclaration } from '../../shared/root-kinds.js';
+import { KIND_DECLARATIONS, PAGES_KIND, fileMapEntryOf, type KindDeclaration, type RootKind } from '../../shared/root-kinds.js';
 import { ENTITIES_SOURCE, RELEASES_SOURCE, pageSource } from './sources.js';
 import type { WsEvent } from '../../shared/types.js';
 import Database from 'better-sqlite3';
@@ -366,11 +366,16 @@ describe('2.1.8 — the base reaction m02-file-changed', () => {
     const w = r.scoped('context:p1');
     const events: WsEvent[] = [];
     const binder = new ReactionBinder(w, coreCtx(events));
-    const sources: Array<[string, 'pages' | 'entities' | 'releases' | 'briefs', string, string]> = [
+    const sources: Array<[string, RootKind, string, string]> = [
       [pageSource('adr'), 'pages', 'x.md', 'adr'],
       [ENTITIES_SOURCE, 'entities', 'endpoint/a.json', 'entities'],
       [RELEASES_SOURCE, 'releases', 'v1.json', 'releases'],
       ['artifacts:brief', 'briefs', 'b.md', 'briefs'],
+      ['artifacts:plan', 'plans', 'p.md', 'plans'],
+      ['artifacts:patch', 'patches', 'q.md', 'patches'],
+      ['skills', 'skills', 'pkg/notes.txt', 'skills'],
+      // M62 — a `text` entry of the `sources` kind, which has no reactions of its own.
+      ['sources', 'sources', 'src/a.ts', 'sources'],
     ];
     for (const [source, kind, rel, rootId] of sources) {
       const dir = tmp();
@@ -386,6 +391,24 @@ describe('2.1.8 — the base reaction m02-file-changed', () => {
       ['entities', 'endpoint/a.json'],
       ['releases', 'v1.json'],
       ['briefs', 'b.md'],
+      ['plans', 'p.md'],
+      ['patches', 'q.md'],
+      ['skills', 'pkg/notes.txt'],
+      ['sources', 'src/a.ts'],
     ]);
+    // Shape unchanged: the event carries exactly kind, event, path, rootId, origin.
+    for (const e of changed) expect(Object.keys(e).sort()).toEqual(['event', 'kind', 'origin', 'path', 'rootId']);
+  });
+
+  it('m02-file-changed binds on every declared root kind — no kind opts out', () => {
+    const r = runtime();
+    const w = r.scoped('context:p1');
+    const binder = new ReactionBinder(w, coreCtx([]));
+    for (const kind of Object.keys(KIND_DECLARATIONS) as RootKind[]) {
+      const source = `test:${kind}`;
+      w.mountSource({ source, dir: tmp() });
+      expect(() => binder.bindReaction('m02-file-changed', source, kind, { rootId: kind }), kind).not.toThrow();
+      expect(binder.isBound('m02-file-changed', source), kind).toBe(true);
+    }
   });
 });

@@ -16,6 +16,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RootRegistry } from '../../../src/server/roots/registry.js';
 import {
+  CODE_ROOT_CAPABILITY_NAME,
+  CODE_ROOT_KINDS,
   KIND_DECLARATIONS,
   SYSTEM_ROOT_KINDS,
   fileMapEntryOf,
@@ -50,7 +52,8 @@ function codeLines(file: string): Array<{ line: number; text: string }> {
     });
 }
 
-const ROOT_LITERALS = ['pages', ...SYSTEM_ROOT_KINDS].join('|');
+/** Every kind's literal — the capability-gated code kinds (`sources`) included. */
+const ROOT_LITERALS = ['pages', ...CODE_ROOT_KINDS].join('|');
 /** `rootId === 'plans'`, `root.id !== 'pages'`, `dir === 'pages'`, `r.dir === ".claude4spec/briefs"`, … */
 const ID_OR_DIR_GATE = new RegExp(
   String.raw`\b(?:rootId|id|dir)\s*[!=]==\s*['"\x60](?:(?:\.claude4spec/)?(?:${ROOT_LITERALS}))['"\x60]`,
@@ -94,6 +97,20 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
     for (const kind of SYSTEM_ROOT_KINDS) {
       expect(renamed.system(kind).kind).toBe(kind);
       expect(registryRootKindOf(renamed.system(kind).id, renamedUserRoots)).toBe(kind);
+    }
+    // A capability-gated code kind (`sources`, M62) is found by its kind too —
+    // its root exists only with the capability, beside the same system roots.
+    const caps = new Set([CODE_ROOT_CAPABILITY_NAME]);
+    const withCode = new RootRegistry(renamedUserRoots, { capabilities: caps });
+    for (const kind of CODE_ROOT_KINDS) {
+      expect(withCode.system(kind).kind).toBe(kind);
+      expect(registryRootKindOf(withCode.system(kind).id, renamedUserRoots, caps)).toBe(kind);
+    }
+    expect(withCode.codeRoots().map((r) => r.kind)).toEqual([...CODE_ROOT_KINDS]);
+    expect(renamed.codeRoots().map((r) => r.kind)).toEqual([...SYSTEM_ROOT_KINDS]);
+    expect(registryRootKindOf('sources', renamedUserRoots)).toBeUndefined();
+    for (const root of withCode.list()) {
+      expect(withCode.withFlag('zapis').includes(root)).toBe(KIND_DECLARATIONS[root.kind].flags.zapis);
     }
     expect(registryRootKindOf('docs', renamedUserRoots)).toBe('pages');
     expect(registryRootKindOf('nope', renamedUserRoots)).toBeUndefined();
