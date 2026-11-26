@@ -4,11 +4,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { globToRegExp, kindDeclaration } from '../../shared/root-kinds.js';
 import { GITIGNORE_EXCLUSION, namespaceExclusions, type RootNamespace } from '../roots/namespace.js';
 import { isBinaryContent } from '../code-root/code-root-reader.js';
+import { smartReplaceText, type MatchMode, type SmartEditReport, type SmartTextEdit } from './smart-replace.js';
 
 /**
- * 2.1.106 (M65 `qcaf58bk`–`bvtqn4qk`, M62 `dntcorie`) — the code changes of the
- * builder role: `write_code_file`, `move_code_file`, `delete_code_file` of the
- * `implementation-tools` server.
+ * 2.1.106 (M65 `qcaf58bk`–`bvtqn4qk`, `eyds5h71`–`y0vekwau`, M62 `dntcorie`) —
+ * the code changes of the builder role: `write_code_file`, `smart_replace`,
+ * `move_code_file`, `delete_code_file` of the `implementation-tools` server.
  *
  * - **Outside the roots facade.** The `sources` root keeps `zapis = nie`: its
  *   facade stays read-only for every other write. These writes are the one
@@ -38,6 +39,8 @@ export type CodeWriteErrorCode =
   | 'CODE_FILE_BINARY'
   | 'HASH_REQUIRED'
   | 'HASH_MISMATCH'
+  | 'FIND_NOT_FOUND'
+  | 'MATCH_COUNT_MISMATCH'
   | 'INVALID_ARGUMENT';
 
 /** A refusal: its code, one sentence of what to do (`hint`), and the data a second try needs. */
@@ -64,6 +67,17 @@ export interface WriteCodeFileResult {
   hash: string;
   totalLines: number;
   changedRanges: ChangedRange[];
+}
+
+export interface SmartReplaceResult {
+  path: string;
+  status: 'edited' | 'unchanged';
+  hash: string;
+  totalLines: number;
+  /** Replacements made across the whole call. */
+  replacements: number;
+  /** One per text edit, in the call's order. */
+  edits: SmartEditReport[];
 }
 
 export interface CodeReferences {
@@ -230,6 +244,32 @@ export function writeScopeExclusions(declared: readonly string[]): string[] {
     }
   }
   return out;
+}
+
+/** `textEdits` as `smart_replace` takes it: a non-empty list of `{ find, replaceWith, expectedMatches? }`. */
+function parseTextEdits(input: unknown): SmartTextEdit[] {
+  const shape = 'pass `textEdits` as a non-empty list of `{ find, replaceWith, expectedMatches? }`';
+  if (!Array.isArray(input) || input.length === 0) {
+    throw new CodeWriteError('INVALID_ARGUMENT', '`textEdits` must be a non-empty array', shape);
+  }
+  return input.map((e, i) => {
+    const edit = e as Record<string, unknown> | null;
+    if (typeof edit?.find !== 'string' || edit.find === '') {
+      throw new CodeWriteError('INVALID_ARGUMENT', `edit ${i} needs a non-empty \`find\``, shape, { edit: i });
+    }
+    if (typeof edit.replaceWith !== 'string') {
+      throw new CodeWriteError('INVALID_ARGUMENT', `edit ${i} needs \`replaceWith\` (pass "" to delete the matched text)`, shape, { edit: i });
+    }
+    const n = edit.expectedMatches;
+    if (n !== undefined && n !== null && n !== 'all' && (typeof n !== 'number' || !Number.isInteger(n) || n < 1)) {
+      throw new CodeWriteError('INVALID_ARGUMENT', `edit ${i}: \`expectedMatches\` must be an integer >= 1 or "all"`, 'omit it to declare exactly one match', { edit: i });
+    }
+    return {
+      find: edit.find,
+      replaceWith: edit.replaceWith,
+      ...(n === undefined || n === null ? {} : { expectedMatches: n as number | 'all' }),
+    };
+  });
 }
 
 export class CodeWriter {
@@ -441,6 +481,63 @@ export class CodeWriter {
       totalLines: splitLines(text).length,
       changedRanges: changedRanges(oldText, text),
     };
+  }
+
+  /**
+   * `smart_replace` — find-and-replace edits on one existing text file, all or
+   * none (M65 `eyds5h71`–`y0vekwau`; the matching in {@link smartReplaceText}).
+   * The path checks, the binary refusal, the hash and the file fidelity are the
+   * writes' own: BOM and line endings are kept, and `expectedHash` is optional
+   * (the `find` checks the content). Order: the matching, then identical
+   * content (`unchanged`, before the hash), then the hash guard — a stale hash
+   * wins over a matching refusal, because the file the agent read is gone.
+   */
+  async smartReplace(args: { path: unknown; textEdits: unknown; match?: unknown; expectedHash?: unknown }): Promise<SmartReplaceResult> {
+    const edits = parseTextEdits(args.textEdits);
+    const mode: MatchMode = args.match === undefined || args.match === null ? 'smart' : (args.match as MatchMode);
+    if (mode !== 'smart' && mode !== 'literal') {
+      throw new CodeWriteError('INVALID_ARGUMENT', '`match` must be "smart" or "literal"', 'omit `match` for smart matching, or pass "literal" where whitespace is content');
+    }
+    const expectedHash = args.expectedHash === undefined || args.expectedHash === null ? undefined : String(args.expectedHash);
+    const r = await this.resolve(args.path, 'path');
+    if (r.stat === null) throw await this.notFound(r);
+    if (!r.stat.isFile()) {
+      throw new CodeWriteError('INVALID_ARGUMENT', `path '${r.rel}' is a directory, not a file`, 'pass the path of a file', { path: r.rel });
+    }
+    const existing = await fs.promises.readFile(r.abs);
+    const currentHash = sha256(existing);
+    if (isBinaryContent(existing)) {
+      throw new CodeWriteError(
+        'CODE_FILE_BINARY',
+        `file '${r.rel}' is binary`,
+        'binary files cannot be edited through this tool: report the change you need as a deviation',
+        { path: r.rel },
+      );
+    }
+    const stale = (): CodeWriteError =>
+      new CodeWriteError(
+        'HASH_MISMATCH',
+        `file '${r.rel}' changed since \`expectedHash\` was read`,
+        're-read the file with get_code_file, rebuild your edits on it, and retry with the new hash (or omit `expectedHash`)',
+        { path: r.rel, currentHash },
+      );
+    const hadBom = existing.subarray(0, 3).equals(BOM);
+    const oldText = (hadBom ? existing.subarray(3) : existing).toString('utf8');
+    const outcome = smartReplaceText(oldText, edits, mode);
+    if (!outcome.ok) {
+      if (expectedHash !== undefined && expectedHash !== currentHash) throw stale();
+      throw new CodeWriteError(outcome.code, outcome.message, outcome.hint, { path: r.rel, ...outcome.data });
+    }
+    const body = Buffer.from(outcome.text, 'utf8');
+    const bytes = hadBom ? Buffer.concat([BOM, body]) : body;
+    const result = { replacements: outcome.replacements, edits: outcome.edits };
+    // Identical content is checked before the hash: a repeated call changes nothing.
+    if (bytes.equals(existing)) {
+      return { path: r.rel, status: 'unchanged', hash: currentHash, totalLines: splitLines(oldText).length, ...result };
+    }
+    if (expectedHash !== undefined && expectedHash !== currentHash) throw stale();
+    await writeAtomic(r.abs, bytes, r.stat.mode & 0o7777);
+    return { path: r.rel, status: 'edited', hash: sha256(bytes), totalLines: splitLines(outcome.text).length, ...result };
   }
 
   /** `move_code_file` — move or rename one file, text or binary. */

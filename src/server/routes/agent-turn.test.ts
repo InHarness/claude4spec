@@ -5862,20 +5862,21 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     // the mount, each with fresh handles), so every build carries the role's tools.
     expect(builder.built.length).toBeGreaterThan(0);
     for (const tools of builder.built) {
-      // 2.1.106 (M65 `qcaf58bk`): the builder's code changes are mounted with them.
+      // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the builder's code changes are mounted with them.
       expect(tools).toEqual([
         'get_my_unit',
         'get_dependencies',
         'get_implementation_overview',
         'submit_result',
         'write_code_file',
+        'smart_replace',
         'move_code_file',
         'delete_code_file',
       ]);
     }
     // The `<tooling>` line names exactly what the role mounts.
     expect(builder.prompt).toContain(
-      '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, submit_result, write_code_file, move_code_file, delete_code_file</mcp>',
+      '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, submit_result, write_code_file, smart_replace, move_code_file, delete_code_file</mcp>',
     );
     const planner = await roleTurn('planner');
     expect(planner.prompt).toContain(

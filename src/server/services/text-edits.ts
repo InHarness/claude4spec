@@ -167,7 +167,7 @@ function occurrences(haystack: string, needle: string): number[] {
  * not a second, laxer matcher. Offsets from the collapsed text mean nothing in
  * the real one, which is why only a COUNT comes back.
  */
-function whitespaceNormalizedMatches(haystack: string, needle: string): number {
+export function whitespaceNormalizedMatches(haystack: string, needle: string): number {
   const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
   const flat = collapse(needle);
   if (flat.length === 0) return 0;

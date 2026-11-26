@@ -17,8 +17,8 @@
  * does. `submit_result` hands the result to the loop in the server's memory
  * ({@link PendingRoleResults}).
  *
- * 2.1.106 (M65 `qcaf58bk`–`bvtqn4qk`): the builder's code changes —
- * `write_code_file`, `move_code_file`, `delete_code_file` — run in the host
+ * 2.1.106 (M65 `qcaf58bk`–`y0vekwau`): the builder's code changes —
+ * `write_code_file`, `smart_replace`, `move_code_file`, `delete_code_file` — run in the host
  * process on the code root ({@link CodeWriter}), past the `sources` root's
  * facade (the one exception to its `zapis = nie`, M62 `dntcorie`). They never
  * touch the implementation file (`.claude4spec/` is excluded), commit nothing
@@ -77,6 +77,9 @@ export const VALIDATE_PLAN_DESCRIPTION =
 // 2.1.106 (M65 `qcaf58bk`) — the builder's code changes.
 export const WRITE_CODE_FILE_DESCRIPTION =
   "Create or overwrite one text file of this project's code. `path` is relative to the code root; an absolute path inside the root works too. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.";
+// 2.1.106 (M65 `eyds5h71`) — the builder's find-and-replace edit.
+export const SMART_REPLACE_DESCRIPTION =
+  "Change part of one text file of this project's code by literal find-and-replace edits, applied all or none. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.";
 export const MOVE_CODE_FILE_DESCRIPTION =
   "Move or rename one file of this project's code, text or binary. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, so check imports near the moved file yourself. Nothing is committed.";
 export const DELETE_CODE_FILE_DESCRIPTION =
@@ -88,6 +91,8 @@ const SUBMIT_HINTS = { idempotentHint: false } as const;
 /** The write records' hints: not read-only, destructive, closed world; `move_code_file` alone is not idempotent. */
 const WRITE_HINTS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
 const MOVE_HINTS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
+/** `smart_replace`'s record: not read-only, destructive, not idempotent (a repeat misses its `find`), closed world. */
+const EDIT_HINTS = MOVE_HINTS;
 
 /**
  * The tools each role mounts, in the order of the `<tooling>` line
@@ -97,8 +102,8 @@ const MOVE_HINTS = { readOnlyHint: false, destructiveHint: true, idempotentHint:
  * unit tools (`get_my_unit`, `get_dependencies`) go to the roles that have a
  * unit, `validate_plan` to the planner, the overview and `submit_result` to all.
  * 2.1.106 (M65 `qcaf58bk`): the code changes (`write_code_file`,
- * `move_code_file`, `delete_code_file`) go to the builder alone, the one role
- * that changes code.
+ * `smart_replace`, `move_code_file`, `delete_code_file`) go to the builder
+ * alone, the one role that changes code, in the 2.1.106 template's order.
  */
 export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly string[]>> = Object.freeze({
   planner: ['get_implementation_overview', 'get_brief', 'validate_plan', 'submit_result'],
@@ -108,6 +113,7 @@ export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, r
     'get_implementation_overview',
     'submit_result',
     'write_code_file',
+    'smart_replace',
     'move_code_file',
     'delete_code_file',
   ],
@@ -436,6 +442,38 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         writer.writeFile({ path: args.path, content: args.content, expectedHash: args.expectedHash }),
       ),
       WRITE_HINTS,
+    ),
+    smart_replace: mcpTool(
+      'smart_replace',
+      SMART_REPLACE_DESCRIPTION,
+      {
+        path: z
+          .string()
+          .describe('File path relative to the code root, or an absolute path inside it. The file must exist.'),
+        textEdits: z
+          .array(
+            z.object({
+              find: z.string(),
+              replaceWith: z.string(),
+              expectedMatches: z.union([z.number().int().min(1), z.literal('all')]).optional(),
+            }),
+          )
+          .describe(
+            'Edits as `{ find, replaceWith, expectedMatches? }`. `find` is text copied from the file; `replaceWith` replaces every hit; `expectedMatches` is a number or "all" and defaults to 1. Edits must not overlap.',
+          ),
+        match: z
+          .enum(['smart', 'literal'])
+          .default('smart')
+          .describe('"smart" tries exact, then trailing-whitespace, then indentation matching; "literal" allows exact matching only.'),
+        expectedHash: z
+          .string()
+          .optional()
+          .describe("The file's `hash` as you last read or wrote it. Optional: `find` already checks the content."),
+      },
+      guarded('smart_replace', (args) =>
+        writer.smartReplace({ path: args.path, textEdits: args.textEdits, match: args.match, expectedHash: args.expectedHash }),
+      ),
+      EDIT_HINTS,
     ),
     move_code_file: mcpTool(
       'move_code_file',

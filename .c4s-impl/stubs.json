@@ -3,11 +3,12 @@
     {
       "dependent": "u5-code-write-tools",
       "provider": "u9-builder-role-posture",
-      "pretends": "the tooling-line template test [entity:szablon-tooling-implementation-tools] (src/server/services/system-prompt/compositions/brief-implementation.test.ts) tolerates the three new write tools (write_code_file, move_code_file, delete_code_file) in the builder's mount, which the 2.1.103 template does not list, until u9 adds them to the template record",
-      "why": "the snippet szablon-tooling-implementation-tools is u9's slug (wave 4); u5 mounts the tools in wave 2, so the template-subset assertion would fail in between",
+      "pretends": "the tooling-line template test [entity:szablon-tooling-implementation-tools] (src/server/services/system-prompt/compositions/brief-implementation.test.ts) tolerates the four new write tools (write_code_file, smart_replace, move_code_file, delete_code_file) in the builder's mount, which the 2.1.103 template does not list, until u9 adds them to the template record",
+      "why": "the snippet szablon-tooling-implementation-tools is u9's slug (wave 4); u5 mounts three write tools in wave 2 and u7 adds smart_replace in wave 3, so the template-subset assertion would fail in between",
       "closesInWave": 4,
       "closed": false,
-      "openedBy": "u5-code-write-tools/p1-l13"
+      "openedBy": "u5-code-write-tools/p1-l13",
+      "extendedBy": "u7-smart-replace/p1-l13"
     }
   ]
 }

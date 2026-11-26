@@ -134,9 +134,9 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     const [prefix, suffix] = SNIPPET_TOOLING.split(/\{[^}]+\}/);
     // STUB (.c4s-impl/stubs.json, dependent u5-code-write-tools, provider
     // u9-builder-role-posture, closes in wave 4): the 2.1.103 template does not
-    // list the builder's write tools yet; u9 updates the template record and
-    // removes this exclusion.
-    const NOT_YET_IN_TEMPLATE = ['write_code_file', 'move_code_file', 'delete_code_file'];
+    // list the builder's write tools yet (u5's three, u7's smart_replace); u9
+    // updates the template record and removes this exclusion.
+    const NOT_YET_IN_TEMPLATE = ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file'];
     for (const role of IMPLEMENTATION_ROLES) {
       const mounted = IMPLEMENTATION_TOOLS_BY_ROLE[role];
       const templated = mounted.filter((t) => !NOT_YET_IN_TEMPLATE.includes(t));

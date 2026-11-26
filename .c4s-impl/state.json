@@ -1,5 +1,5 @@
 {
-  "iteration": 28,
+  "iteration": 33,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -75,7 +75,7 @@
         "u7-smart-replace",
         "u8-plan-proposals-apply"
       ],
-      "startCommit": null
+      "startCommit": "814fd4c3599ed3b6d440447561d9c244ffef4c8b"
     },
     {
       "n": 4,
@@ -1376,15 +1376,47 @@
       ],
       "jobs": [],
       "wave": 3,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u7-smart-replace/p1-l13",
+          "layers": [
+            "L13",
+            "M65 implementation-tools MCP server"
+          ],
+          "slugs": [
+            "implementation-tools-smart-replace",
+            "m65-requires-m43",
+            "ac-smart-replace-z-find-wcietym-inaczej",
+            "ac-smart-replace-trafiajace-na-poziomie",
+            "ac-smart-replace-trafiajace-na-poziomie-2",
+            "ac-smart-replace-trafiajace-na-poziomie-3",
+            "ac-smart-replace-z-dwoma-trafieniami-na",
+            "ac-smart-replace-ktorego-find-trafia-raz",
+            "ac-smart-replace-z-expectedmatches-all-k",
+            "ac-smart-replace-z-find-rozniacym-sie-od",
+            "ac-smart-replace-z-match-literal-i-find",
+            "ac-smart-replace-na-pliku-z-koncami-lini",
+            "ac-smart-replace-na-pliku-z-bom-zostawia",
+            "ac-smart-replace-z-dwiema-podmianami-z-k",
+            "ac-smart-replace-na-nieistniejacej-sciez",
+            "ac-find-not-found-z-smart-replace-podaje"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "fc00237be7c88887fea35878f1d92617fb636120",
+      "baseCommit": "814fd4c3599ed3b6d440447561d9c244ffef4c8b",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 2
+      },
+      "lastBlocking": 0
     },
     {
       "id": "u8-plan-proposals-apply",

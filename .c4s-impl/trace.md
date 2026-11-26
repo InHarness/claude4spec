@@ -77,3 +77,19 @@ ac-propozycja-planu-w-handoffie-nie-zmie → src/server/routes/shadow-diff.test.
 ac-propozycja-update-wskazujaca-plan-wej → src/server/routes/shadow-diff.test.ts
 ac-propozycja-z-projektem-spoza-workspac → src/server/routes/shadow-diff.test.ts
 ac-cien-runu-ktorego-jedyna-zmiana-jest → src/server/routes/git.test.ts (filter in src/server/services/git.ts `filteredShadowsAt` / `shadowCarriesPlanProposals`)
+implementation-tools-smart-replace → src/server/mcp/implementation-tools.ts (`smart_replace`, mounted for the builder after write_code_file; behaviour in src/server/implementations/code-write.ts `CodeWriter.smartReplace`, matching in src/server/implementations/smart-replace.ts `smartReplaceText`)
+m65-requires-m43 → src/server/implementations/smart-replace.ts (context: M43's diff-mode shape and count rules taken over, `literal-match` / `echo-free` / anchor positions departed from; M43's normalisation diagnosis `whitespaceNormalizedMatches` of src/server/services/text-edits.ts)
+ac-smart-replace-z-find-wcietym-inaczej → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-trafiajace-na-poziomie → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-trafiajace-na-poziomie-2 → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-trafiajace-na-poziomie-3 → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-z-dwoma-trafieniami-na → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-ktorego-find-trafia-raz → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-z-expectedmatches-all-k → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-z-find-rozniacym-sie-od → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-z-match-literal-i-find → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-na-pliku-z-koncami-lini → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-na-pliku-z-bom-zostawia → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-z-dwiema-podmianami-z-k → src/server/mcp/implementation-tools.test.ts
+ac-smart-replace-na-nieistniejacej-sciez → src/server/mcp/implementation-tools.test.ts
+ac-find-not-found-z-smart-replace-podaje → src/server/mcp/implementation-tools.test.ts

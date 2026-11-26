@@ -143,6 +143,35 @@ const RECORDS: Record<string, WriteToolRecord> = {
     ],
     hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
+  'implementation-tools-smart-replace': {
+    server: 'implementation-tools',
+    name: 'smart_replace',
+    description:
+      "Change part of one text file of this project's code by literal find-and-replace edits, applied all or none. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.",
+    params: [
+      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root, or an absolute path inside it. The file must exist.' },
+      {
+        name: 'textEdits',
+        type: 'object[]',
+        required: true,
+        description:
+          'Edits as `{ find, replaceWith, expectedMatches? }`. `find` is text copied from the file; `replaceWith` replaces every hit; `expectedMatches` is a number or "all" and defaults to 1. Edits must not overlap.',
+      },
+      {
+        name: 'match',
+        type: 'enum(smart, literal)',
+        required: false,
+        description: '"smart" tries exact, then trailing-whitespace, then indentation matching; "literal" allows exact matching only.',
+      },
+      {
+        name: 'expectedHash',
+        type: 'string',
+        required: false,
+        description: "The file's `hash` as you last read or wrote it. Optional: `find` already checks the content.",
+      },
+    ],
+    hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
   'implementation-tools-move-code-file': {
     server: 'implementation-tools',
     name: 'move_code_file',
@@ -394,7 +423,7 @@ describe('implementation-tools — the server mounted per pinned role (M65 g6kq8
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_brief');
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_unit_diff');
     // 2.1.106 — the code changes are the builder's alone.
-    for (const name of ['write_code_file', 'move_code_file', 'delete_code_file']) {
+    for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).toContain(name);
       for (const role of ['planner', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
     }
@@ -1208,5 +1237,323 @@ describe('implementation-tools — the builder\'s writes stay in scope (review u
     expect(moved.status).toBe('moved');
     expect(fs.existsSync(path.join(dir, 'src', 'a.ts'))).toBe(false);
     expect(fs.readFileSync(path.join(dir, 'lib', 'b.ts'), 'utf8')).toBe('mine\n');
+  });
+});
+
+// ── 2.1.106: smart_replace (M65 `eyds5h71`–`y0vekwau`) ─────────────────────────
+
+describe('implementation-tools — smart_replace (mcp-tool record, 2.1.106)', () => {
+  let w: World;
+  beforeEach(() => {
+    w = world();
+  });
+
+  const put = (rel: string, content: string | Buffer) => {
+    fs.mkdirSync(path.dirname(path.join(w.root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(w.root, rel), content);
+  };
+  const text = (rel: string) => bytesOf(w, rel).toString('utf8');
+
+  /** Two blocks that match `find` only without their indentation (lines 2–4 and 7–9). */
+  const TWO_BLOCKS = 'function a() {\n  if (ok) {\n    go();\n  }\n}\nfunction b() {\n    if (ok) {\n      go();\n    }\n}\n';
+  const BLOCK_FIND = 'if (ok) {\n  go();\n}';
+
+  it('[entity:implementation-tools-smart-replace] smart_replace: the record\'s name, description, `path` + `textEdits` required, `match` (smart | literal, default smart) and `expectedHash` optional, hints readOnly false / destructive / not idempotent / closed world — `{ path, status, hash, totalLines, replacements, edits }` with `matchedBy`, the line ranges and, on a tolerant level, `matchedText`; nothing committed, the index untouched; builder only', async () => {
+    const { client, server } = await builder(w);
+    const tool = declared(server, 'smart_replace');
+    expectToolMatchesToolRecord(tool, RECORDS['implementation-tools-smart-replace']!);
+    // `match` defaults to "smart".
+    expect((tool!.inputSchema as Record<string, { parse(v: unknown): unknown }>).match!.parse(undefined)).toBe('smart');
+
+    put('src/lib/config.ts', 'export const a = 1;\nexport function f(root) {\n  if (!root) {\n    return null;\n  }\n  return root;\n}\n');
+    const before = gitState(w);
+    const r = await call(client, 'smart_replace', {
+      path: 'src/lib/config.ts',
+      textEdits: [
+        { find: 'export const a = 1;', replaceWith: 'export const a = 2;' },
+        { find: 'if (!root) {\n  return null;\n}', replaceWith: 'if (!root) {\n  return undefined;\n}' },
+      ],
+    });
+    expect(r.isError).toBe(false);
+    expect(Object.keys(r.body).sort()).toEqual(['edits', 'hash', 'path', 'replacements', 'status', 'totalLines']);
+    expect(r.body).toEqual({
+      path: 'src/lib/config.ts',
+      status: 'edited',
+      hash: sha(bytesOf(w, 'src/lib/config.ts')),
+      totalLines: 7,
+      replacements: 2,
+      edits: [
+        { matchedBy: 'exact', ranges: [{ startLine: 1, endLine: 1 }] },
+        { matchedBy: 'indentation', ranges: [{ startLine: 3, endLine: 5 }], matchedText: '  if (!root) {\n    return null;\n  }' },
+      ],
+    });
+    expect(text('src/lib/config.ts')).toBe(
+      'export const a = 2;\nexport function f(root) {\n  if (!root) {\n    return undefined;\n  }\n  return root;\n}\n',
+    );
+    // The returned hash guards the next call; a stale one is HASH_MISMATCH with the current hash.
+    const stale = await call(client, 'smart_replace', {
+      path: 'src/lib/config.ts',
+      textEdits: [{ find: 'return root;', replaceWith: 'return root!;' }],
+      expectedHash: sha('something else'),
+    });
+    expect(stale.body).toMatchObject({ code: 'HASH_MISMATCH', currentHash: r.body.hash });
+    const guarded = await call(client, 'smart_replace', {
+      path: 'src/lib/config.ts',
+      textEdits: [{ find: 'return root;', replaceWith: 'return root!;' }],
+      expectedHash: r.body.hash,
+    });
+    expect(guarded.body.status).toBe('edited');
+
+    expect(gitState(w)).toEqual(before);
+    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+      const { client: other } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      expect((await other.listTools()).tools.map((t) => t.name), role).not.toContain('smart_replace');
+    }
+  });
+
+  it('[ac:ac-smart-replace-z-find-wcietym-inaczej] smart_replace with `find` indented differently than in the file replaces the matched block', async () => {
+    const { client } = await builder(w);
+    put('src/g.ts', 'function g() {\n\tif (x) {\n\t\ty();\n\t}\n}\n');
+    const r = await call(client, 'smart_replace', {
+      path: 'src/g.ts',
+      textEdits: [{ find: 'if (x) {\n\ty();\n}', replaceWith: 'if (x) {\n\tz();\n}' }],
+    });
+    expect(r.isError).toBe(false);
+    expect(r.body).toMatchObject({ status: 'edited', replacements: 1 });
+    expect(text('src/g.ts')).toBe('function g() {\n\tif (x) {\n\t\tz();\n\t}\n}\n');
+  });
+
+  it('[ac:ac-smart-replace-trafiajace-na-poziomie] smart_replace matching at the `indentation` level inserts `replaceWith` with the indentation of the matched block', async () => {
+    const { client } = await builder(w);
+    put('src/c.ts', 'class A {\n  m() {\n    return 1;\n  }\n}\n');
+    // `find` and `replaceWith` written four spaces deeper than the file's block.
+    const r = await call(client, 'smart_replace', {
+      path: 'src/c.ts',
+      textEdits: [{ find: '      m() {\n        return 1;\n      }', replaceWith: '      m() {\n        const v = 2;\n        return v;\n      }' }],
+    });
+    expect(r.body.edits).toEqual([
+      { matchedBy: 'indentation', ranges: [{ startLine: 2, endLine: 5 }], matchedText: '  m() {\n    return 1;\n  }' },
+    ]);
+    expect(text('src/c.ts')).toBe('class A {\n  m() {\n    const v = 2;\n    return v;\n  }\n}\n');
+  });
+
+  it('[ac:ac-smart-replace-trafiajace-na-poziomie-2] smart_replace matching at a tolerant level returns `matchedBy` of that level', async () => {
+    const { client } = await builder(w);
+    put('src/t.ts', 'const a = 1;   \nconst b = 2;\n');
+    const trailing = await call(client, 'smart_replace', {
+      path: 'src/t.ts',
+      textEdits: [{ find: 'const a = 1;\nconst b = 2;', replaceWith: 'const a = 10;\nconst b = 20;' }],
+    });
+    expect(trailing.isError).toBe(false);
+    expect(trailing.body.edits[0].matchedBy).toBe('trailing-whitespace');
+    expect(text('src/t.ts')).toBe('const a = 10;\nconst b = 20;\n');
+
+    put('src/i.ts', 'fn {\n  if (a) {\n    run();\n  }\n}\n');
+    const block = await call(client, 'smart_replace', { path: 'src/i.ts', textEdits: [{ find: 'if (a) {\n  run();\n}', replaceWith: 'if (b) {\n  run();\n}' }] });
+    expect(block.isError).toBe(false);
+    expect(block.body.edits[0].matchedBy).toBe('indentation');
+    expect(text('src/i.ts')).toBe('fn {\n  if (b) {\n    run();\n  }\n}\n');
+  });
+
+  it('[ac:ac-smart-replace-trafiajace-na-poziomie-3] smart_replace matching at a tolerant level returns `matchedText` with the file lines it replaced', async () => {
+    const { client } = await builder(w);
+    put('src/t.ts', 'keep();\nconst a = 1;   \nconst b = 2;\t\nkeep();\n');
+    const trailing = await call(client, 'smart_replace', {
+      path: 'src/t.ts',
+      textEdits: [{ find: 'const a = 1;\nconst b = 2;', replaceWith: 'const ab = 3;' }],
+    });
+    expect(trailing.body.edits[0]).toEqual({
+      matchedBy: 'trailing-whitespace',
+      ranges: [{ startLine: 2, endLine: 2 }],
+      matchedText: 'const a = 1;   \nconst b = 2;\t',
+    });
+    expect(text('src/t.ts')).toBe('keep();\nconst ab = 3;\nkeep();\n');
+
+    put('src/b.ts', TWO_BLOCKS);
+    const indented = await call(client, 'smart_replace', {
+      path: 'src/b.ts',
+      textEdits: [{ find: BLOCK_FIND, replaceWith: 'if (ok) {\n  go(1);\n}', expectedMatches: 2 }],
+    });
+    expect(indented.body.replacements).toBe(2);
+    expect(indented.body.edits[0].matchedBy).toBe('indentation');
+    // Both hits' file lines, in order, separated by a line `…`.
+    expect(indented.body.edits[0].matchedText).toBe('  if (ok) {\n    go();\n  }\n…\n    if (ok) {\n      go();\n    }');
+    // An exact hit echoes nothing.
+    const exact = await call(client, 'smart_replace', { path: 'src/a.ts', textEdits: [{ find: 'a = 1', replaceWith: 'a = 5' }] });
+    expect(exact.body.edits[0]).toEqual({ matchedBy: 'exact', ranges: [{ startLine: 1, endLine: 1 }] });
+  });
+
+  it('[ac:ac-smart-replace-z-dwoma-trafieniami-na] smart_replace with two hits at a tolerant level and no `expectedMatches` refuses MATCH_COUNT_MISMATCH with the line of each hit', async () => {
+    const { client } = await builder(w);
+    put('src/b.ts', TWO_BLOCKS);
+    const r = await call(client, 'smart_replace', { path: 'src/b.ts', textEdits: [{ find: BLOCK_FIND, replaceWith: 'x();' }] });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('MATCH_COUNT_MISMATCH');
+    expect(r.body.edits).toEqual([
+      {
+        edit: 0,
+        find: 'if (ok) { go(); }',
+        matchedBy: 'indentation',
+        expectedMatches: 1,
+        actualMatches: 2,
+        lines: [2, 7],
+        ranges: [
+          { startLine: 2, endLine: 4 },
+          { startLine: 7, endLine: 9 },
+        ],
+      },
+    ]);
+    expect(typeof r.body.hint).toBe('string');
+    expect(text('src/b.ts')).toBe(TWO_BLOCKS);
+  });
+
+  it('[ac:ac-smart-replace-ktorego-find-trafia-raz] smart_replace whose `find` hits once at `exact` and twice at `indentation` replaces only the exact hit', async () => {
+    const { client } = await builder(w);
+    const file = 'foo();\nbar();\nfunction x() {\n  foo();\n  bar();\n}\n';
+    put('src/x.ts', file);
+    // Indented copies alone are hits of the same `find` at `indentation` (here two of them).
+    put('src/y.ts', file.replace('foo();\nbar();\n', '').replace('function x() {', 'function x() {\n  foo();\n  bar();'));
+    const probe = await call(client, 'smart_replace', { path: 'src/y.ts', textEdits: [{ find: 'foo();\nbar();', replaceWith: 'q();' }] });
+    expect(probe.body).toMatchObject({ code: 'MATCH_COUNT_MISMATCH' });
+    expect(probe.body.edits[0]).toMatchObject({ matchedBy: 'indentation', actualMatches: 2 });
+
+    const r = await call(client, 'smart_replace', { path: 'src/x.ts', textEdits: [{ find: 'foo();\nbar();', replaceWith: 'baz();' }] });
+    expect(r.isError).toBe(false);
+    expect(r.body).toMatchObject({ status: 'edited', replacements: 1 });
+    expect(r.body.edits).toEqual([{ matchedBy: 'exact', ranges: [{ startLine: 1, endLine: 1 }] }]);
+    expect(text('src/x.ts')).toBe('baz();\nfunction x() {\n  foo();\n  bar();\n}\n');
+  });
+
+  it('[ac:ac-smart-replace-z-expectedmatches-all-k] smart_replace with `expectedMatches: "all"` that hits only at a tolerant level refuses MATCH_COUNT_MISMATCH', async () => {
+    const { client } = await builder(w);
+    put('src/b.ts', TWO_BLOCKS);
+    const r = await call(client, 'smart_replace', { path: 'src/b.ts', textEdits: [{ find: BLOCK_FIND, replaceWith: 'x();', expectedMatches: 'all' }] });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('MATCH_COUNT_MISMATCH');
+    expect(r.body.edits[0]).toMatchObject({ matchedBy: 'indentation', expectedMatches: 'all', actualMatches: 2, lines: [2, 7] });
+    expect(text('src/b.ts')).toBe(TWO_BLOCKS);
+    // At `exact`, "all" replaces every hit.
+    const exact = await call(client, 'smart_replace', { path: 'src/b.ts', textEdits: [{ find: 'go();', replaceWith: 'stop();', expectedMatches: 'all' }] });
+    expect(exact.body).toMatchObject({ status: 'edited', replacements: 2 });
+  });
+
+  it('[ac:ac-smart-replace-z-find-rozniacym-sie-od] smart_replace with `find` differing from the file only by whitespace inside a line does not change the file', async () => {
+    const { client } = await builder(w);
+    const table = 'const rows = [\n  ["a",   1],\n  ["bb",  2],\n];\n';
+    put('src/table.ts', table);
+    const before = bytesOf(w, 'src/table.ts');
+    const r = await call(client, 'smart_replace', {
+      path: 'src/table.ts',
+      textEdits: [{ find: '["a", 1],\n["bb", 2],', replaceWith: '["a", 9],\n["bb", 9],' }],
+    });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('FIND_NOT_FOUND');
+    // The inner-whitespace level comes back as a candidate with the file's lines — and is never written.
+    expect(r.body.edits[0].candidate).toEqual({ startLine: 2, endLine: 3, text: '  ["a",   1],\n  ["bb",  2],' });
+    expect(r.body.edits[0].matchesAfterWhitespaceNormalization).toBe(1);
+    expect(bytesOf(w, 'src/table.ts').equals(before)).toBe(true);
+  });
+
+  it('[ac:ac-smart-replace-z-match-literal-i-find] smart_replace with `match: "literal"` and `find` differing from the file only by indentation refuses FIND_NOT_FOUND', async () => {
+    const { client } = await builder(w);
+    const makefile = 'all:\n\tcc -o app main.c\n\tstrip app\n';
+    put('Makefile', makefile);
+    const edit = { find: 'cc -o app main.c\nstrip app', replaceWith: 'cc -O2 -o app main.c\nstrip app' };
+    const r = await call(client, 'smart_replace', { path: 'Makefile', match: 'literal', textEdits: [edit] });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('FIND_NOT_FOUND');
+    expect(text('Makefile')).toBe(makefile);
+    // The same edit in smart mode matches at `indentation`.
+    const smart = await call(client, 'smart_replace', { path: 'Makefile', textEdits: [edit] });
+    expect(smart.body.edits[0].matchedBy).toBe('indentation');
+    expect(text('Makefile')).toBe('all:\n\tcc -O2 -o app main.c\n\tstrip app\n');
+  });
+
+  it('[ac:ac-smart-replace-na-pliku-z-koncami-lini] smart_replace on a file with CRLF line endings leaves CRLF on every line of the file', async () => {
+    const { client } = await builder(w);
+    put('src/win.ts', 'a\r\n  b\r\nc\r\n');
+    const exact = await call(client, 'smart_replace', { path: 'src/win.ts', textEdits: [{ find: 'a\n  b\n', replaceWith: 'a\n  B\n  B2\n' }] });
+    expect(exact.body.edits[0].matchedBy).toBe('exact');
+    const indented = await call(client, 'smart_replace', { path: 'src/win.ts', textEdits: [{ find: 'B\nB2', replaceWith: 'X\nY' }] });
+    expect(indented.body.edits[0].matchedBy).toBe('indentation');
+    const out = text('src/win.ts');
+    expect(out).toBe('a\r\n  X\r\n  Y\r\nc\r\n');
+    // Every line ends with CRLF: no bare LF anywhere.
+    expect(out.split('\r\n').every((l) => !l.includes('\n'))).toBe(true);
+    expect(exact.body.totalLines).toBe(4);
+  });
+
+  it('[ac:ac-smart-replace-na-pliku-z-bom-zostawia] smart_replace on a file with a BOM keeps the BOM', async () => {
+    const { client } = await builder(w);
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    put('src/bom.ts', Buffer.concat([bom, Buffer.from('x = 1\n', 'utf8')]));
+    const r = await call(client, 'smart_replace', { path: 'src/bom.ts', textEdits: [{ find: 'x = 1', replaceWith: 'x = 2' }] });
+    expect(r.body.status).toBe('edited');
+    const bytes = bytesOf(w, 'src/bom.ts');
+    expect(bytes.subarray(0, 3).equals(bom)).toBe(true);
+    expect(bytes.subarray(3).toString('utf8')).toBe('x = 2\n');
+    expect(r.body.hash).toBe(sha(bytes));
+  });
+
+  it('[ac:ac-smart-replace-z-dwiema-podmianami-z-k] smart_replace with two edits, the second of which misses, does not change the file', async () => {
+    const { client } = await builder(w);
+    const was = bytesOf(w, 'src/a.ts');
+    const r = await call(client, 'smart_replace', {
+      path: 'src/a.ts',
+      textEdits: [
+        { find: 'export const a = 1;', replaceWith: 'export const a = 2;' },
+        { find: 'export const missing = 0;', replaceWith: '' },
+      ],
+    });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('FIND_NOT_FOUND');
+    expect(r.body.edits.map((e: { edit: number }) => e.edit)).toEqual([1]);
+    expect(bytesOf(w, 'src/a.ts').equals(was)).toBe(true);
+  });
+
+  it('[ac:ac-smart-replace-na-nieistniejacej-sciez] smart_replace on a path that does not exist refuses CODE_PATH_NOT_FOUND with the nearest existing paths', async () => {
+    const { client } = await builder(w);
+    const r = await call(client, 'smart_replace', { path: 'src/aa.ts', textEdits: [{ find: 'a', replaceWith: 'b' }] });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_PATH_NOT_FOUND');
+    expect(r.body.nearest).toContain('src/a.ts');
+    expect(r.body.nearest[0]).toBe('src/a.ts');
+    expect(exists(w, 'src/aa.ts')).toBe(false);
+  });
+
+  it('[ac:ac-find-not-found-z-smart-replace-podaje] FIND_NOT_FOUND of smart_replace gives the `find` line where the match diverged', async () => {
+    const { client } = await builder(w);
+    put('src/n.ts', 'one\n  two\n  three\nfour\n');
+    const r = await call(client, 'smart_replace', { path: 'src/n.ts', textEdits: [{ find: 'two\nthree\nFIVE', replaceWith: 'x' }] });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('FIND_NOT_FOUND');
+    expect(r.body.edits[0]).toMatchObject({
+      edit: 0,
+      longestPrefix: { line: 2, lines: 2 },
+      divergence: { findLine: 3, findText: 'FIVE', fileLine: 4, fileText: 'four' },
+      candidate: null,
+    });
+    // A one-line `find`: the prefix in characters, the divergence on its only line.
+    const one = await call(client, 'smart_replace', { path: 'src/n.ts', textEdits: [{ find: 'threx', replaceWith: 'x' }] });
+    expect(one.body.edits[0]).toMatchObject({
+      longestPrefix: { line: 3, chars: 4 },
+      divergence: { findLine: 1, findText: 'threx', fileLine: 3, fileText: '  three' },
+    });
+  });
+
+  it('[ac:ac-find-not-found-z-smart-replace-podaje] FIND_NOT_FOUND for a `find` of whitespace-only lines gives its first line as the divergence', async () => {
+    const { client } = await builder(w);
+    put('src/blank.ts', 'a\n\n\nb\n');
+    const was = bytesOf(w, 'src/blank.ts');
+    const r = await call(client, 'smart_replace', { path: 'src/blank.ts', textEdits: [{ find: '  \n  ', replaceWith: 'x' }] });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('FIND_NOT_FOUND');
+    expect(r.body.edits[0]).toMatchObject({
+      edit: 0,
+      longestPrefix: { line: 2, lines: 2 },
+      divergence: { findLine: 1, findText: '  ', fileLine: 2, fileText: '' },
+      candidate: null,
+    });
+    expect(bytesOf(w, 'src/blank.ts').equals(was)).toBe(true);
   });
 });
