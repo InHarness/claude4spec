@@ -1,0 +1,297 @@
+{
+  "$schemaVersion": 1,
+  "id": "2-1-107-to-2-1-108",
+  "brief": {
+    "projectId": "app-spec",
+    "path": "2-1-107-to-2-1-108.md",
+    "fromRelease": "2.1.107",
+    "toRelease": "2.1.108"
+  },
+  "createdAt": "2026-11-26T12:14:43.496Z",
+  "createdBy": "user",
+  "baseSha": "71ba1a78acf0ada2c714640bfa6e505f9b44d003",
+  "settings": {
+    "gates": "none",
+    "review": true,
+    "maxRounds": 5
+  },
+  "done": false,
+  "waves": [
+    {
+      "id": "wave-1",
+      "title": "Serwer rozstrzyga domyślny model i poziom rozumowania",
+      "units": [
+        {
+          "id": "m05-reasoning-defaults",
+          "title": "Domyślne model i poziom rozumowania po stronie serwera",
+          "goal": "Serwer rozstrzyga domyślny model i domyślny poziom rozumowania pierwszej tury w każdym kanale; mapuje poziom (w tym off i max) na konfigurację adaptera tak samo w czacie i /ask; odrzuca off dla modelu adaptive-only przed dispatchem; trasa konfiguracji czatu oddaje domyślny poziom; strażnik wznowienia podstawia model i poziom z tury 1 zamiast odmawiać. Usunięte pola reasoningu klienta w konfiguracji architektury.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m05-agent-runtime.md",
+              "sections": [
+                "ganrww5i",
+                "rwyp2283",
+                "nue74ncb",
+                "72e4sljl",
+                "iv1lmc33",
+                "t3fsdybv",
+                "qi69o94d",
+                "7m7kxrbn",
+                "z9g82hug",
+                "2fzrop8j",
+                "vazt6j8g"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "chat-request",
+                "ask-request",
+                "chat-config-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-handler-merguje-architectureconfig-z",
+                "ac-pierwsza-tura-watku-bez-podanego-mode",
+                "ac-pierwsza-tura-watku-bez-podanego-pozi",
+                "ac-ten-sam-model-i-ten-sam-poziom-rozumo",
+                "ac-trasa-konfiguracji-czatu-oddaje-domys",
+                "ac-tura-wznawiajaca-bez-modelu-i-bez-poz",
+                "ac-zadanie-z-poziomem-off-dla-modelu-ada",
+                "ac-zadanie-z-poziomem-off-dla-modelu-kto"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1-levels-and-mapping",
+              "scope": "Rozszerzony zbiór poziomów rozumowania (off, max) w typach i walidacji żądań chat/ask; wspólne mapowanie poziomu na konfigurację adaptera dla czatu i /ask; odrzucenie off dla modelu adaptive-only przed dispatchem; usunięcie pól reasoningu klienta z konfiguracji architektury (merge w handlerze).",
+              "status": "pending"
+            },
+            {
+              "id": "p2-defaults-and-resume",
+              "scope": "Rozstrzyganie domyślnego modelu i poziomu pierwszej tury w runtime tury (także w funkcji zakładającej wątek bez klienta); trasa konfiguracji czatu oddaje domyślny poziom; strażnik wznowienia podstawia model i poziom z tury 1 zamiast odmawiać; testy.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "wave-2",
+      "title": "Kanały korzystają z domyślnych wartości serwera",
+      "units": [
+        {
+          "id": "m53-thinking-control",
+          "title": "Kontrolka thinking z domyślnym poziomem serwera",
+          "goal": "Kontrolka thinking startuje z domyślnego poziomu trasy konfiguracji; wybór off wysyła jawną wartość; dla modelu adaptive-only kontrolka nie oferuje off.",
+          "dependsOn": [
+            "m05-reasoning-defaults"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m53-agent-chat-shell.md",
+              "sections": [
+                "fpo8oq66",
+                "xahm7clt",
+                "wyy261s4",
+                "wtjpiubx",
+                "m7finw6e"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-dla-modelu-z-adaptive-true-kontrolka",
+                "ac-nowy-watek-bez-zapamietanego-wyboru-p",
+                "ac-wybor-off-w-kontrolce-thinking-wysyla"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1-thinking-control",
+              "scope": "Kontrolka thinking w wątku czatu: stan początkowy z chat-config, jawne off w żądaniu, ukrycie off dla adaptive-only; testy UI.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "m11-c4s-reasoning",
+          "title": "c4s ask/agent i MCP ask bez własnych domyślnych",
+          "goal": "c4s ask, c4s agent i narzędzie MCP ask przyjmują poziom z pełnego zbioru; bez flagi/parametru wysyłają żądanie bez modelu i poziomu. Usunięte stałe domyślne i własne mapowanie poziomu po stronie CLI i MCP.",
+          "dependsOn": [
+            "m05-reasoning-defaults"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m11-c4s/m11-c4s.md",
+              "sections": [
+                "4zpm33og",
+                "vk3ok346",
+                "m11cel00",
+                "m11dep00",
+                "m11dom00",
+                "m11dcore",
+                "lv1lp2ce",
+                "bt2ma9hn"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "cli-command",
+              "slugs": [
+                "agent",
+                "ask"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "c4s-tools-ask"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-c4s-ask-bez-effort-wysyla-zadanie-tur",
+                "ac-c4s-ask-bez-model-wysyla-zadanie-tury",
+                "ac-narzedzie-mcp-ask-przyjmuje-effort-z",
+                "ac-runagent-przyjmuje-opcjonalny-effort",
+                "ac-pierwsza-tura-watku-bez-podanego-mode"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1-cli-and-mcp-ask",
+              "scope": "Komendy c4s ask i c4s agent (runAgent) oraz narzędzie MCP ask: pełny zbiór effort, brak domyślnych modelu/poziomu, usunięcie lokalnego mapowania na konfigurację architektury; testy.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "m46-bubble-reasoning",
+          "title": "Bańka transagenta z opcjonalnym modelem i poziomem",
+          "goal": "Narzędzie zakładające bańkę przyjmuje opcjonalny model i poziom; świeża bańka bez nich biegnie na domyślnych serwera, nie rodzica; kontynuacja z innym modelem kończy się odmową blokady konfiguracji bez zakładania wiersza.",
+          "dependsOn": [
+            "m05-reasoning-defaults"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m46-transagent.md",
+              "sections": [
+                "lcxa5ufm",
+                "tr4ndisp",
+                "ix1l2e4g",
+                "t2nhwhwy",
+                "y19xrg1w",
+                "tr4nchld",
+                "mt47zj15"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "transagent-tools-runtransagent"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-banka-zalozona-bez-effort-biegnie-z-p",
+                "ac-banka-zalozona-bez-model-biegnie-na-m",
+                "ac-banka-zalozona-z-model-i-effort-biegn",
+                "ac-kontynuacja-banki-z-model-roznym-od-m",
+                "ac-pierwsza-tura-watku-bez-podanego-mode"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1-runtransagent",
+              "scope": "Narzędzie runTransagent: parametry model i effort, brak dziedziczenia od rodzica, przekazanie odmowy blokady konfiguracji przy kontynuacji bez zakładania wiersza; testy.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "m65-role-reasoning",
+          "title": "Tury ról pętli implementacji z poziomem średnim",
+          "goal": "Tury ról pętli implementacji briefu biegną z poziomem rozumowania średnim, rozstrzyganym tą samą drogą co pozostałe tury bez klienta.",
+          "dependsOn": [
+            "m05-reasoning-defaults"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "9db3elwt",
+                "g9lvs7pk",
+                "htbzdvjr",
+                "6mloxrvo",
+                "1zgve19j"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-tura-roli-petli-implementacji-biegnie"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1-role-turn-effort",
+              "scope": "Uruchamianie tur ról pętli implementacji: poziom medium przez serwerową funkcję zakładającą wątek bez klienta; testy.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    }
+  ],
+  "waiting": null,
+  "decisions": []
+}
