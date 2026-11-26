@@ -1,5 +1,5 @@
 {
-  "iteration": 43,
+  "iteration": 44,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -1816,7 +1816,7 @@
       ],
       "jobs": [],
       "wave": 4,
-      "status": "in-progress",
+      "status": "verified",
       "blockedBy": null,
       "portions": [
         {
@@ -1863,7 +1863,7 @@
       "baseCommit": "9511c01ce08cb87761bfc437652ec70a9e759251",
       "rounds": {
         "review": 0,
-        "unit": 2
+        "unit": 3
       },
       "lastBlocking": 0
     }
