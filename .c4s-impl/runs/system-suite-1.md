@@ -160,3 +160,29 @@ logs=/Users/michael/Code/ctowiec/claude4spec-private/codebase/tools/env-runner/e
 (-1 = nie uruchomiono)
 destroy=pominięty (środowisko zostawione do iteracji)
 ```
+
+## Run 2 — iteration 2 (npm test only)
+```
+=== iteracja 2 ===
+finished=2026-11-26 03:54:42
+container=24e5be4133c4
+mono_sha=ccc4bfc3d5e6793071adb7feab9f609e39f1a70c (impl/2-1-103-to-2-1-106)
+odświeżenie=overlay git archive na /tmp/mono (bez destroy/npm ci/build; diff 9511c01ce..ccc4bfc3d: 1 plik testu + .c4s-impl) copy=0
+--- test exit=1
+Test Files  1 failed | 777 passed (778)
+Tests  1 failed | 9418 passed (9419)
+--- czerwone (unit):
+  - M65 implementation loop — deviations and the brief flag [ac:ac-odchylenie-ktore-petla-implementacji] a deviation already filed is not filed again after a resume of an interrupted unit commit, because its path is already in deviations
+    plik: src/server/implementations/implementation-loop.test.ts
+    błąd: DomainError: implementation '2-1-102-to-2-1-103' is not waiting
+    linia: src/server/implementations/implementation-loop.test.ts:284
+  razem czerwonych: 1 w 1 plikach
+--- powtórki 3x w izolacji (rerun exit=0):
+  - src/server/implementations/implementation-loop.test.ts :: [ac:ac-odchylenie-ktore-petla-implementacji] a deviation already filed is not filed again after a resume of an interrupted unit commit, because its path is already in deviations
+    próba 1: exit=1 Tests  1 failed | 33 skipped (34)
+    próba 2: exit=1 Tests  1 failed | 33 skipped (34)
+    próba 3: exit=1 Tests  1 failed | 33 skipped (34)
+logs=/Users/michael/Code/ctowiec/claude4spec-private/codebase/tools/env-runner/envs/impl-2-1-106-suite.verify/iter2/
+e2e=nieuruchamiane (zmienił się tylko 1 test unit; wynik e2e jak w iteracji 1)
+destroy=pominięty (środowisko zostawione do iteracji)
+```
