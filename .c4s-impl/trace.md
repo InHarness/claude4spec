@@ -93,3 +93,12 @@ ac-smart-replace-na-pliku-z-bom-zostawia → src/server/mcp/implementation-tools
 ac-smart-replace-z-dwiema-podmianami-z-k → src/server/mcp/implementation-tools.test.ts
 ac-smart-replace-na-nieistniejacej-sciez → src/server/mcp/implementation-tools.test.ts
 ac-find-not-found-z-smart-replace-podaje → src/server/mcp/implementation-tools.test.ts
+ac-sekcja-proposed-plans-przed-przyjecie → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts (section src/client/components/release/ShadowPlanProposals.tsx)
+ac-przycisk-create-plan-wysyla-title-i-c → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts (window src/client/ui/modals/PlanProposalsApply.tsx, requests src/client/lib/plan-proposals-api.ts)
+ac-przycisk-update-plan-wysyla-expectedh → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts
+ac-przycisk-update-plan-przy-propozycji → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts
+ac-przy-sukcesie-przyjecia-z-bledem-push → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts (order in src/client/components/ReleasesShadowsTab.tsx `useAcceptShadow` onSuccess)
+ac-odmowa-plan-already-exists-przy-creat → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts
+ac-odmowa-plan-conflict-przy-update-plan → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts
+m56-requires-m10 → src/client/lib/plan-proposals-api.ts (context: the proposals are brought in only through create_plan / update_plan with the hash guard of the proposal's project; no server path writes plans from a Run or a merge)
+m56-requires-m31 → src/client/lib/plan-proposals-api.ts (context: the write goes to the proposal's project through `specProjectApiBase` = `/api/projects/:id/…`)

@@ -5,6 +5,7 @@ import { ToolJsonView } from './ToolJsonView.js';
 import { GitSyncRecover } from './GitSyncRecover.js';
 import { ShadowAccept } from './ShadowAccept.js';
 import { ShadowReject } from './ShadowReject.js';
+import { PlanProposalsApply } from './PlanProposalsApply.js';
 import { ImplementationAnswer } from '../../components/implementations/ImplementationAnswer.js';
 import { PageChanged } from './PageChanged.js';
 import { ChoiceModal } from './ChoiceModal.js';
@@ -26,6 +27,7 @@ export const MODAL_RENDERERS: RendererMap = {
   'git-sync-recover': GitSyncRecover,
   'shadow-accept': ShadowAccept,
   'shadow-reject': ShadowReject,
+  'plan-proposals-apply': PlanProposalsApply,
   'implementation-answer': ImplementationAnswer,
   'page-resolve': PageChanged,
   'page-reload': PageChanged,

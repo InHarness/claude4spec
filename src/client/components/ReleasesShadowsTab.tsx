@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, GitMerge, Loader2, X } from 'lucide-react';
 import type {
@@ -13,11 +13,12 @@ import { useGitShadows } from '../hooks/useGitShadows.js';
 import { useAcceptShadow, useRejectShadow, useShadowDiff } from '../hooks/useReleases.js';
 import { ApiError } from '../lib/api-core.js';
 import { shadowDiffKey } from '../lib/release-diff-invalidation.js';
-import { openModal, showGitErrorModal, surfaceGitSync, toast } from '../ui/events.js';
+import { openModal, showGitErrorModal, toast } from '../ui/events.js';
 import { EmptyState } from '../host-ui-kit/list/EmptyState.js';
 import { DeltaSection } from './release/DeltaSection.js';
 import { ShadowConflictEntry } from './release/ShadowConflictEntry.js';
 import { ShadowFileDiffEntry } from './release/ShadowFileDiffEntry.js';
+import { ShadowPlanProposals } from './release/ShadowPlanProposals.js';
 
 /** The states of the Shadows tab (ui-view `releases-list` → `states`). */
 const SHADOW_NONE_MESSAGE = 'No shadows to compare.';
@@ -92,6 +93,18 @@ const ACCEPT_WARNING_CODES: ReadonlySet<string> = new Set([
 ]);
 const isAcceptWarning = (code: string) =>
   ACCEPT_WARNING_CODES.has(code) || (code.startsWith('ACCEPT_') && code !== 'ACCEPT_FAILED' && code !== 'ACCEPT_ABORT_FAILED');
+
+/**
+ * The repair window's `recovery` of one git result of a success (`gitSync` or
+ * `gitPush`): only `status: 'error'` gives one (M28 rhj0h9rl) — the same rule
+ * as `surfaceGitSync`. A `gitSync` error answers `gitPush: null`, so one
+ * acceptance has at most one.
+ */
+function gitRecoveryOf(
+  result: { status: string; recovery?: GitErrorRecovery } | null | undefined,
+): GitErrorRecovery | null {
+  return result?.status === 'error' && result.recovery ? result.recovery : null;
+}
 
 function recoveryOf(error: ApiError): GitErrorRecovery | null {
   const recovery = error.details?.recovery;
@@ -229,16 +242,31 @@ export function ReleasesShadowsTab({
   // opens the window at most once (M56 mom65nly). A refusal: a `warning` with the reason (`ACCEPT_STALE`
   // also refetches the preview), `ACCEPT_FAILED` an `error` noting that nothing
   // was changed, `ACCEPT_ABORT_FAILED` the repair window with its `recovery`.
+  //
+  // 2.1.106 (M56 mom65nly „Okna”): with a non-empty `planProposals` in the
+  // preview answer from BEFORE the acceptance, a success also opens
+  // `plan-proposals-apply` with them — and when the same success opens
+  // `git-sync-recover`, only after that window closes. The proposals are held
+  // from the click on Accept (`acceptedProposals`), because a success
+  // invalidates `['shadow-diff']` and moves the screen to List at once.
   const qc = useQueryClient();
+  const acceptedProposals = useRef<ShadowDiffResponse['planProposals']>(undefined);
   const accept = useAcceptShadow({
     onSuccess: (release: CreateReleaseResponse) => {
-      surfaceGitSync(release.gitSync);
-      surfaceGitSync(release.gitPush);
+      const proposals = acceptedProposals.current;
+      acceptedProposals.current = undefined;
+      const recovery = gitRecoveryOf(release.gitSync) ?? gitRecoveryOf(release.gitPush);
       const gitError = release.gitSync?.status === 'error' || release.gitPush?.status === 'error';
       if (!gitError) toast.success(`Shadow accepted as release ${release.name}`);
       onAccepted?.();
+      void (async () => {
+        if (recovery) await openModal('git-sync-recover', { recovery });
+        if (proposals && proposals.length > 0) void openModal('plan-proposals-apply', { proposals });
+      })();
     },
     onError: (err: Error, input: ShadowAcceptRequest) => {
+      // A refused or failed acceptance brings no proposal in (`bp1ykq66`: only after a successful one).
+      acceptedProposals.current = undefined;
       if (err instanceof ApiError) {
         const recovery = err.code === 'ACCEPT_ABORT_FAILED' ? recoveryOf(err) : null;
         if (recovery) {
@@ -324,6 +352,7 @@ export function ReleasesShadowsTab({
       commits: current.commits,
     });
     if (!fields) return;
+    acceptedProposals.current = current.planProposals;
     accept.mutate({
       ref: current.shadow.id,
       name: fields.name,
@@ -558,6 +587,9 @@ function ShadowDiffView({
       )}
       {diff.touchesReleases && <Banner testId="touches-releases">This shadow changes release files.</Banner>}
       {!diff.mergePreview && <Banner testId="no-merge-preview">Merge preview requires git 2.38 or newer</Banner>}
+
+      {/* 2.1.106 (M56 mom65nly): under the banners, the Run's plan proposals — read-only, no buttons before the acceptance. */}
+      {diff.planProposals && diff.planProposals.length > 0 && <ShadowPlanProposals proposals={diff.planProposals} />}
 
       {diff.mode === 'shadow-only' && diff.conflicts.length > 0 && (
         <section

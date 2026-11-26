@@ -1,5 +1,5 @@
 {
-  "iteration": 33,
+  "iteration": 36,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -1559,15 +1559,39 @@
       ],
       "jobs": [],
       "wave": 3,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u8-plan-proposals-apply/p1-l5",
+          "layers": [
+            "L5"
+          ],
+          "slugs": [
+            "ac-sekcja-proposed-plans-przed-przyjecie",
+            "ac-przycisk-create-plan-wysyla-title-i-c",
+            "ac-przycisk-update-plan-wysyla-expectedh",
+            "ac-przycisk-update-plan-przy-propozycji",
+            "ac-przy-sukcesie-przyjecia-z-bledem-push",
+            "ac-odmowa-plan-already-exists-przy-creat",
+            "ac-odmowa-plan-conflict-przy-update-plan",
+            "m56-requires-m10",
+            "m56-requires-m31"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "2388516dc797753aa86142150056624ac0cc3255",
+      "baseCommit": "2388516dc797753aa86142150056624ac0cc3255",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 1
+      },
+      "lastBlocking": 0
     },
     {
       "id": "u9-builder-role-posture",
