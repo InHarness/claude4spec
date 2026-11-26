@@ -1,1 +1,21 @@
-{"role":"verifier-system","scope":{"kind":"system"},"release":"2.1.106","rows":[{"slug":"ac-odchylenie-ktore-petla-implementacji","level":2,"status":"test-fails","evidence":"env-runner impl-2-1-106-suite: src/server/implementations/implementation-loop.test.ts:416 expect(first.end.state).toBe('interrupted') received 'done' — fails 3/3 in isolation; the test interrupts a unit commit and the u9 changes to the commit path (hooks off on every git call / plan-commit retry) no longer interrupt it"}],"suite":{"command":"env-runner impl-2-1-106-suite: npm test + npm run test:e2e","exitCode":1,"summary":"unit 9414/9419: 4 load flakes green 3/3 in isolation, 1 real red; e2e: the 3 new red files fail on empty environment data (no endpoint/plan seeded, no diagram type), unrelated to the branch"}}
+{
+  "role": "verifier-system",
+  "scope": {
+    "kind": "system",
+    "id": "2-1-103-to-2-1-106"
+  },
+  "release": "2.1.106",
+  "rows": [
+    {
+      "slug": "ac-odchylenie-ktore-petla-implementacji",
+      "level": 2,
+      "status": "test-fails",
+      "evidence": "env-runner impl-2-1-106-suite: src/server/implementations/implementation-loop.test.ts:416 expect(first.end.state).toBe('interrupted') received 'done' — fails 3/3 in isolation; the test interrupts a unit commit and the u9 changes to the commit path (hooks off on every git call / plan-commit retry) no longer interrupt it"
+    }
+  ],
+  "suite": {
+    "command": "env-runner impl-2-1-106-suite: npm test + npm run test:e2e",
+    "exitCode": 1,
+    "summary": "unit 9414/9419: 4 load flakes green 3/3 in isolation, 1 real red; e2e: the 3 new red files fail on empty environment data (no endpoint/plan seeded, no diagram type), unrelated to the branch"
+  }
+}
