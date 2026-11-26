@@ -1564,8 +1564,11 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
       ['effort', 'message', 'model', 'project', 'server', 'threadId', 'workspace'].sort(),
     );
     const shape = z.object(op.inputSchema as z.ZodRawShape);
-    expect(shape.safeParse({ message: 'q', project: 'p', effort: 'high' }).success).toBe(true);
-    expect(shape.safeParse({ message: 'q', project: 'p', effort: 'max' }).success).toBe(false);
+    // 2.1.108 — the full set of reasoning levels, still a closed choice.
+    for (const effort of ['off', 'low', 'medium', 'high', 'max']) {
+      expect(shape.safeParse({ message: 'q', project: 'p', effort }).success, effort).toBe(true);
+    }
+    expect(shape.safeParse({ message: 'q', project: 'p', effort: 'extreme' }).success).toBe(false);
   });
 
   it('[entity:abort-turn] abort_turn: project, direct, internal/cli/mcp n/a (rest is the only rendering), rest direct, db/ui-notify, idempotent, no content input, codes THREAD_NOT_FOUND and VALIDATION, addressed by threadId or the request id, no rendering', () => {

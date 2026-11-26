@@ -57,6 +57,7 @@
 
 import { z } from 'zod';
 import { PATCH_KINDS } from '../../core/briefs/types.js';
+import { REASONING_LEVELS } from '../../core/agent/models.js';
 import { CATALOG, HUMAN_DECISION_TAG, direct, na, via, type ContentInputMode, type OperationDeclaration } from './catalog.js';
 import { HUMAN_DECISION_OPERATIONS } from './human-decision.js';
 import { OPERATION_RULES } from './operation-rules.js';
@@ -2354,7 +2355,8 @@ export function registerCoreOperations(): void {
       server: z.string().optional().describe('Address override; valid only together with `project`.'),
       threadId: z.string().optional(),
       model: z.string().optional(),
-      effort: z.enum(['low', 'medium', 'high']).optional(),
+      // 2.1.108 — the full set of reasoning levels; absent = the peer decides.
+      effort: z.enum(REASONING_LEVELS).optional(),
     },
     // The record's eighteen codes (M11 `m11dcore`; 2.1.88 adds PROJECT_WITHOUT_CONSULTATION), in three groups by the
     // moment the error arises: local validation, the peer endpoint's HTTP status

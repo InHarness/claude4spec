@@ -6,7 +6,6 @@ import { readPackageVersion } from './c4s/package-version.js';
 import { assertFlagValues, assertKnownFlags, parseArgs } from './c4s/args.js';
 import { CliError, codeToExit } from './c4s/errors.js';
 import { runWithStreamDiscipline } from './c4s/streams.js';
-import { DEFAULT_MODEL } from '../core/agent/models.js';
 import type { CliCommandContribution } from './c4s/registry.js';
 import { inlineMentionCommand } from './c4s/commands/inline-mention.js';
 import { singleElementCommand } from './c4s/commands/single-element.js';
@@ -163,8 +162,10 @@ Agent:
   ask "<msg>" --thread <id>                   continue an existing ask thread
     --server <url>                                    override server discovery (remote / one-off --port)
                                                       accepted by every server-delegating command, not just these
-    --effort <low|medium|high>                        reasoning level for the turn (default medium)
-    --model <id>                                      model for the turn (default ${DEFAULT_MODEL});
+    --effort <off|low|medium|high|max>                reasoning level for the turn; omitted = the server
+                                                      decides (its default on a new thread, the
+                                                      first turn's level on --thread)
+    --model <id>                                      model for the turn; omitted = the server decides;
                                                       selectable list: the peer's GET /api/chat/config
 
 Discovery (through the server's operations — see "Server required" below):

@@ -2,7 +2,7 @@ import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runt
 import { z } from 'zod';
 import { toolError } from '../operations/envelope.js';
 import { runAgent, AgentError } from '../../core/agent/run-agent.js';
-import { DEFAULT_MODEL } from '../../core/agent/models.js';
+import { REASONING_LEVELS } from '../../core/agent/models.js';
 
 /**
  * `c4s-tools` — cross-cutting in-process MCP server expozujacy peer-consult
@@ -28,7 +28,9 @@ import { DEFAULT_MODEL } from '../../core/agent/models.js';
  * naleza wylacznie do kanalu `cli`.
  *
  * Pozostale parametry (peer, threadId, model, effort) celuja w innego peera i
- * przychodza jako input; default `effort` ('medium') rozwiazywany w `runAgent`.
+ * przychodza jako input. 2.1.108: narzedzie nie ma wlasnych domyslnych ani
+ * mapowania poziomu na konfiguracje adaptera — pominiety `model`/`effort` nie
+ * idzie w zadaniu, a rozstrzyga go serwer peera.
  *
  * 0.1.79: tool zablokowany do READ-ONLY, a `output: 'final'` zwraca terse
  * `{ threadId, answer }`. Parametry `contextType` i `brief` usuniete z wejscia.
@@ -82,15 +84,18 @@ export function buildC4sToolsServer(callerWorkspace?: string): CapturedMcpServer
         .string()
         .optional()
         .describe(
-          `Peer turn model alias. Default: ${DEFAULT_MODEL}. The selectable list is the peer's own, ` +
-            'published by its GET /api/chat/config. Resume-immutable. Passed through unvalidated here; ' +
-            'a value the peer does not offer fails on the peer side.',
+          "Peer turn model alias. Omitted: the peer server's default model on a new thread, the thread's " +
+            "first-turn model on a continuation. The selectable list is the peer's own, published by its " +
+            'GET /api/chat/config. Resume-immutable. Passed through unvalidated here; a value the peer does ' +
+            'not offer fails on the peer side.',
         ),
       effort: z
-        .enum(['low', 'medium', 'high'])
+        .enum(REASONING_LEVELS)
         .optional()
         .describe(
-          'Reasoning level for the peer turn, mapped to architectureConfig.claude_effort. Default: medium. Resume-immutable.',
+          "Reasoning level for the peer turn. Omitted: the peer server's default level on a new thread, " +
+            "the thread's first-turn level on a continuation. `off` is an explicit value — a turn without " +
+            'thinking — and the peer refuses it for an adaptive-only model. Resume-immutable.',
         ),
     },
     async (input) => {
@@ -113,9 +118,11 @@ export function buildC4sToolsServer(callerWorkspace?: string): CapturedMcpServer
           server: typeof input.server === 'string' ? input.server : undefined,
           threadId: typeof input.threadId === 'string' ? input.threadId : undefined,
           // Schema (z.enum) waliduje wartosci w runtime; `input` jest luzno typowany,
-          // wiec zawezamy dla TS (effort wymaga cast do unii).
+          // wiec zawezamy dla TS (effort wymaga cast do unii). Pominiete → undefined,
+          // a `runAgent` nie wpisuje pola do zadania.
           model: typeof input.model === 'string' ? input.model : undefined,
-          effort: typeof input.effort === 'string' ? (input.effort as 'low' | 'medium' | 'high') : undefined,
+          effort:
+            typeof input.effort === 'string' ? (input.effort as (typeof REASONING_LEVELS)[number]) : undefined,
           // The consultation entry: the peer picks the value; terse output.
           consultation: true,
           output: 'final',

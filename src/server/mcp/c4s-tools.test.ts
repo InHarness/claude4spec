@@ -111,12 +111,24 @@ describe('buildC4sToolsServer — ask workspace inheritance', () => {
     expect(hoisted.calls[0]).toMatchObject({ effort: 'low' });
   });
 
-  it('leaves effort undefined when not supplied (default resolves in runAgent)', async () => {
+  it('leaves model and effort undefined when not supplied (the peer server decides)', async () => {
     const client = await connectClient('ws-5555');
     await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer' } });
 
     expect(hoisted.calls).toHaveLength(1);
     expect(hoisted.calls[0]?.effort).toBeUndefined();
+    expect(hoisted.calls[0]?.model).toBeUndefined();
+  });
+
+  it('[ac:ac-narzedzie-mcp-ask-przyjmuje-effort-z] accepts effort from the full set of reasoning levels: off, low, medium, high, max', async () => {
+    const client = await connectClient('ws-5555');
+    for (const effort of ['off', 'low', 'medium', 'high', 'max']) {
+      hoisted.calls.length = 0;
+      const res = await client.callTool({ name: 'ask', arguments: { message: 'ping', project: 'peer', effort } });
+      expect(res.isError, effort).toBeFalsy();
+      expect(hoisted.calls).toHaveLength(1);
+      expect(hoisted.calls[0]).toMatchObject({ effort });
+    }
   });
 
   it('forwards a valid model + effort to runAgent', async () => {
@@ -152,11 +164,11 @@ describe('buildC4sToolsServer — ask workspace inheritance', () => {
     expect(hoisted.calls[0]).toMatchObject({ model: 'gpt-4' });
   });
 
-  it('rejects an out-of-range effort (e.g. max) at the MCP schema boundary', async () => {
+  it('rejects a value outside the reasoning levels at the MCP schema boundary', async () => {
     const client = await connectClient('ws-5555');
     const res = await client.callTool({
       name: 'ask',
-      arguments: { message: 'ping', project: 'peer', effort: 'max' },
+      arguments: { message: 'ping', project: 'peer', effort: 'extreme' },
     });
 
     expect(res.isError).toBeTruthy();
@@ -251,7 +263,7 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
 
   /**
    * 2.1.26 — the re-rendered record: each param's description verbatim, `effort`
-   * a closed choice `enum(low, medium, high)`, all four hints empty (the server
+   * a closed choice `enum(off, low, medium, high, max)` (2.1.108), all four hints empty (the server
    * declares none), and the `logic`'s error path — a refusal before any peer
    * call, the caller's workspace by default, an agent error with its own code
    * and hint, anything else as `AGENT_ERROR`.
@@ -268,14 +280,14 @@ describe('c4s-tools · ask — contract (2.1.9)', () => {
     expect(props.server!.description).toBe('Peer server address override (e.g. its publicUrl). Valid only together with `project`.');
     expect(props.threadId!.description).toBe('Continue an existing peer thread.');
     expect(props.model!.description).toBe(
-      "Peer turn model alias. Default: opus-5.5. The selectable list is the peer's own, published by its GET /api/chat/config. Resume-immutable. Passed through unvalidated here; a value the peer does not offer fails on the peer side.",
+      "Peer turn model alias. Omitted: the peer server's default model on a new thread, the thread's first-turn model on a continuation. The selectable list is the peer's own, published by its GET /api/chat/config. Resume-immutable. Passed through unvalidated here; a value the peer does not offer fails on the peer side.",
     );
     expect(props.model!.type).toBe('string');
     expect(props.model!.enum).toBeUndefined();
     expect(props.effort!.description).toBe(
-      'Reasoning level for the peer turn, mapped to architectureConfig.claude_effort. Default: medium. Resume-immutable.',
+      "Reasoning level for the peer turn. Omitted: the peer server's default level on a new thread, the thread's first-turn level on a continuation. `off` is an explicit value — a turn without thinking — and the peer refuses it for an adaptive-only model. Resume-immutable.",
     );
-    expect(props.effort!.enum).toEqual(['low', 'medium', 'high']);
+    expect(props.effort!.enum).toEqual(['off', 'low', 'medium', 'high', 'max']);
     // Empty hints: the server declares no annotations at all.
     const hints = (ask.annotations ?? {}) as Record<string, unknown>;
     for (const h of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) expect(hints[h], h).toBeUndefined();

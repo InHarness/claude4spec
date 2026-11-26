@@ -2,7 +2,7 @@ import type { ParsedArgs } from '../args.js';
 import { optionalString } from '../args.js';
 import { CliError, type CliErrorCode } from '../errors.js';
 import { AgentError, runAgent } from '../../../core/agent/run-agent.js';
-import { parseModelFlag } from '../model-flag.js';
+import { parseEffortFlag, parseModelFlag } from '../model-flag.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
 /**
@@ -46,7 +46,8 @@ export async function runAsk_cli(args: ParsedArgs): Promise<void> {
 
   const threadId = optionalString(args, 'thread');
   const server = optionalString(args, 'server');
-  const effort = optionalString(args, 'effort');
+  // Absent `--effort` / `--model` → no field in the request; the peer decides.
+  const effort = parseEffortFlag(args);
   const model = parseModelFlag(args);
   const project = args.project;
   const workspace = args.workspace;
@@ -60,7 +61,7 @@ export async function runAsk_cli(args: ParsedArgs): Promise<void> {
       server,
       consultation: true,
       threadId,
-      effort: effort as 'low' | 'medium' | 'high' | undefined,
+      effort,
       model,
       output: 'final',
     });

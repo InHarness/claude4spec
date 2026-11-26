@@ -50,6 +50,74 @@ describe('c4s ask — context flags are refused locally', () => {
 });
 
 /**
+ * 2.1.108 (M11 `m11dcore`) — `c4s ask` has no default model and no default level:
+ * without `--model` / `--effort` the run-turn request carries no such field and
+ * the peer's server decides. `--effort` takes the full set of reasoning levels.
+ */
+describe('c4s ask — --effort / --model without own defaults (2.1.108)', () => {
+  const run = (argv: string[]) => runAsk_cli(parseArgs(argv));
+  const CONFIG = { name: 'peer', $schemaVersion: 4, configHash: 'sha256:peer', onboarding: { completed: true } };
+  let askBodies: Array<Record<string, unknown>>;
+  let spies: Array<{ mockRestore: () => void }> = [];
+
+  beforeEach(() => {
+    askBodies = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: { body?: string }) => {
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        if (String(url).endsWith('/config')) return reply(200, CONFIG);
+        if (String(url).endsWith('/threads')) return reply(201, { data: { id: 'T1' } });
+        askBodies.push(init?.body ? JSON.parse(init.body) : {});
+        return reply(200, { threadId: 'T1', answer: 'done' });
+      }),
+    );
+    // Only these spies are restored: `restoreAllMocks` would also reset the
+    // hoisted `turnMock` the live-peer suites below rely on.
+    spies = [
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true),
+      vi.spyOn(process.stderr, 'write').mockImplementation(() => true),
+    ];
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const s of spies) s.mockRestore();
+  });
+
+  const SERVER = ['--server', 'http://localhost:9999', '--project', 'peer'];
+
+  it('[ac:ac-c4s-ask-bez-effort-wysyla-zadanie-tur] `c4s ask` without --effort sends the turn request without an `effort` field', async () => {
+    await run(['ask', 'msg', ...SERVER, '--model', 'sonnet-5']);
+    expect(askBodies).toHaveLength(1);
+    expect(askBodies[0]).not.toHaveProperty('effort');
+    expect(askBodies[0]).toEqual({ message: 'msg', model: 'sonnet-5' });
+  });
+
+  it('[ac:ac-c4s-ask-bez-model-wysyla-zadanie-tury] `c4s ask` without --model sends the turn request without a `model` field', async () => {
+    await run(['ask', 'msg', ...SERVER, '--effort', 'high']);
+    expect(askBodies).toHaveLength(1);
+    expect(askBodies[0]).not.toHaveProperty('model');
+    expect(askBodies[0]).toEqual({ message: 'msg', effort: 'high' });
+  });
+
+  it.each(['off', 'low', 'medium', 'high', 'max'])(
+    '[ac:ac-runagent-przyjmuje-opcjonalny-effort] `c4s ask --effort %s` is accepted and sent as is',
+    async (effort) => {
+      await run(['ask', 'msg', ...SERVER, '--effort', effort]);
+      expect(askBodies).toHaveLength(1);
+      expect(askBodies[0]).toMatchObject({ effort });
+    },
+  );
+
+  it('an --effort outside the reasoning levels → INVALID_ARGS before any request', async () => {
+    await expect(run(['ask', 'msg', ...SERVER, '--effort', 'extreme'])).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+/**
  * 2.1.88 (M11 `m11dcore`) — `c4s ask` names no value: the peer founds a
  * consultation thread through `POST /api/threads` with `entry: "consultation"`,
  * picks its `Wejście: konsultacja` value and records the origin. A live peer

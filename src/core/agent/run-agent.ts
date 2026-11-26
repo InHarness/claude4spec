@@ -8,7 +8,7 @@ import {
   postJson,
   resolveServer,
 } from './http.js';
-import { DEFAULT_MODEL, type ReasoningLevel } from './models.js';
+import type { ReasoningLevel } from './models.js';
 
 /**
  * 0.2.13 — address resolution, the health-check and the JSON verbs moved to
@@ -58,17 +58,13 @@ export type { AgentErrorCode } from './http.js';
  */
 export type AgentContextType = string;
 
-/**
- * Default model resolved here so every transport shares one source of truth.
- *
- * Defined in `./models.ts` next to the selectable list and re-exported, because the
- * HTTP handlers behind `/api/chat` and `/api/threads/:id/ask` import it from here: one
- * literal, imported by the routes — no handler quietly inventing a second default.
+/*
+ * 2.1.108 (M11 `m11dcore`, M05 `rwyp2283`) — `runAgent` assigns no default model
+ * and no default reasoning level. An absent `model`/`effort` is left out of the
+ * run-turn body: the SERVER resolves the default on the first turn of a thread and
+ * the turn-1 value on a continuation (`server/routes/reasoning.ts`). Nor does this
+ * side map a level onto the adapter's configuration — that mapping is server-side.
  */
-export { DEFAULT_MODEL };
-
-/** Default reasoning level resolved here — single source of truth, jak `DEFAULT_MODEL`. */
-const DEFAULT_EFFORT = 'medium';
 
 export interface AgentParams {
   message: string;
@@ -141,12 +137,15 @@ export interface AgentParams {
   suffix?: string;
   /**
    * Model tury — alias z listy wystawianej przez `GET /api/chat/config` peera
-   * (kazdy projekt publikuje wlasna). Domyslnie `DEFAULT_MODEL` (rozwiazywany tutaj).
+   * (kazdy projekt publikuje wlasna). Pominiety → pole `model` nie idzie w zadaniu,
+   * a model rozstrzyga serwer (domyslny w nowym watku, z tury 1 przy kontynuacji).
    */
   model?: string;
   /**
-   * Poziom reasoning tury, z pelnego zbioru M05 (`REASONING_LEVELS`); domyslnie
-   * `'medium'` (rozwiazywany tutaj).
+   * Poziom reasoning tury, z pelnego zbioru M05 (`REASONING_LEVELS`: off, low,
+   * medium, high, max). Pominiety → pole `effort` nie idzie w zadaniu, a poziom
+   * rozstrzyga serwer (domyslny w nowym watku, z tury 1 przy kontynuacji). `off`
+   * to jawna wartosc i idzie jak kazda inna.
    */
   effort?: ReasoningLevel;
   /**
@@ -183,8 +182,9 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
   if (!message || !message.trim()) {
     throw new AgentError('INVALID_ARGS', 'message is required');
   }
-  const model = params.model ?? DEFAULT_MODEL;
-  const effort = params.effort ?? DEFAULT_EFFORT;
+  // No defaults here: an absent value stays absent in the request (see above).
+  const model = params.model;
+  const effort = params.effort;
   const output: 'final' | 'full' = params.output ?? 'final';
 
   // --- walidacja argumentow — PRZED discovery -----------------------------
@@ -375,7 +375,11 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
   try {
     result = await postJson(
       `${apiBase}/threads/${encodeURIComponent(threadId)}/ask`,
-      { message, model, effort },
+      {
+        message,
+        ...(model !== undefined ? { model } : {}),
+        ...(effort !== undefined ? { effort } : {}),
+      },
       { dispatcher: runTurnDispatcher },
     );
   } catch (err) {

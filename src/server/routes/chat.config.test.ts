@@ -7,8 +7,7 @@ import request from 'supertest';
 import { chatRouter } from './chat.js';
 import type { AgentTurnDeps } from './agent-turn.js';
 import { ADAPTIVE_THINKING_ONLY, resolveModel } from '@inharness-ai/agent-adapters';
-import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
-import { DEFAULT_EFFORT } from '../../core/agent/models.js';
+import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../../core/agent/models.js';
 
 /**
  * `GET /api/chat/config` — the model catalog as the UI sees it.

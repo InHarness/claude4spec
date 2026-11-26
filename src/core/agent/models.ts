@@ -2,7 +2,9 @@
  * 0.2.108 — the ONE place that names the turn's models.
  *
  * `DEFAULT_MODEL` is the default for every channel (chat, headless `ask`, MCP
- * `ask`, CLI `--model`), resolved in `runAgent` as `params.model ?? DEFAULT_MODEL`.
+ * `ask`, CLI `--model`), resolved by the SERVER on the first turn of a thread
+ * (`server/routes/reasoning.ts`). The consumers (`runAgent`, the CLI, the MCP `ask`)
+ * assign no default: an absent model is left out of the request.
  * The literal lives only under `src/core/agent/`; everyone else imports it.
  *
  * `SELECTABLE_MODELS` is the server's contract, not picker cosmetics: a deliberately

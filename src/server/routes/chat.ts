@@ -36,8 +36,7 @@ import {
 } from '../services/agent-execution-scope.js';
 import { parseSessionConfigSnapshot } from '../services/session-config.js';
 import { checkSelectableModel, describeModels } from './models.js';
-import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
-import { DEFAULT_EFFORT } from '../../core/agent/models.js';
+import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../../core/agent/models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from './reasoning.js';
 
 export function chatRouter(deps: AgentTurnDeps): Router {

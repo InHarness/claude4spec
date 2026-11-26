@@ -264,14 +264,30 @@
             {
               "id": "p1-cli-and-mcp-ask",
               "scope": "Komendy c4s ask i c4s agent (runAgent) oraz narzędzie MCP ask: pełny zbiór effort, brak domyślnych modelu/poziomu, usunięcie lokalnego mapowania na konfigurację architektury; testy.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "683cf0035d31789f93d06f966812a212824286fb",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-usunieto-re-eksport-default-model-z-run-agent-ts-runagent-nie-ma-juz-w-asnyc.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-cli-waliduje-effort-lokalnie-wzgledem-reasoning-levels-z-core-agent-models.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-107-to-2-1-108-schemat-effort-operacji-katalogu-ask-core-operations-ts-zmieniony-na-z-en.md"
+            }
+          ]
         },
         {
           "id": "m46-bubble-reasoning",

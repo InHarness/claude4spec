@@ -153,7 +153,7 @@ describe('runAgent — input validation', () => {
 describe('runAgent — ask context + output axis', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("creates the thread with context_type='ask' and resolves the default model + effort", async () => {
+  it("creates the thread with context_type='ask' and sends the turn without model and effort (2.1.108: the server decides)", async () => {
     const { calls } = stubFullFlow({ threadId: 'T1', answer: 'pong' });
 
     await runAgent({ ...BASE, message: 'ping', contextType: 'ask' });
@@ -161,16 +161,28 @@ describe('runAgent — ask context + output axis', () => {
     const create = calls.find((c) => c.url.endsWith('/threads'));
     expect(create?.body).toEqual({ context_type: 'ask' });
     const ask = calls.find((c) => c.url.endsWith('/T1/ask'));
-    expect(ask?.body).toEqual({ message: 'ping', model: 'opus-5.5', effort: 'medium' });
+    expect(ask?.body).toEqual({ message: 'ping' });
+    expect(ask?.body).not.toHaveProperty('model');
+    expect(ask?.body).not.toHaveProperty('effort');
   });
 
-  it('forwards an explicit effort to the run-turn body', async () => {
+  it('forwards an explicit effort to the run-turn body, with no model added', async () => {
     const { calls } = stubFullFlow({ threadId: 'T1', answer: 'pong' });
 
     await runAgent({ ...BASE, message: 'ping', contextType: 'ask', effort: 'high' });
 
     const ask = calls.find((c) => c.url.endsWith('/T1/ask'));
-    expect(ask?.body).toEqual({ message: 'ping', model: 'opus-5.5', effort: 'high' });
+    expect(ask?.body).toEqual({ message: 'ping', effort: 'high' });
+  });
+
+  it('[ac:ac-runagent-przyjmuje-opcjonalny-effort] forwards every level of the full set, off and max included, as is', async () => {
+    for (const effort of ['off', 'low', 'medium', 'high', 'max'] as const) {
+      const { calls } = stubFullFlow({ threadId: 'T1', answer: 'pong' });
+      await runAgent({ ...BASE, message: 'ping', contextType: 'ask', effort, model: 'sonnet-5' });
+      const ask = calls.find((c) => c.url.endsWith('/T1/ask'));
+      expect(ask?.body, effort).toEqual({ message: 'ping', model: 'sonnet-5', effort });
+      vi.unstubAllGlobals();
+    }
   });
 
   it("output 'full' surfaces messages[]; default 'final' omits them", async () => {

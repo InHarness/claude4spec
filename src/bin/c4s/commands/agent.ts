@@ -7,7 +7,7 @@ import {
   type AgentContextType,
   type AgentMessage,
 } from '../../../core/agent/run-agent.js';
-import { parseModelFlag } from '../model-flag.js';
+import { parseEffortFlag, parseModelFlag } from '../model-flag.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
 /**
@@ -60,7 +60,8 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
     throw new CliError('INVALID_ARGS', '--patch needs a path (got an empty value)', 'pass --patch <path>');
   }
   const server = optionalString(args, 'server');
-  const effort = optionalString(args, 'effort');
+  // Absent `--effort` / `--model` → no field in the request; the server decides.
+  const effort = parseEffortFlag(args);
   const model = parseModelFlag(args);
   const project = args.project;
   const workspace = args.workspace;
@@ -157,7 +158,7 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
       toReleaseName: toFlag,
       roots: rootsFlag,
       suffix: suffixFlag,
-      effort: effort as 'low' | 'medium' | 'high' | undefined,
+      effort,
       model,
       output: 'full',
     });

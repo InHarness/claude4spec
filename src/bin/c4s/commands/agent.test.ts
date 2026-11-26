@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseArgs } from '../args.js';
 import { runAgentCmd } from './agent.js';
 
@@ -374,5 +374,61 @@ describe('c4s agent — a codebase-type project (2.1.90)', () => {
     const askIdx = calls.findIndex((c) => /\/api\/projects\/code\/threads\/T-code\/ask$/.test(c.url));
     expect(askIdx).toBeGreaterThan(createIdx);
     expect(JSON.parse(out)).toMatchObject({ threadId: 'T-code', answer: 'done' });
+  });
+});
+
+/**
+ * 2.1.108 (M11 `m11dcore`) — `--effort` takes the full set of reasoning levels,
+ * and neither `--effort` nor `--model` has a default on this side: without the
+ * flag the run-turn body carries no such field and the server decides.
+ */
+describe('c4s agent — --effort / --model without own defaults (2.1.108)', () => {
+  const run = (argv: string[]) => runAgentCmd(parseArgs(argv));
+  const CONFIG = { name: 'peer', $schemaVersion: 4, configHash: 'sha256:peer', onboarding: { completed: true } };
+  let askBodies: Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    askBodies = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: { body?: string }) => {
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        if (String(url).endsWith('/config')) return reply(200, CONFIG);
+        if (String(url).endsWith('/threads')) return reply(201, { data: { id: 'T1' } });
+        askBodies.push(init?.body ? JSON.parse(init.body) : {});
+        return reply(200, { threadId: 'T1', answer: 'done', messages: [] });
+      }),
+    );
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const SERVER = ['--server', 'http://localhost:9999', '--project', 'peer'];
+
+  it.each(['off', 'low', 'medium', 'high', 'max'])(
+    '[ac:ac-runagent-przyjmuje-opcjonalny-effort] `c4s agent --effort %s` is accepted and sent as is',
+    async (effort) => {
+      await run(['agent', 'msg', ...SERVER, '--effort', effort]);
+      expect(askBodies).toHaveLength(1);
+      expect(askBodies[0]).toMatchObject({ effort });
+      expect(askBodies[0]).not.toHaveProperty('model');
+    },
+  );
+
+  it('without --effort and --model the run-turn body carries neither field', async () => {
+    await run(['agent', 'msg', ...SERVER]);
+    expect(askBodies).toHaveLength(1);
+    expect(askBodies[0]).toEqual({ message: 'msg' });
+  });
+
+  it('an --effort outside the reasoning levels → INVALID_ARGS before any request', async () => {
+    await expect(run(['agent', 'msg', ...SERVER, '--effort', 'extreme'])).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+    });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
