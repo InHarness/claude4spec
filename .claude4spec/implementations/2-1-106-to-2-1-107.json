@@ -15,7 +15,7 @@
     "review": true,
     "maxRounds": 5
   },
-  "done": false,
+  "done": true,
   "waves": [
     {
       "id": "w1",
@@ -368,14 +368,35 @@
             {
               "id": "p1",
               "scope": "src/client/lib/implementations-api.ts (klucze zapytań z rootId i ścieżką pliku, implementationInvalidationFor po rodzaju korzenia) i src/client/components/implementations/* (ImplementationsList, szczegół, BriefImplementAction) z testami implementations-api.test.ts i *.render.test.ts.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "584bfd72ff8c2bd3f2ee912746f0de8f743de2dd",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-the-client-looks-up-the-id-of-the-implementations-root-by-kind-among-the-co.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-implementationinvalidationfor-now-takes-kind-rootid-and-matches-with.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-two-ui-messages-spelled-the-literal-claude4spec-implementations-the-dir.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-106-to-2-1-107-the-comment-in-src-client-hooks-usefilewatcher-ts-outside-the-portion-sti.md"
+            }
+          ]
         }
       ]
     }

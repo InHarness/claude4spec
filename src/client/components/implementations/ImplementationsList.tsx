@@ -13,13 +13,14 @@
  * `.gitignore`, and the start is blocked (the `Implement` action reads the same
  * signal).
  *
- * Query `['implementations']`, invalidated by a `file:changed` under
- * `.claude4spec/implementations/` (`implementationInvalidationFor`).
+ * Query `['implementations', rootId]` (2.1.107: keyed by the root of the
+ * `implementations` kind), invalidated by a `file:changed` in a root of that
+ * kind (`implementationInvalidationFor`).
  */
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Hammer } from 'lucide-react';
-import type { ImplementationListRow, ImplementationsListResponse } from '../../../shared/implementations.js';
+import { IMPLEMENTATIONS_DIR, type ImplementationListRow, type ImplementationsListResponse } from '../../../shared/implementations.js';
 import { ApiError } from '../../lib/api-core.js';
 import { IMPLEMENTATIONS_QUERY_KEY, implementationsApi } from '../../lib/implementations-api.js';
 import { EntityListRow } from '../../host-ui-kit/list/EntityListRow.js';
@@ -153,7 +154,7 @@ export function DirIgnoredNotice({ line }: { line: string }) {
       className="rounded-md px-4 py-3 mb-4 text-[13px]"
       style={{ background: 'var(--c-card)', border: '1px solid var(--c-red, #c45a3b)', color: 'var(--c-ink)' }}
     >
-      <div>Git ignores .claude4spec/implementations/ in this repository, so no implementation can start.</div>
+      <div>Git ignores {IMPLEMENTATIONS_DIR}/ in this repository, so no implementation can start.</div>
       <div className="mt-1" style={{ color: 'var(--c-muted)' }}>
         Add this line to <span className="font-mono">.gitignore</span>:{' '}
         <code data-implementations-unignore-line className="font-mono" style={{ color: 'var(--c-ink)' }}>

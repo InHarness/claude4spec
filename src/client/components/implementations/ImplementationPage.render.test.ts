@@ -25,6 +25,7 @@ import { ImplementationPage, implementationCommitRange } from './ImplementationP
 import { ImplementationAnswer } from './ImplementationAnswer.js';
 import { UI_EVENTS, type ModalRequest, type ToastRequest } from '../../ui/events.js';
 import type { ImplementationDetail, ImplementationDetailUnit } from '../../../shared/implementations.js';
+import { IMPLEMENTATIONS_ROOT_ID } from '../../lib/implementations-api.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -102,6 +103,7 @@ let postAnswer: { status: number; body: unknown };
 let toasts: ToastRequest[];
 let modals: ModalRequest[];
 let modalAnswer: { answer: string } | null;
+let qc: QueryClient;
 
 function json(status: number, payload: unknown): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
@@ -162,7 +164,7 @@ async function flush(): Promise<void> {
 }
 
 async function renderPage(id = ID): Promise<void> {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const rootRoute = createRootRoute({ component: () => createElement(Outlet) });
   const page = createRoute({
     getParentRoute: () => rootRoute,
@@ -226,6 +228,11 @@ describe('Implementation page (M65 implementation-page, 2.1.103)', () => {
 
     // the decision log stands above the tree
     expect(q('[data-implementation-decisions]')).not.toBeNull();
+  });
+
+  it('[section:4e4yjrq8] the detail is keyed by the implementations root and the file\'s path in it, not by the bare id', async () => {
+    await renderPage();
+    expect(qc.getQueryCache().getAll().map((x) => x.queryKey)).toEqual([['implementation', IMPLEMENTATIONS_ROOT_ID, `${ID}.json`]]);
   });
 
   it('[entity:implementation-page] state `interrupted`: "Resume" sends `{ id }` and the decision log lists the answers', async () => {

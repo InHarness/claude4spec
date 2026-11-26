@@ -17,6 +17,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { ImplementationsList, IMPLEMENTATIONS_RUNNING_POLL_MS, runningPollInterval } from './ImplementationsList.js';
 import type { ImplementationListRow, ImplementationsListResponse } from '../../../shared/implementations.js';
+import { IMPLEMENTATIONS_ROOT_ID, implementationInvalidationFor } from '../../lib/implementations-api.js';
+import { setProjectRegistry } from '../../lib/root-kind.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +26,7 @@ let host: HTMLDivElement;
 let root: Root;
 let listBody: ImplementationsListResponse;
 let router: ReturnType<typeof makeRouter>;
+let qc: QueryClient;
 
 const UNIGNORE = '!.claude4spec/implementations/';
 
@@ -89,7 +92,7 @@ async function flush(): Promise<void> {
 }
 
 async function renderView(): Promise<void> {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   router = makeRouter();
   await act(async () => {
     root.render(createElement(QueryClientProvider, { client: qc }, createElement(RouterProvider, { router } as never)));
@@ -145,6 +148,29 @@ describe('Implementations view (M65 implementations-list, 2.1.103)', () => {
     expect(notice.textContent).toContain('.gitignore');
     expect(notice.textContent).toContain('no implementation can start');
     expect(q('[data-implementations-unignore-line]')!.textContent).toBe(UNIGNORE);
+  });
+
+  it('[section:4e4yjrq8] the list is keyed by the implementations root; a file:changed in a root of that kind refetches it, one in another root does not', async () => {
+    setProjectRegistry([], ['code-root', 'code-write']);
+    try {
+      await renderView();
+      expect(qc.getQueryCache().getAll().map((x) => x.queryKey)).toEqual([['implementations', IMPLEMENTATIONS_ROOT_ID]]);
+      const reads = () => (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(([u]) => String(u).includes('/implementations')).length;
+      const before = reads();
+
+      const refetchOn = async (event: { kind: string; rootId: string; path: string }) => {
+        await act(async () => {
+          for (const key of implementationInvalidationFor(event)) await qc.invalidateQueries({ queryKey: [...key] });
+        });
+        await flush();
+      };
+      await refetchOn({ kind: 'file:changed', rootId: 'sources', path: '.claude4spec/implementations/a.json' });
+      expect(reads()).toBe(before);
+      await refetchOn({ kind: 'file:changed', rootId: IMPLEMENTATIONS_ROOT_ID, path: 'a.json' });
+      expect(reads()).toBe(before + 1);
+    } finally {
+      setProjectRegistry(undefined, undefined);
+    }
   });
 
   it('[entity:implementations-list] the list re-reads at an interval only while some implementation is running', () => {

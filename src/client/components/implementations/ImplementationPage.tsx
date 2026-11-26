@@ -10,7 +10,7 @@
  *
  * States (the computed `state` of the detail):
  *  - `running` — the loop holds the lock on this tree; the view refreshes the
- *    statuses (the file's `file:changed`, and an interval while running) and
+ *    statuses (the `file:changed` of the implementations root, and an interval while running) and
  *    the start buttons are inactive;
  *  - `waiting` — the reason and the question, and the answer field (window
  *    `implementation-answer`); sending it resumes the loop (`{ id, answer }`);
@@ -33,7 +33,9 @@ import {
 import { ApiError } from '../../lib/api-core.js';
 import {
   IMPLEMENTATION_DETAIL_PREFIX,
-  IMPLEMENTATIONS_QUERY_KEY,
+  IMPLEMENTATIONS_LIST_PREFIX,
+  IMPLEMENTATIONS_ROOT_ID,
+  implementationFilePath,
   implementationQueryKey,
   implementationsApi,
   specPatchUrl,
@@ -65,7 +67,8 @@ export function ImplementationPage({ id }: { id: string }) {
   const navigate = useNavigate();
   const [sending, setSending] = useState(false);
   const detail = useQuery({
-    queryKey: implementationQueryKey(id),
+    // 2.1.107: keyed by the implementations root and the file's path in it.
+    queryKey: implementationQueryKey(IMPLEMENTATIONS_ROOT_ID, implementationFilePath(id)),
     queryFn: () => implementationsApi.get(id),
     refetchInterval: (query) => runningPollInterval(query.state.data),
     retry: false,
@@ -80,7 +83,7 @@ export function ImplementationPage({ id }: { id: string }) {
     } finally {
       setSending(false);
       void qc.invalidateQueries({ queryKey: [...IMPLEMENTATION_DETAIL_PREFIX] });
-      void qc.invalidateQueries({ queryKey: [...IMPLEMENTATIONS_QUERY_KEY] });
+      void qc.invalidateQueries({ queryKey: [...IMPLEMENTATIONS_LIST_PREFIX] });
     }
   }
 

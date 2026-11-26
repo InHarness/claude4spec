@@ -1,13 +1,14 @@
 import { apiFetch, handle, unwrap } from './api-core.js';
 import {
-  IMPLEMENTATIONS_DIR,
+  IMPLEMENTATIONS_KIND,
   type ImplementationDetail,
   type ImplementationListRow,
   type ImplementationStartRequest,
   type ImplementationStartResponse,
   type ImplementationsListResponse,
 } from '../../shared/implementations.js';
-import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { CODE_WRITE_CAPABILITY_NAME, codeRootsFor } from '../../shared/root-kinds.js';
+import { rootKindOf } from './root-kind.js';
 import { encodeArtifactPath } from './artifact-path.js';
 import { specProjectUrl } from './code-spec-projects-api.js';
 
@@ -16,14 +17,43 @@ import { specProjectUrl } from './code-spec-projects-api.js';
  * module's own router `/api/implementations` (project-scoped, through the
  * current project's prefix) and its query keys.
  *
- * `Stan > Zapytania`: `['implementations']` — the list; `['implementation', id]`
- * — the detail. Event map: a `file:changed` under `.claude4spec/implementations/`
- * invalidates `['implementation']` and `['implementations']` (broad prefixes).
+ * 2.1.107 (`Stan > Zapytania`): `['implementations', rootId]` — the list;
+ * `['implementation', rootId, path]` — the detail, `path` = `<id>.json`, the
+ * file's path in the root of the `implementations` kind. Event map: a
+ * `file:changed` in a root of kind `implementations` invalidates the prefixes
+ * `['implementation']` and `['implementations']`. The module declares no file
+ * reaction of its own (L7 `omy0eneq`): the event is the base `file:changed`
+ * the L13 implementor mounts on every registry root.
  */
-export const IMPLEMENTATIONS_QUERY_KEY = ['implementations'] as const;
+
+/**
+ * The id of the single root of the `implementations` kind — looked up BY KIND
+ * among the code roots its capability (`code-write`) registers, never spelled.
+ */
+export const IMPLEMENTATIONS_ROOT_ID: string = codeRootsFor(new Set([CODE_WRITE_CAPABILITY_NAME])).find(
+  (r) => r.kind === IMPLEMENTATIONS_KIND,
+)!.id;
+
+/** The prefix of every list query (any root); what the event map invalidates. */
+export const IMPLEMENTATIONS_LIST_PREFIX = ['implementations'] as const;
+/** The prefix of every detail query (any root, any file); what the event map invalidates. */
 export const IMPLEMENTATION_DETAIL_PREFIX = ['implementation'] as const;
-export function implementationQueryKey(id: string) {
-  return ['implementation', id] as const;
+
+export function implementationsListQueryKey(rootId: string = IMPLEMENTATIONS_ROOT_ID) {
+  return ['implementations', rootId] as const;
+}
+
+/** The list's query key in the project's implementations root. */
+export const IMPLEMENTATIONS_QUERY_KEY = implementationsListQueryKey();
+
+/** The path of an implementation's file in its root: `<id>.json` (M65 `7hayx8ii`). */
+export function implementationFilePath(id: string): string {
+  return `${id}.json`;
+}
+
+/** The detail's query key: the root's id and the file's path in that root. */
+export function implementationQueryKey(rootId: string, path: string) {
+  return ['implementation', rootId, path] as const;
 }
 
 export const implementationsApi = {
@@ -52,16 +82,15 @@ export const implementationsApi = {
 };
 
 /**
- * M65 L5 `Stan` — the event map's one entry: a `file:changed` whose path lies
- * under `.claude4spec/implementations/` (the code root's tree, any root id) →
- * the two broad prefixes. Anything else → nothing.
+ * M65 L5 `Stan` — the event map's one entry: a `file:changed` whose `rootId`
+ * is, in the project's registry, a root of kind `implementations` → the two
+ * broad prefixes. Matched by the root's KIND, never by its id or by a path
+ * prefix. Anything else → nothing.
  */
-export function implementationInvalidationFor(event: { kind: string; path?: unknown }): ReadonlyArray<readonly string[]> {
-  if (event.kind !== 'file:changed' || typeof event.path !== 'string') return [];
-  const p = event.path.replace(/\\/g, '/').replace(/^\.\//, '');
-  const dir = `${IMPLEMENTATIONS_DIR}/`;
-  if (!(p.startsWith(dir) || p.includes(`/${dir}`))) return [];
-  return [IMPLEMENTATION_DETAIL_PREFIX, IMPLEMENTATIONS_QUERY_KEY];
+export function implementationInvalidationFor(event: { kind: string; rootId?: unknown }): ReadonlyArray<readonly string[]> {
+  if (event.kind !== 'file:changed' || typeof event.rootId !== 'string') return [];
+  if (rootKindOf(event.rootId) !== IMPLEMENTATIONS_KIND) return [];
+  return [IMPLEMENTATION_DETAIL_PREFIX, IMPLEMENTATIONS_LIST_PREFIX];
 }
 
 /**
