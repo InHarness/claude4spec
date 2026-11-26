@@ -753,6 +753,10 @@ async function runThread(
 ): Promise<{ result: RoleResult | null } | { waiting: StepWaiting }> {
   const { deps } = ctx;
   const title = pin.unitId ? `${pin.role} — ${pin.unitId}${pin.portionId ? ` / ${pin.portionId}` : ''}` : `${pin.role} — ${ctx.id}`;
+  // 2.1.108 (M65 `9db3elwt`): no `model` and no `effort` — the loop picks neither and keeps
+  // neither in `settings`. The server function resolves them (M05 `nue74ncb`, `2fzrop8j`):
+  // this fresh thread runs on the default model at `medium`, and a nudge below, in the same
+  // thread, runs on the turn-1 values (M05 `z9g82hug`).
   const turn = await deps.runTurn({
     thread: { contextType: BRIEF_IMPLEMENTATION_CONTEXT_TYPE, title, implementationPin: pin },
     prompt,

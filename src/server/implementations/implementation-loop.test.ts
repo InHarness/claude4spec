@@ -224,6 +224,8 @@ interface Harness {
   /** A server restart: the locks, the memory and the pending results start empty. */
   restart: () => void;
   threadsOf: (role: ImplementationRole, unitId?: string) => FakeThread[];
+  /** 2.1.108 — every input the loop handed to `runTurn`, in order. */
+  turnInputs: OpenThreadAndRunTurnInput[];
 }
 
 function harness(opts: {
@@ -244,8 +246,10 @@ function harness(opts: {
   let memory = new ImplementationLoopMemory();
   let n = 0;
   const attempts = new Map<string, number>();
+  const turnInputs: OpenThreadAndRunTurnInput[] = [];
 
   const runTurn = async (input: OpenThreadAndRunTurnInput): Promise<OpenThreadAndRunTurnResult> => {
+    turnInputs.push(input);
     let thread: FakeThread;
     let attempt: number;
     if ('threadId' in input.thread) {
@@ -304,6 +308,7 @@ function harness(opts: {
       memory = new ImplementationLoopMemory();
     },
     threadsOf: (role, unitId) => threads.filter((t) => t.pin.role === role && (unitId === undefined || t.pin.unitId === unitId)),
+    turnInputs,
   };
   return h;
 }
@@ -380,6 +385,38 @@ describe('M65 implementation loop — the implementations root from the registry
     expect(fs.existsSync(path.join(root, 'records'))).toBe(false);
     // the default place is not ignored there, so the refusal comes from the root's own directory
     expect(await implementationsDirIgnored(root, implOf(root))).toBe(false);
+  });
+});
+
+/**
+ * 2.1.108 (M65 `9db3elwt`) — the loop picks neither the model nor the reasoning level
+ * of a role: it hands `runTurn` no `model` and no `effort`, so the server function
+ * (M05 `nue74ncb`) resolves them — the default model at `medium` on a fresh thread,
+ * the turn-1 values on a nudge. The resolution itself is exercised in
+ * `services/server-turn.test.ts`.
+ */
+describe('M65 implementation loop — model and reasoning level of the roles (2.1.108)', () => {
+  it('[ac:ac-tura-roli-petli-implementacji-biegnie] [section:9db3elwt] no role turn — first turn or nudge — carries a model or a level of the loop\'s own', async () => {
+    let nudged = false;
+    const h = harness({
+      plan: unitPlan([{ wave: 'w1', id: 'u1' }]),
+      roles: {
+        // The verifier answers only after one nudge, so a continuation is in the record too.
+        verifier: (c) => {
+          if (c.turn === 0) return;
+          nudged = true;
+          c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+        },
+      },
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    expect(nudged).toBe(true);
+    expect(new Set(h.threads.map((t) => t.pin.role))).toEqual(new Set(['planner', 'builder', 'verifier', 'reviewer']));
+    expect(h.turnInputs.length).toBeGreaterThan(h.threads.length);
+    for (const input of h.turnInputs) {
+      expect(input).not.toHaveProperty('model');
+      expect(input).not.toHaveProperty('effort');
+    }
   });
 });
 

@@ -116,6 +116,31 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls[0]!.architectureConfig).not.toHaveProperty('claude_thinking_budget');
   });
 
+  it('[ac:ac-tura-roli-petli-implementacji-biegnie] [section:9db3elwt] a role turn of the implementation loop — founded without model and level, as the loop founds it — runs at medium; its nudge keeps the turn-1 level', async () => {
+    const roles = ['planner', 'builder', 'verifier', 'reviewer'] as const;
+    for (const role of roles) {
+      const rolePin: ImplementationPin =
+        role === 'planner' ? { implementationPath: pin.implementationPath, role } : { ...pin, role };
+      const before = calls.length;
+      // Exactly the input the loop hands its `runTurn`: no `model`, no `effort`.
+      const first = await openThreadAndRunTurn(
+        deps(),
+        { thread: { contextType: 'brief_implementation', title: `${role} — u1`, implementationPin: rolePin }, prompt: 'go' },
+        ok,
+      );
+      expect(calls[before]!.model, role).toBe('opus-5.5');
+      expect(calls[before]!.architectureConfig, role).toMatchObject({ claude_thinking: 'adaptive', claude_effort: 'medium' });
+      const { custom_env: _env, ...recorded } = calls[before]!.architectureConfig;
+      chat.recordSession(first.threadId, `sess-${role}`, { model: calls[before]!.model, architectureConfig: recorded });
+      // The nudge, as the loop sends it: the thread id and a prompt, nothing else.
+      const again = await openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'submit your result' }, ok);
+      expect(again.outcome, role).toEqual({ status: 'completed' });
+      expect(calls[before + 1]!.model, role).toBe('opus-5.5');
+      expect(calls[before + 1]!.architectureConfig, role).toMatchObject({ claude_thinking: 'adaptive', claude_effort: 'medium' });
+    }
+    expect(calls).toHaveLength(roles.length * 2);
+  });
+
   it('[section:nue74ncb] a given model and level are mapped by the one recipe', async () => {
     await openThreadAndRunTurn(
       deps(),

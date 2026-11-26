@@ -15,7 +15,7 @@
     "review": true,
     "maxRounds": 5
   },
-  "done": false,
+  "done": true,
   "waves": [
     {
       "id": "wave-1",
@@ -394,14 +394,25 @@
             {
               "id": "p1-role-turn-effort",
               "scope": "Uruchamianie tur ról pętli implementacji: poziom medium przez serwerową funkcję zakładającą wątek bez klienta; testy.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "0fbce65b7cd50c085bb6f47f5cb83bb5bb910218",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-the-behavior-itself-needed-no-production-change-the-loop-implementation-loo.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-tests-for-ac-tura-roli-petli-implementacji-biegnie-are-on-two-levels-1-imp.md"
+            }
+          ]
         }
       ]
     }
