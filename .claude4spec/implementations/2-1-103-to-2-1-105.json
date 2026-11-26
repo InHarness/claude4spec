@@ -103,9 +103,9 @@
               "status": "pending"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "building",
+          "round": 1,
+          "baseSha": "ec83f2268e7850f80d93becdc92cb0fe62a5ffa9",
           "findings": [],
           "deviations": []
         },
@@ -562,6 +562,26 @@
       ]
     }
   ],
-  "waiting": null,
-  "decisions": []
+  "waiting": {
+    "at": {
+      "wave": "wave-1",
+      "unit": "shadow-file-preview-api"
+    },
+    "since": "2026-11-25T20:35:03.593Z",
+    "reason": "no-valid-result",
+    "question": "the builder stopped early 5 times at unit 'shadow-file-preview-api', portion 'service-and-dto' — how should the step go on?"
+  },
+  "decisions": [
+    {
+      "at": {
+        "wave": "wave-1",
+        "unit": "shadow-file-preview-api"
+      },
+      "reason": "no-valid-result",
+      "question": "the builder stopped early 5 times at unit 'shadow-file-preview-api', portion 'service-and-dto' — how should the step go on?",
+      "answer": "nie rozumiem, czemu sie zatrzymał o co chodzi? powinen wykonac implementacje.",
+      "answeredAt": "2026-11-25T20:27:17.659Z",
+      "answeredBy": "user"
+    }
+  ]
 }
