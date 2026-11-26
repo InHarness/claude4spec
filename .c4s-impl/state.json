@@ -1,5 +1,5 @@
 {
-  "iteration": 13,
+  "iteration": 18,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -794,15 +794,52 @@
       "dependsOn": [],
       "jobs": [],
       "wave": 1,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u4-shadow-file-preview/p1-l3-l5",
+          "layers": [
+            "L3",
+            "L4",
+            "L5"
+          ],
+          "slugs": [
+            "shadow-file-diff",
+            "get-api-shadow-file-diff",
+            "shadow-file-diff-response",
+            "ac-get-api-shadow-file-diff-dla-sciezki",
+            "ac-get-api-shadow-file-diff-dla-sciezki-2",
+            "ac-get-api-shadow-file-diff-dla-usuniete",
+            "ac-get-api-shadow-file-diff-dla-przenies",
+            "ac-get-api-shadow-file-diff-dla-pliku-bi",
+            "ac-get-api-shadow-file-diff-ze-sciezka-s",
+            "ac-get-api-shadow-file-diff-z-nieznanym",
+            "ac-get-api-shadow-file-diff-bez-path-zwr",
+            "ac-get-api-shadow-file-diff-bez-dostepu",
+            "ac-baner-outsidespecfiles-zakladki-shado",
+            "ac-podpowiedz-nieaktywnego-accept-przy-n",
+            "ac-rozwinieta-pozycja-banera-outsidespec",
+            "ac-rozwinieta-pozycja-banera-outsidespec-2"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [
+            "shadow-file-diff",
+            "ac-kazdy-identyfikator-zacytowany-w-polu"
+          ],
+          "only": []
+        }
+      ],
+      "startCommit": "dae0d5f8afa12f8279faa7e371f2d7eadf3602b0",
+      "baseCommit": "697d5f9f5091618a06d3e55a84bf6e62ac8daad4",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 2
+      },
+      "lastUncovered": 2,
+      "lastBlocking": 0
     },
     {
       "id": "u5-code-write-tools",

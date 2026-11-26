@@ -96,6 +96,7 @@ import { shadowDiffRouter } from '../routes/shadow-diff.js';
 import { shadowAcceptRouter } from '../routes/shadow-accept.js';
 import { shadowRejectRouter } from '../routes/shadow-reject.js';
 import { shadowConflictRouter } from '../routes/shadow-conflict.js';
+import { shadowFileDiffRouter } from '../routes/shadow-file-diff.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
 import { GitService } from '../services/git.js';
 import { gitRouter } from '../routes/git.js';
@@ -1504,6 +1505,13 @@ async function buildInner(
   );
   // 2.1.106 (M56 88o6tt2w): the current project — the only one whose entry plan's flag a Run shadow may set.
   releaseService.setProjectId(projectId);
+  // 2.1.106 (M56 pxj5amp1 → M31 t97gncju): the workspace's project records — the project whose
+  // directory holds a previewed file outside the specification (its name from config.json, else its id).
+  releaseService.setWorkspaceProjectDirs(() => {
+    const ws = registry.getWorkspace(workspace.name) ?? workspace;
+    const names = new Map(listProjects(ws).projects.map((p) => [p.id, p.name]));
+    return ws.projects.map((p) => ({ id: p.id, name: names.get(p.id) ?? p.id, dir: p.cwd }));
+  });
   // 2.1.47 (M17 aae2vgem / mghvzn0w, M40 c38qf5p5): the shadow acceptance's
   // file-watch side, on THIS context's mounts (the registry roots) — the
   // operation suppression of the merged paths, their chain run in-band as the
@@ -2120,6 +2128,8 @@ async function buildInner(
   if (mounted('M56')) router.use('/shadow-reject', shadowRejectRouter(releaseService));
   // 2.1.98 (M56 2obw0p2u): the conflict preview — its own router, its own prefix.
   if (mounted('M56')) router.use('/shadow-conflict', shadowConflictRouter(releaseService));
+  // 2.1.106 (M56 2obw0p2u): the preview of a file outside the specification — its own router.
+  if (mounted('M56')) router.use('/shadow-file-diff', shadowFileDiffRouter(releaseService));
   // 0.1.123: on a successful checkout, reuse the same invalidate path as a
   // context-defining config change — no new M31 reload machinery needed.
   // 2.1.10 (M31 ic35jwy6): the same reload after a sync that moved HEAD

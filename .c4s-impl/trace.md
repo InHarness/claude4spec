@@ -35,3 +35,19 @@ ac-cien-zmieniajacy-tresc-planu-projektu → src/server/routes/shadow-accept.tes
 ac-cien-dodajacy-plik-planu-w-projekcie → src/server/routes/shadow-accept.test.ts
 ac-cien-dodajacy-plik-planu-w-innym-proj → src/server/routes/shadow-accept.test.ts
 ac-cien-runu-ktorego-lancuch-nie-niesie → src/server/routes/shadow-accept.test.ts
+shadow-file-diff → src/server/operations/core-operations.ts (row `shadow_file_diff`; behaviour in src/server/services/release-shadow-file-diff.ts `computeShadowFileDiff`, via `ReleaseService.shadowFileDiff`)
+get-api-shadow-file-diff → src/server/routes/shadow-file-diff.ts (`shadowFileDiffRouter`, mounted at /api/shadow-file-diff in src/server/workspace/project-context.ts)
+shadow-file-diff-response → src/shared/entities.ts (`ShadowFileDiffResponse`, `ShadowFileDiffHunk`)
+ac-get-api-shadow-file-diff-dla-sciezki → src/server/routes/shadow-file-diff.test.ts
+ac-get-api-shadow-file-diff-dla-sciezki-2 → src/server/routes/shadow-file-diff.test.ts (project from `ReleaseService.setWorkspaceProjectDirs`)
+ac-get-api-shadow-file-diff-dla-usuniete → src/server/routes/shadow-file-diff.test.ts
+ac-get-api-shadow-file-diff-dla-przenies → src/server/routes/shadow-file-diff.test.ts (rename via src/server/services/git.ts `shadowFileChange`)
+ac-get-api-shadow-file-diff-dla-pliku-bi → src/server/routes/shadow-file-diff.test.ts
+ac-get-api-shadow-file-diff-ze-sciezka-s → src/server/routes/shadow-file-diff.test.ts (outsideSpecFiles from src/server/services/release-shadow-diff.ts `shadowContentFlags`)
+ac-get-api-shadow-file-diff-z-nieznanym → src/server/routes/shadow-file-diff.test.ts
+ac-get-api-shadow-file-diff-bez-path-zwr → src/server/routes/shadow-file-diff.test.ts
+ac-get-api-shadow-file-diff-bez-dostepu → src/server/routes/shadow-file-diff.test.ts
+ac-baner-outsidespecfiles-zakladki-shado → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (banner in src/client/components/ReleasesShadowsTab.tsx)
+ac-podpowiedz-nieaktywnego-accept-przy-n → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (hint in ReleasesShadowsTab.tsx `acceptBlockedReason`)
+ac-rozwinieta-pozycja-banera-outsidespec → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (entry in src/client/components/release/ShadowFileDiffEntry.tsx)
+ac-rozwinieta-pozycja-banera-outsidespec-2 → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (entry in src/client/components/release/ShadowFileDiffEntry.tsx)

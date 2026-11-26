@@ -98,7 +98,7 @@ const sameLines = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((line, i) => line === b[i]);
 
 /** A conflict region in 0-based, end-exclusive line ranges of each side. */
-interface Region {
+export interface Region {
   base: [number, number] | null;
   ours: [number, number];
   theirs: [number, number];
@@ -137,8 +137,11 @@ function threeWayRegions(base: string[], ours: string[], theirs: string[]): Regi
   return regions;
 }
 
-/** add/add — no base: every place where ours and theirs differ is a conflict region. */
-function twoWayRegions(ours: string[], theirs: string[]): Region[] {
+/**
+ * add/add — no base: every place where ours and theirs differ is a conflict region.
+ * 2.1.106: also the regions of a two-sided file diff (`release-shadow-file-diff.ts`).
+ */
+export function twoWayRegions(ours: string[], theirs: string[]): Region[] {
   const m = matchLines(ours, theirs);
   const regions: Region[] = [];
   let j = 0;

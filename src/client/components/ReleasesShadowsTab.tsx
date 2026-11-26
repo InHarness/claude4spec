@@ -17,6 +17,7 @@ import { openModal, showGitErrorModal, surfaceGitSync, toast } from '../ui/event
 import { EmptyState } from '../host-ui-kit/list/EmptyState.js';
 import { DeltaSection } from './release/DeltaSection.js';
 import { ShadowConflictEntry } from './release/ShadowConflictEntry.js';
+import { ShadowFileDiffEntry } from './release/ShadowFileDiffEntry.js';
 
 /** The states of the Shadows tab (ui-view `releases-list` → `states`). */
 const SHADOW_NONE_MESSAGE = 'No shadows to compare.';
@@ -113,7 +114,8 @@ export const SUPERSEDED_MARK = 'superseded';
  * Why Accept is inactive, or `null` when it is active: it needs no
  * `conflicts`, no `outsideSpecFiles`, `touchesReleases: false` and (2.1.68)
  * no `supersededBy`. A conflict names its files; a superseded shadow names the
- * shadows that supersede it („Superseded by {id} — accept the end of the chain”).
+ * shadows that supersede it („Superseded by {id} — accept the end of the chain”);
+ * 2.1.106: files outside the specification name their paths.
  */
 export function acceptBlockedReason(diff: ShadowDiffResponse): string | null {
   const reasons: string[] = [];
@@ -123,7 +125,10 @@ export function acceptBlockedReason(diff: ShadowDiffResponse): string | null {
   if (diff.conflicts.length > 0) {
     reasons.push(`Conflicts with master in ${diff.conflicts.length} ${diff.conflicts.length === 1 ? 'file' : 'files'}:\n${diff.conflicts.join('\n')}`);
   }
-  if (diff.outsideSpecFiles.length > 0) reasons.push('The shadow changes files outside the specification.');
+  // 2.1.106 (M56 mom65nly): with a non-empty `outsideSpecFiles`, the hint lists those paths.
+  if (diff.outsideSpecFiles.length > 0) {
+    reasons.push(`The shadow changes files outside the specification:\n${diff.outsideSpecFiles.join('\n')}`);
+  }
   if (diff.touchesReleases) reasons.push('The shadow changes release files.');
   return reasons.length > 0 ? reasons.join('\n') : null;
 }
@@ -535,7 +540,19 @@ function ShadowDiffView({
       </div>
 
       {outside > 0 && (
-        <Banner testId="outside-spec" title={diff.outsideSpecFiles.join('\n')}>
+        <Banner
+          testId="outside-spec"
+          title={diff.outsideSpecFiles.join('\n')}
+          below={
+            // 2.1.106 (M56 mom65nly): every path of `outsideSpecFiles`, each expanding into
+            // its preview (`GET /api/shadow-file-diff`) on the first expansion.
+            <ul className="space-y-0.5 text-[12px] font-mono" data-shadow-outside-files>
+              {diff.outsideSpecFiles.map((path) => (
+                <ShadowFileDiffEntry key={path} diff={diff} path={path} />
+              ))}
+            </ul>
+          }
+        >
           This shadow also changes {outside} {outside === 1 ? 'file' : 'files'} outside the specification.
         </Banner>
       )}
@@ -572,17 +589,29 @@ function ShadowDiffView({
   );
 }
 
-function Banner({ testId, title, children }: { testId: string; title?: string; children: ReactNode }) {
+function Banner({
+  testId,
+  title,
+  below,
+  children,
+}: {
+  testId: string;
+  title?: string;
+  below?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div
-      className="flex items-center gap-2 rounded-md px-3 py-2 text-[12.5px]"
+      className="rounded-md px-3 py-2 text-[12.5px]"
       style={{ background: 'rgba(217,119,6,0.10)', border: '1px solid rgba(217,119,6,0.35)', color: '#a87033' }}
-      role="status"
-      title={title}
       data-shadow-banner={testId}
     >
-      <AlertTriangle size={13} aria-hidden />
-      <span>{children}</span>
+      {/* The tooltip sits on the message row only: `below` (the expandable list and its hunks) must not pop it up. */}
+      <div className="flex items-center gap-2" role="status" title={title} data-shadow-banner-message>
+        <AlertTriangle size={13} aria-hidden />
+        <span>{children}</span>
+      </div>
+      {below && <div className="mt-1 ml-5">{below}</div>}
     </div>
   );
 }

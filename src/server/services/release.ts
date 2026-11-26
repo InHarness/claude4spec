@@ -19,6 +19,7 @@ import type {
   Release,
   ReleaseCountBreakdown,
   ShadowConflictResponse,
+  ShadowFileDiffResponse,
   ShadowDiffResponse,
   ShadowRejectResponse,
   ReleaseDetail,
@@ -57,6 +58,7 @@ import { payloadVersionOfCapture } from '../serialization/payload-version.js';
 import type { SnapshotData } from '../serialization/types.js';
 import { projectStamp } from './system-stamp-projection.js';
 import { readConfig } from '../config.js';
+import { isPathWithin } from '../workspace/registry.js';
 import { slugify } from '../../shared/slug.js';
 import { acceptedShadowFromRow, toReleaseFileData, type ReleaseFileStore } from './release-store.js';
 import type { GitService } from './git.js';
@@ -70,6 +72,7 @@ import {
 import type { FileDiff } from './file-serializer.js';
 import { computeShadowDiff, gitUnavailable, requireShadowRef, type ShadowDiffScope } from './release-shadow-diff.js';
 import { computeShadowConflict, requireConflictPath } from './release-shadow-conflict.js';
+import { computeShadowFileDiff, requireOutsideSpecPath } from './release-shadow-file-diff.js';
 import {
   acceptShadow as acceptShadowImpl,
   AcceptedReleaseCommittedError,
@@ -727,6 +730,16 @@ export class ReleaseService {
   setProjectId(projectId: string | null): void {
     this.projectId = projectId;
   }
+  /**
+   * 2.1.106 (M56 `pxj5amp1` → M31 `t97gncju`): the workspace's projects with
+   * their directories (the project records of the workspace description) and
+   * display names, read per call — the project a previewed file outside the
+   * specification lies in. Unwired: none.
+   */
+  private workspaceProjectDirs: () => ReadonlyArray<{ id: string; name: string; dir: string }> = () => [];
+  setWorkspaceProjectDirs(read: () => ReadonlyArray<{ id: string; name: string; dir: string }>): void {
+    this.workspaceProjectDirs = read;
+  }
   setAcceptShadowRuntime(runtime: AcceptShadowRuntime): void {
     this.acceptRuntime = runtime;
   }
@@ -1299,6 +1312,44 @@ export class ReleaseService {
             if (parsed) return parsed;
           }
           return null;
+        },
+      },
+      ref,
+      path,
+    );
+  }
+
+  /**
+   * 2.1.106 (M56 `pxj5amp1`, spec-operation `shadow-file-diff`): the preview
+   * of the file `path` of the shadow `ref` — one path of the comparison's
+   * `outsideSpecFiles` computed at the moment of the read, as its diff between
+   * the merge-base and the tip. Git only: no git service, git off or no
+   * repository is `GIT_UNAVAILABLE`. Read-only, no repository lock. The
+   * refusals and the hunks are `computeShadowFileDiff`'s
+   * (`release-shadow-file-diff.ts`); this method hands it the git primitives,
+   * the comparison's scope and the workspace project whose directory holds a
+   * path (`setWorkspaceProjectDirs`).
+   */
+  async shadowFileDiff(ref: unknown, path: unknown): Promise<ShadowFileDiffResponse> {
+    const gitService = this.gitService;
+    if (!gitService) {
+      requireShadowRef(ref);
+      requireOutsideSpecPath(path);
+      throw gitUnavailable();
+    }
+    return computeShadowFileDiff(
+      {
+        git: gitService,
+        scope: () => this.resolveShadowDiffScope(),
+        projectOf: (abs) => {
+          // The deepest directory holding the path (projects are never nested, M31 — a guard, not a rule).
+          let best: { id: string; name: string; depth: number } | null = null;
+          for (const project of this.workspaceProjectDirs()) {
+            const dir = realpathOrSelf(project.dir);
+            if (!isPathWithin(dir, abs)) continue;
+            if (!best || dir.length > best.depth) best = { id: project.id, name: project.name, depth: dir.length };
+          }
+          return best ? { id: best.id, name: best.name } : null;
         },
       },
       ref,

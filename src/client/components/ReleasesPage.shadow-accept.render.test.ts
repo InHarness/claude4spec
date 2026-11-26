@@ -299,7 +299,8 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     diffBody = shadowDiff({ outsideSpecFiles: ['src/app.ts'] });
     await mount();
     expect(acceptButton()!.disabled).toBe(true);
-    expect(q('[data-shadow-accept-reason]')!.getAttribute('title')).toBe('The shadow changes files outside the specification.');
+    // 2.1.106: the reason lists the paths outside the specification.
+    expect(q('[data-shadow-accept-reason]')!.getAttribute('title')).toBe('The shadow changes files outside the specification:\nsrc/app.ts');
 
     act(() => root.unmount());
     root = createRoot(host);

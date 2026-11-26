@@ -1880,9 +1880,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 95 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(95);
-    expect(byName.size).toBe(95);
+  it('every one of the 96 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(96);
+    expect(byName.size).toBe(96);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2219,6 +2219,47 @@ describe('the 2.1.98 shadow_conflict row', () => {
     const statuses: Record<string, number> = {
       SHADOW_NOT_FOUND: 404,
       SHADOW_CONFLICT_NOT_FOUND: 404,
+      GIT_UNAVAILABLE: 400,
+      VALIDATION: 400,
+    };
+    expect([...op.errorCodes].sort()).toEqual(Object.keys(statuses).sort());
+    expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
+    for (const [code, status] of Object.entries(statuses)) expect(httpStatusForCode(code), code).toBe(status);
+  });
+});
+
+/**
+ * 2.1.106 — the M56 preview of a file outside the specification (record
+ * `shadow-file-diff`): one row, rendered only by its REST route
+ * `GET /api/shadow-file-diff`. Its behaviour (the status, the hunks, the
+ * project of the path, the refusals) is tested against real repositories next
+ * to the route (`src/server/routes/shadow-file-diff.test.ts`).
+ */
+describe('the 2.1.106 shadow_file_diff row', () => {
+  it('[entity:shadow-file-diff] shadow_file_diff: project, direct, read, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-file-diff), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / SHADOW_FILE_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each with their REST statuses, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id and the path of a file outside the specification, one target, no budget and no truncation', () => {
+    registerCoreOperations();
+    const op = CATALOG.require('shadow_file_diff');
+    const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(op.opClass).toBe('read');
+    expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
+    expect(op.sideEffects).toEqual(['none']);
+    expect(op.idempotent).toBe(true);
+    expect(op.contentInput).toBeUndefined();
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(op.renderings).toBeUndefined();
+    // `adresowanie`: the shadow id and the path of a file outside the specification; `krotnosc`: one target.
+    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'path']);
+    expect((op.inputSchema.path as z.ZodTypeAny).description).toContain('outsideSpecFiles');
+    // `podsumowanie` + `zachowanie`: merge-base to tip; no lock; refuses before reading the content; no budget, no truncation.
+    expect(op.summary).toContain('between the merge-base and the shadow\'s tip');
+    expect(op.summary).toContain('takes no lock');
+    expect(op.summary).toContain('refuses before reading the content, never with an empty result');
+    expect(op.summary).toContain('no budget, no truncation');
+    const statuses: Record<string, number> = {
+      SHADOW_NOT_FOUND: 404,
+      SHADOW_FILE_NOT_FOUND: 404,
       GIT_UNAVAILABLE: 400,
       VALIDATION: 400,
     };

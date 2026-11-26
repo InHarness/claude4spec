@@ -1421,6 +1421,60 @@ export class GitService {
   }
 
   /**
+   * 2.1.106 (M56 `pxj5amp1`): the change of ONE file between the shadow's
+   * merge-base and its tip, with rename detection (`-M`, git's default
+   * threshold) — `relPath` (repository-relative) may be either side of a
+   * rename. `status` is the file's change, `path` the target path (the
+   * destination of a rename), `oldPath` the source of a rename only; `binary`
+   * is git's own verdict (`--numstat` answers `-\t-` for a binary file,
+   * `.gitattributes` included). `'unchanged'` when the file does not change on
+   * `base..tip`; `null` when a git command fails. Read-only: `git diff` between
+   * two commits touches neither HEAD, the index nor the working tree.
+   */
+  async shadowFileChange(
+    baseSha: string,
+    tipSha: string,
+    relPath: string,
+    repo: GitRepoRoot,
+  ): Promise<
+    | { status: 'added' | 'modified' | 'deleted' | 'renamed'; path: string; oldPath?: string; binary: boolean }
+    | 'unchanged'
+    | null
+  > {
+    if (!repo.rootPath) return null;
+    const root = repo.rootPath;
+    try {
+      const { stdout } = await this.git(['-c', 'core.quotePath=false', 'diff', '--name-status', '-z', '-M', baseSha, tipSha], root);
+      const tokens = stdout.split('\0');
+      let found: { status: 'added' | 'modified' | 'deleted' | 'renamed'; path: string; oldPath?: string } | null = null;
+      for (let i = 0; i < tokens.length; ) {
+        const code = tokens[i++];
+        if (!code) continue;
+        const letter = code[0];
+        // `-M` alone detects renames, never copies: the only two-path entry is `R`.
+        if (letter === 'R') {
+          const from = tokens[i++] ?? '';
+          const to = tokens[i++] ?? '';
+          if (from === relPath || to === relPath) found = { status: 'renamed', path: to, oldPath: from };
+        } else {
+          const p = tokens[i++] ?? '';
+          if (p !== relPath) continue;
+          found = { status: letter === 'A' ? 'added' : letter === 'D' ? 'deleted' : 'modified', path: p };
+        }
+        if (found) break;
+      }
+      if (!found) return 'unchanged';
+      const sides = found.oldPath !== undefined ? [found.oldPath, found.path] : [found.path];
+      const numstat = await this.git(['--literal-pathspecs', '-c', 'core.quotePath=false', 'diff', '--numstat', '-z', '--no-renames', baseSha, tipSha, '--', ...sides], root);
+      const binary = splitNul(numstat.stdout).some((entry) => entry.startsWith('-\t-\t'));
+      return { ...found, binary };
+    } catch (err) {
+      console.warn('[git] shadowFileChange failed:', errMessage(err));
+      return null;
+    }
+  }
+
+  /**
    * M28 es9w55mr — `git merge --no-commit --no-ff <tipSha>`: merge into the
    * index and the working tree without a commit, `MERGE_HEAD` left open.
    * A conflict of the real merge → the merge is aborted here and

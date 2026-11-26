@@ -678,6 +678,47 @@ export interface ShadowConflictResponse {
   head: { sha: string };
 }
 
+/**
+ * 2.1.106 (dto `shadow-file-diff-response`, M56 `pxj5amp1`) — one hunk of the
+ * preview of a file outside the specification: the shape of a
+ * `ShadowConflictHunk` without the master's side. `base` is the merge-base's
+ * side, `theirs` the shadow tip's; a side's first-line number is `null` when
+ * that side does not exist (`added`, `deleted`).
+ */
+export interface ShadowFileDiffHunk {
+  start: { base: number | null; theirs: number | null };
+  contextBefore: string[];
+  base: string[];
+  theirs: string[];
+  contextAfter: string[];
+}
+
+/**
+ * 2.1.106 (dto `shadow-file-diff-response`, M56 `pxj5amp1`) — `GET
+ * /api/shadow-file-diff`: the preview of one file outside the specification
+ * that a shadow changes, between the merge-base and the shadow's tip.
+ */
+export interface ShadowFileDiffResponse {
+  /** The file's path, as in the comparison's `outsideSpecFiles`; for `renamed`, the target path. */
+  path: string;
+  /** The source path — only for `status: 'renamed'`. */
+  oldPath?: string;
+  /** The kind of the file's change between the merge-base and the shadow's tip. */
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  /** Whether the file is binary; `true` → `hunks` is empty. */
+  binary: boolean;
+  /** The id of the workspace project whose directory holds the path — only when there is one. */
+  projectId?: string;
+  /** The name of the workspace project whose directory holds the path — only when there is one. */
+  projectName?: string;
+  /** The hunks of the diff (`base` = merge-base, `theirs` = shadow tip); `[]` for `binary: true`. */
+  hunks: ShadowFileDiffHunk[];
+  /** The shadow id and the tip SHA the preview was computed on. */
+  shadow: { id: string; tipSha: string };
+  /** The HEAD SHA the preview was computed on. */
+  head: { sha: string };
+}
+
 // --- v0.1.13: Acceptance Criteria ---
 
 /**

@@ -1,0 +1,459 @@
+/**
+ * 2.1.106 (M56) — the preview of a file outside the specification
+ * `GET /api/shadow-file-diff` (endpoint `get-api-shadow-file-diff`, dto
+ * `shadow-file-diff-response`, spec-operation `shadow-file-diff`):
+ * `ReleaseService.shadowFileDiff` → `computeShadowFileDiff` over the
+ * comparison's `outsideSpecFiles` and the file's diff `merge-base..tip`.
+ *
+ * Everything runs against a real temporary repository: the master on `main`,
+ * shadows as `refs/runs/<id>` refs grown from an older master commit, the
+ * master then moved on its own. The workspace projects are the records handed
+ * to `setWorkspaceProjectDirs`, as the project context does.
+ */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import express from 'express';
+import request from 'supertest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { runMigrations } from '../db/migrate.js';
+import { diffEntity } from '../serialization/snapshot.js';
+import type { SnapshotData } from '../serialization/types.js';
+import type { PluginHost } from '../core/plugin-host/types.js';
+import type { RawEntityReader } from '../discovery/raw-entity-reader.js';
+import type { SelfWriteSuppressor } from '../fs/sources.js';
+import { FileSerializer } from '../services/file-serializer.js';
+import type { FileVersionService } from '../services/file-version.js';
+import { GitService } from '../services/git.js';
+import type { PagesService } from '../services/pages.js';
+import { ReleaseService } from '../services/release.js';
+import { ReleaseFileStore } from '../services/release-store.js';
+import { fileDiffHunks } from '../services/release-shadow-file-diff.js';
+import type { TagsService } from '../services/tags.js';
+import type { VersionService } from '../services/versions.js';
+import type { ShadowFileDiffResponse } from '../../shared/entities.js';
+import { errorHandler } from './errors.js';
+import { shadowFileDiffRouter } from './shadow-file-diff.js';
+
+const pexec = promisify(execFile);
+
+async function git(args: string[], cwd: string): Promise<string> {
+  const { stdout } = await pexec('git', args, { cwd });
+  return stdout;
+}
+
+const pageSerializer = new FileSerializer({} as unknown as ConstructorParameters<typeof FileSerializer>[0]);
+const host = {
+  getEntity: () => null,
+  listEntities: () => [],
+  getAvailable: () => true,
+  diff: (type: string, a: SnapshotData, b: SnapshotData) => diffEntity({ getEntity: () => null }, type, a, b),
+} as unknown as PluginHost;
+
+const lines = (...l: string[]): string => l.join('\n') + '\n';
+const nums = (from: number, to: number, prefix = 'l'): string[] => Array.from({ length: to - from + 1 }, (_, i) => `${prefix}${from + i}`);
+
+describe('M56 preview of a file outside the specification — GET /api/shadow-file-diff (2.1.106)', () => {
+  let dir: string;
+  let pagesDir: string;
+  let db: Database.Database;
+  let releaseService: ReleaseService;
+  let app: express.Express;
+  let n = 0;
+  /** The commit the shadows branch from. */
+  let c1: string;
+  let projects: Array<{ id: string; name: string; dir: string }>;
+
+  const write = (rel: string, content: string | Buffer): void => {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content);
+  };
+  const rmFile = (rel: string): void => fs.rmSync(path.join(dir, rel));
+  const commitAll = async (message: string): Promise<string> => {
+    await git(['add', '-A'], dir);
+    await git(['commit', '-q', '-m', message], dir);
+    return (await git(['rev-parse', 'HEAD'], dir)).trim();
+  };
+  /** A `refs/runs/<id>` ref: `edit()` on top of `from`, committed; HEAD comes back to `main`. */
+  const shadow = async (id: string, from: string, edit: () => void): Promise<string> => {
+    const tmp = `tmp-shadow-${++n}`;
+    await git(['checkout', '-q', '-b', tmp, from], dir);
+    edit();
+    const tip = await commitAll(`shadow ${id}`);
+    await git(['update-ref', `refs/runs/${id}`, tip], dir);
+    await git(['checkout', '-q', 'main'], dir);
+    await git(['branch', '-q', '-D', tmp], dir);
+    return tip;
+  };
+  const master = async (edit: () => void): Promise<string> => {
+    edit();
+    return commitAll('master');
+  };
+
+  const get = (query: { ref?: string; path?: string }) => request(app).get('/api/shadow-file-diff').query(query);
+
+  /** `src/app.ts` at the merge-base: twenty lines. */
+  const BASE_APP = lines(...nums(1, 20));
+  /** The shadow's `src/app.ts`: line 5 replaced, two lines added after line 15. */
+  const TIP_APP = lines(...nums(1, 4), 'l5 shadow', ...nums(6, 15), 'added 1', 'added 2', ...nums(16, 20));
+  const MOVE_BASE = lines(...nums(1, 10, 'm'));
+
+  /**
+   * The shadow `run-1/work`: modifies `src/app.ts`, deletes `src/old.ts`,
+   * moves `src/move-me.ts` to `src/moved.ts` (one line changed), changes the
+   * binary `assets/logo.bin`, adds `apps/other/x.ts` and changes the page
+   * `pages/b.md` (inside the specification). The master then moves on its own
+   * (`src/app.ts` line 20, `pages/c.md`).
+   */
+  const scenario = async (): Promise<{ tip: string; head: string }> => {
+    const tip = await shadow('run-1/work', c1, () => {
+      write('src/app.ts', TIP_APP);
+      rmFile('src/old.ts');
+      rmFile('src/move-me.ts');
+      write('src/moved.ts', lines(...nums(1, 9, 'm'), 'm10 moved'));
+      write('assets/logo.bin', Buffer.from([0x89, 0x50, 0x00, 0x01, 0x02, 0x00, 0xff, 0x03]));
+      write('apps/other/x.ts', lines('export const x = 1;'));
+      write('pages/b.md', 'B shadow\n');
+    });
+    const head = await master(() => {
+      write('pages/c.md', 'C master\n');
+    });
+    return { tip, head };
+  };
+
+  beforeEach(async () => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-shadow-file-diff-')));
+    pagesDir = path.join(dir, 'pages');
+    await git(['init', '-q', '-b', 'main'], dir);
+    await git(['config', 'user.email', 'test@example.com'], dir);
+    await git(['config', 'user.name', 'Test'], dir);
+    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: true } }, null, 2));
+
+    db = new Database(':memory:');
+    runMigrations(db);
+    const gitService = new GitService(dir, [pagesDir]);
+    const releaseStore = new ReleaseFileStore(dir, '.claude4spec/releases', { suppress: () => {} } as SelfWriteSuppressor);
+    releaseStore.ensureRoot();
+    releaseService = new ReleaseService(
+      db,
+      host,
+      {} as unknown as VersionService,
+      { assignToRelease: () => {} } as unknown as FileVersionService,
+      pageSerializer,
+      {} as unknown as RawEntityReader,
+      {} as unknown as TagsService,
+      {} as unknown as PagesService,
+      () => null,
+      dir,
+      ['pages'],
+      [pagesDir],
+    );
+    releaseService.setReleaseStore(releaseStore);
+    releaseService.setGitService(gitService);
+    releaseService.setReleaseFlagRootDirs([pagesDir, path.join(dir, '.claude4spec', 'entities')]);
+    // The workspace description's project records: this project at the repository root, another under apps/other.
+    projects = [
+      { id: 'test', name: 'Test project', dir },
+      { id: 'other', name: 'Other project', dir: path.join(dir, 'apps', 'other') },
+    ];
+    releaseService.setWorkspaceProjectDirs(() => projects);
+
+    app = express();
+    app.use(express.json());
+    app.use('/api/shadow-file-diff', shadowFileDiffRouter(releaseService));
+    app.use(errorHandler);
+
+    write('pages/a.md', 'A one\n');
+    write('pages/b.md', 'B one\n');
+    write('src/app.ts', BASE_APP);
+    write('src/old.ts', lines('old 1', 'old 2', 'old 3'));
+    write('src/move-me.ts', MOVE_BASE);
+    write('src/untouched.ts', 'untouched\n');
+    write('assets/logo.bin', Buffer.from([0x89, 0x50, 0x00, 0x01, 0x02, 0x00]));
+    c1 = await commitAll('C1');
+  });
+
+  afterEach(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // ── the endpoint, its DTO, the operation's read-only contract ───────────
+
+  it('[entity:get-api-shadow-file-diff] GET /api/shadow-file-diff?ref=<id>&path=<file> answers 200 with ShadowFileDiffResponse; both parameters travel percent-encoded in the query; read-only — no lock, HEAD, the index, the refs and the working tree are untouched', async () => {
+    const { tip, head } = await scenario();
+    const before = {
+      head: await git(['rev-parse', 'HEAD'], dir),
+      refs: await git(['for-each-ref', '--format=%(refname) %(objectname)'], dir),
+      index: fs.readFileSync(path.join(dir, '.git', 'index')).toString('base64'),
+      status: await git(['--no-optional-locks', 'status', '--porcelain'], dir),
+    };
+
+    const res = await request(app).get(
+      `/api/shadow-file-diff?ref=${encodeURIComponent('run-1/work')}&path=${encodeURIComponent('src/app.ts')}`,
+    );
+    expect(res.status).toBe(200);
+    const body = res.body as ShadowFileDiffResponse;
+    expect(body.path).toBe('src/app.ts');
+    expect(body.status).toBe('modified');
+    expect(body.shadow).toEqual({ id: 'run-1/work', tipSha: tip });
+    expect(body.head).toEqual({ sha: head });
+
+    expect({
+      head: await git(['rev-parse', 'HEAD'], dir),
+      refs: await git(['for-each-ref', '--format=%(refname) %(objectname)'], dir),
+      index: fs.readFileSync(path.join(dir, '.git', 'index')).toString('base64'),
+      status: await git(['--no-optional-locks', 'status', '--porcelain'], dir),
+    }).toEqual(before);
+    expect(fs.existsSync(path.join(dir, '.git', 'index.lock'))).toBe(false);
+  });
+
+  it('[entity:shadow-file-diff-response] the payload has exactly path, status, binary, hunks, shadow, head — plus oldPath for a rename and projectId + projectName for a path in a project directory — each with its type; a hunk has exactly start {base, theirs}, contextBefore, base, theirs, contextAfter', async () => {
+    const { tip, head } = await scenario();
+    projects = [];
+    const plain = await get({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(plain.status).toBe(200);
+    const body = plain.body as ShadowFileDiffResponse;
+    expect(Object.keys(body).sort()).toEqual(['binary', 'head', 'hunks', 'path', 'shadow', 'status']);
+    expect(typeof body.path).toBe('string');
+    expect(['added', 'modified', 'deleted', 'renamed']).toContain(body.status);
+    expect(typeof body.binary).toBe('boolean');
+    expect(body.shadow).toEqual({ id: 'run-1/work', tipSha: tip });
+    expect(Object.keys(body.shadow).sort()).toEqual(['id', 'tipSha']);
+    expect(body.head).toEqual({ sha: head });
+    expect(Object.keys(body.head)).toEqual(['sha']);
+    expect(body.hunks.length).toBeGreaterThan(0);
+    for (const hunk of body.hunks) {
+      expect(Object.keys(hunk).sort()).toEqual(['base', 'contextAfter', 'contextBefore', 'start', 'theirs']);
+      expect(Object.keys(hunk.start).sort()).toEqual(['base', 'theirs']);
+      for (const start of [hunk.start.base, hunk.start.theirs]) expect(start === null || typeof start === 'number').toBe(true);
+      for (const side of [hunk.contextBefore, hunk.base, hunk.theirs, hunk.contextAfter]) {
+        expect(Array.isArray(side)).toBe(true);
+        for (const line of side) expect(typeof line).toBe('string');
+      }
+    }
+
+    // The optional fields: `oldPath` only for a rename, `projectId` + `projectName` only with a project.
+    const moved = await get({ ref: 'run-1/work', path: 'src/moved.ts' });
+    expect(Object.keys(moved.body).sort()).toEqual(['binary', 'head', 'hunks', 'oldPath', 'path', 'shadow', 'status']);
+    expect(typeof moved.body.oldPath).toBe('string');
+    projects = [{ id: 'other', name: 'Other project', dir: path.join(dir, 'apps', 'other') }];
+    const inProject = await get({ ref: 'run-1/work', path: 'apps/other/x.ts' });
+    expect(Object.keys(inProject.body).sort()).toEqual(['binary', 'head', 'hunks', 'path', 'projectId', 'projectName', 'shadow', 'status']);
+    expect([typeof inProject.body.projectId, typeof inProject.body.projectName]).toEqual(['string', 'string']);
+  });
+
+  // ── the diff (M56 pxj5amp1) ─────────────────────────────────────────────
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki] GET /api/shadow-file-diff for a path of `outsideSpecFiles` answers the file\'s diff between the merge-base and the tip', async () => {
+    await scenario();
+    // The master moves `src/app.ts` too, after the shadow branched: the preview still diffs merge-base..tip.
+    await master(() => write('src/app.ts', lines(...nums(1, 19), 'l20 master')));
+    const res = await get({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(res.status).toBe(200);
+    const body = res.body as ShadowFileDiffResponse;
+    expect(body.status).toBe('modified');
+    expect(body.binary).toBe(false);
+    expect(body.hunks).toEqual([
+      {
+        start: { base: 5, theirs: 5 },
+        contextBefore: ['l2', 'l3', 'l4'],
+        base: ['l5'],
+        theirs: ['l5 shadow'],
+        contextAfter: ['l6', 'l7', 'l8'],
+      },
+      {
+        start: { base: 16, theirs: 16 },
+        contextBefore: ['l13', 'l14', 'l15'],
+        base: [],
+        theirs: ['added 1', 'added 2'],
+        contextAfter: ['l16', 'l17', 'l18'],
+      },
+    ]);
+    // The master's own change of line 20 is not the shadow's: it is nowhere in the preview.
+    expect(JSON.stringify(body.hunks)).not.toContain('l20 master');
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-usuniete] GET /api/shadow-file-diff for a deleted file answers `status: deleted`', async () => {
+    await scenario();
+    const res = await get({ ref: 'run-1/work', path: 'src/old.ts' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('deleted');
+    expect(res.body.path).toBe('src/old.ts');
+    expect(res.body.oldPath).toBeUndefined();
+    // The whole base side goes; the shadow side does not exist.
+    expect(res.body.hunks).toEqual([
+      { start: { base: 1, theirs: null }, contextBefore: [], base: ['old 1', 'old 2', 'old 3'], theirs: [], contextAfter: [] },
+    ]);
+  });
+
+  it('[section:pxj5amp1] an added file answers `status: added` with no base side', async () => {
+    await scenario();
+    projects = [];
+    const res = await get({ ref: 'run-1/work', path: 'apps/other/x.ts' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('added');
+    expect(res.body.hunks).toEqual([
+      { start: { base: null, theirs: 1 }, contextBefore: [], base: [], theirs: ['export const x = 1;'], contextAfter: [] },
+    ]);
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-przenies] GET /api/shadow-file-diff for a moved file answers the source path', async () => {
+    await scenario();
+    const res = await get({ ref: 'run-1/work', path: 'src/moved.ts' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('renamed');
+    expect(res.body.path).toBe('src/moved.ts');
+    expect(res.body.oldPath).toBe('src/move-me.ts');
+    // The hunks diff the source at the merge-base against the target at the tip.
+    expect(res.body.hunks).toEqual([
+      { start: { base: 10, theirs: 10 }, contextBefore: ['m7', 'm8', 'm9'], base: ['m10'], theirs: ['m10 moved'], contextAfter: [] },
+    ]);
+    // ASSUMPTION:dev-1062 — the source side of the move (also in outsideSpecFiles) previews the same rename.
+    const source = await get({ ref: 'run-1/work', path: 'src/move-me.ts' });
+    expect(source.status).toBe(200);
+    expect(source.body).toEqual(res.body);
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-pliku-bi] GET /api/shadow-file-diff for a binary file answers `binary: true` without hunks', async () => {
+    await scenario();
+    const res = await get({ ref: 'run-1/work', path: 'assets/logo.bin' });
+    expect(res.status).toBe(200);
+    expect(res.body.binary).toBe(true);
+    expect(res.body.status).toBe('modified');
+    expect(res.body.hunks).toEqual([]);
+    // A text file is not binary.
+    expect((await get({ ref: 'run-1/work', path: 'src/app.ts' })).body.binary).toBe(false);
+  });
+
+  // ── the project of the path (M56 pxj5amp1 → M31 t97gncju) ───────────────
+
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-2] GET /api/shadow-file-diff for a path in the directory of another workspace project answers that project', async () => {
+    await scenario();
+    const res = await get({ ref: 'run-1/work', path: 'apps/other/x.ts' });
+    expect(res.status).toBe(200);
+    expect(res.body.projectId).toBe('other');
+    expect(res.body.projectName).toBe('Other project');
+    // A path of this project's own directory answers this project.
+    const own = await get({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect([own.body.projectId, own.body.projectName]).toEqual(['test', 'Test project']);
+  });
+
+  it('[section:pxj5amp1] a path in the directory of no workspace project answers no project', async () => {
+    await scenario();
+    projects = [{ id: 'other', name: 'Other project', dir: path.join(dir, 'apps', 'other') }];
+    const res = await get({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(res.status).toBe(200);
+    expect(res.body).not.toHaveProperty('projectId');
+    expect(res.body).not.toHaveProperty('projectName');
+  });
+
+  // ── refusals (M56 22u3o5bx, upfhq49v) ───────────────────────────────────
+
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s] GET /api/shadow-file-diff with a path outside `outsideSpecFiles` answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+    await scenario();
+    // `pages/b.md` is changed by the shadow inside the specification; `src/untouched.ts` is not changed; `src/none.ts` does not exist.
+    for (const p of ['pages/b.md', 'src/untouched.ts', 'src/none.ts']) {
+      const res = await get({ ref: 'run-1/work', path: p });
+      expect(res.status, p).toBe(404);
+      expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
+    }
+    // With an empty outsideSpecFiles every path is refused.
+    await shadow('run-2/work', c1, () => write('pages/a.md', 'A shadow\n'));
+    for (const p of ['pages/a.md', 'src/app.ts']) {
+      const res = await get({ ref: 'run-2/work', path: p });
+      expect(res.status, p).toBe(404);
+      expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
+    }
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-z-nieznanym] GET /api/shadow-file-diff with an unknown `ref` answers 404 SHADOW_NOT_FOUND', async () => {
+    await scenario();
+    const res = await get({ ref: 'no-such/work', path: 'src/app.ts' });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('SHADOW_NOT_FOUND');
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-bez-path-zwr] GET /api/shadow-file-diff without `path` answers 400 VALIDATION', async () => {
+    await scenario();
+    for (const bad of [
+      await get({ ref: 'run-1/work' }),
+      await get({ ref: 'run-1/work', path: '' }),
+      await request(app).get('/api/shadow-file-diff?ref=run-1%2Fwork&path=a&path=b'),
+    ]) {
+      expect(bad.status).toBe(400);
+      expect(bad.body.error.code).toBe('VALIDATION');
+    }
+    // Without `ref` (or with an empty one) the same refusal.
+    for (const bad of [await get({ path: 'src/app.ts' }), await get({ ref: '', path: 'src/app.ts' })]) {
+      expect(bad.status).toBe(400);
+      expect(bad.body.error.code).toBe('VALIDATION');
+    }
+  });
+
+  it('[ac:ac-get-api-shadow-file-diff-bez-dostepu] GET /api/shadow-file-diff without access to git answers 400 GIT_UNAVAILABLE', async () => {
+    await scenario();
+    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
+    const off = await get({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(off.status).toBe(400);
+    expect(off.body.error.code).toBe('GIT_UNAVAILABLE');
+
+    // No git service wired at all: the same refusal.
+    const bare = new ReleaseService(
+      db,
+      host,
+      {} as unknown as VersionService,
+      { assignToRelease: () => {} } as unknown as FileVersionService,
+      pageSerializer,
+      {} as unknown as RawEntityReader,
+      {} as unknown as TagsService,
+      {} as unknown as PagesService,
+      () => null,
+      dir,
+      ['pages'],
+      [pagesDir],
+    );
+    const bareApp = express();
+    bareApp.use('/api/shadow-file-diff', shadowFileDiffRouter(bare));
+    bareApp.use(errorHandler);
+    const none = await request(bareApp).get('/api/shadow-file-diff').query({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(none.status).toBe(400);
+    expect(none.body.error.code).toBe('GIT_UNAVAILABLE');
+  });
+
+  it('[section:856sq0nw] the preview is computed on the current SHAs: after the master moves, the answer carries the new HEAD SHA', async () => {
+    const { tip, head } = await scenario();
+    expect((await get({ ref: 'run-1/work', path: 'src/app.ts' })).body.head).toEqual({ sha: head });
+    const moved = await master(() => write('pages/d.md', 'D master\n'));
+    const second = await get({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(second.status).toBe(200);
+    expect(second.body.head).toEqual({ sha: moved });
+    expect(second.body.shadow).toEqual({ id: 'run-1/work', tipSha: tip });
+  });
+});
+
+describe('M56 file diff hunks — the rules of the conflict preview (2.1.106, pxj5amp1 → m3ygqn8g)', () => {
+  const L = (...l: string[]): string => l.join('\n') + '\n';
+
+  it('[section:pxj5amp1] up to 3 lines of context before and after; a gap shorter than 6 lines goes once into the previous hunk\'s context', () => {
+    const base = nums(1, 12);
+    const tip = [...base];
+    tip[2] = 'x3';
+    tip[6] = 'x7';
+    const hunks = fileDiffHunks(L(...base), L(...tip));
+    expect(hunks).toHaveLength(2);
+    expect(hunks[0]!.contextBefore).toEqual(['l1', 'l2']);
+    // The gap l4..l6 (3 lines < 6) goes whole into the first hunk's contextAfter, the second hunk has no contextBefore.
+    expect(hunks[0]!.contextAfter).toEqual(['l4', 'l5', 'l6']);
+    expect(hunks[1]!.contextBefore).toEqual([]);
+    expect(hunks[1]!.contextAfter).toEqual(['l8', 'l9', 'l10']);
+  });
+
+  it('[section:pxj5amp1] identical sides give no hunk', () => {
+    expect(fileDiffHunks(L('a', 'b'), L('a', 'b'))).toEqual([]);
+  });
+});

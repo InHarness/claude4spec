@@ -106,3 +106,17 @@ export const SHADOW_CONFLICT_KEY = ['shadow-conflict'] as const;
 export function shadowConflictKey(ref: string, path: string, tipSha: string, headSha: string) {
   return [...SHADOW_CONFLICT_KEY, ref, path, tipSha, headSha] as const;
 }
+
+/**
+ * 2.1.106 (M56 L5 mom65nly "Stan → Zapytania") — the preview of one file
+ * outside the specification of the Shadows tab's outside-spec banner,
+ * `['shadow-file-diff', <ref>, <path>, <tipSha>, <headSha>]`
+ * (`GET /api/shadow-file-diff`). As with the conflict preview, the SHAs come
+ * from the current comparison answer and replace an invalidation of their
+ * own; accepting or rejecting the shadow REMOVES the prefix from the cache.
+ */
+export const SHADOW_FILE_DIFF_KEY = ['shadow-file-diff'] as const;
+
+export function shadowFileDiffKey(ref: string, path: string, tipSha: string, headSha: string) {
+  return [...SHADOW_FILE_DIFF_KEY, ref, path, tipSha, headSha] as const;
+}

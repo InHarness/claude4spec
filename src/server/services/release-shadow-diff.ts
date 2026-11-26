@@ -397,6 +397,32 @@ export function acceptanceFlags(
   return { outsideSpecFiles: [...outside].sort(), touchesReleases };
 }
 
+/**
+ * The content flags of the acceptance (`nemiv2qh`) of the shadow `shadow`,
+ * read off its own change `merge-base..tip` over the whole repository, with
+ * the exemptions (the Run record directories, `exemptRecordDirs`; 2.1.106 the
+ * entry plan's flag of execution, `entryPlanFlagPaths`). Shared by the
+ * comparison and (2.1.106, M56 `upfhq49v`) by the preview of a file outside
+ * the specification, which refuses a path outside the `outsideSpecFiles`
+ * computed here at the moment of its read. A failed `git diff` is a server
+ * fault (`Error`).
+ */
+export async function shadowContentFlags(
+  git: Pick<GitService, 'diffRefs' | 'workspaceHomePath' | 'showFile' | 'commitBySubjectPrefix' | 'treeEntrySha'>,
+  shadow: { id: string; tipSha: string; baseSha: string },
+  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>,
+  rootPath: string,
+): Promise<{ outsideSpecFiles: string[]; touchesReleases: boolean }> {
+  const repo = { detected: true, rootPath } as const;
+  const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
+  if (!shadowFiles) throw gitFailed('the files of the shadow could not be read');
+  const changedPaths = shadowFiles.files.map((f) => f.path);
+  const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, repo);
+  // 2.1.106 (`88o6tt2w`): the entry plan's flag of execution is exempted too.
+  const exemptPaths = await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths);
+  return acceptanceFlags(changedPaths, scope.registryRoots, rootPath, exemptDirs, exemptPaths);
+}
+
 /** `GIT_UNAVAILABLE` (400) — also raised by the release service when no git service is wired. */
 export function gitUnavailable(): DomainError {
   return new DomainError(
@@ -462,28 +488,17 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   const scope = deps.scope();
   const before: DeletedEntityPayloads = {};
 
-  const [delta, shadowFiles, commits] = await Promise.all([
+  const [delta, flags, commits] = await Promise.all([
     computeTwoStateDelta(deps, left, right, scope.roots, { repo, deletedBefore: before }),
     // The flags read the shadow's own change, `merge-base..tip`, over the whole repository.
-    deps.git.diffRefs(baseSha, tipSha, [rootPath], repo),
+    shadowContentFlags(deps.git, shadow, scope, rootPath),
     deps.git.listCommits(baseSha, tipSha, repo),
   ]);
   if (!delta) throw gitFailed('the file list of the delta could not be read');
-  if (!shadowFiles) throw gitFailed('the files of the shadow could not be read');
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
-  const changedPaths = shadowFiles.files.map((f) => f.path);
-  const exemptDirs = await exemptRecordDirs(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath });
   const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath }, scope.workspaceProjectIds);
-  // 2.1.106 (`88o6tt2w`): the entry plan's flag of execution is exempted too.
-  const exemptPaths = await entryPlanFlagPaths(deps.git, shadow, scope, { detected: true, rootPath }, changedPaths);
-  const { outsideSpecFiles, touchesReleases } = acceptanceFlags(
-    changedPaths,
-    scope.registryRoots,
-    rootPath,
-    exemptDirs,
-    exemptPaths,
-  );
+  const { outsideSpecFiles, touchesReleases } = flags;
 
   return {
     mode,

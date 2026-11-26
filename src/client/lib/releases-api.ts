@@ -6,6 +6,7 @@ import type {
   ShadowAcceptRequest,
   ShadowConflictResponse,
   ShadowDiffResponse,
+  ShadowFileDiffResponse,
   ShadowRejectRequest,
   ShadowRejectResponse,
   SpecSnapshot,
@@ -107,6 +108,16 @@ export const releasesApi = {
   async shadowConflict(ref: string, path: string): Promise<ShadowConflictResponse> {
     return handle<ShadowConflictResponse>(
       await apiFetch(`/api/shadow-conflict?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`),
+    );
+  },
+  /**
+   * 2.1.106 (M56, endpoint `get-api-shadow-file-diff`) — the preview of one
+   * file of the shadow `ref`'s `outsideSpecFiles`. Both the id and the path
+   * may contain `/`, so both travel percent-encoded in the query.
+   */
+  async shadowFileDiff(ref: string, path: string): Promise<ShadowFileDiffResponse> {
+    return handle<ShadowFileDiffResponse>(
+      await apiFetch(`/api/shadow-file-diff?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`),
     );
   },
   /**

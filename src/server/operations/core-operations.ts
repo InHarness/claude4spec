@@ -3039,6 +3039,42 @@ export function registerCoreOperations(): void {
   });
 
   /**
+   * 2.1.106 — `shadow_file_diff` (record `shadow-file-diff`, M56 `pxj5amp1`):
+   * the preview of one file outside the specification of one shadow — its
+   * diff between the merge-base and the tip, the project whose directory
+   * holds the path — rendered only as the REST route
+   * `GET /api/shadow-file-diff` (M56's own router) for the outside-spec banner
+   * of the Shadows tab. Owning core: `ReleaseService.shadowFileDiff` →
+   * `computeShadowFileDiff` (`release-shadow-file-diff.ts`). Read-only, no
+   * repository lock, no budget and no truncation (its one channel renders the
+   * whole preview); refuses before reading the file's content, never with an
+   * empty result. Addressed by the shadow id and the path of a file outside
+   * the specification; one target. The `n/a` reasons are the record's
+   * `powody`, verbatim.
+   */
+  registerRow({
+    name: 'shadow_file_diff',
+    summary:
+      "The diff of one file outside the specification that a shadow changes, between the merge-base and the shadow's tip — its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the shadow id and a path of the comparison's outsideSpecFiles; refuses before reading the content, never with an empty result; no budget, no truncation.",
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {
+      ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
+      path: z.string().describe("The path of a file outside the specification, as in the comparison's outsideSpecFiles."),
+    },
+    errorCodes: ['SHADOW_NOT_FOUND', 'SHADOW_FILE_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: na(SHADOW_DIFF_UI_ONLY),
+      cli: na(SHADOW_DIFF_UI_ONLY),
+      mcp: na(SHADOW_DIFF_UI_ONLY),
+      rest: direct(),
+    },
+  });
+
+  /**
    * 2.1.47 — `accept_shadow` (record `accept-shadow`, M17 `aae2vgem`): a shadow
    * merged into the master and ended as a new release in one step, rendered
    * only as the REST route `POST /api/shadow-accept` (M17's third own router)
