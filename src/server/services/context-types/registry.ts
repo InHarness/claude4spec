@@ -14,8 +14,7 @@ import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
 import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
 import { PATCH_ROW } from './rows/patch.js';
-import { rowRequiredCapabilities, type BuiltinGroupsPosture, type ContextTypeRow } from './row.js';
-import type { ImplementationRole } from '../../../shared/implementations.js';
+import { rowRequiredCapabilities, type ContextTypeRow } from './row.js';
 
 /** All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy operacji: wszystkie` stands for. */
 const ALL_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'write', 'brief', 'plan', 'turn', 'peer'];
@@ -130,26 +129,9 @@ export function turnOperationClasses(
   return new Set(PEER_TURN_OPERATION_CLASSES.filter((c) => classes.has(c)));
 }
 
-/**
- * 2.1.103 (M44 `k3gkrn09`) — the posture of the `Grupy wbudowane` column for ONE
- * thread: the row's, or — for the one row that branches on the pin (`{ byPinRole }`,
- * M65 `pj3hrslu`) — the posture of the pin's `role`. Such a row read without a
- * pin is `'all'`: an unknown role gets no built-in at all.
- */
-export function rowBuiltinGroupsPosture(
-  row: ContextTypeRow,
-  thread: { pinRole?: ImplementationRole | null } = {},
-): BuiltinGroupsPosture {
-  const decl = row.builtinGroups;
-  if (typeof decl === 'object' && 'byPinRole' in decl) {
-    return thread.pinRole ? decl.byPinRole[thread.pinRole] : 'all';
-  }
-  return decl;
-}
-
 /** `Grupy wbudowane` as the groups the row adds to the turn's deny union. */
-export function rowBuiltinGroups(row: ContextTypeRow, thread: { pinRole?: ImplementationRole | null } = {}): ToolGroup[] {
-  const posture = rowBuiltinGroupsPosture(row, thread);
+export function rowBuiltinGroups(row: ContextTypeRow): ToolGroup[] {
+  const posture = row.builtinGroups;
   if (posture === 'none') return [];
   if (posture === 'all') return [...TOOL_GROUPS];
   return [...posture];
@@ -280,16 +262,12 @@ export function validateContextTypeRegistry(
       if (decl !== 'default' && (!Array.isArray(decl.own) || decl.own.length === 0)) {
         throw new ContextTypeRegistryError(type.slug, `value "${row.value}" declares an own composition with no recipe`);
       }
-      // 2.1.103: a row branching on the pin's role is checked in every one of its postures.
-      const postures: BuiltinGroupsPosture[] =
-        typeof row.builtinGroups === 'object' && 'byPinRole' in row.builtinGroups
-          ? Object.values(row.builtinGroups.byPinRole)
-          : [row.builtinGroups];
-      const deniesDelegation = postures.some((p) => p === 'all' || (Array.isArray(p) && p.includes('delegation')));
+      const posture = row.builtinGroups;
+      const deniesDelegation = posture === 'all' || (Array.isArray(posture) && posture.includes('delegation'));
       if (row.subagent !== null && deniesDelegation) {
         throw new ContextTypeRegistryError(
           type.slug,
-          `value "${row.value}" injects subagent "${row.subagent}" but its built-in groups deny "delegation" (${postures.includes('all') ? 'all' : 'delegation'}); a row with a subagent must keep the delegation group`,
+          `value "${row.value}" injects subagent "${row.subagent}" but its built-in groups deny "delegation" (${posture === 'all' ? 'all' : 'delegation'}); a row with a subagent must keep the delegation group`,
         );
       }
     }

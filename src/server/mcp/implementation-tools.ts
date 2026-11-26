@@ -43,7 +43,7 @@ import {
   readImplementationFile,
 } from '../implementations/implementation-file.js';
 import { validatePlanDraft, type PlanReadResolver } from '../implementations/plan-validator.js';
-import { PENDING_ROLE_RESULTS, validateRoleResult, type PendingRoleResults } from '../implementations/role-results.js';
+import { PENDING_ROLE_RESULTS, roleThreadKey, validateRoleResult, type PendingRoleResults } from '../implementations/role-results.js';
 import { unitDiff } from '../implementations/unit-diff.js';
 import {
   getSpecProjectBrief,
@@ -54,6 +54,7 @@ import {
 import type { MCPEntityDelta, MCPPageDeltaLight } from './release-tools/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import { treeUnchangedSince, unitCommitShas } from '../implementations/code-git.js';
 
 export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
@@ -62,15 +63,15 @@ export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 export const GET_BRIEF_DESCRIPTION =
   'Read the brief this implementation turns into a plan, from the specification project that owns it. Takes no arguments.';
 export const GET_DEPENDENCIES_DESCRIPTION =
-  'List the units your unit depends on, with their title, goal and status, so you can build on what they delivered. Takes no arguments.';
+  'List the units your unit depends on, with their title, goal, status and — for a committed unit — the SHA of its commit, so you can build on what they delivered and read their code as of that commit. Takes no arguments.';
 export const GET_IMPLEMENTATION_OVERVIEW_DESCRIPTION =
   'Show all waves and units of this implementation with their status, to see where your work sits. Takes no arguments.';
 export const GET_MY_UNIT_DESCRIPTION =
   'Read the unit this thread is pinned to: its goal, the spec pages and entities to read, the current round, the scope of your portion when you have one, and the open findings of this round. Takes no arguments: the pin decides the unit.';
 export const GET_UNIT_DIFF_DESCRIPTION =
-  'Read the changes your unit made to the code since it started (its base commit), tracked and new untracked files alike, without the implementation file itself.';
+  'Read the changes your unit made to the code since it started (its base commit), tracked and new untracked files alike, without the implementation file itself. Each file has a `status`; a moved file shows as `renamed` with its old path in `from`, also when it is not tracked yet. Pass `stat: true` to get only the list of files with added and removed line counts — cheap, and a good first call before reading the full diff. A diff over the response budget ends on a whole file with `truncated: true` and `nextPath`; call again with `fromPath` set to it to read the rest.';
 export const SUBMIT_RESULT_DESCRIPTION =
-  "Hand your role's result to the implementation loop. This is the only way your work is recorded. The result is validated against your role's schema; on error, fix it and call again in the same turn.";
+  "Hand your role's result to the implementation loop. This is the only way your work is recorded. The result is validated against your role's schema; on error, fix it and call again in the same turn. A builder reporting `finished` without having changed any file in this thread is refused: make the changes you meant to make and submit again, or — if your unit really needs no change — submit the same result with `confirmNoChanges: true`.";
 export const VALIDATE_PLAN_DESCRIPTION =
   'Check a draft of waves and units against the implementation plan schema before you submit it. Returns every problem at once; an empty list means submit_result will accept it.';
 
@@ -96,14 +97,16 @@ const EDIT_HINTS = MOVE_HINTS;
 
 /**
  * The tools each role mounts, in the order of the `<tooling>` line
- * (`szablon-tooling-implementation-tools`). `get_brief` is the planner's,
- * `get_unit_diff` the verifier's and the reviewer's (their records say so).
- * ASSUMPTION:implementation-tools-by-role — the rest follows from the pin: the
- * unit tools (`get_my_unit`, `get_dependencies`) go to the roles that have a
+ * (`szablon-tooling-implementation-tools`), per M65 `1zgve19j` (2.1.106):
+ *   - the code changes (`write_code_file`, `smart_replace`, `move_code_file`,
+ *     `delete_code_file`) — the builder alone, the one role that changes code;
+ *   - `get_unit_diff` — builder, verifier and reviewer (the planner has no unit,
+ *     so no diff to read);
+ *   - `get_brief` — the planner alone;
+ *   - the rest of the server — every role.
+ * ASSUMPTION:implementation-tools-by-role — "the rest" is read through the pin:
+ * the unit tools (`get_my_unit`, `get_dependencies`) go to the roles that have a
  * unit, `validate_plan` to the planner, the overview and `submit_result` to all.
- * 2.1.106 (M65 `qcaf58bk`): the code changes (`write_code_file`,
- * `smart_replace`, `move_code_file`, `delete_code_file`) go to the builder
- * alone, the one role that changes code, in the 2.1.106 template's order.
  */
 export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly string[]>> = Object.freeze({
   planner: ['get_implementation_overview', 'get_brief', 'validate_plan', 'submit_result'],
@@ -111,6 +114,7 @@ export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, r
     'get_my_unit',
     'get_dependencies',
     'get_implementation_overview',
+    'get_unit_diff',
     'submit_result',
     'write_code_file',
     'smart_replace',
@@ -135,6 +139,11 @@ export const PIN_MISSING = 'PIN_MISSING';
 export const PIN_INVALID = 'PIN_INVALID';
 export const IMPLEMENTATION_NOT_FOUND = 'IMPLEMENTATION_NOT_FOUND';
 export const UNIT_NOT_STARTED = 'UNIT_NOT_STARTED';
+/**
+ * 2.1.106 (M65 `1zgve19j`): the builder's `finished` while its thread changed
+ * nothing in the tree against the loop's snapshot from before the role thread.
+ */
+export const NO_CHANGES = 'NO_CHANGES';
 
 // ── what the server reads of the specification ────────────────────────────────
 
@@ -243,6 +252,8 @@ export interface ImplementationToolsContext {
   sources: ImplementationSpecSources;
   /** Where `submit_result` hands the result; the process's store by default. */
   results?: PendingRoleResults;
+  /** `get_unit_diff`'s response budget in characters (default: the discovery core's). */
+  diffBudgetChars?: number;
 }
 
 /** `<id>` of `.claude4spec/implementations/<id>.json`; `null` when the path is not one. */
@@ -323,14 +334,21 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       'get_dependencies',
       GET_DEPENDENCIES_DESCRIPTION,
       {},
-      guarded('get_dependencies', () => {
+      guarded('get_dependencies', async () => {
         const file = readPinnedFile(ctx);
         const unit = pinnedUnit(ctx, file);
         const byId = new Map(file.waves.flatMap((w) => w.units.map((u) => [u.id, u] as const)));
-        const units = unit.dependsOn
-          .map((id) => byId.get(id))
-          .filter((u): u is ImplementationUnit => u !== undefined)
-          .map((u) => ({ id: u.id, title: u.title, goal: u.goal, status: u.status }));
+        const deps = unit.dependsOn.map((id) => byId.get(id)).filter((u): u is ImplementationUnit => u !== undefined);
+        // The file holds no sha: a committed unit's commit is found in history by the pair of
+        // trailers `C4s-Implementation: <id>` + `C4s-Unit: <unitId>` (unit ids repeat across implementations).
+        const shas = deps.some((u) => u.status === 'committed') ? await unitCommitShas(ctx.codeRoot, file.id) : new Map<string, string>();
+        const units = deps.map((u) => ({
+          id: u.id,
+          title: u.title,
+          goal: u.goal,
+          status: u.status,
+          commit: u.status === 'committed' ? (shas.get(u.id) ?? null) : null,
+        }));
         return { units };
       }),
       READ_HINTS,
@@ -360,6 +378,11 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
           .string()
           .optional()
           .describe('Limit the diff to one file path relative to the repository root.'),
+        stat: z.boolean().optional().default(false).describe('Return only `files[]` with line counts, without the diff text.'),
+        fromPath: z
+          .string()
+          .optional()
+          .describe('Continue a truncated diff from this file — the `nextPath` of the previous answer.'),
       },
       guarded('get_unit_diff', async (args) => {
         const file = readPinnedFile(ctx);
@@ -367,7 +390,12 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         if (unit.baseSha === null) {
           throw new DomainError(UNIT_NOT_STARTED, `unit '${unit.id}' has not started: it has no base commit yet`);
         }
-        return unitDiff(ctx.codeRoot, unit.baseSha, args.path as string | undefined);
+        return unitDiff(ctx.codeRoot, unit.baseSha, {
+          path: args.path as string | undefined,
+          stat: args.stat === true,
+          fromPath: args.fromPath as string | undefined,
+          ...(ctx.diffBudgetChars !== undefined ? { budgetChars: ctx.diffBudgetChars } : {}),
+        });
       }),
       READ_HINTS,
     ),
@@ -414,12 +442,29 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
           .describe(
             'planner: { waves }. builder: { status: finished|stopped-early, deviations: [{ kind: drift|missing|incorrect|clarification, description }] }. verifier: { verdict: covered|gaps, findings: [{ file, line, text }] }. reviewer: { verdict: approve|changes, findings: [{ file, line, text }] }.',
           ),
+        confirmNoChanges: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe('Builder only. Set to true after a refusal for no changes, when your unit really needs no change to the code.'),
       },
       guarded('submit_result', async (args) => {
         const file = readPinnedFile(ctx);
         if (ctx.pin.role !== 'planner') pinnedUnit(ctx, file);
         const checked = await validateRoleResult(ctx.pin.role, args.result, ctx.sources.planReads(file.brief));
         if (!checked.result) return { accepted: false, problems: checked.problems };
+        // 2.1.106 (M65 `1zgve19j`): a builder's `finished` with no change of the tree against the
+        // loop's snapshot from before this role thread is refused, unless it confirms there is none.
+        if (checked.result.role === 'builder' && checked.result.status === 'finished' && args.confirmNoChanges !== true) {
+          const snapshot = results.snapshotOf(roleThreadKey(ctx.codeRoot, ctx.pin));
+          if (snapshot !== undefined && (await treeUnchangedSince(ctx.codeRoot, snapshot))) {
+            throw new DomainError(
+              NO_CHANGES,
+              'you report `finished`, but this thread changed no file of the code',
+              'make the changes you meant to make and submit again; if your unit really needs no change, submit the same result with `confirmNoChanges: true`',
+            );
+          }
+        }
         results.submit(ctx.threadId, checked.result);
         return { accepted: true };
       }),

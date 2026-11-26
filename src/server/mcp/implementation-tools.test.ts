@@ -39,6 +39,8 @@ import type { ImplementationBriefRef, ImplementationFile, ImplementationPin } fr
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import { roleThreadKey } from '../implementations/role-results.js';
+import { treeFingerprint } from '../implementations/code-git.js';
 
 // The production source's release-delta read, real by default; a test queues one answer at a time.
 vi.mock('../code-spec-projects/spec-project-reads.js', async (importOriginal) => {
@@ -48,7 +50,7 @@ vi.mock('../code-spec-projects/spec-project-reads.js', async (importOriginal) =>
 
 const READ_HINTS = { readOnlyHint: true, destructiveHint: null, idempotentHint: true, openWorldHint: null };
 
-/** mcp-tool `implementation-tools-*`, verbatim from the records at 2.1.103. */
+/** mcp-tool `implementation-tools-*`, verbatim from the records at 2.1.103 (2.1.106 where the record changed). */
 const RECORDS: Record<string, WriteToolRecord> = {
   'implementation-tools-get-brief': {
     server: 'implementation-tools',
@@ -61,8 +63,9 @@ const RECORDS: Record<string, WriteToolRecord> = {
   'implementation-tools-get-dependencies': {
     server: 'implementation-tools',
     name: 'get_dependencies',
+    // 2.1.106 — the record names the commit SHA of a committed unit.
     description:
-      'List the units your unit depends on, with their title, goal and status, so you can build on what they delivered. Takes no arguments.',
+      'List the units your unit depends on, with their title, goal, status and — for a committed unit — the SHA of its commit, so you can build on what they delivered and read their code as of that commit. Takes no arguments.',
     params: [],
     hints: READ_HINTS,
   },
@@ -85,18 +88,27 @@ const RECORDS: Record<string, WriteToolRecord> = {
   'implementation-tools-get-unit-diff': {
     server: 'implementation-tools',
     name: 'get_unit_diff',
+    // 2.1.106 — renames, `stat` and the continuation of a truncated diff.
     description:
-      'Read the changes your unit made to the code since it started (its base commit), tracked and new untracked files alike, without the implementation file itself.',
+      'Read the changes your unit made to the code since it started (its base commit), tracked and new untracked files alike, without the implementation file itself. Each file has a `status`; a moved file shows as `renamed` with its old path in `from`, also when it is not tracked yet. Pass `stat: true` to get only the list of files with added and removed line counts — cheap, and a good first call before reading the full diff. A diff over the response budget ends on a whole file with `truncated: true` and `nextPath`; call again with `fromPath` set to it to read the rest.',
     params: [
       { name: 'path', type: 'string', required: false, description: 'Limit the diff to one file path relative to the repository root.' },
+      { name: 'stat', type: 'boolean', required: false, description: 'Return only `files[]` with line counts, without the diff text.' },
+      {
+        name: 'fromPath',
+        type: 'string',
+        required: false,
+        description: 'Continue a truncated diff from this file — the `nextPath` of the previous answer.',
+      },
     ],
     hints: READ_HINTS,
   },
   'implementation-tools-submit-result': {
     server: 'implementation-tools',
     name: 'submit_result',
+    // 2.1.106 — the builder's refusal for no changes and `confirmNoChanges`.
     description:
-      "Hand your role's result to the implementation loop. This is the only way your work is recorded. The result is validated against your role's schema; on error, fix it and call again in the same turn.",
+      "Hand your role's result to the implementation loop. This is the only way your work is recorded. The result is validated against your role's schema; on error, fix it and call again in the same turn. A builder reporting `finished` without having changed any file in this thread is refused: make the changes you meant to make and submit again, or — if your unit really needs no change — submit the same result with `confirmNoChanges: true`.",
     params: [
       {
         name: 'result',
@@ -104,6 +116,12 @@ const RECORDS: Record<string, WriteToolRecord> = {
         required: true,
         description:
           'planner: { waves }. builder: { status: finished|stopped-early, deviations: [{ kind: drift|missing|incorrect|clarification, description }] }. verifier: { verdict: covered|gaps, findings: [{ file, line, text }] }. reviewer: { verdict: approve|changes, findings: [{ file, line, text }] }.',
+      },
+      {
+        name: 'confirmNoChanges',
+        type: 'boolean',
+        required: false,
+        description: 'Builder only. Set to true after a refusal for no changes, when your unit really needs no change to the code.',
       },
     ],
     hints: { readOnlyHint: null, destructiveHint: null, idempotentHint: false, openWorldHint: null },
@@ -344,7 +362,12 @@ function world(sources = fakeSources()): World {
   return { root, head, file, results: new PendingRoleResults(), sources };
 }
 
-async function connect(w: World, pin: Partial<ImplementationPin> & { role: ImplementationPin['role'] }, threadId = 't1') {
+async function connect(
+  w: World,
+  pin: Partial<ImplementationPin> & { role: ImplementationPin['role'] },
+  threadId = 't1',
+  extra: { diffBudgetChars?: number } = {},
+) {
   const server = buildImplementationToolsServer({
     threadId,
     pin: { implementationPath: implementationRelPath('v1-to-v2'), ...pin },
@@ -352,6 +375,7 @@ async function connect(w: World, pin: Partial<ImplementationPin> & { role: Imple
     projectId: 'code',
     sources: w.sources,
     results: w.results,
+    ...extra,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -370,6 +394,14 @@ const declared = (server: { tools: readonly { name: string }[] }, name: string) 
   server.tools.find((t) => t.name === name) as Parameters<typeof expectToolMatchesToolRecord>[0];
 
 const fileText = (w: World) => fs.readFileSync(implementationAbsPath(w.root, 'v1-to-v2'), 'utf8');
+
+/** A loop-style commit of unit `unitId` of implementation `id` (its two trailers); returns its SHA. */
+function commitUnitOf(w: World, id: string, unitId: string, file = `src/${id}-${unitId}.ts`): string {
+  fs.writeFileSync(path.join(w.root, file), `export const unit = '${unitId}';\n`);
+  git(w.root, 'add', '--', file);
+  git(w.root, 'commit', '-q', '-m', `Unit ${unitId}\n\nC4s-Implementation: ${id}\nC4s-Unit: ${unitId}`);
+  return git(w.root, 'rev-parse', 'HEAD').trim();
+}
 
 /** A valid plan draft over the fake project. */
 function draft(): Array<Record<string, unknown>> {
@@ -421,7 +453,10 @@ describe('implementation-tools — the server mounted per pinned role (M65 g6kq8
     expect([...all].sort()).toEqual(Object.values(RECORDS).map((r) => r.name).sort());
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).toContain('get_brief');
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_brief');
-    expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_unit_diff');
+    // 2.1.106 (M65 `1zgve19j`): the unit diff is the builder's, the verifier's and the reviewer's; the planner has no unit.
+    for (const role of ['builder', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).toContain('get_unit_diff');
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).not.toContain('get_unit_diff');
+    for (const role of ['builder', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain('get_brief');
     // 2.1.106 — the code changes are the builder's alone.
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).toContain(name);
@@ -493,19 +528,19 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     expect((await builder.listTools()).tools.map((t) => t.name)).not.toContain('get_brief');
   });
 
-  it('[entity:implementation-tools-get-dependencies] get_dependencies: the record\'s name, description, no params, readOnly + idempotent hints — `units[]` of the pinned unit\'s `dependsOn` with id, title, goal, status and no SHA; a pin without a unit PIN_MISSING', async () => {
+  it('[entity:implementation-tools-get-dependencies] get_dependencies: the record\'s name, description, no params, readOnly + idempotent hints — `units[]` of the pinned unit\'s `dependsOn` with id, title, goal, status and `commit` (the SHA of a committed unit, null otherwise); a pin without a unit PIN_MISSING', async () => {
     const { client, server } = await connect(w, { role: 'verifier', unitId: 'u3' });
     expectToolMatchesToolRecord(declared(server, 'get_dependencies'), RECORDS['implementation-tools-get-dependencies']!);
+    const u1Commit = commitUnitOf(w, 'v1-to-v2', 'u1');
 
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body).toEqual({
       units: [
-        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed' },
-        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'building' },
+        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: u1Commit },
+        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'building', commit: null },
       ],
     });
-    expect(JSON.stringify(r.body)).not.toContain(w.head);
 
     const { client: first } = await connect(w, { role: 'builder', unitId: 'u1' });
     expect((await call(first, 'get_dependencies')).body).toEqual({ units: [] });
@@ -602,9 +637,9 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     expect(r.isError).toBe(false);
     expect(Object.keys(r.body).sort()).toEqual(['diff', 'files']);
     expect([...r.body.files].sort((a: any, b: any) => a.path.localeCompare(b.path))).toEqual([
-      { path: 'src/a.ts', status: 'modified' },
-      { path: 'src/gone.ts', status: 'deleted' },
-      { path: 'src/new.ts', status: 'added' },
+      { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 },
+      { path: 'src/gone.ts', status: 'deleted', additions: 0, deletions: 1 },
+      { path: 'src/new.ts', status: 'added', additions: 1, deletions: 0 },
     ]);
     expect(r.body.diff).toContain('+export const a = 2;');
     expect(r.body.diff).toContain('+export const fresh = true;');
@@ -612,7 +647,7 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     expect(r.body.diff).not.toContain('dist/out.js');
 
     const one = await call(client, 'get_unit_diff', { path: 'src/new.ts' });
-    expect(one.body.files).toEqual([{ path: 'src/new.ts', status: 'added' }]);
+    expect(one.body.files).toEqual([{ path: 'src/new.ts', status: 'added', additions: 1, deletions: 0 }]);
     expect(one.body.diff).not.toContain('src/a.ts');
     expect((await call(client, 'get_unit_diff', { path: '../outside' })).body.code).toBe('INVALID_ARGUMENT');
 
@@ -627,8 +662,8 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     git(w.root, 'add', 'src/later.ts');
     git(w.root, 'commit', '-q', '-m', 'after base');
     const after = await call(client, 'get_unit_diff');
-    expect(after.body.files).toContainEqual({ path: 'src/later.ts', status: 'added' });
-    expect(after.body.files).toContainEqual({ path: 'src/new.ts', status: 'added' });
+    expect(after.body.files).toContainEqual({ path: 'src/later.ts', status: 'added', additions: 1, deletions: 0 });
+    expect(after.body.files).toContainEqual({ path: 'src/new.ts', status: 'added', additions: 1, deletions: 0 });
     expect(after.body.diff).toContain('+export const later = 1;');
     expect(after.body.files.map((f: { path: string }) => f.path)).not.toContain('dist/out.js');
 
@@ -1555,5 +1590,155 @@ describe('implementation-tools — smart_replace (mcp-tool record, 2.1.106)', ()
       candidate: null,
     });
     expect(bytesOf(w, 'src/blank.ts').equals(was)).toBe(true);
+  });
+});
+
+// ── 2.1.106 (unit u9-builder-role-posture): the role posture of the tools ────
+
+describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlvtnj7)', () => {
+  let w: World;
+  beforeEach(() => {
+    w = world();
+  });
+
+  /** The loop's snapshot from before the role thread, as `oneThread` takes it. */
+  async function snapshotBefore(pin: ImplementationPin): Promise<void> {
+    w.results.setSnapshot(roleThreadKey(w.root, pin), await treeFingerprint(w.root, { withoutImplementations: true }));
+  }
+
+  const builderPin: ImplementationPin = { implementationPath: implementationRelPath('v1-to-v2'), role: 'builder', unitId: 'u2', portionId: 'p2' };
+
+  it('[ac:ac-watek-roli-planner-verifier-albo-revi] the thread of a planner, verifier or reviewer has no write_code_file in its catalog, and a call of it finds no tool', async () => {
+    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+      const { client } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      expect(names, role).not.toContain('write_code_file');
+      const res = await client.callTool({ name: 'write_code_file', arguments: { path: 'src/x.ts', content: 'x\n' } }).catch((err: unknown) => ({ isError: true, err }));
+      expect((res as { isError?: boolean }).isError, role).toBe(true);
+      expect(fs.existsSync(path.join(w.root, 'src', 'x.ts')), role).toBe(false);
+    }
+    // The builder's catalog has it.
+    const { client: builder } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+    expect((await builder.listTools()).tools.map((t) => t.name)).toContain('write_code_file');
+  });
+
+  it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the pair of trailers — not the commit of the same unit id of another implementation', async () => {
+    const u1 = commitUnitOf(w, 'v1-to-v2', 'u1');
+    // Another implementation's commit of a unit with the same id, made later.
+    const foreign = commitUnitOf(w, 'v0-to-v1', 'u1', 'src/foreign-u1.ts');
+    const file = readImplementationFile(w.root, 'v1-to-v2')!;
+    file.waves[1]!.units[0]!.status = 'committed';
+    writeImplementationFile(w.root, file);
+    const u2 = commitUnitOf(w, 'v1-to-v2', 'u2');
+
+    const { client } = await connect(w, { role: 'builder', unitId: 'u3', portionId: 'p1' });
+    const r = await call(client, 'get_dependencies');
+    expect(r.isError).toBe(false);
+    expect(r.body.units.map((u: { id: string; status: string; commit: string | null }) => [u.id, u.status, u.commit])).toEqual([
+      ['u1', 'committed', u1],
+      ['u2', 'committed', u2],
+    ]);
+    expect(JSON.stringify(r.body)).not.toContain(foreign);
+    for (const sha of [u1, u2]) expect(sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('[ac:ac-get-unit-diff-wolane-w-watku-roli-bui] get_unit_diff called in a builder role thread returns the unit diff', async () => {
+    const { client } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain('get_unit_diff');
+    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 3;\n');
+    const r = await call(client, 'get_unit_diff');
+    expect(r.isError).toBe(false);
+    expect(r.body.files).toEqual([{ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 }]);
+    expect(r.body.diff).toContain('-export const a = 1;');
+    expect(r.body.diff).toContain('+export const a = 3;');
+  });
+
+  it('[ac:ac-get-unit-diff-z-stat-true-zwraca-file] get_unit_diff with `stat: true` returns `files[]` with line counts and no diff text', async () => {
+    const { client } = await connect(w, { role: 'verifier', unitId: 'u2' });
+    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 1;\nexport const b = 2;\n');
+    fs.writeFileSync(path.join(w.root, 'src', 'new.ts'), 'one\ntwo\nthree\n');
+    const r = await call(client, 'get_unit_diff', { stat: true });
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({
+      files: [
+        { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 0 },
+        { path: 'src/new.ts', status: 'added', additions: 3, deletions: 0 },
+      ],
+    });
+    expect(r.body).not.toHaveProperty('diff');
+  });
+
+  it('[ac:ac-get-unit-diff-po-move-code-file-pokaz] get_unit_diff after move_code_file shows the file with status `renamed` and its old path in `from`, though the new path is not tracked yet', async () => {
+    const { client } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+    const moved = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/kept.ts' });
+    expect(moved.isError).toBe(false);
+    // The new path is untracked: git itself lists it as `??`.
+    expect(git(w.root, 'status', '--porcelain', '--untracked-files=all')).toContain('?? src/lib/kept.ts');
+    const r = await call(client, 'get_unit_diff');
+    expect(r.isError).toBe(false);
+    expect(r.body.files).toEqual([{ path: 'src/lib/kept.ts', status: 'renamed', from: 'src/gone.ts', additions: 0, deletions: 0 }]);
+    expect(r.body.diff).toContain('rename from src/gone.ts');
+    expect(r.body.diff).toContain('rename to src/lib/kept.ts');
+    // `path` finds it by either name.
+    expect((await call(client, 'get_unit_diff', { path: 'src/gone.ts' })).body.files).toEqual(r.body.files);
+  });
+
+  it('[ac:ac-get-unit-diff-ponad-budzet-zwraca-tru] get_unit_diff over the budget returns `truncated` with `nextPath`, ending on a whole file; `fromPath` continues from it to the rest', async () => {
+    for (const n of ['b1', 'b2', 'b3']) fs.writeFileSync(path.join(w.root, 'src', `${n}.ts`), `${`export const ${n} = '${'x'.repeat(200)}';\n`.repeat(3)}`);
+    const { client } = await connect(w, { role: 'reviewer', unitId: 'u2' }, 't1', { diffBudgetChars: 1800 });
+    const first = await call(client, 'get_unit_diff');
+    expect(first.isError).toBe(false);
+    expect(first.body.truncated).toBe(true);
+    expect(first.body.files.length).toBeGreaterThan(0);
+    expect(first.body.files.length).toBeLessThan(3);
+    const shown: string[] = first.body.files.map((f: { path: string }) => f.path);
+    // Whole files only: every listed file's diff is in full, the next one's not at all.
+    for (const p of shown) expect(first.body.diff).toContain(`+++ b/${p}`);
+    expect(first.body.nextPath).toBe(['src/b1.ts', 'src/b2.ts', 'src/b3.ts'][shown.length]);
+    expect(first.body.diff).not.toContain(`b/${first.body.nextPath}`);
+
+    const seen = [...shown];
+    let next: string | undefined = first.body.nextPath;
+    for (let guard = 0; next && guard < 5; guard++) {
+      const more = await call(client, 'get_unit_diff', { fromPath: next });
+      expect(more.isError).toBe(false);
+      expect(more.body.files[0].path).toBe(next);
+      seen.push(...more.body.files.map((f: { path: string }) => f.path));
+      next = more.body.truncated ? more.body.nextPath : undefined;
+    }
+    expect(seen).toEqual(['src/b1.ts', 'src/b2.ts', 'src/b3.ts']);
+  });
+
+  it('[ac:ac-submit-result-buildera-bez-zmian-drze] submit_result of a builder with `status: finished` and no change of the tree in the role thread refuses NO_CHANGES — a change of the implementation file alone does not count', async () => {
+    await snapshotBefore(builderPin);
+    const { client } = await connect(w, builderPin, 'thread-b');
+    // The loop's own file moving is not the builder's change.
+    const file = readImplementationFile(w.root, 'v1-to-v2')!;
+    file.waves[1]!.units[0]!.portions[1]!.status = 'pending';
+    file.decisions.push({ at: { wave: 'w2', unit: 'u2' }, reason: 'gate', question: 'q', answer: 'a', answeredAt: '2026-11-25T11:00:00Z', answeredBy: 'user' });
+    writeImplementationFile(w.root, file);
+
+    const r = await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('NO_CHANGES');
+    expect(r.body.hint).toContain('confirmNoChanges: true');
+    expect(w.results.has('thread-b')).toBe(false);
+
+    // `stopped-early` is not refused; a change made in the thread lifts the refusal.
+    const { client: other } = await connect(w, builderPin, 'thread-c');
+    expect((await call(other, 'submit_result', { result: { status: 'stopped-early' } })).body).toEqual({ accepted: true });
+    expect((await call(client, 'write_code_file', { path: 'src/made.ts', content: 'export const made = 1;\n' })).isError).toBe(false);
+    expect((await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } })).body).toEqual({ accepted: true });
+    expect(w.results.take('thread-b')).toEqual({ role: 'builder', status: 'finished', deviations: [] });
+  });
+
+  it('[ac:ac-submit-result-buildera-bez-zmian-drze-2] submit_result of a builder with no change of the tree in the role thread and `confirmNoChanges: true` is accepted', async () => {
+    await snapshotBefore(builderPin);
+    const { client } = await connect(w, builderPin, 'thread-b');
+    expect((await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } })).body.code).toBe('NO_CHANGES');
+    const r = await call(client, 'submit_result', { result: { status: 'finished', deviations: [] }, confirmNoChanges: true });
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({ accepted: true });
+    expect(w.results.take('thread-b')).toEqual({ role: 'builder', status: 'finished', deviations: [] });
   });
 });

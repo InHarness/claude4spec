@@ -1,5 +1,5 @@
 {
-  "iteration": 36,
+  "iteration": 41,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -82,7 +82,7 @@
       "units": [
         "u9-builder-role-posture"
       ],
-      "startCommit": null
+      "startCommit": "252e9647f051e5d4ae93e48106ce57c524acc0be"
     }
   ],
   "units": [
@@ -1816,15 +1816,54 @@
       ],
       "jobs": [],
       "wave": 4,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u9-builder-role-posture/p1-l15-l17",
+          "layers": [
+            "M65 implementation-tools MCP server",
+            "L15",
+            "L16",
+            "L17"
+          ],
+          "slugs": [
+            "implementation-tools-get-unit-diff",
+            "implementation-tools-get-dependencies",
+            "implementation-tools-submit-result",
+            "implementation-tools-get-brief",
+            "szablon-interaction-context-brief-implementation",
+            "szablon-tooling-implementation-tools",
+            "m65-requires-m05",
+            "ac-builder-przy-wlaczonym-block-direct-f",
+            "ac-katalog-narzedzi-watku-roli-builder-n",
+            "ac-katalog-narzedzi-watku-roli-builder-n-2",
+            "ac-commit-unitu-nie-uruchamia-hooka-pre",
+            "ac-plik-pasujacy-do-wzorca-z-gitignore-u",
+            "ac-plik-trybu-buildera-skilla-brief-impl",
+            "ac-watek-roli-planner-verifier-albo-revi",
+            "ac-get-dependencies-zwraca-sha-commitu-k",
+            "ac-get-unit-diff-wolane-w-watku-roli-bui",
+            "ac-get-unit-diff-z-stat-true-zwraca-file",
+            "ac-get-unit-diff-po-move-code-file-pokaz",
+            "ac-get-unit-diff-ponad-budzet-zwraca-tru",
+            "ac-submit-result-buildera-bez-zmian-drze",
+            "ac-submit-result-buildera-bez-zmian-drze-2"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "a2cfb63770a80464e3d356c1daea580c25e3d1ef",
+      "baseCommit": "252e9647f051e5d4ae93e48106ce57c524acc0be",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 2
+      },
+      "lastBlocking": 0
     }
   ],
   "entityTypes": [

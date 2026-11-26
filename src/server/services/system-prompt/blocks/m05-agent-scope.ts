@@ -139,13 +139,7 @@ export const M05_PROMPT_BLOCKS: readonly PromptBlock[] = [
     // A path scope is a contract about where you may reach, fixed for the
     // thread, not a fact about this turn.
     name: 'agent_path_scope',
-    // 2.1.103 (M65 `8042q158`): a position may name the pin role it exists for
-    // (`onlyPinRole`) — a state of the thread (its implementation pin), not a
-    // context type. Without the option the block renders as before.
-    render: (c, options) => {
-      if (typeof options?.onlyPinRole === 'string' && c.implementationPin?.role !== options.onlyPinRole) return null;
-      return c.agentPathScope ? buildAgentPathScope(c.agentPathScope, c.cwd, c.roots, c.mcpInventory) : null;
-    },
+    render: (c) => (c.agentPathScope ? buildAgentPathScope(c.agentPathScope, c.cwd, c.roots, c.mcpInventory) : null),
   },
   {
     // It answers the question the path scope raises: that block says WHERE the

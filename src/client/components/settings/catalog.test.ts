@@ -302,6 +302,23 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
     expect(note).not.toMatch(/writing style|scaffold/i);
   });
 
+  /**
+   * 2.1.106 (M05 L17 `m26agsec`, Teksty pomocnicze; unit u9): the helper of
+   * "Block direct file access" gives the new reasons to uncheck — code, git and
+   * the c4s CLI — and no longer implementation artifacts.
+   */
+  it('[section:m26agsec] the helper of "Block direct file access" renders the 2.1.106 text: uncheck for code, git and the c4s CLI, not for implementation artifacts', async () => {
+    const block = agentElement('block-direct-file-access');
+    const { BLOCK_DIRECT_FILE_ACCESS_HELPER } = await import('../../chat/settings/agentSettings.js');
+    expect(BLOCK_DIRECT_FILE_ACCESS_HELPER).toBe(
+      'Checked (default): the agent reads and changes the specification only through core operations — it has no file or shell tools. Uncheck only if the agent must work on files outside the specification (code, git, the c4s CLI).',
+    );
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const html = renderToStaticMarkup(block.help as Parameters<typeof renderToStaticMarkup>[0]);
+    expect(html).toContain('Uncheck only if the agent must work on files outside the specification (code, git, the c4s CLI).');
+    expect(html).not.toContain('implementation artifacts');
+  });
+
   it('[ac:ac-m26-sekcja-project-settings-zawiera-2] the Project card has a language dropdown: SUPPORTED_LANGUAGES plus "None" saving null', () => {
     const lang = byAnchor.get('project')!.elements.find((e) => e.id === 'language')!;
     expect(lang.kind).toBe('select');

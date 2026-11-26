@@ -61,10 +61,11 @@ import {
   readImplementationFile,
   writeImplementationFile,
 } from './implementation-file.js';
-import { PENDING_ROLE_RESULTS, type PendingRoleResults, type RoleDeviation, type RoleFinding, type RoleResult } from './role-results.js';
+import { PENDING_ROLE_RESULTS, roleThreadKey, type PendingRoleResults, type RoleDeviation, type RoleFinding, type RoleResult } from './role-results.js';
 import type { PlanDraftWave } from './plan-validator.js';
 import { getSpecProjectBrief, specProjectWrite, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import {
+  CodeGitError,
   commitFiles,
   commitMessage,
   headSha,
@@ -548,7 +549,20 @@ async function step(ctx: RunCtx): Promise<ImplementationRunEnd | null> {
   // step (2) wrote: the gate is not computed (nor asked) a second time.
   const pendingCommit = await interruptedCommit(deps.codeRoot, file, commits);
   if (pendingCommit) {
-    await expectHead(ctx, pendingCommit.baseSha ?? commits[0]?.sha ?? file.baseSha, { wave: waveOf(file, pendingCommit.id).id, unit: pendingCommit.id });
+    // 2.1.106: a failed loop commit waited `unclear-state`; its answer takes the current HEAD as
+    // expected, and the gate its waiting replaced is put back before the retried commit
+    // (ASSUMPTION:dev-1070).
+    const accepted = ctx.acceptState;
+    ctx.acceptState = false;
+    if (!accepted) {
+      await expectHead(ctx, pendingCommit.baseSha ?? commits[0]?.sha ?? file.baseSha, { wave: waveOf(file, pendingCommit.id).id, unit: pendingCommit.id });
+    } else if (!file.waiting && !file.done) {
+      const gate = gateAfter(deps, file, pendingCommit);
+      if (gate) {
+        file.waiting = gate;
+        write(ctx, file);
+      }
+    }
     await fileDeviations(ctx, file, pendingCommit);
     return makeUnitCommit(ctx, file, pendingCommit);
   }
@@ -564,6 +578,16 @@ async function step(ctx: RunCtx): Promise<ImplementationRunEnd | null> {
     if (ctx.acceptState) ctx.acceptState = false;
     else await expectHead(ctx, file.baseSha, { wave: PLAN_UNIT_ID });
     await planStep(ctx, file);
+    return null;
+  }
+
+  if (!commits.some((c) => c.unit === PLAN_UNIT_ID)) {
+    // 2.1.106: the waves are written but the plan's commit failed (`unclear-state`, answered
+    // "commit again"): the plan commit is retried before any unit, so history keeps its
+    // `C4s-Unit: plan` commit and the plan never rides in the first unit's commit.
+    if (ctx.acceptState) ctx.acceptState = false;
+    else await expectHead(ctx, file.baseSha, { wave: PLAN_UNIT_ID });
+    await commitPlan(ctx, file);
     return null;
   }
 
@@ -680,6 +704,25 @@ async function oneThread(
 ): Promise<{ result: RoleResult | null } | { waiting: StepWaiting }> {
   const { deps } = ctx;
   const before = await treeFingerprint(deps.codeRoot);
+  // 2.1.106 (M65 `1zgve19j`): the builder's snapshot from before its thread, without the
+  // implementation file — `submit_result` refuses a `finished` that changed nothing (`NO_CHANGES`).
+  const snapshotKey = roleThreadKey(deps.codeRoot, pin);
+  if (pin.role === 'builder') ctx.results.setSnapshot(snapshotKey, await treeFingerprint(deps.codeRoot, { withoutImplementations: true }));
+  try {
+    return await runThread(ctx, pin, prompt, at, before);
+  } finally {
+    ctx.results.clearSnapshot(snapshotKey);
+  }
+}
+
+async function runThread(
+  ctx: RunCtx,
+  pin: ImplementationPin,
+  prompt: string,
+  at: ImplementationPosition,
+  before: TreeFingerprint,
+): Promise<{ result: RoleResult | null } | { waiting: StepWaiting }> {
+  const { deps } = ctx;
   const title = pin.unitId ? `${pin.role} — ${pin.unitId}${pin.portionId ? ` / ${pin.portionId}` : ''}` : `${pin.role} — ${ctx.id}`;
   const turn = await deps.runTurn({
     thread: { contextType: BRIEF_IMPLEMENTATION_CONTEXT_TYPE, title, implementationPin: pin },
@@ -740,7 +783,13 @@ async function planStep(ctx: RunCtx, file: ImplementationFile): Promise<void> {
   const fresh = read(ctx);
   fresh.waves = skeletonOf(result.waves);
   write(ctx, fresh);
-  await commitFiles(
+  await commitPlan(ctx, fresh);
+}
+
+/** The plan's commit: the implementation file with its waves, `C4s-Unit: plan`. */
+async function commitPlan(ctx: RunCtx, fresh: ImplementationFile): Promise<void> {
+  const at = { wave: PLAN_UNIT_ID };
+  await loopCommit(ctx, at, () => commitFiles(
     ctx.deps.codeRoot,
     commitMessage(
       `Plan of the implementation ${ctx.id}`,
@@ -752,7 +801,21 @@ async function planStep(ctx: RunCtx, file: ImplementationFile): Promise<void> {
     ),
     [ctx.relPath],
     { log: logOf(ctx) },
-  );
+  ));
+}
+
+/**
+ * 2.1.106 (M65 `7x7v80zd`): a loop commit that fails (git hooks are off, so a
+ * lock, a broken repository) ends the step `waiting` `unclear-state`.
+ */
+async function loopCommit(ctx: RunCtx, at: ImplementationPosition, commit: () => Promise<string>): Promise<string> {
+  try {
+    return await commit();
+  } catch (err) {
+    if (!(err instanceof CodeGitError)) throw err;
+    logOf(ctx)('the loop commit failed', err);
+    throw new StepWaiting('unclear-state', at, `the loop's commit failed (${err.message}); the tree is left as it is — take the current tree and HEAD as expected and commit again?`);
+  }
 }
 
 /** The skeleton, written once: every unit `pending`, round 0, no base, every portion `pending`. */
@@ -912,25 +975,32 @@ async function commitUnit(ctx: RunCtx, file: ImplementationFile, unit: Implement
   // (2)
   const units = file.waves.flatMap((w) => w.units);
   const isLast = units[units.length - 1]!.id === unit.id;
-  const wave = waveOf(file, unit.id);
-  const isLastOfWave = wave.units[wave.units.length - 1]!.id === unit.id;
-  const isLastWave = file.waves[file.waves.length - 1]!.id === wave.id;
   unit.status = 'committed';
   unit.findings = [];
   if (isLast) file.done = true;
-  const gate =
-    !isLast && (file.settings.gates === 'unit' || (file.settings.gates === 'wave' && isLastOfWave && !isLastWave));
-  if (gate) {
-    file.waiting = {
-      at: { wave: wave.id, unit: unit.id },
-      since: now(deps).toISOString(),
-      reason: 'gate',
-      question: `Unit '${unit.id}' (${unit.title}) is committed${isLastOfWave ? `, closing wave '${wave.id}'` : ''}. Go on with the next unit?`,
-    };
-  }
+  const gate = gateAfter(deps, file, unit);
+  if (gate) file.waiting = gate;
   write(ctx, file);
   // (3)
   return makeUnitCommit(ctx, file, unit);
+}
+
+/** The gate's `waiting` after `unit`'s commit, or `null` when the settings put no gate there (none after the last unit). */
+function gateAfter(deps: ImplementationLoopDeps, file: ImplementationFile, unit: ImplementationUnit): ImplementationFile['waiting'] {
+  const units = file.waves.flatMap((w) => w.units);
+  const isLast = units[units.length - 1]!.id === unit.id;
+  const wave = waveOf(file, unit.id);
+  const isLastOfWave = wave.units[wave.units.length - 1]!.id === unit.id;
+  const isLastWave = file.waves[file.waves.length - 1]!.id === wave.id;
+  const gate =
+    !isLast && (file.settings.gates === 'unit' || (file.settings.gates === 'wave' && isLastOfWave && !isLastWave));
+  if (!gate) return null;
+  return {
+    at: { wave: wave.id, unit: unit.id },
+    since: now(deps).toISOString(),
+    reason: 'gate',
+    question: `Unit '${unit.id}' (${unit.title}) is committed${isLastOfWave ? `, closing wave '${wave.id}'` : ''}. Go on with the next unit?`,
+  };
 }
 
 /**
@@ -948,7 +1018,9 @@ async function makeUnitCommit(ctx: RunCtx, file: ImplementationFile, unit: Imple
     [TRAILER_UNIT, unit.id],
   ];
   if (isLast) trailers.push([TRAILER_DONE, 'true']);
-  await commitFiles(deps.codeRoot, commitMessage(unit.title, [unit.goal, ...verdicts].join('\n\n'), trailers), undefined, { log: logOf(ctx) });
+  await loopCommit(ctx, { wave: waveOf(file, unit.id).id, unit: unit.id }, () =>
+    commitFiles(deps.codeRoot, commitMessage(unit.title, [unit.goal, ...verdicts].join('\n\n'), trailers), undefined, { log: logOf(ctx) }),
+  );
   ctx.memory.verdicts.delete(key);
 
   if (isLast) {

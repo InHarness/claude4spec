@@ -1,0 +1,15 @@
+{
+  "id": "dev-1070",
+  "kind": "missing",
+  "blocking": false,
+  "address": "u9-builder-role-posture/7x7v80zd",
+  "slugs": [
+    "ac-commit-unitu-nie-uruchamia-hooka-pre"
+  ],
+  "text": "M65 `7x7v80zd` (2.1.106): a loop commit that fails ends the step `waiting` `unclear-state`. A unit commit fails after step (2) wrote the file, possibly with a gate's `waiting`, which the `unclear-state` waiting replaces. Not said: what the answered resume does. Assumed: the answer takes the current HEAD as expected, the loop retries the interrupted commit, and puts the replaced gate back before it, so the gate is still asked once after the unit's commit. A failed plan commit waits `unclear-state` too.",
+  "assumption": "ASSUMPTION:dev-1070 — a failed loop commit waits unclear-state; its answered resume retries the commit and restores the gate the waiting replaced.",
+  "unit": "u9-builder-role-posture",
+  "portion": "u9-builder-role-posture/p1-l15-l17",
+  "sent": true,
+  "patchPath": "2-1-103-to-2-1-106-u9-builder-role-posture-7x7v80zd-m65-7x7v80zd-2-1-106-a-loop-commit-that-fails-e.md"
+}

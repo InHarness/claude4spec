@@ -5783,10 +5783,11 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 /**
  * 2.1.103 (unit role-context) — the `brief_implementation` turn (M65 `pj3hrslu`,
  * `iwlvtnj7`, `8042q158`, `rcs4dsha`; M44 `k3gkrn09`): the row mounts
- * `implementation-tools` (the pin's role's tools) and `code-tools`, its built-in
- * groups follow the pin's `role`, the rules body is filled from the pin, and
- * only the builder gets `<agent_path_scope>` — the code root with `.claude4spec/`
- * banned.
+ * `implementation-tools` (the pin's role's tools) and `code-tools`, and the
+ * rules body is filled from the pin.
+ * 2.1.106 (unit u9): no role thread has built-in file tools or a shell, whatever
+ * `agent.disableDirectFilesystemAccess` says; the builder changes code with the
+ * server's code-write tools; no role gets a path scope of its own.
  */
 describe('runAgentTurn — brief_implementation (2.1.103)', () => {
   afterEach(() => {
@@ -5794,12 +5795,16 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     hoisted.pathScopeCapability = null;
   });
 
-  async function roleTurn(role: 'planner' | 'builder' | 'verifier' | 'reviewer', capabilities = ['code-root', 'code-write']) {
+  async function roleTurn(
+    role: 'planner' | 'builder' | 'verifier' | 'reviewer',
+    capabilities = ['code-root', 'code-write'],
+    turnOpts: { blockDirectFs?: boolean; codeRoot?: string } = {},
+  ) {
     hoisted.events = [{ type: 'result', sessionId: `s-${role}` }];
     hoisted.executes = [];
     hoisted.pathScopeCapability = true;
-    // The project lets built-ins through, so what is withheld is the row's alone.
-    hoisted.agent = { disableDirectFilesystemAccess: false };
+    // By default the project lets built-ins through, so what is withheld is the row's alone.
+    hoisted.agent = { disableDirectFilesystemAccess: turnOpts.blockDirectFs ?? false };
     const made = makeDeps();
     const deps = made.deps;
     (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(capabilities);
@@ -5807,8 +5812,9 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     const pin = { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) };
     (deps.chatService as unknown as { getImplementationPin: (id: string) => unknown }).getImplementationPin = () => pin;
     const { buildImplementationToolsServer } = await import('../mcp/implementation-tools.js');
-    const codeRoot = process.cwd();
+    const codeRoot = turnOpts.codeRoot ?? process.cwd();
     const built: string[][] = [];
+    const servers: Array<ReturnType<typeof buildImplementationToolsServer>> = [];
     (deps as { implementationTools?: AgentTurnDeps['implementationTools'] }).implementationTools = {
       codeRoot,
       build: ({ threadId, pin: p }) => {
@@ -5820,6 +5826,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
           sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
         });
         built.push(server.tools.map((t) => t.name));
+        servers.push(server);
         return server;
       },
     };
@@ -5851,6 +5858,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
       prompt: String(opts.systemPrompt),
       servers: Object.keys((opts.mcpServers ?? {}) as Record<string, unknown>),
       built,
+      mounted: servers.at(-1),
       codeRoot,
     };
   }
@@ -5867,6 +5875,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
         'get_my_unit',
         'get_dependencies',
         'get_implementation_overview',
+        'get_unit_diff',
         'submit_result',
         'write_code_file',
         'smart_replace',
@@ -5876,7 +5885,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     }
     // The `<tooling>` line names exactly what the role mounts.
     expect(builder.prompt).toContain(
-      '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, submit_result, write_code_file, smart_replace, move_code_file, delete_code_file</mcp>',
+      '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, get_unit_diff, submit_result, write_code_file, smart_replace, move_code_file, delete_code_file</mcp>',
     );
     const planner = await roleTurn('planner');
     expect(planner.prompt).toContain(
@@ -5894,14 +5903,73 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     expect(without.prompt).not.toContain('<mcp name="implementation-tools"');
   });
 
-  it('[section:iwlvtnj7] [section:k3gkrn09] built-in groups follow the pin\'s role: none taken from the builder, all from planner, verifier and reviewer', async () => {
-    const builder = await roleTurn('builder');
-    expect(builder.opts.disallowedToolGroups).toEqual([]);
-    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+  it('[ac:ac-katalog-narzedzi-watku-roli-builder-n] the tool catalog of a builder role thread holds no built-in file tools — also when the project lets them through', async () => {
+    for (const blockDirectFs of [false, true]) {
+      const builder = await roleTurn('builder', undefined, { blockDirectFs });
+      const groups = builder.opts.disallowedToolGroups as string[];
+      expect(groups, `block=${blockDirectFs}`).toEqual(expect.arrayContaining(['file-read', 'file-write']));
+      // The prompt names no built-in file tool either: no filesystem-access block, no path scope.
+      expect(builder.prompt).not.toContain('<agent_filesystem_access');
+      expect(builder.prompt).not.toContain('<agent_path_scope');
+    }
+  });
+
+  it('[ac:ac-katalog-narzedzi-watku-roli-builder-n-2] the tool catalog of a builder role thread holds no shell — also when the project lets it through', async () => {
+    for (const blockDirectFs of [false, true]) {
+      const builder = await roleTurn('builder', undefined, { blockDirectFs });
+      expect(builder.opts.disallowedToolGroups as string[], `block=${blockDirectFs}`).toContain('shell');
+    }
+  });
+
+  it('[section:pj3hrslu] [section:k3gkrn09] every role withholds every built-in group: one value of the row for all roles', async () => {
+    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
       const turn = await roleTurn(role);
       expect(new Set(turn.opts.disallowedToolGroups as string[]), role).toEqual(
         new Set(['shell', 'file-read', 'file-write', 'web', 'delegation']),
       );
+    }
+  });
+
+  it('[ac:ac-builder-przy-wlaczonym-block-direct-f] with "Block direct file access" on, the builder changes a code file of its portion — through write_code_file of the mounted implementation-tools', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const { execFileSync } = await import('node:child_process');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-builder-blocked-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      git('init', '-q');
+      git('config', 'user.email', 't@example.com');
+      git('config', 'user.name', 't');
+      fs.mkdirSync(path.join(root, 'src'));
+      fs.writeFileSync(path.join(root, 'src', 'portion.ts'), 'export const v = 1;\n');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'base');
+
+      const builder = await roleTurn('builder', undefined, { blockDirectFs: true, codeRoot: root });
+      // The flag holds: the project's groups are withheld …
+      expect(builder.opts.disallowedToolGroups as string[]).toEqual(expect.arrayContaining(['file-read', 'file-write', 'shell']));
+      // … and the turn still mounts the server's code-write tools.
+      expect(builder.servers).toContain('implementation-tools');
+      expect(builder.mounted!.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['write_code_file', 'smart_replace']));
+
+      const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+      const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'builder-blocked-test', version: '0.0.0' });
+      await builder.mounted!.server.connect(serverTransport);
+      await client.connect(clientTransport);
+      try {
+        const res = await client.callTool({
+          name: 'smart_replace',
+          arguments: { path: 'src/portion.ts', textEdits: [{ find: 'export const v = 1;', replaceWith: 'export const v = 2;' }] },
+        });
+        expect(res.isError).not.toBe(true);
+      } finally {
+        await client.close();
+      }
+      expect(fs.readFileSync(path.join(root, 'src', 'portion.ts'), 'utf8')).toBe('export const v = 2;\n');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 
@@ -5911,30 +5979,20 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     expect(builder.prompt).toContain('load_skill_file("brief-implementation", "modes/builder.md")');
     expect(builder.prompt).not.toContain('{role}');
     expect(builder.prompt).not.toContain('{role_write_rule}');
-    expect(builder.prompt).toContain('You change the code of your portion only, inside the code root');
+    expect(builder.prompt).toContain('Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing.');
     const verifier = await roleTurn('verifier');
     expect(verifier.prompt).toContain('You are the verifier of ONE step');
-    expect(verifier.prompt).toContain('You write nothing: no file, no code, no git state.');
+    expect(verifier.prompt).toContain('  - You change no file.\n');
   });
 
-  it('[section:8042q158] only the builder gets <agent_path_scope>: the code root as scope, .claude4spec/ banned; no identity, discovery or plan-mode block', async () => {
-    const builder = await roleTurn('builder');
-    const scope = /^<agent_path_scope>\n[\s\S]*?\n<\/agent_path_scope>$/m.exec(builder.prompt)?.[0] ?? '';
-    expect(scope).toContain(`ALLOWED (you may read/write here): ${builder.codeRoot}`);
-    expect(scope).toContain(path.join(builder.codeRoot, '.claude4spec'));
-    // The hard layer agrees: the code root is writable, `.claude4spec/` denied.
-    const sandbox = (builder.opts.architectureConfig as { claude_sandbox?: { filesystem?: Record<string, string[]> } } | undefined)
-      ?.claude_sandbox?.filesystem;
-    expect(sandbox).toBeDefined();
-    expect(sandbox!.allowWrite).toEqual([builder.codeRoot]);
-    expect(sandbox!.denyWrite).toContain(path.join(builder.codeRoot, '.claude4spec'));
-    expect(sandbox!.denyWrite).not.toContain(builder.codeRoot);
-    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+  it('[section:8042q158] no role gets <agent_path_scope> or <agent_filesystem_access>; no identity, discovery or plan-mode block', async () => {
+    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
       const turn = await roleTurn(role);
       expect(turn.prompt, role).not.toContain('<agent_path_scope');
-    }
-    for (const tag of ['<claude4spec_identity>', '<discovery_and_impact', '<claude4spec_plan_mode']) {
-      expect(builder.prompt).not.toContain(tag);
+      expect(turn.prompt, role).not.toContain('<agent_filesystem_access');
+      for (const tag of ['<claude4spec_identity>', '<discovery_and_impact', '<claude4spec_plan_mode']) {
+        expect(turn.prompt, role).not.toContain(tag);
+      }
     }
   });
 });

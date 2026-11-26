@@ -102,3 +102,24 @@ ac-odmowa-plan-already-exists-przy-creat → src/client/components/ReleasesPage.
 ac-odmowa-plan-conflict-przy-update-plan → src/client/components/ReleasesPage.shadow-plan-proposals.render.test.ts
 m56-requires-m10 → src/client/lib/plan-proposals-api.ts (context: the proposals are brought in only through create_plan / update_plan with the hash guard of the proposal's project; no server path writes plans from a Run or a merge)
 m56-requires-m31 → src/client/lib/plan-proposals-api.ts (context: the write goes to the proposal's project through `specProjectApiBase` = `/api/projects/:id/…`)
+implementation-tools-get-unit-diff → src/server/mcp/implementation-tools.ts (`get_unit_diff`: `stat`, `fromPath`; mounted for builder, verifier, reviewer; diff in src/server/implementations/unit-diff.ts `unitDiff`: `renamed` + `from` also for untracked moves, `additions`/`deletions`, `truncated` + `nextPath`)
+implementation-tools-get-dependencies → src/server/mcp/implementation-tools.ts (`get_dependencies`: `commit` per unit, from src/server/implementations/code-git.ts `unitCommitShas`)
+implementation-tools-submit-result → src/server/mcp/implementation-tools.ts (`submit_result`: `confirmNoChanges`, refusal `NO_CHANGES` against the loop's snapshot — src/server/implementations/role-results.ts `setSnapshot`/`snapshotOf`/`roleThreadKey`, taken in src/server/implementations/implementation-loop.ts `oneThread`, compared by code-git.ts `treeUnchangedSince`)
+implementation-tools-get-brief → src/server/mcp/implementation-tools.ts (`get_brief`, planner only; record text unchanged apart from `logic`)
+szablon-interaction-context-brief-implementation → src/server/services/interaction-rules.ts (`BRIEF_IMPLEMENTATION_RULES_TEMPLATE`, slot `BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT`, variants `BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES`)
+szablon-tooling-implementation-tools → src/server/mcp/implementation-tools.ts (`IMPLEMENTATION_TOOLS_BY_ROLE`, the line composed by the `<tooling>` block; test src/server/services/system-prompt/compositions/brief-implementation.test.ts)
+m65-requires-m05 → src/server/routes/agent-turn.ts (context: the turn's path scope is the resolved one for every role — no builder scope; the built-in groups come from the row alone, `rowBuiltinGroups(ctx)`)
+ac-builder-przy-wlaczonym-block-direct-f → src/server/routes/agent-turn.test.ts
+ac-katalog-narzedzi-watku-roli-builder-n → src/server/routes/agent-turn.test.ts
+ac-katalog-narzedzi-watku-roli-builder-n-2 → src/server/routes/agent-turn.test.ts
+ac-commit-unitu-nie-uruchamia-hooka-pre → src/server/implementations/implementation-loop.test.ts (hooks off in src/server/implementations/code-git.ts `commitFiles`)
+ac-plik-pasujacy-do-wzorca-z-gitignore-u → src/server/implementations/implementation-loop.test.ts
+ac-plik-trybu-buildera-skilla-brief-impl → src/server/services/skill-registry.host.test.ts (mode file in src/server/implementations/brief-implementation-skill.ts)
+ac-watek-roli-planner-verifier-albo-revi → src/server/mcp/implementation-tools.test.ts
+ac-get-dependencies-zwraca-sha-commitu-k → src/server/mcp/implementation-tools.test.ts
+ac-get-unit-diff-wolane-w-watku-roli-bui → src/server/mcp/implementation-tools.test.ts
+ac-get-unit-diff-z-stat-true-zwraca-file → src/server/mcp/implementation-tools.test.ts
+ac-get-unit-diff-po-move-code-file-pokaz → src/server/mcp/implementation-tools.test.ts
+ac-get-unit-diff-ponad-budzet-zwraca-tru → src/server/mcp/implementation-tools.test.ts
+ac-submit-result-buildera-bez-zmian-drze → src/server/mcp/implementation-tools.test.ts
+ac-submit-result-buildera-bez-zmian-drze-2 → src/server/mcp/implementation-tools.test.ts

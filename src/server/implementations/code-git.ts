@@ -41,8 +41,10 @@ export class CodeGitError extends Error {
 async function git(
   codeRoot: string,
   args: string[],
-  opts: { okCodes?: number[]; indexFile?: string } = {},
+  opts: { okCodes?: number[]; indexFile?: string; noHooks?: string } = {},
 ): Promise<{ stdout: string; code: number }> {
+  // 2.1.106 (M65 `7x7v80zd`): `noHooks` — an empty directory — turns every git hook off for this call.
+  if (opts.noHooks) args = ['-c', `core.hooksPath=${opts.noHooks}`, ...args];
   // An inherited `GIT_INDEX_FILE` (a server started from a git hook) never leaks into the repository's own index.
   const { GIT_INDEX_FILE: _inherited, ...env } = process.env;
   try {
@@ -58,7 +60,8 @@ async function git(
       return { stdout: typeof e.stdout === 'string' ? e.stdout : '', code: e.code };
     }
     const stderr = typeof e.stderr === 'string' ? e.stderr.trim() : '';
-    throw new CodeGitError(args, `git ${args[0]} failed: ${stderr || e.message || 'unknown error'}`);
+    const sub = args[0] === '-c' ? args[2] : args[0];
+    throw new CodeGitError(args, `git ${sub} failed: ${stderr || e.message || 'unknown error'}`);
   }
 }
 
@@ -121,10 +124,19 @@ export interface TreeFingerprint {
   status: string;
 }
 
-export async function treeFingerprint(codeRoot: string): Promise<TreeFingerprint> {
+export async function treeFingerprint(
+  codeRoot: string,
+  opts: { withoutImplementations?: boolean } = {},
+): Promise<TreeFingerprint> {
   const [head, entries, top] = await Promise.all([headSha(codeRoot), statusEntries(codeRoot), repoTop(codeRoot)]);
+  let implDir: string | null = null;
+  if (opts.withoutImplementations) {
+    const realRoot = await fs.realpath(codeRoot);
+    implDir = path.relative(top, path.join(realRoot, ...IMPLEMENTATIONS_DIR.split('/'))).split(path.sep).join('/');
+  }
   const lines: string[] = [];
   for (const e of entries) {
+    if (implDir !== null && (e.path === implDir || e.path.startsWith(`${implDir}/`))) continue;
     let digest = '-';
     try {
       const buf = await fs.readFile(path.join(top, e.path));
@@ -135,6 +147,17 @@ export async function treeFingerprint(codeRoot: string): Promise<TreeFingerprint
     lines.push(`${e.xy} ${e.path} ${digest}`);
   }
   return { head, status: lines.sort().join('\n') };
+}
+
+/**
+ * 2.1.106 (M65 `1zgve19j`) — `true` when the tree (without the implementation
+ * file) is as `snapshot` saw it: no tracked or untracked file changed, appeared
+ * or went away since. `snapshot` is a {@link treeFingerprint} taken with
+ * `withoutImplementations`.
+ */
+export async function treeUnchangedSince(codeRoot: string, snapshot: TreeFingerprint): Promise<boolean> {
+  const now = await treeFingerprint(codeRoot, { withoutImplementations: true });
+  return now.status === snapshot.status;
 }
 
 /** One commit of the implementation, found by its trailers. */
@@ -185,7 +208,7 @@ export async function unitCommitShas(codeRoot: string, id: string): Promise<Map<
  * The commit is built in a throw-away index (`GIT_INDEX_FILE`) holding HEAD's
  * tree plus `paths`, so nothing the user staged elsewhere in the repository —
  * outside the code root, before the start or during a gate — enters it, and
- * stays staged. A failed `add` or commit (a hook, a lock) leaves the
+ * stays staged. Git hooks do not run on any of its git calls (2.1.106). A failed `add` or commit (a lock) leaves the
  * repository's index exactly as it was. Only after the commit are `paths`
  * brought in line with the new HEAD in the repository's index, so `git status`
  * shows nothing staged for them. That sync is best-effort: the commit exists
@@ -199,21 +222,41 @@ export async function commitFiles(
   paths: string[] = ['.'],
   opts: { log?: (message: string, err?: unknown) => void } = {},
 ): Promise<string> {
+  // 2.1.106 (M65 `7x7v80zd`): git hooks off — the repository's and the global ones — on every git
+  // call that writes an index or a commit (`read-tree`, both `add`s, `commit`), so neither
+  // `pre-commit` nor `post-index-change` ever runs. The loop runs no code of the tree, and the
+  // builder can write a hook file: `core.hooksPath` points at an empty directory (it overrides the
+  // repository's and the global setting and `.git/hooks/`), and `--no-verify` skips `pre-commit`
+  // and `commit-msg` on top.
+  return withNoHooks(async (noHooks, tmp) => {
+    const indexFile = path.join(tmp, 'index');
+    await seedHeadIndex(codeRoot, indexFile, noHooks);
+    // `add` without `--force`: a file matching `.gitignore` never enters the unit's commit.
+    await git(codeRoot, ['add', '-A', '--', ...paths], { indexFile, noHooks });
+    try {
+      await git(codeRoot, ['commit', '--no-verify', '-q', '-m', message], { indexFile, noHooks });
+    } finally {
+      await fs.rm(indexFile, { force: true });
+    }
+    try {
+      await git(codeRoot, ['add', '-A', '--', ...paths], { noHooks });
+    } catch (err) {
+      opts.log?.('the commit is made, but syncing the repository index with it failed; it is redone before the next tree check', err);
+    }
+    return headSha(codeRoot);
+  });
+}
+
+/** Runs `fn` with an empty directory for `core.hooksPath` (and a scratch directory around it), removed afterwards. */
+async function withNoHooks<T>(fn: (noHooks: string, tmp: string) => Promise<T>): Promise<T> {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-unit-commit-'));
-  const indexFile = path.join(tmp, 'index');
   try {
-    await seedHeadIndex(codeRoot, indexFile);
-    await git(codeRoot, ['add', '-A', '--', ...paths], { indexFile });
-    await git(codeRoot, ['commit', '-q', '-m', message], { indexFile });
+    const noHooks = path.join(tmp, 'no-hooks');
+    await fs.mkdir(noHooks);
+    return await fn(noHooks, tmp);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true });
   }
-  try {
-    await git(codeRoot, ['add', '-A', '--', ...paths]);
-  } catch (err) {
-    opts.log?.('the commit is made, but syncing the repository index with it failed; it is redone before the next tree check', err);
-  }
-  return headSha(codeRoot);
 }
 
 /**
@@ -241,7 +284,8 @@ export async function syncIndexAfterLoopCommit(codeRoot: string, log?: (message:
       if ((await worktreeBlob(codeRoot, path.join(top, p))) === (await headBlob(codeRoot, p))) stale.push(p);
     }
     if (stale.length === 0) return;
-    await git(codeRoot, ['add', '-A', '--', ...stale.map((p) => `:(top,literal)${p}`)]);
+    // git hooks off, as in `commitFiles`: this `add` writes the repository's index.
+    await withNoHooks((noHooks) => git(codeRoot, ['add', '-A', '--', ...stale.map((p) => `:(top,literal)${p}`)], { noHooks }));
   } catch (err) {
     log?.('syncing the repository index with the last loop commit failed', err);
   }
@@ -269,16 +313,16 @@ async function worktreeBlob(codeRoot: string, abs: string): Promise<string | nul
  * match HEAD (and drops whatever is staged); without a usable copy a plain
  * `read-tree` gives the same entries without the cache.
  */
-async function seedHeadIndex(codeRoot: string, indexFile: string): Promise<void> {
+async function seedHeadIndex(codeRoot: string, indexFile: string, noHooks: string): Promise<void> {
   const repoIndex = (await git(codeRoot, ['rev-parse', '--path-format=absolute', '--git-path', 'index'])).stdout.trim();
   try {
     await fs.copyFile(repoIndex, indexFile);
-    await git(codeRoot, ['read-tree', '-m', 'HEAD'], { indexFile });
+    await git(codeRoot, ['read-tree', '-m', 'HEAD'], { indexFile, noHooks });
     return;
   } catch {
     await fs.rm(indexFile, { force: true });
   }
-  await git(codeRoot, ['read-tree', 'HEAD'], { indexFile });
+  await git(codeRoot, ['read-tree', 'HEAD'], { indexFile, noHooks });
 }
 
 /** A commit message: the title, a body, and the trailers last. */

@@ -250,8 +250,8 @@ export interface SystemPromptInput {
   /**
    * 2.1.103 (M65 `aj9u2eyh`, `rcs4dsha`, `8042q158`): the thread's implementation
    * pin (`chat_thread.implementation_pin`), or `null`/absent. Its `role` decides
-   * the `{role}` of the rules body (filled by the caller into `interactionRules`)
-   * and whether a position marked `onlyPinRole` is emitted.
+   * the `{role}` and the role write rule of the rules body (filled by the caller
+   * into `interactionRules`).
    */
   implementationPin?: ImplementationPin | null;
 }

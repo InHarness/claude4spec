@@ -18,6 +18,15 @@ const BLOCK_KEY = ['agent', 'disableDirectFilesystemAccess'] as const;
 const blockDirectFs = ({ draft }: ElementContext) => (draft.get(BLOCK_KEY) as boolean | undefined) ?? true;
 
 /**
+ * 2.1.106 (M05 L17 `m26agsec`, Teksty pomocnicze) — the helper of "Block direct
+ * file access", verbatim: the reasons to uncheck are code, git and the c4s CLI.
+ * A brief implementation is not one of them: it changes code with the
+ * implementation-tools server, so it works with the box checked (M05 `25mntsy2`).
+ */
+export const BLOCK_DIRECT_FILE_ACCESS_HELPER =
+  'Checked (default): the agent reads and changes the specification only through core operations — it has no file or shell tools. Uncheck only if the agent must work on files outside the specification (code, git, the c4s CLI).';
+
+/**
  * The regression note of "Block direct file access" (M05 L17 `m26agsec`): what
  * stops working while the flag is checked. 2.1.9: scaffolding a writing style is
  * no longer on it — it writes through `update_skill_file`, which the flag does
@@ -69,10 +78,8 @@ export const AGENT_SETTINGS: SettingsContribution = {
       label: 'Block direct file access',
       help: (
         <>
-          Checked (default): the agent reads and changes the specification through core operations only — it has no
-          file or shell tools. Uncheck only if the agent should work on files outside the specification (code,
-          implementation artifacts). Changing it ends the ability to resume existing conversations — they will need
-          to be started anew.
+          {BLOCK_DIRECT_FILE_ACCESS_HELPER} Changing it ends the ability to resume existing conversations — they will
+          need to be started anew.
           <span className="block mt-1" data-testid="file-access-regression-note">
             {FILE_ACCESS_REGRESSION_NOTE}
           </span>

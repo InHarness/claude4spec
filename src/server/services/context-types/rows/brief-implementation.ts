@@ -1,5 +1,5 @@
 /**
- * 2.1.103 (M65 `pj3hrslu`) — the `brief_implementation` row, contributed by the
+ * 2.1.103, 2.1.106 (M65 `pj3hrslu`) — the `brief_implementation` row, contributed by the
  * brief implementation module, its sole owner (first posture of L15). M65
  * requires the capability `code-write` (`MODULE_REQUIREMENTS.M65`); the row's
  * `Wymaga możliwości` cell is empty, so it inherits that requirement and the
@@ -13,14 +13,14 @@
  *   per the pin's role (`IMPLEMENTATION_TOOLS_BY_ROLE`).
  * - `Postura: niedostępna` — the loop decides the step, so a role thread has
  *   nothing to plan.
- * - `Grupy wbudowane` — the one value with two postures, chosen by the pin's
- *   `role` (M44 `k3gkrn09`): `wszystkie` for planner, verifier and reviewer
- *   (they read code through the code-root reads, M65 `iwlvtnj7`), `—` for the
- *   builder, the only role that writes code. The row only tightens: a group the
- *   project setting denies stays denied for the builder too.
- * - `Klasy operacji: read`; `Subagent: —`; `Zadania w tle: wyłączone` — the
- *   loop waits for the end of the turn, and a background task would outlive
- *   the step.
+ * - `Grupy wbudowane: wszystkie` — for every role (2.1.106): code is read with
+ *   the code-root reads and changed with the builder's code-write tools of
+ *   `implementation-tools`; built-in tools would depend on the project setting
+ *   and bring a shell the implementation never runs.
+ * - `Klasy operacji: read` — it does not cut the builder's code-write tools,
+ *   which have no operation record (M44 `3f5ej79s`, M65 `g6kq8zug`).
+ * - `Subagent: —`; `Zadania w tle: wyłączone` — the loop waits for the end of
+ *   the turn, and a background task would outlive the step.
  * - `Reguły domenowe` — M65 `mn0svltc`, rendered as the template
  *   `szablon-interaction-context-brief-implementation` filled from the pin.
  * - `Kompozycja: własna` — M65 `8042q158` (`compositions/brief-implementation.ts`).
@@ -44,7 +44,7 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   servers: ['implementation-tools', 'code-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the implementation loop decides the step, so a role thread has nothing to plan' },
-  builtinGroups: { byPinRole: { planner: 'all', builder: 'none', verifier: 'all', reviewer: 'all' } },
+  builtinGroups: 'all',
   operationClasses: ['read'],
   subagent: null,
   backgroundTasks: 'disabled',

@@ -64,6 +64,25 @@ describe('the host skill source (M37 2.1.103)', () => {
     expect(fs.existsSync(path.join(dir, '.claude'))).toBe(false);
   });
 
+  /**
+   * 2.1.106 (M65 `1zgve19j`, `iwlvtnj7`; unit u9): the builder's mode file names
+   * only its role's code-write tools for changing code, and mentions neither a
+   * shell nor a built-in tool of the agent library.
+   */
+  it('[ac:ac-plik-trybu-buildera-skilla-brief-impl] the builder mode file of the brief-implementation skill names no built-in tool', () => {
+    registerBriefImplementationSkill(registry);
+    const builder = registry.resolve(BRIEF_IMPLEMENTATION_SKILL_SLUG).files[roleModeFile('builder')]!.content;
+    const BUILT_IN_TOOLS = [
+      'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS',
+      'Bash', 'BashOutput', 'KillShell', 'KillBash', 'WebFetch', 'WebSearch', 'Task', 'TodoWrite', 'Skill', 'Monitor',
+    ];
+    for (const tool of BUILT_IN_TOOLS) expect(builder, tool).not.toMatch(new RegExp(`\\b${tool}\\b`));
+    // No shell, by any name.
+    expect(builder).not.toMatch(/\b(shell|bash|terminal|command line)\b/i);
+    // What it does name for changing code: the four code-write tools of its role.
+    for (const tool of ['smart_replace', 'write_code_file', 'move_code_file', 'delete_code_file']) expect(builder).toContain(tool);
+  });
+
   it('[section:ddj327uy] contextTypes of a host entry come from the declaration in code: [brief_implementation]', () => {
     registerBriefImplementationSkill(registry);
     const entry = registry.list().find((m) => m.slug === BRIEF_IMPLEMENTATION_SKILL_SLUG)!;

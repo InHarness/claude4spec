@@ -170,13 +170,18 @@ No chaining:
   - Reading the declared specification projects is not a consultation chain.`;
 
 /**
- * 2.1.103 (M65 `rcs4dsha`, `mn0svltc`) — the body of `<interaction_context
- * type="brief_implementation">`, code-snippet
+ * 2.1.103, 2.1.106 (M65 `rcs4dsha`, `mn0svltc`) — the body of
+ * `<interaction_context type="brief_implementation">`, code-snippet
  * `szablon-interaction-context-brief-implementation` verbatim. It is a template:
- * `{role}` and `{role_write_rule}` come from the pin of the role thread
+ * `{role}` and the variant of the role write rule (the
+ * {@link BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT} line — one for the builder,
+ * one for the other roles) come from the `role` field of the role thread's pin
  * (`chat_thread.implementation_pin`), filled per turn by
  * {@link briefImplementationRules}. The rules of each role are M65 `mn0svltc`.
  */
+export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT =
+  '{role_write_rule, by the role of the pin: builder → "Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need."; planner, verifier, reviewer → "You change no file."}';
+
 export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are the {role} of ONE step of a brief implementation run by c4s. The implementation loop, not you, decides what happens next, writes the implementation file and commits.
 
 Your step:
@@ -190,29 +195,26 @@ Your result:
 
 Turn invariant:
   - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.
-  - {role_write_rule}
+  - ${BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT}
   - Leave the working tree as it is when you finish; never revert changes you did not make.`;
 
-/**
- * 2.1.103 (M65 `mn0svltc`) — the role's write rule, the `{role_write_rule}` line
- * of the template. Only the builder changes code ("role inne niż builder
- * niczego nie zapisują"); every role leaves the working tree as it is and never
- * commits (the template's own lines).
- * ASSUMPTION:brief-implementation-role-write-rule — the specification names the
- * rule ("reguła zapisu roli pochodzi z przypięcia") but not its wording; the
- * wording below is the implementer's, built from `mn0svltc`.
- */
+/** The builder's variant of the role write rule, verbatim from the template's slot. */
+export const BRIEF_IMPLEMENTATION_BUILDER_WRITE_RULE =
+  'Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need.';
+/** The variant of the role write rule for planner, verifier and reviewer, verbatim from the template's slot. */
+export const BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE = 'You change no file.';
+
+/** 2.1.106 (M65 `rcs4dsha`) — the role write rule by the pin's role: the builder's variant, or the other roles'. */
 export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES: Readonly<Record<ImplementationRole, string>> = {
-  planner: 'You write nothing: no file, no code, no git state. Your plan reaches the loop only through submit_result.',
-  builder:
-    'You change the code of your portion only, inside the code root; in a fix round, the code of the whole unit, by the open findings. Deviations from the brief go into your result, by kind and description.',
-  verifier: 'You write nothing: no file, no code, no git state. You read the unit diff and the code and judge them.',
-  reviewer: 'You write nothing: no file, no code, no git state. You read the unit diff and the code and judge them.',
+  planner: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
+  builder: BRIEF_IMPLEMENTATION_BUILDER_WRITE_RULE,
+  verifier: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
+  reviewer: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
 };
 
 /** The body of one role thread's `<interaction_context>`: the template filled from the pin's role. */
 export function briefImplementationRules(role: ImplementationRole): string {
-  return BRIEF_IMPLEMENTATION_RULES_TEMPLATE.replaceAll('{role_write_rule}', BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES[role]).replaceAll(
+  return BRIEF_IMPLEMENTATION_RULES_TEMPLATE.replaceAll(BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT, BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES[role]).replaceAll(
     '{role}',
     role,
   );

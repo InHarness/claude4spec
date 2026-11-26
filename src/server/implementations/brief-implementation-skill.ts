@@ -11,6 +11,10 @@
  * carried by the host's own source (`host`), which no plugin and no project
  * can edit, and is listed only in `brief_implementation` turns.
  *
+ * 2.1.106 (M65 `1zgve19j`, `iwlvtnj7`): the builder's mode file names only
+ * the code-write tools of its role for changing code, and mentions neither a
+ * shell nor a built-in tool.
+ *
  * ASSUMPTION:brief-implementation-skill-wording — the specification fixes the
  * package's shape (slug, mode files per role, `contextTypes`) and each role's
  * duties (M65 `mn0svltc`), not the wording of the files; the text below is
@@ -63,13 +67,16 @@ You write nothing: no file, no code, no git state.
 
 Change the code of your portion so that the unit's goal and criteria hold.
 
-1. Read your unit with get_my_unit: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
-2. Read what the units you depend on delivered with get_dependencies, and the specification only where \`read\` points.
-3. Change the code inside the code root. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit.
-4. Use the static analysis the environment gives you. Do not run tests.
-5. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description.
+1. Take your unit from get_my_unit: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
+2. Learn what the units you depend on delivered from get_dependencies (a committed unit carries the SHA of its commit), and look into the specification only where \`read\` points.
+3. Look at the code with the code reads of code-tools (get_code_file, search_code and the others listed in <tooling>).
+4. Change the code inside the code root only with smart_replace, write_code_file, move_code_file and delete_code_file. Prefer smart_replace over rewriting a whole file. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit.
+5. Check a refusal before retrying: it says what to do next and carries the data you need (the current hash, where a match diverged, the nearest paths).
+6. Check what you changed with get_unit_diff — \`stat: true\` first for the list of files.
+7. You run nothing: the implementation is static — no tests, no builds, no installs. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
+8. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
 
-Leave the working tree as it is: no commit, no amend, no reset, no checkout, no stash, nothing under .claude4spec/.
+Leave the working tree as it is: no commit and nothing under .claude4spec/.
 `,
   verifier: `# Mode: verifier
 

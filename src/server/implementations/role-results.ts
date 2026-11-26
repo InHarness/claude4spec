@@ -8,11 +8,14 @@
  * The result is handed to the loop in the server's memory; nothing here writes
  * the implementation file — only the loop does.
  */
+import path from 'node:path';
 import {
   IMPLEMENTATION_DEVIATION_KINDS,
   type ImplementationDeviationKind,
+  type ImplementationPin,
   type ImplementationRole,
 } from '../../shared/implementations.js';
+import type { TreeFingerprint } from './code-git.js';
 import { DomainError } from '../services/tags.js';
 import {
   asObject,
@@ -145,6 +148,28 @@ export const RESULT_ALREADY_SUBMITTED = 'RESULT_ALREADY_SUBMITTED';
  */
 export class PendingRoleResults {
   private readonly pending = new Map<string, RoleResult>();
+  private readonly snapshots = new Map<string, TreeFingerprint>();
+
+  /**
+   * 2.1.106 (M65 `1zgve19j`) — the loop's snapshot of the tree from before a
+   * role thread (without the implementation file), held while the thread runs,
+   * so `submit_result` can tell a builder's `finished` that changed nothing.
+   * Keyed by the role thread's pin in its code root ({@link roleThreadKey}):
+   * the loop takes it before the thread exists, and one loop runs per tree.
+   */
+  setSnapshot(key: string, snapshot: TreeFingerprint): void {
+    this.snapshots.set(key, snapshot);
+  }
+
+  /** The snapshot of the role thread pinned as `key`; `undefined` outside a loop's step. */
+  snapshotOf(key: string): TreeFingerprint | undefined {
+    return this.snapshots.get(key);
+  }
+
+  /** Drops the snapshot once the role thread's step is over. */
+  clearSnapshot(key: string): void {
+    this.snapshots.delete(key);
+  }
 
   /** Hands `result` to the loop. A thread whose result has not been taken yet refuses `RESULT_ALREADY_SUBMITTED`. */
   submit(threadId: string, result: RoleResult): void {
@@ -178,3 +203,8 @@ export class PendingRoleResults {
 
 /** The process's store — the one the role tools submit to and the loop takes from. */
 export const PENDING_ROLE_RESULTS = new PendingRoleResults();
+
+/** The key of a role thread's snapshot: its code root and its pin. */
+export function roleThreadKey(codeRoot: string, pin: ImplementationPin): string {
+  return [path.resolve(codeRoot), pin.implementationPath, pin.role, pin.unitId ?? '', pin.portionId ?? ''].join('\0');
+}
