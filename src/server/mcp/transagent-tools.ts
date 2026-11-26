@@ -53,6 +53,7 @@ import { ResumeConfigLockedError, TRANSAGENT_CONTEXT_TYPES, type TransagentConte
 import { DomainError } from '../services/tags.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
 import { moduleMounted } from '../project-types/module-requirements.js';
+import { REASONING_LEVELS, type ReasoningLevel } from '../../core/agent/models.js';
 
 /** Tool name as the SDK reports it (`mcp__<server>__<tool>`) — used by the
  *  agent-turn loop to correlate the tool_use event with the dispatcher. */
@@ -133,6 +134,10 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '`planMode: true` opens a freshly spawned child in plan mode (read-only builtins) — a top-level',
       'field, NOT a payload key. It is NOT inherited: omit it and the child runs unrestricted even if',
       'YOU are in plan mode.',
+      '`model` (an alias) and `effort` (off | low | medium | high | max) set the model and reasoning',
+      "level of a freshly spawned child. Omit them and the child runs on the server's defaults — NOT",
+      'on your model or level. On a continuation omit them: the banka keeps its own, and a different',
+      'value is refused with RESUME_CONFIG_LOCKED. `off` is refused for an adaptive-only model.',
       'On failure the tool_result is `isError` with a flat `{ error, code }`. Codes:',
       '  - ABORTED / IDLE_TIMEOUT / TIMEOUT / AGENT_UNAVAILABLE / AGENT_ERROR — the CHILD turn ended',
       '    that way. ABORTED means a human stopped it; IDLE_TIMEOUT means the child went silent past',
@@ -143,7 +148,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       "    without payload.patchPath (when spawning), a contextType='chat' payload.planPath that names",
       '    no existing plan (or is not a string), a `threadId` of a top-level thread (not a banka), or',
       "    a contextType that differs from the banka's, or a contextType this project's context type",
-      '    registry does not have (e.g. brief / patch in a project without briefs) — refused before',
+      '    registry does not have (e.g. brief / patch in a project without briefs), a `model` outside',
+      "    the server's selectable list, or `effort: 'off'` for an adaptive-only model — refused before",
       '    anything is created.',
       '  - STREAM_IN_PROGRESS — a turn is already resuming that banka\'s session; the call is not',
       '    queued. Retry once it has finished.',
@@ -174,6 +180,22 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
           'Ignored on continuation, where the new child takes plan mode from the referenced banka, and never inherited from the parent thread. ' +
             'For a context type whose plan posture is unavailable, `planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`.',
         ),
+      model: z
+        .string()
+        .optional()
+        .describe(
+          "Model alias for the child's turn. On a fresh banka: this value, or the server's default model when omitted — never the parent thread's model. " +
+            "On a continuation the model comes from the referenced banka; omit it there, because a value different from the banka's is refused with `RESUME_CONFIG_LOCKED`. " +
+            "An alias outside the server's selectable list is refused.",
+        ),
+      effort: z
+        .enum(REASONING_LEVELS)
+        .optional()
+        .describe(
+          "Reasoning level for the child's turn. On a fresh banka: this value, or the server's default level when omitted — never the parent thread's level. " +
+            "On a continuation the level comes from the referenced banka; omit it there, because a value different from the banka's is refused with `RESUME_CONFIG_LOCKED`. " +
+            '`off` is an explicit value — a turn without thinking — and is refused for an adaptive-only model.',
+        ),
       threadId: z
         .string()
         .optional()
@@ -193,6 +215,8 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
               : undefined,
           planMode: input.planMode === true,
           threadId: typeof input.threadId === 'string' ? input.threadId : undefined,
+          ...(typeof input.model === 'string' ? { model: input.model } : {}),
+          ...(typeof input.effort === 'string' ? { effort: input.effort as ReasoningLevel } : {}),
         });
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(result) }],

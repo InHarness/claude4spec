@@ -26,9 +26,16 @@
  * `tool_use(runTransagent)` blocks of one assistant message concurrently.
  *
  * Built per chat request in `agent-turn.ts` with the parent's `model` /
- * `architectureConfig` (so the child inherits credentials + model) and a
- * `runTurn` callback bound to the same `AgentTurnDeps` (injected to avoid a
- * value-level import cycle with agent-turn.ts).
+ * `architectureConfig` (the child inherits credentials and the server-driven
+ * fields from it) and a `runTurn` callback bound to the same `AgentTurnDeps`
+ * (injected to avoid a value-level import cycle with agent-turn.ts).
+ *
+ * 2.1.108 (M46, mcp-tool `transagent-tools-runtransagent`): the child's MODEL and
+ * REASONING LEVEL are never the parent's. A fresh banka runs on the call's
+ * `model` / `effort`, or on the server's defaults when omitted; a continuation
+ * runs on the referenced banka's turn-1 values, and an explicit value different
+ * from them is `RESUME_CONFIG_LOCKED` before any row is founded. Both go through
+ * the server's one resolution path (`routes/reasoning.ts`).
  */
 
 import { nanoid } from 'nanoid';
@@ -48,6 +55,9 @@ import type {
 import { DomainError } from './tags.js';
 import { assertPlanModeAvailable } from './context-types/registry.js';
 import { checkResumeConfigLock, isSessionInFlight, type ResumeConfigLockError } from '../routes/resume-lock.js';
+import { checkSelectableModel } from '../routes/models.js';
+import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from '../routes/reasoning.js';
+import type { ReasoningLevel } from '../../core/agent/models.js';
 
 /** The `contextType` values `runTransagent` knows (mcp-tool `transagent-tools-runtransagent`). */
 export const TRANSAGENT_CONTEXT_TYPES = ['brief', 'chat', 'patch'] as const;
@@ -108,6 +118,25 @@ export interface TransagentRunInput {
    * row is untouched.
    */
   threadId?: string;
+  /**
+   * 2.1.108: model alias of the child's turn. Fresh banka: this value, or the
+   * server's default model when omitted — never the parent's. Continuation: omit
+   * it; the banka's turn-1 model is used, and a different value is
+   * `RESUME_CONFIG_LOCKED`.
+   */
+  model?: string;
+  /**
+   * 2.1.108: reasoning level of the child's turn, with the same rules as `model`
+   * (the server's default level on a fresh banka, the banka's turn-1 level on a
+   * continuation). `off` is refused for an adaptive-only model.
+   */
+  effort?: ReasoningLevel;
+}
+
+/** 2.1.108: the model and adapter config the child turn runs with. */
+interface ChildTurnConfig {
+  model: Model;
+  architectureConfig: Record<string, unknown>;
 }
 
 /**
@@ -129,9 +158,16 @@ export interface TransagentRunResult {
 }
 
 export interface TransagentDispatcherOpts {
-  /** Parent turn's model — the child inherits it. */
+  /**
+   * Parent turn's model. 2.1.108: NOT inherited by the child — kept only for the
+   * callers that build the dispatcher from the parent turn.
+   */
   model: Model;
-  /** Parent turn's architectureConfig (carries custom_env / credentials). */
+  /**
+   * Parent turn's architectureConfig (carries custom_env / credentials and the
+   * server-driven preset). 2.1.108: its reasoning fields are dropped for the
+   * child, whose level is resolved on its own.
+   */
   architectureConfig: Record<string, unknown>;
   /**
    * Resolves the parent's `tool_use(runTransagent)` id (fed race-free by the
@@ -257,13 +293,16 @@ export class TransagentDispatcher {
     //    exactly one row (its panel shows exactly the work it ordered, and the
     //    caller's abort / delete always cascades to it).
     let child: ChatThread;
+    let turnConfig: ChildTurnConfig;
     if (input.threadId) {
       //    Continuation: validated first — every refusal lands BEFORE the INSERT,
       //    so a refused call leaves no row behind. Then the new row takes the
       //    referenced banka's binding, plan mode, config snapshot and session;
       //    `input.payload` and `input.planMode` are ignored, and the referenced
       //    row is only read, never updated.
-      const banka = await this.validateContinuation(input.threadId, contextType);
+      const validated = await this.validateContinuation(input, contextType);
+      const banka = validated.banka;
+      turnConfig = validated.turnConfig;
       child = this.deps.chatService.createContinuationThread(banka.id, {
         parentThreadId,
         spawnedByToolUseId: toolUseId,
@@ -284,6 +323,10 @@ export class TransagentDispatcher {
       // `niedostępna`, `planMode: true` is `PLAN_MODE_UNAVAILABLE` — refused here,
       // before the per-context branching founds anything (no brief file, no row).
       assertPlanModeAvailable(contextType, input.planMode);
+      // 2.1.108: model and level of a fresh banka — the call's, or the server's
+      // defaults; never the parent's. Refused here (`VALIDATION` → `INVALID_ARGS`),
+      // before anything is founded.
+      turnConfig = this.resolveChildTurnConfig(input, null);
       const generic: GenericThreadColumns = {
         parentThreadId,
         spawnedByToolUseId: toolUseId,
@@ -320,8 +363,8 @@ export class TransagentDispatcher {
       const result = await this.opts.runTurn({
         thread: child,
         prompt: message,
-        model: this.opts.model,
-        architectureConfig: this.opts.architectureConfig,
+        model: turnConfig.model,
+        architectureConfig: turnConfig.architectureConfig,
         requestId: nanoid(12),
         consoleObserver: null,
         onEvent: () => {},
@@ -400,12 +443,15 @@ export class TransagentDispatcher {
    *      read from the live-adapter registry. Not queued: a queue would eat the
    *      parent's idle-clock margin.
    *   5. the turn's config matches the banka's snapshot (`RESUME_CONFIG_LOCKED`) —
-   *      the third entry point of the shared resume guard.
+   *      the third entry point of the shared resume guard. 2.1.108: the turn's
+   *      model and level are the call's explicit `model` / `effort`, else the
+   *      banka's turn-1 values — so only an explicit different value is refused.
    */
   private async validateContinuation(
-    threadId: string,
+    input: TransagentRunInput,
     contextType: TransagentContextType,
-  ): Promise<ChatThread> {
+  ): Promise<{ banka: ChatThread; turnConfig: ChildTurnConfig }> {
+    const threadId = input.threadId as string;
     const banka = this.deps.chatService.getThreadMeta(threadId);
     if (!banka) throw new DomainError('NOT_FOUND', `banka thread '${threadId}' not found`);
     if (!banka.parentThreadId) {
@@ -440,11 +486,14 @@ export class TransagentDispatcher {
       );
     }
 
+    const snapshotJson = this.deps.chatService.getInitialArchitectureConfig(banka.id);
+    const lastSessionId = banka.lastSessionId ?? null;
+    const turnConfig = this.resolveChildTurnConfig(input, { snapshotJson, lastSessionId });
     const lock = checkResumeConfigLock({
-      snapshotJson: this.deps.chatService.getInitialArchitectureConfig(banka.id),
-      lastSessionId: banka.lastSessionId ?? null,
-      model: this.opts.model,
-      architectureConfig: this.opts.architectureConfig,
+      snapshotJson,
+      lastSessionId,
+      model: turnConfig.model,
+      architectureConfig: turnConfig.architectureConfig,
       cwd: this.deps.cwd,
       roots: this.deps.roots,
       capabilities: this.deps.capabilities,
@@ -460,7 +509,45 @@ export class TransagentDispatcher {
       );
     }
 
-    return banka;
+    return { banka, turnConfig };
+  }
+
+  /**
+   * 2.1.108 (M46, M05 `rwyp2283`) — the child turn's model and adapter config,
+   * through the server's one resolution path, never from the parent:
+   *
+   * - fresh banka (`resume` null): the call's `model`, else `DEFAULT_MODEL`,
+   *   checked against the selectable list; the call's `effort`, else
+   *   `DEFAULT_EFFORT`, mapped by the shared recipe (`off` refused for an
+   *   adaptive-only model);
+   * - continuation: an absent value is the banka's turn-1 value from its
+   *   snapshot; an explicit one is taken as given and the resume guard compares
+   *   it. The selectable check is not repeated here — the turn-1 model is what
+   *   the session runs on, and an explicit other model is refused by the guard.
+   *
+   * The parent's architectureConfig contributes everything except its reasoning
+   * fields (credentials, preset, environment). Refusals are `VALIDATION`.
+   */
+  private resolveChildTurnConfig(
+    input: Pick<TransagentRunInput, 'model' | 'effort'>,
+    resume: { snapshotJson: string | null; lastSessionId: string | null } | null,
+  ): ChildTurnConfig {
+    const snapshotJson = resume?.snapshotJson ?? null;
+    const lastSessionId = resume?.lastSessionId ?? null;
+    const model = resolveTurnModel({ requested: input.model, snapshotJson, lastSessionId });
+    if (!resume) {
+      const notSelectable = checkSelectableModel({ model, snapshotJson: null, lastSessionId: null });
+      if (notSelectable) throw new DomainError('VALIDATION', notSelectable.error.message);
+    }
+    const reasoning = resolveTurnReasoning({ requested: input.effort, model, snapshotJson, lastSessionId });
+    if (!reasoning.ok) throw new DomainError('VALIDATION', reasoning.body.error.message);
+    return {
+      model: model as Model,
+      architectureConfig: {
+        ...stripClientReasoningFields(this.opts.architectureConfig),
+        ...reasoning.config,
+      },
+    };
   }
 
   /**

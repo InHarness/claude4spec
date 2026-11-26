@@ -333,14 +333,35 @@
             {
               "id": "p1-runtransagent",
               "scope": "Narzędzie runTransagent: parametry model i effort, brak dziedziczenia od rodzica, przekazanie odmowy blokady konfiguracji przy kontynuacji bez zakładania wiersza; testy.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "5ed3417763f4f8785c135cc595b0208c1c252ee5",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-model-i-poziom-banki-rozstrzyga-transagentdispatcher-nowa-prywatna-metoda-re.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-model-spoza-listy-wybieralnych-przy-swiezej-bance-konczy-sie-validation-ktor.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-107-to-2-1-108-kontynuacja-bez-model-effort-biegnie-teraz-na-modelu-i-poziomie-banki-z-jej-s.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-schemat-narzedzia-model-to-z-string-optional-a-effort-to-z-enum-reasoni.md"
+            }
+          ]
         },
         {
           "id": "m65-role-reasoning",

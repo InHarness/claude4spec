@@ -246,16 +246,26 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     return { server, tool: server.tools.find((x) => x.name === 'runTransagent') };
   };
 
-  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its five params, mounted only by the chat row of the registry', async () => {
+  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params, mounted only by the chat row of the registry', async () => {
     const { server, tool: t } = tool();
     // A rig without the patch set mounts runTransagent alone; the turn handler
     // also passes `patches`, `briefs` and `plans`, adding `list_patches` / `list_briefs` / `list_plans` (asserted in their own files).
     expect(server.tools.map((x) => x.name)).toEqual(['runTransagent']);
     expect(t).toBeDefined();
 
-    // Params: contextType + message required; payload, planMode, threadId optional.
+    // Params: contextType + message required; payload, planMode, model, effort, threadId optional.
     const shape = t!.inputSchema as Record<string, { isOptional(): boolean; options?: string[] }>;
-    expect(Object.keys(shape).sort()).toEqual(['contextType', 'message', 'payload', 'planMode', 'threadId']);
+    expect(Object.keys(shape).sort()).toEqual([
+      'contextType',
+      'effort',
+      'message',
+      'model',
+      'payload',
+      'planMode',
+      'threadId',
+    ]);
+    // 2.1.108: `effort` is the one set of levels, `off` and `max` included.
+    expect([...(shape.effort!.options ?? [])].sort()).toEqual(['high', 'low', 'max', 'medium', 'off']);
     const required = Object.keys(shape).filter((k) => !shape[k]!.isOptional()).sort();
     expect(required).toEqual(['contextType', 'message']);
     expect([...(shape.contextType!.options ?? [])].sort()).toEqual(['brief', 'chat', 'patch']);
@@ -285,6 +295,50 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     // Declared, not derived: `patch` admits the `turn` class and still does not mount it.
     expect(PROFILES.patch.operationClasses.has('turn')).toBe(true);
     expect(PROFILES.patch.transagentTools).toBe(false);
+  });
+});
+
+/**
+ * 2.1.108 (M46) — `model` and `effort` reach the dispatcher as the caller gave them,
+ * and are absent (not defaulted at this boundary) when omitted: the defaults are the
+ * server's, resolved by the dispatcher, never the parent's.
+ */
+describe('runTransagent — model and effort pass through (2.1.108)', () => {
+  const captured = () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const dispatcher = {
+      run: async (input: Record<string, unknown>) => {
+        calls.push(input);
+        return { threadId: 'c', summary: 's' };
+      },
+    } as unknown as TransagentDispatcher;
+    const server = buildTransagentToolsServer({ parentThreadId: 'parent_1', dispatcher });
+    return { calls, tool: server.tools.find((x) => x.name === 'runTransagent')! };
+  };
+
+  it('[ac:ac-banka-zalozona-z-model-i-effort-biegn] forwards model and effort to the dispatcher', async () => {
+    const { calls, tool } = captured();
+    await tool.handler({ contextType: 'chat', message: 'go', model: 'haiku-4.5', effort: 'high' });
+    expect(calls[0]).toMatchObject({ model: 'haiku-4.5', effort: 'high' });
+  });
+
+  it('[ac:ac-banka-zalozona-bez-model-biegnie-na-m] [ac:ac-banka-zalozona-bez-effort-biegnie-z-p] leaves model and effort absent when omitted', async () => {
+    const { calls, tool } = captured();
+    await tool.handler({ contextType: 'chat', message: 'go' });
+    expect(calls[0]).not.toHaveProperty('model');
+    expect(calls[0]).not.toHaveProperty('effort');
+  });
+
+  it('rejects an effort outside the one set of levels at the schema', () => {
+    const { tool } = captured();
+    const shape = tool.inputSchema as Record<string, { parse(v: unknown): unknown }>;
+    expect(() => shape.effort!.parse('extreme')).toThrow();
+    expect(shape.effort!.parse('off')).toBe('off');
+  });
+
+  it('documents that the child does not inherit the parent\'s model or level', () => {
+    const { tool } = captured();
+    expect(tool.description ?? '').toMatch(/server's defaults — NOT\s+on your model or level/);
   });
 });
 

@@ -12,6 +12,8 @@ import type { AgentTurnDeps, AgentTurnInput } from '../routes/agent-turn.js';
 import { DomainError } from './tags.js';
 import { normalizeResumePathScope, resolveAgentExecutionScope } from './agent-execution-scope.js';
 import { AgentTurnError } from '../../shared/agent-turn.js';
+import { DEFAULT_EFFORT, DEFAULT_MODEL } from '../../core/agent/models.js';
+import { reasoningToArchitectureConfig } from '../routes/reasoning.js';
 
 /**
  * 0.2.30 M05: `runTransagent`'s `planMode` — the generic step of the dispatcher.
@@ -772,9 +774,14 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     return banka.id;
   };
 
-  const makeDispatcher = (
-    opts: { model?: string; toolUseId?: string; capabilities?: ReadonlySet<string> } = {},
-  ): TransagentDispatcher => {
+  type DispatcherOpts = {
+    model?: string;
+    toolUseId?: string;
+    capabilities?: ReadonlySet<string>;
+    architectureConfig?: Record<string, unknown>;
+  };
+
+  const makeDispatcher = (opts: DispatcherOpts = {}): TransagentDispatcher => {
     const artifact = (kind: string) => async (p: string) => {
       if (missingArtifacts.has(p)) throw new DomainError('NOT_FOUND', `${kind} '${p}' not found`);
       return {};
@@ -791,7 +798,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     } as unknown as AgentTurnDeps;
     return new TransagentDispatcher(deps, {
       model: (opts.model ?? 'claude-opus-5') as never,
-      architectureConfig: {},
+      architectureConfig: opts.architectureConfig ?? {},
       takeToolUseId: async () => opts.toolUseId ?? 'tu_cont',
       runTurn: async (input: AgentTurnInput) => {
         turnInputs.push(input);
@@ -804,7 +811,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     parentThreadId: string,
     threadId: string,
     extra: Partial<TransagentRunInput> = {},
-    dispatcherOpts: { model?: string; toolUseId?: string; capabilities?: ReadonlySet<string> } = {},
+    dispatcherOpts: DispatcherOpts = {},
   ) =>
     makeDispatcher(dispatcherOpts).run({
       parentThreadId,
@@ -921,6 +928,102 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     expect(chat.listChildThreads(otherTopLevel).map((c) => c.id)).toEqual([banka]);
   });
 
+  /**
+   * 2.1.108 (M46, mcp-tool `transagent-tools-runtransagent`): the child's model and
+   * level are never the parent's. The parent here runs on haiku with a high level —
+   * both must stay out of the child.
+   */
+  describe('model and effort of the child (2.1.108)', () => {
+    const PARENT = {
+      model: 'haiku-4.5',
+      architectureConfig: { claude_thinking: 'enabled', claude_thinking_budget: 24000, claude_effort: 'high', claude_usePreset: true },
+    };
+    const spawn = (extra: Partial<TransagentRunInput> = {}) =>
+      makeDispatcher(PARENT).run({ parentThreadId: seedCaller(), contextType: 'chat', message: 'go', ...extra });
+
+    it('[ac:ac-banka-zalozona-bez-model-biegnie-na-m] [ac:ac-pierwsza-tura-watku-bez-podanego-mode] a fresh banka without model runs on the default model, not the parent\'s', async () => {
+      await spawn();
+      expect(turnInputs[0]?.model).toBe(DEFAULT_MODEL);
+      expect(turnInputs[0]?.model).not.toBe(PARENT.model);
+    });
+
+    it('[ac:ac-banka-zalozona-bez-effort-biegnie-z-p] a fresh banka without effort runs at medium, not the parent\'s level', async () => {
+      await spawn();
+      expect(DEFAULT_EFFORT).toBe('medium');
+      const cfg = turnInputs[0]!.architectureConfig;
+      const expected = reasoningToArchitectureConfig('medium', DEFAULT_MODEL);
+      expect(cfg).toMatchObject(expected);
+      // No parent reasoning field survives that the medium mapping does not set itself.
+      for (const field of ['claude_thinking', 'claude_thinking_budget', 'claude_effort']) {
+        expect(cfg[field]).toEqual(expected[field]);
+      }
+      // Non-reasoning fields of the parent (preset, credentials) still reach the child.
+      expect(cfg.claude_usePreset).toBe(true);
+    });
+
+    it('[ac:ac-banka-zalozona-z-model-i-effort-biegn] a fresh banka with model and effort runs on them', async () => {
+      await spawn({ model: 'opus-5.5', effort: 'low' });
+      expect(turnInputs[0]?.model).toBe('opus-5.5');
+      const cfg = turnInputs[0]!.architectureConfig;
+      const expected = reasoningToArchitectureConfig('low', 'opus-5.5');
+      for (const field of ['claude_thinking', 'claude_thinking_budget', 'claude_effort']) {
+        expect(cfg[field]).toEqual(expected[field]);
+      }
+    });
+
+    it('refuses a model outside the selectable list on a spawn, founding nothing', async () => {
+      const caller = seedCaller();
+      const before = threadCount();
+      await expect(
+        makeDispatcher(PARENT).run({ parentThreadId: caller, contextType: 'chat', message: 'go', model: 'no-such-model' }),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(threadCount()).toBe(before);
+      expect(turnInputs).toHaveLength(0);
+    });
+
+    it('a continuation without model and effort runs on the banka\'s turn-1 values, not the parent\'s', async () => {
+      const caller = seedCaller();
+      const banka = seedBanka(caller, {
+        snapshot: { model: 'opus-5.5', architectureConfig: { claude_thinking: 'adaptive', claude_effort: 'low' } },
+      });
+      // The parent's reasoning fields only — nothing the banka's snapshot did not record otherwise.
+      await cont(caller, banka, {}, {
+        model: PARENT.model,
+        architectureConfig: { claude_thinking: 'enabled', claude_thinking_budget: 24000, claude_effort: 'high' },
+      });
+      expect(turnInputs[0]?.model).toBe('opus-5.5');
+      expect(turnInputs[0]?.architectureConfig).toMatchObject({ claude_thinking: 'adaptive', claude_effort: 'low' });
+      expect(turnInputs[0]?.architectureConfig.claude_thinking_budget).toBeUndefined();
+    });
+
+    it('[ac:ac-kontynuacja-banki-z-model-roznym-od-m] a continuation with a model different from the banka\'s is RESUME_CONFIG_LOCKED, founding no row', async () => {
+      const caller = seedCaller();
+      const banka = seedBanka(caller, { snapshot: { model: 'opus-5.5', architectureConfig: {} } });
+      const before = threadCount();
+      const err = await cont(caller, banka, { model: 'haiku-4.5' }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'RESUME_CONFIG_LOCKED' });
+      const violations = (err as { violations?: Array<{ path: string }> }).violations;
+      expect(violations?.map((v) => v.path)).toContain('model');
+      expect(threadCount()).toBe(before);
+      expect(turnInputs).toHaveLength(0);
+    });
+
+    it('[ac:ac-kontynuacja-banki-z-model-roznym-od-m] reaches the parent through the tool as isError RESUME_CONFIG_LOCKED', async () => {
+      const caller = seedCaller();
+      const banka = seedBanka(caller, { snapshot: { model: 'opus-5.5', architectureConfig: {} } });
+      const before = threadCount();
+      const server = buildTransagentToolsServer({ parentThreadId: caller, dispatcher: makeDispatcher() });
+      const tool = server.tools.find((t) => t.name === 'runTransagent')!;
+      const res = (await tool.handler({ contextType: 'chat', message: 'go', threadId: banka, model: 'haiku-4.5' })) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(res.isError).toBe(true);
+      expect(JSON.parse(res.content[0]!.text).code).toBe('RESUME_CONFIG_LOCKED');
+      expect(threadCount()).toBe(before);
+    });
+  });
+
   it('brackets the turn with childThreadId = the NEW row', async () => {
     const caller = seedCaller();
     const banka = seedBanka(caller);
@@ -997,7 +1100,8 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
       const banka = seedBanka(caller, { snapshot: { model: 'claude-sonnet-5', architectureConfig: {} } });
       const before = threadCount();
 
-      const err = await cont(caller, banka).catch((e: unknown) => e);
+      // 2.1.108: an omitted model is the banka's own — only an explicit other one is locked.
+      const err = await cont(caller, banka, { model: 'opus-5.5' }).catch((e: unknown) => e);
 
       expect(err).toBeInstanceOf(DomainError);
       expect(err).toMatchObject({ code: 'RESUME_CONFIG_LOCKED' });
@@ -1048,7 +1152,7 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
         code: 'STREAM_IN_PROGRESS',
       });
       activeAdapters.delete(banka);
-      await expect(cont(caller, banka, { contextType: 'patch' })).rejects.toMatchObject({
+      await expect(cont(caller, banka, { contextType: 'patch', model: 'opus-5.5' })).rejects.toMatchObject({
         code: 'RESUME_CONFIG_LOCKED',
       });
 
