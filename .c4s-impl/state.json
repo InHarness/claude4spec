@@ -1,5 +1,5 @@
 {
-  "iteration": 46,
+  "iteration": 47,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -1816,7 +1816,7 @@
       ],
       "jobs": [],
       "wave": 4,
-      "status": "in-progress",
+      "status": "verified",
       "blockedBy": null,
       "portions": [
         {
@@ -1863,7 +1863,7 @@
       "baseCommit": "ee6cea2c9986089e4b59b996962bc65b7ecad529",
       "rounds": {
         "review": 0,
-        "unit": 3
+        "unit": 4
       },
       "lastBlocking": 0
     }
@@ -1930,7 +1930,7 @@
     }
   ],
   "entityParts": [],
-  "systemVerified": false,
+  "systemVerified": true,
   "errors": 0,
   "baselineGreen": true
 }
