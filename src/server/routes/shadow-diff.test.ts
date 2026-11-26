@@ -10,6 +10,7 @@
  * M28 gate uses), so the old-git path never depends on the host's git.
  */
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,6 +29,7 @@ import type { SelfWriteSuppressor } from '../fs/sources.js';
 import { EntityStore } from '../services/entity-store.js';
 import { FileSerializer } from '../services/file-serializer.js';
 import type { FileVersionService } from '../services/file-version.js';
+import { hashContent } from '../services/artifact-content.js';
 import { GitRepoLock, GitService } from '../services/git.js';
 import type { PagesService } from '../services/pages.js';
 import { ReleaseService } from '../services/release.js';
@@ -365,6 +367,219 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(res.status).toBe(200);
       expect(res.body.mode).toBe('merge');
       expect(res.body.shadow.id).toBe(`${RUN}/work`);
+    });
+  });
+
+  describe('2.1.106 (M56 zp99d7b2 / watspjml) — `planProposals`: the plan proposals of the Run handoff, read off the Run record in the shadow tip', () => {
+    const RUN = 'run-prop-0001';
+    const P_BASE = '---\ntitle: P\napplied: false\n---\n# P\n\nThe entry plan.\n';
+    const Q_BASE = '---\ntitle: Q\n---\n# Q\n\nThe base body.\n';
+    const O_BASE = '---\ntitle: O\n---\n# O (other project)\n';
+    const sha256 = (text: string): string => createHash('sha256').update(text, 'utf-8').digest('hex');
+    const create = { projectId: 'app-spec', kind: 'create', title: 'Export to CSV', content: '# Export to CSV\n\nSteps.\n', reason: 'A new plan outside the write boundaries.' };
+    const updateQ = { projectId: 'app-spec', kind: 'update', path: 'q.md', title: 'Q', content: '---\ntitle: Q\n---\n# Q\n\nThe new body.\n', reason: 'Q needs a new step.' };
+    const updateO = { projectId: 'other-spec', kind: 'update', path: 'o.md', title: 'O', content: '# O — new\n', reason: 'O in another project.' };
+
+    /**
+     * Plans on the master (app-spec: p.md, q.md; other-spec in `other/`: o.md) committed as the
+     * base; a `<RUN>/work` shadow on top of it changing a page and writing `record` as the Run's
+     * `run.json`. The home is the repository root; the workspace is app-spec + other-spec.
+     */
+    const proposalShadow = async (
+      record: string | null,
+      opts: { page?: boolean; masterAfter?: () => void } = {},
+    ): Promise<{ base: string; head: string }> => {
+      releaseService.setWorkspaceHome(() => dir);
+      releaseService.setWorkspaceProjects(() => ['app-spec', 'other-spec']);
+      releaseService.setProjectId('app-spec');
+      releaseService.setWorkspaceProjectDirs(() => [
+        { id: 'app-spec', name: 'App', dir },
+        { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other') },
+      ]);
+      write('.claude4spec/plans/p.md', P_BASE);
+      write('.claude4spec/plans/q.md', Q_BASE);
+      write('other/.claude4spec/plans/o.md', O_BASE);
+      const base = await commitAll('plans');
+      await shadow(`${RUN}/work`, base, [
+        {
+          edit: () => {
+            if (opts.page !== false) write('pages/a.md', 'A shadow');
+            if (record !== null) write(`.claude4spec/runs/${RUN}/run.json`, record);
+          },
+          message: `run ${RUN}: done`,
+        },
+      ]);
+      let head = base;
+      if (opts.masterAfter) {
+        opts.masterAfter();
+        head = await commitAll('master after the base');
+      }
+      return { base, head };
+    };
+    const rec = (planProposals: unknown, input: unknown = { kind: 'plan', projectId: 'app-spec', path: 'p.md' }): string =>
+      JSON.stringify({
+        runId: RUN,
+        input,
+        outcome: 'done',
+        handoff: { summary: 'Done but one point held.', decisions: [], conflicts: [], commits: [], ...(planProposals === undefined ? {} : { planProposals }) },
+      }) + '\n';
+
+    it('[ac:ac-porownanie-cienia-runu-z-propozycja-p] [entity:shadow-diff] the comparison of a Run shadow with a plan proposal in the handoff carries it in `planProposals` — a `create` as in the handoff, an `update` with baseContent / baseHash / stale computed off the merge-base and HEAD', async () => {
+      await proposalShadow(rec([create, updateQ, updateO]), {
+        // The master changes o.md after the base: its update is stale; q.md is not.
+        masterAfter: () => write('other/.claude4spec/plans/o.md', '---\ntitle: O\n---\n# O (changed on master)\n'),
+      });
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
+      expect(res.body.planProposals).toEqual([
+        create,
+        { ...updateQ, baseContent: Q_BASE, baseHash: sha256(Q_BASE), stale: false },
+        { ...updateO, baseContent: O_BASE, baseHash: sha256(O_BASE), stale: true },
+      ]);
+      // `baseHash` is the plan write-path's `expectedHash` algorithm (the guard's `hashContent` of the whole file).
+      expect(res.body.planProposals[1].baseHash).toBe(hashContent(Q_BASE));
+      // After `plan`, before `head`.
+      const keys = Object.keys(res.body);
+      expect(keys.indexOf('planProposals')).toBe(keys.indexOf('plan') + 1);
+      expect(keys.indexOf('planProposals')).toBe(keys.indexOf('head') - 1);
+    });
+
+    it('[ac:ac-porownanie-cienia-runu-z-propozycja-p] the proposals come from the record IN THE TIP — a record only in the working tree gives none; the shadow also needs no page change to carry them', async () => {
+      await proposalShadow(rec([create]), { page: false });
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.planProposals).toEqual([create]);
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await shadow(`${RUN}/work`, c1, [{ edit: () => write('pages/a.md', 'A again'), message: 'Run turn' }]);
+      write(`.claude4spec/runs/${RUN}/run.json`, rec([create]));
+      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('planProposals');
+    });
+
+    it('[ac:ac-propozycja-planu-w-handoffie-nie-zmie] [entity:shadow-diff] a plan proposal in the handoff does not change `outsideSpecFiles` (nor touchesReleases) — the same shadow without proposals has the same flags', async () => {
+      await proposalShadow(rec(undefined));
+      const without = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
+      expect(without).not.toHaveProperty('planProposals');
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await git(['reset', '-q', '--hard', c1], dir);
+      // A proposal whose path is a file the shadow does not change, and one for a new plan.
+      await proposalShadow(rec([create, updateQ]));
+      const withProposals = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
+      expect(withProposals.planProposals).toHaveLength(2);
+      expect(withProposals.outsideSpecFiles).toEqual(without.outsideSpecFiles);
+      expect(withProposals.outsideSpecFiles).toEqual([]);
+      expect(withProposals.touchesReleases).toBe(without.touchesReleases);
+      expect(withProposals.conflicts).toEqual(without.conflicts);
+    });
+
+    it('[ac:ac-propozycja-update-wskazujaca-plan-wej] [entity:shadow-diff] a proposal `update` pointing at the entry plan does not reach `planProposals` — the same path in another project and a `create` do', async () => {
+      write('other/.claude4spec/plans/p.md', O_BASE);
+      const updateEntry = { projectId: 'app-spec', kind: 'update', path: 'p.md', title: 'P', content: '# P rewritten\n', reason: 'The entry plan.' };
+      const updateOtherP = { ...updateEntry, projectId: 'other-spec' };
+      await proposalShadow(rec([updateEntry, updateOtherP, create]));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
+      expect(res.body.planProposals).toEqual([
+        { ...updateOtherP, baseContent: O_BASE, baseHash: sha256(O_BASE), stale: false },
+        create,
+      ]);
+      // Only the entry plan's update → nothing left → no field.
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await git(['reset', '-q', '--hard', c1], dir);
+      await proposalShadow(rec([updateEntry]));
+      const only = await get(`${RUN}/work`);
+      expect(only.status).toBe(200);
+      expect(only.body).not.toHaveProperty('planProposals');
+    });
+
+    it('[ac:ac-propozycja-update-wskazujaca-plan-wej] (review u6 rev-0002) for a continuation started from a prompt, the entry plan is the chain\'s — the nearest ancestor\'s: an `update` of it does not reach `planProposals`, an `update` of another plan does', async () => {
+      const CHILD = 'run-prop-0002';
+      const updateEntry = { projectId: 'app-spec', kind: 'update', path: 'p.md', title: 'P', content: '# P rewritten\n', reason: 'The entry plan.' };
+      // The parent Run (plan input p.md) ends its shadow with its record; the child grows from its tip.
+      await proposalShadow(rec(undefined));
+      const parentTip = (await git(['rev-parse', `refs/runs/${RUN}/work`], dir)).trim();
+      const childRecord = (parentRunId: string | undefined): string =>
+        JSON.stringify({
+          runId: CHILD,
+          ...(parentRunId ? { parentRunId } : {}),
+          input: { kind: 'prompt', projectId: 'app-spec', prompt: 'continue' },
+          outcome: 'done',
+          handoff: { summary: 'Continued.', decisions: [], conflicts: [], commits: [], planProposals: [updateEntry, updateQ] },
+        }) + '\n';
+      await shadow(`${CHILD}/work`, parentTip, [
+        { edit: () => write(`.claude4spec/runs/${CHILD}/run.json`, childRecord(RUN)), message: `run ${CHILD}: done` },
+      ]);
+      const res = await get(`${CHILD}/work`);
+      expect(res.status).toBe(200);
+      // The own record carries no plan (a prompt input), so the answer has no `plan`…
+      expect(res.body).not.toHaveProperty('plan');
+      // …but the chain's entry plan is the parent's p.md: its update is left out, q.md's stays.
+      expect(res.body.planProposals).toEqual([{ ...updateQ, baseContent: Q_BASE, baseHash: sha256(Q_BASE), stale: false }]);
+
+      // The same child record without a parent: no entry plan in the chain, so the update of p.md is listed.
+      await git(['update-ref', '-d', `refs/runs/${CHILD}/work`], dir);
+      await shadow(`${CHILD}/work`, parentTip, [
+        { edit: () => write(`.claude4spec/runs/${CHILD}/run.json`, childRecord(undefined)), message: `run ${CHILD}: done` },
+      ]);
+      const alone = await get(`${CHILD}/work`);
+      expect(alone.status).toBe(200);
+      expect(alone.body.planProposals.map((p: { path?: string }) => p.path)).toEqual(['p.md', 'q.md']);
+    });
+
+    it("[ac:ac-propozycja-z-projektem-spoza-workspac] [entity:shadow-diff] a proposal with a project outside the workspace does not reach `planProposals` — neither a `create` nor an `update`", async () => {
+      const foreignCreate = { ...create, projectId: 'foreign-spec' };
+      const foreignUpdate = { ...updateQ, projectId: 'foreign-spec' };
+      await proposalShadow(rec([foreignCreate, foreignUpdate, create]));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.planProposals).toEqual([create]);
+      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      await git(['reset', '-q', '--hard', c1], dir);
+      await proposalShadow(rec([foreignCreate, foreignUpdate]));
+      const none = await get(`${RUN}/work`);
+      expect(none.status).toBe(200);
+      expect(none.body).not.toHaveProperty('planProposals');
+    });
+
+    it('[entity:shadow-diff-response] [entity:shadow-diff] no field, an empty list, a missing or unreadable record, or no workspace home give no `planProposals` — never a refusal or an error of the comparison', async () => {
+      const cases: Array<{ record: string | null; home?: boolean }> = [
+        { record: rec(undefined) },
+        { record: rec([]) },
+        { record: null },
+        { record: '{not json' },
+        { record: JSON.stringify({ runId: RUN, outcome: 'done', handoff: { summary: 'x', planProposals: 'not a list' } }) },
+        { record: rec([create]), home: false },
+      ];
+      for (const c of cases) {
+        await proposalShadow(c.record);
+        if (c.home === false) releaseService.setWorkspaceHome(() => null);
+        const res = await get(`${RUN}/work`);
+        expect(res.status).toBe(200);
+        expect(res.body.mode).toBe('merge');
+        expect(res.body).not.toHaveProperty('planProposals');
+        await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+        await git(['reset', '-q', '--hard', c1], dir);
+      }
+    });
+
+    it('[entity:shadow-diff-response] (2.1.106) the optional `planProposals` is `{ projectId, kind, path?, title, content, reason, baseContent?, baseHash?, stale? }[]` — path and the three base values only with kind `update` — and sits beside the other fields of the DTO', async () => {
+      await proposalShadow(rec([create, updateQ]));
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      const body = res.body as ShadowDiffResponse;
+      expect(Object.keys(body).sort()).toEqual(
+        ['base', 'before', 'commits', 'conflicts', 'entities', 'head', 'masterAhead', 'mergePreview', 'mode', 'outsideSpecFiles', 'pages', 'plan', 'planProposals', 'rejectSet', 'shadow', 'touchesReleases'].sort(),
+      );
+      const [c, u] = body.planProposals!;
+      expect(Object.keys(c!)).toEqual(['projectId', 'kind', 'title', 'content', 'reason']);
+      expect(Object.keys(u!)).toEqual(['projectId', 'kind', 'path', 'title', 'content', 'reason', 'baseContent', 'baseHash', 'stale']);
+      for (const item of body.planProposals!) {
+        expect(['create', 'update']).toContain(item.kind);
+        for (const k of ['projectId', 'title', 'content', 'reason'] as const) expect(typeof item[k]).toBe('string');
+      }
+      expect([typeof u!.path, typeof u!.baseContent, typeof u!.baseHash, typeof u!.stale]).toEqual(['string', 'string', 'string', 'boolean']);
+      expect(u!.baseHash).toMatch(/^[0-9a-f]{64}$/);
     });
   });
 

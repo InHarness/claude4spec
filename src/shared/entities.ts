@@ -607,6 +607,29 @@ export interface ShadowDiffResponse {
    * Its absence is never a refusal; it is never sent as `null`.
    */
   plan?: { projectId: string; path: string };
+  /**
+   * 2.1.106 (dto `shadow-diff-response`, M56 `zp99d7b2` / `watspjml`): the plan
+   * proposals of the handoff of the Run that produced the shadow — read off its
+   * record IN THE SHADOW TIP, on the conditions of `plan` — the items left
+   * after the rules of omission (a project outside the workspace, an `update`
+   * of the entry plan). `path`, `baseContent`, `baseHash` and `stale` are
+   * present only with `kind: 'update'`; the three base values are computed by
+   * the comparison (the merge-base file, its sha256 by the plan write-path's
+   * `expectedHash` algorithm, and whether HEAD's file differs from it). Absent
+   * — never `[]`, never a refusal — when nothing is left; it never affects
+   * `outsideSpecFiles` or the forecast of a refused acceptance.
+   */
+  planProposals?: Array<{
+    projectId: string;
+    kind: 'create' | 'update';
+    path?: string;
+    title: string;
+    content: string;
+    reason: string;
+    baseContent?: string;
+    baseHash?: string;
+    stale?: boolean;
+  }>;
   /** The HEAD SHA the result was computed on. */
   head: { sha: string };
   /** `merge-base(HEAD, tip)`. */

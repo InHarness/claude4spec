@@ -69,3 +69,11 @@ ac-odmowa-hash-required-z-write-code-fil → src/server/mcp/implementation-tools
 ac-move-code-file-na-istniejacy-cel-odma → src/server/mcp/implementation-tools.test.ts
 ac-move-code-file-zwraca-w-references-pl → src/server/mcp/implementation-tools.test.ts
 ac-delete-code-file-na-nieistniejacej-sc → src/server/mcp/implementation-tools.test.ts
+shadow-diff → src/server/services/release-shadow-diff.ts (`computeShadowDiff`, 2.1.106 `shadowPlanProposals` / `shadowRunRecord`; catalog row src/server/operations/core-operations.ts `shadow_diff`, fields unchanged)
+shadow-diff-response → src/shared/entities.ts (`ShadowDiffResponse.planProposals`)
+m28-requires-m56 → src/server/services/git.ts (context: the list filter reads the own Run's record on the conditions of the entry plan, `shadowCarriesPlanProposals`)
+ac-porownanie-cienia-runu-z-propozycja-p → src/server/routes/shadow-diff.test.ts
+ac-propozycja-planu-w-handoffie-nie-zmie → src/server/routes/shadow-diff.test.ts
+ac-propozycja-update-wskazujaca-plan-wej → src/server/routes/shadow-diff.test.ts
+ac-propozycja-z-projektem-spoza-workspac → src/server/routes/shadow-diff.test.ts
+ac-cien-runu-ktorego-jedyna-zmiana-jest → src/server/routes/git.test.ts (filter in src/server/services/git.ts `filteredShadowsAt` / `shadowCarriesPlanProposals`)

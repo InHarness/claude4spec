@@ -594,6 +594,30 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(ids(res.body)).toEqual(['entities/spec', 'run-1/spec']);
   });
 
+  // 2.1.106 (M28 dadc3w49): OR the own Run's record in the tip carries a non-empty planProposals.
+  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest] [entity:get-api-git-shadows] a Run shadow whose only change is its record directory with plan proposals is on the shadow list; with no proposals, an unreadable record or no workspace home it is not', async () => {
+    const proposal = { projectId: 'app-spec', kind: 'create', title: 'Export', content: '# Export\n', reason: 'held' };
+    const record = (runId: string, planProposals?: unknown): string =>
+      JSON.stringify({ runId, outcome: 'done', handoff: { summary: 's', decisions: [], conflicts: [], commits: [], ...(planProposals === undefined ? {} : { planProposals }) } }) + '\n';
+    const runDir = (runId: string): string => `.claude4spec/runs/${runId}/run.json`;
+    await shadow('run-prop-0001/work', first, { [runDir('run-prop-0001')]: record('run-prop-0001', [proposal]) });
+    await shadow('run-prop-0002/work', first, { [runDir('run-prop-0002')]: record('run-prop-0002', []) });
+    await shadow('run-prop-0003/work', first, { [runDir('run-prop-0003')]: record('run-prop-0003') });
+    await shadow('run-prop-0004/work', first, { [runDir('run-prop-0004')]: '{not json' });
+    // A record of another runId in the shadow is not the shadow's own Run's record.
+    await shadow('run-prop-0005/work', first, { [runDir('run-prop-0099')]: record('run-prop-0099', [proposal]) });
+    const svc = service();
+    svc.setWorkspaceHome(() => work);
+    const res = await request(appFor(svc)).get('/api/git/shadows');
+    expect(res.status).toBe(200);
+    expect(ids(res.body)).toEqual(['run-prop-0001/work']);
+    const [entry] = res.body.shadows;
+    expect(Object.keys(entry).sort()).toEqual(['id', 'tipCommittedAt', 'tipSha', 'tipSubject']);
+    // Without a workspace home the record has no path: the shadow is not let in.
+    const noHome = await request(appFor(service())).get('/api/git/shadows');
+    expect(ids(noHome.body)).toEqual([]);
+  });
+
   it('[entity:get-api-git-shadows] git off or no repository → 200 { shadows: [] }', async () => {
     await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
     writeConfig(false);

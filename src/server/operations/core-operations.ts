@@ -2982,6 +2982,11 @@ export function registerCoreOperations(): void {
    * whole project shadow list (about n+1 git calls). A superseded shadow can
    * be compared, but neither accepted nor rejected. The row's fields are
    * unchanged by it.
+   * 2.1.106 (record `zachowanie`, M56 `zp99d7b2`): the answer of a Run shadow
+   * carries `planProposals`, read off the same read of the Run record as
+   * `plan` (`shadowPlanProposals`); they change neither `outsideSpecFiles` nor
+   * the forecast of a refusal, and their absence is no field, never a
+   * refusal. The row's fields are unchanged by it.
    */
   const SHADOW_DIFF_UI_ONLY = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
   registerRow({

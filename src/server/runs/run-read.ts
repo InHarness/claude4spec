@@ -5,6 +5,7 @@ import { homeRunsDir } from '../workspace/home-workspace.js';
 import { runInputLocator, type RemoteRunRegistry } from './remote-run-registry.js';
 import type { RunRemoteHost } from './run-remote.js';
 import { RUN_ID_PATTERN } from './run-id.js';
+import { pickPlanProposals, RUN_RECORD_FILE, type RunPlanProposal } from './run-record-proposals.js';
 import {
   cancelRunOverHttp,
   getRunOverHttp,
@@ -157,23 +158,12 @@ export const RUN_REASON_HINTS: Readonly<Record<string, string>> = {
  */
 export const KNOWN_RUN_STATES: ReadonlySet<string> = new Set(['queued', 'preparing', 'running', 'finished']);
 
-/** The record file inside the Run's record directory (`c4s-runner` dto `run-record`). */
-export const RUN_RECORD_FILE = 'run.json';
-
 /**
- * 2.1.106 (M55 `0e8792bl`, M63 `wg5976ia`) — one plan proposal of a Run's handoff
- * (`c4s-runner` dto `run-handoff`, field `planProposals`): a plan the Run wanted to
- * create or change and did not write. The master does not carry it out.
+ * 2.1.106 (M55 `0e8792bl`, M63 `wg5976ia`): the record file and one plan proposal
+ * of a Run's handoff (`c4s-runner` dto `run-handoff`, field `planProposals`) — kept
+ * in run-record-proposals.ts, shared with the shadow comparison and the shadow list.
  */
-export interface RunPlanProposal {
-  projectId: string;
-  kind: 'create' | 'update';
-  /** Present with `update` only. */
-  path?: string;
-  title: string;
-  content: string;
-  reason: string;
-}
+export { RUN_RECORD_FILE, type RunPlanProposal } from './run-record-proposals.js';
 
 export interface RunHandoff {
   summary: string;
@@ -313,30 +303,6 @@ function pickHandoff(v: unknown): RunHandoff | undefined {
   const proposals = pickPlanProposals(v.planProposals);
   if (proposals) handoff.planProposals = proposals;
   return handoff;
-}
-
-/**
- * 2.1.106 (M55 `0e8792bl`: `get_run` gives the plan proposals in the handoff) — the
- * handoff's `planProposals`, item by item in the DTO's shape. An absent or empty list
- * means no proposal (the DTO: an empty list means the same as no field), so it is left
- * out; an item not of the shape is dropped rather than reported half-read.
- */
-function pickPlanProposals(v: unknown): RunPlanProposal[] | undefined {
-  if (!Array.isArray(v)) return undefined;
-  const out: RunPlanProposal[] = [];
-  for (const item of v) {
-    if (!isObject(item)) continue;
-    const { projectId, kind, path, title, content, reason } = item;
-    if (typeof projectId !== 'string' || typeof title !== 'string' || typeof content !== 'string' || typeof reason !== 'string') continue;
-    if (kind !== 'create' && kind !== 'update') continue;
-    const proposal: RunPlanProposal = { projectId, kind, title, content, reason };
-    if (kind === 'update') {
-      if (typeof path !== 'string') continue;
-      proposal.path = path;
-    }
-    out.push(proposal);
-  }
-  return out.length > 0 ? out : undefined;
 }
 
 /** `h6qxem12`: an unknown reason is reported as the general outcome — the reason is left out. */

@@ -1,5 +1,5 @@
 {
-  "iteration": 23,
+  "iteration": 28,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -1239,15 +1239,39 @@
       ],
       "jobs": [],
       "wave": 2,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u6-shadow-plan-proposals/p1-l3-l4",
+          "layers": [
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "shadow-diff",
+            "shadow-diff-response",
+            "m28-requires-m56",
+            "ac-porownanie-cienia-runu-z-propozycja-p",
+            "ac-propozycja-planu-w-handoffie-nie-zmie",
+            "ac-propozycja-update-wskazujaca-plan-wej",
+            "ac-propozycja-z-projektem-spoza-workspac",
+            "ac-cien-runu-ktorego-jedyna-zmiana-jest"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "5465e6ea79e10216e2dd35d1f2276db2e50cf35c",
+      "baseCommit": "fb5fa0f058600766196c36927407f7c840c18fe0",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 2
+      },
+      "lastBlocking": 0
     },
     {
       "id": "u7-smart-replace",

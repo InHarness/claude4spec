@@ -64,6 +64,7 @@ import type {
 } from '../../shared/git.js';
 import { renderCommitTargetTemplate, localDateYYYYMMDD } from '../../shared/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
+import { recordPlanProposals, runIdOfShadow, runRecordFile } from '../runs/run-record-proposals.js';
 
 const pexec = promisify(execFile);
 
@@ -380,6 +381,17 @@ export class GitService {
    * since the commit.
    */
   private readonly createdBranchBases = new WeakMap<GitCommitResult, string>();
+
+  /**
+   * 2.1.106 (M28 `dadc3w49`): the home directory of the project's workspace,
+   * read per call — `null` for a workspace without one (unwired: `null`). The
+   * shadow list reads the own Run's record in a shadow's tip under it, on the
+   * conditions of the entry plan (M56 `1kvkuthm`).
+   */
+  private shadowWorkspaceHome: () => string | null = () => null;
+  setWorkspaceHome(read: () => string | null): void {
+    this.shadowWorkspaceHome = read;
+  }
 
   /**
    * @param cwd               project root (holds `.claude4spec/config.json`).
@@ -2961,7 +2973,10 @@ export class GitService {
    *   - a common ancestor with HEAD (otherwise skipped, with a log line);
    *   - not an ancestor of HEAD (merge-base === tip — already contained in HEAD);
    *   - `git diff <merge-base> <tip>` touches the release-flag roots, the
-   *     `releases` root excluded (`shadowPathspecs`).
+   *     `releases` root excluded (`shadowPathspecs`) — 2.1.106: OR the own
+   *     Run's record in the tip carries a non-empty `planProposals`
+   *     (`shadowCarriesPlanProposals`); a missing or unreadable record does
+   *     not let the shadow in.
    * No rejection or hiding beyond that; no `current` field. Gate:
    * `config.git.enabled` + a detected repository, else `null`. No repository
    * lock (a read, like the status read). Never throws. One `for-each-ref
@@ -2996,7 +3011,6 @@ export class GitService {
    */
   private async filteredShadowsAt(root: string, headSha: string): Promise<GitShadow[]> {
     const pathspecs = this.shadowPathspecs(root);
-    if (pathspecs.length === 0) return [];
     const refs = await this.shadowRefs(root, SHADOW_REF_PREFIX, headSha);
     if (refs.length === 0) return [];
     const kept = await mapBounded(refs, SHADOW_SCAN_CONCURRENCY, async (shadow): Promise<GitShadow | null> => {
@@ -3011,9 +3025,35 @@ export class GitService {
         console.warn(`[git] shadow ${shadow.id} has no common ancestor with HEAD — not listed`);
         return null;
       }
-      return (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id)) ? shadow : null;
+      if (pathspecs.length > 0 && (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id))) return shadow;
+      // 2.1.106 (M28 dadc3w49): a shadow that changes no release content is still listed when it carries plan proposals.
+      return (await this.shadowCarriesPlanProposals(root, shadow)) ? shadow : null;
     });
     return kept.filter((s): s is GitShadow => s !== null);
+  }
+
+  /**
+   * 2.1.106 (M28 `dadc3w49`, M56 `zp99d7b2`): does the own Run's record in the
+   * tip of `shadow` carry a non-empty `planProposals` in its handoff? The
+   * record is read on the conditions of the entry plan (M56 `1kvkuthm`): a
+   * `<runId>/work` id with a runId of the runner's pattern, a workspace home
+   * inside the repository, `<home>/.claude4spec/runs/<runId>/run.json` IN THE
+   * TIP. A missing or unreadable record, or any failure → `false`. Never throws.
+   * ASSUMPTION:dev-1064 — "non-empty proposals" is the record's own list (items
+   * of the handoff's shape), before the comparison's rules of omission.
+   */
+  private async shadowCarriesPlanProposals(root: string, shadow: GitShadow): Promise<boolean> {
+    try {
+      const runId = runIdOfShadow(shadow.id);
+      const home = this.shadowWorkspaceHome();
+      if (runId === null || home === null) return false;
+      const homeRel = await this.workspaceHomePath(home);
+      if (homeRel === null) return false;
+      const text = await this.showFile(shadow.tipSha, runRecordFile(path.join(root, homeRel), runId), { detected: true, rootPath: root });
+      return recordPlanProposals(text) !== undefined;
+    } catch {
+      return false;
+    }
   }
 
   /**

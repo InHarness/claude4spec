@@ -43,6 +43,8 @@ import { isPathWithin } from '../workspace/registry.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import { RUN_RECORD_FILE } from '../runs/run-read.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
+import { recordPlanProposals, runIdOfShadow } from '../runs/run-record-proposals.js';
+import { hashContent } from './artifact-content.js';
 import { runInputLocator } from '../runs/remote-run-registry.js';
 
 /** Where the comparison looks — resolved by the release service from the root registry. */
@@ -77,7 +79,16 @@ export interface ShadowDiffScope {
    * project (`entryPlanFlagPaths`).
    */
   projectId: string | null;
+  /**
+   * 2.1.106 (M56 `watspjml`): project id → the ABSOLUTE, realpath'd plans
+   * directory of that workspace project — where the base of an `update` plan
+   * proposal is read. A project without an entry has no readable base.
+   */
+  workspacePlanDirs: ReadonlyMap<string, string>;
 }
+
+/** 2.1.106 (dto `shadow-diff-response`, field `planProposals`): one item of the answer. */
+export type ShadowPlanProposal = NonNullable<ShadowDiffResponse['planProposals']>[number];
 
 /**
  * 2.1.64 (M17 L2 `nemiv2qh`, `rnwev4kg`): the exemption of the record directory
@@ -225,15 +236,104 @@ export async function shadowRunPlan(
   repo: GitRepoRoot & { rootPath: string },
   workspaceProjectIds: ReadonlySet<string>,
 ): Promise<{ projectId: string; path: string } | null> {
+  return recordPlan(await shadowRunRecord(git, shadow, workspaceHome, repo), workspaceProjectIds);
+}
+
+/**
+ * The raw text of the own Run's record in the shadow tip
+ * (`<home>/.claude4spec/runs/<runId>/run.json`), read on the conditions of the
+ * entry plan (M56 `1kvkuthm`): a `<runId>/work` id with a runId of the
+ * runner's pattern, a workspace home inside the repository. `null` — never an
+ * error — otherwise, and for a missing record. Read once by the comparison for
+ * both `plan` and (2.1.106) `planProposals`.
+ */
+export async function shadowRunRecord(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string },
+  workspaceHome: string | null,
+  repo: GitRepoRoot & { rootPath: string },
+): Promise<string | null> {
   try {
-    const match = /^([^/]+)\/work$/.exec(shadow.id);
-    if (!match || !RUN_ID_PATTERN.test(match[1]!)) return null;
+    if (runIdOfShadow(shadow.id) === null) return null;
     const dir = await ownRunRecordDir(git, shadow.id, workspaceHome, repo.rootPath);
     if (dir === null) return null;
-    return recordPlan(await git.showFile(shadow.tipSha, nodePath.join(dir, RUN_RECORD_FILE), repo), workspaceProjectIds);
+    return await git.showFile(shadow.tipSha, nodePath.join(dir, RUN_RECORD_FILE), repo);
   } catch {
     return null;
   }
+}
+
+/**
+ * 2.1.106 (M56 `zp99d7b2`, `watspjml`; dto `shadow-diff-response`
+ * `planProposals`): the plan proposals of the handoff of the own Run's record
+ * `recordText`, after the rules of omission, with the base values of an
+ * `update` computed here (the handoff does not carry them):
+ *   - an item whose `projectId` is not a project of the workspace is left out;
+ *   - an `update` whose project and `path` are those of the entry plan `plan`
+ *     is left out — the only change of the entry plan a Run brings is its flag;
+ *     `plan` is the chain's entry plan (`chainEntryPlan`: the own record's, or
+ *     the nearest ancestor's when the own record carries none), the one whose
+ *     flag `entryPlanFlagPaths` exempts;
+ *   - an `update` gets `baseContent` (the plan file at the merge-base),
+ *     `baseHash` (sha256 of that file by the plan write-path's `expectedHash`
+ *     algorithm, `hashContent`) and `stale` (`true` when the file at HEAD
+ *     differs from the one at the merge-base, a file gone at HEAD included).
+ *     ASSUMPTION:dev-1063 — an `update` whose `path`
+ *     is not a plan file name (has `/`, does not end in `.md`) or whose file
+ *     cannot be read at the merge-base (also: its project's plans lie outside
+ *     this repository) has no base to apply against and is left out.
+ * The ancestors' records are not read: a continuation's record carries the
+ * full list. `undefined` — never an error — when no item is left (also for a
+ * missing or unreadable record, or one without the field). The proposals are
+ * record data, not file changes: nothing here touches `outsideSpecFiles`.
+ */
+export async function shadowPlanProposals(
+  git: Pick<GitService, 'showFile'>,
+  recordText: string | null,
+  plan: { projectId: string; path: string } | null,
+  shadow: { baseSha: string; headSha: string },
+  scope: Pick<ShadowDiffScope, 'workspaceProjectIds' | 'workspacePlanDirs'>,
+  repo: GitRepoRoot & { rootPath: string },
+): Promise<ShadowPlanProposal[] | undefined> {
+  const proposals = recordPlanProposals(recordText);
+  if (!proposals) return undefined;
+  const out: ShadowPlanProposal[] = [];
+  for (const p of proposals) {
+    if (!scope.workspaceProjectIds.has(p.projectId)) continue;
+    if (p.kind === 'create') {
+      out.push({ projectId: p.projectId, kind: 'create', title: p.title, content: p.content, reason: p.reason });
+      continue;
+    }
+    const planPath = p.path!;
+    if (planPath.includes('/') || planPath.includes('\\') || !planPath.endsWith('.md')) continue;
+    if (plan && plan.projectId === p.projectId && plan.path === planPath) continue;
+    const dir = scope.workspacePlanDirs.get(p.projectId);
+    if (dir === undefined) continue;
+    const abs = nodePath.join(dir, planPath);
+    let baseContent: string | null;
+    let headContent: string | null;
+    try {
+      [baseContent, headContent] = await Promise.all([
+        git.showFile(shadow.baseSha, abs, repo),
+        git.showFile(shadow.headSha, abs, repo),
+      ]);
+    } catch {
+      continue;
+    }
+    if (baseContent === null) continue;
+    out.push({
+      projectId: p.projectId,
+      kind: 'update',
+      path: planPath,
+      title: p.title,
+      content: p.content,
+      reason: p.reason,
+      baseContent,
+      baseHash: hashContent(baseContent),
+      stale: headContent !== baseContent,
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 /**
@@ -497,7 +597,15 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   if (!delta) throw gitFailed('the file list of the delta could not be read');
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
-  const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath }, scope.workspaceProjectIds);
+  // ONE read of the own Run's record in the tip, for `plan` and (2.1.106, M56 `zp99d7b2`) `planProposals`.
+  const runRepo = { detected: true, rootPath } as const;
+  const record = await shadowRunRecord(deps.git, shadow, scope.workspaceHome, runRepo);
+  const plan = recordPlan(record, scope.workspaceProjectIds);
+  // The `update` aimed at the entry plan is left out against the CHAIN's entry plan (as the flag
+  // exemption reads it): the own record's, or — for a continuation without one (a `prompt`
+  // input) — the nearest ancestor's. The ancestors are read only when the own record has none.
+  const entryPlan = plan ?? (await chainEntryPlan(deps.git, shadow, scope.workspaceHome, runRepo, scope.workspaceProjectIds));
+  const planProposals = await shadowPlanProposals(deps.git, record, entryPlan, shadow, scope, runRepo);
   const { outsideSpecFiles, touchesReleases } = flags;
 
   return {
@@ -506,6 +614,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     ...(shadow.supersededBy ? { supersededBy: shadow.supersededBy } : {}),
     ...(!shadow.supersededBy && shadow.rejectSet ? { rejectSet: shadow.rejectSet } : {}),
     ...(plan ? { plan } : {}),
+    ...(planProposals ? { planProposals } : {}),
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,

@@ -1377,12 +1377,20 @@ export class ReleaseService {
       ...this.pagesKindRootDirs.map((d) => ({ kind: PAGES_KIND, dir: realpathOrSelf(nodePath.resolve(this.cwd, d)) })),
       ...SYSTEM_ROOTS.map((r) => ({ kind: r.kind, dir: storeDirs[r.kind] ?? realpathOrSelf(nodePath.resolve(this.cwd, r.dir)) })),
     ];
+    // 2.1.106 (M56 `watspjml`): the plans directory of every workspace project — where the
+    // base of an `update` plan proposal is read; the current project's is its registry plans root.
+    const workspacePlanDirs = new Map<string, string>(
+      this.workspaceProjectDirs().map((p) => [p.id, realpathOrSelf(nodePath.resolve(p.dir, systemRootDir('plans')))] as const),
+    );
+    const ownPlans = registryRoots.find((r) => r.kind === 'plans');
+    if (this.projectId !== null && ownPlans) workspacePlanDirs.set(this.projectId, ownPlans.dir);
     return {
       roots,
       registryRoots,
       workspaceHome: this.workspaceHome(),
       workspaceProjectIds: new Set(this.workspaceProjects()),
       projectId: this.projectId,
+      workspacePlanDirs,
     };
   }
 
