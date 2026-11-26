@@ -16,6 +16,13 @@
  * the implementation file afresh at its call; none writes it — only the loop
  * does. `submit_result` hands the result to the loop in the server's memory
  * ({@link PendingRoleResults}).
+ *
+ * 2.1.106 (M65 `qcaf58bk`–`bvtqn4qk`): the builder's code changes —
+ * `write_code_file`, `move_code_file`, `delete_code_file` — run in the host
+ * process on the code root ({@link CodeWriter}), past the `sources` root's
+ * facade (the one exception to its `zapis = nie`, M62 `dntcorie`). They never
+ * touch the implementation file (`.claude4spec/` is excluded), commit nothing
+ * and leave the git index alone.
  */
 import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
@@ -46,6 +53,7 @@ import {
 } from '../code-spec-projects/spec-project-reads.js';
 import type { MCPEntityDelta, MCPPageDeltaLight } from './release-tools/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 
 export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
@@ -66,9 +74,20 @@ export const SUBMIT_RESULT_DESCRIPTION =
 export const VALIDATE_PLAN_DESCRIPTION =
   'Check a draft of waves and units against the implementation plan schema before you submit it. Returns every problem at once; an empty list means submit_result will accept it.';
 
+// 2.1.106 (M65 `qcaf58bk`) — the builder's code changes.
+export const WRITE_CODE_FILE_DESCRIPTION =
+  "Create or overwrite one text file of this project's code. `path` is relative to the code root; an absolute path inside the root works too. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.";
+export const MOVE_CODE_FILE_DESCRIPTION =
+  "Move or rename one file of this project's code, text or binary. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, so check imports near the moved file yourself. Nothing is committed.";
+export const DELETE_CODE_FILE_DESCRIPTION =
+  "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.";
+
 /** The records' hints: the reads are read-only and idempotent; `submit_result` is not idempotent. */
 const READ_HINTS = { readOnlyHint: true, idempotentHint: true } as const;
 const SUBMIT_HINTS = { idempotentHint: false } as const;
+/** The write records' hints: not read-only, destructive, closed world; `move_code_file` alone is not idempotent. */
+const WRITE_HINTS = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
+const MOVE_HINTS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
 
 /**
  * The tools each role mounts, in the order of the `<tooling>` line
@@ -77,10 +96,21 @@ const SUBMIT_HINTS = { idempotentHint: false } as const;
  * ASSUMPTION:implementation-tools-by-role — the rest follows from the pin: the
  * unit tools (`get_my_unit`, `get_dependencies`) go to the roles that have a
  * unit, `validate_plan` to the planner, the overview and `submit_result` to all.
+ * 2.1.106 (M65 `qcaf58bk`): the code changes (`write_code_file`,
+ * `move_code_file`, `delete_code_file`) go to the builder alone, the one role
+ * that changes code.
  */
 export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly string[]>> = Object.freeze({
   planner: ['get_implementation_overview', 'get_brief', 'validate_plan', 'submit_result'],
-  builder: ['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'submit_result'],
+  builder: [
+    'get_my_unit',
+    'get_dependencies',
+    'get_implementation_overview',
+    'submit_result',
+    'write_code_file',
+    'move_code_file',
+    'delete_code_file',
+  ],
   verifier: ['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'get_unit_diff', 'submit_result'],
   reviewer: ['get_my_unit', 'get_dependencies', 'get_implementation_overview', 'get_unit_diff', 'submit_result'],
 });
@@ -251,10 +281,12 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         if (err instanceof ImplementationFileError || err instanceof ImplementationIdError) {
           return toolError(err.code, err.message);
         }
+        if (err instanceof CodeWriteError) return toolError(err.code, err.message, err.hint, err.data);
         return toolFailure(err);
       }
     };
 
+  const writer = new CodeWriter({ codeRoot: ctx.codeRoot });
   const all = {
     get_my_unit: mcpTool(
       'get_my_unit',
@@ -386,6 +418,43 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         return { accepted: true };
       }),
       SUBMIT_HINTS,
+    ),
+    write_code_file: mcpTool(
+      'write_code_file',
+      WRITE_CODE_FILE_DESCRIPTION,
+      {
+        path: z.string().describe('File path relative to the code root, or an absolute path inside it.'),
+        content: z.string().describe('The full new text of the file.'),
+        expectedHash: z
+          .string()
+          .optional()
+          .describe(
+            "The file's `hash` as you last read or wrote it. Required to overwrite an existing file; omit it only when creating a new one.",
+          ),
+      },
+      guarded('write_code_file', (args) =>
+        writer.writeFile({ path: args.path, content: args.content, expectedHash: args.expectedHash }),
+      ),
+      WRITE_HINTS,
+    ),
+    move_code_file: mcpTool(
+      'move_code_file',
+      MOVE_CODE_FILE_DESCRIPTION,
+      {
+        from: z.string().describe('Current file path relative to the code root, or an absolute path inside it.'),
+        to: z.string().describe('New file path relative to the code root, or an absolute path inside it.'),
+      },
+      guarded('move_code_file', (args) => writer.moveFile({ from: args.from, to: args.to })),
+      MOVE_HINTS,
+    ),
+    delete_code_file: mcpTool(
+      'delete_code_file',
+      DELETE_CODE_FILE_DESCRIPTION,
+      {
+        path: z.string().describe('File path relative to the code root, or an absolute path inside it.'),
+      },
+      guarded('delete_code_file', (args) => writer.deleteFile({ path: args.path })),
+      WRITE_HINTS,
     ),
   } as const;
 

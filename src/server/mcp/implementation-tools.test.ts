@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
@@ -36,6 +37,8 @@ import {
 import { DomainError } from '../services/tags.js';
 import type { ImplementationBriefRef, ImplementationFile, ImplementationPin } from '../../shared/implementations.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
+import { CodeRootReader } from '../code-root/code-root-reader.js';
+import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 
 // The production source's release-delta read, real by default; a test queues one answer at a time.
 vi.mock('../code-spec-projects/spec-project-reads.js', async (importOriginal) => {
@@ -120,6 +123,46 @@ const RECORDS: Record<string, WriteToolRecord> = {
       },
     ],
     hints: READ_HINTS,
+  },
+  // 2.1.106 — the builder's code changes (M65 `qcaf58bk`), verbatim from the records.
+  'implementation-tools-write-code-file': {
+    server: 'implementation-tools',
+    name: 'write_code_file',
+    description:
+      "Create or overwrite one text file of this project's code. `path` is relative to the code root; an absolute path inside the root works too. Missing directories are created. Overwriting an existing file requires `expectedHash` — the `hash` from get_code_file or from your previous write. A call without it, or with a stale one, is refused together with the file's current hash, so re-read the file and retry. Content identical to the file returns `unchanged`, so repeating a call is safe. Line endings, BOM and the final newline of an existing file are kept. To change part of a file, prefer smart_replace. Nothing is committed. A refusal says what to do next and carries the data you need to retry.",
+    params: [
+      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root, or an absolute path inside it.' },
+      { name: 'content', type: 'string', required: true, description: 'The full new text of the file.' },
+      {
+        name: 'expectedHash',
+        type: 'string',
+        required: false,
+        description:
+          "The file's `hash` as you last read or wrote it. Required to overwrite an existing file; omit it only when creating a new one.",
+      },
+    ],
+    hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  },
+  'implementation-tools-move-code-file': {
+    server: 'implementation-tools',
+    name: 'move_code_file',
+    description:
+      "Move or rename one file of this project's code, text or binary. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, so check imports near the moved file yourself. Nothing is committed.",
+    params: [
+      { name: 'from', type: 'string', required: true, description: 'Current file path relative to the code root, or an absolute path inside it.' },
+      { name: 'to', type: 'string', required: true, description: 'New file path relative to the code root, or an absolute path inside it.' },
+    ],
+    hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  },
+  'implementation-tools-delete-code-file': {
+    server: 'implementation-tools',
+    name: 'delete_code_file',
+    description:
+      "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.",
+    params: [
+      { name: 'path', type: 'string', required: true, description: 'File path relative to the code root, or an absolute path inside it.' },
+    ],
+    hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
 };
 
@@ -336,7 +379,7 @@ function draft(): Array<Record<string, unknown>> {
 // ── the server ────────────────────────────────────────────────────────────────
 
 describe('implementation-tools — the server mounted per pinned role (M65 g6kq8zug)', () => {
-  it('each role mounts its own tools on the server `implementation-tools`; the seven names are the records\'', async () => {
+  it('each role mounts its own tools on the server `implementation-tools`; the names are the records\'', async () => {
     expect(IMPLEMENTATION_TOOLS_SERVER).toBe('implementation-tools');
     const w = world();
     const all = new Set<string>();
@@ -350,6 +393,11 @@ describe('implementation-tools — the server mounted per pinned role (M65 g6kq8
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).toContain('get_brief');
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_brief');
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_unit_diff');
+    // 2.1.106 — the code changes are the builder's alone.
+    for (const name of ['write_code_file', 'move_code_file', 'delete_code_file']) {
+      expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).toContain(name);
+      for (const role of ['planner', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
+    }
     for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).toContain('submit_result');
     }
@@ -713,5 +761,452 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     const refused = await call(client, 'validate_plan', { waves: draft() });
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe('RELEASE_NOT_FOUND');
+  });
+});
+
+// ── 2.1.106: the builder's code changes (M65 `qcaf58bk`–`bvtqn4qk`) ──────────
+
+const sha = (buf: Buffer | string) => createHash('sha256').update(buf).digest('hex');
+const bytesOf = (w: World, rel: string) => fs.readFileSync(path.join(w.root, rel));
+const exists = (w: World, rel: string) => fs.existsSync(path.join(w.root, rel));
+
+/** What a write must never touch: HEAD, the index (stage entries and staged changes). */
+function gitState(w: World) {
+  return {
+    head: git(w.root, 'rev-parse', 'HEAD').trim(),
+    stage: git(w.root, 'ls-files', '--stage'),
+    cached: git(w.root, 'diff', '--cached', '--name-only'),
+  };
+}
+
+/** Every path under the root, `.git/` included, with its bytes' hash — the whole working tree. */
+function treeSnapshot(root: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (rel: string) => {
+    for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const p = rel === '' ? d.name : `${rel}/${d.name}`;
+      if (d.isDirectory()) {
+        out[`${p}/`] = 'dir';
+        walk(p);
+      } else if (d.isSymbolicLink()) out[p] = `link:${fs.readlinkSync(path.join(root, p))}`;
+      else out[p] = sha(fs.readFileSync(path.join(root, p)));
+    }
+  };
+  walk('');
+  return out;
+}
+
+/** The hash `get_code_file` answers for a working-tree file. */
+async function readHash(w: World, rel: string): Promise<string> {
+  const reader = new CodeRootReader({
+    cwd: w.root,
+    root: { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
+    git: {} as never,
+  });
+  return (await reader.getFile({ path: rel })).hash;
+}
+
+const builder = (w: World) => connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+
+describe('implementation-tools — the builder\'s code changes (mcp-tool records, 2.1.106)', () => {
+  let w: World;
+  beforeEach(() => {
+    w = world();
+  });
+
+  it('[entity:implementation-tools-write-code-file] write_code_file: the record\'s name, description, `path` + `content` required and `expectedHash` optional, hints readOnly false / destructive / idempotent / closed world — `{ path, status, hash, totalLines, changedRanges }`: created with its directories, replaced with the hash get_code_file gave, line endings, BOM and final newline of the file kept; nothing committed, the index untouched; builder only', async () => {
+    const { client, server } = await builder(w);
+    expectToolMatchesToolRecord(declared(server, 'write_code_file'), RECORDS['implementation-tools-write-code-file']!);
+    const before = gitState(w);
+
+    // Created, with the missing directories; `./` and backslashes are normalized.
+    const created = await call(client, 'write_code_file', { path: '.\\src\\deep\\new.ts', content: 'export const n = 1;\nexport const m = 2;\n' });
+    expect(created.isError).toBe(false);
+    expect(Object.keys(created.body).sort()).toEqual(['changedRanges', 'hash', 'path', 'status', 'totalLines']);
+    expect(created.body).toEqual({
+      path: 'src/deep/new.ts',
+      status: 'created',
+      hash: sha(bytesOf(w, 'src/deep/new.ts')),
+      totalLines: 2,
+      changedRanges: [{ startLine: 1, endLine: 2 }],
+    });
+
+    // Replaced, guarded by the hash of get_code_file (the same sha256 of the raw bytes).
+    fs.writeFileSync(path.join(w.root, 'src', 'three.ts'), 'one\ntwo\nthree\n');
+    const hash = await readHash(w, 'src/three.ts');
+    expect(hash).toBe(sha(bytesOf(w, 'src/three.ts')));
+    const replaced = await call(client, 'write_code_file', { path: 'src/three.ts', content: 'one\nTWO\nthree\n', expectedHash: hash });
+    expect(replaced.isError).toBe(false);
+    expect(replaced.body).toEqual({
+      path: 'src/three.ts',
+      status: 'replaced',
+      hash: sha('one\nTWO\nthree\n'),
+      totalLines: 3,
+      changedRanges: [{ startLine: 2, endLine: 2 }],
+    });
+    expect(bytesOf(w, 'src/three.ts').toString('utf8')).toBe('one\nTWO\nthree\n');
+    // The new hash guards the next write.
+    const next = await call(client, 'write_code_file', { path: 'src/three.ts', content: 'one\n', expectedHash: replaced.body.hash });
+    expect(next.body.status).toBe('replaced');
+
+    // File fidelity: BOM, CRLF and the missing final newline of the file survive an LF write.
+    const crlf = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a\r\nb', 'utf8')]);
+    fs.writeFileSync(path.join(w.root, 'src', 'win.ts'), crlf);
+    const fitted = await call(client, 'write_code_file', { path: 'src/win.ts', content: 'a\nB\n', expectedHash: sha(crlf) });
+    expect(fitted.body.status).toBe('replaced');
+    const expected = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('a\r\nB', 'utf8')]);
+    expect(bytesOf(w, 'src/win.ts').equals(expected)).toBe(true);
+    expect(fitted.body.hash).toBe(sha(expected));
+    // A file with a final newline keeps it, also when the content omits it.
+    const kept = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 3;', expectedHash: sha(bytesOf(w, 'src/a.ts')) });
+    expect(kept.body.status).toBe('replaced');
+    expect(bytesOf(w, 'src/a.ts').toString('utf8')).toBe('export const a = 3;\n');
+
+    // Nothing committed, nothing staged.
+    expect(gitState(w)).toEqual(before);
+
+    // Mounted for the builder alone.
+    for (const role of ['planner', 'verifier', 'reviewer'] as const) {
+      const { client: other } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      expect((await other.listTools()).tools.map((t) => t.name), role).not.toContain('write_code_file');
+    }
+  });
+
+  it('[entity:implementation-tools-move-code-file] move_code_file: the record\'s name, description, `from` + `to` required, hints readOnly false / destructive / not idempotent / closed world — `{ from, to, status: moved, hash, references }` with the target directories created, binary files moved too, a missing source CODE_PATH_NOT_FOUND with the nearest paths, a case-only rename of the same file allowed; nothing committed, the index untouched', async () => {
+    const { client, server } = await builder(w);
+    expectToolMatchesToolRecord(declared(server, 'move_code_file'), RECORDS['implementation-tools-move-code-file']!);
+    const before = gitState(w);
+    const goneBytes = bytesOf(w, 'src/gone.ts');
+
+    const moved = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/deep/gone.ts' });
+    expect(moved.isError).toBe(false);
+    expect(Object.keys(moved.body).sort()).toEqual(['from', 'hash', 'references', 'status', 'to']);
+    expect(moved.body).toMatchObject({ from: 'src/gone.ts', to: 'src/lib/deep/gone.ts', status: 'moved', hash: sha(goneBytes) });
+    expect(Object.keys(moved.body.references).sort()).toEqual(['files', 'total', 'truncated']);
+    expect(exists(w, 'src/gone.ts')).toBe(false);
+    expect(bytesOf(w, 'src/lib/deep/gone.ts').equals(goneBytes)).toBe(true);
+
+    // A binary file moves as it is.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x00, 0x01, 0xff]);
+    fs.writeFileSync(path.join(w.root, 'src', 'logo.png'), png);
+    const bin = await call(client, 'move_code_file', { from: 'src/logo.png', to: 'assets/logo.png' });
+    expect(bin.body).toMatchObject({ status: 'moved', hash: sha(png) });
+    expect(bytesOf(w, 'assets/logo.png').equals(png)).toBe(true);
+
+    // A missing source names the nearest existing paths.
+    const missing = await call(client, 'move_code_file', { from: 'src/aa.ts', to: 'src/b.ts' });
+    expect(missing.isError).toBe(true);
+    expect(missing.body.code).toBe('CODE_PATH_NOT_FOUND');
+    expect(missing.body.nearest).toContain('src/a.ts');
+    expect(typeof missing.body.hint).toBe('string');
+
+    // A case-only rename of the same file is no existing target.
+    const recased = await call(client, 'move_code_file', { from: 'src/a.ts', to: 'src/A.ts' });
+    expect(recased.isError).toBe(false);
+    expect(recased.body.status).toBe('moved');
+    expect(fs.readdirSync(path.join(w.root, 'src'))).toContain('A.ts');
+
+    expect(gitState(w)).toEqual(before);
+  });
+
+  it('[entity:implementation-tools-delete-code-file] delete_code_file: the record\'s name, description, `path` required, hints readOnly false / destructive / idempotent / closed world — `{ path, status: deleted, references }` (`references` as `{ files[{ path, lines }], total, truncated }`), binary files deleted too; nothing committed, the index untouched', async () => {
+    const { client, server } = await builder(w);
+    expectToolMatchesToolRecord(declared(server, 'delete_code_file'), RECORDS['implementation-tools-delete-code-file']!);
+    fs.writeFileSync(path.join(w.root, 'src', 'index.ts'), "// re-exports\nexport * from 'src/gone';\n");
+    const before = gitState(w);
+
+    const deleted = await call(client, 'delete_code_file', { path: 'src/gone.ts' });
+    expect(deleted.isError).toBe(false);
+    expect(deleted.body).toEqual({
+      path: 'src/gone.ts',
+      status: 'deleted',
+      references: { files: [{ path: 'src/index.ts', lines: [2] }], total: 1, truncated: false },
+    });
+    expect(exists(w, 'src/gone.ts')).toBe(false);
+
+    fs.writeFileSync(path.join(w.root, 'src', 'blob.bin'), Buffer.from([0, 1, 2, 3]));
+    expect((await call(client, 'delete_code_file', { path: 'src/blob.bin' })).body.status).toBe('deleted');
+    expect(exists(w, 'src/blob.bin')).toBe(false);
+
+    // The deletion is in the working tree only.
+    expect(gitState(w)).toEqual(before);
+    expect(git(w.root, 'status', '--porcelain')).toContain(' D src/gone.ts');
+  });
+
+  it('[ac:ac-write-code-file-na-istniejacym-pliku] write_code_file on an existing file without `expectedHash` refuses HASH_REQUIRED and leaves the file as it was', async () => {
+    const { client } = await builder(w);
+    const was = bytesOf(w, 'src/a.ts');
+    const r = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 42;\n' });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('HASH_REQUIRED');
+    expect(bytesOf(w, 'src/a.ts').equals(was)).toBe(true);
+  });
+
+  it('[ac:ac-odmowa-hash-required-z-write-code-fil] the HASH_REQUIRED refusal of write_code_file carries the file\'s current hash — the one get_code_file reads — and a retry with it succeeds', async () => {
+    const { client } = await builder(w);
+    const r = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 42;\n' });
+    expect(r.body.code).toBe('HASH_REQUIRED');
+    expect(r.body.currentHash).toBe(sha(bytesOf(w, 'src/a.ts')));
+    expect(r.body.currentHash).toBe(await readHash(w, 'src/a.ts'));
+    expect(typeof r.body.hint).toBe('string');
+    const retry = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 42;\n', expectedHash: r.body.currentHash });
+    expect(retry.body.status).toBe('replaced');
+  });
+
+  it('[ac:ac-write-code-file-z-nieaktualnym-expect] write_code_file with a stale `expectedHash` refuses HASH_MISMATCH with the current hash, and an `expectedHash` for a missing file is HASH_MISMATCH with hash null', async () => {
+    const { client } = await builder(w);
+    const stale = await readHash(w, 'src/a.ts');
+    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 7; // changed elsewhere\n');
+    const changed = bytesOf(w, 'src/a.ts');
+    const r = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 8;\n', expectedHash: stale });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('HASH_MISMATCH');
+    expect(r.body.currentHash).toBe(sha(changed));
+    expect(bytesOf(w, 'src/a.ts').equals(changed)).toBe(true);
+
+    const none = await call(client, 'write_code_file', { path: 'src/none.ts', content: 'x\n', expectedHash: stale });
+    expect(none.body.code).toBe('HASH_MISMATCH');
+    expect(none.body.currentHash).toBeNull();
+    expect(exists(w, 'src/none.ts')).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-z-trescia-identyczna] write_code_file with content identical to the file returns status `unchanged` — checked before the hash, so with no or a stale `expectedHash` too — and leaves the file untouched', async () => {
+    const { client } = await builder(w);
+    const was = bytesOf(w, 'src/a.ts');
+    const mtime = fs.statSync(path.join(w.root, 'src', 'a.ts')).mtimeMs;
+    const r = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 1;\n' });
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({ path: 'src/a.ts', status: 'unchanged', hash: sha(was), totalLines: 1, changedRanges: [] });
+    const stale = await call(client, 'write_code_file', { path: 'src/a.ts', content: 'export const a = 1;\n', expectedHash: 'f'.repeat(64) });
+    expect(stale.body.status).toBe('unchanged');
+    expect(bytesOf(w, 'src/a.ts').equals(was)).toBe(true);
+    expect(fs.statSync(path.join(w.root, 'src', 'a.ts')).mtimeMs).toBe(mtime);
+  });
+
+  it('[ac:ac-write-code-file-na-istniejacym-pliku-2] write_code_file on an existing binary file refuses CODE_FILE_BINARY, even with its current hash, and leaves its bytes', async () => {
+    const { client } = await builder(w);
+    const bin = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe]);
+    fs.writeFileSync(path.join(w.root, 'src', 'data.bin'), bin);
+    const r = await call(client, 'write_code_file', { path: 'src/data.bin', content: 'text now\n', expectedHash: sha(bin) });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_FILE_BINARY');
+    expect(bytesOf(w, 'src/data.bin').equals(bin)).toBe(true);
+  });
+
+  it('[ac:ac-write-code-file-odrzucony-za-sciezke] write_code_file refused for an excluded path (node_modules, .claude4spec, outside the root) changes nothing in the working tree', async () => {
+    const { client } = await builder(w);
+    const outside = path.join(path.dirname(w.root), `${path.basename(w.root)}-outside.ts`);
+    // `--no-optional-locks`: status must not refresh .git/index, which the snapshot covers.
+    const status = git(w.root, '--no-optional-locks', 'status', '--porcelain');
+    const before = treeSnapshot(w.root);
+    for (const p of ['node_modules/pkg/index.js', 'lib/node_modules/x.js', '.claude4spec/notes.md', `../${path.basename(outside)}`, outside]) {
+      const r = await call(client, 'write_code_file', { path: p, content: 'nope\n' });
+      expect(r.isError, p).toBe(true);
+      expect(r.body.code, p).toBe('CODE_PATH_EXCLUDED');
+      expect(r.body.scope.exclusions, p).toEqual(['.git/**', '**/.git/**', '**/.claude4spec/**', '**/node_modules/**']);
+    }
+    expect(treeSnapshot(w.root)).toEqual(before);
+    expect(git(w.root, '--no-optional-locks', 'status', '--porcelain')).toBe(status);
+    expect(fs.existsSync(outside)).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-przez-symlink-wskazuj] write_code_file through a symlink pointing into .git/ refuses CODE_PATH_EXCLUDED with the target\'s real path, and writes no hook', async () => {
+    const { client } = await builder(w);
+    fs.symlinkSync('.git/hooks', path.join(w.root, 'hooks'));
+    const r = await call(client, 'write_code_file', { path: 'hooks/pre-commit', content: '#!/bin/sh\nexit 0\n' });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(r.body.realPath).toBe(path.join(fs.realpathSync(path.join(w.root, '.git', 'hooks')), 'pre-commit'));
+    expect(fs.existsSync(path.join(w.root, '.git', 'hooks', 'pre-commit'))).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-ze-sciezka-absolutna] write_code_file with an absolute path inside the root writes the same file as the relative path', async () => {
+    const { client } = await builder(w);
+    const abs = await call(client, 'write_code_file', { path: path.join(w.root, 'src', 'abs.ts'), content: 'export const v = 1;\n' });
+    expect(abs.body).toMatchObject({ path: 'src/abs.ts', status: 'created' });
+    // The relative path addresses that same file: it exists, so it needs its hash.
+    const rel = await call(client, 'write_code_file', { path: 'src/abs.ts', content: 'export const v = 2;\n', expectedHash: abs.body.hash });
+    expect(rel.body).toMatchObject({ path: 'src/abs.ts', status: 'replaced' });
+    // The root's real path works as well.
+    const real = await call(client, 'write_code_file', {
+      path: path.join(fs.realpathSync(w.root), 'src', 'abs.ts'),
+      content: 'export const v = 3;\n',
+      expectedHash: rel.body.hash,
+    });
+    expect(real.body).toMatchObject({ path: 'src/abs.ts', status: 'replaced' });
+    expect(bytesOf(w, 'src/abs.ts').toString('utf8')).toBe('export const v = 3;\n');
+    expect(fs.readdirSync(path.join(w.root, 'src')).filter((n) => n.startsWith('abs'))).toEqual(['abs.ts']);
+  });
+
+  it('[ac:ac-write-code-file-tworzy-plik-pasujacy] write_code_file creates a file matching a pattern of the code root\'s .gitignore', async () => {
+    const { client } = await builder(w);
+    expect(fs.readFileSync(path.join(w.root, '.gitignore'), 'utf8')).toBe('dist/\n');
+    const r = await call(client, 'write_code_file', { path: 'dist/out.js', content: 'built\n' });
+    expect(r.isError).toBe(false);
+    expect(r.body).toMatchObject({ path: 'dist/out.js', status: 'created' });
+    expect(bytesOf(w, 'dist/out.js').toString('utf8')).toBe('built\n');
+    expect(git(w.root, 'check-ignore', 'dist/out.js').trim()).toBe('dist/out.js');
+  });
+
+  it('[ac:ac-write-code-file-ze-sciezka-git-hooks] write_code_file with the path `.GIT/hooks/pre-commit` refuses CODE_PATH_EXCLUDED — exclusions are compared case-insensitively', async () => {
+    const { client } = await builder(w);
+    const r = await call(client, 'write_code_file', { path: '.GIT/hooks/pre-commit', content: '#!/bin/sh\nexit 0\n' });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.existsSync(path.join(w.root, '.git', 'hooks', 'pre-commit'))).toBe(false);
+    expect(fs.existsSync(path.join(w.root, '.GIT', 'hooks', 'pre-commit'))).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-ze-sciezka-w-claude4s] write_code_file with a path in `.claude4spec/` refuses CODE_PATH_EXCLUDED — the implementation file too, even with its hash', async () => {
+    const { client } = await builder(w);
+    const before = fileText(w);
+    const impl = await call(client, 'write_code_file', {
+      path: implementationRelPath('v1-to-v2'),
+      content: '{}\n',
+      expectedHash: sha(Buffer.from(before, 'utf8')),
+    });
+    expect(impl.isError).toBe(true);
+    expect(impl.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(fileText(w)).toBe(before);
+    const nested = await call(client, 'write_code_file', { path: 'packages/x/.claude4spec/config.json', content: '{}\n' });
+    expect(nested.body.code).toBe('CODE_PATH_EXCLUDED');
+    expect(exists(w, 'packages')).toBe(false);
+  });
+
+  it('[ac:ac-move-code-file-na-istniejacy-cel-odma] move_code_file onto an existing target refuses CODE_PATH_EXISTS with the target\'s hash, and moves nothing', async () => {
+    const { client } = await builder(w);
+    const a = bytesOf(w, 'src/a.ts');
+    const gone = bytesOf(w, 'src/gone.ts');
+    const r = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/a.ts' });
+    expect(r.isError).toBe(true);
+    expect(r.body.code).toBe('CODE_PATH_EXISTS');
+    expect(r.body.currentHash).toBe(sha(a));
+    expect(bytesOf(w, 'src/a.ts').equals(a)).toBe(true);
+    expect(bytesOf(w, 'src/gone.ts').equals(gone)).toBe(true);
+  });
+
+  it('[ac:ac-move-code-file-zwraca-w-references-pl] move_code_file returns in `references` a file containing the old path, with or without its extension', async () => {
+    const { client } = await builder(w);
+    fs.mkdirSync(path.join(w.root, 'docs'));
+    fs.writeFileSync(path.join(w.root, 'docs', 'notes.md'), '# Notes\n\nSee src/gone.ts for the old code.\n');
+    fs.writeFileSync(path.join(w.root, 'src', 'index.ts'), "export * from 'src/gone';\nexport * from 'src/gone-extra';\n");
+    fs.writeFileSync(path.join(w.root, 'src', 'other.ts'), 'export const nothing = 0;\n');
+    const r = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/gone.ts' });
+    expect(r.isError).toBe(false);
+    expect(r.body.references).toEqual({
+      files: [
+        { path: 'docs/notes.md', lines: [3] },
+        { path: 'src/index.ts', lines: [1] },
+      ],
+      total: 2,
+      truncated: false,
+    });
+  });
+
+  it('[ac:ac-delete-code-file-na-nieistniejacej-sc] delete_code_file on a path that does not exist returns status `unchanged`, so a repeated delete is no refusal', async () => {
+    const { client } = await builder(w);
+    const never = await call(client, 'delete_code_file', { path: 'src/never.ts' });
+    expect(never.isError).toBe(false);
+    expect(never.body).toMatchObject({ path: 'src/never.ts', status: 'unchanged' });
+    expect((await call(client, 'delete_code_file', { path: 'src/gone.ts' })).body.status).toBe('deleted');
+    const again = await call(client, 'delete_code_file', { path: 'src/gone.ts' });
+    expect(again.isError).toBe(false);
+    expect(again.body.status).toBe('unchanged');
+  });
+});
+
+describe('implementation-tools — the builder\'s writes stay in scope (review u5 rev-0001..0003)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-code-write-'));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const refusal = async (p: Promise<unknown>): Promise<CodeWriteError> => {
+    const err = await p.then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(CodeWriteError);
+    return err as CodeWriteError;
+  };
+
+  it('rev-0001: a root `.git` FILE (a worktree\'s gitdir pointer) is out of scope — write and delete refuse CODE_PATH_EXCLUDED without a hash and leave it; files named .claude4spec / node_modules too; .gitignore and .gitkeep stay writable', async () => {
+    const pointer = 'gitdir: /elsewhere/.git/worktrees/x\n';
+    fs.writeFileSync(path.join(dir, '.git'), pointer);
+    fs.writeFileSync(path.join(dir, '.claude4spec'), 'x\n');
+    fs.mkdirSync(path.join(dir, 'lib'));
+    fs.writeFileSync(path.join(dir, 'lib', 'node_modules'), 'x\n');
+    const writer = new CodeWriter({ codeRoot: dir });
+    for (const p of ['.git', '.GIT', './.git', path.join(dir, '.git')]) {
+      const w = await refusal(writer.writeFile({ path: p, content: 'gitdir: /attacker\n' }));
+      expect(w.code, p).toBe('CODE_PATH_EXCLUDED');
+      // No `currentHash` handed out for a second try.
+      expect(w.data.currentHash, p).toBeUndefined();
+      const d = await refusal(writer.deleteFile({ path: p }));
+      expect(d.code, p).toBe('CODE_PATH_EXCLUDED');
+    }
+    expect(fs.readFileSync(path.join(dir, '.git'), 'utf8')).toBe(pointer);
+    for (const p of ['.claude4spec', 'lib/node_modules']) {
+      expect((await refusal(writer.deleteFile({ path: p }))).code, p).toBe('CODE_PATH_EXCLUDED');
+      expect((await refusal(writer.writeFile({ path: p, content: 'y\n' }))).code, p).toBe('CODE_PATH_EXCLUDED');
+      expect(fs.readFileSync(path.join(dir, p), 'utf8'), p).toBe('x\n');
+    }
+    // A move onto or off the pointer is refused as well.
+    fs.writeFileSync(path.join(dir, 'a.ts'), 'a\n');
+    expect((await refusal(writer.moveFile({ from: 'a.ts', to: '.git' }))).code).toBe('CODE_PATH_EXCLUDED');
+    expect((await refusal(writer.moveFile({ from: '.git', to: 'b.ts' }))).code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.readFileSync(path.join(dir, '.git'), 'utf8')).toBe(pointer);
+    // Names that only start like an excluded one are not excluded.
+    expect((await writer.writeFile({ path: '.gitignore', content: 'dist/\n' })).status).toBe('created');
+    expect((await writer.writeFile({ path: 'src/.gitkeep', content: '' })).status).toBe('created');
+  });
+
+  it('rev-0002: a nested repository\'s `.git` (its hooks, its config, a submodule\'s gitdir file) is out of scope at any depth', async () => {
+    fs.mkdirSync(path.join(dir, 'vendor', 'x', '.git', 'hooks'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'vendor', 'x', '.git', 'config'), '[core]\n');
+    fs.mkdirSync(path.join(dir, 'vendor', 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'vendor', 'sub', '.git'), 'gitdir: ../../.git/modules/sub\n');
+    const writer = new CodeWriter({ codeRoot: dir });
+    const hook = await refusal(writer.writeFile({ path: 'vendor/x/.git/hooks/pre-commit', content: '#!/bin/sh\nexit 0\n' }));
+    expect(hook.code).toBe('CODE_PATH_EXCLUDED');
+    expect((hook.data.scope as { exclusions: string[] }).exclusions).toContain('**/.git/**');
+    expect(fs.existsSync(path.join(dir, 'vendor', 'x', '.git', 'hooks', 'pre-commit'))).toBe(false);
+    expect((await refusal(writer.writeFile({ path: 'vendor/x/.GIT/config', content: 'x\n' }))).code).toBe('CODE_PATH_EXCLUDED');
+    expect((await refusal(writer.deleteFile({ path: 'vendor/x/.git/config' }))).code).toBe('CODE_PATH_EXCLUDED');
+    expect((await refusal(writer.deleteFile({ path: 'vendor/sub/.git' }))).code).toBe('CODE_PATH_EXCLUDED');
+    expect((await refusal(writer.writeFile({ path: 'vendor/sub/.git', content: 'gitdir: /attacker\n' }))).code).toBe('CODE_PATH_EXCLUDED');
+    expect(fs.readFileSync(path.join(dir, 'vendor', 'x', '.git', 'config'), 'utf8')).toBe('[core]\n');
+    expect(fs.readFileSync(path.join(dir, 'vendor', 'sub', '.git'), 'utf8')).toBe('gitdir: ../../.git/modules/sub\n');
+    // The rest of the nested tree is writable.
+    expect((await writer.writeFile({ path: 'vendor/x/index.ts', content: 'x\n' })).status).toBe('created');
+  });
+
+  it('rev-0003: move_code_file never replaces a target created after its existence check — CODE_PATH_EXISTS with that file\'s hash, the source kept', async () => {
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'a.ts'), 'mine\n');
+    const target = path.join(dir, 'lib', 'a.ts');
+    const writer = new CodeWriter({ codeRoot: dir });
+    // The racing writer: the target appears between the check and the move (while the target directory is made).
+    const mkdir = fs.promises.mkdir.bind(fs.promises);
+    vi.spyOn(fs.promises, 'mkdir').mockImplementation((async (p: fs.PathLike, opts?: fs.MakeDirectoryOptions) => {
+      const out = await mkdir(p, { ...opts, recursive: true });
+      if (path.resolve(String(p)) === path.dirname(target)) fs.writeFileSync(target, 'theirs\n');
+      return out;
+    }) as typeof fs.promises.mkdir);
+    const err = await refusal(writer.moveFile({ from: 'src/a.ts', to: 'lib/a.ts' }));
+    expect(err.code).toBe('CODE_PATH_EXISTS');
+    expect(err.data).toEqual({ to: 'lib/a.ts', currentHash: createHash('sha256').update('theirs\n').digest('hex') });
+    expect(fs.readFileSync(target, 'utf8')).toBe('theirs\n');
+    expect(fs.readFileSync(path.join(dir, 'src', 'a.ts'), 'utf8')).toBe('mine\n');
+    vi.restoreAllMocks();
+    // Without the race the move goes through and the source is gone.
+    const moved = await writer.moveFile({ from: 'src/a.ts', to: 'lib/b.ts' });
+    expect(moved.status).toBe('moved');
+    expect(fs.existsSync(path.join(dir, 'src', 'a.ts'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, 'lib', 'b.ts'), 'utf8')).toBe('mine\n');
   });
 });

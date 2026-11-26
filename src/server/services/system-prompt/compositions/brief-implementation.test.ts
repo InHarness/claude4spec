@@ -132,11 +132,17 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
       'submit_result',
     ]);
     const [prefix, suffix] = SNIPPET_TOOLING.split(/\{[^}]+\}/);
+    // STUB (.c4s-impl/stubs.json, dependent u5-code-write-tools, provider
+    // u9-builder-role-posture, closes in wave 4): the 2.1.103 template does not
+    // list the builder's write tools yet; u9 updates the template record and
+    // removes this exclusion.
+    const NOT_YET_IN_TEMPLATE = ['write_code_file', 'move_code_file', 'delete_code_file'];
     for (const role of IMPLEMENTATION_ROLES) {
       const mounted = IMPLEMENTATION_TOOLS_BY_ROLE[role];
+      const templated = mounted.filter((t) => !NOT_YET_IN_TEMPLATE.includes(t));
       // A subset of the template's list, in its order.
-      expect(mounted.every((t) => TEMPLATE_TOOLS.includes(t)), role).toBe(true);
-      expect([...mounted].sort((a, b) => TEMPLATE_TOOLS.indexOf(a) - TEMPLATE_TOOLS.indexOf(b)), role).toEqual([...mounted]);
+      expect(templated.every((t) => TEMPLATE_TOOLS.includes(t)), role).toBe(true);
+      expect([...templated].sort((a, b) => TEMPLATE_TOOLS.indexOf(a) - TEMPLATE_TOOLS.indexOf(b)), role).toEqual([...templated]);
       const prompt = buildSystemPrompt(roleInput(role));
       const tooling = /^<tooling>\n[\s\S]*?\n<\/tooling>$/m.exec(prompt)?.[0] ?? '';
       expect(tooling.split('\n'), role).toContain(`${prefix}${mounted.join(', ')}${suffix}`);

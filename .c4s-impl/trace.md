@@ -51,3 +51,21 @@ ac-baner-outsidespecfiles-zakladki-shado → src/client/components/ReleasesPage.
 ac-podpowiedz-nieaktywnego-accept-przy-n → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (hint in ReleasesShadowsTab.tsx `acceptBlockedReason`)
 ac-rozwinieta-pozycja-banera-outsidespec → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (entry in src/client/components/release/ShadowFileDiffEntry.tsx)
 ac-rozwinieta-pozycja-banera-outsidespec-2 → src/client/components/ReleasesPage.shadow-file-diff.render.test.ts (entry in src/client/components/release/ShadowFileDiffEntry.tsx)
+implementation-tools-write-code-file → src/server/mcp/implementation-tools.ts (`write_code_file`, mounted for the builder; behaviour in src/server/implementations/code-write.ts `CodeWriter.writeFile`)
+implementation-tools-move-code-file → src/server/mcp/implementation-tools.ts (`move_code_file`; behaviour in src/server/implementations/code-write.ts `CodeWriter.moveFile`)
+implementation-tools-delete-code-file → src/server/mcp/implementation-tools.ts (`delete_code_file`; behaviour in src/server/implementations/code-write.ts `CodeWriter.deleteFile`)
+m65-requires-m62 → src/server/implementations/code-write.ts (context: the `sources` kind's exclusions and the code-file hash of get_code_file)
+ac-write-code-file-na-istniejacym-pliku → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-na-istniejacym-pliku-2 → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-z-nieaktualnym-expect → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-z-trescia-identyczna → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-odrzucony-za-sciezke → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-przez-symlink-wskazuj → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-ze-sciezka-absolutna → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-tworzy-plik-pasujacy → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-ze-sciezka-git-hooks → src/server/mcp/implementation-tools.test.ts
+ac-write-code-file-ze-sciezka-w-claude4s → src/server/mcp/implementation-tools.test.ts
+ac-odmowa-hash-required-z-write-code-fil → src/server/mcp/implementation-tools.test.ts
+ac-move-code-file-na-istniejacy-cel-odma → src/server/mcp/implementation-tools.test.ts
+ac-move-code-file-zwraca-w-references-pl → src/server/mcp/implementation-tools.test.ts
+ac-delete-code-file-na-nieistniejacej-sc → src/server/mcp/implementation-tools.test.ts

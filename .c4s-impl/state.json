@@ -1,5 +1,5 @@
 {
-  "iteration": 18,
+  "iteration": 23,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -67,7 +67,7 @@
         "u5-code-write-tools",
         "u6-shadow-plan-proposals"
       ],
-      "startCommit": null
+      "startCommit": "4c706b3e0d5c63a3f5af50632adf7633ce1f775b"
     },
     {
       "n": 3,
@@ -1029,15 +1029,52 @@
       ],
       "jobs": [],
       "wave": 2,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u5-code-write-tools/p1-l13",
+          "layers": [
+            "L13",
+            "M65 implementation-tools MCP server"
+          ],
+          "slugs": [
+            "implementation-tools-write-code-file",
+            "implementation-tools-move-code-file",
+            "implementation-tools-delete-code-file",
+            "m65-requires-m62",
+            "ac-write-code-file-na-istniejacym-pliku",
+            "ac-write-code-file-na-istniejacym-pliku-2",
+            "ac-write-code-file-z-nieaktualnym-expect",
+            "ac-write-code-file-z-trescia-identyczna",
+            "ac-write-code-file-odrzucony-za-sciezke",
+            "ac-write-code-file-przez-symlink-wskazuj",
+            "ac-write-code-file-ze-sciezka-absolutna",
+            "ac-write-code-file-tworzy-plik-pasujacy",
+            "ac-write-code-file-ze-sciezka-git-hooks",
+            "ac-write-code-file-ze-sciezka-w-claude4s",
+            "ac-odmowa-hash-required-z-write-code-fil",
+            "ac-move-code-file-na-istniejacy-cel-odma",
+            "ac-move-code-file-zwraca-w-references-pl",
+            "ac-delete-code-file-na-nieistniejacej-sc"
+          ],
+          "status": "implemented",
+          "rounds": 2,
+          "partial": 0,
+          "uncovered": [
+            "szablon-tooling-implementation-tools"
+          ],
+          "only": []
+        }
+      ],
+      "startCommit": "6b26ef89a3b3b2655725dee5440547ece103d21f",
+      "baseCommit": "4c706b3e0d5c63a3f5af50632adf7633ce1f775b",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 2
+      },
+      "lastUncovered": 1,
+      "lastBlocking": 0
     },
     {
       "id": "u6-shadow-plan-proposals",
