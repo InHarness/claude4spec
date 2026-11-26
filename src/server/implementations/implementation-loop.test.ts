@@ -398,14 +398,16 @@ describe('M65 implementation loop — deviations and the brief flag', () => {
 
   it('[ac:ac-odchylenie-ktore-petla-implementacji] a deviation already filed is not filed again after a resume of an interrupted unit commit, because its path is already in deviations', async () => {
     const root = makeRepo();
-    // The unit's commit fails once (after the file was written), as an interruption would leave it.
-    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
-    fs.writeFileSync(hook, '#!/bin/sh\nif git diff --cached --name-only | grep -q "^src/"; then exit 1; fi\nexit 0\n');
-    fs.chmodSync(hook, 0o755);
+    // The unit's commit fails once (after the file was written: `committed`, the patch path in
+    // `deviations`), as an interruption would leave it. A held lock of the branch ref makes it fail —
+    // a git hook no longer can, the loop turns hooks off (2.1.106, 7x7v80zd) — and the failed commit
+    // ends the run waiting `unclear-state` instead of interrupted.
+    const refLock = path.join(root, '.git', `${git(root, 'symbolic-ref', 'HEAD').trim()}.lock`);
     const h = harness({
       root,
       roles: {
         builder: (c) => {
+          fs.writeFileSync(refLock, '');
           fs.writeFileSync(path.join(c.root, 'src', 'u1.ts'), 'export const u1 = 1;\n');
           c.submit({ role: 'builder', status: 'finished', deviations: [{ kind: 'drift', description: 'Drift D.' }] });
         },
@@ -413,14 +415,15 @@ describe('M65 implementation loop — deviations and the brief flag', () => {
     });
     const base = head(root);
     const first = await runToEnd(h);
-    expect(first.end.state).toBe('interrupted');
+    expect(first.end).toEqual({ state: 'waiting', reason: 'unclear-state' });
     expect(h.spec.patches).toHaveLength(1);
     const working = readImplementationFile(root, ID)!;
+    expect(working.waves[0]!.units[0]!.status).toBe('committed');
     expect(working.waves[0]!.units[0]!.deviations.map((d) => d.patchPath)).toEqual(['2-1-102-to-2-1-103-p1.md']);
     expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
 
-    fs.rmSync(hook);
-    const second = await runToEnd(h, { id: ID });
+    fs.rmSync(refLock);
+    const second = await runToEnd(h, { id: ID, answer: 'commit again' });
     expect(second.end).toEqual({ state: 'done' });
     expect(h.spec.patches).toHaveLength(1);
     const unitCommit = commitsSince(root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
