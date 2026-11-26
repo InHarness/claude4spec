@@ -127,14 +127,25 @@
             {
               "id": "p1",
               "scope": "Stagowanie commitu wydania w src/server/services/git.ts (commit() wołany przez createRelease): zbiór ścieżek z korzeni rodzajów z flagą zapisu + plik konfiguracji projektu, kanonikalizacja per korzeń z tego zbioru; testy w src/server/services/git.test.ts / git-multi-root.test.ts pod ac-git-commit-przy-createrelease-obejmuje-w.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "dee24c4ade63e44d25e3e0aae1a36e727de77fef",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-kod-juz-filtrowa-korzenie-systemowe-po-fladze-zapis-2-1-89-korzenie-pa.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-test-korzenia-tylko-do-odczytu-na-czas-testu-ustawia-kind-declarations-plans.md"
+            }
+          ]
         }
       ]
     },

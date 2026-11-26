@@ -364,7 +364,8 @@ export class GitService {
   /**
    * 2.1.89 (M28 mm4bidri): `detect()`'s probe locations — the roots of kind
    * `pages` plus the root of kind `sources`, in that order (the first root
-   * inside a worktree wins). Only the page roots are staged.
+   * inside a worktree wins). Of these only the page roots are staged (kind
+   * `pages` has `zapis = tak`, `sources` has `zapis = nie`).
    */
   private readonly detectRootDirs: string[];
 
@@ -668,36 +669,40 @@ export class GitService {
 
   /**
    * Canonicalize the staging targets shared by `commit()` and `commitPull()`:
-   * the dir of every registry root + `config.json`, realpath'd and filtered to those actually
-   * inside `root`. Root dirs / configPath may be reached through a symlink
+   * the dir of every root of a kind with `zapis = tak` + `config.json`, realpath'd
+   * (each root on its own) and filtered to those actually inside `root`. Root dirs / configPath may be reached through a symlink
    * (e.g. `.claude/skills/specyfikacja` → another repo's worktree). `git add`
    * matches pathspecs lexically against the real worktree root, so an
    * unresolved symlink path reads as "outside repository" — resolve to real
    * paths first.
    *
-   * 2.1.8 (M28 aqys9dje): the staging set IS the root registry — the dir of every
-   * root, whatever its kind: the `pages` roots, `entities` (entity files +
-   * `tags.json`), `releases` (so a new release's identity file lands in the same
-   * commit as its marker, for `resolveReleaseCommit` later), `plans`, `briefs`
-   * `patches` and (2.1.52) `skills`. Roots of a kind without the `release` flag ride along in the
+   * 2.1.8 (M28 aqys9dje), 2.1.107 (M28 svbcdiz8): the staging set is the dir of
+   * every root of the registry whose KIND carries the `zapis` flag: the `pages`
+   * roots, `entities` (entity files + `tags.json`), `releases` (so a new release's
+   * identity file lands in the same commit as its marker, for `resolveReleaseCommit`
+   * later), `plans`, `briefs`, `patches` and (2.1.52) `skills`. A root of a
+   * read-only kind (`zapis = nie`: `sources`, and any such system root) never
+   * enters the release commit. Roots of a kind without the `release` flag ride along in the
    * commit, outside the `release_diff` dimension. While the git master switch is
    * off the `gitignore`-flagged roots are still ignored, so staging them is a
    * harmless no-op (`git add` on an ignored path adds nothing).
    */
   private resolveStagingTargets(root: string): string[] {
-    // 2.1.8: the staging set is derived from the ROOT REGISTRY — the dir of
-    // EVERY root (all `pages` roots, `entities` with `tags.json`, `releases`,
-    // `plans`/`briefs`/`patches`/`skills`) plus `config.json`. No user root is skipped,
-    // whatever a legacy `releasable: false` once said. The page roots are the
-    // EFFECTIVE ones this service was built with (`--pages` override applied);
-    // the system roots come from code.
-    const targets: string[] = [];
-    for (const p of new Set([
-      ...this.pageRootDirs,
-      // 2.1.89 (L13 `zapis`): only the roots of kinds with `zapis = tak` are staged.
+    // 2.1.107 (M28 svbcdiz8, L13 `zapis`): the staging set is derived from the
+    // ROOT REGISTRY — the dir of every root whose kind has `zapis = tak` (all
+    // `pages` roots, `entities` with `tags.json`, `releases`,
+    // `plans`/`briefs`/`patches`/`skills`) plus `config.json`. No writable user
+    // root is skipped, whatever a legacy `releasable: false` once said; a root of
+    // a read-only kind is never staged. The page roots are the EFFECTIVE ones
+    // this service was built with (`--pages` override applied); the system roots
+    // come from code; the `sources` root (`zapis = nie`) is a probe location only.
+    const writableRootDirs = [
+      ...(KIND_DECLARATIONS.pages.flags.zapis ? this.pageRootDirs : []),
       ...SYSTEM_ROOTS.filter((r) => KIND_DECLARATIONS[r.kind].flags.zapis).map((r) => path.resolve(this.cwd, r.dir)),
-      configPath(this.cwd),
-    ])) {
+    ];
+    const targets: string[] = [];
+    // Canonicalized per root of that set (and `config.json`), each on its own.
+    for (const p of new Set([...writableRootDirs, configPath(this.cwd)])) {
       let real: string;
       try {
         real = fs.realpathSync(p);
@@ -764,7 +769,7 @@ export class GitService {
   /**
    * The release commit EXECUTION — reads no config switch of the gate
    * (`enabled`); `commitOnRelease()` is the gated entry that calls it (tests
-   * call it directly). Stages every registry root dir + `config.json` and
+   * call it directly). Stages the dir of every root of a kind with `zapis = tak` + `config.json` and
    * commits with `{name}\n\n{description}`. Never throws. `'skipped'` only from
    * the real-index path on detached HEAD (reachable through the config
    * fallback: `named` without `branch` / `new` without `template`) or when the

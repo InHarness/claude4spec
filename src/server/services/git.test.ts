@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService, SHADOW_SCAN_CONCURRENCY, parseMergeTreeConflicts, supportsTrialMerge, unmergedIndexFiles } from './git.js';
+import { KIND_DECLARATIONS } from '../../shared/root-kinds.js';
 
 const pexec = promisify(execFile);
 
@@ -388,7 +389,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(tracked).toContain('.claude4spec/patches/a.md');
     });
 
-    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.8: stages the dir of EVERY registry root — a page root whose config entry carries legacy `releasable: false` is still staged, plus all six system dirs (2.1.52: `skills` among them)', async () => {
+    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: stages the dir of every root of a kind with `zapis = tak` — a page root whose config entry carries legacy `releasable: false` is still staged, plus all six writable system dirs (2.1.52: `skills` among them)', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: true }, [
         { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },
@@ -423,6 +424,61 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(tracked).toContain('.claude4spec/entities/tags.json');
       expect(tracked).toContain('.claude4spec/config.json');
       expect(tracked).not.toContain('outside.txt');
+    });
+
+    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: a root of a kind with `zapis = nie` stays out of the release commit; the writable roots and config.json are still committed', async () => {
+      const plansFlags = KIND_DECLARATIONS.plans.flags as { zapis: boolean };
+      const previous = plansFlags.zapis;
+      plansFlags.zapis = false;
+      try {
+        await initRepo(dir);
+        writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+        fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
+        await git(['add', 'seed.txt'], dir);
+        await git(['commit', '-m', 'seed'], dir);
+
+        fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
+        for (const kind of ['plans', 'briefs']) {
+          fs.mkdirSync(path.join(dir, '.claude4spec', kind), { recursive: true });
+          fs.writeFileSync(path.join(dir, '.claude4spec', kind, 'f.md'), kind);
+        }
+
+        const svc = new GitService(dir, [path.join(dir, 'pages')]);
+        const result = await svc.commitOnRelease({ name: 'v1', description: 'desc' });
+        expect(result?.status).toBe('committed');
+
+        const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
+        expect(tracked).toContain('pages/a.md');
+        expect(tracked).toContain('.claude4spec/briefs/f.md');
+        expect(tracked).toContain('.claude4spec/config.json');
+        expect(tracked).not.toContain('.claude4spec/plans/f.md');
+      } finally {
+        plansFlags.zapis = previous;
+      }
+    });
+
+    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: the `sources` root (`zapis = nie`) is a detect() probe location only — its files never enter the release commit', async () => {
+      await initRepo(dir);
+      writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
+      await git(['add', 'seed.txt'], dir);
+      await git(['commit', '-m', 'seed'], dir);
+
+      fs.mkdirSync(path.join(dir, 'pages'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'src', 'code.ts'), 'export {};');
+
+      const svc = new GitService(dir, [path.join(dir, 'pages')], undefined, null, null, {
+        sourceRootDirs: [path.join(dir, 'src')],
+      });
+      const result = await svc.commitOnRelease({ name: 'v1', description: 'desc' });
+      expect(result?.status).toBe('committed');
+
+      const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
+      expect(tracked).toContain('pages/a.md');
+      expect(tracked).not.toContain('src/code.ts');
     });
 
     it('2.1.8: a root whose dir resolves outside the repository is skipped with a warning; the rest is still committed', async () => {
