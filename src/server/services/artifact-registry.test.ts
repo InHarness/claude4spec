@@ -15,6 +15,7 @@ import { OWNER_THREAD_ISOLATION, artifactAddressingShape } from '../operations/a
 import {
   CODE_ROOT_CAPABILITY_NAME,
   CODE_ROOT_KINDS,
+  CODE_WRITE_CAPABILITY_NAME,
   KIND_DECLARATIONS,
   SYSTEM_ROOTS,
   SYSTEM_ROOT_KINDS,
@@ -60,20 +61,32 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'releases',
       'skills',
       'sources',
+      // 2.1.107 — M65 `7hayx8ii`: the ninth kind.
+      'implementations',
     ]);
     for (const [key, decl] of Object.entries(KIND_DECLARATIONS)) expect(decl.kind).toBe(key);
 
     // Code kinds: every declaration with source `code`, in declaration order.
-    expect([...CODE_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills', 'sources']);
+    expect([...CODE_ROOT_KINDS]).toEqual([
+      'plans',
+      'briefs',
+      'patches',
+      'entities',
+      'releases',
+      'skills',
+      'sources',
+      'implementations',
+    ]);
     expect([...CODE_ROOT_KINDS]).toEqual(
       Object.values(KIND_DECLARATIONS)
         .filter((d) => d.source === 'code')
         .map((d) => d.kind),
     );
 
-    // System kinds: the code kinds without a capability — not `sources`.
+    // System kinds: the code kinds without a capability — not `sources`, not `implementations`.
     expect([...SYSTEM_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills']);
     expect(SYSTEM_ROOT_KINDS as readonly string[]).not.toContain('sources');
+    expect(SYSTEM_ROOT_KINDS as readonly string[]).not.toContain('implementations');
     expect(SYSTEM_ROOTS.map((r) => r.kind)).toEqual([...SYSTEM_ROOT_KINDS]);
     for (const root of SYSTEM_ROOTS) {
       expect(root.id).toBe(root.kind);
@@ -96,6 +109,18 @@ describe('root registry — the kind enumeration includes `sources`', () => {
     expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME]))).toEqual([
       ...SYSTEM_ROOTS,
       { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
+    ]);
+    // 2.1.107 — `implementations` (M65) enters only with `code-write`, after `sources`.
+    expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME]))).toEqual([
+      ...SYSTEM_ROOTS,
+      { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
+      {
+        id: 'implementations',
+        name: 'Implementations',
+        dir: '.claude4spec/implementations',
+        kind: 'implementations',
+        builtin: false,
+      },
     ]);
   });
 });

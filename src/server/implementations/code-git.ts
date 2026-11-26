@@ -10,6 +10,11 @@
  * implementation's commits by their trailers, make one commit of the unit's
  * files, and redo that commit's index sync when it failed. What it never does (M65 `7x7v80zd`): `checkout`, `reset`,
  * `stash`, `amend`, push, or a branch switch.
+ *
+ * 2.1.107 (M65 `on2dufms`): the implementations directory is the one of the
+ * `implementations` root resolved from the registry ({@link ImplementationsRoot});
+ * nothing here assumes it lies under the code root — every path of it is
+ * taken relative to the repository's top.
  */
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -18,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { IMPLEMENTATIONS_DIR } from '../../shared/implementations.js';
+import type { ImplementationsRoot } from './implementation-file.js';
 
 const execFileP = promisify(execFile);
 
@@ -71,16 +77,62 @@ export async function headSha(codeRoot: string): Promise<string> {
 }
 
 /**
- * `true` when `.claude4spec/implementations/` is ignored in the code repository
- * (`git check-ignore`, M65 `ao0op0lo`): the loop then refuses to start.
+ * The real path of `abs`, also when it does not exist yet: the real path of
+ * its nearest existing ancestor with the rest appended (macOS `/var` →
+ * `/private/var`, as `--show-toplevel` answers it).
  */
-export async function implementationsDirIgnored(codeRoot: string): Promise<boolean> {
-  const probe = `${IMPLEMENTATIONS_DIR}/probe.json`;
-  const out = await git(codeRoot, ['check-ignore', '--no-index', '--', `${IMPLEMENTATIONS_DIR}/`, probe], { okCodes: [1] });
+async function realPathOf(abs: string): Promise<string> {
+  const rest: string[] = [];
+  let cur = path.resolve(abs);
+  for (;;) {
+    try {
+      return path.join(await fs.realpath(cur), ...rest.reverse());
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(abs);
+      rest.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
+ * The implementations root's directory relative to the repository's top
+ * (POSIX, no trailing slash); `null` when it lies outside the repository.
+ * Every exclusion and every pathspec of the root goes through it, so none
+ * assumes the directory lies under the code root.
+ */
+export async function implementationsDirInRepo(codeRoot: string, root: ImplementationsRoot): Promise<string | null> {
+  const [top, real] = await Promise.all([repoTop(codeRoot), realPathOf(root.dir)]);
+  const rel = path.relative(top, real);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join('/');
+}
+
+/** `true` when the repository-relative `p` is the implementations directory or under it. */
+function inDir(p: string, dir: string | null): boolean {
+  return dir !== null && (p === dir || p.startsWith(`${dir}/`));
+}
+
+/**
+ * `true` when the directory of the `implementations` root is ignored in the
+ * code repository (`git check-ignore`, M65 `ao0op0lo`): the loop then refuses
+ * to start. The directory is the registry entry's, not a literal.
+ */
+export async function implementationsDirIgnored(codeRoot: string, root: ImplementationsRoot): Promise<boolean> {
+  if ((await implementationsDirInRepo(codeRoot, root)) === null) return false;
+  // `check-ignore` takes plain paths (no pathspec magic), relative to its cwd — `../` included.
+  const [realRoot, realDir] = await Promise.all([fs.realpath(codeRoot), realPathOf(root.dir)]);
+  const dir = path.relative(realRoot, realDir).split(path.sep).join('/') || '.';
+  const out = await git(codeRoot, ['check-ignore', '--no-index', '--', `${dir}/`, `${dir}/probe.json`], { okCodes: [1] });
   return out.code === 0;
 }
 
-/** The `.gitignore` line that lifts the ignore of the implementations directory. */
+/**
+ * The `.gitignore` line that lifts the ignore of the implementations directory
+ * — the directory of the kind's registry entry, relative to the project
+ * directory (where the project's `.gitignore` lies).
+ */
 export const IMPLEMENTATIONS_DIR_UNIGNORE_LINE = `!${IMPLEMENTATIONS_DIR}/`;
 
 /** One entry of `git status --porcelain=v1 -z --untracked-files=all` under the code root. */
@@ -96,12 +148,10 @@ export async function statusEntries(codeRoot: string): Promise<StatusEntry[]> {
   return parts.map((p) => ({ xy: p.slice(0, 2), path: p.slice(3) }));
 }
 
-/** `true` when the only changes under the code root are inside `.claude4spec/implementations/`. */
-export async function treeCleanExceptImplementations(codeRoot: string): Promise<boolean> {
-  // `--show-toplevel` answers the real path (macOS `/var` → `/private/var`), so the code root is resolved too.
-  const [top, realRoot] = await Promise.all([repoTop(codeRoot), fs.realpath(codeRoot)]);
-  const implDir = path.relative(top, path.join(realRoot, ...IMPLEMENTATIONS_DIR.split('/'))).split(path.sep).join('/');
-  return (await statusEntries(codeRoot)).every((e) => e.path === implDir || e.path.startsWith(`${implDir}/`));
+/** `true` when the only changes under the code root are inside the implementations root's directory. */
+export async function treeCleanExceptImplementations(codeRoot: string, root: ImplementationsRoot): Promise<boolean> {
+  const implDir = await implementationsDirInRepo(codeRoot, root);
+  return (await statusEntries(codeRoot)).every((e) => inDir(e.path, implDir));
 }
 
 /** `true` when nothing under the code root is changed or untracked (ignored files aside). */
@@ -126,17 +176,13 @@ export interface TreeFingerprint {
 
 export async function treeFingerprint(
   codeRoot: string,
-  opts: { withoutImplementations?: boolean } = {},
+  opts: { withoutImplementations?: ImplementationsRoot } = {},
 ): Promise<TreeFingerprint> {
   const [head, entries, top] = await Promise.all([headSha(codeRoot), statusEntries(codeRoot), repoTop(codeRoot)]);
-  let implDir: string | null = null;
-  if (opts.withoutImplementations) {
-    const realRoot = await fs.realpath(codeRoot);
-    implDir = path.relative(top, path.join(realRoot, ...IMPLEMENTATIONS_DIR.split('/'))).split(path.sep).join('/');
-  }
+  const implDir = opts.withoutImplementations ? await implementationsDirInRepo(codeRoot, opts.withoutImplementations) : null;
   const lines: string[] = [];
   for (const e of entries) {
-    if (implDir !== null && (e.path === implDir || e.path.startsWith(`${implDir}/`))) continue;
+    if (inDir(e.path, implDir)) continue;
     let digest = '-';
     try {
       const buf = await fs.readFile(path.join(top, e.path));
@@ -153,10 +199,10 @@ export async function treeFingerprint(
  * 2.1.106 (M65 `1zgve19j`) — `true` when the tree (without the implementation
  * file) is as `snapshot` saw it: no tracked or untracked file changed, appeared
  * or went away since. `snapshot` is a {@link treeFingerprint} taken with
- * `withoutImplementations`.
+ * `withoutImplementations` of the same root.
  */
-export async function treeUnchangedSince(codeRoot: string, snapshot: TreeFingerprint): Promise<boolean> {
-  const now = await treeFingerprint(codeRoot, { withoutImplementations: true });
+export async function treeUnchangedSince(codeRoot: string, root: ImplementationsRoot, snapshot: TreeFingerprint): Promise<boolean> {
+  const now = await treeFingerprint(codeRoot, { withoutImplementations: root });
   return now.status === snapshot.status;
 }
 
@@ -202,8 +248,9 @@ export async function unitCommitShas(codeRoot: string, id: string): Promise<Map<
 /**
  * Makes one commit of the unit's files (M65 `7x7v80zd`): every change under the
  * code root since the unit's base — tracked and untracked, ignored ones left
- * out — plus the implementation file. `paths` narrows it (the plan's commit
- * takes only the implementation file). Returns the new HEAD.
+ * out — plus the implementation file. `paths` names what enters (pathspecs
+ * relative to the code root; see {@link implementationFilePathspec} for the
+ * implementation file, wherever its root lies). Returns the new HEAD.
  *
  * The commit is built in a throw-away index (`GIT_INDEX_FILE`) holding HEAD's
  * tree plus `paths`, so nothing the user staged elsewhere in the repository —
@@ -245,6 +292,21 @@ export async function commitFiles(
     }
     return headSha(codeRoot);
   });
+}
+
+/**
+ * 2.1.107 — the pathspec of the implementation file `<abs>` for
+ * {@link commitFiles}: repository-top-relative and literal, so it names the
+ * file whether or not its root lies under the code root. Throws when the file
+ * lies outside the repository (it could never be committed).
+ */
+export async function implementationFilePathspec(codeRoot: string, abs: string): Promise<string> {
+  const [top, real] = await Promise.all([repoTop(codeRoot), realPathOf(abs)]);
+  const rel = path.relative(top, real);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new CodeGitError(['add'], `the implementation file ${abs} lies outside the code repository ${top}`);
+  }
+  return `:(top,literal)${rel.split(path.sep).join('/')}`;
 }
 
 /** Runs `fn` with an empty directory for `core.hooksPath` (and a scratch directory around it), removed afterwards. */

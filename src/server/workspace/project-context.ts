@@ -144,6 +144,7 @@ import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
+import { implementationsRoot, type ImplementationsRoot } from '../implementations/implementation-file.js';
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
 import {
   IMPLEMENTATION_LOOP_LOCKS,
@@ -446,6 +447,8 @@ export interface ProjectContext {
    */
   implementationLoop?: {
     codeRoot: string;
+    /** 2.1.107 (M65 `on2dufms`) — the root of the `implementations` kind, resolved from the registry by kind. */
+    implementations: ImplementationsRoot;
     start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
     state: (file: ImplementationFile) => ImplementationState;
   };
@@ -1900,15 +1903,24 @@ async function buildInner(
    * over the `sources` root as the code root, the brief read through M64's
    * consented reads (`m65-requires-m64`). One fresh server per query, built
    * from the role thread's pin.
+   *
+   * 2.1.107 (M65 `on2dufms`): the implementation files live in the root of the
+   * `implementations` kind, resolved from the registry BY KIND — no directory
+   * literal, no lookup by id, nothing joined onto the code root. No such root
+   * (no `code-write`) ⇒ no factory.
    */
-  const implementationTools: (ImplementationToolsFactory & { codeRoot: string }) | undefined =
-    mounted('M65') && sourcesRoot && specProjectReads
+  const implementationsRootOfProject = implementationsRoot(cwd, rootRegistry);
+  const implementationTools: (ImplementationToolsFactory & { codeRoot: string; implementations: ImplementationsRoot }) | undefined =
+    mounted('M65') && sourcesRoot && specProjectReads && implementationsRootOfProject
       ? (() => {
           const codeRoot = path.resolve(cwd, sourcesRoot.dir);
+          const implementations = implementationsRootOfProject;
           const sources = specProjectSources(specProjectReads);
           return {
             codeRoot,
-            build: ({ threadId, pin }) => buildImplementationToolsServer({ threadId, pin, codeRoot, projectId, sources }),
+            implementations,
+            build: ({ threadId, pin }) =>
+              buildImplementationToolsServer({ threadId, pin, codeRoot, implementations, projectId, sources }),
           };
         })()
       : undefined;
@@ -2052,11 +2064,13 @@ async function buildInner(
     implementationTools && specProjectReads
       ? {
           codeRoot: implementationTools.codeRoot,
+          implementations: implementationTools.implementations,
           start: (input: StartImplementationInput) =>
             startImplementation(
               {
                 projectId,
                 codeRoot: implementationTools.codeRoot,
+                implementations: implementationTools.implementations,
                 runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
                 spec: specProjectPort(specProjectReads),
                 defaults: () => normalizeImplementationConfig(readConfig(cwd)),

@@ -65,8 +65,9 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     for (const role of IMPLEMENTATION_ROLES) {
       const server = buildImplementationToolsServer({
         threadId: 't1',
-        pin: { implementationPath: '.claude4spec/implementations/a.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) },
+        pin: { implementationPath: 'a.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) },
         codeRoot: '/w',
+        implementations: { rootId: 'implementations', dir: '/w/.claude4spec/implementations' },
         projectId: 'p1',
         sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
       });

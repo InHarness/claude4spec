@@ -23,13 +23,19 @@
  * facade (the one exception to its `zapis = nie`, M62 `dntcorie`). They never
  * touch the implementation file (`.claude4spec/` is excluded), commit nothing
  * and leave the git index alone.
+ *
+ * 2.1.107 (M65 `on2dufms`, `u8q0d4zj`): the implementation file is read from
+ * the root of the `implementations` kind, resolved from the registry by kind
+ * ({@link ImplementationToolsContext.implementations}); the pin's
+ * `implementationPath` is `<id>.json`, relative to that root. No directory
+ * literal, no recognition of the root by its id, and no assumption that the
+ * file lies under the code root.
  */
 import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import {
-  IMPLEMENTATIONS_DIR,
   type ImplementationBriefRef,
   type ImplementationFile,
   type ImplementationPin,
@@ -41,6 +47,7 @@ import {
   ImplementationIdError,
   isValidImplementationId,
   readImplementationFile,
+  type ImplementationsRoot,
 } from '../implementations/implementation-file.js';
 import { validatePlanDraft, type PlanReadResolver } from '../implementations/plan-validator.js';
 import { PENDING_ROLE_RESULTS, roleThreadKey, validateRoleResult, type PendingRoleResults } from '../implementations/role-results.js';
@@ -246,8 +253,14 @@ export interface ImplementationToolsContext {
   threadId: string;
   /** The thread's pin, from `chat_thread.implementation_pin`. */
   pin: ImplementationPin;
-  /** The code root of the Codebase project; `pin.implementationPath` is relative to it. */
+  /** The code root of the Codebase project — where git runs and the builder's code changes land. */
   codeRoot: string;
+  /**
+   * 2.1.107 — the root of the `implementations` kind, resolved from the
+   * registry by kind (`implementationsRoot`); `pin.implementationPath` is
+   * relative to it. Not derived from `codeRoot`.
+   */
+  implementations: ImplementationsRoot;
   projectId: string | null;
   sources: ImplementationSpecSources;
   /** Where `submit_result` hands the result; the process's store by default. */
@@ -256,12 +269,16 @@ export interface ImplementationToolsContext {
   diffBudgetChars?: number;
 }
 
-/** `<id>` of `.claude4spec/implementations/<id>.json`; `null` when the path is not one. */
+/**
+ * `<id>` of the pin's `implementationPath` — `<id>.json`, relative to the
+ * implementations root (M65 `u8q0d4zj`); `null` when the path is not one (a
+ * path with a directory, the old code-root-relative form included, names no
+ * file of the root).
+ */
 export function implementationIdFromPath(implementationPath: string): string | null {
-  const prefix = `${IMPLEMENTATIONS_DIR}/`;
   const p = implementationPath.replace(/\\/g, '/').replace(/^\.\//, '');
-  if (!p.startsWith(prefix) || !p.endsWith('.json')) return null;
-  const id = p.slice(prefix.length, -'.json'.length);
+  if (p.includes('/') || !p.endsWith('.json')) return null;
+  const id = p.slice(0, -'.json'.length);
   return isValidImplementationId(id) ? id : null;
 }
 
@@ -270,7 +287,7 @@ function readPinnedFile(ctx: ImplementationToolsContext): ImplementationFile {
   if (id === null) {
     throw new DomainError(PIN_INVALID, `the pin's implementationPath '${ctx.pin.implementationPath}' is not an implementation file`);
   }
-  const file = readImplementationFile(ctx.codeRoot, id);
+  const file = readImplementationFile(ctx.implementations, id);
   if (!file) {
     throw new DomainError(IMPLEMENTATION_NOT_FOUND, `the implementation file '${ctx.pin.implementationPath}' does not exist`);
   }
@@ -390,7 +407,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         if (unit.baseSha === null) {
           throw new DomainError(UNIT_NOT_STARTED, `unit '${unit.id}' has not started: it has no base commit yet`);
         }
-        return unitDiff(ctx.codeRoot, unit.baseSha, {
+        return unitDiff(ctx.codeRoot, ctx.implementations, unit.baseSha, {
           path: args.path as string | undefined,
           stat: args.stat === true,
           fromPath: args.fromPath as string | undefined,
@@ -457,7 +474,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         // loop's snapshot from before this role thread is refused, unless it confirms there is none.
         if (checked.result.role === 'builder' && checked.result.status === 'finished' && args.confirmNoChanges !== true) {
           const snapshot = results.snapshotOf(roleThreadKey(ctx.codeRoot, ctx.pin));
-          if (snapshot !== undefined && (await treeUnchangedSince(ctx.codeRoot, snapshot))) {
+          if (snapshot !== undefined && (await treeUnchangedSince(ctx.codeRoot, ctx.implementations, snapshot))) {
             throw new DomainError(
               NO_CHANGES,
               'you report `finished`, but this thread changed no file of the code',

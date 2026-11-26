@@ -2,7 +2,8 @@
 -- `implementation_pin`: the pin of a brief-implementation role thread.
 --
 -- JSON `{ implementationPath, role, unitId?, portionId? }` — `implementationPath`
--- relative to the code root, `role` ∈ planner | builder | verifier | reviewer.
+-- relative to the root of the `implementations` kind (2.1.107, M65 `u8q0d4zj`:
+-- `<id>.json`), `role` ∈ planner | builder | verifier | reviewer.
 -- Written once, when the implementation loop founds the thread, and never
 -- changed. Invariant (kept by the application, no SQL CHECK — L1 convention):
 -- context_type = 'brief_implementation' ⇔ implementation_pin IS NOT NULL.

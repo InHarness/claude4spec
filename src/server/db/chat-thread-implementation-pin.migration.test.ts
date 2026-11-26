@@ -99,11 +99,11 @@ describe('chat_thread.implementation_pin (2.1.103)', () => {
     const chat = new ChatService(db);
     const builder = chat.createThread('builder u1/p1', {
       contextType: IMPL,
-      implementationPin: { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'builder', unitId: 'u1', portionId: 'p1' },
+      implementationPin: { implementationPath: 'v1-to-v2.json', role: 'builder', unitId: 'u1', portionId: 'p1' },
     });
     const planner = chat.createThread('planner', {
       contextType: IMPL,
-      implementationPin: { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'planner' },
+      implementationPin: { implementationPath: 'v1-to-v2.json', role: 'planner' },
     });
     const plain = chat.createThread('plain');
 
@@ -114,25 +114,25 @@ describe('chat_thread.implementation_pin (2.1.103)', () => {
       });
     expect(raw(builder.id).context_type).toBe('brief_implementation');
     expect(JSON.parse(raw(builder.id).implementation_pin!)).toEqual({
-      implementationPath: '.claude4spec/implementations/v1-to-v2.json',
+      implementationPath: 'v1-to-v2.json',
       role: 'builder',
       unitId: 'u1',
       portionId: 'p1',
     });
     // Optional keys absent ⇒ not written.
     expect(JSON.parse(raw(planner.id).implementation_pin!)).toEqual({
-      implementationPath: '.claude4spec/implementations/v1-to-v2.json',
+      implementationPath: 'v1-to-v2.json',
       role: 'planner',
     });
     expect(raw(plain.id).implementation_pin).toBeNull();
 
     expect(chat.getImplementationPin(builder.id)).toEqual({
-      implementationPath: '.claude4spec/implementations/v1-to-v2.json',
+      implementationPath: 'v1-to-v2.json',
       role: 'builder',
       unitId: 'u1',
       portionId: 'p1',
     });
-    expect(chat.getImplementationPin(planner.id)).toEqual({ implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'planner' });
+    expect(chat.getImplementationPin(planner.id)).toEqual({ implementationPath: 'v1-to-v2.json', role: 'planner' });
     expect(chat.getImplementationPin(plain.id)).toBeNull();
     expect(chat.getImplementationPin('missing')).toBeNull();
   });

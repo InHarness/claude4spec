@@ -86,8 +86,13 @@ export const CODE_ROOT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
  * the `brief_implementation` value with its blocks, the `implementation-tools`
  * server, the `/api/implementations` routes, the implementation views, the
  * `Implement` action on a brief, the `#implementation` card with the
- * `implementation.*` keys and the `.claude4spec/implementations/` directory as
- * the process's record. `Zależy od: code-root`. Carried by the Codebase type (M61).
+ * `implementation.*` keys and (2.1.107) the `implementations` root kind with its
+ * root. `Zależy od: code-root`. Carried by the Codebase type (M61).
+ *
+ * The kind's declaration names this capability (`capability` in
+ * `shared/root-kinds.ts`), so its root — `agentDirectFs: nie` — enters the
+ * registry, and with it the agent turn's deny-list, only in a project whose set
+ * holds `code-write`; without it the directory is on no deny-list.
  */
 export const CODE_WRITE_CAPABILITY_DECLARATION: CapabilityDeclaration = {
   name: CODE_WRITE_CAPABILITY_NAME,

@@ -306,3 +306,48 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(withCap.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources']);
   });
 });
+
+describe('2.1.107 — M65 7hayx8ii: the `implementations` kind declaration', () => {
+  const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+
+  it('one root from code, reserved id `implementations`, fixed .claude4spec/implementations, only with `code-write`; hidden; *.json on track none; the dot rule; every flag `nie`; no reactions', () => {
+    expect(KIND_DECLARATIONS.implementations).toEqual({
+      kind: 'implementations',
+      source: 'code',
+      capability: 'code-write',
+      sidebar: 'hidden',
+      fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
+      flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
+      reactions: [],
+    });
+    // No exclusions field = the dot rule; no `dir` = `.claude4spec/<kind>`.
+    expect(KIND_DECLARATIONS.implementations.exclusions).toBeUndefined();
+    expect(KIND_DECLARATIONS.implementations.dir).toBeUndefined();
+    expect(fileMapEntryOf('implementations', 'v1-to-v2.json')).toMatchObject({ format: 'json', track: 'none' });
+    expect(fileMapEntryOf('implementations', 'nested/v1.json')).toBeUndefined();
+    expect(fileMapEntryOf('implementations', 'notes.md')).toBeUndefined();
+    // No version track: m17-capture can never bind on it.
+    expect(fileMapFilter('implementations', ['json'], ['file_version'])).toBeUndefined();
+  });
+
+  it('the registry holds its root only with code-write; it has no facade, is read-only, outside every flag set and disjoint from the `sources` root at `.`', () => {
+    expect(SYSTEM_ROOTS.some((r) => r.kind === 'implementations')).toBe(false);
+    expect(new RootRegistry(userRoots).get('implementations')).toBeUndefined();
+    expect(new RootRegistry(userRoots, { capabilities: new Set(['code-root']) }).get('implementations')).toBeUndefined();
+    const reg = new RootRegistry(userRoots, { capabilities: new Set(['code-root', 'code-write']) });
+    expect(reg.system('implementations')).toEqual({
+      id: 'implementations',
+      name: 'Implementations',
+      dir: '.claude4spec/implementations',
+      kind: 'implementations',
+      builtin: false,
+    });
+    expect(reg.facades().some((r) => r.kind === 'implementations')).toBe(false);
+    expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'implementations']);
+    expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).toContain('implementations');
+    for (const flag of ['release', 'references', 'gitignore'] as const) {
+      expect(reg.withFlag(flag).some((r) => r.kind === 'implementations')).toBe(false);
+    }
+    expect(namespacesOverlap('.', '.claude4spec/implementations')).toBe(false);
+  });
+});

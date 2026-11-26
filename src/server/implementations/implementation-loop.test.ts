@@ -31,12 +31,20 @@ import {
   type StartImplementationInput,
 } from './implementation-loop.js';
 import { PendingRoleResults, roleThreadKey, type RoleResult } from './role-results.js';
-import { implementationRelPath, parseImplementationFile, readImplementationFile } from './implementation-file.js';
+import {
+  implementationRelPath,
+  implementationsRoot,
+  parseImplementationFile,
+  readImplementationFile,
+  type ImplementationsRoot,
+} from './implementation-file.js';
 import { implementationsDirIgnored, IMPLEMENTATIONS_DIR_UNIGNORE_LINE } from './code-git.js';
+import { RootRegistry } from '../roots/registry.js';
 import type { PlanDraftWave } from './plan-validator.js';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult, ServerTurnOutcome } from '../services/server-turn.js';
 import {
   BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
+  IMPLEMENTATIONS_DIR,
   type ImplementationPin,
   type ImplementationRole,
   type ImplementationSettings,
@@ -99,8 +107,25 @@ function trailers(c: CommitInfo): Record<string, string> {
   return out;
 }
 
+/**
+ * 2.1.107 — the `implementations` root of a `code-write` project at
+ * `projectDir`, resolved from the registry by kind (the code root of these
+ * repositories is the project directory).
+ */
+function implOf(projectDir: string): ImplementationsRoot {
+  const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
+    capabilities: new Set(['code-root', 'code-write']),
+  });
+  return implementationsRoot(projectDir, registry)!;
+}
+
+/** The implementation file's path relative to the repository (= project directory) — as git shows it. */
+function implFile(id: string): string {
+  return `${IMPLEMENTATIONS_DIR}/${implementationRelPath(id)}`;
+}
+
 function fileAt(root: string, sha: string, id: string) {
-  return parseImplementationFile(git(root, 'show', `${sha}:${implementationRelPath(id)}`));
+  return parseImplementationFile(git(root, 'show', `${sha}:${implFile(id)}`));
 }
 
 // ── the spec project and the roles ───────────────────────────────────────────
@@ -203,6 +228,8 @@ interface Harness {
 
 function harness(opts: {
   root?: string;
+  /** 2.1.107 — the implementations root; default: the registry's under the project directory. */
+  implementations?: ImplementationsRoot;
   plan?: PlanDraftWave[];
   settings?: Partial<ImplementationSettings>;
   roles?: Partial<Record<ImplementationRole, RoleHandler>>;
@@ -260,6 +287,7 @@ function harness(opts: {
       return {
         projectId: 'code',
         codeRoot: root,
+        implementations: opts.implementations ?? implOf(root),
         runTurn,
         spec,
         defaults: () => settings,
@@ -301,7 +329,7 @@ describe('M65 implementation loop — start and the plan', () => {
 
     const [first] = commitsSince(h.root, base);
     expect(trailers(first!)).toEqual({ 'C4s-Implementation': ID, 'C4s-Unit': 'plan' });
-    expect(first!.files).toEqual([implementationRelPath(ID)]);
+    expect(first!.files).toEqual([implFile(ID)]);
     const planned = fileAt(h.root, first!.sha, ID);
     expect(planned.baseSha).toBe(base);
     expect(planned.brief).toEqual({ ...BRIEF, fromRelease: '2.1.102', toRelease: '2.1.103' });
@@ -312,7 +340,46 @@ describe('M65 implementation loop — start and the plan', () => {
       ],
     ]);
     // the planner's thread is pinned without a unit
-    expect(h.threadsOf('planner').map((t) => t.pin)).toEqual([{ implementationPath: implementationRelPath(ID), role: 'planner' }]);
+    // 2.1.107: `implementationPath` is relative to the `implementations` root (M65 `u8q0d4zj`).
+    expect(h.threadsOf('planner').map((t) => t.pin)).toEqual([{ implementationPath: `${ID}.json`, role: 'planner' }]);
+    expect(implementationRelPath(ID)).toBe(`${ID}.json`);
+  });
+});
+
+/**
+ * 2.1.107 (M65 `on2dufms`) — the loop takes the file's place from the
+ * `implementations` root it is given, never from a literal joined onto the
+ * code root: a root at another directory is read, written, refused and
+ * committed where it is.
+ */
+describe('M65 implementation loop — the implementations root from the registry (2.1.107)', () => {
+  const elsewhere = (root: string): ImplementationsRoot => ({ rootId: 'implementations', dir: path.join(root, 'records', 'impl') });
+
+  it('[section:on2dufms] the file lives in the given root; the plan\'s commit and every unit\'s commit carry it there, and nothing appears at .claude4spec/implementations', async () => {
+    const root = makeRepo();
+    const impl = elsewhere(root);
+    const h = harness({ root, implementations: impl, plan: unitPlan([{ wave: 'w1', id: 'u1' }]) });
+    const base = head(root);
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+
+    expect(fs.existsSync(path.join(root, '.claude4spec'))).toBe(false);
+    expect(fs.readdirSync(impl.dir)).toEqual([`${ID}.json`]);
+    expect(readImplementationFile(impl, ID)!.done).toBe(true);
+    const [plan, unit] = commitsSince(root, base);
+    expect(plan!.files).toEqual([`records/impl/${ID}.json`]);
+    expect(unit!.files.sort()).toEqual([`records/impl/${ID}.json`, 'src/u1.ts']);
+    expect(status(root)).toBe('');
+    // the pin names the file relative to the root
+    expect(h.threadsOf('builder').map((t) => t.pin.implementationPath)).toEqual([`${ID}.json`]);
+  });
+
+  it('[section:ao0op0lo] the start refuses when the directory of the given root is ignored by git — whatever directory that is', async () => {
+    const root = makeRepo('records/\n');
+    const h = harness({ root, implementations: elsewhere(root) });
+    await expect(h.start({ brief: BRIEF })).rejects.toMatchObject({ code: IMPLEMENTATIONS_DIR_IGNORED });
+    expect(fs.existsSync(path.join(root, 'records'))).toBe(false);
+    // the default place is not ignored there, so the refusal comes from the root's own directory
+    expect(await implementationsDirIgnored(root, implOf(root))).toBe(false);
   });
 });
 
@@ -327,7 +394,7 @@ describe('M65 implementation loop — the unit commit', () => {
       const unitId = trailers(c)['C4s-Unit']!;
       expect(trailers(c)['C4s-Implementation']).toBe(ID);
       expect(c.subject).toBe(`Unit ${unitId}`);
-      expect(c.files.sort()).toEqual([implementationRelPath(ID), `src/${unitId}.ts`].sort());
+      expect(c.files.sort()).toEqual([implFile(ID), `src/${unitId}.ts`].sort());
       const f = fileAt(h.root, c.sha, ID);
       const u = f.waves.flatMap((w) => w.units).find((x) => x.id === unitId)!;
       expect(u.status).toBe('committed');
@@ -349,9 +416,9 @@ describe('M65 implementation loop — the unit commit', () => {
       expect(fileAt(h.root, c.sha, ID).done).toBe(false);
     }
     // No unit's own commit sha is in the file — neither in the committed one nor in the working tree.
-    const text = fs.readFileSync(path.join(h.root, implementationRelPath(ID)), 'utf8');
+    const text = fs.readFileSync(path.join(h.root, implFile(ID)), 'utf8');
     for (const c of commits.slice(1)) {
-      const own = git(h.root, 'show', `${c.sha}:${implementationRelPath(ID)}`);
+      const own = git(h.root, 'show', `${c.sha}:${implFile(ID)}`);
       expect(own).not.toContain(c.sha);
       const unitId = trailers(c)['C4s-Unit']!;
       const u = parseImplementationFile(text).waves.flatMap((w) => w.units).find((x) => x.id === unitId)!;
@@ -371,7 +438,7 @@ describe('M65 implementation loop — the unit commit', () => {
     expect(trailers(commits[commits.length - 1]!)['C4s-Done']).toBe('true');
     expect(status(h.root)).toBe('');
     // the only commit that changes nothing but the file is the plan's
-    const stateOnly = commits.filter((c) => c.files.length === 1 && c.files[0] === implementationRelPath(ID));
+    const stateOnly = commits.filter((c) => c.files.length === 1 && c.files[0] === implFile(ID));
     expect(stateOnly.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
   });
 });
@@ -418,7 +485,7 @@ describe('M65 implementation loop — deviations and the brief flag', () => {
     const first = await runToEnd(h);
     expect(first.end).toEqual({ state: 'waiting', reason: 'unclear-state' });
     expect(h.spec.patches).toHaveLength(1);
-    const working = readImplementationFile(root, ID)!;
+    const working = readImplementationFile(implOf(root), ID)!;
     expect(working.waves[0]!.units[0]!.status).toBe('committed');
     expect(working.done).toBe(true);
     expect(working.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'w1', unit: 'u1' } });
@@ -452,7 +519,7 @@ describe('M65 implementation loop — deviations and the brief flag', () => {
     const first = await runToEnd(h2);
     expect(first.end).toEqual({ state: 'done' });
     expect(h2.spec.implemented).toBe(false);
-    expect(implementationState(readImplementationFile(h2.root, ID)!, 'code', h2.locks)).toBe('done');
+    expect(implementationState(readImplementationFile(implOf(h2.root), ID)!, 'code', h2.locks)).toBe('done');
     h2.spec.failMark = false;
     const before = head(h2.root);
     const resumed = await runToEnd(h2, { id: ID });
@@ -484,7 +551,7 @@ describe('M65 implementation loop — the unit state machine', () => {
     const base = head(h.root);
     const { end } = await runToEnd(h);
     expect(end).toEqual({ state: 'waiting', reason: 'max-rounds' });
-    const f = readImplementationFile(h.root, ID)!;
+    const f = readImplementationFile(implOf(h.root), ID)!;
     const u = f.waves[0]!.units[0]!;
     expect(u.status).toBe('building');
     expect(u.round).toBe(3);
@@ -497,7 +564,7 @@ describe('M65 implementation loop — the unit state machine', () => {
     const resumed = await runToEnd(h, { id: ID, answer: 'Drop the gap, ship it.' });
     expect(resumed.end).toEqual({ state: 'done' });
     expect(h.threadsOf('builder')).toHaveLength(3);
-    const done = readImplementationFile(h.root, ID)!;
+    const done = readImplementationFile(implOf(h.root), ID)!;
     expect(done.decisions).toEqual([
       expect.objectContaining({ reason: 'max-rounds', answer: 'Drop the gap, ship it.', answeredBy: ANSWERED_BY_USER, at: { wave: 'w1', unit: 'u1' } }),
     ]);
@@ -609,7 +676,7 @@ describe('M65 implementation loop — the second layer and outside changes', () 
     const { end } = await runToEnd(h);
     expect(end).toEqual({ state: 'waiting', reason: 'unclear-state' });
     expect(fs.readFileSync(path.join(h.root, 'src', 'a.ts'), 'utf8')).toBe('export const a = 3;\n');
-    const f = readImplementationFile(h.root, ID)!;
+    const f = readImplementationFile(implOf(h.root), ID)!;
     expect(f.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'w1', unit: 'u1' } });
     expect(f.waves[0]!.units[0]!.status).toBe('verifying');
     expect(commitsSince(h.root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
@@ -634,13 +701,13 @@ describe('M65 implementation loop — the second layer and outside changes', () 
     // nothing undone: the foreign commit is HEAD, the builder's change is in the tree
     expect(head(h.root)).toBe(foreign);
     expect(fs.existsSync(path.join(h.root, 'src', 'u1.ts'))).toBe(true);
-    expect(readImplementationFile(h.root, ID)!.waiting!.reason).toBe('unclear-state');
+    expect(readImplementationFile(implOf(h.root), ID)!.waiting!.reason).toBe('unclear-state');
 
     // The answer takes the tree and HEAD as expected: the unit's base moves to HEAD and the step repeats.
     h.roles.builder = (c) => c.submit({ role: 'builder', status: 'finished', deviations: [] });
     const resumed = await runToEnd(h, { id: ID, answer: 'Keep it.' });
     expect(resumed.end).toEqual({ state: 'done' });
-    const f = readImplementationFile(h.root, ID)!;
+    const f = readImplementationFile(implOf(h.root), ID)!;
     expect(f.waves[0]!.units[0]!.baseSha).toBe(foreign);
     expect(f.decisions[0]).toMatchObject({ reason: 'unclear-state', answer: 'Keep it.', answeredBy: 'user' });
     expect(h.threadsOf('builder')[1]!.prompts[0]).toContain('Keep it.');
@@ -665,7 +732,7 @@ describe('M65 implementation loop — the second layer and outside changes', () 
 
     h.restart();
     crash = false;
-    const f = readImplementationFile(h.root, ID)!;
+    const f = readImplementationFile(implOf(h.root), ID)!;
     expect(implementationState(f, 'code', h.locks)).toBe('interrupted');
     expect(f.waves[1]!.units[0]!.status).toBe('verifying');
     const resumed = await runToEnd(h, { id: ID });
@@ -730,7 +797,7 @@ describe('M65 implementation loop — the lock and the refusals of a start (L10 
     });
     const { id, run } = await h.start({ brief: BRIEF });
     expect(h.locks.isHeld('code')).toBe(true);
-    expect(implementationState(readImplementationFile(h.root, id)!, 'code', h.locks)).toBe('running');
+    expect(implementationState(readImplementationFile(implOf(h.root), id)!, 'code', h.locks)).toBe('running');
     await expect(h.start({ id })).rejects.toMatchObject({ code: IMPLEMENTATION_RUNNING });
     await expect(h.start({ brief: BRIEF, new: true })).rejects.toMatchObject({ code: IMPLEMENTATION_RUNNING });
     release();
@@ -742,7 +809,7 @@ describe('M65 implementation loop — the lock and the refusals of a start (L10 
 
   it('[section:ao0op0lo] a start refuses an ignored implementations directory (naming the line to add), an unclean tree for a new implementation, and a done brief', async () => {
     const ignored = makeRepo('.claude4spec/\n');
-    expect(await implementationsDirIgnored(ignored)).toBe(true);
+    expect(await implementationsDirIgnored(ignored, implOf(ignored))).toBe(true);
     const hi = harness({ root: ignored });
     const err = (await hi.start({ brief: BRIEF }).catch((e: unknown) => e)) as DomainError;
     expect(err).toBeInstanceOf(DomainError);
@@ -848,19 +915,19 @@ describe('M65 implementation loop — review findings (implementation-loop round
     expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan']);
     // the failed attempt staged nothing in the repository's index
     expect(staged(root)).toEqual([]);
-    expect(readImplementationFile(root, ID)!.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'w1', unit: 'u1' } });
+    expect(readImplementationFile(implOf(root), ID)!.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'w1', unit: 'u1' } });
 
     fs.rmSync(refLock);
     await expect(h.start({ id: ID })).rejects.toMatchObject({ code: ANSWER_REQUIRED });
     const retried = await runToEnd(h, { id: ID, answer: 'commit again' });
     expect(retried.end).toEqual({ state: 'waiting', reason: 'gate' });
     expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1']);
-    expect(readImplementationFile(root, ID)!.decisions).toEqual([expect.objectContaining({ reason: 'unclear-state', answer: 'commit again' })]);
+    expect(readImplementationFile(implOf(root), ID)!.decisions).toEqual([expect.objectContaining({ reason: 'unclear-state', answer: 'commit again' })]);
     expect(h.threadsOf('builder', 'u1')).toHaveLength(1);
 
     const resumed = await runToEnd(h, { id: ID, answer: 'go' });
     expect(resumed.end).toEqual({ state: 'done' });
-    const f = readImplementationFile(root, ID)!;
+    const f = readImplementationFile(implOf(root), ID)!;
     expect(f.decisions.map((d) => d.reason)).toEqual(['unclear-state', 'gate']);
     expect(f.decisions[1]).toMatchObject({ answer: 'go', at: { wave: 'w1', unit: 'u1' } });
     expect(status(root)).toBe('');
@@ -886,7 +953,7 @@ describe('M65 implementation loop — review findings (implementation-loop round
     const first = await runToEnd(h);
     expect(first.end).toEqual({ state: 'waiting', reason: 'unclear-state' });
     expect(commitsSince(root, base)).toEqual([]);
-    const waiting = readImplementationFile(root, ID)!;
+    const waiting = readImplementationFile(implOf(root), ID)!;
     expect(waiting.waiting).toMatchObject({ reason: 'unclear-state', at: { wave: 'plan' } });
     expect(waiting.waves.map((w) => w.id)).toEqual(['w1']);
     expect(staged(root)).toEqual([]);
@@ -896,7 +963,7 @@ describe('M65 implementation loop — review findings (implementation-loop round
     expect(retried.end).toEqual({ state: 'done' });
     const commits = commitsSince(root, base);
     expect(commits.map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1']);
-    expect(commits[0]!.files).toEqual([implementationRelPath(ID)]);
+    expect(commits[0]!.files).toEqual([implFile(ID)]);
     expect(commits[1]!.files).toContain('src/u1.ts');
     // the planner is not asked again: the waves it handed over are the ones committed
     expect(h.threadsOf('planner')).toHaveLength(1);
@@ -918,7 +985,7 @@ describe('M65 implementation loop — review findings (implementation-loop round
     const { end } = await runToEnd(h);
     expect(end).toEqual({ state: 'waiting', reason: 'no-valid-result' });
     expect(h.threadsOf('builder')).toHaveLength(2);
-    const f = readImplementationFile(h.root, ID)!;
+    const f = readImplementationFile(implOf(h.root), ID)!;
     expect(f.waiting).toMatchObject({ reason: 'no-valid-result', at: { wave: 'w1', unit: 'u1' } });
     expect(f.waves[0]!.units[0]!.status).toBe('building');
     expect(f.waves[0]!.units[0]!.portions[0]!.status).toBe('pending');
@@ -948,7 +1015,7 @@ describe('M65 implementation loop — review findings (implementation-loop round
     const h = harness({
       roles: {
         verifier: (c) => {
-          fs.rmSync(path.join(c.root, implementationRelPath(ID)));
+          fs.rmSync(path.join(c.root, implFile(ID)));
           c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
         },
       },
@@ -1034,7 +1101,7 @@ describe('M65 implementation loop — review findings (implementation-loop round
     const resumed = await (await startImplementation(deps, { id: ID, answer: 'go' })).run;
     expect(resumed).toEqual({ state: 'done' });
     expect(commitsSince(root, base).map((c) => trailers(c)['C4s-Unit'])).toEqual(['plan', 'u1', 'u2']);
-    expect(readImplementationFile(root, ID)!.decisions.map((d) => d.reason)).toEqual(['gate']);
+    expect(readImplementationFile(implOf(root), ID)!.decisions.map((d) => d.reason)).toEqual(['gate']);
     expect(staged(root)).toEqual([]);
     expect(status(root)).toBe('');
   });
@@ -1116,7 +1183,7 @@ describe('M65 implementation loop — the builder posture (2.1.106, 7x7v80zd, 1z
     await runToEnd(h);
     const unit = commitsSince(root, base)[1]!;
     expect(trailers(unit)['C4s-Unit']).toBe('u1');
-    expect(unit.files.sort()).toEqual([implementationRelPath(ID), 'src/u1.ts'].sort());
+    expect(unit.files.sort()).toEqual([implFile(ID), 'src/u1.ts'].sort());
     expect(unit.files).not.toContain('build.log');
     expect(unit.files.some((f) => f.startsWith('node_modules/'))).toBe(false);
     // The ignored files stay in the tree, untouched and untracked.

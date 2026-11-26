@@ -25,10 +25,13 @@ import { PACKET_KB, type PlanReadResolver } from '../implementations/plan-valida
 import {
   implementationAbsPath,
   implementationRelPath,
+  implementationsRoot,
   readImplementationFile,
   serializeImplementationFile,
   writeImplementationFile,
+  type ImplementationsRoot,
 } from '../implementations/implementation-file.js';
+import { RootRegistry } from '../roots/registry.js';
 import {
   SpecProjectReadError,
   specProjectReleaseDiff,
@@ -347,19 +350,33 @@ function fakeSources(opts: { sectionSize?: number } = {}): ImplementationSpecSou
   };
 }
 
+/**
+ * 2.1.107 — the `implementations` root of a `code-write` project at
+ * `projectDir`, resolved from the registry by kind (M65 `on2dufms`).
+ */
+function implOf(projectDir: string): ImplementationsRoot {
+  const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
+    capabilities: new Set(['code-root', 'code-write']),
+  });
+  return implementationsRoot(projectDir, registry)!;
+}
+
 interface World {
   root: string;
+  /** The `implementations` root the tools read the file from. */
+  impl: ImplementationsRoot;
   head: string;
   file: ImplementationFile;
   results: PendingRoleResults;
   sources: ReturnType<typeof fakeSources>;
 }
 
-function world(sources = fakeSources()): World {
+function world(sources = fakeSources(), impl?: (root: string) => ImplementationsRoot): World {
   const { root, head } = repo();
   const file = implementation(head);
-  writeImplementationFile(root, file);
-  return { root, head, file, results: new PendingRoleResults(), sources };
+  const implementations = impl ? impl(root) : implOf(root);
+  writeImplementationFile(implementations, file);
+  return { root, impl: implementations, head, file, results: new PendingRoleResults(), sources };
 }
 
 async function connect(
@@ -372,6 +389,7 @@ async function connect(
     threadId,
     pin: { implementationPath: implementationRelPath('v1-to-v2'), ...pin },
     codeRoot: w.root,
+    implementations: w.impl,
     projectId: 'code',
     sources: w.sources,
     results: w.results,
@@ -393,7 +411,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 const declared = (server: { tools: readonly { name: string }[] }, name: string) =>
   server.tools.find((t) => t.name === name) as Parameters<typeof expectToolMatchesToolRecord>[0];
 
-const fileText = (w: World) => fs.readFileSync(implementationAbsPath(w.root, 'v1-to-v2'), 'utf8');
+const fileText = (w: World) => fs.readFileSync(implementationAbsPath(w.impl, 'v1-to-v2'), 'utf8');
 
 /** A loop-style commit of unit `unitId` of implementation `id` (its two trailers); returns its SHA. */
 function commitUnitOf(w: World, id: string, unitId: string, file = `src/${id}-${unitId}.ts`): string {
@@ -467,15 +485,51 @@ describe('implementation-tools — the server mounted per pinned role (M65 g6kq8
     }
   });
 
-  it('the pin path is an implementation file path, or the tools refuse PIN_INVALID', async () => {
-    expect(implementationIdFromPath('.claude4spec/implementations/v1-to-v2.json')).toBe('v1-to-v2');
+  it('[section:u8q0d4zj] the pin path is `<id>.json` relative to the implementations root, or the tools refuse PIN_INVALID', async () => {
+    expect(implementationIdFromPath('v1-to-v2.json')).toBe('v1-to-v2');
+    expect(implementationIdFromPath('./v1-to-v2.json')).toBe('v1-to-v2');
+    expect(implementationIdFromPath(implementationRelPath('v1-to-v2'))).toBe('v1-to-v2');
+    // A path carrying a directory names no file of the root — the old code-root-relative form included.
+    expect(implementationIdFromPath('.claude4spec/implementations/v1-to-v2.json')).toBeNull();
     expect(implementationIdFromPath('elsewhere/v1-to-v2.json')).toBeNull();
-    expect(implementationIdFromPath('.claude4spec/implementations/../x.json')).toBeNull();
+    expect(implementationIdFromPath('../x.json')).toBeNull();
+    expect(implementationIdFromPath('..json')).toBeNull();
+    expect(implementationIdFromPath('v1-to-v2.md')).toBeNull();
     const w = world();
-    const { client } = await connect(w, { role: 'planner', implementationPath: 'src/a.ts' });
-    const r = await call(client, 'get_implementation_overview');
-    expect(r.isError).toBe(true);
-    expect(r.body.code).toBe('PIN_INVALID');
+    for (const implementationPath of ['src/a.ts', '.claude4spec/implementations/v1-to-v2.json']) {
+      const { client } = await connect(w, { role: 'planner', implementationPath });
+      const r = await call(client, 'get_implementation_overview');
+      expect(r.isError, implementationPath).toBe(true);
+      expect(r.body.code, implementationPath).toBe('PIN_INVALID');
+    }
+  });
+
+  it('[section:on2dufms] the file is read from the root the registry resolves by kind, wherever its directory lies — never from the code root by a literal; get_unit_diff leaves that directory out', async () => {
+    // A root whose directory is not `<code root>/.claude4spec/implementations` and whose id is not the kind's name.
+    const w = world(fakeSources(), (root) => ({ rootId: 'impl-elsewhere', dir: path.join(root, 'records', 'impl') }));
+    expect(fs.existsSync(path.join(w.root, '.claude4spec'))).toBe(false);
+    expect(fs.existsSync(path.join(w.root, 'records', 'impl', 'v1-to-v2.json'))).toBe(true);
+
+    const { client } = await connect(w, { role: 'reviewer', unitId: 'u2' });
+    const overview = await call(client, 'get_implementation_overview');
+    expect(overview.isError).toBe(false);
+    expect(overview.body.waves.map((x: { id: string }) => x.id)).toEqual(['w1', 'w2']);
+    expect((await call(client, 'get_my_unit')).body.id).toBe('u2');
+
+    // The root's directory is out of the unit's diff; the same path under `.claude4spec/` is an ordinary file of the unit.
+    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 5;\n');
+    fs.mkdirSync(path.join(w.root, '.claude4spec', 'implementations'), { recursive: true });
+    fs.writeFileSync(path.join(w.root, '.claude4spec', 'implementations', 'stray.json'), '{}\n');
+    const diff = await call(client, 'get_unit_diff', { stat: true });
+    expect(diff.isError).toBe(false);
+    const paths = diff.body.files.map((f: { path: string }) => f.path).sort();
+    expect(paths).toEqual(['.claude4spec/implementations/stray.json', 'src/a.ts']);
+    expect(paths.some((p: string) => p.startsWith('records/impl'))).toBe(false);
+
+    // Nothing at the old place answers the pin: the file lives only in the resolved root.
+    fs.rmSync(path.join(w.root, 'records', 'impl', 'v1-to-v2.json'));
+    fs.writeFileSync(path.join(w.root, '.claude4spec', 'implementations', 'v1-to-v2.json'), serializeImplementationFile(w.file));
+    expect((await call(client, 'get_implementation_overview')).body.code).toBe('IMPLEMENTATION_NOT_FOUND');
   });
 });
 
@@ -511,6 +565,7 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
       threadId: 't9',
       pin: { implementationPath: implementationRelPath('v1-to-v2'), role: 'planner' },
       codeRoot: w.root,
+      implementations: w.impl,
       projectId: 'code',
       sources: specProjectSources(none),
       results: w.results,
@@ -575,13 +630,13 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
       waiting: null,
     });
 
-    writeImplementationFile(w.root, {
+    writeImplementationFile(w.impl, {
       ...w.file,
       waiting: { at: { wave: 'w2', unit: 'u2' }, since: '2026-11-25T11:00:00Z', reason: 'max-rounds', question: 'Go on?' },
     });
     expect((await call(client, 'get_implementation_overview')).body.waiting).toEqual({ reason: 'max-rounds', question: 'Go on?' });
 
-    fs.rmSync(implementationAbsPath(w.root, 'v1-to-v2'));
+    fs.rmSync(implementationAbsPath(w.impl, 'v1-to-v2'));
     expect((await call(client, 'get_implementation_overview')).body.code).toBe('IMPLEMENTATION_NOT_FOUND');
   });
 
@@ -607,9 +662,9 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     // The verifier has no portion; a builder in a round of fixes neither.
     const { client: verifier } = await connect(w, { role: 'verifier', unitId: 'u2' });
     expect((await call(verifier, 'get_my_unit')).body.portion).toBeNull();
-    const file = readImplementationFile(w.root, 'v1-to-v2')!;
+    const file = readImplementationFile(w.impl, 'v1-to-v2')!;
     file.waves[1]!.units[0]!.round = 2;
-    writeImplementationFile(w.root, file);
+    writeImplementationFile(w.impl, file);
     expect((await call(client, 'get_my_unit')).body.portion).toBeNull();
 
     const { client: planner } = await connect(w, { role: 'builder' });
@@ -1125,7 +1180,8 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     const { client } = await builder(w);
     const before = fileText(w);
     const impl = await call(client, 'write_code_file', {
-      path: implementationRelPath('v1-to-v2'),
+      // The file as the code root sees it (the root's directory lies under `.claude4spec/` here).
+      path: path.relative(w.root, implementationAbsPath(w.impl, 'v1-to-v2')).split(path.sep).join('/'),
       content: '{}\n',
       expectedHash: sha(Buffer.from(before, 'utf8')),
     });
@@ -1603,7 +1659,7 @@ describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlv
 
   /** The loop's snapshot from before the role thread, as `oneThread` takes it. */
   async function snapshotBefore(pin: ImplementationPin): Promise<void> {
-    w.results.setSnapshot(roleThreadKey(w.root, pin), await treeFingerprint(w.root, { withoutImplementations: true }));
+    w.results.setSnapshot(roleThreadKey(w.root, pin), await treeFingerprint(w.root, { withoutImplementations: w.impl }));
   }
 
   const builderPin: ImplementationPin = { implementationPath: implementationRelPath('v1-to-v2'), role: 'builder', unitId: 'u2', portionId: 'p2' };
@@ -1626,9 +1682,9 @@ describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlv
     const u1 = commitUnitOf(w, 'v1-to-v2', 'u1');
     // Another implementation's commit of a unit with the same id, made later.
     const foreign = commitUnitOf(w, 'v0-to-v1', 'u1', 'src/foreign-u1.ts');
-    const file = readImplementationFile(w.root, 'v1-to-v2')!;
+    const file = readImplementationFile(w.impl, 'v1-to-v2')!;
     file.waves[1]!.units[0]!.status = 'committed';
-    writeImplementationFile(w.root, file);
+    writeImplementationFile(w.impl, file);
     const u2 = commitUnitOf(w, 'v1-to-v2', 'u2');
 
     const { client } = await connect(w, { role: 'builder', unitId: 'u3', portionId: 'p1' });
@@ -1713,10 +1769,10 @@ describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlv
     await snapshotBefore(builderPin);
     const { client } = await connect(w, builderPin, 'thread-b');
     // The loop's own file moving is not the builder's change.
-    const file = readImplementationFile(w.root, 'v1-to-v2')!;
+    const file = readImplementationFile(w.impl, 'v1-to-v2')!;
     file.waves[1]!.units[0]!.portions[1]!.status = 'pending';
     file.decisions.push({ at: { wave: 'w2', unit: 'u2' }, reason: 'gate', question: 'q', answer: 'a', answeredAt: '2026-11-25T11:00:00Z', answeredBy: 'user' });
-    writeImplementationFile(w.root, file);
+    writeImplementationFile(w.impl, file);
 
     const r = await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } });
     expect(r.isError).toBe(true);

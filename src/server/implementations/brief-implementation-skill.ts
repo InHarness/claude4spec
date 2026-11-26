@@ -15,6 +15,10 @@
  * the code-write tools of its role for changing code, and mentions neither a
  * shell nor a built-in tool.
  *
+ * 2.1.107 (M65 `on2dufms`): the files name the implementation file, never the
+ * directory of its root — that directory is the registry entry's of the
+ * `implementations` kind, not a literal of this package.
+ *
  * ASSUMPTION:brief-implementation-skill-wording — the specification fixes the
  * package's shape (slug, mode files per role, `contextTypes`) and each role's
  * duties (M65 `mn0svltc`), not the wording of the files; the text below is
@@ -47,7 +51,7 @@ Common to every role:
 
 - The pin of your thread decides the implementation, the unit and the portion; the implementation-tools take no paths or ids.
 - Your result reaches the loop only through submit_result, once, validated against your role's schema. A refused result is fixed and submitted again in the same turn.
-- You never commit and never touch .claude4spec/implementations/. Only the builder changes files.
+- You never commit and never touch the implementation file: only the loop writes it. Only the builder changes files.
 `;
 
 const MODES: Record<ImplementationRole, string> = {
@@ -76,7 +80,7 @@ Change the code of your portion so that the unit's goal and criteria hold.
 7. You run nothing: the implementation is static — no tests, no builds, no installs. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
 8. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
 
-Leave the working tree as it is: no commit and nothing under .claude4spec/.
+Leave the working tree as it is: no commit, nothing under .claude4spec/ and no change to the implementation file.
 `,
   verifier: `# Mode: verifier
 

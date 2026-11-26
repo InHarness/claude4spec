@@ -5,18 +5,32 @@
  * Shared by the server (the file's parser and serializer, the thread store)
  * and the client (the implementation views, later units).
  *
- * The file is `.claude4spec/implementations/<id>.json` in the tree of the
- * Codebase project. It is a plan processed from the brief, not a copy of it:
+ * The file is `<id>.json` in the single root of the `implementations` kind
+ * (M65 `7hayx8ii`), whose directory comes from that kind's registry entry
+ * ({@link IMPLEMENTATIONS_DIR}). It is a plan processed from the brief, not a copy of it:
  * the skeleton of waves, units and portions is written once, in the plan's
  * commit, and only statuses, rounds, findings, deviations, `waiting`,
  * `decisions` and `done` change after that.
  */
 
+import { systemRootDir, type SystemRootKind } from './root-kinds.js';
+
 /** The file's `$schemaVersion`. */
 export const IMPLEMENTATION_SCHEMA_VERSION = 1 as const;
 
-/** The directory of implementation files, relative to the code root. */
-export const IMPLEMENTATIONS_DIR = '.claude4spec/implementations' as const;
+/**
+ * 2.1.107 — the root kind M65 declares and alone consumes (`7hayx8ii`,
+ * `on2dufms`). The implementation root is recognised by this kind, never by
+ * its id.
+ */
+export const IMPLEMENTATIONS_KIND = 'implementations' as const satisfies SystemRootKind;
+
+/**
+ * The directory of implementation files, relative to the project directory —
+ * resolved from the registry entry of the {@link IMPLEMENTATIONS_KIND} kind,
+ * never spelled here (M65 `on2dufms`, no-hardcode assert).
+ */
+export const IMPLEMENTATIONS_DIR: string = systemRootDir(IMPLEMENTATIONS_KIND);
 
 /**
  * The context-type value of a role thread (M65). Its registry row arrives with
@@ -154,7 +168,9 @@ export interface ImplementationFile {
 /**
  * `chat_thread.implementation_pin` — the pin of a role thread, JSON. Set once
  * when the loop founds the thread, never changed. `implementationPath` is
- * relative to the code root.
+ * `<id>.json`, relative to the root of the `implementations` kind (2.1.107,
+ * M65 `u8q0d4zj`) — never to the code root, never carrying the root's
+ * directory.
  */
 export interface ImplementationPin {
   implementationPath: string;

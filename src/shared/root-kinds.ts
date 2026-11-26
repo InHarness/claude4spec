@@ -29,9 +29,18 @@ import { hasDotSegment } from './page-files.js';
 /**
  * Kinds contributed by the modules: M02 (pages), M10 (plans), M21 (briefs), M23
  * (patches), M29 (entities), M17 (releases), M52 (skills — 2.1.9, `i5frb6it`),
- * M62 (sources — 2.1.89, `fxwttx2v`).
+ * M62 (sources — 2.1.89, `fxwttx2v`), M65 (implementations — 2.1.107, `7hayx8ii`).
  */
-export type RootKind = 'pages' | 'plans' | 'briefs' | 'patches' | 'entities' | 'releases' | 'skills' | 'sources';
+export type RootKind =
+  | 'pages'
+  | 'plans'
+  | 'briefs'
+  | 'patches'
+  | 'entities'
+  | 'releases'
+  | 'skills'
+  | 'sources'
+  | 'implementations';
 
 /** The kind every `config.roots[]` entry has. */
 export const PAGES_KIND = 'pages' as const;
@@ -404,6 +413,25 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },
+  // M65 (7hayx8ii, 2.1.107) — one root, reserved id `implementations`, fixed dir
+  // `.claude4spec/implementations` (no config key), only with the `code-write`
+  // capability (x2soqpwu). Hidden in the sidebar, so no facade. One entry:
+  // `*.json` — the implementation file (code-snippet `plik-implementacji-briefu`),
+  // track `none`. Exclusions omitted (the dot rule). Every flag `nie`: `zapis =
+  // nie` keeps every content write off the file (the loop writes it outside the
+  // facade, its single writer) and the root out of the release commit's staging
+  // set; `agentDirectFs = nie` puts the dir on the turn's deny-list; `gitignore =
+  // nie` keeps it out of the managed block (every unit commit carries the file).
+  // No reactions; the implementor adds the base one (file:changed with this id).
+  implementations: {
+    kind: 'implementations',
+    source: 'code',
+    capability: CODE_WRITE_CAPABILITY_NAME,
+    sidebar: 'hidden',
+    fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
+    flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
+    reactions: [],
+  },
 };
 
 /**
@@ -417,7 +445,8 @@ export const CODE_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECL
 
 /**
  * The kinds whose single root is registered in code in EVERY project — the
- * `code` kinds that need no capability (2.1.89: all but `sources`). Derived, so
+ * `code` kinds that need no capability (2.1.89: all but `sources`; 2.1.107: and
+ * `implementations`, gated by `code-write`). Derived, so
  * a module adding such a kind adds its root, its reserved id and its fixed
  * directory in one place.
  */

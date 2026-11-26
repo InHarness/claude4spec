@@ -32,7 +32,13 @@ import {
   type ImplementationSpecPort,
 } from '../implementations/implementation-loop.js';
 import { PendingRoleResults, type RoleResult } from '../implementations/role-results.js';
-import { implementationRelPath, readImplementationFile } from '../implementations/implementation-file.js';
+import {
+  implementationAbsPath,
+  implementationsRoot,
+  readImplementationFile,
+  type ImplementationsRoot,
+} from '../implementations/implementation-file.js';
+import { RootRegistry } from '../roots/registry.js';
 import type { PlanDraftWave } from '../implementations/plan-validator.js';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
@@ -71,6 +77,17 @@ function makeRepo(gitignore = 'node_modules/\n'): string {
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'base');
   return root;
+}
+
+/**
+ * 2.1.107 — the `implementations` root of a `code-write` project at
+ * `projectDir`, resolved from the registry by kind (M65 `on2dufms`).
+ */
+function implOf(projectDir: string): ImplementationsRoot {
+  const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
+    capabilities: new Set(['code-root', 'code-write']),
+  });
+  return implementationsRoot(projectDir, registry)!;
 }
 
 // ── the spec project, the roles, the loop ─────────────────────────────────────
@@ -135,6 +152,8 @@ function hold(): { wait: Promise<void>; open: () => void } {
 
 interface Harness {
   root: string;
+  /** The `implementations` root the loop writes and the router reads. */
+  impl: ImplementationsRoot;
   spec: ReturnType<typeof fakeSpec>;
   locks: ImplementationLoopLocks;
   /** Every run the router ordered, in order. */
@@ -149,8 +168,10 @@ function harness(opts: {
   settings?: Partial<ImplementationSettings>;
   roles?: Partial<Record<ImplementationRole, RoleHandler>>;
   spec?: ImplementationSpecPort;
+  impl?: (root: string) => ImplementationsRoot;
 } = {}): Harness {
   const root = opts.root ?? makeRepo();
+  const impl = opts.impl ? opts.impl(root) : implOf(root);
   const spec = fakeSpec();
   const plan = opts.plan ?? unitPlan(['u1']);
   const roles: Record<ImplementationRole, RoleHandler> = {
@@ -188,6 +209,7 @@ function harness(opts: {
   const deps: ImplementationLoopDeps = {
     projectId: 'code',
     codeRoot: root,
+    implementations: impl,
     runTurn,
     spec: opts.spec ?? spec,
     defaults: () => settings,
@@ -199,6 +221,7 @@ function harness(opts: {
   const runs: Promise<ImplementationRunEnd>[] = [];
   const routerDeps: ImplementationsRouterDeps = {
     codeRoot: root,
+    implementations: impl,
     start: async (input) => {
       const started = await startImplementation(deps, input);
       runs.push(started.run);
@@ -209,7 +232,7 @@ function harness(opts: {
   const app = express();
   app.use(express.json());
   app.use('/api/implementations', implementationsRouter(routerDeps));
-  return { root, spec, locks, runs, turns, app };
+  return { root, impl, spec, locks, runs, turns, app };
 }
 
 const post = (h: Harness, body: unknown) => request(h.app).post('/api/implementations').send(body as object);
@@ -238,14 +261,14 @@ describe('POST /api/implementations', () => {
     expect(res.body).toEqual({ data: { id: ID, state: 'running' } });
     // The answer came while the planner's turn is still open: no step is done,
     // the file holds no plan yet and no commit was made.
-    const file = readImplementationFile(h.root, ID)!;
+    const file = readImplementationFile(h.impl, ID)!;
     expect(file.waves).toEqual([]);
     expect(git(h.root, 'log', '--format=%s')).toBe('base\n');
     expect(h.locks.holder('code')).toBe(ID);
 
     planner.open();
     expect(await h.runs[0]).toEqual({ state: 'done' });
-    expect(readImplementationFile(h.root, ID)!.done).toBe(true);
+    expect(readImplementationFile(h.impl, ID)!.done).toBe(true);
   });
 
   it('[entity:post-api-implementations] `{ id }` resumes an interrupted implementation and `new: true` founds another one with a suffix', async () => {
@@ -339,7 +362,7 @@ describe('POST /api/implementations', () => {
       },
     });
     expect((await runToEnd(broken)).end.state).toBe('interrupted');
-    expect(readImplementationFile(broken.root, ID)!.waiting).toBeNull();
+    expect(readImplementationFile(broken.impl, ID)!.waiting).toBeNull();
     const notExpected = await post(broken, { id: ID, answer: 'again' });
     expect(notExpected.status).toBe(422);
     expect(notExpected.body.error.code).toBe('ANSWER_NOT_EXPECTED');
@@ -505,13 +528,13 @@ describe('M65 criteria on POST /api/implementations', () => {
   it('[ac:ac-odpowiedz-na-waiting-trafia-do-dzienn] an answer to `waiting` sent as `{ id, answer }` enters `decisions` with answeredBy: user, and `waiting` is gone', async () => {
     const h = harness({ plan: unitPlan(['u1', 'u2']), settings: { gates: 'unit' } });
     await runToEnd(h);
-    const waiting = readImplementationFile(h.root, ID)!.waiting!;
+    const waiting = readImplementationFile(h.impl, ID)!.waiting!;
     expect(waiting).toMatchObject({ reason: 'gate', at: { wave: 'w1', unit: 'u1' } });
 
     const res = await post(h, { id: ID, answer: 'Kontynuuj bez zmiany zakresu' });
     expect(res.status).toBe(202);
     // Already at the 202: the loop, holding the lock, wrote the decision and took `waiting` off.
-    const answered = readImplementationFile(h.root, ID)!;
+    const answered = readImplementationFile(h.impl, ID)!;
     expect(answered.waiting).toBeNull();
     expect(answered.decisions).toEqual([
       {
@@ -589,7 +612,7 @@ describe('GET /api/implementations with a stray name and a corrupt file (rev-000
   it('[entity:get-api-implementations] a `*.json` whose name is not an id is not listed and a file without the shape is left out: the list still answers 200 with every good implementation', async () => {
     const h = harness();
     await runToEnd(h);
-    const dir = path.join(h.root, '.claude4spec', 'implementations');
+    const dir = h.impl.dir;
     fs.writeFileSync(path.join(dir, 'notes v2.json'), '{}\n');
     fs.writeFileSync(path.join(dir, 'broken.json'), '{ not json\n');
     fs.writeFileSync(path.join(dir, 'wrong-shape.json'), JSON.stringify({ id: 'wrong-shape', waves: 'x' }));
@@ -613,7 +636,7 @@ describe('GET /api/implementations/:id', () => {
     const res = await request(h.app).get(`/api/implementations/${ID}`);
     expect(res.status).toBe(200);
     const detail = res.body.data as ImplementationDetail;
-    const file = readImplementationFile(h.root, ID)!;
+    const file = readImplementationFile(h.impl, ID)!;
     expect(detail.id).toBe(ID);
     expect(detail.state).toBe('waiting');
     expect(detail.brief).toEqual(file.brief);
@@ -632,7 +655,7 @@ describe('GET /api/implementations/:id', () => {
     expect(u1!.commitSha).toBe(sha);
     expect(u2!.commitSha).toBeNull();
     // The file itself holds no sha.
-    expect(fs.readFileSync(path.join(h.root, implementationRelPath(ID)), 'utf8')).not.toContain(sha);
+    expect(fs.readFileSync(implementationAbsPath(h.impl, ID), 'utf8')).not.toContain(sha);
   });
 
   it('[entity:get-api-implementations-id] 404 IMPLEMENTATION_NOT_FOUND for an unknown id and for an id that is not a file name', async () => {
@@ -645,6 +668,36 @@ describe('GET /api/implementations/:id', () => {
       expect(res.status, id).toBe(404);
       expect(res.body.error.code).toBe('IMPLEMENTATION_NOT_FOUND');
     }
+  });
+});
+
+describe('the reads take the root of the `implementations` kind (2.1.107, M65 on2dufms)', () => {
+  it('[section:on2dufms] [entity:get-api-implementations] [entity:get-api-implementations-id] the list and the detail read the files from the resolved root wherever it lies — not from `<code root>/.claude4spec/implementations` — and `dirIgnored` asks git about that root', async () => {
+    const elsewhere = (root: string): ImplementationsRoot => ({ rootId: 'impl-elsewhere', dir: path.join(root, 'records', 'impl') });
+    const h = harness({ impl: elsewhere });
+    await runToEnd(h);
+    expect(fs.existsSync(path.join(h.root, '.claude4spec'))).toBe(false);
+    expect(fs.readdirSync(h.impl.dir)).toEqual([`${ID}.json`]);
+
+    const list = await request(h.app).get('/api/implementations');
+    expect(list.status).toBe(200);
+    expect((list.body.data as ImplementationListRow[]).map((r) => [r.id, r.state])).toEqual([[ID, 'done']]);
+    expect(list.body.dirIgnored).toBe(false);
+    const detail = await request(h.app).get(`/api/implementations/${ID}`);
+    expect(detail.status).toBe(200);
+    expect((detail.body.data as ImplementationDetail).id).toBe(ID);
+
+    // A file at the old place is no implementation of this project.
+    fs.mkdirSync(path.join(h.root, '.claude4spec', 'implementations'), { recursive: true });
+    fs.copyFileSync(implementationAbsPath(h.impl, ID), path.join(h.root, '.claude4spec', 'implementations', 'stray.json'));
+    expect((await request(h.app).get('/api/implementations')).body.total).toBe(1);
+    expect((await request(h.app).get('/api/implementations/stray')).status).toBe(404);
+
+    // Git ignoring the old place says nothing about the root; ignoring the root's directory does.
+    const ignoredOld = harness({ root: makeRepo('.claude4spec/\n'), impl: elsewhere });
+    expect((await request(ignoredOld.app).get('/api/implementations')).body.dirIgnored).toBe(false);
+    const ignoredRoot = harness({ root: makeRepo('records/\n'), impl: elsewhere });
+    expect((await request(ignoredRoot.app).get('/api/implementations')).body.dirIgnored).toBe(true);
   });
 });
 

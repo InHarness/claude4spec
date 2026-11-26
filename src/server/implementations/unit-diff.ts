@@ -2,8 +2,10 @@
  * 2.1.103 — M65 (Brief Implementation): the unit's diff (mcp-tool
  * `implementation-tools-get-unit-diff`) — the working tree against the unit's
  * `baseSha`, tracked files and untracked files that are not ignored alike,
- * without `.claude4spec/implementations/`. The same set as "the unit's files"
- * the loop commits (M65 `7x7v80zd`), minus the implementation file.
+ * without the directory of the `implementations` root. The same set as "the
+ * unit's files" the loop commits (M65 `7x7v80zd`), minus the implementation
+ * file. 2.1.107 (M65 `on2dufms`): the excluded directory is the registry
+ * entry's ({@link ImplementationsRoot}), wherever it lies in the repository.
  *
  * 2.1.106 (`implementation-tools-get-unit-diff` at 2.1.106): every file carries
  * its `additions` and `deletions`; a moved file is `renamed` with its old path
@@ -31,9 +33,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { IMPLEMENTATIONS_DIR } from '../../shared/implementations.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { DomainError } from '../services/tags.js';
+import { implementationsDirInRepo } from './code-git.js';
+import type { ImplementationsRoot } from './implementation-file.js';
 
 const execFileP = promisify(execFile);
 
@@ -95,14 +98,18 @@ const ENVELOPE_RESERVE = 512;
 const ADD_CHUNK = 200;
 
 /**
- * The diff of the working tree under `codeRoot` against `baseSha`. `opts.path`
- * limits it to one file relative to the repository root; a path outside it is
- * `INVALID_ARGUMENT`.
+ * The diff of the working tree under `codeRoot` against `baseSha`, without
+ * the directory of `implementations`. `opts.path` limits it to one file
+ * relative to the repository root; a path outside it is `INVALID_ARGUMENT`.
  */
-export async function unitDiff(codeRoot: string, baseSha: string, opts: UnitDiffOptions = {}): Promise<UnitDiffResult> {
+export async function unitDiff(
+  codeRoot: string,
+  implementations: ImplementationsRoot,
+  baseSha: string,
+  opts: UnitDiffOptions = {},
+): Promise<UnitDiffResult> {
   checkRelPath('path', opts.path);
   checkRelPath('fromPath', opts.fromPath);
-  const pathspec = ['.', `:(exclude)${IMPLEMENTATIONS_DIR}`];
 
   const { GIT_INDEX_FILE: _ownIndex, GIT_OBJECT_DIRECTORY: _ownObjects, GIT_ALTERNATE_OBJECT_DIRECTORIES: _ownAlt, ...repoEnv } = process.env;
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'c4s-unit-diff-'));
@@ -135,6 +142,10 @@ export async function unitDiff(codeRoot: string, baseSha: string, opts: UnitDiff
       throw new DomainError('UNIT_BASE_NOT_FOUND', `the unit's base commit '${baseSha}' is not in the repository`);
     }
     await readBaseTree(repoIndex, baseSha, indexFile, git);
+
+    // The implementations root's directory, repository-top-relative: excluded wherever it lies.
+    const implDir = await implementationsDirInRepo(codeRoot, implementations);
+    const pathspec = implDir === null ? ['.'] : ['.', `:(top,exclude,literal)${implDir}`];
 
     // Files outside the base tree that `.gitignore` does not exclude enter the throw-away index as intent-to-add.
     const top = (await git(['rev-parse', '--show-toplevel'])).trim();

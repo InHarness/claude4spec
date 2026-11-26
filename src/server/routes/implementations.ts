@@ -8,6 +8,7 @@ import {
   isValidImplementationId,
   listImplementationIds,
   readImplementationFile,
+  type ImplementationsRoot,
 } from '../implementations/implementation-file.js';
 import { implementationsDirIgnored, IMPLEMENTATIONS_DIR_UNIGNORE_LINE, unitCommitShas } from '../implementations/code-git.js';
 import {
@@ -54,10 +55,17 @@ import type {
  * (`startImplementation`), thrown under the lock before the run; the router maps
  * its code onto the status the endpoint record lists. The router never writes
  * the implementation file (M65 `ao0op0lo`: the interface does not write it).
+ *
+ * 2.1.107 (M65 `on2dufms`): both reads take the files from the root of the
+ * `implementations` kind, resolved from the registry by kind
+ * ({@link ImplementationsRouterDeps.implementations}) — no directory literal,
+ * and no assumption that the files lie under the code root.
  */
 export interface ImplementationsRouterDeps {
-  /** The code root — the `sources` root's directory. */
+  /** The code root — the `sources` root's directory; where git runs (commit shas, `check-ignore`). */
   codeRoot: string;
+  /** 2.1.107 — the root of the `implementations` kind: where the implementation files are read. */
+  implementations: ImplementationsRoot;
   /** `ProjectContext.implementationLoop.start`: returns before the loop's first step. */
   start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
   /** The state as seen from outside (the file and the loop lock). */
@@ -114,10 +122,10 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
       // shape (hand-edited, corrupt) is left out, so the good ones stay visible.
       // Its own `GET /:id` still answers `500 IMPLEMENTATION_FILE_INVALID`.
       const rows: ImplementationListRow[] = [];
-      for (const id of listImplementationIds(deps.codeRoot)) {
+      for (const id of listImplementationIds(deps.implementations)) {
         let file: ImplementationFile | null;
         try {
-          file = readImplementationFile(deps.codeRoot, id);
+          file = readImplementationFile(deps.implementations, id);
         } catch (err) {
           if (err instanceof ImplementationFileError) continue;
           throw err;
@@ -139,7 +147,7 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
       const body: ImplementationsListResponse = {
         data: rows.slice(offset, offset + limit),
         total: rows.length,
-        dirIgnored: await dirIgnored(deps.codeRoot),
+        dirIgnored: await dirIgnored(deps.codeRoot, deps.implementations),
         unignoreLine: IMPLEMENTATIONS_DIR_UNIGNORE_LINE,
       };
       res.json(body);
@@ -153,7 +161,7 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
       const id = req.params.id!;
       // An id that is not a plain file name names no implementation.
       if (!isValidImplementationId(id)) return refuse(res, IMPLEMENTATION_NOT_FOUND, `implementation '${id}' not found`);
-      const file = readImplementationFile(deps.codeRoot, id);
+      const file = readImplementationFile(deps.implementations, id);
       if (!file) return refuse(res, IMPLEMENTATION_NOT_FOUND, `implementation '${id}' not found`);
       const shas = await unitCommitShas(deps.codeRoot, file.id);
       const detail: ImplementationDetail = {
@@ -180,7 +188,7 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
       }
       const { id } = await deps.start(input);
       // The state at the moment of the order: the run already holds the lock.
-      const file = readImplementationFile(deps.codeRoot, id);
+      const file = readImplementationFile(deps.implementations, id);
       const body: ImplementationStartResponse = { id, state: file ? deps.state(file) : 'running' };
       res.status(202).json({ data: body });
     } catch (err) {
@@ -192,10 +200,10 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
   return router;
 }
 
-/** `git check-ignore` over the directory; a code root git cannot read is not "ignored" (the start says why). */
-async function dirIgnored(codeRoot: string): Promise<boolean> {
+/** `git check-ignore` over the root's directory; a code root git cannot read is not "ignored" (the start says why). */
+async function dirIgnored(codeRoot: string, implementations: ImplementationsRoot): Promise<boolean> {
   try {
-    return await implementationsDirIgnored(codeRoot);
+    return await implementationsDirIgnored(codeRoot, implementations);
   } catch {
     return false;
   }

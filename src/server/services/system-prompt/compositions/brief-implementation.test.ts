@@ -40,7 +40,7 @@ const TEMPLATE_TOOLS = /\{tool names the role mounts, from: ([^}]+)\}/.exec(SNIP
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
 const pinOf = (role: ImplementationRole): ImplementationPin => ({
-  implementationPath: '.claude4spec/implementations/v1-to-v2.json',
+  implementationPath: 'v1-to-v2.json',
   role,
   ...(role === 'planner' ? {} : { unitId: 'u1' }),
 });
@@ -50,6 +50,7 @@ function implementationToolsEntry(role: ImplementationRole) {
     threadId: 't1',
     pin: pinOf(role),
     codeRoot: '/w/shop-backend',
+    implementations: { rootId: 'implementations', dir: '/w/shop-backend/.claude4spec/implementations' },
     projectId: 'p1',
     sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
   });

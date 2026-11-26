@@ -1,9 +1,14 @@
 /**
- * 2.1.103 — M65 (Brief Implementation) — the implementation file
- * `.claude4spec/implementations/<id>.json` (code-snippet
- * `plik-implementacji-briefu`, M65 `spivppxm`, `qrtk4std`): its parser, its
- * canonical serializer, the projection onto its durable layer, its id rule and
- * its place in the code root.
+ * 2.1.103 — M65 (Brief Implementation) — the implementation file `<id>.json`
+ * (code-snippet `plik-implementacji-briefu`, M65 `spivppxm`, `qrtk4std`): its
+ * parser, its canonical serializer, the projection onto its durable layer, its
+ * id rule and its place.
+ *
+ * 2.1.107 (M65 `7hayx8ii`, `on2dufms`) — its place is the single root of the
+ * `implementations` kind, resolved from the root registry BY KIND
+ * ({@link implementationsRoot}); never from a directory literal, never from the
+ * root's id, and never by joining a directory onto the code root: every read
+ * and write takes the resolved {@link ImplementationsRoot}.
  *
  * The file is the only state the module keeps in the repository. Two layers
  * of it exist (`qrtk4std`):
@@ -22,8 +27,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import {
-  IMPLEMENTATIONS_DIR,
+  IMPLEMENTATIONS_KIND,
   IMPLEMENTATION_DEVIATION_KINDS,
   IMPLEMENTATION_FINDING_SOURCES,
   IMPLEMENTATION_GATES,
@@ -71,6 +77,29 @@ export const MAX_ROUNDS_MAX = 10;
 
 // ── place and id ──────────────────────────────────────────────────────────────
 
+/**
+ * 2.1.107 — the root of the `implementations` kind as the module consumes it
+ * (M65 `on2dufms`): its registry id (the `rootId` of its `file:changed`) and
+ * its directory, absolute, resolved from the registry entry. The module's one
+ * handle on where implementation files live.
+ */
+export interface ImplementationsRoot {
+  readonly rootId: string;
+  /** Absolute directory of the root. */
+  readonly dir: string;
+}
+
+/**
+ * The {@link ImplementationsRoot} of a project: the registry's root of kind
+ * `implementations` (one root — iteration is resolution), its `dir` resolved
+ * against the project directory. `null` when the registry holds no such root
+ * (a project without `code-write`, M65 `x2soqpwu`).
+ */
+export function implementationsRoot(projectDir: string, roots: Pick<RootRegistry, 'byKind'>): ImplementationsRoot | null {
+  const root = roots.byKind(IMPLEMENTATIONS_KIND)[0];
+  return root ? { rootId: root.id, dir: rootDirAbs(projectDir, root) } : null;
+}
+
 /** The refusal of an id that is not a plain file name (it would leave the implementations directory). */
 export const IMPLEMENTATION_ID_INVALID = 'IMPLEMENTATION_ID_INVALID';
 
@@ -87,7 +116,7 @@ export class ImplementationIdError extends Error {
 /** The shape of an implementation id: one path segment of letters, digits, `.`, `_`, `-`; never `..`. */
 const IMPLEMENTATION_ID_RE = /^[A-Za-z0-9._-]+$/;
 
-/** `true` when `id` is a plain file name that stays inside `.claude4spec/implementations/`. */
+/** `true` when `id` is a plain file name that stays inside the implementations root. */
 export function isValidImplementationId(id: string): boolean {
   return typeof id === 'string' && IMPLEMENTATION_ID_RE.test(id) && !id.includes('..');
 }
@@ -96,20 +125,23 @@ function assertImplementationId(id: string): void {
   if (!isValidImplementationId(id)) throw new ImplementationIdError(id);
 }
 
-/** `.claude4spec/implementations/<id>.json` — relative to the code root. Throws {@link ImplementationIdError} on a bad id. */
+/**
+ * `<id>.json` — the file's path relative to the implementations root (the
+ * `path` of its `(rootId, path)` key and the pin's `implementationPath`, M65
+ * `on2dufms`, `u8q0d4zj`). Throws {@link ImplementationIdError} on a bad id.
+ */
 export function implementationRelPath(id: string): string {
   assertImplementationId(id);
-  return `${IMPLEMENTATIONS_DIR}/${id}.json`;
+  return `${id}.json`;
 }
 
 /**
- * The absolute path of the file `<id>` under `codeRoot` — the single path
- * builder every read and write goes through, so it is where the id is checked.
- * Throws {@link ImplementationIdError} on a bad id.
+ * The absolute path of the file `<id>` in the implementations root — the
+ * single path builder every read and write goes through, so it is where the id
+ * is checked. Throws {@link ImplementationIdError} on a bad id.
  */
-export function implementationAbsPath(codeRoot: string, id: string): string {
-  assertImplementationId(id);
-  return path.join(codeRoot, ...IMPLEMENTATIONS_DIR.split('/'), `${id}.json`);
+export function implementationAbsPath(root: ImplementationsRoot, id: string): string {
+  return path.join(root.dir, implementationRelPath(id));
 }
 
 /** `<id>` of a brief: its file name without the extension (`2-1-99-to-2-1-100.md` → `2-1-99-to-2-1-100`). */
@@ -136,16 +168,15 @@ export function nextImplementationId(briefPath: string, existingIds: Iterable<st
 }
 
 /**
- * The ids of the implementation files under `codeRoot`, sorted; `[]` when the
- * directory is absent. A `*.json` name that is not a valid id (a stray
+ * The ids of the implementation files in the implementations root, sorted;
+ * `[]` when the directory is absent. A `*.json` name that is not a valid id (a stray
  * `notes v2.json`) names no implementation, so it is not listed: no read of
  * the list stops on it.
  */
-export function listImplementationIds(codeRoot: string): string[] {
-  const dir = path.join(codeRoot, ...IMPLEMENTATIONS_DIR.split('/'));
+export function listImplementationIds(root: ImplementationsRoot): string[] {
   let names: string[];
   try {
-    names = fs.readdirSync(dir);
+    names = fs.readdirSync(root.dir);
   } catch {
     return [];
   }
@@ -157,8 +188,8 @@ export function listImplementationIds(codeRoot: string): string[] {
 }
 
 /** Reads and parses `<id>`; `null` when the file does not exist. Throws {@link ImplementationFileError} on a bad shape. */
-export function readImplementationFile(codeRoot: string, id: string): ImplementationFile | null {
-  const abs = implementationAbsPath(codeRoot, id);
+export function readImplementationFile(root: ImplementationsRoot, id: string): ImplementationFile | null {
+  const abs = implementationAbsPath(root, id);
   let text: string;
   try {
     text = fs.readFileSync(abs, 'utf8');
@@ -169,9 +200,14 @@ export function readImplementationFile(codeRoot: string, id: string): Implementa
   return parseImplementationFile(text);
 }
 
-/** Writes the file in its canonical form, atomically (tmp + rename). Returns the absolute path. */
-export function writeImplementationFile(codeRoot: string, file: ImplementationFile): string {
-  const abs = implementationAbsPath(codeRoot, file.id);
+/**
+ * Writes the file in its canonical form, atomically (tmp + rename). Returns
+ * the absolute path. The loop's own write — the file's single writer — goes
+ * here, outside every facade (the kind is `hidden`, `zapis: nie`); the root's
+ * watcher announces it with the base `file:changed { rootId }` (L13).
+ */
+export function writeImplementationFile(root: ImplementationsRoot, file: ImplementationFile): string {
+  const abs = implementationAbsPath(root, file.id);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
   const tmp = `${abs}.tmp`;
   fs.writeFileSync(tmp, serializeImplementationFile(file), 'utf8');

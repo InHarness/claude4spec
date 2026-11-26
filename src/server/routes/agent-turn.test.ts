@@ -5809,7 +5809,8 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     const deps = made.deps;
     (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(capabilities);
     (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'brief_implementation'];
-    const pin = { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) };
+    // 2.1.107 (M65 `u8q0d4zj`): the pin's path is relative to the `implementations` root.
+    const pin = { implementationPath: 'v1-to-v2.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) };
     (deps.chatService as unknown as { getImplementationPin: (id: string) => unknown }).getImplementationPin = () => pin;
     const { buildImplementationToolsServer } = await import('../mcp/implementation-tools.js');
     const codeRoot = turnOpts.codeRoot ?? process.cwd();
@@ -5822,6 +5823,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
           threadId,
           pin: p,
           codeRoot,
+          implementations: { rootId: 'implementations', dir: path.join(codeRoot, '.claude4spec', 'implementations') },
           projectId: 'p1',
           sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
         });

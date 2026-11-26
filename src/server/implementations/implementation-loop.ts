@@ -34,7 +34,15 @@
  *    change after a role other than the builder, or a new commit after any
  *    role, ends the step `waiting` `unclear-state`. The loop never undoes
  *    anything — no checkout, reset, stash, amend, push or branch switch.
+ *  - **The file's place** (2.1.107, M65 `on2dufms`): the root of the
+ *    `implementations` kind, resolved from the registry by kind
+ *    (`deps.implementations`) — reads, writes, the start's refusal and the
+ *    exclusions all take it from there; the pin's `implementationPath` is
+ *    relative to that root; nothing assumes it lies under the code root. The
+ *    file enters the repository only in a commit of the loop (the plan's or a
+ *    unit's): the kind's `zapis: nie` keeps it out of the release commit.
  */
+import path from 'node:path';
 import {
   BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
   IMPLEMENTATION_SCHEMA_VERSION,
@@ -53,6 +61,7 @@ import {
 import { DomainError } from '../services/tags.js';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import {
+  implementationAbsPath,
   implementationRelPath,
   listImplementationIds,
   implementationBaseId,
@@ -60,6 +69,7 @@ import {
   nextImplementationId,
   readImplementationFile,
   writeImplementationFile,
+  type ImplementationsRoot,
 } from './implementation-file.js';
 import { PENDING_ROLE_RESULTS, roleThreadKey, type PendingRoleResults, type RoleDeviation, type RoleFinding, type RoleResult } from './role-results.js';
 import type { PlanDraftWave } from './plan-validator.js';
@@ -70,6 +80,7 @@ import {
   commitMessage,
   headSha,
   implementationCommits,
+  implementationFilePathspec,
   implementationsDirIgnored,
   type ImplementationCommit,
   IMPLEMENTATIONS_DIR_UNIGNORE_LINE,
@@ -220,8 +231,14 @@ export function specProjectPort(reads: SpecProjectReadsDeps): ImplementationSpec
 export interface ImplementationLoopDeps {
   /** The Codebase project — the lock's key. */
   projectId: string;
-  /** The code root (the `sources` root's directory). */
+  /** The code root (the `sources` root's directory) — where git runs. */
   codeRoot: string;
+  /**
+   * 2.1.107 — the root of the `implementations` kind, resolved from the
+   * registry by kind (`implementationsRoot`): where every implementation file
+   * is read and written. Not derived from `codeRoot`.
+   */
+  implementations: ImplementationsRoot;
   /** M05 "open thread and run turn" (`ProjectContext.openThreadAndRunTurn`). */
   runTurn: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
   spec: ImplementationSpecPort;
@@ -308,11 +325,12 @@ interface PreparedRun {
 }
 
 async function prepare(deps: ImplementationLoopDeps, input: StartImplementationInput): Promise<PreparedRun> {
-  const { codeRoot } = deps;
-  if (await implementationsDirIgnored(codeRoot)) {
+  const { codeRoot, implementations } = deps;
+  if (await implementationsDirIgnored(codeRoot, implementations)) {
+    const shown = path.relative(codeRoot, implementations.dir).split(path.sep).join('/');
     throw new DomainError(
       IMPLEMENTATIONS_DIR_IGNORED,
-      'the directory .claude4spec/implementations/ is ignored by git in the code repository',
+      `the directory ${shown}/ of the implementations root is ignored by git in the code repository`,
       `add the line \`${IMPLEMENTATIONS_DIR_UNIGNORE_LINE}\` to .gitignore — the loop does not write it itself`,
     );
   }
@@ -327,8 +345,8 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
         'rename the brief file in the spec project so that its name holds only those characters, then start again',
       );
     }
-    const mine = listImplementationIds(codeRoot)
-      .map((id) => readImplementationFile(codeRoot, id))
+    const mine = listImplementationIds(implementations)
+      .map((id) => readImplementationFile(implementations, id))
       .filter((f): f is ImplementationFile => f !== null && f.brief.projectId === ref.projectId && f.brief.path === ref.path);
     if (!input.new && mine.length > 0) {
       // A start for a brief with an implementation is its resume (unfinished) or a refusal (done).
@@ -344,7 +362,7 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
       throw new DomainError(WORKTREE_NOT_CLEAN, 'the working tree of the code repository is not clean', 'commit or put aside the changes before a new implementation');
     }
     const brief = await deps.spec.readBrief(ref);
-    const id = nextImplementationId(ref.path, listImplementationIds(codeRoot));
+    const id = nextImplementationId(ref.path, listImplementationIds(implementations));
     const settings = { ...deps.defaults() };
     const file: ImplementationFile = {
       $schemaVersion: IMPLEMENTATION_SCHEMA_VERSION,
@@ -366,11 +384,11 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
       waiting: null,
       decisions: [],
     };
-    writeImplementationFile(codeRoot, file);
+    writeImplementationFile(implementations, file);
     return { id, instruction: null, acceptState: false };
   }
 
-  const file = readImplementationFile(codeRoot, input.id);
+  const file = readImplementationFile(implementations, input.id);
   if (!file) throw new DomainError(IMPLEMENTATION_NOT_FOUND, `implementation '${input.id}' not found`);
   const brief = await deps.spec.readBrief(file.brief);
   const answer = typeof input.answer === 'string' && input.answer.trim() !== '' ? input.answer.trim() : null;
@@ -421,7 +439,7 @@ async function prepare(deps: ImplementationLoopDeps, input: StartImplementationI
       prepared = { id: file.id, instruction: answer, acceptState: false };
       break;
   }
-  writeImplementationFile(codeRoot, file);
+  writeImplementationFile(implementations, file);
   return prepared;
 }
 
@@ -478,6 +496,7 @@ class StepWaiting extends Error {
 interface RunCtx {
   deps: ImplementationLoopDeps;
   id: string;
+  /** `<id>.json` — relative to the implementations root (the pin's `implementationPath`). */
   relPath: string;
   instruction: string | null;
   acceptState: boolean;
@@ -511,7 +530,7 @@ async function runLoop(deps: ImplementationLoopDeps, prepared: PreparedRun): Pro
       try {
         const file = read(ctx);
         file.waiting = { at: err.at, since: now(deps).toISOString(), reason: err.reason, question: err.question };
-        writeImplementationFile(deps.codeRoot, file);
+        writeImplementationFile(deps.implementations, file);
         return { state: 'waiting', reason: err.reason };
       } catch (writeErr) {
         return interrupted(ctx, writeErr);
@@ -527,7 +546,7 @@ function interrupted(ctx: RunCtx, err: unknown): ImplementationRunEnd {
 }
 
 function read(ctx: RunCtx): ImplementationFile {
-  const file = readImplementationFile(ctx.deps.codeRoot, ctx.id);
+  const file = readImplementationFile(ctx.deps.implementations, ctx.id);
   if (!file) throw new DomainError(IMPLEMENTATION_NOT_FOUND, `implementation '${ctx.id}' disappeared from the working tree`);
   return file;
 }
@@ -538,7 +557,12 @@ function logOf(ctx: RunCtx): (message: string, err?: unknown) => void {
 }
 
 function write(ctx: RunCtx, file: ImplementationFile): void {
-  writeImplementationFile(ctx.deps.codeRoot, file);
+  writeImplementationFile(ctx.deps.implementations, file);
+}
+
+/** The implementation file as a pathspec of the loop's commits — wherever its root lies in the repository. */
+function filePathspec(ctx: RunCtx): Promise<string> {
+  return implementationFilePathspec(ctx.deps.codeRoot, implementationAbsPath(ctx.deps.implementations, ctx.id));
 }
 
 /** One step of the loop; an end when the run stops. */
@@ -622,7 +646,7 @@ async function step(ctx: RunCtx): Promise<ImplementationRunEnd | null> {
   switch (unit.status) {
     case 'pending':
       await syncIndexAfterLoopCommit(deps.codeRoot, deps.log);
-      if (!(await treeCleanExceptImplementations(deps.codeRoot))) {
+      if (!(await treeCleanExceptImplementations(deps.codeRoot, deps.implementations))) {
         throw new StepWaiting('unclear-state', at, `the working tree is not clean before unit '${unit.id}' — take the current tree as the unit's start?`);
       }
       await startUnit(ctx, file, unit);
@@ -710,7 +734,9 @@ async function oneThread(
   // 2.1.106 (M65 `1zgve19j`): the builder's snapshot from before its thread, without the
   // implementation file — `submit_result` refuses a `finished` that changed nothing (`NO_CHANGES`).
   const snapshotKey = roleThreadKey(deps.codeRoot, pin);
-  if (pin.role === 'builder') ctx.results.setSnapshot(snapshotKey, await treeFingerprint(deps.codeRoot, { withoutImplementations: true }));
+  if (pin.role === 'builder') {
+    ctx.results.setSnapshot(snapshotKey, await treeFingerprint(deps.codeRoot, { withoutImplementations: deps.implementations }));
+  }
   try {
     return await runThread(ctx, pin, prompt, at, before);
   } finally {
@@ -792,7 +818,7 @@ async function planStep(ctx: RunCtx, file: ImplementationFile): Promise<void> {
 /** The plan's commit: the implementation file with its waves, `C4s-Unit: plan`. */
 async function commitPlan(ctx: RunCtx, fresh: ImplementationFile): Promise<void> {
   const at = { wave: PLAN_UNIT_ID };
-  await loopCommit(ctx, at, () => commitFiles(
+  await loopCommit(ctx, at, async () => commitFiles(
     ctx.deps.codeRoot,
     commitMessage(
       `Plan of the implementation ${ctx.id}`,
@@ -802,7 +828,7 @@ async function commitPlan(ctx: RunCtx, fresh: ImplementationFile): Promise<void>
         [TRAILER_UNIT, PLAN_UNIT_ID],
       ],
     ),
-    [ctx.relPath],
+    [await filePathspec(ctx)],
     { log: logOf(ctx) },
   ));
 }
@@ -1021,8 +1047,12 @@ async function makeUnitCommit(ctx: RunCtx, file: ImplementationFile, unit: Imple
     [TRAILER_UNIT, unit.id],
   ];
   if (isLast) trailers.push([TRAILER_DONE, 'true']);
-  await loopCommit(ctx, { wave: waveOf(file, unit.id).id, unit: unit.id }, () =>
-    commitFiles(deps.codeRoot, commitMessage(unit.title, [unit.goal, ...verdicts].join('\n\n'), trailers), undefined, { log: logOf(ctx) }),
+  // The unit's files (everything under the code root) and the implementation file, named on its own: its
+  // root need not lie under the code root. This is the only commit, beside the plan's, that carries it.
+  await loopCommit(ctx, { wave: waveOf(file, unit.id).id, unit: unit.id }, async () =>
+    commitFiles(deps.codeRoot, commitMessage(unit.title, [unit.goal, ...verdicts].join('\n\n'), trailers), ['.', await filePathspec(ctx)], {
+      log: logOf(ctx),
+    }),
   );
   ctx.memory.verdicts.delete(key);
 

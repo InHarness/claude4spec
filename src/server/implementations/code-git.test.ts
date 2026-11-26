@@ -7,7 +7,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { commitFiles, commitMessage, syncIndexAfterLoopCommit, TRAILER_IMPLEMENTATION, TRAILER_UNIT } from './code-git.js';
+import {
+  commitFiles,
+  commitMessage,
+  implementationFilePathspec,
+  implementationsDirIgnored,
+  implementationsDirInRepo,
+  syncIndexAfterLoopCommit,
+  treeCleanExceptImplementations,
+  treeFingerprint,
+  treeUnchangedSince,
+  TRAILER_IMPLEMENTATION,
+  TRAILER_UNIT,
+} from './code-git.js';
+import { implementationAbsPath, implementationsRoot, type ImplementationsRoot } from './implementation-file.js';
+import { RootRegistry } from '../roots/registry.js';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -50,6 +64,75 @@ function installHooks(root: string): string {
   }
   return marker;
 }
+
+/**
+ * 2.1.107 (M65 `on2dufms`) — the implementations directory is the registry
+ * entry's of kind `implementations`, and nothing assumes it lies under the
+ * code root: the code root here is `app/`, a subdirectory of the repository.
+ */
+describe('M65 code git — the implementations root from the registry, wherever it lies (2.1.107)', () => {
+  function nested(): { top: string; codeRoot: string; impl: ImplementationsRoot } {
+    const top = makeRepo();
+    const codeRoot = path.join(top, 'app');
+    fs.mkdirSync(codeRoot);
+    fs.writeFileSync(path.join(codeRoot, 'x.ts'), 'x\n');
+    git(top, 'add', '-A');
+    git(top, 'commit', '-q', '-m', 'app');
+    const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
+      capabilities: new Set(['code-root', 'code-write']),
+    });
+    return { top, codeRoot, impl: implementationsRoot(codeRoot, registry)! };
+  }
+
+  it('the directory is resolved repository-relative from the root, not joined onto the code root', async () => {
+    const { codeRoot, impl } = nested();
+    expect(await implementationsDirInRepo(codeRoot, impl)).toBe('app/.claude4spec/implementations');
+    const elsewhere: ImplementationsRoot = { rootId: 'implementations', dir: path.join(codeRoot, '..', 'records') };
+    expect(await implementationsDirInRepo(codeRoot, elsewhere)).toBe('records');
+    expect(await implementationsDirInRepo(codeRoot, { rootId: 'implementations', dir: os.tmpdir() })).toBeNull();
+  });
+
+  it('[section:ao0op0lo] the start\'s refusal check asks git about the root\'s directory — under the code root or beside it', async () => {
+    const { top, codeRoot, impl } = nested();
+    expect(await implementationsDirIgnored(codeRoot, impl)).toBe(false);
+    fs.writeFileSync(path.join(codeRoot, '.gitignore'), '.claude4spec/\n');
+    expect(await implementationsDirIgnored(codeRoot, impl)).toBe(true);
+
+    const elsewhere: ImplementationsRoot = { rootId: 'implementations', dir: path.join(top, 'records') };
+    expect(await implementationsDirIgnored(codeRoot, elsewhere)).toBe(false);
+    fs.writeFileSync(path.join(top, '.gitignore'), 'records/\n');
+    expect(await implementationsDirIgnored(codeRoot, elsewhere)).toBe(true);
+  });
+
+  it('the tree checks leave out exactly the root\'s directory', async () => {
+    const { codeRoot, impl } = nested();
+    const snapshot = await treeFingerprint(codeRoot, { withoutImplementations: impl });
+    fs.mkdirSync(impl.dir, { recursive: true });
+    fs.writeFileSync(implementationAbsPath(impl, 'v1'), '{}\n');
+    expect(await treeCleanExceptImplementations(codeRoot, impl)).toBe(true);
+    expect(await treeUnchangedSince(codeRoot, impl, snapshot)).toBe(true);
+    fs.writeFileSync(path.join(codeRoot, 'x.ts'), 'changed\n');
+    expect(await treeCleanExceptImplementations(codeRoot, impl)).toBe(false);
+    expect(await treeUnchangedSince(codeRoot, impl, snapshot)).toBe(false);
+  });
+
+  it('[section:7x7v80zd] the loop commit carries the implementation file by its own pathspec, also when the root lies outside the code root', async () => {
+    const { top, codeRoot } = nested();
+    const elsewhere: ImplementationsRoot = { rootId: 'implementations', dir: path.join(top, 'records') };
+    fs.mkdirSync(elsewhere.dir);
+    fs.writeFileSync(implementationAbsPath(elsewhere, 'v1'), '{}\n');
+    fs.writeFileSync(path.join(codeRoot, 'x.ts'), 'unit\n');
+    fs.writeFileSync(path.join(top, 'unrelated.ts'), 'not the unit\n');
+
+    const spec = await implementationFilePathspec(codeRoot, implementationAbsPath(elsewhere, 'v1'));
+    expect(spec).toBe(':(top,literal)records/v1.json');
+    await commitFiles(codeRoot, loopMessage(), ['.', spec]);
+
+    expect(git(top, 'show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort()).toEqual(['app/x.ts', 'records/v1.json']);
+    // Outside the code root and not the implementation file: not in the unit's commit.
+    expect(git(top, 'status', '--porcelain', '--', 'unrelated.ts').trim()).toBe('?? unrelated.ts');
+  });
+});
 
 describe('M65 code git — hooks off on every index-writing call of the loop commit (2.1.106, 7x7v80zd)', () => {
   it('commitFiles runs no `post-index-change` hook: not on the seed `read-tree`, the throw-away `add`, the commit nor the index sync', async () => {

@@ -1,9 +1,10 @@
 /**
  * 2.1.103 — M65 (Brief Implementation) — the implementation file
- * `.claude4spec/implementations/<id>.json` (code-snippet
+ * `<id>.json` (code-snippet
  * `plik-implementacji-briefu`; M65 `spivppxm` the file, `qrtk4std` its two
  * layers): its shape and key order, parser refusals, the id rule, the place in
- * the code root and the durable-layer projection.
+ * the `implementations` root (2.1.107, M65 `7hayx8ii`, `on2dufms`) and the
+ * durable-layer projection.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
@@ -27,9 +28,24 @@ import {
   parseImplementationFile,
   readImplementationFile,
   serializeImplementationFile,
+  implementationsRoot,
   writeImplementationFile,
+  type ImplementationsRoot,
 } from './implementation-file.js';
-import { IMPLEMENTATIONS_DIR, type ImplementationFile } from '../../shared/implementations.js';
+import { IMPLEMENTATIONS_DIR, IMPLEMENTATIONS_KIND, type ImplementationFile } from '../../shared/implementations.js';
+import { RootRegistry } from '../roots/registry.js';
+import { FileWatchRuntime, type WatchSubscriber } from '../fs/watcher.js';
+import { ReactionBinder } from '../fs/reactions.js';
+import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
+import { bindRegistryReactions, mountRegistryRoots } from '../workspace/root-registry-runtime.js';
+import type { Root, WsEvent } from '../../shared/types.js';
+
+const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+
+/** The registry of a Codebase project with `code-write` — the one that holds the `implementations` root. */
+function codeWriteRegistry(): RootRegistry {
+  return new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root', 'code-write']) });
+}
 
 /** code-snippet `plik-implementacji-briefu`, the record's `code` verbatim (placeholders included). */
 const SNIPPET = `{
@@ -256,8 +272,10 @@ describe('M65 — the implementation file (2.1.103)', () => {
 
 describe('M65 `spivppxm` — id and place of the file (2.1.103)', () => {
   let root: string;
+  let impl: ImplementationsRoot;
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-file-')));
+    impl = implementationsRoot(root, codeWriteRegistry())!;
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -272,35 +290,105 @@ describe('M65 `spivppxm` — id and place of the file (2.1.103)', () => {
     expect(nextImplementationId('v1-to-v2.md', ['other'])).toBe('v1-to-v2');
   });
 
-  it('the file lives at `.claude4spec/implementations/<id>.json` in the code root; write, list and read round-trip it', () => {
-    expect(IMPLEMENTATIONS_DIR).toBe('.claude4spec/implementations');
-    expect(implementationRelPath('v1-to-v2')).toBe('.claude4spec/implementations/v1-to-v2.json');
-    expect(listImplementationIds(root)).toEqual([]);
-    expect(readImplementationFile(root, 'v1-to-v2')).toBeNull();
+  it('2.1.107: the file is `<id>.json` in the root of kind `implementations`, its directory from the registry entry; write, list and read round-trip it', () => {
+    // Resolved by kind from the registry — the entry's dir, against the project directory.
+    const entry = codeWriteRegistry().byKind(IMPLEMENTATIONS_KIND)[0]!;
+    expect(impl).toEqual({ rootId: entry.id, dir: path.resolve(root, entry.dir) });
+    expect(impl).toEqual({ rootId: 'implementations', dir: path.join(root, '.claude4spec', 'implementations') });
+    expect(IMPLEMENTATIONS_DIR).toBe(entry.dir);
+    // The path is relative to the root — the `(rootId, path)` key and the pin's `implementationPath`.
+    expect(implementationRelPath('v1-to-v2')).toBe('v1-to-v2.json');
+    expect(listImplementationIds(impl)).toEqual([]);
+    expect(readImplementationFile(impl, 'v1-to-v2')).toBeNull();
 
-    const abs = writeImplementationFile(root, sample());
-    expect(abs).toBe(implementationAbsPath(root, 'v1-to-v2'));
-    expect(abs).toBe(path.join(root, '.claude4spec', 'implementations', 'v1-to-v2.json'));
+    const abs = writeImplementationFile(impl, sample());
+    expect(abs).toBe(implementationAbsPath(impl, 'v1-to-v2'));
+    expect(abs).toBe(path.join(impl.dir, 'v1-to-v2.json'));
     expect(fs.readFileSync(abs, 'utf8')).toBe(serializeImplementationFile(sample()));
     // Nothing else is written: no `.c4s-impl/`, no temp file left behind.
     expect(fs.readdirSync(root)).toEqual(['.claude4spec']);
     expect(fs.readdirSync(path.dirname(abs))).toEqual(['v1-to-v2.json']);
-    expect(listImplementationIds(root)).toEqual(['v1-to-v2']);
-    expect(readImplementationFile(root, 'v1-to-v2')).toEqual(sample());
+    expect(listImplementationIds(impl)).toEqual(['v1-to-v2']);
+    expect(readImplementationFile(impl, 'v1-to-v2')).toEqual(sample());
   });
 
-  it('an id that is not a plain file name is refused by the path builder, so no read or write leaves `.claude4spec/implementations/`', () => {
+  it('2.1.107: no assumption that the file lies in the code root — a root elsewhere is read and written where it is', () => {
+    const elsewhere: ImplementationsRoot = { rootId: 'implementations', dir: path.join(root, 'outside', 'impl') };
+    const abs = writeImplementationFile(elsewhere, sample());
+    expect(abs).toBe(path.join(root, 'outside', 'impl', 'v1-to-v2.json'));
+    expect(fs.existsSync(path.join(root, '.claude4spec'))).toBe(false);
+    expect(listImplementationIds(elsewhere)).toEqual(['v1-to-v2']);
+    expect(readImplementationFile(elsewhere, 'v1-to-v2')).toEqual(sample());
+  });
+
+  it('2.1.107: without `code-write` the registry holds no `implementations` root, so there is nothing to resolve', () => {
+    expect(implementationsRoot(root, new RootRegistry(USER_ROOTS, { capabilities: new Set(['code-root']) }))).toBeNull();
+    expect(implementationsRoot(root, new RootRegistry(USER_ROOTS))).toBeNull();
+  });
+
+  it('an id that is not a plain file name is refused by the path builder, so no read or write leaves the implementations root', () => {
     expect(isValidImplementationId('v1-to-v2')).toBe(true);
     expect(isValidImplementationId('2-1-99-to-2-1-100-2')).toBe(true);
     for (const bad of ['../../x', '..', 'a/b', 'a\\b', '', 'x..y', '/etc/passwd', 'a b']) {
       expect(isValidImplementationId(bad)).toBe(false);
-      expect(() => implementationAbsPath(root, bad)).toThrow(ImplementationIdError);
+      expect(() => implementationAbsPath(impl, bad)).toThrow(ImplementationIdError);
       expect(() => implementationRelPath(bad)).toThrow(ImplementationIdError);
-      expect(() => readImplementationFile(root, bad)).toThrow(IMPLEMENTATION_ID_INVALID);
-      expect(() => writeImplementationFile(root, { ...sample(), id: bad })).toThrow(IMPLEMENTATION_ID_INVALID);
+      expect(() => readImplementationFile(impl, bad)).toThrow(IMPLEMENTATION_ID_INVALID);
+      expect(() => writeImplementationFile(impl, { ...sample(), id: bad })).toThrow(IMPLEMENTATION_ID_INVALID);
     }
     // Nothing was written anywhere.
     expect(fs.readdirSync(root)).toEqual([]);
+  });
+});
+
+/**
+ * 2.1.107 — the loop's write of the file is announced by the base `file:changed`
+ * the L13 implementor binds on every registry root, with the id of the
+ * `implementations` root. Deterministic watcher mode (`fsEvents: false`).
+ */
+describe('M65 `on2dufms` — a change of the implementation file emits file:changed (2.1.107)', () => {
+  const NOOP: WatchSubscriber = { onChange: () => {}, onUnlink: () => {} };
+  let cwd: string;
+  let rt: FileWatchRuntime;
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-changed-')));
+    rt = new FileWatchRuntime({ fsEvents: false });
+  });
+  afterEach(async () => {
+    await rt.close();
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('[ac:ac-zmiana-pliku-implementacji-emituje-fi] the loop\'s write of `<id>.json` emits file:changed with `rootId` `implementations` and the root-relative path', async () => {
+    registerCoreReactions();
+    const events: WsEvent[] = [];
+    const ctx: CoreReactionContext = {
+      ws: { broadcast: (e: WsEvent) => void events.push(e) } as unknown as CoreReactionContext['ws'],
+      frontmatterIndexer: NOOP,
+      anchorInjectionFor: () => NOOP,
+      sectionIndexer: NOOP,
+      todosIndexer: NOOP,
+      linkIndexer: NOOP,
+      versionCapture: NOOP,
+      entityIndexer: NOOP,
+      releaseIndexer: NOOP,
+      sidebarReducer: NOOP,
+    };
+    const registry = codeWriteRegistry();
+    const w = rt.scoped('context:impl-file-changed');
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots: USER_ROOTS, w });
+    bindRegistryReactions(registry, mounted.sourceByRootId, new ReactionBinder(w, ctx));
+
+    const impl = implementationsRoot(cwd, registry)!;
+    writeImplementationFile(impl, sample());
+    const source = mounted.sourceByRootId.get(impl.rootId)!;
+    expect(source).toBeDefined();
+    await w.flush(source, implementationRelPath('v1-to-v2'));
+
+    const changed = events.filter((e) => e.kind === 'file:changed') as Array<Extract<WsEvent, { kind: 'file:changed' }>>;
+    expect(changed.map((e) => [e.rootId, e.path])).toContainEqual(['implementations', 'v1-to-v2.json']);
+    // Never announced as a file of the code root: the dot rule keeps `.claude4spec/` out of `sources`.
+    expect(changed.some((e) => e.rootId === 'sources')).toBe(false);
   });
 });
 

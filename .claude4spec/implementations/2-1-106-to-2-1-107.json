@@ -241,24 +241,95 @@
             {
               "id": "p1",
               "scope": "Deklaracja rodzaju: wpis `implementations` w src/shared/root-kinds.ts (katalog, flagi wyłączone, mapa plików JSON bez toru wersji, ukrycie w pasku bocznym), src/shared/implementations.ts (literał IMPLEMENTATIONS_DIR zastąpiony rozwiązaniem z rejestru po rodzaju) i src/server/project-types/capabilities.ts (katalog na liście odmów tury agenta w projekcie z code-write); testy rejestru i capabilities pod ac-w-projekcie-z/bez-mozliwosci-code-write.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "Serwer implementacji: src/server/implementations/implementation-file.ts, code-git.ts, unit-diff.ts, implementation-loop.ts — odczyt/zapis z katalogu korzenia, odmowa startu, wykluczenie z diffu unitu, commit pliku tylko w commicie unitu, emisja file:changed z rootId korzenia implementations; bez założenia, że plik leży w korzeniu kodu; testy tych plików i ac-zmiana-pliku-implementacji-emituje-fi.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p3",
               "scope": "Narzędzia ról i API: src/server/mcp/implementation-tools.ts (implementationIdFromPath, get_unit_diff), src/server/routes/implementations.ts (GET /api/implementations, /api/implementations/:id), pin wątku chat-thread (src/server/db, src/server/routes/agent-turn*), src/server/implementations/brief-implementation-skill.ts i src/bin/c4s/commands/implement.ts — usunięcie twardych literałów katalogu i wykrywania korzenia po identyfikatorze; testy tych plików.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "9e29086390c7c0879978daf18ab5fdd31c72f0f1",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-rodzaj-implementations-ma-capability-code-write-wpis-m65-x2soqpwu-mowi.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-nazwe-eksportu-implementations-dir-zostawi-em-zeby-konsumenci-z-innych-porcj.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-106-to-2-1-107-issystemrootid-sprawdza-tylko-system-roots-czyli-rodzaje-bez-mozliwosci-i.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-zaktualizowa-em-tez-test-artifact-registry-test-ts-ktory-wylicza-wszystkie-r.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-signatures-of-the-p2-server-api-changed-so-that-no-caller-can-keep-assuming-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-implementationrelpath-id-now-returns-id-json-relative-to-the-impleme.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-no-assumption-that-the-root-lies-under-the-code-root-repository-relative-pat.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-ac-zmiana-pliku-implementacji-emituje-fi-is-verified-in-implementation-file-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-src-server-workspace-project-context-ts-outside-the-portion-s-file-list-had.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-src-bin-c4s-commands-implement-ts-holds-no-directory-literal-and-does-not-det.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-the-pin-s-implementationpath-is-now-id-json-relative-to-the-implement.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-106-to-2-1-107-tests-outside-the-portion-were-updated-because-they-call-buildimplementation.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-106-to-2-1-107-codewriter-implementations-code-write-ts-outside-the-portion-protects-the.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-106-to-2-1-107-the-rules-template-in-services-interaction-rules-ts-never-edit-claude4spec.md"
+            }
+          ]
         }
       ]
     },
