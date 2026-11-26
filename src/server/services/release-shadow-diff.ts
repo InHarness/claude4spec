@@ -27,6 +27,8 @@
  */
 
 import nodePath from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import matter from 'gray-matter';
 import type { ShadowDiffResponse } from '../../shared/entities.js';
 import type { RootKind } from '../../shared/root-kinds.js';
 import type { GitRepoRoot, GitService } from './git.js';
@@ -69,6 +71,12 @@ export interface ShadowDiffScope {
    * — the projects a shadow's `plan` may point at.
    */
   workspaceProjectIds: ReadonlySet<string>;
+  /**
+   * 2.1.106 (M56 `88o6tt2w`): the id of the CURRENT project, `null` when
+   * unwired — the entry plan's flag is exempted only for a plan of this
+   * project (`entryPlanFlagPaths`).
+   */
+  projectId: string | null;
 }
 
 /**
@@ -173,6 +181,30 @@ export async function exemptRecordDirs(
 }
 
 /**
+ * The entry plan a Run record `text` names — project and path of its `input`
+ * by the rule the Run registry rebuilds its row with (M55 `runInputLocator`),
+ * only with a plan-screen slug (no `/`, ends in `.md`) and a project of the
+ * workspace (M56 `1kvkuthm`); `null` otherwise, also for an unreadable record.
+ */
+function recordPlan(
+  text: string | null,
+  workspaceProjectIds: ReadonlySet<string>,
+): { projectId: string; path: string } | null {
+  if (text === null) return null;
+  try {
+    const record = JSON.parse(text) as { input?: unknown } | null;
+    if (!record || typeof record !== 'object') return null;
+    const { projectId, planPath } = runInputLocator(record.input);
+    if (projectId === null || planPath === null) return null;
+    if (planPath.includes('/') || !planPath.endsWith('.md')) return null;
+    if (!workspaceProjectIds.has(projectId)) return null;
+    return { projectId, path: planPath };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 2.1.100 (M56, dto `shadow-diff-response` `plan`): the entry plan of the Run
  * that produced the shadow. Only a `<runId>/work` shadow whose runId matches
  * the runner's pattern (`RUN_ID_PATTERN`); the Run record is read IN THE
@@ -198,18 +230,119 @@ export async function shadowRunPlan(
     if (!match || !RUN_ID_PATTERN.test(match[1]!)) return null;
     const dir = await ownRunRecordDir(git, shadow.id, workspaceHome, repo.rootPath);
     if (dir === null) return null;
-    const text = await git.showFile(shadow.tipSha, nodePath.join(dir, RUN_RECORD_FILE), repo);
-    if (text === null) return null;
-    const record = JSON.parse(text) as { input?: unknown } | null;
-    if (!record || typeof record !== 'object') return null;
-    const { projectId, planPath } = runInputLocator(record.input);
-    if (projectId === null || planPath === null) return null;
-    if (planPath.includes('/') || !planPath.endsWith('.md')) return null;
-    if (!workspaceProjectIds.has(projectId)) return null;
-    return { projectId, path: planPath };
+    return recordPlan(await git.showFile(shadow.tipSha, nodePath.join(dir, RUN_RECORD_FILE), repo), workspaceProjectIds);
   } catch {
     return null;
   }
+}
+
+/**
+ * 2.1.106 (M56 `88o6tt2w`): the entry plan of a Run shadow's CHAIN — the
+ * `plan` of the comparison (`shadowRunPlan`, the Run ending the chain) or,
+ * when its record carries none (e.g. a `prompt` input), the plan of the
+ * nearest ancestor whose record carries one. The chain is the one of
+ * `exemptRecordDirs` (`cd3mxjn7`): `parentRunId` of the own record, then of
+ * each ancestor's record, all read in the shadow's tip; a record without a
+ * readable `parentRunId`, or a repeated one, ends it. `null` when no Run of the
+ * chain carries a plan.
+ */
+export async function chainEntryPlan(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string },
+  workspaceHome: string | null,
+  repo: GitRepoRoot & { rootPath: string },
+  workspaceProjectIds: ReadonlySet<string>,
+): Promise<{ projectId: string; path: string } | null> {
+  const match = /^([^/]+)\/work$/.exec(shadow.id);
+  if (!match || !RUN_ID_PATTERN.test(match[1]!)) return null;
+  const own = await ownRunRecordDir(git, shadow.id, workspaceHome, repo.rootPath);
+  if (own === null) return null;
+  const runsDir = nodePath.dirname(own);
+  const seen = new Set<string>();
+  let current: string | null = nodePath.basename(own);
+  while (current !== null && !seen.has(current)) {
+    seen.add(current);
+    const text = await git.showFile(shadow.tipSha, nodePath.join(runsDir, current, RUN_RECORD_FILE), repo);
+    const plan = recordPlan(text, workspaceProjectIds);
+    if (plan) return plan;
+    current = parentRunIdOf(text);
+  }
+  return null;
+}
+
+/**
+ * The parsed header and the raw body of a markdown file: the header is the
+ * leading `---` block parsed as YAML (an object, or `null` when there is no
+ * block or it does not parse to one); the body is everything after the
+ * closing fence, byte for byte.
+ */
+function splitHeader(text: string): { header: Record<string, unknown>; body: string } | null {
+  const m = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return null;
+  try {
+    // `{}` as options bypasses gray-matter's string-keyed cache (shared mutable objects).
+    const data = matter(`---\n${m[1] ?? ''}\n---\n`, {}).data as unknown;
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) return null;
+    return { header: { ...(data as Record<string, unknown>) }, body: text.slice(m[0].length) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 2.1.106 (M56 `88o6tt2w`): is the change `before → after` of a plan file
+ * limited to its flag of execution? Both versions exist; the parsed headers
+ * are equal by meaning (key order and quoting do not matter) except for
+ * `applied`, which goes to `true` from `false` or from no key; the bodies are
+ * equal byte for byte.
+ */
+export function isAppliedFlagOnlyChange(before: string | null, after: string | null): boolean {
+  if (before === null || after === null) return false;
+  const a = splitHeader(before);
+  const b = splitHeader(after);
+  if (!a || !b || a.body !== b.body) return false;
+  if (b.header.applied !== true) return false;
+  if ('applied' in a.header && a.header.applied !== false) return false;
+  const { applied: _a, ...restBefore } = a.header;
+  const { applied: _b, ...restAfter } = b.header;
+  return isDeepStrictEqual(restBefore, restAfter);
+}
+
+/**
+ * 2.1.106 (M56 `88o6tt2w`, `n8q4uesw` (6)): the ABSOLUTE plan paths a Run
+ * shadow may change without them counting as `outsideSpecFiles` — at most
+ * the entry plan's file, and only when every condition holds at once: the
+ * chain carries an entry plan (`chainEntryPlan`); its `projectId` is the
+ * current project; the path is its `path` in a root of kind `plans` (by the
+ * KIND, never by an id or a dir); between merge-base and tip the change is
+ * limited to `applied` going to `true` (`isAppliedFlagOnlyChange`). Any other
+ * change of the file (its body, an injected anchor, `title`, `applied: false`,
+ * a deletion, a move), any other plan file and every plan file of a chain
+ * without an entry plan stay in `outsideSpecFiles`.
+ */
+export async function entryPlanFlagPaths(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string; baseSha: string },
+  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>,
+  repo: GitRepoRoot & { rootPath: string },
+  changedPaths: readonly string[],
+): Promise<string[]> {
+  if (scope.projectId === null) return [];
+  const plan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
+  if (!plan || plan.projectId !== scope.projectId) return [];
+  const changed = new Set(changedPaths);
+  const exempt: string[] = [];
+  for (const root of scope.registryRoots) {
+    if (root.kind !== 'plans') continue;
+    const abs = nodePath.join(root.dir, plan.path);
+    if (!changed.has(abs)) continue;
+    const [before, after] = await Promise.all([
+      git.showFile(shadow.baseSha, abs, repo),
+      git.showFile(shadow.tipSha, abs, repo),
+    ]);
+    if (isAppliedFlagOnlyChange(before, after)) exempt.push(abs);
+  }
+  return exempt;
 }
 
 export interface ShadowDiffDeps {
@@ -232,25 +365,32 @@ export interface ShadowDiffDeps {
 
 /**
  * The two content flags of the acceptance (`nemiv2qh`) over the ABSOLUTE paths
- * a shadow changes (`merge-base..tip`): `outsideSpecFiles` — the paths under
- * no registry root, repository-relative and sorted; `touchesReleases` — a path
+ * a shadow changes (`merge-base..tip`): `outsideSpecFiles` — the paths outside
+ * the set B, repository-relative and sorted; `touchesReleases` — a path
  * inside a root of kind `releases`. Shared by the comparison and by the
  * acceptance's guards, so both read the same flags off the same paths.
+ * 2.1.106 (M56 `n8q4uesw`): B is every registry root minus the roots of kind
+ * `plans` (by the KIND) — a path in a plans root is outside B.
  * `exemptDirs` (2.1.64 `ownRunRecordDir`; 2.1.68 `exemptRecordDirs`) — the
  * own Run's record directory and those of its continuation ancestors: a path
- * inside one of them is not `outsideSpecFiles`.
+ * inside one of them is not `outsideSpecFiles`. `exemptPaths` (2.1.106
+ * `entryPlanFlagPaths`) — the entry plan's file when its change is limited to
+ * its flag of execution.
  */
 export function acceptanceFlags(
   absPaths: readonly string[],
   registryRoots: ShadowDiffScope['registryRoots'],
   rootPath: string,
   exemptDirs: readonly string[] = [],
+  exemptPaths: readonly string[] = [],
 ): { outsideSpecFiles: string[]; touchesReleases: boolean } {
   const outside = new Set<string>();
   let touchesReleases = false;
+  const setB = registryRoots.filter((root) => root.kind !== 'plans');
   for (const abs of absPaths) {
     if (exemptDirs.some((dir) => isPathWithin(dir, abs))) continue;
-    const owners = registryRoots.filter((root) => isPathWithin(root.dir, abs));
+    if (exemptPaths.includes(abs)) continue;
+    const owners = setB.filter((root) => isPathWithin(root.dir, abs));
     if (owners.length === 0) outside.add(nodePath.relative(rootPath, abs).split(nodePath.sep).join('/'));
     else if (owners.some((root) => root.kind === 'releases')) touchesReleases = true;
   }
@@ -332,13 +472,17 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   if (!shadowFiles) throw gitFailed('the files of the shadow could not be read');
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
+  const changedPaths = shadowFiles.files.map((f) => f.path);
   const exemptDirs = await exemptRecordDirs(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath });
   const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, { detected: true, rootPath }, scope.workspaceProjectIds);
+  // 2.1.106 (`88o6tt2w`): the entry plan's flag of execution is exempted too.
+  const exemptPaths = await entryPlanFlagPaths(deps.git, shadow, scope, { detected: true, rootPath }, changedPaths);
   const { outsideSpecFiles, touchesReleases } = acceptanceFlags(
-    shadowFiles.files.map((f) => f.path),
+    changedPaths,
     scope.registryRoots,
     rootPath,
     exemptDirs,
+    exemptPaths,
   );
 
   return {

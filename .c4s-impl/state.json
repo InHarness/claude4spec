@@ -1,5 +1,5 @@
 {
-  "iteration": 10,
+  "iteration": 13,
   "conventions": [
     {
       "label": "`L3 (Spec Operations)` — implementor `M43`",
@@ -593,15 +593,51 @@
       "dependsOn": [],
       "jobs": [],
       "wave": 1,
-      "status": "pending",
+      "status": "verified",
       "blockedBy": null,
-      "portions": [],
-      "startCommit": null,
-      "baseCommit": null,
+      "portions": [
+        {
+          "name": "u3-accept-entry-plan-flag/p1-l3-l4",
+          "layers": [
+            "L3",
+            "L4"
+          ],
+          "slugs": [
+            "shadow-diff-response",
+            "accept-shadow",
+            "ac-cien-ustawiajacy-applied-true-w-plani-6",
+            "ac-cien-ustawiajacy-applied-true-w-plani-2",
+            "ac-cien-ustawiajacy-applied-true-w-plani-3",
+            "ac-cien-ustawiajacy-applied-true-w-plani-7",
+            "ac-cien-kontynuacji-z-wejsciem-prompt-us",
+            "ac-drugi-z-dwoch-cieni-ustawiajacych-app",
+            "ac-cien-ustawiajacy-applied-true-w-plani",
+            "ac-cien-ustawiajacy-applied-true-w-plani-8",
+            "ac-cien-ustawiajacy-applied-true-w-plani-4",
+            "ac-cien-ustawiajacy-applied-true-w-plani-5",
+            "ac-cien-ustawiajacy-applied-false-w-plan",
+            "ac-cien-zmieniajacy-cialo-planu-wejscia",
+            "ac-cien-usuwajacy-plik-planu-wejscia-kon",
+            "ac-cien-przenoszacy-plik-planu-wejscia-k",
+            "ac-cien-zmieniajacy-tresc-planu-projektu",
+            "ac-cien-dodajacy-plik-planu-w-projekcie",
+            "ac-cien-dodajacy-plik-planu-w-innym-proj",
+            "ac-cien-runu-ktorego-lancuch-nie-niesie"
+          ],
+          "status": "implemented",
+          "rounds": 1,
+          "partial": 0,
+          "uncovered": [],
+          "only": []
+        }
+      ],
+      "startCommit": "0538bdf46b1bc160ead9ff5236e2722fd6ee4631",
+      "baseCommit": "0538bdf46b1bc160ead9ff5236e2722fd6ee4631",
       "rounds": {
         "review": 0,
-        "unit": 0
-      }
+        "unit": 1
+      },
+      "lastBlocking": 0
     },
     {
       "id": "u4-shadow-file-preview",

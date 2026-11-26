@@ -15,3 +15,23 @@ ac-tresc-definicji-plan-execution-zabran-8 → src/server/runs/plan-execution-ag
 ac-tresc-definicji-plan-execution-zabran-9 → src/server/runs/plan-execution-agent.test.ts
 ac-tresc-definicji-plan-execution-zabran-10 → src/server/runs/plan-execution-agent.test.ts
 ac-podsumowanie-handoffu-runu-z-wstrzyma → src/server/runs/plan-execution-agent.test.ts
+shadow-diff-response → src/shared/entities.ts (`ShadowDiffResponse.outsideSpecFiles` — outside the set B without the plans roots and outside the exemptions; computed in src/server/services/release-shadow-diff.ts `acceptanceFlags` + `entryPlanFlagPaths`)
+accept-shadow → src/server/operations/core-operations.ts (row `accept_shadow`, summary: the entry plan's flag rides a Run's shadow; behaviour in src/server/services/release-accept-shadow.ts guard ACCEPT_OUTSIDE_SPEC with `entryPlanFlagPaths`)
+ac-cien-ustawiajacy-applied-true-w-plani-6 → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani-2 → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani-3 → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani-7 → src/server/routes/shadow-accept.test.ts
+ac-cien-kontynuacji-z-wejsciem-prompt-us → src/server/routes/shadow-accept.test.ts (behaviour in src/server/services/release-shadow-diff.ts `chainEntryPlan`)
+ac-drugi-z-dwoch-cieni-ustawiajacych-app → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani-8 → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani-4 → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-true-w-plani-5 → src/server/routes/shadow-accept.test.ts
+ac-cien-ustawiajacy-applied-false-w-plan → src/server/routes/shadow-accept.test.ts
+ac-cien-zmieniajacy-cialo-planu-wejscia → src/server/routes/shadow-accept.test.ts
+ac-cien-usuwajacy-plik-planu-wejscia-kon → src/server/routes/shadow-accept.test.ts
+ac-cien-przenoszacy-plik-planu-wejscia-k → src/server/routes/shadow-accept.test.ts
+ac-cien-zmieniajacy-tresc-planu-projektu → src/server/routes/shadow-accept.test.ts
+ac-cien-dodajacy-plik-planu-w-projekcie → src/server/routes/shadow-accept.test.ts
+ac-cien-dodajacy-plik-planu-w-innym-proj → src/server/routes/shadow-accept.test.ts
+ac-cien-runu-ktorego-lancuch-nie-niesie → src/server/routes/shadow-accept.test.ts

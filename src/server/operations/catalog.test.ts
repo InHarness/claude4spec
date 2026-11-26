@@ -2253,6 +2253,9 @@ describe('the 2.1.47 accept_shadow row', () => {
     expect(op.summary).toContain('push of the merge commit follows outside the sequence');
     expect(op.summary).toContain('gitPush');
     expect(op.summary).toContain('a failed push does not fail the acceptance');
+    // 2.1.106 (`zachowanie`, M56 88o6tt2w): the entry plan's flag of execution rides a Run's shadow without a refusal.
+    expect(op.summary).toContain('the flag of execution of its entry plan');
+    expect(op.summary).toContain('the merge commit brings them in');
     expect(op.rules).toEqual([
       { id: 'destructive-declared' },
       { id: 'operation-only-write', exclusion: 'pliki zmienia scalenie gita, nie zapis operacji; capture i reindeks domyka sekwencja in-band' },

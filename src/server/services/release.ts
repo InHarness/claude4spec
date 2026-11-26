@@ -718,6 +718,15 @@ export class ReleaseService {
   setWorkspaceProjects(read: () => readonly string[]): void {
     this.workspaceProjects = read;
   }
+  /**
+   * 2.1.106 (M56 `88o6tt2w`): the id of this service's project — the entry
+   * plan's flag is exempted from `outsideSpecFiles` only for a plan of the
+   * current project. Unwired: `null`, no exemption.
+   */
+  private projectId: string | null = null;
+  setProjectId(projectId: string | null): void {
+    this.projectId = projectId;
+  }
   setAcceptShadowRuntime(runtime: AcceptShadowRuntime): void {
     this.acceptRuntime = runtime;
   }
@@ -1322,6 +1331,7 @@ export class ReleaseService {
       registryRoots,
       workspaceHome: this.workspaceHome(),
       workspaceProjectIds: new Set(this.workspaceProjects()),
+      projectId: this.projectId,
     };
   }
 

@@ -1502,6 +1502,8 @@ async function buildInner(
   releaseService.setWorkspaceProjects(() =>
     listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),
   );
+  // 2.1.106 (M56 88o6tt2w): the current project — the only one whose entry plan's flag a Run shadow may set.
+  releaseService.setProjectId(projectId);
   // 2.1.47 (M17 aae2vgem / mghvzn0w, M40 c38qf5p5): the shadow acceptance's
   // file-watch side, on THIS context's mounts (the registry roots) — the
   // operation suppression of the merged paths, their chain run in-band as the

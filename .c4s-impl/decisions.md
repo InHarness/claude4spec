@@ -27,3 +27,10 @@
 - `plan-execution` goes 7 → 9 directly, as M63 `qmdm7jz1` at 2.1.106 states; no v8 existed in code.
 - `get_run` passes `planProposals` of the handoff (`c4s-runner` dto `run-handoff`) item by item in the DTO's shape; an empty list is left out (the DTO: same as no field), a malformed item is dropped. Read from both the host answer and the Run record.
 - The turn's instruction (plan form) names "ask" without backticks: the definition's command sits inside a backtick span, and existing tests read it as `split('`')[1]`.
+
+## u3-accept-entry-plan-flag — implementer
+- Set B (M56 `n8q4uesw`) drops the roots of kind `plans` inside `acceptanceFlags`, by `kind` only. The entry plan's file is the one exempted path (`entryPlanFlagPaths`), on top of the record-directory exemptions.
+- The entry plan of the chain (`chainEntryPlan`) walks the `parentRunId` links read in the shadow tip, as `exemptRecordDirs` does. It does not require the ancestor's record directory to be exempted. An ancestor's plan follows the same `1kvkuthm` rules as the own one (path without `/`, ends in `.md`, project in the workspace). The answer's `plan` field is unchanged: it is still the own record's plan only.
+- "Current project" is a new `ShadowDiffScope.projectId`, wired by `ReleaseService.setProjectId(projectId)` in project-context. When it is unwired (`null`), nothing is exempted.
+- The header is the leading `---` block, parsed as YAML (gray-matter) and compared with `isDeepStrictEqual`, so key order and quoting do not matter. The body is everything after the closing fence, compared as a string, byte for byte.
+- Existing tests changed because plans roots are now outside B. In 2.1.52, `-2` and `ac-nowy-plik-niesledzony-w-korzeniu-plan` had shadows that changed a plan file only by accident; those shadows now touch no plan file. In 2.1.102, the artifact test drops the plans row (a plain shadow changing a plan is now refused) and uses a brief as the body-change control. The plans header-only case now lives in `[ac:ac-cien-ustawiajacy-applied-true-w-plani-6]`, where the entry plan's flag is set by a Run shadow.

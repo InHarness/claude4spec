@@ -68,7 +68,7 @@ import { readConfig } from '../config.js';
 import type { WatchEventKind } from '../fs/watcher.js';
 import type { SnapshotData } from '../serialization/types.js';
 import type { GitHeldRepo, GitLockHandle, GitService } from './git.js';
-import { acceptanceFlags, exemptRecordDirs, gitUnavailable, type ShadowDiffScope } from './release-shadow-diff.js';
+import { acceptanceFlags, entryPlanFlagPaths, exemptRecordDirs, gitUnavailable, type ShadowDiffScope } from './release-shadow-diff.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { DomainError } from './tags.js';
 
@@ -342,7 +342,11 @@ async function sequence<R extends { name: string; description: string }>(
   // 2.1.68: nor are the record directories of its continuation ancestors,
   // each identical in the shadow's tip and in the ancestor's own tip.
   const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, { detected: true, rootPath: gate.root });
-  const flags = acceptanceFlags(changedPaths, scope.registryRoots, gate.root, exemptDirs);
+  // 2.1.106 (`88o6tt2w`): nor is the entry plan's file when the shadow only
+  // sets its flag of execution; the merge commit brings the flag in (and the
+  // plan, lying in a `plans` root, goes through the in-band capture of step 6).
+  const exemptPaths = await entryPlanFlagPaths(git, shadow, scope, { detected: true, rootPath: gate.root }, changedPaths);
+  const flags = acceptanceFlags(changedPaths, scope.registryRoots, gate.root, exemptDirs, exemptPaths);
   if (flags.outsideSpecFiles.length > 0) {
     throw refuse(
       'ACCEPT_OUTSIDE_SPEC',

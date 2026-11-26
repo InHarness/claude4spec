@@ -617,7 +617,12 @@ export interface ShadowDiffResponse {
   conflicts: string[];
   /** `false` when the trial merge is unavailable because git is older than 2.38 — `mode` is then `shadow-only`. */
   mergePreview: boolean;
-  /** Paths (repository-relative) the shadow changes on `merge-base..tip` outside the pathspecs of the registry roots. */
+  /**
+   * Paths (repository-relative) the shadow changes on `merge-base..tip` outside
+   * the set B (every registry root minus the roots of kind `plans`) and outside
+   * the exemptions: the Run record directories and the entry plan's flag of
+   * execution (M56 `n8q4uesw`, `nemiv2qh`; 2.1.106 `88o6tt2w`).
+   */
   outsideSpecFiles: string[];
   /** Whether the shadow changes anything in the `releases` root on `merge-base..tip`. */
   touchesReleases: boolean;

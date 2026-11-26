@@ -368,6 +368,39 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     });
   });
 
+  it('[entity:shadow-diff-response] [section:88o6tt2w] (2.1.106) outsideSpecFiles lies outside the set B without the plans roots and outside the exemptions — the entry plan\'s change limited to `applied: true` is exempted, any other plan file change stays in it', async () => {
+    const RUN = 'run-plan-0002';
+    releaseService.setWorkspaceHome(() => dir);
+    releaseService.setWorkspaceProjects(() => ['app-spec']);
+    releaseService.setProjectId('app-spec');
+    write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: false\n---\n# P\n\nThe body.\n');
+    write('.claude4spec/plans/q.md', '---\ntitle: Q\napplied: false\n---\n# Q\n');
+    const base = await commitAll('plans');
+    await shadow(`${RUN}/work`, base, [
+      {
+        edit: () => {
+          write('pages/a.md', 'A shadow');
+          write(`.claude4spec/runs/${RUN}/run.json`, JSON.stringify({ runId: RUN, input: { kind: 'plan', projectId: 'app-spec', path: 'p.md' }, outcome: 'done' }) + '\n');
+          write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe body.\n');
+          write('.claude4spec/plans/q.md', '---\ntitle: Q\napplied: false\n---\n# Q\n\nedited\n');
+          write('.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
+        },
+        message: `run ${RUN}: done`,
+      },
+    ]);
+    const res = await get(`${RUN}/work`);
+    expect(res.status).toBe(200);
+    expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
+    expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/new.md', '.claude4spec/plans/q.md']);
+    // Another current project: the entry plan is not the current project's, so its flag is no exemption.
+    releaseService.setProjectId('other-spec');
+    expect((await get(`${RUN}/work`)).body.outsideSpecFiles).toEqual([
+      '.claude4spec/plans/new.md',
+      '.claude4spec/plans/p.md',
+      '.claude4spec/plans/q.md',
+    ]);
+  });
+
   it('[entity:shadow-diff-response] the payload carries every required field with its type — mode, shadow, head, base, masterAhead, conflicts, mergePreview, outsideSpecFiles, touchesReleases, commits, entities, pages, before — plus (2.1.97) the optional rejectSet of a shadow without supersededBy, and nothing else', async () => {
     const tip = await baseScenario();
     const res = await get('run-1/spec');

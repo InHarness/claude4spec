@@ -3049,12 +3049,15 @@ export function registerCoreOperations(): void {
    * `powody`, verbatim. 2.1.91 (record `zachowanie`, M56 `nk344dz5`): the push
    * of the merge commit stands outside the sequence — its result rides the
    * answer's `gitPush`, and its failure is not a failure of the operation.
+   * 2.1.106 (record `zachowanie`, M56 `88o6tt2w`): a Run's shadow may also
+   * carry the flag of execution of its entry plan without a refusal — the
+   * merge commit brings it in.
    */
   const ACCEPT_SHADOW_UI_ONLY = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
   registerRow({
     name: 'accept_shadow',
     summary:
-      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back. The push of the merge commit follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance.',
+      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back. The push of the merge commit follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance. A Run\'s shadow may carry, without a refusal, the record directories of its Run and of its ancestors and the flag of execution of its entry plan; the merge commit brings them in.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'write',
