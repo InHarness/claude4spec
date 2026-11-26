@@ -28,14 +28,15 @@ import { readConfig } from '../config.js';
 import { AgentTurnError, runAgentTurn, type AgentTurnDeps, type AgentTurnInput, type AgentTurnResult } from '../routes/agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from '../routes/resume-lock.js';
 import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from '../routes/headless-user-input.js';
-import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
+import type { ReasoningLevel } from '../../core/agent/models.js';
+import { resolveTurnModel, resolveTurnReasoning } from '../routes/reasoning.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { ChatContextType, ChatThread } from '../../shared/entities.js';
 import type { ImplementationPin } from '../../shared/implementations.js';
 import { assertRegisteredContextType } from './chat-context.js';
 import { opensNewThread, rowsOfRegistry } from './context-types/registry.js';
 import { DomainError } from './tags.js';
-import type { Model } from '../routes/models.js';
+import { checkSelectableModel, type Model } from '../routes/models.js';
 
 /** Found a new thread of a value (with its pin), or continue an existing one. */
 export type ServerTurnThread =
@@ -45,8 +46,16 @@ export type ServerTurnThread =
 export interface OpenThreadAndRunTurnInput {
   thread: ServerTurnThread;
   prompt: string;
-  /** Absent = the runtime default, as for a headless turn without `model`. */
+  /**
+   * 2.1.108 (M05 `nue74ncb`): absent = the server's default model on the first turn of
+   * the thread, the turn-1 model when continuing an existing thread.
+   */
   model?: Model;
+  /**
+   * 2.1.108 (M05 `nue74ncb`, `rwyp2283`): the reasoning level, from the one set of
+   * levels. Absent = `medium` on the first turn, the turn-1 level when continuing.
+   */
+  effort?: ReasoningLevel;
   /** Absent = the headless turn's bound (`ASK_TURN_TIMEOUT_MS`). */
   timeoutMs?: number;
 }
@@ -105,10 +114,30 @@ export async function openThreadAndRunTurn(
 ): Promise<OpenThreadAndRunTurnResult> {
   if (!input.prompt.trim()) throw new DomainError('VALIDATION', 'prompt required');
   const chat = deps.chatService;
+  // 2.1.108 (M05 `nue74ncb`): model and level resolved by the same server path as the
+  // HTTP turn routes — the defaults on the first turn, the turn-1 values on a
+  // continuation. Checked here, before a thread is founded, so a refusal founds nothing.
+  const existing = 'threadId' in input.thread ? chat.getThreadMeta(input.thread.threadId) : null;
+  const preSnapshotJson = existing ? chat.getInitialArchitectureConfig(existing.id) : null;
+  const preLastSessionId = existing?.lastSessionId ?? null;
+  const model = resolveTurnModel({ requested: input.model, snapshotJson: preSnapshotJson, lastSessionId: preLastSessionId });
+  const notSelectable = checkSelectableModel({ model, snapshotJson: preSnapshotJson, lastSessionId: preLastSessionId });
+  if (notSelectable) throw new DomainError('VALIDATION', notSelectable.error.message);
+  const reasoning = resolveTurnReasoning({
+    requested: input.effort,
+    model,
+    snapshotJson: preSnapshotJson,
+    lastSessionId: preLastSessionId,
+  });
+  if (!reasoning.ok) throw new DomainError('VALIDATION', reasoning.body.error.message);
+
   const thread = threadOf(deps, input.thread);
-  const model = input.model ?? DEFAULT_MODEL;
-  // The same architecture config as the headless turn: the server wins on `claude_usePreset`.
-  const architectureConfig: Record<string, unknown> = { claude_usePreset: readConfig(deps.cwd).agent.claudeUsePreset };
+  // The same architecture config as the headless turn: the level-mapped reasoning
+  // fields, and the server wins on `claude_usePreset`.
+  const architectureConfig: Record<string, unknown> = {
+    ...reasoning.config,
+    claude_usePreset: readConfig(deps.cwd).agent.claudeUsePreset,
+  };
   const credential = await deps.agentCredentialService.getDecrypted();
   if (credential) architectureConfig.custom_env = { ANTHROPIC_API_KEY: credential.apiKey };
 
@@ -135,7 +164,7 @@ export async function openThreadAndRunTurn(
     await run(deps, {
       thread,
       prompt: input.prompt,
-      model,
+      model: model as Model,
       architectureConfig,
       requestId: nanoid(12),
       consoleObserver: null,

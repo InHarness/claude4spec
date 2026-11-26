@@ -273,7 +273,7 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
 
     it('no agent.claudeUsePreset in config.json ⇒ claude_usePreset: false, even if the body asks for true', async () => {
       writeConfig({ agent: { conversationalLanguage: 'Polish' } });
-      await post({ model: 'opus-5.5', architectureConfig: { claude_usePreset: true, claude_effort: 'high' } });
+      await post({ model: 'opus-5.5', effort: 'high', architectureConfig: { claude_usePreset: true } });
       expect(dispatched()).toMatchObject({ claude_usePreset: false, claude_effort: 'high' });
     });
 
@@ -402,9 +402,12 @@ describe('POST /api/chat and POST /api/threads/:id/ask — one session lock, one
       {
         name: 'claude_effort',
         arrange: () => {
-          snapshot = JSON.stringify({ model: 'haiku-4.5', architectureConfig: { claude_effort: 'low' } });
+          snapshot = JSON.stringify({
+            model: 'opus-5.5',
+            architectureConfig: { claude_thinking: 'adaptive', claude_effort: 'low' },
+          });
         },
-        body: { model: 'haiku-4.5', architectureConfig: { claude_effort: 'high' }, effort: 'high' },
+        body: { model: 'opus-5.5', effort: 'high' },
         field: 'claude_effort',
       },
       {
@@ -427,6 +430,77 @@ describe('POST /api/chat and POST /api/threads/:id/ask — one session lock, one
       expect(ask.body, c.name).toEqual(chat.body);
       expect(chat.body.error.violations.map((v: { path: string }) => v.path).join(','), c.name).toContain(c.field);
       fs.rmSync(path.join(dir, '.claude4spec'), { recursive: true, force: true });
+    }
+    expect(runAgentTurnMock).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-ten-sam-model-i-ten-sam-poziom-rozumo] the same model and the same level give the same adapter configuration on POST /api/chat and on POST /api/threads/:id/ask', async () => {
+    thread = makeThread({ lastSessionId: null });
+    const dispatchedConfigs = () =>
+      runAgentTurnMock.mock.calls
+        .slice(-2)
+        .map((call) => (call as unknown as [unknown, { architectureConfig?: Record<string, unknown> }])[1].architectureConfig);
+    for (const model of ['opus-5.5', 'haiku-4.5']) {
+      for (const effort of ['off', 'low', 'medium', 'high', 'max']) {
+        if (effort === 'off' && model === 'opus-5.5') continue;
+        runAgentTurnMock.mockClear();
+        const { chat, ask } = await both({ model, effort });
+        expect(chat.status, `${model}/${effort}`).not.toBe(400);
+        expect(ask.status, `${model}/${effort}`).toBe(200);
+        const [chatCfg, askCfg] = dispatchedConfigs();
+        expect(chatCfg, `${model}/${effort}`).toEqual(askCfg);
+      }
+    }
+  });
+
+  it('[ac:ac-pierwsza-tura-watku-bez-podanego-pozi] [ac:ac-pierwsza-tura-watku-bez-podanego-mode] a first turn without model and effort runs on the default model at medium, on both routes', async () => {
+    thread = makeThread({ lastSessionId: null });
+    await both({});
+    const inputs = runAgentTurnMock.mock.calls.map(
+      (c) => c[1] as unknown as { model: string; architectureConfig: Record<string, unknown> },
+    );
+    expect(inputs).toHaveLength(2);
+    for (const input of inputs) {
+      expect(input.model).toBe(DEFAULT_MODEL);
+      expect(input.architectureConfig).toMatchObject({ claude_thinking: 'adaptive', claude_effort: 'medium' });
+    }
+  });
+
+  it('[ac:ac-tura-wznawiajaca-bez-modelu-i-bez-poz] a resuming turn without model and effort runs on the turn-1 model and level instead of 409, on both routes', async () => {
+    snapshot = JSON.stringify({
+      model: 'haiku-4.5',
+      architectureConfig: { claude_thinking: 'enabled', claude_thinking_budget: 2048 },
+    });
+    const { chat, ask } = await both({});
+    expect(chat.status, JSON.stringify(chat.body)).not.toBe(409);
+    expect(ask.status, JSON.stringify(ask.body)).toBe(200);
+    const inputs = runAgentTurnMock.mock.calls.map(
+      (c) => c[1] as unknown as { model: string; architectureConfig: Record<string, unknown> },
+    );
+    expect(inputs).toHaveLength(2);
+    for (const input of inputs) {
+      expect(input.model).toBe('haiku-4.5');
+      expect(input.architectureConfig).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 2048 });
+    }
+  });
+
+  it('[ac:ac-tura-wznawiajaca-bez-modelu-i-bez-poz] an explicit value different from turn 1 is still 409 on both routes', async () => {
+    snapshot = JSON.stringify({
+      model: 'haiku-4.5',
+      architectureConfig: { claude_thinking: 'enabled', claude_thinking_budget: 2048 },
+    });
+    const { chat, ask } = await both({ effort: 'high' });
+    expect(chat.status).toBe(409);
+    expect(ask.status).toBe(409);
+    expect(runAgentTurnMock).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-zadanie-z-poziomem-off-dla-modelu-ada] effort off for an adaptive-only model is a 400 before dispatch on both routes', async () => {
+    thread = makeThread({ lastSessionId: null });
+    const { chat, ask } = await both({ model: 'opus-5.5', effort: 'off' });
+    for (const res of [chat, ask]) {
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION');
     }
     expect(runAgentTurnMock).not.toHaveBeenCalled();
   });

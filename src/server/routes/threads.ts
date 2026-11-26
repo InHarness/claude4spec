@@ -9,7 +9,8 @@ import {
   type AgentTurnDeps,
 } from './agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
-import { checkSelectableModel, isAdaptiveAlias } from './models.js';
+import { checkSelectableModel } from './models.js';
+import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from './reasoning.js';
 import { assertKnownContextType } from '../services/chat-context.js';
 import {
   assertPlanModeAvailable,
@@ -22,7 +23,6 @@ import {
   rowsOfRegistry,
 } from '../services/context-types/registry.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
-import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
 import { finalizeAskAnswer, plansLeftByTurn, snapshotPlans } from '../services/ask-answer.js';
 import { createHeadlessUserInputHandler, HEADLESS_TURN_PROMPT_NOTE } from './headless-user-input.js';
 import type { ChatContextType, ChatThreadDetail } from '../../shared/entities.js';
@@ -181,68 +181,55 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       assertKnownContextType(thread);
 
       /**
-       * Opcjonalny `model` z body. Kontrakt endpointa to pass-through: wolacz
-       * idacy przez `runAgent` niesie w body juz konkretna wartosc, bo default
-       * rozwiazal sie tam. Wczesniej stal tu WLASNY literal (wycofany alias
-       * mid-tier), rozjezdzajacy sie z defaultem runtime'u — dwa defaulty
-       * jednej operacji, zaleznie od tego, ktorymi drzwiami wolacz wszedl.
-       *
-       * Teraz jest tu `DEFAULT_MODEL` importowany z `runAgent`, wiec zadanie
-       * bez `model` dostaje dokladnie to, co rozwiazalby runtime. Nie jest to
-       * literalny brak defaultu (specka opisuje handler, ktory go nie
-       * przypisuje), i to jest swiadome: `input.model` trafia do snapshotu
-       * session-lock tury-1 (`setInitialArchitectureConfig`), na ktorym stoi
-       * immutability modelu przy wznowieniu. `undefined` w tym snapshocie
-       * zdjeloby ten lock — czyli zlamaloby kontrakt, ktorego ta zmiana nie
-       * dotyka — wiec stala jest tu wezszym zlem niz dziura w snapshocie.
+       * Opcjonalne `model` i `effort` z body. 2.1.108 (M05 `rwyp2283`): wartosci
+       * domyslne rozstrzyga serwer (`resolveTurnModel` / `resolveTurnReasoning`,
+       * wspolne z `POST /api/chat` i funkcja "otworz watek i uruchom ture"), nie
+       * konsument. Rozstrzygniety model trafia do snapshotu session-lock tury-1
+       * (`setInitialArchitectureConfig`), na ktorym stoi immutability przy
+       * wznowieniu — a na turze wznawiajacej brak wartosci znaczy wartosc z tury 1.
        *
        * Merge `architectureConfig` jak w `POST /api/chat` — serwer wygrywa
-       * wylacznie na `claude_usePreset`.
+       * wylacznie na `claude_usePreset` i zmiennych srodowiska; pola reasoningu
+       * klienta sa zdejmowane, ustawia je serwer z `effort` (2.1.108).
        */
-      const model = typeof req.body?.model === 'string' ? req.body.model : DEFAULT_MODEL;
+      // 2.1.108 (M05 `rwyp2283`, `ganrww5i`): resolved by the server — asked-for, else
+      // the turn-1 model on a resuming turn, else `DEFAULT_MODEL` on the first turn.
+      const snapshotJson = chat.getInitialArchitectureConfig(thread.id);
+      const model = resolveTurnModel({
+        requested: req.body?.model,
+        snapshotJson,
+        lastSessionId: thread.lastSessionId,
+      });
       // 0.2.108: the selectable list is enforced before anything else touches `model`
       // — asked-for or pinned by the turn-1 snapshot, outside the list = 400.
-      const snapshotJson = chat.getInitialArchitectureConfig(thread.id);
       const notSelectable = checkSelectableModel({
         model,
         snapshotJson,
         lastSessionId: thread.lastSessionId,
       });
       if (notSelectable) return res.status(400).json(notSelectable);
+      // 2.1.108 (M05 `rwyp2283`): `effort` from the one set of levels; `off` for an
+      // adaptive-only model is a 400 before dispatch, like an alias outside the list.
+      // Absent → `medium` on the first turn, the turn-1 fields on a resuming turn.
+      const reasoning = resolveTurnReasoning({
+        requested: req.body?.effort,
+        model,
+        snapshotJson,
+        lastSessionId: thread.lastSessionId,
+      });
+      if (!reasoning.ok) return res.status(400).json(reasoning.body);
       const clientArchitectureConfig =
         req.body?.architectureConfig && typeof req.body.architectureConfig === 'object'
           ? (req.body.architectureConfig as Record<string, unknown>)
           : {};
+      // 2.1.108 (M05 `72e4sljl`): the level is mapped onto the adapter fields by the one
+      // recipe shared with `POST /api/chat`; the client's own reasoning fields are dropped.
+      // Injected BEFORE the resume guard, so resuming with a different `effort` = 409.
       const architectureConfig: Record<string, unknown> = {
-        ...clientArchitectureConfig,
+        ...stripClientReasoningFields(clientArchitectureConfig),
+        ...reasoning.config,
         claude_usePreset: readConfig(deps.cwd).agent.claudeUsePreset,
       };
-      // Opcjonalny `effort` z body → `architectureConfig.claude_effort` (ten sam slownik
-      // reasoning co `POST /api/chat`). Bez defaultu tutaj — rozwiazywany w `runAgent`.
-      // Wstrzykiwany PRZED guardem resume, wiec wznowienie z innym `effort` = 409.
-      const effortArg = typeof req.body?.effort === 'string' ? req.body.effort : undefined;
-      if (effortArg !== undefined) {
-        if (!(['low', 'medium', 'high'] as readonly string[]).includes(effortArg)) {
-          return res.status(400).json({ error: { code: 'VALIDATION', message: 'invalid effort' } });
-        }
-        // Server-side mirror of `thinkingToConfig` (src/client/state/chat.ts), with one
-        // deliberate divergence: `claude_effort` is ALWAYS set (both branches), not omitted
-        // for non-adaptive models — the claude-code adapter forwards `claude_effort` to
-        // `Options.effort` unconditionally regardless of thinking mode, so keeping it here
-        // for non-adaptive models is harmless and intentional, not a bug to "fix" later.
-        architectureConfig.claude_effort = effortArg;
-        // Class read programmatically — `resolveModel` first, then membership of the
-        // resolved id in `ADAPTIVE_THINKING_ONLY`. Adaptive-only: no fixed budget at
-        // any level (thinking cannot be switched off for such a model anyway).
-        if (isAdaptiveAlias(model)) {
-          architectureConfig.claude_thinking = 'adaptive';
-        } else {
-          architectureConfig.claude_thinking = 'enabled';
-          architectureConfig.claude_thinking_budget = (
-            { low: 2048, medium: 8192, high: 24000 } as const
-          )[effortArg as 'low' | 'medium' | 'high'];
-        }
-      }
       // M05 0.1.62: own ANTHROPIC API key — same injection as `POST /api/chat`. When set,
       // decrypt and inject per-turn into `custom_env`; the SDK prefers it over the local
       // OAuth. No row ⇒ local Claude Code login (unchanged). Not in RESUME_CONFIG_LOCKED.

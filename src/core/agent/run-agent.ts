@@ -8,7 +8,7 @@ import {
   postJson,
   resolveServer,
 } from './http.js';
-import { DEFAULT_MODEL } from './models.js';
+import { DEFAULT_MODEL, type ReasoningLevel } from './models.js';
 
 /**
  * 0.2.13 — address resolution, the health-check and the JSON verbs moved to
@@ -144,8 +144,11 @@ export interface AgentParams {
    * (kazdy projekt publikuje wlasna). Domyslnie `DEFAULT_MODEL` (rozwiazywany tutaj).
    */
   model?: string;
-  /** Poziom reasoning tury; domyslnie `'medium'` (rozwiazywany tutaj). */
-  effort?: 'low' | 'medium' | 'high';
+  /**
+   * Poziom reasoning tury, z pelnego zbioru M05 (`REASONING_LEVELS`); domyslnie
+   * `'medium'` (rozwiazywany tutaj).
+   */
+  effort?: ReasoningLevel;
   /**
    * `'final'` (default) → terse `{ threadId, answer }` (ostatnia wiadomosc asystenta).
    * `'full'` → dodatkowo `messages: AgentMessage[]` — wszystkie wiadomosci tury

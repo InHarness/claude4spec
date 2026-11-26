@@ -23,3 +23,26 @@ export type SelectableModel = (typeof SELECTABLE_MODELS)[number];
 
 export const isSelectableModel = (alias: unknown): alias is SelectableModel =>
   typeof alias === 'string' && (SELECTABLE_MODELS as readonly string[]).includes(alias);
+
+/**
+ * 2.1.108 (M05 `rwyp2283`) — the ONE set of reasoning levels, for every channel (chat,
+ * headless `ask`, MCP `ask`, CLI `--effort`, transagent child). No channel exposes a
+ * subset of it. `off` is an explicit value (a turn without thinking), not an absence;
+ * it is refused for an adaptive-only model before dispatch. Lives here, next to the
+ * models, for the same reason: the CLI loads this module without the agent runtime.
+ * The mapping of a level onto adapter fields is server-side (`server/routes/reasoning.ts`).
+ */
+export const REASONING_LEVELS = ['off', 'low', 'medium', 'high', 'max'] as const;
+export type ReasoningLevel = (typeof REASONING_LEVELS)[number];
+
+export const isReasoningLevel = (value: unknown): value is ReasoningLevel =>
+  typeof value === 'string' && (REASONING_LEVELS as readonly string[]).includes(value);
+
+/**
+ * 2.1.108 (M05 `rwyp2283`) — the default reasoning level of a turn, the companion of
+ * `DEFAULT_MODEL`. Both are resolved by the SERVER on the first turn of a thread in
+ * which they did not arrive (`server/routes/reasoning.ts`); a consumer does not assign
+ * them. On a resuming turn an absent value means the turn-1 value, never this default.
+ * `GET /api/chat/config` serves it as `defaultEffort`, so the client keeps no copy.
+ */
+export const DEFAULT_EFFORT: ReasoningLevel = 'medium';

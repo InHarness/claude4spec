@@ -109,6 +109,65 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('[ac:ac-pierwsza-tura-watku-bez-podanego-mode] [ac:ac-pierwsza-tura-watku-bez-podanego-pozi] a first turn without model and level runs on the default model at medium', async () => {
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go' }, ok);
+    expect(calls[0]!.model).toBe('opus-5.5');
+    expect(calls[0]!.architectureConfig).toMatchObject({ claude_thinking: 'adaptive', claude_effort: 'medium' });
+    expect(calls[0]!.architectureConfig).not.toHaveProperty('claude_thinking_budget');
+  });
+
+  it('[section:nue74ncb] a given model and level are mapped by the one recipe', async () => {
+    await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'low' },
+      ok,
+    );
+    expect(calls[0]!.model).toBe('haiku-4.5');
+    expect(calls[0]!.architectureConfig).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 2048 });
+  });
+
+  it("[section:nue74ncb] effort 'off' for an adaptive-only model is refused before a thread is founded", async () => {
+    await expect(
+      openThreadAndRunTurn(
+        deps(),
+        { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'opus-5.5', effort: 'off' },
+        ok,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('[ac:ac-tura-wznawiajaca-bez-modelu-i-bez-poz] continuing a thread without model and level runs on the turn-1 model and level', async () => {
+    const first = await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'high' },
+      ok,
+    );
+    // What the runtime records after turn 1: the session and the turn-1 snapshot.
+    const { custom_env: _env, ...recorded } = calls[0]!.architectureConfig;
+    chat.recordSession(first.threadId, 'sess-1', { model: calls[0]!.model, architectureConfig: recorded });
+    const again = await openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'again' }, ok);
+    expect(again.outcome).toEqual({ status: 'completed' });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.model).toBe('haiku-4.5');
+    expect(calls[1]!.architectureConfig).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 24000 });
+  });
+
+  it('[section:nue74ncb] continuing with an explicit level different from turn 1 is RESUME_CONFIG_LOCKED', async () => {
+    const first = await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'high' },
+      ok,
+    );
+    const { custom_env: _env, ...recorded } = calls[0]!.architectureConfig;
+    chat.recordSession(first.threadId, 'sess-1', { model: calls[0]!.model, architectureConfig: recorded });
+    await expect(
+      openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'again', effort: 'low' }, ok),
+    ).rejects.toMatchObject({ code: 'RESUME_CONFIG_LOCKED' });
+    expect(calls).toHaveLength(1);
+  });
+
   it('[section:nue74ncb] a turn ending in the turn family\'s error is reported as the end of the turn, not thrown', async () => {
     const failing: ServerTurnRunner = async () => {
       throw new AgentTurnError('TIMEOUT', 'turn timed out');

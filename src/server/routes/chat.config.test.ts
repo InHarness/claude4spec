@@ -8,6 +8,7 @@ import { chatRouter } from './chat.js';
 import type { AgentTurnDeps } from './agent-turn.js';
 import { ADAPTIVE_THINKING_ONLY, resolveModel } from '@inharness-ai/agent-adapters';
 import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
+import { DEFAULT_EFFORT } from '../../core/agent/models.js';
 
 /**
  * `GET /api/chat/config` — the model catalog as the UI sees it.
@@ -78,6 +79,13 @@ describe('GET /api/chat/config — the claude-code catalog', () => {
     // The route must not carry its own literal — the default is resolved once,
     // in `runAgent`, and every channel reads it from there.
     expect(cc.default).toBe(DEFAULT_MODEL);
+  });
+
+  it('[ac:ac-trasa-konfiguracji-czatu-oddaje-domys] serves the default reasoning level of a turn as defaultEffort: medium', async () => {
+    const res = await request(app()).get('/chat/config');
+    expect(res.status).toBe(200);
+    expect(res.body.defaultEffort).toBe('medium');
+    expect(res.body.defaultEffort).toBe(DEFAULT_EFFORT);
   });
 
   it('[ac:ac-opus-5-nie-jest-wybieralny-w-pickerze] keeps opus-5 off the list although the library still resolves it', async () => {

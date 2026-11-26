@@ -37,6 +37,8 @@ import {
 import { parseSessionConfigSnapshot } from '../services/session-config.js';
 import { checkSelectableModel, describeModels } from './models.js';
 import { DEFAULT_MODEL } from '../../core/agent/run-agent.js';
+import { DEFAULT_EFFORT } from '../../core/agent/models.js';
+import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from './reasoning.js';
 
 export function chatRouter(deps: AgentTurnDeps): Router {
   const router = Router();
@@ -114,6 +116,10 @@ export function chatRouter(deps: AgentTurnDeps): Router {
         },
       },
       defaultArchitecture: 'claude-code',
+      // 2.1.108 (M05 `rwyp2283`, dto `chat-config-response`): the default reasoning level
+      // — the thinking control's initial choice in a new thread. Served for the same
+      // reason the model list is: the client keeps no copy of the default.
+      defaultEffort: DEFAULT_EFFORT,
       // M05 session-lock: fields frozen for the lifetime of a session. Sourced from the
       // adapter helper so the UI lock is NOT hardcoded — new immutable fields in the package
       // propagate automatically. Server-side because the package's main entry pulls the agent
@@ -152,23 +158,35 @@ export function chatRouter(deps: AgentTurnDeps): Router {
     try {
       const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : '';
       const threadId = typeof req.body?.threadId === 'string' ? req.body.threadId : undefined;
-      // No default of our own: `DEFAULT_MODEL` is the canonical one, imported from
-      // `core/agent`. Validated against the selectable list below, before dispatch.
-      const model = typeof req.body?.model === 'string' ? req.body.model : DEFAULT_MODEL;
+      // 2.1.108 (M05 `rwyp2283`, `ganrww5i`): the model is resolved by the server —
+      // asked-for, else the turn-1 model on a resuming turn, else `DEFAULT_MODEL` on the
+      // first turn. Validated against the selectable list below, before dispatch.
+      const existingThread = threadId ? deps.chatService.getThreadMeta(threadId) : undefined;
+      const snapshotJson = existingThread
+        ? deps.chatService.getInitialArchitectureConfig(existingThread.id)
+        : null;
+      const model = resolveTurnModel({
+        requested: req.body?.model,
+        snapshotJson,
+        lastSessionId: existingThread?.lastSessionId ?? null,
+      });
       const currentPage = typeof req.body?.currentPage === 'string' ? req.body.currentPage : null;
       const currentPageRootId =
         typeof req.body?.currentPageRootId === 'string' ? req.body.currentPageRootId : null;
       const annotations = Array.isArray(req.body?.annotations) ? (req.body.annotations as Annotation[]) : [];
       // M05 / M01 `c0nf1g4a`: `claude_usePreset` jest server-driven (per-query read
       // `.claude4spec/config.json` → `agent.claudeUsePreset`, brak pola = `false` od 0.2.112).
-      // Pozostale pola `architectureConfig` (np. `claude_thinking`, `claude_effort`)
-      // dalej przychodza z UI request body — merge, serwer wygrywa na `claude_usePreset`.
+      // 2.1.108 (M05 `72e4sljl`): pola reasoningu (`claude_thinking`, `claude_thinking_budget`,
+      // `claude_effort`) NIE przychodza juz z body — klient przysyla poziom w `effort`, a
+      // serwer mapuje go jednym przepisem wspolnym z `POST /api/threads/:id/ask`. Pozostale
+      // pola `architectureConfig` z UI — merge, serwer wygrywa na presecie i env.
       const clientArchitectureConfig =
         req.body?.architectureConfig && typeof req.body.architectureConfig === 'object'
           ? (req.body.architectureConfig as Record<string, unknown>)
           : {};
+      // The level-mapped fields are added below, once the model is known selectable.
       const architectureConfig: Record<string, unknown> = {
-        ...clientArchitectureConfig,
+        ...stripClientReasoningFields(clientArchitectureConfig),
         claude_usePreset: readConfig(deps.cwd).agent.claudeUsePreset,
       };
       // M05 0.1.62: own ANTHROPIC API key. When set, decrypt and inject per-turn into
@@ -210,16 +228,27 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       // 0.2.108: the selectable list is enforced — a model outside it (asked for, or
       // pinned by the turn-1 snapshot) is a 400 before dispatch, not a silent fallback.
       // Checked BEFORE a thread is created, so a refused request leaves no empty thread.
-      const existingThread = threadId ? deps.chatService.getThreadMeta(threadId) : undefined;
-      const snapshotJson = existingThread
-        ? deps.chatService.getInitialArchitectureConfig(existingThread.id)
-        : null;
       const notSelectable = checkSelectableModel({
         model,
         snapshotJson,
         lastSessionId: existingThread?.lastSessionId ?? null,
       });
       if (notSelectable) return res.status(400).json(notSelectable);
+
+      // 2.1.108 (M05 `rwyp2283`): `effort` from the one set of levels; `off` for an
+      // adaptive-only model is a 400 before dispatch — and before a thread is created,
+      // so a refused request leaves nothing behind. The level is mapped onto the adapter
+      // fields by the recipe shared with `POST /api/threads/:id/ask` (M05 `72e4sljl`);
+      // absent → `medium` on the first turn, the turn-1 fields on a resuming turn
+      // (M05 `ganrww5i`). The server-driven preset and env stay as merged above.
+      const reasoning = resolveTurnReasoning({
+        requested: req.body?.effort,
+        model,
+        snapshotJson,
+        lastSessionId: existingThread?.lastSessionId ?? null,
+      });
+      if (!reasoning.ok) return res.status(400).json(reasoning.body);
+      Object.assign(architectureConfig, reasoning.config);
 
       // 2.1.89 (M05 `yazwev1g`, dto `chat-request` `planMode`): in a thread of a value
       // with posture `niedostępna` (an existing one, or the `domyślny` value a new

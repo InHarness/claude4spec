@@ -78,11 +78,9 @@ export function checkSelectableModel(input: {
   lastSessionId: string | null;
 }): { error: { code: 'VALIDATION'; message: string } } | null {
   const refuse = (message: string) => ({ error: { code: 'VALIDATION' as const, message } });
-  if (!isSelectableModel(input.model)) {
-    return refuse(
-      `model '${input.model}' is not selectable — see GET /api/chat/config for the list`,
-    );
-  }
+  // 2.1.108 (M05 `ganrww5i`): the pinned model is checked FIRST — a resuming request
+  // without `model` now runs on the turn-1 model, so the asked-for model may BE the
+  // pinned one, and the refusal that names the only way out (a new conversation) wins.
   if (input.lastSessionId != null && input.snapshotJson) {
     let pinned: unknown;
     try {
@@ -95,6 +93,11 @@ export function checkSelectableModel(input: {
         `this thread runs on model '${pinned}', which is no longer selectable — start a new conversation`,
       );
     }
+  }
+  if (!isSelectableModel(input.model)) {
+    return refuse(
+      `model '${input.model}' is not selectable — see GET /api/chat/config for the list`,
+    );
   }
   return null;
 }

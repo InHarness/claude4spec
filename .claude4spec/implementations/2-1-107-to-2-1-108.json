@@ -72,19 +72,70 @@
             {
               "id": "p1-levels-and-mapping",
               "scope": "Rozszerzony zbiór poziomów rozumowania (off, max) w typach i walidacji żądań chat/ask; wspólne mapowanie poziomu na konfigurację adaptera dla czatu i /ask; odrzucenie off dla modelu adaptive-only przed dispatchem; usunięcie pól reasoningu klienta z konfiguracji architektury (merge w handlerze).",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2-defaults-and-resume",
               "scope": "Rozstrzyganie domyślnego modelu i poziomu pierwszej tury w runtime tury (także w funkcji zakładającej wątek bez klienta); trasa konfiguracji czatu oddaje domyślny poziom; strażnik wznowienia podstawia model i poziom z tury 1 zamiast odmawiać; testy.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "d02c5ed5cd9df3629dd6e4c7beb21691de86d3bf",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-dla-modelu-ktory-nie-jest-adaptive-only-poziom-off-jest-mapowany-na-clau.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-107-to-2-1-108-jeden-wspolny-przepis-zastepuje-dwie-poprzednie-kopie-przy-modelu-ktory-nie.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-oba-handlery-zdejmuja-teraz-z-architectureconfig-klienta-pola-reasoningu.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-typ-poziomow-reasoning-levels-reasoninglevel-isreasoninglevel-jest.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-rozstrzyganie-domyslnych-wartosci-jest-we-wspolnym-helperze-serwera-resolvet.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-tura-wznawiajaca-bez-effort-kopiuje-pola-reasoningu-claude-thinking-claud.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-107-to-2-1-108-checkselectablemodel-sprawdza-teraz-najpierw-model-przypiety-w-snapshocie.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-openthreadandrunturn-przyjmuje-opcjonalne-effort-reasoninglevel-i-przed.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-default-effort-medium-lezy-w-src-core-agent-models-ts-obok-default-mod.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-zaktualizowane-testy-dwa-testy-ask-bez-effort-nic-nie-jest-ustawione-zast.md"
+            }
+          ]
         }
       ]
     },
