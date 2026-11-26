@@ -1,0 +1,292 @@
+{
+  "$schemaVersion": 1,
+  "id": "2-1-106-to-2-1-107",
+  "brief": {
+    "projectId": "app-spec",
+    "path": "2-1-106-to-2-1-107.md",
+    "fromRelease": "2.1.106",
+    "toRelease": "2.1.107"
+  },
+  "createdAt": "2026-11-26T10:16:23.708Z",
+  "createdBy": "user",
+  "baseSha": "d105d4ed9bf26d604fa6547a258df6e947ffd3c3",
+  "settings": {
+    "gates": "none",
+    "review": true,
+    "maxRounds": 5
+  },
+  "done": false,
+  "waves": [
+    {
+      "id": "w1",
+      "title": "Rejestr rodzajów korzeni i stagowanie korzeni zapisywalnych",
+      "units": [
+        {
+          "id": "u1-rejestr-rodzajow-korzeni",
+          "title": "Rejestr wylicza dziewięć rodzajów; file:changed dla każdego korzenia",
+          "goal": "Rejestr korzeni (M02, implementor L13) wylicza dziewięć rodzajów korzeni — do siedmiu dochodzą `sources` (deklaracja M62, bez zmian) i `implementations` (sam wpis rodzaju dowozi u3). Zdarzenie file:changed serwera lokalnego (M49) wynika z reakcji bazowej montowanej przez implementora L13 na każdym korzeniu rejestru — emitowane dla zmiany pliku w dowolnym korzeniu z identyfikatorem korzenia, nie tylko dla źródeł stronowych; kształt zdarzenia bez zmian. Nic nie jest usuwane.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m02-pages.md",
+              "sections": [
+                "487vmesk",
+                "lzt9r2fu",
+                "m02l13001",
+                "fjkog8wx",
+                "l13model0",
+                "m02multidir"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m49-local-server.md",
+              "sections": [
+                "pva0kg5v",
+                "nl0ypj3f",
+                "6gz7nwk0",
+                "7xmafzkd",
+                "epuctx28"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m62-code-root.md",
+              "sections": [
+                "m62l13rt",
+                "fxwttx2v",
+                "dntcorie"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Rejestr rodzajów: src/shared/root-kinds.ts (KIND_DECLARATIONS, CODE_ROOT_KINDS, SYSTEM_ROOT_KINDS, SYSTEM_ROOTS) z testami src/server/services/artifact-registry.test.ts i tests/integration/architecture/root-kind-gating.test.ts — wyliczenie rodzajów z `sources`; wpisu `implementations` jeszcze nie dodawać (u3).",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "Reakcja bazowa i zdarzenie file:changed: src/server/fs/notifications.ts, src/server/fs/reactions*.ts, src/server/workspace/root-registry-runtime*.ts — reakcja bazowa montowana na każdym korzeniu rejestru, emisja file:changed z rootId dla dowolnego korzenia; testy src/server/fs/reactions.test.ts i src/server/workspace/root-registry-runtime.test.ts.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "u2-stagowanie-korzeni-zapisywalnych",
+          "title": "Commit wydania stage'uje tylko korzenie zapisywalne",
+          "goal": "Commit wydania (M28) stage'uje katalog każdego korzenia rodzaju z włączoną flagą zapisu oraz plik konfiguracji projektu — zamiast każdego korzenia rejestru; kanonikalizacja ścieżki przed dodaniem do indeksu per korzeń z tego zbioru. Korzenie tylko do odczytu nie trafiają do commitu wydania; reszta stagowania (rodzaje bez flagi wydania, wyjątek korzenia wydań, pominięcie plików bazy) bez zmian.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "incf3qhp",
+                "snn15dck",
+                "aqys9dje",
+                "pbpp4cxm",
+                "svbcdiz8",
+                "m28l13rt"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m02-pages.md",
+              "sections": [
+                "m02l13001",
+                "l13model0"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-git-commit-przy-createrelease-obejmuje-w"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Stagowanie commitu wydania w src/server/services/git.ts (commit() wołany przez createRelease): zbiór ścieżek z korzeni rodzajów z flagą zapisu + plik konfiguracji projektu, kanonikalizacja per korzeń z tego zbioru; testy w src/server/services/git.test.ts / git-multi-root.test.ts pod ac-git-commit-przy-createrelease-obejmuje-w.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "w2",
+      "title": "Korzeń implementations",
+      "units": [
+        {
+          "id": "u3-korzen-implementations",
+          "title": "M65 deklaruje rodzaj korzenia implementations i jest jego jedynym konsumentem",
+          "goal": "M65 deklaruje rodzaj korzenia `implementations` (jeden korzeń o zarezerwowanym identyfikatorze, stały katalog wewnętrzny, ukryty w pasku bocznym, pliki JSON bez toru wersji, wszystkie flagi wyłączone — także zapis i bezpośredni dostęp plikowy agenta) i jest jego jedynym konsumentem: odczyty, narzędzia ról, odmowa startu pętli i wykluczenie z diffu unitu rozwiązują katalog z wpisu rejestru po rodzaju. Katalog jest na liście odmów tury agenta w projekcie z code-write, plik zmienia wyłącznie zapis własny pętli i trafia do repo tylko w commicie unitu, a zmiana pliku emituje file:changed z identyfikatorem tego korzenia. Usunięte: każdy twardy literał katalogu implementacji, wykrywanie korzenia po identyfikatorze i założenie, że plik implementacji leży w korzeniu kodu.",
+          "dependsOn": [
+            "u1-rejestr-rodzajow-korzeni",
+            "u2-stagowanie-korzeni-zapisywalnych"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "7hayx8ii",
+                "on2dufms",
+                "spivppxm",
+                "ao0op0lo",
+                "u8q0d4zj",
+                "wjkt8pcm",
+                "x2soqpwu",
+                "g9lvs7pk",
+                "htbzdvjr",
+                "7x7v80zd",
+                "3yd0cb2a",
+                "kku0ujzx"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m02-pages.md",
+              "sections": [
+                "m02l13001",
+                "fjkog8wx",
+                "l13model0"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m62-code-root.md",
+              "sections": [
+                "bo0doz5l",
+                "dntcorie"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-w-projekcie-z-mozliwoscia-code-write",
+                "ac-w-projekcie-bez-mozliwosci-code-write",
+                "ac-zmiana-pliku-implementacji-emituje-fi"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "database-table",
+              "slugs": [
+                "chat-thread"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-implementations",
+                "get-api-implementations-id"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "implementation-tools-get-unit-diff"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m65-requires-m02",
+                "m65-requires-m62"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Deklaracja rodzaju: wpis `implementations` w src/shared/root-kinds.ts (katalog, flagi wyłączone, mapa plików JSON bez toru wersji, ukrycie w pasku bocznym), src/shared/implementations.ts (literał IMPLEMENTATIONS_DIR zastąpiony rozwiązaniem z rejestru po rodzaju) i src/server/project-types/capabilities.ts (katalog na liście odmów tury agenta w projekcie z code-write); testy rejestru i capabilities pod ac-w-projekcie-z/bez-mozliwosci-code-write.",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "Serwer implementacji: src/server/implementations/implementation-file.ts, code-git.ts, unit-diff.ts, implementation-loop.ts — odczyt/zapis z katalogu korzenia, odmowa startu, wykluczenie z diffu unitu, commit pliku tylko w commicie unitu, emisja file:changed z rootId korzenia implementations; bez założenia, że plik leży w korzeniu kodu; testy tych plików i ac-zmiana-pliku-implementacji-emituje-fi.",
+              "status": "pending"
+            },
+            {
+              "id": "p3",
+              "scope": "Narzędzia ról i API: src/server/mcp/implementation-tools.ts (implementationIdFromPath, get_unit_diff), src/server/routes/implementations.ts (GET /api/implementations, /api/implementations/:id), pin wątku chat-thread (src/server/db, src/server/routes/agent-turn*), src/server/implementations/brief-implementation-skill.ts i src/bin/c4s/commands/implement.ts — usunięcie twardych literałów katalogu i wykrywania korzenia po identyfikatorze; testy tych plików.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "w3",
+      "title": "UI implementacji",
+      "units": [
+        {
+          "id": "u4-ui-implementacji",
+          "title": "Widoki implementacji kluczowane korzeniem",
+          "goal": "Widoki implementacji (lista i szczegół) kluczują zapytania identyfikatorem korzenia, a szczegół — ścieżką pliku w tym korzeniu zamiast samym identyfikatorem implementacji; odświeżają się na file:changed dopasowane po rodzaju korzenia `implementations`, nie po literale ścieżki. Moduł nie deklaruje własnej reakcji na zmianę pliku — konsumuje reakcję bazową implementora L13. Usunięte: dopasowanie zdarzenia po prefiksie ścieżki katalogu.",
+          "dependsOn": [
+            "u3-korzen-implementations"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "4e4yjrq8",
+                "omy0eneq",
+                "g9lvs7pk",
+                "wjkt8pcm",
+                "7hayx8ii"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m49-local-server.md",
+              "sections": [
+                "7xmafzkd"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "src/client/lib/implementations-api.ts (klucze zapytań z rootId i ścieżką pliku, implementationInvalidationFor po rodzaju korzenia) i src/client/components/implementations/* (ImplementationsList, szczegół, BriefImplementAction) z testami implementations-api.test.ts i *.render.test.ts.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    }
+  ],
+  "waiting": null,
+  "decisions": []
+}
