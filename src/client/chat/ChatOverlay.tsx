@@ -5,7 +5,7 @@ import { useMatches, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2 } from 'lucide-react';
 import { batchToolBlocks } from '@inharness-ai/agent-chat';
-import { CHAT_MIN_WIDTH, useChatStore, thinkingToConfig, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
+import { CHAT_MIN_WIDTH, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
 import { ResizeHandle } from '../components/ResizeHandle.js';
 import { useChat, holdEndingLabel } from './useChat.js';
@@ -73,7 +73,7 @@ export function ChatOverlay() {
   const chatThreadId = useChatStore((s) => s.chatThreadId);
   const annotations = useChatStore((s) => s.annotations);
   const storeModel = useChatStore((s) => s.model);
-  const thinking = useChatStore((s) => s.thinking);
+  const storeThinking = useChatStore((s) => s.thinking);
   const setChatOpen = useChatStore((s) => s.setChatOpen);
   const setChatWidth = useChatStore((s) => s.setChatWidth);
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
@@ -92,8 +92,10 @@ export function ChatOverlay() {
   // session-locked thread the restore effect below has put its turn-1 alias here.
   const model = storeModel ?? claudeCodeConfig?.default ?? null;
   const modelInfo = modelInfos?.find((m) => m.alias === model);
-  // `undefined` when the class is unknown (config loading, or an alias no longer served).
-  const adaptive = modelInfo?.adaptive;
+  // 2.1.108 (M53 `fpo8oq66`): the thinking level — the remembered choice, else the
+  // server's `defaultEffort` (the client keeps no copy of the default); `null` only
+  // while the config is loading, and then the turn goes without `effort`.
+  const thinking: ChatThinking | null = storeThinking ?? chatConfig?.defaultEffort ?? null;
 
   const navigate = useNavigate();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -191,7 +193,6 @@ export function ChatOverlay() {
     onThreadCreated,
     onThreadMissing,
     model,
-    adaptive,
     thinking,
     planMode,
     onQueueCleared: handleQueueCleared,
@@ -281,7 +282,9 @@ export function ChatOverlay() {
   // 0.2.108: a free (not session-locked) thread must run on something the server offers.
   // A persisted global choice the list no longer carries — an old alias, or the one a
   // locked thread left behind — falls back to the server's default; 'max' is clamped
-  // when the selected model's served class is not adaptive.
+  // when the selected model's served class is not adaptive, and a remembered 'off' is
+  // dropped (back to the server's default) when it is — the server refuses 'off' for an
+  // adaptive-only model.
   // Not while the selected thread is still unresolved (list/meta loading): its lock state
   // is unknown, and swapping a locked thread's alias for the default here would only be
   // undone by the restore effect a moment later.
@@ -293,8 +296,10 @@ export function ChatOverlay() {
       setModel(claudeCodeConfig.default, fallback?.adaptive);
     } else if (modelInfo && !modelInfo.adaptive && thinking === 'max') {
       setThinking('high');
+    } else if (modelInfo?.adaptive && storeThinking === 'off') {
+      setThinking(null);
     }
-  }, [claudeCodeConfig, sessionLocked, threadResolved, storeModel, modelInfo, thinking, setModel, setThinking]);
+  }, [claudeCodeConfig, sessionLocked, threadResolved, storeModel, modelInfo, thinking, storeThinking, setModel, setThinking]);
 
   // Reset trybu podgladu i cache przy switchu watku — snapshot jest per-thread,
   // wiec po zmianie threadId stary cache jest niewazny i toggle musi sie zamknac.
@@ -617,7 +622,6 @@ export function ChatOverlay() {
           <UsageBadge
             usage={usage}
             contextSize={contextSize}
-            architectureConfig={thinkingToConfig(thinking, adaptive)}
             contextWindow={modelInfo?.contextWindow}
           />
           {/* The tooltip sits on a wrapper: a disabled <button> does not show its
@@ -942,7 +946,7 @@ export function ChatOverlay() {
                 <Cpu size={11} />
                 <span style={{ color: 'var(--c-ink)' }}>{modelLabel}</span>
                 <span>·</span>
-                <span>thinking: {thinking}</span>
+                <span>thinking: {thinking ?? '…'}</span>
                 {planMode && (
                   <>
                     <span>·</span>
@@ -1158,7 +1162,8 @@ interface ModelSettingsPopoverProps {
   defaultModel: string | null;
   model: ChatModel | null;
   setModel(m: ChatModel, adaptive?: boolean): void;
-  thinking: ChatThinking;
+  /** The shown level; `null` while the config (and its `defaultEffort`) is loading. */
+  thinking: ChatThinking | null;
   setThinking(t: ChatThinking): void;
   planMode: boolean;
   setPlanMode(v: boolean): void;
@@ -1201,8 +1206,10 @@ function ModelSettingsPopover({ models, defaultModel, model, setModel, thinking,
   }
   const selected = models.find((m) => m.alias === model);
   // 'Max' reasoning effort is adaptive-models only — the class comes from the payload.
+  // 2.1.108 (M53 `fpo8oq66`): 'Off' is NOT offered for an `adaptive: true` model — the
+  // server refuses `effort: off` for it before dispatch.
   const levels: Array<{ id: ChatThinking; label: string }> = [
-    { id: 'off', label: 'Off' },
+    ...(selected?.adaptive ? [] : [{ id: 'off' as ChatThinking, label: 'Off' }]),
     { id: 'low', label: 'Low' },
     { id: 'medium', label: 'Medium' },
     { id: 'high', label: 'High' },

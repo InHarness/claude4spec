@@ -50,7 +50,7 @@ const chat = vi.hoisted(() => ({
   opts: null as null | {
     threadId: string | null;
     model: string | null;
-    thinking: string;
+    thinking: string | null;
     planMode: boolean;
     onQueueCleared?: (texts: string[]) => void;
     onThreadMissing?: () => void;
@@ -170,6 +170,7 @@ const CONFIG: ChatConfigResponse = {
     },
   },
   defaultArchitecture: 'claude-code',
+  defaultEffort: 'medium',
   sessionResumeConstraints: [
     { path: 'model', reason: 'Model is fixed for this session' },
     { path: 'architectureConfig.claude_thinking', reason: 'Reasoning is fixed for this session' },
@@ -626,7 +627,9 @@ describe('model settings popover', () => {
       expect(row.disabled).toBe(true);
       expect(row.getAttribute('title')).toBe('Model is fixed for this session');
     }
-    const levels = ['Off', 'Low', 'Medium', 'High', 'Max'].map((l) => buttons().find((b) => b.textContent === l)!);
+    // opus-5.5 is adaptive-only: no 'Off' level is offered at all.
+    expect(buttons().find((b) => b.textContent === 'Off')).toBeUndefined();
+    const levels = ['Low', 'Medium', 'High', 'Max'].map((l) => buttons().find((b) => b.textContent === l)!);
     for (const b of levels) {
       expect(b.disabled).toBe(true);
       expect(b.getAttribute('title')).toBe('Reasoning is fixed for this session');
@@ -661,6 +664,66 @@ describe('model settings popover', () => {
     expect(useChatStore.getState().model).toBe('sonnet-4.6');
     expect(settingsLabel()).toContain('Sonnet 4.6');
     expect(settingsLabel()).toContain('thinking: high');
+  });
+
+  it('[ac:ac-nowy-watek-bez-zapamietanego-wyboru-p] a new thread without a remembered choice shows the defaultEffort of the chat config route in the thinking control', async () => {
+    useChatStore.setState({ chatThreadId: null, thinking: null });
+    threads.value = threadList([]);
+    // Deliberately not `medium`: the level comes from the payload, not from a client copy.
+    cfg.chatConfig = { ...CONFIG, defaultEffort: 'high' };
+    render();
+    expect(settingsLabel()).toContain('thinking: high');
+    expect(chat.opts?.thinking).toBe('high');
+    await openSettings();
+    // The active level is the one painted with the accent.
+    const styleOf = (label: string) => buttons().find((b) => b.textContent === label)!.getAttribute('style') ?? '';
+    expect(styleOf('High')).toContain('var(--c-accent)');
+    expect(styleOf('Medium')).not.toContain('var(--c-accent)');
+    // Nothing is remembered until the user picks a level.
+    expect(useChatStore.getState().thinking).toBeNull();
+  });
+
+  it('[ac:ac-nowy-watek-bez-zapamietanego-wyboru-p] while the config is loading no level is shown or sent', () => {
+    useChatStore.setState({ chatThreadId: null, thinking: null });
+    threads.value = threadList([]);
+    cfg.chatConfig = undefined;
+    render();
+    expect(chat.opts?.thinking).toBeNull();
+  });
+
+  it('[ac:ac-dla-modelu-z-adaptive-true-kontrolka] for a model with adaptive: true the thinking control does not offer off; for one with adaptive: false it does', async () => {
+    useChatStore.setState({ chatThreadId: null, model: 'opus-5.5', thinking: null });
+    threads.value = threadList([]);
+    render();
+    await openSettings();
+    expect(buttons().find((b) => b.textContent === 'Off')).toBeUndefined();
+    expect(buttons().find((b) => b.textContent === 'Low')).toBeDefined();
+    // Switch to a model whose class is not adaptive: off is offered again.
+    await click(modelRows().find((b) => b.textContent?.includes('Haiku 4.5'))!);
+    expect(buttons().find((b) => b.textContent === 'Off')).toBeDefined();
+  });
+
+  it('[ac:ac-dla-modelu-z-adaptive-true-kontrolka] a remembered off is dropped back to the server default when the selected model is adaptive-only', async () => {
+    useChatStore.setState({ chatThreadId: null, model: 'haiku-4.5', thinking: 'off' });
+    threads.value = threadList([]);
+    render();
+    expect(settingsLabel()).toContain('thinking: off');
+    await openSettings();
+    await click(modelRows().find((b) => b.textContent?.includes('Opus 5.5'))!);
+    expect(useChatStore.getState().thinking).toBeNull();
+    expect(settingsLabel()).toContain('thinking: medium');
+    expect(chat.opts?.thinking).toBe('medium');
+  });
+
+  it('[ac:ac-wybor-off-w-kontrolce-thinking-wysyla] choosing Off in the control hands the turn hook the explicit level off', async () => {
+    useChatStore.setState({ chatThreadId: null, model: 'haiku-4.5', thinking: null });
+    threads.value = threadList([]);
+    render();
+    await openSettings();
+    await click(buttons().find((b) => b.textContent === 'Off')!);
+    expect(useChatStore.getState().thinking).toBe('off');
+    expect(chat.opts?.thinking).toBe('off');
+    expect(settingsLabel()).toContain('thinking: off');
   });
 
   it('[ac:ac-po-przelaczeniu-na-zablokowany-watek] switching to a locked thread shows its turn-1 snapshot from the thread LIST projection, not the global value nor the detail', () => {

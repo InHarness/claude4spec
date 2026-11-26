@@ -501,6 +501,7 @@ export const agentCredentialsApi = {
  */
 export type { WritingStyleSummary as WritingStyleItem, WritingStylesResponse } from '../../shared/writing-styles.js';
 import type { WritingStylesResponse } from '../../shared/writing-styles.js';
+import type { ChatThinking } from '../state/chat.js';
 
 export const writingStylesApi = {
   async get(): Promise<WritingStylesResponse> {
@@ -789,6 +790,11 @@ export interface ChatConfigResponse {
     }
   >;
   defaultArchitecture: string;
+  /**
+   * 2.1.108 (dto `chat-config-response`) — the default reasoning level of a turn: the
+   * thinking control's initial choice in a new thread without a remembered choice.
+   */
+  defaultEffort: ChatThinking;
   sessionResumeConstraints: SessionResumeConstraint[];
   /**
    * 0.2.50 — whether both plan-mode deny-groups (`file-write`, `shell`) are

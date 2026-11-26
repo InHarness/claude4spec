@@ -87,7 +87,6 @@ function Harness(props: UseChatOptions) {
 const baseOpts = (over: Partial<UseChatOptions> = {}): UseChatOptions => ({
   threadId: null,
   model: 'opus-5.5',
-  adaptive: true,
   thinking: 'medium',
   planMode: false,
   ...over,
@@ -171,6 +170,35 @@ describe('the shell over the turn hook', () => {
     expect(body.prompt).toBe('look at this');
     expect(body.annotations).toEqual([ann]);
     expect(body.currentPage).toBe('modules/m53.md');
+  });
+
+  it('[ac:ac-wybor-off-w-kontrolce-thinking-wysyla] choosing off in the thinking control sends an explicit effort: off in the turn request, never an absent field', async () => {
+    const turn = sse();
+    routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+    await mount(baseOpts({ model: 'haiku-4.5', thinking: 'off' }));
+    await act(async () => {
+      void hook.sendMessage('no thinking please');
+      await flush();
+    });
+    const post = calls.find((c) => c.url === CHAT_ENDPOINTS.chat)!;
+    const body = JSON.parse(String(post.init!.body)) as Record<string, unknown>;
+    expect(body).toHaveProperty('effort', 'off');
+    // The level, never adapter fields: the server maps it.
+    expect(body.architectureConfig).toBeUndefined();
+  });
+
+  it('[ac:ac-wybor-off-w-kontrolce-thinking-wysyla] any other level travels in effort as well', async () => {
+    const turn = sse();
+    routes[CHAT_ENDPOINTS.chat] = () => stream(turn);
+    await mount(baseOpts({ thinking: 'max' }));
+    await act(async () => {
+      void hook.sendMessage('think hard');
+      await flush();
+    });
+    const post = calls.find((c) => c.url === CHAT_ENDPOINTS.chat)!;
+    const body = JSON.parse(String(post.init!.body)) as Record<string, unknown>;
+    expect(body.effort).toBe('max');
+    expect(body.architectureConfig).toBeUndefined();
   });
 
   it('[ac:ac-mid-turn-user-message-push-w-tej-samej] a mid-turn user_message closes the active assistant block, adds the user message and opens a new assistant block for the next text_delta', async () => {

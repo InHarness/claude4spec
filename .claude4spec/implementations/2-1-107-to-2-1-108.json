@@ -176,14 +176,40 @@
             {
               "id": "p1-thinking-control",
               "scope": "Kontrolka thinking w wątku czatu: stan początkowy z chat-config, jawne off w żądaniu, ukrycie off dla adaptive-only; testy UI.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "e9e3ed3cb35a0a17441a5add9a92cd532b856db4",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-store-chat-keeps-thinking-chatthinking-null-null-means-no-remembere.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-while-the-config-is-loading-no-defaulteffort-yet-the-control-shows-and.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-107-to-2-1-108-removed-the-client-side-thinkingtoconfig-the-level-adapter-fields-recipe.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-for-a-model-with-adaptive-true-the-off-level-is-not-rendered-at-all-a-r.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-107-to-2-1-108-chatconfigresponse-on-the-client-got-the-defaulteffort-chatthinking-fiel.md"
+            }
+          ]
         },
         {
           "id": "m11-c4s-reasoning",

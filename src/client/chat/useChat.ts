@@ -14,7 +14,7 @@ import type {
 } from '../../shared/entities.js';
 import { isMainModelEvent, SANDBOX_REQUIRED_MESSAGE } from '../../shared/agent-turn.js';
 import { parseServerTime } from './elapsed.js';
-import { thinkingToConfig, type ChatModel, type ChatThinking } from '../state/chat.js';
+import type { ChatModel, ChatThinking } from '../state/chat.js';
 import { toast } from '../ui/events.js';
 import { EMPTY_TOOL_RESULT_REPLAY, type ToolResultReplayState } from './ToolResultContent.js';
 
@@ -416,9 +416,12 @@ export interface UseChatOptions {
   onThreadMissing?: () => void;
   /** Selected alias; `null` until the config is known → the server applies its default. */
   model: ChatModel | null;
-  /** Class of `model` from `GET /api/chat/config`; `undefined` = not known (see `thinkingToConfig`). */
-  adaptive: boolean | undefined;
-  thinking: ChatThinking;
+  /**
+   * The thinking control's level, sent as `effort` of the turn request — `'off'` too,
+   * as an explicit value (2.1.108, M53 `fpo8oq66`). `null` = not known yet (config
+   * still loading) → the field is omitted and the server applies its default.
+   */
+  thinking: ChatThinking | null;
   planMode: boolean;
   /**
    * M53 (D4): fired when the server clears the thread's queue (Stop/abort or
@@ -442,7 +445,7 @@ export const CHAT_ENDPOINTS = {
   queueClear: (tid: string) => `${API_BASE}/chat/queue/${encodeURIComponent(tid)}`,
 };
 
-export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMissing, model: selectedModel, adaptive, thinking, planMode, onQueueCleared }: UseChatOptions) {
+export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMissing, model: selectedModel, thinking, planMode, onQueueCleared }: UseChatOptions) {
   // The reducer only uses the alias as a label; '' until the config is known.
   const model = selectedModel ?? '';
   const { state, sendUserMessage, handleWireEvent, restoreMessages, clear } = useMessageReducer(
@@ -930,8 +933,6 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
       setUserPlanModes((prev) => [...prev, planMode]);
       setUserAnnotations((prev) => [...prev, annotations]);
 
-      const architectureConfig = thinkingToConfig(thinking, adaptive);
-
       const body = {
         prompt,
         threadId: currentThreadIdRef.current ?? undefined,
@@ -939,7 +940,9 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         // No alias yet (config still loading) → omit it; the server applies DEFAULT_MODEL.
         ...(selectedModel ? { model: selectedModel } : {}),
         planMode,
-        ...(architectureConfig ? { architectureConfig } : {}),
+        // The level, never adapter fields: the server maps it (M05 `72e4sljl`). `off`
+        // is sent as `effort: 'off'`, not as an absent field.
+        ...(thinking ? { effort: thinking } : {}),
         ...(annotations.length ? { annotations } : {}),
         ...(currentPage ? { currentPage } : {}),
         ...(currentPageRootId ? { currentPageRootId } : {}),
@@ -947,7 +950,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         annotations?: Annotation[];
         currentPage?: string;
         currentPageRootId?: string;
-        architectureConfig?: Record<string, unknown>;
+        effort?: ChatThinking;
         planMode?: boolean;
       };
 
@@ -962,7 +965,7 @@ export function useChat({ serverUrl = '', threadId, onThreadCreated, onThreadMis
         chatRefusalRef.current = null;
       }
     },
-    [state.isStreaming, sendUserMessage, startStream, selectedModel, adaptive, thinking, planMode, serverUrl],
+    [state.isStreaming, sendUserMessage, startStream, selectedModel, thinking, planMode, serverUrl],
   );
 
   // Stop działa dla obu trybów: `abortStream` (z @inharness-ai/agent-chat) POST-uje

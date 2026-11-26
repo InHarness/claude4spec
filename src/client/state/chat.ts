@@ -30,29 +30,18 @@ if (typeof window !== 'undefined') {
 export type ChatModel = string;
 export type ChatThinking = 'off' | 'low' | 'medium' | 'high' | 'max';
 
-// Map UI thinking level → adapter architectureConfig. There is one UI control
-// ("thinking"); which adapter field it drives is decided by the model's CLASS, read
-// from the `adaptive` field of the config payload (never from the alias name):
-// - adaptive-only → `claude_thinking: 'adaptive'` + `claude_effort` (low…max), and no
-//   fixed thinking budget at any level;
-// - otherwise → a fixed `claude_thinking_budget`; 'max' is adaptive-only, so it clamps
-//   to 'high'.
-// `adaptive === undefined` means the class is not known yet (config still loading, or
-// an alias the server no longer lists): send no reasoning fields rather than guess a
-// class — a budget on an adaptive-only model is exactly the mistake this avoids.
-export function thinkingToConfig(
-  level: ChatThinking,
-  adaptive: boolean | undefined,
-): Record<string, unknown> | undefined {
-  if (level === 'off' || adaptive === undefined) return undefined;
-  if (adaptive) return { claude_thinking: 'adaptive', claude_effort: level };
-  const budget = { low: 2048, medium: 8192, high: 24000, max: 24000 }[level];
-  return { claude_thinking: 'enabled', claude_thinking_budget: budget };
-}
+const THINKING_LEVELS: readonly ChatThinking[] = ['off', 'low', 'medium', 'high', 'max'];
+export const isChatThinking = (v: unknown): v is ChatThinking =>
+  typeof v === 'string' && (THINKING_LEVELS as readonly string[]).includes(v);
 
-// M05 0.1.61: inverse of thinkingToConfig — derive the UI thinking level from a stored
-// turn-1 architectureConfig snapshot, so a session-locked thread displays its own value.
-// 'enabled'+24000 → 'high' (non-adaptive never stores 'max'; setModel clamps it on switch).
+// 2.1.108 (M53 `fpo8oq66`, M05 `72e4sljl`): the thinking control sends the chosen LEVEL
+// as `effort` of the turn request — `off` included, as an explicit value — and the
+// server maps it onto the adapter fields. The client keeps no level → adapter recipe.
+
+// M05 0.1.61: derive the UI thinking level from a stored turn-1 architectureConfig
+// snapshot (written by the server's recipe), so a session-locked thread displays its
+// own value. 'enabled'+24000 → 'high' (a non-adaptive model never stores 'max').
+// 'disabled' (explicit off) and no thinking field → 'off'.
 export function configToThinking(cfg: Record<string, unknown>): ChatThinking {
   const t = cfg.claude_thinking;
   if (t === 'adaptive') {
@@ -75,7 +64,11 @@ interface ChatState {
   annotations: Annotation[];
   /** Global model choice; `null` = the server's default (from `GET /api/chat/config`). */
   model: ChatModel | null;
-  thinking: ChatThinking;
+  /**
+   * Global thinking choice; `null` = no remembered choice → the control shows the
+   * server's `defaultEffort` from `GET /api/chat/config` (the client keeps no copy).
+   */
+  thinking: ChatThinking | null;
   // One-shot seed dla inputu chatu: ustawiany tuz przed przelaczeniem watku
   // (np. „Run new thread" na patchu), konsumowany przez draft-restore effect
   // w ChatOverlay. Transient — nie persystowany, by reload nie re-seedowal.
@@ -90,9 +83,13 @@ interface ChatState {
    */
   startSeededThread(prompt: string, opts?: { autoSubmit?: boolean }): void;
   setSeedPrompt(p: string | null): void;
-  /** `adaptive` = the class of `m` from the config payload; `false` clamps 'max' → 'high'. */
+  /**
+   * `adaptive` = the class of `m` from the config payload; `false` clamps 'max' → 'high',
+   * `true` drops 'off' (refused by the server for an adaptive-only model) back to no
+   * choice, i.e. the server's default level.
+   */
   setModel(m: ChatModel, adaptive?: boolean): void;
-  setThinking(t: ChatThinking): void;
+  setThinking(t: ChatThinking | null): void;
   addAnnotation(a: Annotation): void;
   updateAnnotation(id: string, comment: string): void;
   removeAnnotation(id: string): void;
@@ -109,7 +106,7 @@ export const useChatStore = create<ChatState>()(
       chatThreadId: null,
       annotations: [],
       model: null,
-      thinking: 'medium',
+      thinking: null,
       seedPrompt: null,
       setChatOpen: (open) => set({ chatOpen: open }),
       toggleChat: () => set((s) => ({ chatOpen: !s.chatOpen })),
@@ -131,8 +128,14 @@ export const useChatStore = create<ChatState>()(
       setModel: (m, adaptive) =>
         set((s) => ({
           model: m,
-          // 'max' effort is adaptive-models only — clamp it when leaving that class.
-          thinking: adaptive === false && s.thinking === 'max' ? 'high' : s.thinking,
+          // 'max' effort is adaptive-models only — clamp it when leaving that class;
+          // 'off' is not offered for an adaptive-only model — fall back to the default.
+          thinking:
+            adaptive === false && s.thinking === 'max'
+              ? 'high'
+              : adaptive === true && s.thinking === 'off'
+                ? null
+                : s.thinking,
         })),
       setThinking: (t) => set({ thinking: t }),
       addAnnotation: (a) => set((s) => ({ annotations: [...s.annotations, a], chatOpen: true })),
@@ -146,15 +149,18 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: projectKey('c4s:m05:chat-store'),
-      version: 4,
+      version: 5,
       // v2/v3: retired alias remaps. v4 (0.2.108): the client no longer holds a list
       // of models at all, so there is nothing to remap AGAINST here. A persisted alias
       // is kept as-is; `<ChatOverlay />` swaps an alias the server no longer lists for
       // the server's default once the config arrives, and clamps 'max' by the served
       // `adaptive` class — both decided by the payload, not by a table in the store.
+      // v5 (2.1.108): `thinking` may be `null` (no remembered choice → the server's
+      // `defaultEffort`); anything that is not a level becomes `null`.
       migrate: (persisted) => {
         const s = (persisted ?? {}) as Partial<ChatState>;
         if (typeof s.model !== 'string') s.model = null;
+        if (!isChatThinking(s.thinking)) s.thinking = null;
         return s as ChatState;
       },
       partialize: (s) => ({

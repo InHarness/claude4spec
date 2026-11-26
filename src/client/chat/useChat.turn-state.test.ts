@@ -147,7 +147,6 @@ function Harness(props: UseChatOptions) {
 const baseOpts = (over: Partial<UseChatOptions> = {}): UseChatOptions => ({
   threadId: null,
   model: 'opus-5.5',
-  adaptive: true,
   thinking: 'medium',
   planMode: false,
   ...over,
