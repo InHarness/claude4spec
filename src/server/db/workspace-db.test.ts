@@ -321,6 +321,25 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
     expect(registry.get('01jplan000000000000000000d')).toMatchObject({ briefProjectId: null, briefPath: null });
   });
 
+  it('[entity:remote-run] 2.1.109: listBriefRuns(projectId) gives the rows with a brief whose project is projectId — not a plan Run, not another project\'s brief Run', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    registry.insert({ runId: '01jbrief00000000000000000a', hostId: 'host-a', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    registry.insert({ runId: '01jbrief00000000000000000b', hostId: 'host-b', projectId: 'other', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    registry.insert({ runId: '01jplan000000000000000000c', hostId: 'host-a', threadId: 't1', threadProjectId: 'code', projectId: 'code', planPath: 'p1.md' });
+    expect(registry.listBriefRuns('code')).toEqual([
+      {
+        runId: '01jbrief00000000000000000a',
+        hostId: 'host-a',
+        parentRunId: null,
+        briefProjectId: 'app-spec',
+        briefPath: 'b1.md',
+        createdAt: expect.any(String),
+      },
+    ]);
+    expect(registry.listBriefRuns('docs')).toEqual([]);
+  });
+
   it('[entity:remote-run] 2.1.73: one INSERT writes the thread and plan columns; missing values and empty strings are NULL, and the thread pair is both-or-neither', () => {
     const db = openWorkspaceDb({ name: 'team', home: tmp });
     const registry = remoteRunRegistry(() => db);

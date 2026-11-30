@@ -22,6 +22,11 @@
  * and the badge of its implementation's state (`BriefImplementAction`). The
  * implementations list is read once for the whole view.
  *
+ * 2.1.109 (M65 `4e4yjrq8`): the same list carries the Runs implementing this
+ * project's briefs (`runs`); a brief's newest Run is shown beside its
+ * implementation badge. `Implement` opens the `implementation-place` window
+ * when the workspace has a connected runner host, else starts locally.
+ *
  * The "Spec briefs" entry of the sidebar's OTHERS list is M50's (unit
  * `m50-others-spec-briefs`); this file brings only the route's screen.
  *
@@ -55,7 +60,7 @@ import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { ImplementedBadge } from '../BriefsList.js';
 import { useConfig } from '../../hooks/useConfig.js';
-import { hasCodeWriteCapability, implementationOfBrief } from '../../lib/implementations-api.js';
+import { hasCodeWriteCapability, implementationOfBrief, implementationRunOfBrief } from '../../lib/implementations-api.js';
 import { useImplementationsList } from '../implementations/ImplementationsList.js';
 import { BriefImplementAction } from '../implementations/BriefImplementAction.js';
 import type { ImplementationsListResponse } from '../../../shared/implementations.js';
@@ -339,6 +344,7 @@ function SpecBriefRow({
         projectId={projectId}
         briefPath={brief.path}
         implementation={implementationOfBrief(implementations.data, { projectId, path: brief.path })}
+        run={implementationRunOfBrief(implementations.runs, { projectId, path: brief.path })}
         dirIgnored={implementations.dirIgnored}
         unignoreLine={implementations.unignoreLine}
       />

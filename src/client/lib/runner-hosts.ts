@@ -68,6 +68,15 @@ export function runnerHostName(host: RunnerHostResponse): string {
   return host.label || host.binding?.hostName || host.url;
 }
 
+/**
+ * 2.1.109 (M65 L5 `4e4yjrq8`) — the hosts the `implementation-place` window
+ * offers and the `Implement` action's condition: the records whose status is
+ * `connected`. Nothing else of the host (its capabilities) is read here.
+ */
+export function connectedRunnerHosts(hosts: readonly RunnerHostResponse[] | null | undefined): RunnerHostResponse[] {
+  return (Array.isArray(hosts) ? hosts : []).filter((h) => h.status === 'connected');
+}
+
 /** `••••<last4>` (`eqge2a8m`); a record without a token shows the dots alone. */
 export function maskedToken(host: RunnerHostResponse): string {
   return `••••${host.token.isSet && host.token.last4 ? host.token.last4 : ''}`;

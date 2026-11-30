@@ -20,8 +20,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { SpecBriefsList } from '../code-spec-projects/SpecBriefsList.js';
-import { UI_EVENTS, type ToastRequest } from '../../ui/events.js';
-import type { ImplementationListRow, ImplementationsListResponse } from '../../../shared/implementations.js';
+import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } from '../../ui/events.js';
+import type { ImplementationListRow, ImplementationRunRow, ImplementationsListResponse } from '../../../shared/implementations.js';
+import type { RunnerHostResponse, RunnerHostStatus } from '../../../shared/runner-hosts.js';
+import { IMPLEMENTATIONS_RUNNING_POLL_MS, runningPollInterval } from './ImplementationsList.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -36,12 +38,44 @@ let postAnswer: { status: number; body: unknown };
 let implementationReads: number;
 let toasts: ToastRequest[];
 let router: ReturnType<typeof makeRouter>;
+let runnerHosts: RunnerHostResponse[] | null;
+let hostReads: number;
+let modals: ModalRequest[];
+let modalAnswer: ModalResult<'implementation-place'> | null;
 
 function json(status: number, payload: unknown): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
 const onToast = (e: Event) => toasts.push((e as CustomEvent<ToastRequest>).detail);
+const onModal = (e: Event) => {
+  const req = (e as CustomEvent<ModalRequest>).detail;
+  modals.push(req);
+  if (modalAnswer) req.onSubmit(modalAnswer as never);
+  else req.onCancel();
+};
+
+const runnerHost = (id: string, status: RunnerHostStatus): RunnerHostResponse => ({
+  id,
+  url: `http://${id}.example:7420`,
+  label: null,
+  token: { isSet: true, last4: 'abcd' },
+  binding: { hostId: `h_${id}`, hostName: `name-${id}`, runnerVersion: '1.0.0', startedAt: '2026-11-30T10:00:00Z' },
+  status,
+  statusSince: '2026-11-30T10:00:00Z',
+  lastEventAt: null,
+  lastError: null,
+  restartedAt: null,
+});
+
+const runRow = (runId: string, path: string, state: string, createdAt: string, outcome?: string): ImplementationRunRow => ({
+  runId,
+  brief: { projectId: 'spec-a', path },
+  host: { hostId: 'h_a', id: 'a', name: 'name-a' },
+  state,
+  ...(outcome ? { outcome } : {}),
+  createdAt,
+});
 
 const implRow = (id: string, path: string, state: ImplementationListRow['state']): ImplementationListRow => ({
   id,
@@ -53,12 +87,17 @@ const implRow = (id: string, path: string, state: ImplementationListRow['state']
 
 beforeEach(() => {
   capabilities = ['code-root', 'code-write'];
-  implementations = { data: [], total: 0, dirIgnored: false, unignoreLine: UNIGNORE };
+  implementations = { data: [], total: 0, dirIgnored: false, unignoreLine: UNIGNORE, runs: [] };
   posts = [];
   postAnswer = { status: 202, body: { data: { id: 'b-00', state: 'running' } } };
   implementationReads = 0;
   toasts = [];
+  runnerHosts = null;
+  hostReads = 0;
+  modals = [];
+  modalAnswer = null;
   window.addEventListener(UI_EVENTS.TOAST, onToast);
+  window.addEventListener(UI_EVENTS.MODAL, onModal);
   vi.spyOn(window, 'open').mockImplementation(() => null);
   vi.stubGlobal(
     'fetch',
@@ -80,6 +119,11 @@ beforeEach(() => {
           })),
         });
       }
+      if (u.pathname === '/api/workspace/runner-hosts') {
+        hostReads += 1;
+        if (runnerHosts === null) return json(500, { error: { code: 'INTERNAL', message: 'no hosts' } });
+        return json(200, { data: runnerHosts, total: runnerHosts.length });
+      }
       if (u.pathname === '/api/projects/code-app/implementations') {
         if (init?.method === 'POST') {
           posts.push(JSON.parse(String(init.body)));
@@ -100,6 +144,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   window.removeEventListener(UI_EVENTS.TOAST, onToast);
+  window.removeEventListener(UI_EVENTS.MODAL, onModal);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -169,6 +214,7 @@ describe('Spec briefs view — M65 `Implement` and the implementation badge (4e4
       total: 2,
       dirIgnored: false,
       unignoreLine: UNIGNORE,
+      runs: [],
     };
     await renderView();
     expect(fragment('b-00.md')!.querySelector('[data-brief-implementation-badge]')).toBeNull();
@@ -196,7 +242,7 @@ describe('Spec briefs view — M65 `Implement` and the implementation badge (4e4
   });
 
   it('[section:4e4yjrq8] while git ignores the implementations directory `Implement` is blocked and names the line to add', async () => {
-    implementations = { data: [], total: 0, dirIgnored: true, unignoreLine: UNIGNORE };
+    implementations = { data: [], total: 0, dirIgnored: true, unignoreLine: UNIGNORE, runs: [] };
     await renderView();
     const button = implementButton('b-00.md')!;
     expect(button.disabled).toBe(true);
@@ -211,5 +257,104 @@ describe('Spec briefs view — M65 `Implement` and the implementation badge (4e4
     expect(host.querySelector('[data-spec-brief="b-00.md"]')).not.toBeNull();
     expect(fragment('b-00.md')).toBeNull();
     expect(implementationReads).toBe(0);
+  });
+});
+
+describe('Spec briefs view — M65 place of the implementation and the Run badge (2.1.109, 4e4yjrq8)', () => {
+  it('[ac:ac-bez-hosta-runnera-o-statusie-connecte] without a runner host whose status is `connected`, `Implement` starts locally with no `implementation-place` window', async () => {
+    runnerHosts = [runnerHost('a', 'unreachable'), runnerHost('b', 'token-rejected')];
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(hostReads).toBeGreaterThan(0);
+    expect(modals).toEqual([]);
+    expect(posts).toEqual([{ brief: { projectId: 'spec-a', path: 'b-00.md' } }]);
+    expect(router.state.location.pathname).toBe('/implementations/b-00');
+  });
+
+  it('[ac:ac-bez-hosta-runnera-o-statusie-connecte] an empty host list, or one that cannot be read, starts locally as well', async () => {
+    runnerHosts = [];
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(modals).toEqual([]);
+    expect(posts).toHaveLength(1);
+  });
+
+  it('[ac:ac-przy-co-najmniej-jednym-hoscie-runner] with at least one connected host, `Implement` opens `implementation-place` with `{ specProjectId, briefPath }` and starts nothing by itself', async () => {
+    runnerHosts = [runnerHost('a', 'connected'), runnerHost('b', 'unreachable')];
+    await renderView();
+    await click(implementButton('b-01.md'));
+    expect(modals.map((m) => [m.kind, m.props])).toEqual([['implementation-place', { specProjectId: 'spec-a', briefPath: 'b-01.md' }]]);
+    // cancelled: no start, no Run
+    expect(posts).toEqual([]);
+    expect(router.state.location.pathname).toBe('/spec-briefs');
+  });
+
+  it('[section:4e4yjrq8] `Locally` chosen in the window starts the implementation as before', async () => {
+    runnerHosts = [runnerHost('a', 'connected')];
+    modalAnswer = { place: 'local' };
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(modals).toHaveLength(1);
+    expect(posts).toEqual([{ brief: { projectId: 'spec-a', path: 'b-00.md' } }]);
+    expect(router.state.location.pathname).toBe('/implementations/b-00');
+  });
+
+  it('[section:4e4yjrq8] a Run ordered by the window starts no local implementation; the view stays and re-reads the list', async () => {
+    runnerHosts = [runnerHost('a', 'connected')];
+    modalAnswer = { place: 'run', run: { runId: '01jrun0000000000000000000a', host: { id: 'a', name: 'name-a' } } };
+    await renderView();
+    const readsBefore = implementationReads;
+    await click(implementButton('b-00.md'));
+    expect(posts).toEqual([]);
+    expect(router.state.location.pathname).toBe('/spec-briefs');
+    expect(implementationReads).toBeGreaterThan(readsBefore);
+    expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: 'Run 01jrun0000000000000000000a ordered on name-a.' })]);
+  });
+
+  it('[ac:ac-badge-briefu-z-runem-implementacji-po] the badge of a brief with an implementation Run shows the state of its newest Run, from the list\'s `runs`', async () => {
+    implementations = {
+      data: [],
+      total: 0,
+      dirIgnored: false,
+      unignoreLine: UNIGNORE,
+      runs: [
+        runRow('01jrunold', 'b-01.md', 'finished', '2026-11-30T09:00:00Z', 'failed'),
+        runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
+        runRow('01jrunother', 'b-99.md', 'queued', '2026-11-30T11:00:00Z'),
+      ],
+    };
+    await renderView();
+    expect(fragment('b-00.md')!.querySelector('[data-brief-run-badge]')).toBeNull();
+    const badge = fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement;
+    expect(badge.getAttribute('data-brief-run-badge')).toBe('running');
+    expect(badge.getAttribute('data-brief-run-id')).toBe('01jrunnew');
+    expect(badge.textContent).toBe('Run running');
+    expect(badge.title).toContain('name-a');
+  });
+
+  it('[ac:ac-badge-briefu-z-runem-implementacji-po] a finished Run shows its outcome; a Run whose host does not answer shows the unknown state', async () => {
+    implementations = {
+      data: [],
+      total: 0,
+      dirIgnored: false,
+      unignoreLine: UNIGNORE,
+      runs: [
+        runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
+        runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z'),
+      ],
+    };
+    await renderView();
+    expect(fragment('b-00.md')!.querySelector('[data-brief-run-badge]')!.textContent).toBe('Run finished · done');
+    expect(fragment('b-01.md')!.querySelector('[data-brief-run-badge]')!.getAttribute('data-brief-run-badge')).toBe('unknown');
+  });
+
+  it('[section:4e4yjrq8] while the list carries a Run in a state that is not final, the list is re-read at an interval', () => {
+    const list = (runs: ImplementationRunRow[]) => ({ data: [], runs });
+    expect(runningPollInterval(list([runRow('r', 'b.md', 'queued', 't')]))).toBe(IMPLEMENTATIONS_RUNNING_POLL_MS);
+    expect(runningPollInterval(list([runRow('r', 'b.md', 'preparing', 't')]))).toBe(IMPLEMENTATIONS_RUNNING_POLL_MS);
+    expect(runningPollInterval(list([runRow('r', 'b.md', 'running', 't')]))).toBe(IMPLEMENTATIONS_RUNNING_POLL_MS);
+    expect(runningPollInterval(list([runRow('r', 'b.md', 'finished', 't', 'done')]))).toBe(false);
+    expect(runningPollInterval(list([runRow('r', 'b.md', 'unknown', 't')]))).toBe(false);
+    expect(runningPollInterval(list([]))).toBe(false);
   });
 });

@@ -20,7 +20,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { Hammer } from 'lucide-react';
-import { IMPLEMENTATIONS_DIR, type ImplementationListRow, type ImplementationsListResponse } from '../../../shared/implementations.js';
+import {
+  IMPLEMENTATIONS_DIR,
+  IMPLEMENTATION_RUN_FINAL_STATES,
+  IMPLEMENTATION_RUN_STATE_UNKNOWN,
+  type ImplementationListRow,
+  type ImplementationRunRow,
+  type ImplementationsListResponse,
+} from '../../../shared/implementations.js';
 import { ApiError } from '../../lib/api-core.js';
 import { IMPLEMENTATIONS_QUERY_KEY, implementationsApi } from '../../lib/implementations-api.js';
 import { EntityListRow } from '../../host-ui-kit/list/EntityListRow.js';
@@ -34,10 +41,22 @@ import type { Tag } from '../../../shared/plugin-host/tag.js';
 /** While some implementation runs, its statuses move: the list re-reads at this interval. */
 export const IMPLEMENTATIONS_RUNNING_POLL_MS = 3000;
 
-export function runningPollInterval(data: { data: ImplementationListRow[] } | { state: string } | undefined): number | false {
+/**
+ * 2.1.109 (M65 L5 `4e4yjrq8` `Stan`): a Run in a state that is not final moves
+ * as well — while the list carries one, the list re-reads. The unknown state (a
+ * host that does not answer) is not a runner state and does not keep polling.
+ */
+export function implementationRunPending(run: Pick<ImplementationRunRow, 'state'>): boolean {
+  return run.state !== IMPLEMENTATION_RUN_STATE_UNKNOWN && !IMPLEMENTATION_RUN_FINAL_STATES.includes(run.state);
+}
+
+export function runningPollInterval(
+  data: { data: ImplementationListRow[]; runs?: ImplementationRunRow[] } | { state: string } | undefined,
+): number | false {
   if (!data) return false;
   if ('state' in data) return data.state === 'running' ? IMPLEMENTATIONS_RUNNING_POLL_MS : false;
-  return data.data.some((r) => r.state === 'running') ? IMPLEMENTATIONS_RUNNING_POLL_MS : false;
+  if (data.data.some((r) => r.state === 'running')) return IMPLEMENTATIONS_RUNNING_POLL_MS;
+  return (data.runs ?? []).some(implementationRunPending) ? IMPLEMENTATIONS_RUNNING_POLL_MS : false;
 }
 
 /** The query of the list, shared by the view and the `Implement` action of `spec-briefs-list`. */

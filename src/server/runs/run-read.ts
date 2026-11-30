@@ -567,6 +567,40 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
   };
 }
 
+/**
+ * 2.1.109 (M65 `4e4yjrq8`, endpoint `get-api-implementations`): the state of
+ * one Run and nothing more, for the badge of the implementation list. It asks
+ * the registered host as `get_run` does, but never runs `fetch()`, never reads
+ * the shadow and never restores a registry row: the list is read every few
+ * seconds and must not depend on git or on the Runs' results. When the host
+ * no longer knows the Run, the record is read from the LOCAL result ref, else
+ * from HEAD — no fetch; without a record (or without git) it throws, and the
+ * list gives that Run the unknown state.
+ */
+export async function getRunState(deps: RunReadDeps, input: { runId: string }): Promise<{ state: string; outcome?: string }> {
+  const { runId } = input;
+  const answer = await askHost(deps, runId, deps.getRun ?? getRunOverHttp);
+  if (answer.kind === 'run') {
+    const state = answer.body.state as string;
+    return typeof answer.body.outcome === 'string' ? { state, outcome: answer.body.outcome } : { state };
+  }
+  const repo = await deps.git.probeRepo();
+  if (!repo) return fail('GIT_UNAVAILABLE', 'git is disabled or the project is not in a repository — the Run record cannot be read');
+  const recordAbs = await recordFilePath(deps, repo.rootPath, runId);
+  const record =
+    recordAbs === null
+      ? null
+      : ((await readFinishedRecordAt(deps, `refs/runs/${runId}/work`, recordAbs, repo)) ??
+        (await readFinishedRecordAt(deps, 'HEAD', recordAbs, repo)));
+  if (!record) {
+    if (answer.trigger === 'run_not_found') return fail('RUN_UNTRACEABLE', RUN_UNTRACEABLE_MESSAGE);
+    if (answer.trigger === 'not_found') return fail('RUN_HOST_WITHOUT_RUNS', RUN_HOST_WITHOUT_RUNS_MESSAGE);
+    return fail('RUN_UNKNOWN', RUN_UNKNOWN_MESSAGE);
+  }
+  // A record exists only for a finished Run.
+  return { state: 'finished', outcome: record.outcome };
+}
+
 export async function cancelRun(deps: RunReadDeps, input: { runId: string }): Promise<CancelRunResult> {
   const { runId } = input;
   const answer = await askHost(deps, runId, deps.cancelRun ?? cancelRunOverHttp);

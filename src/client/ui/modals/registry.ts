@@ -7,6 +7,7 @@ import { ShadowAccept } from './ShadowAccept.js';
 import { ShadowReject } from './ShadowReject.js';
 import { PlanProposalsApply } from './PlanProposalsApply.js';
 import { ImplementationAnswer } from '../../components/implementations/ImplementationAnswer.js';
+import { ImplementationPlace } from '../../components/implementations/ImplementationPlace.js';
 import { PageChanged } from './PageChanged.js';
 import { ChoiceModal } from './ChoiceModal.js';
 import { TrustPluginsModal } from '../../components/TrustPluginsModal.js';
@@ -29,6 +30,7 @@ export const MODAL_RENDERERS: RendererMap = {
   'shadow-reject': ShadowReject,
   'plan-proposals-apply': PlanProposalsApply,
   'implementation-answer': ImplementationAnswer,
+  'implementation-place': ImplementationPlace,
   'page-resolve': PageChanged,
   'page-reload': PageChanged,
   'onboarding-skip': ChoiceModal,

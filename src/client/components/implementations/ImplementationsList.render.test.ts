@@ -43,7 +43,7 @@ function json(status: number, payload: unknown): Response {
 }
 
 beforeEach(() => {
-  listBody = { data: [], total: 0, dirIgnored: false, unignoreLine: UNIGNORE };
+  listBody = { data: [], total: 0, dirIgnored: false, unignoreLine: UNIGNORE, runs: [] };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -110,6 +110,7 @@ describe('Implementations view (M65 implementations-list, 2.1.103)', () => {
       total: 4,
       dirIgnored: false,
       unignoreLine: UNIGNORE,
+      runs: [],
     };
     await renderView();
     const rows = [...host.querySelectorAll('[data-implementation-row]')];
@@ -141,7 +142,7 @@ describe('Implementations view (M65 implementations-list, 2.1.103)', () => {
   });
 
   it('[entity:implementations-list] state `dir-ignored`: the view gives the exception line to add to .gitignore and says no implementation can start', async () => {
-    listBody = { data: [], total: 0, dirIgnored: true, unignoreLine: UNIGNORE };
+    listBody = { data: [], total: 0, dirIgnored: true, unignoreLine: UNIGNORE, runs: [] };
     await renderView();
     expect(states()).toContain('dir-ignored');
     const notice = q('[data-implementations-state="dir-ignored"]')!;

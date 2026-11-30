@@ -3,6 +3,7 @@ import {
   IMPLEMENTATIONS_KIND,
   type ImplementationDetail,
   type ImplementationListRow,
+  type ImplementationRunRow,
   type ImplementationStartRequest,
   type ImplementationStartResponse,
   type ImplementationsListResponse,
@@ -115,6 +116,23 @@ export function implementationOfBrief(
   const mine = (rows ?? []).filter((r) => r.brief.projectId === brief.projectId && r.brief.path === brief.path);
   const open = mine.filter((r) => r.state !== 'done');
   return open[open.length - 1] ?? mine[mine.length - 1] ?? null;
+}
+
+/**
+ * 2.1.109 (M65 L5 `4e4yjrq8`) — the Run implementing a brief whose state the
+ * brief row's Run badge shows: the newest of that brief's Runs (spec project +
+ * path) in the list's `runs`, by `createdAt`; `null` when the brief has none.
+ */
+export function implementationRunOfBrief(
+  runs: readonly ImplementationRunRow[] | undefined,
+  brief: { projectId: string; path: string },
+): ImplementationRunRow | null {
+  let newest: ImplementationRunRow | null = null;
+  for (const r of runs ?? []) {
+    if (r.brief.projectId !== brief.projectId || r.brief.path !== brief.path) continue;
+    if (!newest || r.createdAt > newest.createdAt) newest = r;
+  }
+  return newest;
 }
 
 /**

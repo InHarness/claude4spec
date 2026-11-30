@@ -60,6 +60,12 @@ export interface RemoteRunRegistry {
   hostOf(runId: string): string | null;
   /** The whole row of a runId, `null` when none. */
   get(runId: string): RemoteRunRow | null;
+  /**
+   * 2.1.109 (M65 `4e4yjrq8`, endpoint `get-api-implementations`): the rows of
+   * the Runs implementing a brief (the brief pair set) whose project is
+   * `projectId`, newest first.
+   */
+  listBriefRuns(projectId: string): RemoteRunRow[];
 }
 
 /** NULL for absent and for `''` — the registry never stores an empty string. */
@@ -128,6 +134,30 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
             createdAt: row.created_at,
           }
         : null;
+    },
+    listBriefRuns(projectId) {
+      const rows = db()
+        .prepare(
+          `SELECT run_id, host_id, parent_run_id, brief_project_id, brief_path, created_at FROM remote_run
+           WHERE project_id = ? AND brief_project_id IS NOT NULL AND brief_path IS NOT NULL
+           ORDER BY created_at DESC, run_id DESC`,
+        )
+        .all(projectId) as {
+        run_id: string;
+        host_id: string;
+        parent_run_id: string | null;
+        brief_project_id: string;
+        brief_path: string;
+        created_at: string;
+      }[];
+      return rows.map((row) => ({
+        runId: row.run_id,
+        hostId: row.host_id,
+        parentRunId: row.parent_run_id,
+        briefProjectId: row.brief_project_id,
+        briefPath: row.brief_path,
+        createdAt: row.created_at,
+      }));
     },
   };
 }

@@ -7,6 +7,7 @@ import type {
 } from '../../shared/entities.js';
 import type { GitErrorRecovery } from '../../shared/git.js';
 import type { RunnerHostResponse } from '../../shared/runner-hosts.js';
+import type { RunStartedResponse } from '../../shared/runs.js';
 import type { PageRefSyntax } from '../tiptap/extensions/PageRefNode.js';
 
 // ---------- Toasts ----------
@@ -341,6 +342,17 @@ export type ModalMap = {
   'implementation-answer': {
     props: { id: string; reason: string; question: string };
     result: { answer: string };
+  };
+  /**
+   * 2.1.109 (M65 L5 `4e4yjrq8` „Okna”) — where a brief is implemented, opened
+   * by `Implement` in `spec-briefs-list` when the workspace has a runner host
+   * whose status is `connected`. Payload `{ specProjectId, briefPath }`. The
+   * result is `Locally` (the action then starts the implementation itself) or
+   * the Run the window already ordered on the chosen host (`POST /api/runs`).
+   */
+  'implementation-place': {
+    props: { specProjectId: string; briefPath: string };
+    result: { place: 'local' } | { place: 'run'; run: RunStartedResponse };
   };
   /**
    * 2.1.62 (M54 L5 `wzku2ck1`) — the runner-host windows of the `#runner-hosts`

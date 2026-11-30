@@ -1,0 +1,26 @@
+import { apiFetch, unwrap } from './api-core.js';
+import type { RunBriefRequest, RunStartedResponse } from '../../shared/runs.js';
+
+/**
+ * 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`; M65 L5 `4e4yjrq8` „Okna”) —
+ * the client of `POST /api/runs`, the REST channel of `run_remote`: the order of
+ * a Run implementing a brief, sent by the `implementation-place` window when a
+ * runner host is chosen. Project-scoped (through the current project's prefix):
+ * the Run's project is the Codebase project of the route.
+ */
+export const runsApi = {
+  /**
+   * `201 { data: RunStartedResponse }` once the host accepted the order (or a
+   * network error left it unconfirmed); a refusal is an `ApiError` carrying the
+   * operation's code and its English message.
+   */
+  async startBrief(body: RunBriefRequest): Promise<RunStartedResponse> {
+    return unwrap<RunStartedResponse>(
+      await apiFetch('/api/runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+  },
+};

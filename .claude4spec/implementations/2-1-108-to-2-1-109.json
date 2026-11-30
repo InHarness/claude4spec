@@ -15,7 +15,7 @@
     "review": true,
     "maxRounds": 5
   },
-  "done": false,
+  "done": true,
   "waves": [
     {
       "id": "w1",
@@ -778,19 +778,50 @@
             {
               "id": "p1",
               "scope": "Serwer: GET /api/implementations łączy implementacje lokalne z Runami implementacji briefów czytanymi z kolumn briefu rejestru (src/server/routes, src/server/runs/remote-run-registry.ts, src/server/runner-hosts dla stanu hostów); testy endpointu.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "Klient: akcja implementacji przy briefie — okno implementation-place (lokalnie domyślnie, wybór hosta zleca Run przez POST /api/runs) tylko przy ≥1 połączonym hoście runnera, bez hosta start lokalny bez okna; badge briefu pokazujący stan Runu implementacji; usunięcie ograniczenia „wyłącznie lokalnie”; testy UI.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "2406329b9628d2b92a3448dbee7a73e6ece5b196",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-endpoint-record-names-the-content-of-runs-but-not-its-field-names-each.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-each-run-s-state-comes-from-the-full-in-process-getrun-run-read-ts-which.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-108-to-2-1-109-two-client-test-fixtures-got-runs-outside-this-portion-s-server-scope.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-kod-portionu-p2-zasta-em-juz-w-drzewie-roboczym-implementationplace-tsx-re.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-gdy-lista-hostow-runnera-nie-daje-sie-odczytac-akcja-implement-traktuje-to-j.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-lista-implementacji-odczytuje-juz-tylko-stan-runu-nowe-getrunstate-w-run-r.md"
+            }
+          ]
         }
       ]
     }
@@ -817,6 +848,28 @@
       "question": "a new commit appeared during the builder's thread (HEAD 6d2ebcc2b5fe0b685f6c19d21d9e7d577a15b707 → c54a9c9b39c884d6a049ed03cbb6512256ea61eb); the loop undid nothing — take the current tree and HEAD as expected?",
       "answer": "tak jedz dalej do konca",
       "answeredAt": "2026-11-30T15:36:07.260Z",
+      "answeredBy": "user"
+    },
+    {
+      "at": {
+        "wave": "w3",
+        "unit": "u7-m65-implementation-place"
+      },
+      "reason": "unclear-state",
+      "question": "a new commit appeared during the builder's thread (HEAD 7fc9acb26efd22eed129519bc35c0de796f1f2fb → 5a2a3ae50b6e78bcf5feb9b933bb1d502b28dd24); the loop undid nothing — take the current tree and HEAD as expected?",
+      "answer": "tak tak dalej",
+      "answeredAt": "2026-11-30T16:03:07.179Z",
+      "answeredBy": "user"
+    },
+    {
+      "at": {
+        "wave": "w3",
+        "unit": "u7-m65-implementation-place"
+      },
+      "reason": "unclear-state",
+      "question": "a new commit appeared during the verifier's thread (HEAD 5a2a3ae50b6e78bcf5feb9b933bb1d502b28dd24 → a03d6f434487fb38a6d8ce92f555f1d6029b29aa); the loop undid nothing — take the current tree and HEAD as expected?",
+      "answer": "tak mozesz",
+      "answeredAt": "2026-11-30T16:06:42.173Z",
       "answeredBy": "user"
     }
   ]

@@ -156,7 +156,7 @@ import {
   type StartImplementationInput,
   type StartImplementationResult,
 } from '../implementations/implementation-loop.js';
-import type { ImplementationFile, ImplementationReport } from '../../shared/implementations.js';
+import type { ImplementationFile, ImplementationReport, ImplementationRunRow } from '../../shared/implementations.js';
 import { implementationsRouter } from '../routes/implementations.js';
 import {
   openThreadAndRunTurn,
@@ -176,7 +176,8 @@ import {
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { runLocalConsentOf, runPlansFromService, type RunRemoteDeps, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
-import type { RunReadProject } from '../runs/run-read.js';
+import { getRunState, type RunReadProject } from '../runs/run-read.js';
+import { listImplementationRuns, type ImplementationRunState } from '../runs/implementation-runs.js';
 import { remoteRunRegistry } from '../runs/remote-run-registry.js';
 import { openWorkspaceDb } from '../db/workspace-db.js';
 import {
@@ -455,6 +456,12 @@ export interface ProjectContext {
     state: (file: ImplementationFile) => ImplementationState;
     /** 2.1.109 (M65 `y5fht61t`) — the final report of an implementation that is not running. */
     report: (file: ImplementationFile, state: Exclude<ImplementationState, 'running'>, shas: ReadonlyMap<string, string>) => ImplementationReport;
+    /**
+     * 2.1.109 (M65 `4e4yjrq8`, endpoint `get-api-implementations`) — the Runs
+     * implementing briefs of this project, from the Runs registry, each with the
+     * state of its in-process `get_run` read. Absent where this process has no Runs.
+     */
+    runs?: () => Promise<ImplementationRunRow[]>;
   };
   /**
    * 2.1.17 (M33 L11) — resolves once the context's fire-and-forget boot work
@@ -2072,6 +2079,9 @@ async function buildInner(
    * M65 is mounted (`code-write`). Built here, before the routes, because the
    * router `/implementations` (M65 `yll3aauz`) and the context field share it.
    */
+  // The final states of this project's brief Runs, kept across list reads: a
+  // finished Run is never asked about again (M65 `4e4yjrq8`).
+  const implementationRunFinalStates = new Map<string, ImplementationRunState>();
   const implementationLoop: ProjectContext['implementationLoop'] =
     implementationTools && specProjectReads
       ? {
@@ -2092,6 +2102,33 @@ async function buildInner(
             ),
           state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
           report: (file, state, shas) => finalReport(projectId, file, state, shas),
+          // 2.1.109 (M65 `4e4yjrq8`): the Runs of this project's briefs, read in
+          // process — the registry and `get_run`, never the REST channel.
+          ...(runSources && runRemoteDeps
+            ? {
+                runs: () =>
+                  listImplementationRuns({
+                    projectId,
+                    workspace: liveWorkspaceRecord,
+                    registry: runRemoteDeps.registry,
+                    hosts: () => runSources.hosts(),
+                    // The state only: no `fetch()`, no shadow read — the list is polled.
+                    read: (runId) =>
+                      getRunState(
+                        {
+                          workspace: liveWorkspaceRecord,
+                          git: gitService,
+                          projects: () => runSources.projects(),
+                          hosts: () => runSources.hosts(),
+                          registry: runRemoteDeps.registry,
+                        },
+                        { runId },
+                      ),
+                    finalStates: implementationRunFinalStates,
+                    log: (message, err) => console.warn(`[implementation] ${message}`, err ?? ''),
+                  }),
+              }
+            : {}),
         }
       : undefined;
   // `project-bound`: the project parameter's default comes from the URL this

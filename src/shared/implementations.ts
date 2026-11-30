@@ -408,6 +408,39 @@ export type ImplementationStartRequest =
   | { brief: { projectId: string; path: string }; new?: boolean }
   | { id: string; answer?: string };
 
+/**
+ * The state of an implementation Run whose read failed (the host does not
+ * answer, or is not known any more): the Run is still listed, with this state.
+ */
+export const IMPLEMENTATION_RUN_STATE_UNKNOWN = 'unknown';
+
+/** The runner states after which a Run's state no longer changes. */
+export const IMPLEMENTATION_RUN_FINAL_STATES: readonly string[] = ['finished'];
+
+/**
+ * One Run of `runs` in `GET /api/implementations` (2.1.109, M65 `4e4yjrq8`): a
+ * Run implementing a brief (registry columns `brief_project_id` + `brief_path`)
+ * whose project is this code project.
+ */
+// ASSUMPTION:implementation-run-row-shape — the endpoint record names the
+// content (`runId`, `brief`, the host, the state), not the field names.
+export interface ImplementationRunRow {
+  runId: string;
+  brief: { projectId: string; path: string };
+  /** The host of the registry row: its record id and name when the host is still known, else only `hostId`. */
+  host: { hostId: string; id: string | null; name: string | null };
+  /**
+   * The runner's state verbatim (`queued`, `preparing`, `running`, `finished`
+   * or one this master does not know), or {@link IMPLEMENTATION_RUN_STATE_UNKNOWN}
+   * when the Run could not be read.
+   */
+  state: string;
+  /** The Run's outcome, when the read gave one (a finished Run). */
+  outcome?: string;
+  /** When the Run was registered (the registry row's `created_at`). */
+  createdAt: string;
+}
+
 /** The `202` payload of `POST /api/implementations`: the id and the state at the moment of the order. */
 export interface ImplementationStartResponse {
   id: string;
@@ -425,6 +458,12 @@ export interface ImplementationStartResponse {
 export interface ImplementationsListResponse {
   data: ImplementationListRow[];
   total: number;
+  /**
+   * 2.1.109 (endpoint `get-api-implementations`): the Runs implementing briefs
+   * whose project is this project, from the Runs registry, each with the state
+   * of its in-process `get_run` read. Not windowed by `limit`/`offset`.
+   */
+  runs: ImplementationRunRow[];
   /** `git check-ignore` takes `.claude4spec/implementations/` as ignored. */
   dirIgnored: boolean;
   /** The line that lifts the ignore: `!.claude4spec/implementations/`. */

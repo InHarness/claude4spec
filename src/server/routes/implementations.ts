@@ -31,6 +31,7 @@ import {
   type ImplementationFile,
   type ImplementationListRow,
   type ImplementationReport,
+  type ImplementationRunRow,
   type ImplementationsListResponse,
   type ImplementationStartResponse,
 } from '../../shared/implementations.js';
@@ -46,6 +47,8 @@ import {
  *  - `GET /` (`get-api-implementations`) — the implementations of the code
  *    project, read from the working tree, each with its computed `state` and its
  *    unit counts. No database. The layer's window (`limit`/`offset`, 50, max 200).
+ *    2.1.109: beside the rows, `runs` — the Runs implementing briefs of this
+ *    project, from the Runs registry, with their state ({@link ImplementationsRouterDeps.runs}).
  *  - `GET /:id` (`get-api-implementations-id`) — the file, its `state`, and for
  *    every `committed` unit the sha of its commit, found in history by the
  *    trailers `C4s-Implementation` + `C4s-Unit` (the file never holds a sha).
@@ -80,6 +83,13 @@ export interface ImplementationsRouterDeps {
    * error). Absent: the report follows from the file and the state alone.
    */
   report?: (file: ImplementationFile, state: Exclude<ImplementationState, 'running'>, shas: ReadonlyMap<string, string>) => ImplementationReport;
+  /**
+   * 2.1.109 (endpoint `get-api-implementations`, M65 `4e4yjrq8`) — the Runs
+   * implementing briefs whose project is this project, each with its state
+   * (`listImplementationRuns`). It never refuses: a Run that cannot be read is
+   * in the list with the unknown state. Absent (no Runs in this process): `[]`.
+   */
+  runs?: () => Promise<ImplementationRunRow[]>;
 }
 
 /**
@@ -159,6 +169,7 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
         total: rows.length,
         dirIgnored: await dirIgnored(deps.codeRoot, deps.implementations),
         unignoreLine: IMPLEMENTATIONS_DIR_UNIGNORE_LINE,
+        runs: await implementationRuns(deps),
       };
       res.json(body);
     } catch (err) {
@@ -216,6 +227,16 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
 
   router.use(errorHandler);
   return router;
+}
+
+/** The Runs beside the rows; a failure of the whole read leaves the Runs out, never the list. */
+async function implementationRuns(deps: ImplementationsRouterDeps): Promise<ImplementationRunRow[]> {
+  if (!deps.runs) return [];
+  try {
+    return await deps.runs();
+  } catch {
+    return [];
+  }
 }
 
 /** `git check-ignore` over the root's directory; a code root git cannot read is not "ignored" (the start says why). */

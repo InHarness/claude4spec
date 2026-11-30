@@ -12,7 +12,7 @@
  * The last block mounts the router through the real project context: it exists
  * only where M65 is mounted (`code-write`, the Codebase type).
  */
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import fs from 'node:fs';
@@ -44,12 +44,22 @@ import type { PlanDraftWave } from '../implementations/plan-validator.js';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { DomainError } from '../services/tags.js';
-import { implementationAnswerBody } from '../../shared/implementations.js';
+import { implementationAnswerBody, IMPLEMENTATION_RUN_STATE_UNKNOWN } from '../../shared/implementations.js';
+import { listImplementationRuns, type ImplementationRunState } from '../runs/implementation-runs.js';
+import { getRunState } from '../runs/run-read.js';
+import {
+  deadUrl,
+  host as runnerHost,
+  makeRunRemoteFixture,
+  RunsApiStub,
+  type RunRemoteFixture,
+} from '../../../tests/helpers/run-remote-fixture.js';
 import type {
   ImplementationDetail,
   ImplementationListRow,
   ImplementationPin,
   ImplementationRole,
+  ImplementationRunRow,
   ImplementationSettings,
 } from '../../shared/implementations.js';
 import type { PluginTestApp } from '../../../tests/helpers/plugin-test-setup.js';
@@ -411,7 +421,7 @@ describe('GET /api/implementations — what the list view reads', () => {
     const ignored = harness({ root: makeRepo('.claude4spec/\n') });
     const res = await request(ignored.app).get('/api/implementations');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ data: [], total: 0, dirIgnored: true, unignoreLine: '!.claude4spec/implementations/' });
+    expect(res.body).toEqual({ data: [], total: 0, dirIgnored: true, unignoreLine: '!.claude4spec/implementations/', runs: [] });
 
     const clean = harness();
     expect((await request(clean.app).get('/api/implementations')).body.dirIgnored).toBe(false);
@@ -564,7 +574,7 @@ describe('GET /api/implementations', () => {
     const h = harness({ plan: unitPlan(['u1', 'u2']), settings: { gates: 'unit' } });
     const empty = await request(h.app).get('/api/implementations');
     expect(empty.status).toBe(200);
-    expect(empty.body).toEqual({ data: [], total: 0, dirIgnored: false, unignoreLine: '!.claude4spec/implementations/' });
+    expect(empty.body).toEqual({ data: [], total: 0, dirIgnored: false, unignoreLine: '!.claude4spec/implementations/', runs: [] });
 
     await runToEnd(h);
     const res = await request(h.app).get('/api/implementations');
@@ -606,6 +616,127 @@ describe('GET /api/implementations', () => {
       expect(bad.status, JSON.stringify(query)).toBe(400);
       expect(bad.body.error.code).toBe('VALIDATION');
     }
+  });
+});
+
+describe('GET /api/implementations carries the Runs implementing this project\'s briefs (2.1.109, M65 4e4yjrq8)', () => {
+  let fx: RunRemoteFixture;
+  let stub: RunsApiStub;
+  const RUN_A = '01jimpla000000000000000000';
+  const RUN_B = '01jimplb000000000000000000';
+  const RUN_GONE = '01jimplc000000000000000000';
+  const RUN_OTHER_PROJECT = '01jimpld000000000000000000';
+  const RUN_PLAN = '01jimple000000000000000000';
+
+  beforeEach(async () => {
+    fx = await makeRunRemoteFixture();
+    stub = new RunsApiStub();
+    fx.hosts.push(runnerHost('a', await stub.listen()));
+    fx.hosts.push(runnerHost('b', await deadUrl()));
+  });
+
+  afterEach(async () => {
+    await stub.close();
+    fx.dispose();
+  });
+
+  /** The router as the project context wires it: the registry and the in-process `get_run`. */
+  function appWithRuns(h: Harness, homeless = false, finalStates?: Map<string, ImplementationRunState>) {
+    const readDeps = fx.readDeps({ homeless });
+    const app = express();
+    app.use(
+      '/api/implementations',
+      implementationsRouter({
+        codeRoot: h.root,
+        implementations: h.impl,
+        start: async () => {
+          throw new Error('not used');
+        },
+        state: (file) => implementationState(file, 'code', h.locks),
+        runs: () =>
+          listImplementationRuns({
+            projectId: 'code',
+            workspace: readDeps.workspace,
+            registry: readDeps.registry,
+            hosts: readDeps.hosts,
+            read: (runId) => getRunState(readDeps, { runId }),
+            ...(finalStates ? { finalStates } : {}),
+          }),
+      }),
+    );
+    return app;
+  }
+
+  it('[entity:get-api-implementations] [ac:ac-badge-briefu-z-runem-implementacji-po] beside the rows, `runs`: every Run with a brief whose project is this project, with runId, brief, host and the state read from its host in process; a Run of another project and a plan Run are not listed', async () => {
+    const h = harness();
+    await runToEnd(h);
+    fx.registry.insert({ runId: RUN_A, hostId: 'h_a', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    fx.registry.insert({ runId: RUN_OTHER_PROJECT, hostId: 'h_a', projectId: 'docs', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    fx.registry.insert({ runId: RUN_PLAN, hostId: 'h_a', threadId: 't1', threadProjectId: 'code', projectId: 'code', planPath: 'p1.md' });
+    stub.reply = (req) => ({ status: 200, body: { runId: req.url.split('/').pop(), state: 'running' } });
+
+    const res = await request(appWithRuns(h)).get('/api/implementations');
+    expect(res.status).toBe(200);
+    expect((res.body.data as ImplementationListRow[]).map((r) => r.id)).toEqual([ID]);
+    const runs = res.body.runs as ImplementationRunRow[];
+    expect(runs).toEqual([
+      {
+        runId: RUN_A,
+        brief: { projectId: 'app-spec', path: 'b1.md' },
+        host: { hostId: 'h_a', id: 'a', name: 'name-a' },
+        state: 'running',
+        createdAt: expect.any(String),
+      },
+    ]);
+    // The state comes from the in-process read of the Run on its host — one GET per listed Run.
+    expect(stub.requests.map((r) => [r.method, r.url])).toEqual([['GET', `/runs/${RUN_A}`]]);
+
+    // A finished Run carries its outcome, before its result comes back to the code.
+    stub.reply = (req) => ({ status: 200, body: { runId: req.url.split('/').pop(), state: 'finished', outcome: 'done' } });
+    const finished = (await request(appWithRuns(h)).get('/api/implementations')).body.runs as ImplementationRunRow[];
+    expect(finished[0]).toMatchObject({ runId: RUN_A, state: 'finished', outcome: 'done' });
+  });
+
+  it('[entity:get-api-implementations] a host that does not answer, or is no longer known, gives its Run the unknown state — never a refusal of the list', async () => {
+    const h = harness();
+    fx.registry.insert({ runId: RUN_A, hostId: 'h_a', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    fx.registry.insert({ runId: RUN_B, hostId: 'h_b', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b2.md' });
+    fx.registry.insert({ runId: RUN_GONE, hostId: 'h_gone', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b3.md' });
+    stub.reply = (req) => ({ status: 200, body: { runId: req.url.split('/').pop(), state: 'queued' } });
+
+    const res = await request(appWithRuns(h)).get('/api/implementations');
+    expect(res.status).toBe(200);
+    const runs = [...(res.body.runs as ImplementationRunRow[])].sort((x, y) => x.runId.localeCompare(y.runId));
+    expect(runs.map((r) => [r.runId, r.brief.path, r.host, r.state])).toEqual([
+      [RUN_A, 'b1.md', { hostId: 'h_a', id: 'a', name: 'name-a' }, 'queued'],
+      [RUN_B, 'b2.md', { hostId: 'h_b', id: 'b', name: 'name-b' }, IMPLEMENTATION_RUN_STATE_UNKNOWN],
+      [RUN_GONE, 'b3.md', { hostId: 'h_gone', id: null, name: null }, IMPLEMENTATION_RUN_STATE_UNKNOWN],
+    ]);
+  });
+
+  it('[entity:get-api-implementations] a Run seen in a final state is not asked about again: its state is kept across list reads', async () => {
+    const h = harness();
+    fx.registry.insert({ runId: RUN_A, hostId: 'h_a', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    stub.reply = (req) => ({ status: 200, body: { runId: req.url.split('/').pop(), state: 'finished', outcome: 'done' } });
+    const finalStates = new Map<string, ImplementationRunState>();
+
+    const first = (await request(appWithRuns(h, false, finalStates)).get('/api/implementations')).body.runs as ImplementationRunRow[];
+    expect(first[0]).toMatchObject({ runId: RUN_A, state: 'finished', outcome: 'done' });
+    expect(stub.requests).toHaveLength(1);
+
+    const second = (await request(appWithRuns(h, false, finalStates)).get('/api/implementations')).body.runs as ImplementationRunRow[];
+    expect(second[0]).toMatchObject({ runId: RUN_A, state: 'finished', outcome: 'done' });
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it('[entity:get-api-implementations] without a workspace home (no Runs registry) and without the `runs` dependency the list answers with `runs: []`', async () => {
+    const h = harness();
+    fx.registry.insert({ runId: RUN_A, hostId: 'h_a', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b1.md' });
+    const homeless = await request(appWithRuns(h, true)).get('/api/implementations');
+    expect(homeless.status).toBe(200);
+    expect(homeless.body.runs).toEqual([]);
+    expect(stub.requests).toEqual([]);
+    expect((await request(h.app).get('/api/implementations')).body.runs).toEqual([]);
   });
 });
 
@@ -805,7 +936,7 @@ describe('/api/implementations is mounted only where M65 is (code-write)', () =>
   it('[entity:get-api-implementations] a Codebase project (code-write) answers GET /api/implementations; a spec project has no such route', async () => {
     const ok = await request(codebase.app).get(`${codebase.baseUrl}/implementations`);
     expect(ok.status).toBe(200);
-    expect(ok.body).toEqual({ data: [], total: 0, dirIgnored: false, unignoreLine: '!.claude4spec/implementations/' });
+    expect(ok.body).toEqual({ data: [], total: 0, dirIgnored: false, unignoreLine: '!.claude4spec/implementations/', runs: [] });
 
     const absent = await request(spec.app).get(`${spec.baseUrl}/implementations`);
     expect(absent.status).toBe(404);
