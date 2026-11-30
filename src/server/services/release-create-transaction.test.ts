@@ -160,7 +160,6 @@ describe('releaseService.createRelease — validation + one transaction (M17)', 
       'getRelease',
       'getReleaseSnapshot',
       'getReleaseDiff',
-      'getCurrentSnapshot',
       'getUnreleasedDiff',
       'shadowDiff',
       'createRelease',
@@ -174,7 +173,8 @@ describe('releaseService.createRelease — validation + one transaction (M17)', 
     }
     // 2.1.55: the release is no longer a portable archive — the bundle pair
     // left the contract, and nothing on the service answers under either name.
-    for (const removed of ['buildBundleArchive', 'restoreBundleArchive']) {
+    // 2.1.111: nor does a current-state snapshot composed from the version tables.
+    for (const removed of ['buildBundleArchive', 'restoreBundleArchive', 'getCurrentSnapshot']) {
       expect(removed in releases).toBe(false);
     }
 

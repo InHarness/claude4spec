@@ -282,7 +282,8 @@ export function projectReleaseDiff(
     out.total!.pages = full.length;
     // 2.1.5 — counted after filters, BEFORE the section window, so a window
     // never changes it. Computed after the section diff and the MCP projection,
-    // which is why the git and SQLite tracks both get it for free.
+    // which is why every delta path (two releases, a release and the working
+    // tree — all read from git, 2.1.111) gets it for free.
     if (singlePath) out.total!.sections = full.reduce((n, p) => n + p.sections.length, 0);
     if (summaryOnly) {
       // The light path ignores the section window, exactly as it ignores the page window.

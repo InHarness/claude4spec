@@ -2,12 +2,15 @@ import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { z } from 'zod';
 import { runMigrations } from '../db/migrate.js';
 import { ReleaseService } from './release.js';
+import { ReleaseFileStore } from './release-store.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
-import type { GitService } from './git.js';
+import { GitService } from './git.js';
+import type { SelfWriteSuppressor } from '../fs/sources.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { diffEntity } from '../serialization/snapshot.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
@@ -19,21 +22,19 @@ import { readConfig } from '../config.js';
 import type { RawEntityReader } from '../discovery/raw-entity-reader.js';
 import type { TagsService } from './tags.js';
 import type { PagesService } from './pages.js';
+import type { EntityStore } from './entity-store.js';
 import express from 'express';
 import request from 'supertest';
 import { releasesRouter } from '../routes/releases.js';
 import { errorHandler } from '../routes/errors.js';
 import { unreleasedCountOf } from '../../shared/unreleased-counter.js';
 
-// 0.1.122: `getCurrentSnapshot`/`getUnreleasedDiff` never touch git-anchoring,
-// readConfig, or the on-disk release store — an in-memory DB + these fakes is
-// enough. 0.2.31: `host.diff` delegates to the real `diffEntity` so entity `op`
-// values match production semantics instead of being hand-rolled per test — and
-// the fake type now has to declare a `data.schema`, because that declaration IS
-// what the delta is generated from.
-// 0.2.11: `listEntities()` is what `buildSnapshot` iterates now — the covered
-// types come from the registry rather than a hardcoded five — so a fake host
-// must enumerate as well as resolve.
+// 2.1.111 (M17 `m27h3z7a`, `0v4jn7hz`): `current` is the uncommitted working
+// tree and every state is read from git — the fixtures write files into a real
+// repository and commit them; the version tables play no part in a diff.
+// 0.2.31: `host.diff` delegates to the real `diffEntity` so entity `op` values
+// match production semantics — and the fake type has to declare a
+// `data.schema`, because that declaration IS what the delta is generated from.
 const endpointModule = {
   payloadVersion: 1,
   data: {
@@ -70,6 +71,7 @@ const fakeFileSerializer = {
     if (b == null) return { rootId, path, op: 'deleted', ...emptyPageDiffFields };
     return { rootId, path, op: JSON.stringify(a) === JSON.stringify(b) ? 'noop' : 'modified', ...emptyPageDiffFields };
   },
+  snapshotFromContent: (_path: string, content: string) => ({ content }),
 } as unknown as FileSerializer;
 
 const fakeVersions = {} as unknown as VersionService;
@@ -82,12 +84,15 @@ const fakePagesService = {} as unknown as PagesService;
 
 describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
   let db: Database.Database;
+  let cwd: string;
+  let entitiesDir: string;
   let releases: ReleaseService;
 
-  beforeEach(() => {
-    db = new Database(':memory:');
-    runMigrations(db);
-    releases = new ReleaseService(
+  /** A release service over the repository in `cwd`, with `rootIds` as its `pages` roots (dir = `<cwd>/<id>`). */
+  function make(rootIds: string[]): ReleaseService {
+    const dirs = rootIds.map((id) => path.join(cwd, id));
+    for (const d of dirs) fs.mkdirSync(d, { recursive: true });
+    const service = new ReleaseService(
       db,
       fakeHost,
       fakeVersions,
@@ -99,97 +104,107 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       // 0.2.101: `pagesKindRootIds` lost its `['pages']` default — the base
       // root's identifier is the project's to choose, so the scope is passed in.
       () => null,
-      process.cwd(),
-      ['pages'],
+      cwd,
+      rootIds,
+      dirs,
     );
+    service.setEntityStore({
+      root: entitiesDir,
+      parseRelPath: (rel: string) => {
+        const m = /^([^/]+)\/([^/]+)\.json$/.exec(rel);
+        return m ? { type: m[1]!, slug: m[2]! } : null;
+      },
+    } as unknown as EntityStore);
+    service.setReleaseFlagRootDirs([...dirs, entitiesDir]);
+    const store = new ReleaseFileStore(cwd, '.claude4spec/releases', { suppress: () => {} } as SelfWriteSuppressor);
+    store.ensureRoot();
+    service.setReleaseStore(store);
+    service.setGitService(new GitService(cwd, dirs));
+    return service;
+  }
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-rel-unreleased-'));
+    entitiesDir = path.join(cwd, '.claude4spec', 'entities');
+    fs.mkdirSync(path.join(entitiesDir, 'endpoint'), { recursive: true });
+    execFileSync('git', ['init', '-b', 'main'], { cwd });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd });
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify({ $schemaVersion: 4, name: 'test' }));
+    releases = make(['pages']);
+    commit('base');
   });
 
   afterEach(() => {
     db.close();
+    fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  function insertRelease(name: string): number {
-    const info = db
-      .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
-      .run(name, name, `desc for ${name}`, 'user');
-    return Number(info.lastInsertRowid);
+  function commit(message: string): void {
+    execFileSync('git', ['add', '-A'], { cwd });
+    execFileSync('git', ['commit', '--allow-empty', '-m', message], { cwd });
   }
 
-  function insertEntityVersion(opts: {
-    slug: string;
-    version: number;
-    data: unknown;
-    releaseId: number | null;
-    op?: string;
-  }): void {
-    db.prepare(
-      `INSERT INTO entity_version
-        (entity_type, entity_slug, version, data, changed_by, release_id, serializer_version, op)
-       VALUES ('endpoint', ?, ?, ?, 'user', ?, 'v1', ?)`,
-    ).run(opts.slug, opts.version, JSON.stringify(opts.data), opts.releaseId, opts.op ?? 'create');
+  /** Cuts a release and commits it with the work since the last commit — its marker. */
+  function release(name: string, service: ReleaseService = releases): number {
+    const id = service.createRelease({ name, description: `desc for ${name}` }, 'user').id;
+    commit(name);
+    return id;
   }
 
-  function insertPageVersion(opts: {
-    path: string;
-    version: number;
-    data: unknown;
-    releaseId: number | null;
-    op?: string;
-    rootId?: string;
-  }): void {
-    db.prepare(
-      `INSERT INTO file_version
-        (path, version, data, serializer_version, op, release_id, changed_by, rootId)
-       VALUES (?, ?, ?, 'v1', ?, ?, 'user', ?)`,
-    ).run(
-      opts.path,
-      opts.version,
-      JSON.stringify(opts.data),
-      opts.op ?? 'create',
-      opts.releaseId,
-      opts.rootId ?? 'pages',
-    );
+  /** An `endpoint` entity file; `null` deletes it. */
+  function writeEntity(slug: string, data: Record<string, unknown> | null): void {
+    const file = path.join(entitiesDir, 'endpoint', `${slug}.json`);
+    if (data === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, JSON.stringify({ slug, ...data }));
   }
 
-  describe('getCurrentSnapshot', () => {
-    it('includes release_id IS NULL rows when they are the latest version for their slug/path', () => {
-      const relId = insertRelease('v1');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'released' }, releaseId: relId });
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'unreleased' }, releaseId: null, op: 'update' });
-      insertPageVersion({ path: 'a.md', version: 1, data: { content: 'released' }, releaseId: relId });
-      insertPageVersion({ path: 'a.md', version: 2, data: { content: 'unreleased' }, releaseId: null, op: 'update' });
+  /** A page file of the root `rootId`; `null` deletes it. */
+  function writePage(rel: string, content: string | null, rootId = 'pages'): void {
+    const file = path.join(cwd, rootId, rel);
+    if (content === null) fs.rmSync(file, { force: true });
+    else fs.writeFileSync(file, content);
+  }
 
-      const snap = releases.getCurrentSnapshot();
+  describe('getWorkingTreeSnapshot', () => {
+    it('is the uncommitted working tree — tracked edits and untracked files alike, read off disk', async () => {
+      writeEntity('e1', { title: 'released' });
+      writePage('a.md', 'released');
+      release('v1');
+      writeEntity('e1', { title: 'unreleased' });
+      writePage('a.md', 'unreleased');
+      writePage('b.md', 'untracked');
 
+      const snap = await releases.getWorkingTreeSnapshot();
+
+      expect(snap.release.name).toBe('current');
       expect(snap.entities).toEqual([
-        { type: 'endpoint', slug: 'e1', op: 'update', data: { title: 'unreleased' } },
+        { type: 'endpoint', slug: 'e1', op: 'create', data: { slug: 'e1', title: 'unreleased' } },
       ]);
       expect(snap.pages).toEqual([
-        { path: 'a.md', op: 'update', data: { content: 'unreleased' } },
+        { path: 'a.md', op: 'create', data: { content: 'unreleased' } },
+        { path: 'b.md', op: 'create', data: { content: 'untracked' } },
       ]);
     });
 
-    it('has no upper bound on release_id — later releases are visible too', () => {
-      const rel1 = insertRelease('v1');
-      const rel2 = insertRelease('v2');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'v1 state' }, releaseId: rel1 });
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'v2 state' }, releaseId: rel2, op: 'update' });
+    it('an entity deleted in the working tree is absent', async () => {
+      writeEntity('e1', { title: 'v1 state' });
+      release('v1');
+      writeEntity('e1', null);
 
-      const snap = releases.getCurrentSnapshot();
-
-      expect(snap.entities).toEqual([
-        { type: 'endpoint', slug: 'e1', op: 'update', data: { title: 'v2 state' } },
-      ]);
+      expect((await releases.getWorkingTreeSnapshot()).entities).toEqual([]);
     });
   });
 
   describe('getUnreleasedDiff', () => {
     it('diffs a release against the live unreleased state, from = the release meta, to = current', async () => {
-      const relId = insertRelease('v1');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'released' }, releaseId: relId });
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'unreleased edit' }, releaseId: null, op: 'update' });
-      insertPageVersion({ path: 'a.md', version: 1, data: { content: 'released' }, releaseId: relId });
-      insertPageVersion({ path: 'b.md', version: 1, data: { content: 'new unreleased page' }, releaseId: null });
+      writeEntity('e1', { title: 'released' });
+      writePage('a.md', 'released');
+      const relId = release('v1');
+      writeEntity('e1', { title: 'unreleased edit' });
+      writePage('b.md', 'new unreleased page');
 
       const delta = await releases.getUnreleasedDiff(relId);
 
@@ -200,12 +215,12 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       ]);
       const pageOps = new Map(delta.pages.map((p) => [p.path, p.op]));
       expect(pageOps.get('b.md')).toBe('created');
-      expect(pageOps.has('a.md')).toBe(false); // unchanged since the release ⇒ noop, filtered out
+      expect(pageOps.has('a.md')).toBe(false); // unchanged since the release
     });
 
     it('returns an empty delta when the release already matches the current state', async () => {
-      const relId = insertRelease('v1');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'stable' }, releaseId: relId });
+      writeEntity('e1', { title: 'stable' });
+      const relId = release('v1');
 
       const delta = await releases.getUnreleasedDiff(relId);
 
@@ -213,8 +228,33 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       expect(delta.pages).toEqual([]);
     });
 
-    it('from = null diffs the initial/empty state against current (every row appears as created)', async () => {
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'only unreleased state' }, releaseId: null });
+    it('work committed after the latest release belongs to its reign — only the uncommitted rest is unreleased', async () => {
+      writePage('a.md', 'released');
+      const relId = release('v1');
+      writePage('a.md', 'committed from a terminal');
+      commit('terminal commit');
+      writePage('c.md', 'uncommitted');
+
+      const delta = await releases.getUnreleasedDiff(relId);
+      expect(delta.pages.map((p) => [p.path, p.op])).toEqual([['c.md', 'created']]);
+    });
+
+    it('from an older release the diff covers every later reign plus the working tree', async () => {
+      writePage('a.md', 'v1');
+      const v1 = release('v1');
+      writePage('a.md', 'v2');
+      release('v2');
+      writePage('b.md', 'uncommitted');
+
+      const delta = await releases.getUnreleasedDiff(v1);
+      expect(delta.pages.map((p) => [p.path, p.op]).sort()).toEqual([
+        ['a.md', 'modified'],
+        ['b.md', 'created'],
+      ]);
+    });
+
+    it('from = null diffs the empty tree against current (every element appears as created)', async () => {
+      writeEntity('e1', { title: 'only unreleased state' });
 
       const delta = await releases.getUnreleasedDiff(null);
 
@@ -230,37 +270,22 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
         code: 'RELEASE_NOT_FOUND',
       });
     });
+
+    it('[section:phk61eqo] a release without a commit-marker has no diff — RELEASE_CONTENT_UNAVAILABLE, no fallback', async () => {
+      const relId = releases.createRelease({ name: 'v1', description: 'never committed' }, 'user').id;
+      await expect(releases.getUnreleasedDiff(relId)).rejects.toMatchObject({
+        code: 'RELEASE_CONTENT_UNAVAILABLE',
+        message: expect.stringContaining("'v1'"),
+      });
+    });
   });
 
   /**
-   * 0.2.62 — the same engine, reached the way an AGENT reaches it. The tool's own
-   * unit tests stub the service to witness which engine ran; this one runs the
-   * REAL one end to end, because the claim that both branches share one
-   * projection is only worth something if a real `RawDelta` survives it.
+   * 0.2.102 — the `paths` filter: membership of the pair (rootId, path) in the
+   * filter, and `rootId` on every page entry. Run through the real tool so the
+   * validation, the engine and the projection meet. 2.1.111: over git.
    */
-  /**
-   * 0.2.102 — the `paths` filter on the SQLite track: membership of the pair
-   * (rootId, path) in the filter, and `rootId` on every page entry. Run through
-   * the real tool so the validation, the engine and the projection meet.
-   */
-  describe('release_diff `paths` — SQLite track', () => {
-    function twoRootService(): ReleaseService {
-      return new ReleaseService(
-        db,
-        fakeHost,
-        fakeVersions,
-        fakeFileVersions,
-        fakeFileSerializer,
-        fakeRawReader,
-        fakeTagsService,
-        fakePagesService,
-        () => null,
-        process.cwd(),
-        ['pages', 'plugins'],
-        [],
-      );
-    }
-
+  describe('release_diff `paths`', () => {
     function diffTool(service: ReleaseService) {
       const server = createReleaseToolsServer({
         releaseService: service,
@@ -280,21 +305,22 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     }
 
     /** v1 → v2: `a.md` edited in both roots, `b.md` deleted, `same.md` untouched. */
-    function seed(): void {
-      const v1 = insertRelease('v1');
-      insertPageVersion({ path: 'a.md', version: 1, data: { content: 'a1' }, releaseId: v1 });
-      insertPageVersion({ path: 'a.md', version: 1, data: { content: 'pa1' }, releaseId: v1, rootId: 'plugins' });
-      insertPageVersion({ path: 'b.md', version: 1, data: { content: 'b1' }, releaseId: v1 });
-      insertPageVersion({ path: 'same.md', version: 1, data: { content: 's' }, releaseId: v1 });
-      const v2 = insertRelease('v2');
-      insertPageVersion({ path: 'a.md', version: 2, data: { content: 'a2' }, releaseId: v2, op: 'update' });
-      insertPageVersion({ path: 'a.md', version: 2, data: { content: 'pa2' }, releaseId: v2, op: 'update', rootId: 'plugins' });
-      insertPageVersion({ path: 'b.md', version: 2, data: null, releaseId: v2, op: 'delete' });
+    function seed(): ReleaseService {
+      const service = make(['pages', 'plugins']);
+      writePage('a.md', 'a1');
+      writePage('a.md', 'pa1', 'plugins');
+      writePage('b.md', 'b1');
+      writePage('same.md', 's');
+      release('v1', service);
+      writePage('a.md', 'a2');
+      writePage('a.md', 'pa2', 'plugins');
+      writePage('b.md', null);
+      release('v2', service);
+      return service;
     }
 
     it('[ac:ac-release-diff-z-filtrem-paths-zawieraj] one full key returns exactly that one page', async () => {
-      seed();
-      const call = diffTool(twoRootService());
+      const call = diffTool(seed());
       const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', paths: ['plugins/a.md'] });
       expect(res.isError).toBe(false);
       // `a.md` changed in BOTH roots; only the addressed root's page comes back.
@@ -303,8 +329,7 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('[ac:ac-release-diff-z-filtrem-paths-wskazuja] an unchanged page yields an empty pages[] and total.pages 0, not an error', async () => {
-      seed();
-      const call = diffTool(twoRootService());
+      const call = diffTool(seed());
       const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', paths: ['pages/same.md'] });
       expect(res.isError).toBe(false);
       expect(res.body.pages).toEqual([]);
@@ -316,8 +341,7 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('a page deleted between the releases is still addressable — op delete', async () => {
-      seed();
-      const call = diffTool(twoRootService());
+      const call = diffTool(seed());
       const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', paths: ['pages/b.md'], summaryOnly: true });
       expect(res.body.pages).toEqual([expect.objectContaining({ rootId: 'pages', path: 'b.md', op: 'delete' })]);
       // 2.1.5 — one path: the light row carries the section map, and `total.sections` is set.
@@ -326,8 +350,7 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('[ac:ac-kazdy-wpis-pages-w-zwrotce-release-di] every page entry carries rootId, heavy and summaryOnly alike', async () => {
-      seed();
-      const call = diffTool(twoRootService());
+      const call = diffTool(seed());
       const light = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', summaryOnly: true });
       const heavy = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', limit: 50 });
       for (const res of [light, heavy]) {
@@ -337,18 +360,20 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('`paths` narrows pages only — the entities dimension is untouched', async () => {
-      seed();
-      const v1 = 1;
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'x' }, releaseId: v1 });
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'y' }, releaseId: 2, op: 'update' });
-      const call = diffTool(twoRootService());
+      const service = make(['pages', 'plugins']);
+      writeEntity('e1', { title: 'x' });
+      writePage('a.md', 'a1');
+      release('v1', service);
+      writeEntity('e1', { title: 'y' });
+      writePage('a.md', 'a2');
+      release('v2', service);
+      const call = diffTool(service);
       const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', paths: ['pages/a.md'], summaryOnly: true });
       expect(res.body.entities).toContainEqual(expect.objectContaining({ slug: 'e1', op: 'update' }));
     });
 
     it('2.1.8: refuses a system root id in `roots` instead of silently skipping it, listing the page roots', async () => {
-      seed();
-      const call = diffTool(twoRootService());
+      const call = diffTool(seed());
       const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', roots: ['plans'] });
       expect(res.isError).toBe(true);
       expect(res.body.code).toBe('INVALID_ROOTS_FILTER');
@@ -376,13 +401,13 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     }
 
     it('projects the unreleased delta into the same envelope, with to.id null', async () => {
-      const relId = insertRelease('v1');
-      insertEntityVersion({ slug: 'kept', version: 1, data: { title: 'released' }, releaseId: relId });
-      insertEntityVersion({ slug: 'gone', version: 1, data: { title: 'doomed' }, releaseId: relId });
-      insertEntityVersion({ slug: 'kept', version: 2, data: { title: 'edited' }, releaseId: null, op: 'update' });
+      writeEntity('kept', { title: 'released' });
+      writeEntity('gone', { title: 'doomed' });
+      const relId = release('v1');
+      writeEntity('kept', { title: 'edited' });
       // Deleted AFTER the release: present in snapshot(from), absent from current.
-      insertEntityVersion({ slug: 'gone', version: 2, data: null, releaseId: null, op: 'delete' });
-      insertPageVersion({ path: 'b.md', version: 1, data: { content: 'new' }, releaseId: null });
+      writeEntity('gone', null);
+      writePage('b.md', 'new');
 
       const call = releaseDiffTool();
       const res = await call({ fromReleaseName: 'v1', toReleaseName: 'current', summaryOnly: true });
@@ -402,11 +427,12 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     it('a real release NAMED current does not shadow the literal', async () => {
       // `createRelease` refuses this name; a row can still arrive by other paths
       // (the indexer, a hand-written file), and the resolution order is what makes
-      // that harmless.
-      const relId = insertRelease('v1');
-      insertRelease('current');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'released' }, releaseId: relId });
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'live' }, releaseId: null, op: 'update' });
+      // that harmless. It sits earlier on the axis, so v1 stays the latest.
+      db.prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run('current', 'current', 'legacy', 'user', '2000-01-01T00:00:00.000Z');
+      writeEntity('e1', { title: 'released' });
+      release('v1');
+      writeEntity('e1', { title: 'live' });
 
       const res = await releaseDiffTool()({ fromReleaseName: 'v1', toReleaseName: 'current', summaryOnly: true });
 
@@ -415,10 +441,17 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('refuses from:null with to:"current" as INVALID_DIFF_RANGE', async () => {
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'live only' }, releaseId: null });
+      writeEntity('e1', { title: 'live only' });
       const res = await releaseDiffTool()({ fromReleaseName: null, toReleaseName: 'current' });
       expect(res.isError).toBe(true);
       expect(res.body.code).toBe('INVALID_DIFF_RANGE');
+    });
+
+    it('[ac:ac-release-diff-dla-wydania-ktorego-plik] a release whose file is not committed answers RELEASE_CONTENT_UNAVAILABLE', async () => {
+      releases.createRelease({ name: 'v1', description: 'uncommitted' }, 'user');
+      const res = await releaseDiffTool()({ fromReleaseName: 'v1', toReleaseName: 'current' });
+      expect(res.isError).toBe(true);
+      expect(res.body.code).toBe('RELEASE_CONTENT_UNAVAILABLE');
     });
   });
 
@@ -444,28 +477,22 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       return { count: unreleasedCountOf(data.total), data };
     }
 
-    function unreleasedVersionRows(): number {
-      const e = db.prepare('SELECT COUNT(*) AS n FROM entity_version WHERE release_id IS NULL').get() as { n: number };
-      const p = db.prepare('SELECT COUNT(*) AS n FROM file_version WHERE release_id IS NULL').get() as { n: number };
-      return e.n + p.n;
-    }
-
     it('[ac:ac-licznik-niezreleasowanych-zmian-rowna] the counter equals changed entities + changed pages of the light release_diff newest release → current', async () => {
-      const v1 = insertRelease('v1');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'a' }, releaseId: v1 });
-      insertEntityVersion({ slug: 'e2', version: 1, data: { title: 'untouched' }, releaseId: v1 });
-      insertEntityVersion({ slug: 'e3', version: 1, data: { title: 'doomed' }, releaseId: v1 });
-      insertPageVersion({ path: 'a.md', version: 1, data: { content: 'a' }, releaseId: v1 });
-      insertPageVersion({ path: 'same.md', version: 1, data: { content: 's' }, releaseId: v1 });
+      writeEntity('e1', { title: 'a' });
+      writeEntity('e2', { title: 'untouched' });
+      writeEntity('e3', { title: 'doomed' });
+      writePage('a.md', 'a');
+      writePage('same.md', 's');
+      release('v1');
       // The NEWEST release on the axis is v2 — the counter is measured against it.
-      const v2 = insertRelease('v2');
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'a in v2' }, releaseId: v2, op: 'update' });
+      writeEntity('e1', { title: 'a in v2' });
+      release('v2');
       // Unreleased work: an edit, a deletion, a new entity, a page edit, a new page.
-      insertEntityVersion({ slug: 'e1', version: 3, data: { title: 'a after v2' }, releaseId: null, op: 'update' });
-      insertEntityVersion({ slug: 'e3', version: 2, data: null, releaseId: null, op: 'delete' });
-      insertEntityVersion({ slug: 'e4', version: 1, data: { title: 'new' }, releaseId: null });
-      insertPageVersion({ path: 'a.md', version: 2, data: { content: 'a edited' }, releaseId: null, op: 'update' });
-      insertPageVersion({ path: 'new.md', version: 1, data: { content: 'new page' }, releaseId: null });
+      writeEntity('e1', { title: 'a after v2' });
+      writeEntity('e3', null);
+      writeEntity('e4', { title: 'new' });
+      writePage('a.md', 'a edited');
+      writePage('new.md', 'new page');
 
       const { count, data } = await counter('v2');
 
@@ -482,35 +509,29 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('[ac:ac-trzy-kolejne-edycje-jednej-encji-po-o] three successive edits of one entity after the last release give an unreleased counter of 1', async () => {
-      const v1 = insertRelease('v1');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'released' }, releaseId: v1 });
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'edit 1' }, releaseId: null, op: 'update' });
-      insertEntityVersion({ slug: 'e1', version: 3, data: { title: 'edit 2' }, releaseId: null, op: 'update' });
-      insertEntityVersion({ slug: 'e1', version: 4, data: { title: 'edit 3' }, releaseId: null, op: 'update' });
+      writeEntity('e1', { title: 'released' });
+      release('v1');
+      for (const title of ['edit 1', 'edit 2', 'edit 3']) writeEntity('e1', { title });
 
       const { count, data } = await counter('v1');
 
-      // Three unreleased versions …
-      expect(unreleasedVersionRows()).toBe(3);
-      // … are ONE change of one element.
+      // Three edits are ONE change of one element.
       expect(count).toBe(1);
       expect(data.entities).toEqual([expect.objectContaining({ slug: 'e1', op: 'update' })]);
     });
 
     it('[ac:ac-zmiana-cofnieta-do-stanu-z-najnowszeg] a change reverted to the state of the newest release gives an unreleased counter of 0', async () => {
-      const v1 = insertRelease('v1');
-      insertEntityVersion({ slug: 'e1', version: 1, data: { title: 'released' }, releaseId: v1 });
-      insertPageVersion({ path: 'a.md', version: 1, data: { content: 'released' }, releaseId: v1 });
+      writeEntity('e1', { title: 'released' });
+      writePage('a.md', 'released');
+      release('v1');
       // Edited, then put back to exactly what v1 holds — entity and page alike.
-      insertEntityVersion({ slug: 'e1', version: 2, data: { title: 'changed' }, releaseId: null, op: 'update' });
-      insertEntityVersion({ slug: 'e1', version: 3, data: { title: 'released' }, releaseId: null, op: 'update' });
-      insertPageVersion({ path: 'a.md', version: 2, data: { content: 'changed' }, releaseId: null, op: 'update' });
-      insertPageVersion({ path: 'a.md', version: 3, data: { content: 'released' }, releaseId: null, op: 'update' });
+      writeEntity('e1', { title: 'changed' });
+      writePage('a.md', 'changed');
+      writeEntity('e1', { title: 'released' });
+      writePage('a.md', 'released');
 
       const { count, data } = await counter('v1');
 
-      // Versions without a release exist, but nothing differs from the release.
-      expect(unreleasedVersionRows()).toBe(4);
       expect(count).toBe(0);
       expect(data.total).toEqual({ entities: 0, pages: 0 });
       expect(data.entities).toEqual([]);
@@ -695,24 +716,32 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
     });
 
     it('toReleaseName: "12" resolves the release NAMED 12, not the release with id 12', async () => {
-      const v1 = releases.createRelease({ name: 'v1', description: 'first' }, 'user');
-      const twelve = releases.createRelease({ name: '12', description: 'named twelve' }, 'user');
+      const v1 = release('v1');
+      const twelve = release('12');
       const { call } = tools();
       const res = await call('release_diff', { fromReleaseName: 'v1', toReleaseName: '12', summaryOnly: true });
       expect(res.isError).toBe(false);
-      expect(res.body.to).toMatchObject({ id: twelve.id, name: '12' });
+      expect(res.body.to).toMatchObject({ id: twelve, name: '12' });
       // The id of v1, written as a name, names no release.
-      const byId = await call('release_show', { releaseName: String(v1.id) });
+      const byId = await call('release_show', { releaseName: String(v1) });
       expect(byId.isError).toBe(true);
       expect(byId.body.code).toBe('RELEASE_NOT_FOUND');
     });
 
     it('release_show answers by name', async () => {
-      releases.createRelease({ name: 'v1', description: 'first' }, 'user');
+      release('v1');
       const { call } = tools();
       const res = await call('release_show', { releaseName: 'v1' });
       expect(res.isError).toBe(false);
       expect(res.body.release.name).toBe('v1');
+    });
+
+    it('[ac:ac-release-show-dla-wydania-ktorego-plik] release_show on a release whose file is not committed → RELEASE_CONTENT_UNAVAILABLE', async () => {
+      releases.createRelease({ name: 'v1', description: 'uncommitted' }, 'user');
+      const { call } = tools();
+      const res = await call('release_show', { releaseName: 'v1' });
+      expect(res.isError).toBe(true);
+      expect(res.body.code).toBe('RELEASE_CONTENT_UNAVAILABLE');
     });
   });
 });

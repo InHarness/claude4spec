@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { ReleaseService } from './release.js';
 import { FileVersionService } from './file-version.js';
+import { ReleaseFileStore } from './release-store.js';
+import { GitService } from './git.js';
+import type { SelfWriteSuppressor } from '../fs/sources.js';
 import { builtinPagesRoot, configPath } from '../config.js';
 import { rootIdChain, type RootRenameTransition } from '../root-renames.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
@@ -66,8 +70,8 @@ describe('release tier across a root rename (0.2.101)', () => {
     db = new Database(':memory:');
     runMigrations(db);
     // A cwd with a config whose base root is ALREADY `docs` — the state right
-    // after the rename. `git.enabled` stays at its default (off), so the diff
-    // takes the SQL path under test rather than the git-anchored one.
+    // after the rename. 2.1.111: snapshots and diffs read git (`useGit`); the
+    // version history below still reads `file_version`.
     cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-rel-rename-'));
     fs.mkdirSync(path.dirname(configPath(cwd)), { recursive: true });
     fs.writeFileSync(
@@ -159,15 +163,42 @@ describe('release tier across a root rename (0.2.101)', () => {
     expect(versions.assignToRelease(relId, ['docs'])).toBe(2);
   });
 
-  it('a snapshot holds each page ONCE, even when it has rows under the old and the new id', () => {
-    const r1 = insertRelease('r1');
-    insertPageVersion({ rootId: 'pages', path: 'a.md', version: 1, content: 'old', releaseId: r1 });
-    insertPageVersion({ rootId: 'docs', path: 'a.md', version: 2, content: 'new', releaseId: null, op: 'update' });
+  /**
+   * 2.1.111: the git track — a repository in `cwd`, the release store and the
+   * git service. A page is addressed by its real path in the repository, and
+   * the space's identifier comes from the CURRENT registry, so a rename of the
+   * identifier (the dir unchanged) is invisible to the history git carries.
+   */
+  function useGit(): void {
+    execFileSync('git', ['init', '-b', 'main'], { cwd });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd });
+    const store = new ReleaseFileStore(cwd, '.claude4spec/releases', { suppress: () => {} } as SelfWriteSuppressor);
+    store.ensureRoot();
+    releases.setReleaseStore(store);
+    releases.setGitService(new GitService(cwd, [path.join(cwd, 'pages')]));
+  }
 
-    const snap = releases.getCurrentSnapshot();
-    expect(snap.pages).toEqual([
-      { path: 'a.md', op: 'update', data: { path: 'a.md', content: 'new' } },
-    ]);
+  function writePage(rel: string, content: string): void {
+    fs.mkdirSync(path.join(cwd, 'pages'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, 'pages', rel), content);
+  }
+
+  function commitAll(message: string): void {
+    execFileSync('git', ['add', '-A'], { cwd });
+    execFileSync('git', ['commit', '-m', message], { cwd });
+  }
+
+  it('a snapshot holds each page ONCE, under the live identifier of its space', async () => {
+    useGit();
+    writePage('a.md', 'old');
+    commitAll('before the rename');
+    writePage('a.md', 'new');
+    const r1 = releases.createRelease({ name: 'r1', description: 'r1' }, 'user').id;
+    commitAll('r1');
+
+    const snap = await releases.getReleaseSnapshot(r1);
+    expect(snap.pages).toEqual([{ path: 'a.md', op: 'create', data: { path: 'a.md', content: 'new' } }]);
   });
 
   /**
@@ -177,18 +208,15 @@ describe('release tier across a root rename (0.2.101)', () => {
    * never as a delete of the old address plus a create of the new one.
    */
   it('[ac:root-rename-diff-same-space] a diff across the rename skips unchanged pages and reports changed ones as modified', async () => {
-    const r1 = insertRelease('r1');
-    insertPageVersion({ rootId: 'pages', path: 'same.md', version: 1, content: 'stable', releaseId: r1 });
-    insertPageVersion({ rootId: 'pages', path: 'edited.md', version: 1, content: 'before', releaseId: r1 });
-    const r2 = insertRelease('r2');
-    insertPageVersion({
-      rootId: 'docs',
-      path: 'edited.md',
-      version: 2,
-      content: 'after',
-      releaseId: r2,
-      op: 'update',
-    });
+    useGit();
+    commitAll('base');
+    writePage('same.md', 'stable');
+    writePage('edited.md', 'before');
+    const r1 = releases.createRelease({ name: 'r1', description: 'r1' }, 'user').id;
+    commitAll('r1');
+    writePage('edited.md', 'after');
+    const r2 = releases.createRelease({ name: 'r2', description: 'r2' }, 'user').id;
+    commitAll('r2');
 
     const delta = await releases.getReleaseDiff(r1, r2);
     expect(delta.pages.map((p) => [p.path, p.op])).toEqual([['edited.md', 'modified']]);

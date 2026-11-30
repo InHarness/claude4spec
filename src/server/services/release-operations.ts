@@ -88,14 +88,16 @@ export function releaseListOperation(
   return { releases: all.slice(offset, offset + limit), total: all.length };
 }
 
-export function releaseShowOperation(
+export async function releaseShowOperation(
   deps: ReleaseOperationDeps,
   params: ReleaseShowParams,
-): MCPSpecSnapshot {
+): Promise<MCPSpecSnapshot> {
   validateFilters(params.include, params.entityTypes);
   const { limit, offset } = resolvePagination(params.limit, params.offset);
   const include = params.include ?? DEFAULT_INCLUDE;
-  const raw = deps.releaseService.getReleaseSnapshot(deps.releaseService.resolveReleaseId(params.releaseName));
+  // 2.1.111: the release's content comes from git (end of its reign);
+  // RELEASE_CONTENT_UNAVAILABLE when its marker is in no ref's history.
+  const raw = await deps.releaseService.getReleaseSnapshot(deps.releaseService.resolveReleaseId(params.releaseName));
   return projectSpecSnapshot(raw, { include, entityTypes: params.entityTypes }, { limit, offset });
 }
 
@@ -139,10 +141,11 @@ export async function releaseDiffOperation(
   const raw = toId === null
     ? await deps.releaseService.getUnreleasedDiff(fromId, { roots, paths })
     : await deps.releaseService.getReleaseDiff(fromId, toId, { roots, paths });
+  // 2.1.111: both sides' states from git — the working tree for `current`.
   const toSnap = toId === null
-    ? deps.releaseService.getCurrentSnapshot()
-    : deps.releaseService.getReleaseSnapshot(toId);
-  const fromSnap = fromId === null ? null : deps.releaseService.getReleaseSnapshot(fromId);
+    ? await deps.releaseService.getWorkingTreeSnapshot()
+    : await deps.releaseService.getReleaseSnapshot(toId);
+  const fromSnap = fromId === null ? null : await deps.releaseService.getReleaseSnapshot(fromId);
 
   return projectReleaseDiff(raw, fromSnap, toSnap, { include, entityTypes, slugs }, {
     summaryOnly,

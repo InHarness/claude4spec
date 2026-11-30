@@ -15,7 +15,6 @@ import type Database from 'better-sqlite3';
 import type {
   ChangedBy,
   RawDelta,
-  RawDeltaEntityChange,
   Release,
   ReleaseCountBreakdown,
   ShadowConflictResponse,
@@ -41,35 +40,29 @@ import type { FileVersionService } from './file-version.js';
 import type { FileSerializer } from './file-serializer.js';
 import type { TagsService } from './tags.js';
 import type { PagesService } from './pages.js';
-import {
-  resolveCurrentRootId,
-  rootIdChain,
-  type RootRenameTransition,
-} from '../root-renames.js';
+import { rootIdChain, type RootRenameTransition } from '../root-renames.js';
 import type { SelfWriteMarker } from '../fs/sources.js';
 import { DomainError } from './tags.js';
 import { HostEntityWriter } from './entity-writer.js';
 import type { RestoreContext, RestoreResult } from '../serialization/types.js';
-import { diffEntity, toRawDeltaEntityChange } from '../serialization/snapshot.js';
-import { samePayloadVersion } from '../serialization/payload-version.js';
-import { nowIso, readSystemFields, stripSystemFields } from '../serialization/system-fields.js';
-import { upgradeCapture } from '../serialization/payload-upgrade.js';
+import { diffEntity } from '../serialization/snapshot.js';
+import { nowIso, readSystemFields } from '../serialization/system-fields.js';
+import { readPayloadVersion, stripPayloadVersion, upgradeCapture } from '../serialization/payload-upgrade.js';
 import { payloadVersionOfCapture } from '../serialization/payload-version.js';
 import type { SnapshotData } from '../serialization/types.js';
 import { projectStamp } from './system-stamp-projection.js';
-import { readConfig } from '../config.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { slugify } from '../../shared/slug.js';
 import { acceptedShadowFromRow, toReleaseFileData, type ReleaseFileStore } from './release-store.js';
-import type { GitService } from './git.js';
+import { mapBounded, type GitService } from './git.js';
 import {
   classifyChangedFiles,
   computeTwoStateDelta,
+  DELTA_READ_CONCURRENCY,
   diffChangedEntities,
   diffChangedPages,
   type DeltaRoots,
 } from './git-two-state-delta.js';
-import type { FileDiff } from './file-serializer.js';
 import {
   computeShadowDiff,
   gitUnavailable,
@@ -129,6 +122,13 @@ const CODEBASE_PROJECT_TYPE_SLUG = 'codebase';
  * carrying either name would make that literal ambiguous in the same way.
  */
 const RESERVED_RELEASE_NAMES = new Set<string>([CURRENT_RELEASE_NAME, 'initial', 'null']);
+
+/**
+ * 2.1.111 (M17 `x6t0b4q4`): git's empty tree — the left side of the initial
+ * delta (`from = null`) and the base a snapshot's file list is diffed from. A
+ * well-known object every repository answers without storing it.
+ */
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
 export function isReservedReleaseName(name: string): boolean {
   return RESERVED_RELEASE_NAMES.has(name);
@@ -224,7 +224,7 @@ interface EntityVersionRow {
 
 /**
  * 0.2.102: the two page filters of `getReleaseDiff`/`getUnreleasedDiff`. Both
- * narrow the PAGES dimension only, before the source (git or SQLite) is chosen;
+ * narrow the PAGES dimension only, before git is read;
  * entities are never affected. `roots` — whole `kind: pages` roots; `paths` — FULL
  * page keys `<rootId>/<relPath>`, each addressing exactly one page file. The
  * caller (`release_diff`) validates both and never passes them together; the
@@ -248,19 +248,6 @@ export function splitPageKey(key: string): { rootId: string; relPath: string } |
 /** `(rootId, path)` as one map key — the page identity in history. */
 function pageIdentityKey(rootId: string, path: string): string {
   return `${rootId}\u0000${path}`;
-}
-
-interface FileVersionRow {
-  id: number;
-  path: string;
-  version: number;
-  data: string;
-  serializer_version: string;
-  op: string;
-  release_id: number | null;
-  changed_by: string;
-  created_at: string;
-  rootId: string;
 }
 
 /** 2.1.11: restores take the resolved `id`; the channel resolves the name first. */
@@ -382,15 +369,6 @@ export class ReleaseService {
      */
     private rootRenameTransitions: readonly RootRenameTransition[] = [],
   ) {}
-
-  /**
-   * The identifier a historical `file_version.rootId` answers under TODAY. Rows
-   * from before a rename canonicalise onto the live address; an id that was
-   * never retired is its own canonical form.
-   */
-  private canonicalRootId(rootId: string): string {
-    return resolveCurrentRootId(this.rootRenameTransitions, rootId) ?? rootId;
-  }
 
   /** `[currentId, ...retiredIds]` for a space named by its current identifier. */
   private rootChain(rootId: string): string[] {
@@ -629,7 +607,8 @@ export class ReleaseService {
     // reaction only serves release files brought in from outside the app.
     // The commit is the point of no return: a failed file write is logged and
     // the release stands, without a file and so without a marker
-    // (`resolveReleaseCommit` → null, the release diff falls back to SQLite).
+    // (`resolveReleaseCommit` → null, its diff and snapshot answer
+    // RELEASE_CONTENT_UNAVAILABLE).
     // The commit-on-release hook is NOT called from here (w6cocvik): the
     // release channels (REST route, MCP tool) call it after this returns,
     // whatever the outcome of the file write.
@@ -1037,127 +1016,168 @@ export class ReleaseService {
   // ─── Snapshots & diffs ───────────────────────────────────────────────────
 
   /**
-   * Cumulative state at the end of a release: per (type, slug), the latest
-   * entity_version row at-or-before `releaseId`. Each row carries
-   * `op` + `data` (snapshot) + `serializer_version`.
+   * 2.1.111 (M17 `yukdkiup`): the full state at the end of a release — NOT the
+   * delta of that release. The state is `snapshot(vN)` of the reign model
+   * (`x6t0b4q4`): every file under the release pathspecs, read from git in the
+   * commit that closes the reign (`resolveReignRef`) — a page as its file's
+   * content, an entity as the record of its file. The version tables are
+   * neither its source nor its fallback, so a clone without a local database
+   * answers exactly like an installation with the full version history.
+   *
+   * No marker for this release, or for the successor the reign needs
+   * (`resolveReleaseCommit` → `null`) ⇒ `RELEASE_CONTENT_UNAVAILABLE` (409).
    */
-  getReleaseSnapshot(releaseId: number): SpecSnapshot {
+  async getReleaseSnapshot(releaseId: number): Promise<SpecSnapshot> {
     const row = this.findReleaseRowById(releaseId);
     if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);
-    return this.buildSnapshot(this.toRelease(row), row.id);
+    const ref = await this.resolveReignRef(row);
+    return this.readSnapshot(this.toRelease(row), ref);
   }
 
   /**
-   * 0.1.122: cumulative state right now — per (type, slug)/(rootId, path), the
-   * latest entity_version/file_version row with NO upper bound on
-   * `release_id`, including `release_id IS NULL` (unreleased/dangling)
-   * mutations. Same *version-tables-latest* source `getUnreleasedDiff` uses
-   * as its "to" side.
+   * 2.1.111 (M17 `0v4jn7hz`): the uncommitted working tree over the release
+   * pathspecs, in the shape of a release snapshot — what `release_diff`
+   * projects its right side against for `toReleaseName: "current"`. Listed by
+   * git (tracked and untracked files alike) and read off disk; never composed
+   * from the version tables, which are a local log of writes, not the carrier
+   * of `current`.
    */
-  getCurrentSnapshot(): SpecSnapshot {
-    return this.currentSnapshot(true);
-  }
-
-  private currentSnapshot(withPages: boolean): SpecSnapshot {
-    return this.buildSnapshot(
-      { id: 0, name: '__current__', description: '', createdBy: 'user', createdAt: '' },
+  async getWorkingTreeSnapshot(): Promise<SpecSnapshot> {
+    return this.readSnapshot(
+      { id: 0, name: CURRENT_RELEASE_NAME, description: '', createdBy: 'user', createdAt: '' },
       null,
-      withPages,
     );
   }
 
   /**
-   * Shared snapshot-building body for `getReleaseSnapshot`/`getCurrentSnapshot`
-   * (0.1.122 code-review fix — was duplicated between the two): per (type, slug)
-   * the latest entity_version row, and per (rootId, path) the latest file_version
-   * row, either bounded at-or-before `releaseId` or (releaseId === null) unbounded.
+   * Reads every release-pathspec file of one state — a commit-ish, or the
+   * working tree for `state === null` — into a `SpecSnapshot`. The file list is
+   * the two-state core's diff from git's empty tree to that state, classified
+   * by the same rules (`classifyChangedFiles`), so a snapshot and a delta never
+   * disagree about which file is a page, which an entity and which neither.
    *
-   * 0.2.11 — the covered types come from the registry. They used to come from a
-   * hardcoded five, which `design-system`, `diagram` and every plugin type were
-   * not among: a release restored types its own snapshot had never captured, so
-   * those entities were invisible in every release diff and unrecoverable from
-   * every release. Nothing needs backfilling to fix it — `createRelease`'s
-   * `UPDATE entity_version SET release_id = ...` is untyped, so their history was
-   * always captured and always release-bound; only this loop refused to read it.
-   * Past releases therefore become complete retroactively.
-   *
-   * SCOPE = ACTIVE modules (`listEntities()`, not `listAvailable()`). A snapshot
-   * may only name types this host can `diff()`, `upgradeCapture()` and restore,
-   * and an inactive type has no write path here. A type deactivated in `config.entities` therefore drops out
-   * of new snapshots, and loses nothing by it: its rows keep their release
-   * binding, so re-activating restores every past snapshot retroactively.
+   * SCOPE = ACTIVE modules (`listEntities()`): a snapshot only names types this
+   * host can diff and upgrade; without the `entities` capability it carries
+   * pages alone. An entity payload is brought to the type's current shape (its
+   * `payloadVersion` marker dropped, the system fields kept); a file that cannot
+   * be read or parsed is left out and logged rather than failing the snapshot.
    */
-  /**
-   * `withPages: false` skips the page half — the diff engines read page rows
-   * themselves (scoped by `opts`) and use the snapshot for entities and
-   * `serializer_versions` only, so reading every page blob here was wasted.
-   */
-  private buildSnapshot(release: Release, releaseId: number | null, withPages = true): SpecSnapshot {
-    const entities: SpecSnapshotEntityRow[] = [];
+  private async readSnapshot(release: Release, state: string | null): Promise<SpecSnapshot> {
+    const { git } = this.requireGitTrack();
+    const roots = this.resolveGitDiffScope();
+    const repo = await git.probeRepo();
+    if (!repo) throw new Error('[release] no git repository was detected for the project — its release state cannot be read');
+    const listed = state === null
+      ? await git.diffRefToWorkingTree(EMPTY_TREE, roots.pathspecs, repo)
+      : await git.diffRefs(EMPTY_TREE, state, roots.pathspecs, repo);
+    if (!listed) throw new Error(`[release] listing the files of '${state ?? 'the working tree'}' from git failed`);
+    const { entities, pages } = classifyChangedFiles(listed.files, roots);
+    const read = (absPath: string): Promise<string | null> =>
+      state === null ? readWorkingTreeFile(absPath) : git.showFile(state, absPath, repo);
+
     const serializerVersions: Record<string, string> = {};
     for (const module of this.host.listEntities()) {
-      const type = module.type;
-      // 0.2.9 (item 13): the type's integer `payloadVersion`, stringified —
-      // same vocabulary the `entity_version.serializer_version` column now
-      // holds. `page` below stays a semver because a page is a file, not an
-      // entity type, and has no payload version to speak of.
-      serializerVersions[type] = String(module.payloadVersion);
-      const rows = this.latestEntityRowsAtOrBefore(type, releaseId);
-      for (const r of rows) {
-        if (!r.op) continue;
-        const slug = r.entity_slug;
-        if (!slug) continue;
-        entities.push({
-          type,
-          slug,
-          op: r.op as 'create' | 'update' | 'delete',
-          data: safeJsonParse(r.data),
-        });
-      }
+      // The type's integer `payloadVersion`, stringified — `page` below stays a
+      // semver because a page is a file, not an entity type.
+      serializerVersions[module.type] = String(module.payloadVersion);
     }
+    const activeTypes = new Set(this.hasEntities ? Object.keys(serializerVersions) : []);
     serializerVersions.page = this.pageSerializer.version;
 
-    const pages: SpecSnapshotPageRow[] = withPages
-      ? this.latestPageRowsAtOrBefore(releaseId).map((p) => ({
-          path: p.path,
-          op: p.op as 'create' | 'update' | 'delete',
-          data: safeJsonParse(p.data),
-        }))
-      : [];
+    const entityRows = await mapBounded(
+      entities.filter((c) => activeTypes.has(c.type)),
+      DELTA_READ_CONCURRENCY,
+      async (c): Promise<SpecSnapshotEntityRow | null> => {
+        const text = await read(c.absPath);
+        if (text === null) {
+          console.warn(`[release] snapshot: could not read entity file ${c.type}/${c.slug} — left out`);
+          return null;
+        }
+        try {
+          const raw = JSON.parse(text) as SnapshotData;
+          const upgraded = upgradeCapture(this.host.getEntity(c.type), stripPayloadVersion(raw), readPayloadVersion(raw));
+          for (const warning of upgraded.warnings) console.warn(`[release] ${c.type}: ${warning}`);
+          return { type: c.type, slug: c.slug, op: 'create', data: upgraded.data };
+        } catch (err) {
+          console.warn(`[release] snapshot: entity file ${c.type}/${c.slug} does not parse — left out:`, err instanceof Error ? err.message : String(err));
+          return null;
+        }
+      },
+    );
+    const pageRows = await mapBounded(pages, DELTA_READ_CONCURRENCY, async (c): Promise<SpecSnapshotPageRow | null> => {
+      const text = await read(c.absPath);
+      if (text === null) {
+        console.warn(`[release] snapshot: could not read page '${c.rootId}/${c.relPath}' — left out`);
+        return null;
+      }
+      try {
+        return { path: c.relPath, op: 'create', data: this.pageSerializer.snapshotFromContent(c.relPath, text) };
+      } catch (err) {
+        console.warn(`[release] snapshot: page '${c.rootId}/${c.relPath}' does not parse — left out:`, err instanceof Error ? err.message : String(err));
+        return null;
+      }
+    });
 
     return {
       release,
       serializer_versions: serializerVersions,
-      entities,
-      pages,
+      entities: entityRows
+        .filter((r): r is SpecSnapshotEntityRow => r !== null)
+        .sort((a, b) => a.type.localeCompare(b.type) || a.slug.localeCompare(b.slug)),
+      pages: pageRows
+        .filter((r): r is SpecSnapshotPageRow => r !== null)
+        .sort((a, b) => a.path.localeCompare(b.path)),
     };
   }
 
   /**
-   * 0.1.124 "reign" model: the git snapshot boundary for release `row` is the
-   * commit right before the NEXT release's marker (`M_next~1`, found by
-   * looking ahead to the next `spec_release` row by id), or the literal ref
-   * `'HEAD'` when `row` is the latest release (no next row — its reign
-   * extends to HEAD). Returns `null` when not usable, so the caller falls
-   * back to the SQL/version-table path:
-   *   - no `GitService`/`ReleaseFileStore` wired, or `config.git.enabled` is
-   *     off;
-   *   - `row` is frozen (has a next release) but that next release has no
-   *     slug (legacy release, predates the identity-file feature) or its
-   *     marker commit can't be resolved (e.g. it was created while
-   *     `git.enabled` was off — B3, a known open edge — or it exists only
-   *     in a shadow ref `refs/runs/*`, which the marker search excludes);
-   *   - the resolved marker isn't an ancestor of current HEAD (e.g. an
-   *     implicit-pull commit later rebased away) — trusting a marker outside
-   *     HEAD's history would produce a nonsensical diff.
-   *
-   * Note `row` itself needs no slug/marker of its own — only the NEXT
-   * release's marker matters (or none, for the latest release) — so a
-   * legacy, marker-less release can still be reign-diffed as long as its
-   * successor has one.
+   * The git track's two wired collaborators. Git is a requirement of the system
+   * (2.1.111): an unwired service is a server misconfiguration, never a state
+   * to fall back from.
    */
-  private async resolveReignRef(row: ReleaseRow): Promise<string | null> {
-    if (!this.gitService || !this.releaseStore) return null;
+  private requireGitTrack(): { git: GitService; store: ReleaseFileStore } {
+    if (!this.gitService || !this.releaseStore) {
+      throw new Error('the release git track is not wired (server misconfiguration): GitService and ReleaseFileStore are required');
+    }
+    return { git: this.gitService, store: this.releaseStore };
+  }
+
+  /**
+   * The commit-marker of `row` — the commit that introduced its release file,
+   * searched in the history of every ref outside the shadow namespace
+   * (`resolveReleaseCommit`). `null` there (no slug, an uncommitted file, a
+   * marker only in a shadow ref, no repository) ⇒ `RELEASE_CONTENT_UNAVAILABLE`
+   * naming `row` (M17 `s7554pgt`).
+   */
+  private async requireReleaseMarker(row: ReleaseRow): Promise<string> {
+    const { git, store } = this.requireGitTrack();
+    const sha = row.slug ? await git.resolveReleaseCommit(nodePath.join(store.root, `${row.slug}.json`)) : null;
+    if (!sha) {
+      throw new DomainError(
+        'RELEASE_CONTENT_UNAVAILABLE',
+        `the content of release '${row.name}' cannot be read: its release file is not in the history of any ref outside the shadow namespace`,
+      );
+    }
+    return sha;
+  }
+
+  /**
+   * 0.1.124 / 2.1.111 "reign" model (M17 `x6t0b4q4`): the commit closing the
+   * reign of `row` — `snapshot(vN)`:
+   *   - `row` frozen (a successor exists on the release AXIS) → `M_next~1`, the
+   *     state right before the successor's `createRelease` commit. When that
+   *     marker is a shadow acceptance's merge commit, `~1` is its first parent —
+   *     the master before the acceptance;
+   *   - `row` the latest → `HEAD`.
+   * The release's OWN marker must resolve too (`s7554pgt`): a release whose file
+   * never reached the history of a ref outside the shadow namespace has no
+   * content to show, even as the latest one. Either marker missing ⇒
+   * `RELEASE_CONTENT_UNAVAILABLE` naming that release. There is no fallback.
+   * A marker shared by several releases (absorbed by one commit) gives an
+   * approximate, possibly empty, diff — M28 `n4itjpu6`.
+   */
+  private async resolveReignRef(row: ReleaseRow): Promise<string> {
+    await this.requireReleaseMarker(row);
     // 2.1.4: the successor is the next release on the AXIS, not the next id —
     // a release file pulled in through git has a higher id but may sit lower.
     const nextRow = this.db
@@ -1168,114 +1188,33 @@ export class ReleaseService {
       )
       .get(row.created_at, row.created_at, row.id) as ReleaseRow | undefined;
     if (!nextRow) return 'HEAD';
-    if (!nextRow.slug) return null;
-    const nextFile = nodePath.join(this.releaseStore.root, `${nextRow.slug}.json`);
-    const markerSha = await this.gitService.resolveReleaseCommit(nextFile);
-    if (!markerSha) return null;
-    if (!(await this.gitService.isAncestorOfHead(markerSha))) return null;
-    return `${markerSha}~1`;
+    return `${await this.requireReleaseMarker(nextRow)}~1`;
   }
 
   /**
-   * 0.1.118: git-anchored diff branch. Mutually exclusive with the SQL path
-   * below (confirmed against spec AC — never merged): `null` means "not
-   * usable" and the caller falls through to the existing SQL computation.
-   *
-   * 0.1.124: sources both sides' boundaries from `resolveReignRef` (the
-   * "reign" model — see its doc comment) rather than each release's own
-   * marker commit directly.
-   *
-   * 2.1.46 (M17 `m17reldiff`): `release_diff(vA, vB)` is the two-state delta
-   * core (`computeTwoStateDelta`, M17 `0jsqpl74`) on `snapshot(vA)`,
-   * `snapshot(vB)` — this method only decides WHICH two states to compare and
-   * what they are to the user (the `from`/`to` release meta); the file list,
-   * the per-root classification and the page/entity diffs are the core's.
+   * 2.1.111 (M17 `phk61eqo`): `snapshot(from)..working-tree`. The right side is
+   * the live working tree — not a state of the repository — so this is not the
+   * two-state core: it lists files with `diffRefToWorkingTree` (tracked changes
+   * plus untracked files) and reads the NEW side straight off disk. It reuses the
+   * core's classification and per-file diffs, so both paths classify and diff a
+   * changed file the same way. `refA` is a reign boundary, or git's empty tree.
    */
-  private async tryGitAnchoredDiff(
-    fromRow: ReleaseRow,
-    toRow: ReleaseRow,
-    opts?: PageScopeOpts,
-  ): Promise<RawDelta | null> {
-    if (!this.gitService || !this.releaseStore) return null;
-    const config = readConfig(this.cwd);
-    if (!config.git?.enabled) return null;
-
-    const [refA, refB] = await Promise.all([
-      this.resolveReignRef(fromRow),
-      this.resolveReignRef(toRow),
-    ]);
-    if (!refA || !refB) return null;
-    // Both releases resolved to the SAME reign boundary (e.g. two adjacent
-    // releases with no git-visible change between their markers). The delta of
-    // a state with itself is trivially empty, a non-null-but-empty result the
-    // caller would otherwise accept as "no changes" even though real content
-    // differs — decline so the caller falls back to the version-table-based SQL
-    // path, which is keyed on release ids, not commits.
-    if (refA === refB) return null;
-
-    const delta = await computeTwoStateDelta(
-      { git: this.gitService, pageSerializer: this.pageSerializer, host: this.host },
-      refA,
-      refB,
-      this.resolveGitDiffScope(opts),
-    );
-    if (!delta) return null;
-
-    return {
-      from: { id: fromRow.id, name: fromRow.name },
-      to: { id: toRow.id, name: toRow.name },
-      entities: delta.entities,
-      pages: delta.pages,
-    };
-  }
-
-  /**
-   * 0.1.124 "reign" model git-anchored fast path for `getUnreleasedDiff`
-   * (`:to='current'`). The "to" side is the live working tree — not a state of
-   * the repository — so this is not the two-state core: it lists files with
-   * `diffRefToWorkingTree` and reads the NEW side straight off disk. It reuses
-   * the core's classification and per-file diffs, so both git paths classify and
-   * diff a changed file the same way. OLD-side content comes from `showFile` at
-   * the resolved `refA`. `null` ⇒ caller falls back to the SQL/version-table path
-   * (`getCurrentSnapshot`-based), same contract as `tryGitAnchoredDiff`.
-   */
-  private async tryGitAnchoredUnreleasedDiff(
-    fromRow: ReleaseRow,
-    opts?: PageScopeOpts,
-  ): Promise<RawDelta | null> {
-    if (!this.gitService || !this.releaseStore) return null;
-    const gitService = this.gitService;
-    const config = readConfig(this.cwd);
-    if (!config.git?.enabled) return null;
-
-    const refA = await this.resolveReignRef(fromRow);
-    if (!refA) return null;
-
+  private async diffAgainstWorkingTree(refA: string, opts?: PageScopeOpts): Promise<Pick<RawDelta, 'entities' | 'pages'>> {
+    const { git } = this.requireGitTrack();
     const roots = this.resolveGitDiffScope(opts);
     // Probed ONCE (`probeRepo`: a single `rev-parse`), shared by the file list
-    // and every `showFile` below. Without it each would re-run `detect()` and its
-    // four git spawns — and the motivating case for this branch is the boot
-    // backfill commit, which marks every entity file modified.
-    const gitStatus = await gitService.probeRepo();
-    if (!gitStatus) return null;
-    const gitDiff = await gitService.diffRefToWorkingTree(refA, roots.pathspecs, gitStatus);
-    if (!gitDiff) return null;
+    // and every `showFile` below — the boot backfill commit alone marks every
+    // entity file modified.
+    const repo = await git.probeRepo();
+    if (!repo) throw new Error('[release] no git repository was detected for the project — the unreleased diff cannot be read');
+    const gitDiff = await git.diffRefToWorkingTree(refA, roots.pathspecs, repo);
+    if (!gitDiff) throw new Error('[release] listing the working-tree changes from git failed');
 
     const { entities, pages } = classifyChangedFiles(gitDiff.files, roots);
-    const readOld = (absPath: string): Promise<string | null> => gitService.showFile(refA, absPath, gitStatus);
-    const readWorkingTreeFile = (absPath: string): Promise<string | null> => {
-      try {
-        return Promise.resolve(nodeFs.readFileSync(absPath, 'utf8'));
-      } catch {
-        return Promise.resolve(null);
-      }
-    };
-
+    const readOld = (absPath: string): Promise<string | null> => git.showFile(refA, absPath, repo);
     return {
-      from: { id: fromRow.id, name: fromRow.name },
-      to: { id: 0, name: CURRENT_RELEASE_NAME },
       entities: await diffChangedEntities(entities, readOld, readWorkingTreeFile, this.host),
-      pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'tryGitAnchoredUnreleasedDiff'),
+      pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'getUnreleasedDiff'),
     };
   }
 
@@ -1461,9 +1400,8 @@ export class ReleaseService {
    * a root in `opts.roots` → its `dir`, an element of `opts.paths` →
    * `<dir>/<relPath>`; no filter → every `kind: pages` root. `dir` comes from the
    * CURRENT root registry, not the configuration of the `from` release — a root whose
-   * `dir` moved between releases falls out of scope here while the SQLite track
-   * (rootId pinned in the history row) keeps it. `acceptsPage` narrows
-   * classification to exactly the requested pages.
+   * `dir` moved between releases falls out of scope (M17 `1bjsfsvp`).
+   * `acceptsPage` narrows classification to exactly the requested pages.
    *
    * 0.1.118: the M28 primitives resolve their output paths from `git rev-parse
    * --show-toplevel`, which is ALWAYS symlink-resolved — on macOS `cwd` itself
@@ -1525,20 +1463,20 @@ export class ReleaseService {
   }
 
   /**
-   * Structured semantic diff between two releases. For each entity that
-   * differs (or pages that differ), computes per-plugin `host.diff(...)`
-   * (entities) or `pageSerializer.diff(...)` (pages). Falls back to
-   * default deep-diff when plugin doesn't override `diff`.
+   * Structured semantic diff between two releases, read from git alone
+   * (2.1.111, M17 `m17reldiff`): `release_diff(vA, vB)` is the two-state delta
+   * core (`computeTwoStateDelta`, M17 `0jsqpl74`) on `snapshot(vA)`,
+   * `snapshot(vB)` of the reign model (`resolveReignRef`) — this method only
+   * decides WHICH two states to compare and what they are to the user (the
+   * `from`/`to` release meta); the file list, the per-root classification and
+   * the page/entity diffs are the core's.
    *
-   * `fromId === null` ⇒ initial brief: synthetic empty `from` snapshot.
-   * Wszystkie encje/strony w `to` widoczne jako `op: 'create'`. Output
-   * `RawDelta.from` jest wtedy `null` (sygnal dla M21 / UI).
+   * `fromId === null` ⇒ the initial delta: from git's empty tree to
+   * `snapshot(to)`, every element `op: 'create'`, `RawDelta.from === null`
+   * (the signal for M21 / UI). Works on a fresh clone without a local database.
    *
-   * 0.1.118: when `config.git.enabled` and both releases resolve to commits
-   * in git history, sources from `tryGitAnchoredDiff` instead (mutually
-   * exclusive with the SQL computation below, never merged — see that
-   * method's doc comment). `fromId === null` always takes the SQL path
-   * (no need to synthesize an empty-tree SHA for the initial-brief case).
+   * A side whose marker (or whose reign successor's marker) is missing ⇒
+   * `RELEASE_CONTENT_UNAVAILABLE` (409) — the version tables are no fallback.
    */
   async getReleaseDiff(
     fromId: number | null,
@@ -1550,8 +1488,8 @@ export class ReleaseService {
 
   /**
    * 2.1.77 (M17 `tutwwt5x`): without `entities` a delta carries pages only —
-   * the entity dimension has no position whatever the carrier (SQLite version
-   * tables or git) holds. The page dimension is untouched.
+   * the entity dimension has no position whatever the repository holds. The
+   * page dimension is untouched.
    */
   private pagesOnlyUnlessEntities(delta: RawDelta): RawDelta {
     return this.hasEntities ? delta : { ...delta, entities: [] };
@@ -1564,44 +1502,38 @@ export class ReleaseService {
   ): Promise<RawDelta> {
     const toRow = this.findReleaseRowById(toId);
     if (!toRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${toId} not found`);
+    const fromRow = fromId === null ? null : this.findReleaseRowById(fromId);
+    if (fromId !== null && !fromRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
 
-    if (fromId !== null) {
-      const fromRowForGit = this.findReleaseRowById(fromId);
-      if (!fromRowForGit) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
-      const gitDelta = await this.tryGitAnchoredDiff(fromRowForGit, toRow, opts);
-      if (gitDelta) return gitDelta;
-    }
-
-    const toSnap = this.buildSnapshot(this.toRelease(toRow), toRow.id, false);
-    // 0.1.96: pages are correlated by (rootId, path), narrowed by opts.roots
-    // (default: all `pages` roots) via latestPageRowsAtOrBefore, which carries
-    // rootId. Entities are unaffected by the roots narrowing.
-    const toPageRows = this.latestPageRowsAtOrBefore(toRow.id, opts);
-    const { fromSnap, fromMeta, fromPageRows } = this.resolveFromSide(fromId, toSnap, opts);
-
-    return this.computeDelta(
-      fromSnap,
-      fromPageRows,
-      toSnap,
-      toPageRows,
-      fromMeta,
-      { id: toRow.id, name: toRow.name },
+    // One side after the other, the left first: the refusal names the side
+    // whose content is missing, deterministically.
+    const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
+    const refB = await this.resolveReignRef(toRow);
+    const { git } = this.requireGitTrack();
+    const delta = await computeTwoStateDelta(
+      { git, pageSerializer: this.pageSerializer, host: this.host },
+      refA,
+      refB,
+      this.resolveGitDiffScope(opts),
     );
+    if (!delta) throw new Error(`[release] reading the diff between '${refA}' and '${refB}' from git failed`);
+
+    return {
+      from: fromRow ? { id: fromRow.id, name: fromRow.name } : null,
+      to: { id: toRow.id, name: toRow.name },
+      entities: delta.entities,
+      pages: delta.pages,
+    };
   }
 
   /**
-   * 0.1.122: diff a release (or the initial/empty state, for `fromId
-   * === null`) against the *current* unreleased spec state (`getCurrentSnapshot`).
-   * Same shape/algorithm as `getReleaseDiff`'s SQL path.
-   *
-   * 0.1.124: when `config.git.enabled` and `fromId` resolves to a
-   * reign-diffable release, sources from `tryGitAnchoredUnreleasedDiff`
-   * instead (mutually exclusive with the SQL computation below, same
-   * "never merged" contract as `getReleaseDiff`'s git-anchored branch) — `git
-   * diff snapshot(:from)..working-tree`: for the latest release this is just
-   * the uncommitted working-tree diff, for an older/frozen release it also
-   * picks up every intermediate reign. `fromId === null` always takes
-   * the SQL path (no release to resolve a reign boundary from).
+   * 2.1.111 (M17 `m27h3z7a`, `phk61eqo`): diff a release against the current
+   * state — the uncommitted working tree — read from git alone:
+   * `snapshot(against)..working-tree`. For the latest release this is just the
+   * uncommitted changes; for an older one it also covers every reign after it.
+   * `fromId === null` diffs from git's empty tree (the channels refuse that
+   * pairing with `INVALID_DIFF_RANGE` before reaching here). A missing marker
+   * of `against` or of its successor ⇒ `RELEASE_CONTENT_UNAVAILABLE`.
    */
   async getUnreleasedDiff(
     fromId: number | null,
@@ -1614,146 +1546,15 @@ export class ReleaseService {
     fromId: number | null,
     opts?: PageScopeOpts,
   ): Promise<RawDelta> {
-    if (fromId !== null) {
-      const fromRowForGit = this.findReleaseRowById(fromId);
-      if (!fromRowForGit) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
-      const gitDelta = await this.tryGitAnchoredUnreleasedDiff(fromRowForGit, opts);
-      if (gitDelta) return gitDelta;
-    }
-
-    const toSnap = this.currentSnapshot(false);
-    const toPageRows = this.latestPageRowsAtOrBefore(null, opts);
-    const toMeta = { id: 0, name: CURRENT_RELEASE_NAME };
-    const { fromSnap, fromMeta, fromPageRows } = this.resolveFromSide(fromId, toSnap, opts);
-
-    return this.computeDelta(fromSnap, fromPageRows, toSnap, toPageRows, fromMeta, toMeta);
-  }
-
-  /**
-   * Shared "from" side resolution for `getReleaseDiff`/`getUnreleasedDiff`
-   * (0.1.122 code-review fix — was duplicated between the two): `null` ⇒
-   * synthetic empty snapshot (the initial-brief case, `fromMeta = null`),
-   * else a resolved release's snapshot/pages, throwing NOT_FOUND if it
-   * doesn't exist. `toSnap` only supplies `serializer_versions` for the
-   * synthetic-empty case.
-   */
-  private resolveFromSide(
-    fromId: number | null,
-    toSnap: SpecSnapshot,
-    opts?: PageScopeOpts,
-  ): { fromSnap: SpecSnapshot; fromMeta: { id: number; name: string } | null; fromPageRows: FileVersionRow[] } {
-    if (fromId === null) {
-      return {
-        fromSnap: {
-          release: { id: 0, name: '__initial__', description: '', createdBy: 'user', createdAt: '' },
-          serializer_versions: toSnap.serializer_versions,
-          entities: [],
-          pages: [],
-        },
-        fromMeta: null,
-        fromPageRows: [],
-      };
-    }
-    const fromRow = this.findReleaseRowById(fromId);
-    if (!fromRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
+    const fromRow = fromId === null ? null : this.findReleaseRowById(fromId);
+    if (fromId !== null && !fromRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
+    const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
+    const { entities, pages } = await this.diffAgainstWorkingTree(refA, opts);
     return {
-      fromSnap: this.buildSnapshot(this.toRelease(fromRow), fromRow.id, false),
-      fromMeta: { id: fromRow.id, name: fromRow.name },
-      fromPageRows: this.latestPageRowsAtOrBefore(fromRow.id, opts),
-    };
-  }
-
-  /**
-   * Shared entity/page diffing algorithm between two already-resolved
-   * snapshots — extracted from `getReleaseDiff`'s SQL path (0.1.122) so
-   * `getUnreleasedDiff` can reuse it against `getCurrentSnapshot()`.
-   */
-  private computeDelta(
-    fromSnap: SpecSnapshot,
-    fromPageRows: FileVersionRow[],
-    toSnap: SpecSnapshot,
-    toPageRows: FileVersionRow[],
-    fromMeta: { id: number; name: string } | null,
-    toMeta: { id: number; name: string },
-  ): RawDelta {
-    const entityChanges: RawDeltaEntityChange[] = [];
-    // Index by `${type}|${slug}` for both sides
-    const aMap = new Map<string, SpecSnapshotEntityRow>();
-    for (const e of fromSnap.entities) aMap.set(`${e.type}|${e.slug}`, e);
-    const bMap = new Map<string, SpecSnapshotEntityRow>();
-    for (const e of toSnap.entities) bMap.set(`${e.type}|${e.slug}`, e);
-    const allKeys = new Set([...aMap.keys(), ...bMap.keys()]);
-
-    for (const key of allKeys) {
-      const a = aMap.get(key);
-      const b = bMap.get(key);
-      const sample = (a ?? b)!;
-      const aRaw = a && a.op !== 'delete' ? a.data : null;
-      const bRaw = b && b.op !== 'delete' ? b.data : null;
-      // Both sides brought to the CURRENT shape first. Two captures either side
-      // of a `payloadVersion` bump describe the same entity in different
-      // spellings; diffing them raw reports every renamed key as a change.
-      const aData =
-        aRaw === null
-          ? null
-          : this.upgradeCapture(sample.type, aRaw, fromSnap.serializer_versions[sample.type] ?? null).data;
-      const bData =
-        bRaw === null
-          ? null
-          : this.upgradeCapture(sample.type, bRaw, toSnap.serializer_versions[sample.type] ?? null).data;
-      const diff = this.host.diff(sample.type, aData, bData);
-      if (diff.op === 'noop') continue;
-      const aVer = fromSnap.serializer_versions[sample.type] ?? null;
-      const bVer = toSnap.serializer_versions[sample.type] ?? null;
-      // Compared as payload versions — a release captured before 0.2.9 records
-      // the serializer semver where one captured after records the integer, and
-      // they mean the same shape. See `serialization/payload-version.ts`.
-      entityChanges.push(
-        toRawDeltaEntityChange(
-          sample.type,
-          sample.slug,
-          diff,
-          samePayloadVersion(aVer, bVer) ? null : { type: sample.type, from: aVer, to: bVer }
-        )
-      );
-    }
-
-    const pageChanges: FileDiff[] = [];
-    // Key by (rootId, path) so the same relative path in two roots keeps an
-    // independent timeline and is never cross-diffed.
-    //
-    // 0.2.101: by the CANONICAL root — the address the space answers under
-    // today. Across a rename the two sides of the diff carry different literal
-    // `rootId`s for one and the same page, and keying on the literal would
-    // report every page of a renamed space as deleted-and-recreated. Keyed this
-    // way, an unchanged page produces no entry at all and a changed one produces
-    // an `update`.
-    const pageKey = (p: FileVersionRow): string => pageIdentityKey(this.canonicalRootId(p.rootId), p.path);
-    const aPagesMap = new Map(fromPageRows.map((p) => [pageKey(p), p]));
-    const bPagesMap = new Map(toPageRows.map((p) => [pageKey(p), p]));
-    const allPageKeys = new Set([...aPagesMap.keys(), ...bPagesMap.keys()]);
-    for (const key of allPageKeys) {
-      const a = aPagesMap.get(key);
-      const b = bPagesMap.get(key);
-      // The same version row on both sides — nothing changed; skip parsing it twice.
-      if (a && b && a.id === b.id) continue;
-      const path = (a ?? b)!.path;
-      const aData = a && a.op !== 'delete'
-        ? (safeJsonParse(a.data) as ReturnType<FileSerializer['snapshotFromContent']>)
-        : null;
-      const bData = b && b.op !== 'delete'
-        ? (safeJsonParse(b.data) as ReturnType<FileSerializer['snapshotFromContent']>)
-        : null;
-      const diff = this.pageSerializer.diff(aData, bData, path, (a ?? b)!.rootId);
-      if (diff.op === 'noop') continue;
-      pageChanges.push(diff);
-    }
-
-    return {
-      from: fromMeta,
-      to: toMeta,
-      entities: entityChanges,
-      pages: pageChanges,
+      from: fromRow ? { id: fromRow.id, name: fromRow.name } : null,
+      to: { id: 0, name: CURRENT_RELEASE_NAME },
+      entities,
+      pages,
     };
   }
 
@@ -2240,12 +2041,10 @@ export class ReleaseService {
    * For each entity_slug seen in the release range, return the latest version
    * row at-or-before `releaseId`. Rows where the underlying entity table has
    * since been DELETEd appear as op='delete' tombstones (data carries the
-   * last snapshot before deletion). `releaseId === null` (0.1.122) drops the
-   * upper bound entirely — "latest version per slug, right now", including
-   * `release_id IS NULL` (unreleased) rows when they're the newest. Backs
-   * both `getReleaseSnapshot` (bounded) and `getCurrentSnapshot` (unbounded).
+   * last snapshot before deletion). Backs `restoreSpec` only — the restore
+   * still reads the local version log; snapshots and diffs read git (2.1.111).
    */
-  private latestEntityRowsAtOrBefore(type: RawEntityType, releaseId: number | null): EntityVersionRow[] {
+  private latestEntityRowsAtOrBefore(type: RawEntityType, releaseId: number): EntityVersionRow[] {
     return this.db
       .prepare(
         `SELECT ev1.* FROM entity_version ev1
@@ -2263,78 +2062,6 @@ export class ReleaseService {
   }
 
   /**
-   * 0.1.96: latest file_version rows per `(rootId, path)` at-or-before a release,
-   * restricted to `pages` roots (optionally narrowed further by `roots` or `paths`). The
-   * correlated subquery matches on both rootId and path so the same relative path
-   * in different roots has an independent timeline. `releaseId === null` (0.1.122)
-   * drops the upper bound — "latest per (rootId, path), right now", including
-   * `release_id IS NULL` rows. Backs both `getReleaseSnapshot` (bounded) and
-   * `getCurrentSnapshot` (unbounded).
-   */
-  private latestPageRowsAtOrBefore(releaseId: number | null, scope?: PageScopeOpts): FileVersionRow[] {
-    const pageFilter = this.pagesKindPageKeys(scope?.paths);
-    const rootIds = pageFilter
-      ? [...new Set(pageFilter.map((k) => k.rootId))]
-      : (scope?.roots ?? this.pagesKindRootIds).filter((r) => this.pagesKindRootIds.includes(r));
-    if (rootIds.length === 0) return [];
-    // 0.2.101: the scope is every identifier of every requested SPACE — its
-    // current one plus the ones it retired — or versions written before a rename
-    // would fall out of the release entirely.
-    const chainIds = this.expandRootChains(rootIds);
-    const placeholders = chainIds.map(() => '?').join(', ');
-    /**
-     * Two phases: pick the winners on metadata alone, then read `data` for the
-     * winners only. `data` is the whole serialized page, and the history of a
-     * long-lived project is hundreds of MB of it (app-spec: ~9k page versions,
-     * ~360 MB) against ~200 latest rows. Selecting `*` here copied all of it
-     * out of SQLite on every snapshot — seconds of synchronous better-sqlite3
-     * work, several times per `release_diff` call, with the event loop blocked.
-     */
-    const heads = this.db
-      .prepare(
-        `SELECT id, rootId, path, version FROM file_version
-          WHERE rootId IN (${placeholders})
-            AND (? IS NULL OR (release_id IS NOT NULL AND release_id <= ?))
-          ORDER BY rootId, path, version`,
-      )
-      .all(...chainIds, releaseId, releaseId) as Array<Pick<FileVersionRow, 'id' | 'rootId' | 'path' | 'version'>>;
-
-    /**
-     * "Latest per page" is reduced HERE rather than in a correlated subquery.
-     * The old `pv2.rootId = pv1.rootId` predicate means "same identifier", and
-     * across a rename boundary one space wears two — it would hand back the last
-     * row under the retired id AND the last row under the live one, i.e. the same
-     * page twice, which in a diff is a phantom delete+create pair.
-     */
-    const latest = new Map<string, (typeof heads)[number]>();
-    for (const row of heads) {
-      const key = pageIdentityKey(this.canonicalRootId(row.rootId), row.path);
-      const held = latest.get(key);
-      if (!held || row.version > held.version) latest.set(key, row);
-    }
-    // 0.2.102 `paths`: membership of the pair (rootId, path) in the filter —
-    // applied to the rows of the filter's roots, so both tracks yield the same
-    // page set for the same filter.
-    // Filter keys name the CURRENT id; a row written before a rename carries
-    // a retired one, so the match is on the row's canonical root (0.2.101).
-    // Applied before the blob read, so a narrow filter reads only its pages.
-    if (pageFilter) {
-      const wanted = new Set(pageFilter.map((k) => pageIdentityKey(k.rootId, k.relPath)));
-      for (const key of [...latest.keys()]) if (!wanted.has(key)) latest.delete(key);
-    }
-    if (latest.size === 0) return [];
-    const ids = [...latest.values()].map((h) => h.id);
-    const rows = this.db
-      .prepare(`SELECT * FROM file_version WHERE id IN (SELECT value FROM json_each(?))`)
-      .all(JSON.stringify(ids)) as FileVersionRow[];
-    return rows.sort(
-      (a, b) =>
-        this.canonicalRootId(a.rootId).localeCompare(this.canonicalRootId(b.rootId)) ||
-        a.path.localeCompare(b.path),
-    );
-  }
-
-  /**
    * 0.2.102: `opts.paths` parsed into `(rootId, relPath)` pairs, keeping only
    * well-formed keys of `pages` roots (the tool has already refused anything
    * else — this is the engine's own backstop, never a silent widening). `null`
@@ -2349,6 +2076,15 @@ export class ReleaseService {
       );
   }
 
+}
+
+/** A working-tree file's content, `null` when it is absent or unreadable. */
+async function readWorkingTreeFile(absPath: string): Promise<string | null> {
+  try {
+    return await nodeFs.promises.readFile(absPath, 'utf8');
+  } catch {
+    return null;
+  }
 }
 
 function safeJsonParse(raw: string): unknown {

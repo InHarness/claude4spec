@@ -11,6 +11,7 @@ import {
   useUpdateRelease,
   forgetReleaseName,
 } from '../hooks/useReleases.js';
+import { isReleaseContentUnavailable } from '../lib/release-content.js';
 import { DeltaSection } from './release/DeltaSection.js';
 import { ReleaseSelect } from './release/ReleaseSelect.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
@@ -163,7 +164,11 @@ export function ReleaseDetail({ name }: Props) {
   const activeCompare = compareTo ?? defaultCompare;
 
   const diffFrom = activeCompare === '__INITIAL__' ? null : activeCompare;
-  const { data: diff } = useReleaseDiff(diffFrom, release?.name);
+  const { data: diff, error: diffError } = useReleaseDiff(diffFrom, release?.name);
+  // 2.1.111 (M17 `s7554pgt`, ui-view `release-detail` «Wydanie bez diffu»): a
+  // release (or the compared one) without a commit-marker in git has no diff —
+  // the counter and the sections give way to a message; header and actions stay.
+  const diffUnavailable = isReleaseContentUnavailable(diffError);
   // For `deleted` rendering we need the snapshot of the `from` release.
   // diff.from === null ⇒ initial brief diff (synthetic empty fromSnap), no snapshot to fetch.
   const { data: fromSnapshot } = useReleaseSnapshot(diff?.from?.name ?? undefined);
@@ -391,7 +396,24 @@ export function ReleaseDetail({ name }: Props) {
             </div>
           )}
 
-          {activeCompare && diff && (
+          {activeCompare && diffUnavailable && (
+            <div
+              data-testid="release-diff-unavailable"
+              className="text-center py-12 rounded-lg text-[12.5px]"
+              style={{
+                background: 'var(--c-card)',
+                border: '1px dashed var(--c-hair-strong)',
+                color: 'var(--c-subtle)',
+              }}
+            >
+              <div style={{ color: 'var(--c-muted)' }}>There is no diff for this release.</div>
+              <div className="mt-1 text-[11.5px]">
+                {(diffError as Error).message}
+              </div>
+            </div>
+          )}
+
+          {activeCompare && !diffUnavailable && diff && (
             <DeltaSection
               entityChanges={diff.entities}
               pageChanges={diff.pages}

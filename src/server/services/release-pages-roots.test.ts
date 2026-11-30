@@ -1,11 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { ReleaseService } from './release.js';
 import { FileVersionService } from './file-version.js';
+import { ReleaseFileStore } from './release-store.js';
+import { GitService } from './git.js';
+import type { SelfWriteSuppressor } from '../fs/sources.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
 import type { FileSerializer } from './file-serializer.js';
 import type { VersionService } from './versions.js';
@@ -14,11 +18,12 @@ import type { TagsService } from './tags.js';
 import type { PagesService } from './pages.js';
 
 /**
- * 2.1.55 (M17) — a release is snapshot / diff / restore over the version
- * tables only (the bundle is gone). Of the files, only the roots of kind
- * `pages` take part; `file_version` is keyed `(rootId, path)`, so the same
- * relative path under two `pages` roots is two files with two timelines, and
- * rows of the system roots (`briefs`, `plans`, …) never enter a release.
+ * 2.1.55 (M17) — a release is snapshot / diff / restore (the bundle is gone).
+ * 2.1.111: the snapshot and the diff read git (the reign model); the restore
+ * still reads the version tables. Of the files, only the roots of kind
+ * `pages` take part; a page is keyed `(rootId, path)`, so the same relative
+ * path under two `pages` roots is two files with two timelines, and files of
+ * the system roots (`briefs`, `plans`, …) never enter a release.
  *
  * Harness: an in-memory DB, two `pages` roots — the base root `pages` (the one
  * restore writes into) and a user root `notes` — and the fakes of
@@ -104,6 +109,29 @@ describe('M17 release over pages roots only (2.1.55)', () => {
     ).run(p, version, JSON.stringify({ path: p, content }), op, rootId);
   }
 
+  /** 2.1.111: the git track — a repository in `cwd`, the release store and the git service. */
+  function useGit(): void {
+    execFileSync('git', ['init', '-b', 'main'], { cwd });
+    execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd });
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify({ $schemaVersion: 4, name: 'test' }));
+    const store = new ReleaseFileStore(cwd, '.claude4spec/releases', { suppress: () => {} } as SelfWriteSuppressor);
+    store.ensureRoot();
+    releases.setReleaseStore(store);
+    releases.setGitService(new GitService(cwd, [pagesDir, path.join(cwd, 'notes')]));
+  }
+
+  function writeFile(rel: string, content: string): void {
+    fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, rel), content);
+  }
+
+  function commitAll(message: string): void {
+    execFileSync('git', ['add', '-A'], { cwd });
+    execFileSync('git', ['commit', '-m', message], { cwd });
+  }
+
   const releaseIdOf = (rows: Array<{ rootId: string; path: string; release_id: number | null }>, rootId: string, p: string) =>
     rows.find((r) => r.rootId === rootId && r.path === p)?.release_id;
 
@@ -126,25 +154,32 @@ describe('M17 release over pages roots only (2.1.55)', () => {
     expect(releaseIdOf(rows, 'plans', 'p.md')).toBeNull();
   });
 
-  it(`${AC} the snapshot holds the same path once per pages root and nothing from a system root`, () => {
-    insertFileVersion('pages', 'a.md', 1, 'base');
-    insertFileVersion('notes', 'a.md', 1, 'note');
-    insertFileVersion('briefs', 'a.md', 1, 'brief');
+  it(`${AC} the snapshot holds the same path once per pages root and nothing from a system root`, async () => {
+    useGit();
+    writeFile('pages/a.md', 'base');
+    writeFile('notes/a.md', 'note');
+    writeFile('.claude4spec/briefs/a.md', 'brief');
     const r1 = releases.createRelease({ name: 'r1', description: 'r1' }, 'user').id;
+    commitAll('r1');
 
-    const snap = releases.getReleaseSnapshot(r1);
+    const snap = await releases.getReleaseSnapshot(r1);
     const contents = snap.pages.map((p) => (p.data as { content: string }).content).sort();
     expect(snap.pages.every((p) => p.path === 'a.md')).toBe(true);
     expect(contents).toEqual(['base', 'note']);
   });
 
   it(`${AC} the diff pairs a page with its own root's past, never with the same path in another root, and skips system roots`, async () => {
-    insertFileVersion('pages', 'a.md', 1, 'base');
-    insertFileVersion('notes', 'a.md', 1, 'note');
+    useGit();
+    writeFile('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test' }));
+    commitAll('base');
+    writeFile('pages/a.md', 'base');
+    writeFile('notes/a.md', 'note');
     const r1 = releases.createRelease({ name: 'r1', description: 'r1' }, 'user').id;
-    insertFileVersion('notes', 'a.md', 2, 'note edited', 'update');
-    insertFileVersion('briefs', 'b.md', 1, 'brief');
+    commitAll('r1');
+    writeFile('notes/a.md', 'note edited');
+    writeFile('.claude4spec/briefs/b.md', 'brief');
     const r2 = releases.createRelease({ name: 'r2', description: 'r2' }, 'user').id;
+    commitAll('r2');
 
     const delta = await releases.getReleaseDiff(r1, r2);
     expect(delta.pages.map((p) => [(p as { rootId?: string }).rootId, p.path, p.op])).toEqual([

@@ -764,24 +764,90 @@
             {
               "id": "releases-git-service",
               "scope": "src/server/services/release.ts: snapshot i diff wyłącznie z gita w modelu reign (commit końca reign, working tree jako stan bieżący), diff od pustego stanu na świeżym klonie, RELEASE_CONTENT_UNAVAILABLE (409) gdy marker poza historią refów (bez przestrzeni cieni); usunięcie getCurrentSnapshot, fallbacku do tabel wersji SQLite i gałęzi „git OFF”; testy release-*.test.ts",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "releases-git-create-ops",
               "scope": "Tworzenie wydania i pull: plik metadanych zapisywany zawsze, commit-on-release bramkowany tylko wykrytym repozytorium, pull zawsze commituje working tree; src/server/services/release-operations.ts, release-create-transaction, trasy src/server/routes/releases.ts (snapshot, diff, PATCH), narzędzia MCP release-tools, error-codes; testy routes/releases.test.ts i mcp/release-tools",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "releases-git-ui-agent",
               "scope": "Klient: widok release-detail ze stanem „wydanie bez diffu” i obsługą RELEASE_CONTENT_UNAVAILABLE; M05 agent runtime: wersja specyfikacji tylko z gita; odczyty projektów specyfikacji z kodu (code-spec-projects/spec-project-reads) bez getCurrentSnapshot",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "1d30475187ffdf58eab006121f0dcfec65876947",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-poza-zakresem-portionu-release-ts-release-test-ts-zmieni-em-minimalnie.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-doda-em-publiczna-metode-releaseservice-getworkingtreesnapshot-stan-niezak.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-110-to-2-1-111-testy-spoza-release-test-ts-trzeba-jeszcze-dostosowac-w-innej-czesci-jednos.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "incorrect",
+              "patchPath": "2-1-110-to-2-1-111-rozbieznosc-w-specyfikacji-code-snippet-release-service-contract-mowi-relea.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-zgodnie-z-s7554pgt-najnowsze-wydanie-tez-musi-miec-rozwiazywalny-w-asny-marke.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-pusty-stan-from-null-i-lista-plikow-snapshotu-opieraja-sie-na-sta-ym-sha.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-production-side-of-this-portion-was-already-in-the-working-tree-before-my.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-routes-releases-test-ts-added-a-gitrig-helper-a-real-repository-releasefil.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-mcp-release-tools-index-test-ts-liveharness-got-a-repo-true-option-a-rea.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-110-to-2-1-111-outside-this-portion-s-scope-src-server-code-spec-projects-spec-project-read.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "incorrect",
+              "patchPath": "2-1-110-to-2-1-111-the-ui-view-release-detail-wydanie-bez-diffu-names-the-refusal-release.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-m05-wersja-specyfikacji-widziana-przez-agenta-only-the-wording-changed-th.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-diff-and-snapshot-queries-usereleasediff-usereleasesnapshot-do-not-ret.md"
+            }
+          ]
         },
         {
           "id": "shadows-code",

@@ -125,8 +125,9 @@ function releasesOf() {
       return DELTA;
     },
     getUnreleasedDiff: async () => DELTA,
-    getReleaseSnapshot: (id: unknown) => (id === 'v1' ? V1 : V2),
-    getCurrentSnapshot: () => V2,
+    // 2.1.111: snapshots are read from git, asynchronously; `getCurrentSnapshot` is gone.
+    getReleaseSnapshot: async (id: unknown) => (id === 'v1' ? V1 : V2),
+    getWorkingTreeSnapshot: async () => V2,
   } as unknown as ReleaseService;
   return { releaseService, diffCalls, roots: () => [{ id: 'pages' }] };
 }

@@ -129,8 +129,10 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
           deps.ws.broadcast({ kind: 'release:created', releaseId: created.id, name: created.name });
           // M28: agent-surface parity — same best-effort git commit as the HTTP
           // surface, with the outcome returned in `gitSync` (`null` when the
-          // `commitOnRelease` gate did not let it through — git off, no repo,
-          // detached/unborn HEAD in `current` mode).
+          // `commitOnRelease` gate did not let it through — no detected
+          // repository, or detached/unborn HEAD in `current` mode; 2.1.111: no
+          // config switch). The metadata file is written by `createRelease`
+          // whatever the repository state.
           // ASSUMPTION:dev-0002 — no push here: the release_create record answers
           // `gitSync` only; push on release (`gitPush`) rides POST /api/releases.
           return { release: created, gitSync: await deps.gitService.commitOnRelease(created) };
@@ -206,13 +208,13 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
     async (args) => {
       try {
         return ok(
-          releaseShowOperation(deps, {
+          (await releaseShowOperation(deps, {
             releaseName: args.releaseName as string,
             include: args.include as IncludeFilter[] | undefined,
             entityTypes: args.entityTypes as EntityTypeFilter[] | undefined,
             limit: args.limit as number | undefined,
             offset: args.offset as number | undefined,
-          }) satisfies MCPSpecSnapshot,
+          })) satisfies MCPSpecSnapshot,
         );
       } catch (err) {
         return fail(err);

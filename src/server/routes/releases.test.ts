@@ -37,28 +37,114 @@ const fakeRawReader = {} as unknown as RawEntityReader;
 const fakeTagsService = {} as unknown as TagsService;
 const fakePagesService = {} as unknown as PagesService;
 
+/**
+ * 2.1.111 (M17 `yukdkiup`, `0v4jn7hz`): a release state — a snapshot or either
+ * side of a diff — is read from git alone, so a route that reads one needs a
+ * real repository. The page serializer fake diffs and snapshots page content
+ * (`{ content }`) the way the two-state core calls it.
+ */
+const emptyPageDiffFields = {
+  added_sections: [] as unknown[],
+  removed_sections: [] as unknown[],
+  modified_sections: [] as unknown[],
+  moved_sections: [] as unknown[],
+  frontmatter_diff: null,
+  xml_refs_diff: null,
+};
+const gitPageSerializer = {
+  version: 'v1',
+  diff: (a: unknown, b: unknown, relPath: string, rootId: string) => {
+    if (a == null && b == null) return { rootId, path: relPath, op: 'noop', ...emptyPageDiffFields };
+    if (a == null) return { rootId, path: relPath, op: 'created', ...emptyPageDiffFields };
+    if (b == null) return { rootId, path: relPath, op: 'deleted', ...emptyPageDiffFields };
+    return { rootId, path: relPath, op: JSON.stringify(a) === JSON.stringify(b) ? 'noop' : 'modified', ...emptyPageDiffFields };
+  },
+  snapshotFromContent: (_relPath: string, content: string) => ({ content }),
+} as unknown as FileSerializer;
+
+interface GitRig {
+  cwd: string;
+  db: Database.Database;
+  releases: ReleaseService;
+  gitService: GitService;
+  app: express.Express;
+  git: (...args: string[]) => string;
+  close: () => void;
+}
+
+/**
+ * A project in a fresh repository (one `pages` root holding `a.md`, committed),
+ * its release service wired as project-context wires it — the metadata store and
+ * the GitService — and the router over both, so `POST /api/releases` commits
+ * every release (its marker).
+ */
+function gitRig(prefix: string, roots?: () => ReadonlyArray<{ id: string }>): GitRig {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const git = (...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  git('init', '-b', 'main');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+  fs.writeFileSync(
+    path.join(cwd, '.claude4spec', 'config.json'),
+    JSON.stringify({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] }),
+  );
+  const pagesDir = path.join(cwd, 'pages');
+  fs.mkdirSync(pagesDir, { recursive: true });
+  fs.writeFileSync(path.join(pagesDir, 'a.md'), '# a');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'seed');
+  const db = new Database(':memory:');
+  runMigrations(db);
+  const releases = new ReleaseService(
+    db,
+    fakeHost,
+    fakeVersions,
+    fakeFileVersions,
+    gitPageSerializer,
+    fakeRawReader,
+    fakeTagsService,
+    fakePagesService,
+    () => null,
+    cwd,
+    ['pages'],
+    [pagesDir],
+  );
+  const store = new ReleaseFileStore(cwd, '.claude4spec/releases', { suppress: () => {} });
+  store.ensureRoot();
+  releases.setReleaseStore(store);
+  const gitService = new GitService(cwd, [pagesDir]);
+  releases.setGitService(gitService);
+  const app = express()
+    .use(express.json())
+    .use('/api/releases', releasesRouter(releases, undefined, gitService, roots))
+    .use(errorHandler);
+  return {
+    cwd,
+    db,
+    releases,
+    gitService,
+    app,
+    git,
+    close: () => {
+      db.close();
+      fs.rmSync(cwd, { recursive: true, force: true });
+    },
+  };
+}
+
 describe('GET /api/releases/:from/diff/:to — "current" sentinel (0.1.122)', () => {
-  let db: Database.Database;
+  let rig: GitRig;
   let app: express.Express;
 
   beforeEach(() => {
-    db = new Database(':memory:');
-    runMigrations(db);
-    const releases = new ReleaseService(
-      db,
-      fakeHost,
-      fakeVersions,
-      fakeFileVersions,
-      fakeFileSerializer,
-      fakeRawReader,
-      fakeTagsService,
-      fakePagesService,
-    );
-    app = express().use(express.json()).use('/api/releases', releasesRouter(releases)).use(errorHandler);
+    // 2.1.111: `current` is the uncommitted working tree, read from git.
+    rig = gitRig('c4s-rel-current-');
+    app = rig.app;
   });
 
   afterEach(() => {
-    db.close();
+    rig.close();
   });
 
   it('resolves :to=current BEFORE nameOrId lookup, returning 200 with to={id:0,name:"current"}', async () => {
@@ -151,8 +237,8 @@ describe('GET /api/releases/:from/diff/:to?view=operation — the floor of the s
     const snap = (id: number) => ({ release: release(id, `v${id}`), serializer_versions: {}, entities: [], pages: [] });
     const stub = {
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: (id: string) => snap(id === 'v1' ? 1 : 2),
-      getCurrentSnapshot: () => snap(0),
+      getReleaseSnapshot: async (id: string) => snap(id === 'v1' ? 1 : 2),
+      getWorkingTreeSnapshot: async () => snap(0),
       pageRootIds: () => ['pages'],
       getReleaseDiff: async () => ({
         from: { id: 1, name: 'v1' },
@@ -209,8 +295,8 @@ describe('GET /api/releases/:from/diff/:to?view=operation — a section cut by a
     });
     const stub = {
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: (id: string) => snap(id === 'v1' ? 1 : 2),
-      getCurrentSnapshot: () => snap(0),
+      getReleaseSnapshot: async (id: string) => snap(id === 'v1' ? 1 : 2),
+      getWorkingTreeSnapshot: async () => snap(0),
       pageRootIds: () => ['pages'],
       getReleaseDiff: async () => ({
         from: { id: 1, name: 'v1' },
@@ -497,6 +583,8 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
         fakeTagsService,
         fakePagesService,
       );
+      // Wired as project-context wires it — unconditionally, repository or not.
+      bareReleases.setReleaseStore(new ReleaseFileStore(bare, '.claude4spec/releases', { suppress: () => {} }));
       const bareGit = new GitService(bare, [path.join(bare, 'pages')]);
       const bareApp = express()
         .use(express.json())
@@ -506,6 +594,11 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
       expect(noRepo.status).toBe(201);
       expect(noRepo.body).toHaveProperty('gitSync', null);
       expect(fs.existsSync(path.join(bare, '.git'))).toBe(false);
+      // [ac:ac-createrelease-zapisuje-lekki-plik-metada] the metadata file is written whatever the repository state.
+      expect(JSON.parse(fs.readFileSync(path.join(bare, '.claude4spec', 'releases', 'v1.json'), 'utf8'))).toMatchObject({
+        name: 'v1',
+        description: 'first cut',
+      });
     } finally {
       bareDb.close();
       fs.rmSync(bare, { recursive: true, force: true });
@@ -1109,37 +1202,28 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
  * that view but came without it.
  */
 describe('release routes — view=operation (2.1.11)', () => {
-  let db: Database.Database;
+  let rig: GitRig;
   let app: express.Express;
   let releases: ReleaseService;
   // 2.1.8: the operation is handed the `kind: pages` roots only.
   const ROOTS = [{ id: 'pages' }];
 
   beforeEach(async () => {
-    db = new Database(':memory:');
-    runMigrations(db);
-    releases = new ReleaseService(
-      db,
-      fakeHost,
-      fakeVersions,
-      fakeFileVersions,
-      fakeFileSerializer,
-      fakeRawReader,
-      fakeTagsService,
-      fakePagesService,
-    );
-    app = express()
-      .use(express.json())
-      .use('/api/releases', releasesRouter(releases, undefined, undefined, () => ROOTS))
-      .use(errorHandler);
+    // 2.1.111: every release state is read from git — each POST commits its
+    // release (the marker), with a page edit so the reigns differ.
+    rig = gitRig('c4s-rel-view-', () => ROOTS);
+    app = rig.app;
+    releases = rig.releases;
     for (let i = 1; i <= 7; i += 1) {
+      fs.writeFileSync(path.join(rig.cwd, 'pages', `p${i}.md`), `# page ${i}`);
       const res = await request(app).post('/api/releases').send({ name: `v${i}`, description: `release ${i}` });
       expect(res.status).toBe(201);
+      expect(res.body.gitSync).toMatchObject({ status: 'committed' });
     }
   });
 
   afterEach(() => {
-    db.close();
+    rig.close();
   });
 
   it('GET /api/releases?view=operation windows at 5 by default and carries `total` inside `data`', async () => {
@@ -1179,20 +1263,23 @@ describe('release routes — view=operation (2.1.11)', () => {
     const res = await request(app).get('/api/releases/v3/snapshot?view=operation&include=pages');
     expect(res.status).toBe(200);
     expect(res.body.data).toEqual(
-      releaseShowOperation({ releaseService: releases, roots: () => ROOTS }, { releaseName: 'v3', include: ['pages'] }),
+      await releaseShowOperation({ releaseService: releases, roots: () => ROOTS }, { releaseName: 'v3', include: ['pages'] }),
     );
   });
 
   // 2.1.55 — the record no longer contrasts the route with a portable export:
-  // the bundle archive is gone, so the snapshot is read from the version
-  // tables only and carries the plain SpecSnapshot shape, nothing archive-like.
+  // the bundle archive is gone, and the snapshot carries the plain
+  // SpecSnapshot shape, nothing archive-like. 2.1.111: it is read from git —
+  // the files in the commit closing the release's reign.
   it('[entity:get-api-releases-nameorid-snapshot] GET /api/releases/:name/snapshot answers the raw SpecSnapshot by default, { data: release_show } under view=operation, 400 for an operation parameter without the view, 404 for a literal or unknown name', async () => {
     const raw = await request(app).get('/api/releases/v3/snapshot');
     expect(raw.status).toBe(200);
-    // spec-snapshot: exactly the four version-table fields — no envelope, no manifest/bundle field.
+    // spec-snapshot: exactly the four fields — no envelope, no manifest/bundle field.
     expect(Object.keys(raw.body).sort()).toEqual(['entities', 'pages', 'release', 'serializer_versions']);
     expect(raw.body.release.name).toBe('v3');
-    expect(raw.body).toEqual(JSON.parse(JSON.stringify(releases.getReleaseSnapshot(releases.resolveReleaseId('v3')))));
+    expect(raw.body).toEqual(JSON.parse(JSON.stringify(await releases.getReleaseSnapshot(releases.resolveReleaseId('v3')))));
+    // The end of v3's reign: the pages committed up to and including v3, none of the later ones.
+    expect((raw.body.pages as Array<{ path: string }>).map((p) => p.path)).toEqual(['a.md', 'p1.md', 'p2.md', 'p3.md']);
     for (const field of ['data', 'bundleSchemaVersion', 'c4sVersion', 'roots', 'manifest', 'sha256', 'tarGzPath']) {
       expect(raw.body).not.toHaveProperty(field);
     }
@@ -1201,7 +1288,7 @@ describe('release routes — view=operation (2.1.11)', () => {
     const op = await request(app).get('/api/releases/v3/snapshot?view=operation&include=entities&include=pages&limit=2&offset=0');
     expect(op.status).toBe(200);
     expect(op.body.data).toEqual(
-      releaseShowOperation(
+      await releaseShowOperation(
         { releaseService: releases, roots: () => ROOTS },
         { releaseName: 'v3', include: ['entities', 'pages'], limit: 2, offset: 0 },
       ),
@@ -1308,7 +1395,7 @@ describe('release routes — view=operation (2.1.11)', () => {
   });
 
   it('[2.1.23] a release carrying a reserved name is listed, but POST /api/releases/initial/restore is still 404', async () => {
-    db.prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES ('initial', 'initial', 'carried over', 'user', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`).run();
+    rig.db.prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES ('initial', 'initial', 'carried over', 'user', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`).run();
     const list = await request(app).get('/api/releases');
     expect(list.status).toBe(200);
     expect(list.body.releases.map((r: { name: string }) => r.name)).toContain('initial');
@@ -1331,5 +1418,87 @@ describe('release routes — view=operation (2.1.11)', () => {
     const frozen = await request(app).patch('/api/releases/v1').send({ description: 'x' });
     expect(frozen.status).toBe(409);
     expect(frozen.body.error.code).toBe('RELEASE_FROZEN');
+  });
+
+  it('[ac:ac-release-show-dla-wydania-ktorego-plik] [ac:ac-release-diff-dla-wydania-ktorego-plik] [entity:get-api-releases-nameorid-snapshot] a release whose metadata file was never committed has no content: snapshot (both views) and diff (both views) answer 409 RELEASE_CONTENT_UNAVAILABLE — and so does the release before it, whose reign the missing marker closes', async () => {
+    // Created through the service alone: the metadata file is written, no commit runs — no marker.
+    rig.releases.createRelease({ name: 'v8', description: 'never committed' }, 'user');
+    expect(fs.existsSync(path.join(rig.cwd, '.claude4spec', 'releases', 'v8.json'))).toBe(true);
+
+    for (const route of [
+      '/api/releases/v8/snapshot',
+      '/api/releases/v8/snapshot?view=operation',
+      '/api/releases/v7/snapshot',
+      '/api/releases/v8/diff/current',
+      '/api/releases/v8/diff/current?view=operation',
+      '/api/releases/v1/diff/v8',
+      '/api/releases/initial/diff/v8?view=operation',
+      '/api/releases/v7/diff/current',
+    ]) {
+      const res = await request(app).get(route);
+      expect(res.status, route).toBe(409);
+      expect(res.body.error.code, route).toBe('RELEASE_CONTENT_UNAVAILABLE');
+    }
+
+    // The releases whose reigns git can close still answer.
+    expect((await request(app).get('/api/releases/v6/snapshot')).status).toBe(200);
+    expect((await request(app).get('/api/releases/v1/diff/v6?view=operation')).status).toBe(200);
+  });
+
+  it('[ac:ac-release-diff-z-fromreleasename-null-n] [ac:ac-release-show-na-swiezym-klonie-bez-lo] on a fresh clone with an empty local database the diff from the empty state and the snapshot read from git alone', async () => {
+    const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-rel-clone-'));
+    const cloneDb = new Database(':memory:');
+    try {
+      execFileSync('git', ['clone', '-q', rig.cwd, clone]);
+      runMigrations(cloneDb);
+      const pagesDir = path.join(clone, 'pages');
+      const cloneReleases = new ReleaseService(
+        cloneDb,
+        fakeHost,
+        fakeVersions,
+        fakeFileVersions,
+        gitPageSerializer,
+        fakeRawReader,
+        fakeTagsService,
+        fakePagesService,
+        () => null,
+        clone,
+        ['pages'],
+        [pagesDir],
+      );
+      const store = new ReleaseFileStore(clone, '.claude4spec/releases', { suppress: () => {} });
+      cloneReleases.setReleaseStore(store);
+      cloneReleases.setGitService(new GitService(clone, [pagesDir]));
+      // The release rows come from the metadata files the clone carries — the version tables stay empty.
+      for (let i = 1; i <= 7; i += 1) {
+        const data = JSON.parse(fs.readFileSync(path.join(clone, '.claude4spec', 'releases', `v${i}.json`), 'utf8')) as {
+          name: string;
+          slug: string;
+          description: string;
+          createdBy: string;
+          createdAt: string;
+        };
+        cloneDb
+          .prepare('INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(data.name, data.slug, data.description, data.createdBy, data.createdAt);
+      }
+      const cloneApp = express()
+        .use(express.json())
+        .use('/api/releases', releasesRouter(cloneReleases, undefined, undefined, () => ROOTS))
+        .use(errorHandler);
+
+      const initial = await request(cloneApp).get('/api/releases/initial/diff/v2');
+      expect(initial.status).toBe(200);
+      expect(initial.body.from).toBeNull();
+      expect((initial.body.pages as Array<{ path: string }>).map((p) => p.path).sort()).toEqual(['a.md', 'p1.md', 'p2.md']);
+      const show = await request(cloneApp).get('/api/releases/v3/snapshot?view=operation&include=pages');
+      expect(show.status).toBe(200);
+      expect(show.body.data).toEqual(
+        await releaseShowOperation({ releaseService: releases, roots: () => ROOTS }, { releaseName: 'v3', include: ['pages'] }),
+      );
+    } finally {
+      cloneDb.close();
+      fs.rmSync(clone, { recursive: true, force: true });
+    }
   });
 });

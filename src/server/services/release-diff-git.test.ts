@@ -383,7 +383,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     expect(aChange?.added_sections).toEqual([]); // degraded, not a false full-content add
   });
 
-  it('falls back to the SQL path when a release predates git history (no backing file, slug = NULL)', async () => {
+  it('[section:s7554pgt] a release that predates git history (no backing file, slug = NULL) is RELEASE_CONTENT_UNAVAILABLE — no SQLite fallback', async () => {
     const pagesDir = path.join(dir, 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
     const { releaseService } = buildReleaseService(pagesDir);
@@ -397,17 +397,152 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       .prepare(`INSERT INTO spec_release (name, description, created_by, created_at) VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
       .run('legacy-2', 'Second', 'user');
 
-    const delta = await releaseService.getReleaseDiff(
-      Number(info1.lastInsertRowid),
-      Number(info2.lastInsertRowid),
-    );
-    // SQL fallback taken (no entity_version/file_version rows exist for these
-    // ids either) — proves tryGitAnchoredDiff correctly declined on slug=null.
-    expect(delta.entities).toEqual([]);
-    expect(delta.pages).toEqual([]);
+    await expect(
+      releaseService.getReleaseDiff(Number(info1.lastInsertRowid), Number(info2.lastInsertRowid)),
+    ).rejects.toMatchObject({ code: 'RELEASE_CONTENT_UNAVAILABLE', message: expect.stringContaining("'legacy-1'") });
+    await expect(releaseService.getReleaseSnapshot(Number(info2.lastInsertRowid))).rejects.toMatchObject({
+      code: 'RELEASE_CONTENT_UNAVAILABLE',
+    });
   });
 
-  it('falls back to the SQL path when no repository is detected, even if both releases have files', async () => {
+  it('[ac:ac-release-diff-dla-wydania-ktorego-plik][ac:ac-release-show-dla-wydania-ktorego-plik] a release whose file is written but never committed is RELEASE_CONTENT_UNAVAILABLE for diff and snapshot — the refusal names it', async () => {
+    const pagesDir = path.join(dir, 'pages');
+    fs.mkdirSync(pagesDir, { recursive: true });
+    const { releaseService, releaseStore } = buildReleaseService(pagesDir);
+
+    fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A v1');
+    const v1Id = Number(
+      db
+        .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run('v1', 'v1', 'First', 'user', new Date(0).toISOString()).lastInsertRowid,
+    );
+    releaseStore.write('v1', { name: 'v1', slug: 'v1', description: 'First', createdAt: new Date(0).toISOString(), createdBy: 'user', roots: ['pages'] });
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'v1'], dir);
+
+    // v2's file stays uncommitted — a local marker, in no ref's history.
+    fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A v2');
+    const v2Id = Number(
+      db
+        .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run('v2', 'v2', 'Second', 'user', new Date(1).toISOString()).lastInsertRowid,
+    );
+    releaseStore.write('v2', { name: 'v2', slug: 'v2', description: 'Second', createdAt: new Date(1).toISOString(), createdBy: 'user', roots: ['pages'] });
+
+    const refusal = { code: 'RELEASE_CONTENT_UNAVAILABLE', message: expect.stringContaining("'v2'") };
+    await expect(releaseService.getReleaseDiff(v1Id, v2Id)).rejects.toMatchObject(refusal);
+    await expect(releaseService.getReleaseSnapshot(v2Id)).rejects.toMatchObject(refusal);
+    // v1 is frozen: its reign ends right before v2's marker — which is missing.
+    await expect(releaseService.getReleaseSnapshot(v1Id)).rejects.toMatchObject(refusal);
+    await expect(releaseService.getUnreleasedDiff(v1Id)).rejects.toMatchObject(refusal);
+  });
+
+  it('a marker that exists only in a shadow ref (refs/runs/*) does not count — RELEASE_CONTENT_UNAVAILABLE', async () => {
+    const pagesDir = path.join(dir, 'pages');
+    fs.mkdirSync(pagesDir, { recursive: true });
+    const { releaseService, releaseStore } = buildReleaseService(pagesDir);
+
+    fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A v1');
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'base'], dir);
+    await git(['checkout', '-b', 'shadow-work'], dir);
+    releaseStore.write('v1', { name: 'v1', slug: 'v1', description: 'First', createdAt: new Date(0).toISOString(), createdBy: 'user', roots: ['pages'] });
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'v1 in a shadow only'], dir);
+    await git(['update-ref', 'refs/runs/r1', 'HEAD'], dir);
+    await git(['checkout', 'main'], dir);
+    await git(['branch', '-D', 'shadow-work'], dir);
+    // The file is back on disk (uncommitted) so the marker search has a path to look for.
+    releaseStore.write('v1', { name: 'v1', slug: 'v1', description: 'First', createdAt: new Date(0).toISOString(), createdBy: 'user', roots: ['pages'] });
+    const v1Id = Number(
+      db
+        .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run('v1', 'v1', 'First', 'user', new Date(0).toISOString()).lastInsertRowid,
+    );
+
+    await expect(releaseService.getReleaseSnapshot(v1Id)).rejects.toMatchObject({ code: 'RELEASE_CONTENT_UNAVAILABLE' });
+    await expect(releaseService.getReleaseDiff(null, v1Id)).rejects.toMatchObject({ code: 'RELEASE_CONTENT_UNAVAILABLE' });
+  });
+
+  it('[ac:ac-release-show-na-swiezym-klonie-bez-lo][ac:ac-release-diff-z-fromreleasename-null-n] on a fresh clone with an empty local database the snapshot and the initial diff come from git alone', async () => {
+    const pagesDir = path.join(dir, 'pages');
+    const entitiesDir = path.join(dir, '.claude4spec', 'entities');
+    fs.mkdirSync(pagesDir, { recursive: true });
+    fs.mkdirSync(path.join(entitiesDir, 'dto'), { recursive: true });
+    const { releaseService, releaseStore } = buildReleaseService(pagesDir);
+    releaseService.setReleaseFlagRootDirs([pagesDir, entitiesDir]);
+    // Only the `dto` type is active here; the entity store parses `<type>/<slug>.json`.
+    const host = {
+      getEntity: () => null,
+      listEntities: () => [{ type: 'dto', payloadVersion: 1 }],
+      diff: (_type: string, a: unknown, b: unknown) =>
+        JSON.stringify(a) === JSON.stringify(b)
+          ? { op: 'noop' }
+          : { op: a === null ? 'created' : b === null ? 'deleted' : 'updated', changes: [] },
+    } as unknown as PluginHost;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (releaseService as any).host = host;
+    releaseService.setEntityStore({
+      root: entitiesDir,
+      parseRelPath: (rel: string) => {
+        const m = /^([^/]+)\/([^/]+)\.json$/.exec(rel);
+        return m ? { type: m[1]!, slug: m[2]! } : null;
+      },
+    } as unknown as import('./entity-store.js').EntityStore);
+
+    fs.writeFileSync(path.join(pagesDir, 'a.md'), '# A\n\nA v1\n');
+    fs.writeFileSync(
+      path.join(entitiesDir, 'dto', 'user.json'),
+      JSON.stringify({ slug: 'user', name: 'User', payloadVersion: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' }),
+    );
+    releaseStore.write('v1', { name: 'v1', slug: 'v1', description: 'First', createdAt: new Date(0).toISOString(), createdBy: 'user', roots: ['pages'] });
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'v1'], dir);
+    // Changes after the release, committed into its reign — and one left uncommitted.
+    fs.writeFileSync(path.join(pagesDir, 'b.md'), 'B v1');
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'terminal commit inside the reign of v1'], dir);
+    fs.writeFileSync(path.join(pagesDir, 'c.md'), 'C uncommitted');
+
+    // The cache row only — no entity_version / file_version rows at all.
+    const v1Id = Number(
+      db
+        .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+        .run('v1', 'v1', 'First', 'user', new Date(0).toISOString()).lastInsertRowid,
+    );
+    expect((db.prepare(`SELECT COUNT(*) AS n FROM file_version`).get() as { n: number }).n).toBe(0);
+    expect((db.prepare(`SELECT COUNT(*) AS n FROM entity_version`).get() as { n: number }).n).toBe(0);
+
+    const snap = await releaseService.getReleaseSnapshot(v1Id);
+    expect(snap.release.name).toBe('v1');
+    // v1 is the latest: its reign runs to HEAD — a.md and b.md, never the uncommitted c.md.
+    expect(snap.pages.map((p) => p.path)).toEqual(['a.md', 'b.md']);
+    expect(snap.pages.every((p) => p.op === 'create')).toBe(true);
+    expect((snap.pages[0]!.data as { content: string }).content).toBe('# A\n\nA v1\n');
+    expect(snap.entities).toEqual([
+      expect.objectContaining({ type: 'dto', slug: 'user', op: 'create', data: expect.objectContaining({ name: 'User' }) }),
+    ]);
+    expect(snap.entities[0]!.data).not.toHaveProperty('payloadVersion');
+    expect(snap.serializer_versions).toMatchObject({ dto: '1' });
+
+    const initial = await releaseService.getReleaseDiff(null, v1Id);
+    expect(initial.from).toBeNull();
+    expect(initial.to).toEqual({ id: v1Id, name: 'v1' });
+    expect(initial.pages.map((p) => [p.path, p.op])).toEqual([
+      ['a.md', 'created'],
+      ['b.md', 'created'],
+    ]);
+    expect(initial.entities.map((e) => [e.type, e.slug, e.op])).toEqual([['dto', 'user', 'created']]);
+
+    // The working tree is the current state: c.md is there, read off disk.
+    const current = await releaseService.getWorkingTreeSnapshot();
+    expect(current.release.name).toBe('current');
+    expect(current.pages.map((p) => p.path)).toEqual(['a.md', 'b.md', 'c.md']);
+    const unreleased = await releaseService.getUnreleasedDiff(v1Id);
+    expect(unreleased.pages.map((p) => [p.path, p.op])).toEqual([['c.md', 'created']]);
+  });
+
+  it('[section:s7554pgt] no repository detected — the markers cannot resolve, so the diff is RELEASE_CONTENT_UNAVAILABLE, even if both releases have files', async () => {
     const pagesDir = path.join(dir, 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
     // M28: the gate is the detected repository, not `git.enabled` — drop the
@@ -439,26 +574,22 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       roots: ['pages'],
     });
 
-    const delta = await releaseService.getReleaseDiff(
-      Number(info1.lastInsertRowid),
-      Number(info2.lastInsertRowid),
-    );
-    expect(delta.entities).toEqual([]);
-    expect(delta.pages).toEqual([]);
+    await expect(
+      releaseService.getReleaseDiff(Number(info1.lastInsertRowid), Number(info2.lastInsertRowid)),
+    ).rejects.toMatchObject({ code: 'RELEASE_CONTENT_UNAVAILABLE' });
   });
 
-  // 0.1.118 code-review fix: two adjacent releases whose identity files land
-  // in the SAME commit (e.g. a rename that skipped a commit — B3 — followed
-  // by a later release whose commit swept up both the pending rename and the
-  // new file) used to make tryGitAnchoredDiff resolve shaA === shaB, call
-  // diffRefs(sha, sha, ...) (trivially {files: []}), and accept that
-  // non-null-but-empty result as "no changes" — silently hiding any real
-  // content differences. It must now decline (return null) so the caller
-  // falls back to the SQL path instead.
-  it('declines (falls back to SQL) when both releases resolve to the SAME commit, instead of returning a falsely-empty diff', async () => {
+  // 2.1.111 (M17 `x6t0b4q4`, M28 `n4itjpu6`): two adjacent releases whose
+  // identity files land in the SAME commit share one marker. There is no
+  // fallback any more: the diff is computed from git and is approximate —
+  // here empty, since v1's reign ends right before the shared marker.
+  it('a marker shared by two releases gives an approximate diff from git — not a fallback, not an error', async () => {
     const pagesDir = path.join(dir, 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
     const { releaseService, releaseStore } = buildReleaseService(pagesDir);
+    // A base commit, so the shared marker has a parent (`M~1`).
+    await git(['add', '.'], dir);
+    await git(['commit', '-m', 'base'], dir);
 
     // Both release-identity files AND a real content change land in one commit.
     fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A v1');
@@ -490,15 +621,12 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     const v1Id = Number(info1.lastInsertRowid);
     const v2Id = Number(info2.lastInsertRowid);
 
-    const fromRow = db.prepare(`SELECT * FROM spec_release WHERE id = ?`).get(v1Id);
-    const toRow = db.prepare(`SELECT * FROM spec_release WHERE id = ?`).get(v2Id);
-
-    // White-box: exercise the private branch-selection method directly so
-    // this test is precise about WHAT declined, independent of whatever the
-    // (here, data-free) SQL fallback happens to compute.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const gitDelta = await (releaseService as any).tryGitAnchoredDiff(fromRow, toRow);
-    expect(gitDelta).toBeNull();
+    const delta = await releaseService.getReleaseDiff(v1Id, v2Id);
+    expect(delta.from).toEqual({ id: v1Id, name: 'v1' });
+    expect(delta.to).toEqual({ id: v2Id, name: 'v2' });
+    // v1's reign closes at the shared marker's parent (the base commit), v2
+    // runs to HEAD: a.md is created between them.
+    expect(delta.pages.map((p) => [p.path, p.op])).toEqual([['a.md', 'created']]);
   });
 
   // M17 defect (brief 0-1-123-to-next.md): when the `pages` root is configured
@@ -609,13 +737,11 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
   /**
    * 0.2.102 — the `paths` filter on the git track: each element becomes the
    * pathspec `<root.dir>/<relPath>`, and the pages that come back carry their
-   * `rootId`. The SQLite track answers the same filter over the same history
-   * with the same page set — the invariant binding the two.
+   * `rootId`. 2.1.111: git is the only track — the version tables play no part.
    */
-  describe('`paths` filter — git track, and parity with the SQLite track', () => {
+  describe('`paths` filter — git track', () => {
     async function seedTwoRoots(): Promise<{
       releaseService: ReleaseService;
-      sqlOnly: ReleaseService;
       v1Id: number;
       v2Id: number;
     }> {
@@ -627,22 +753,6 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
         ['pages', 'plugins'],
         [pagesDir, pluginsDir],
       );
-      // No git service: the same history answered from `file_version` alone.
-      const sqlOnly = new ReleaseService(
-        db,
-        fakeHost,
-        fakeVersions,
-        fakeFileVersions,
-        fakeFileSerializer,
-        fakeRawReader,
-        fakeTagsService,
-        fakePagesService,
-        () => null,
-        dir,
-        ['pages', 'plugins'],
-        [pagesDir, pluginsDir],
-      );
-
       const files: Record<string, [string, string | null]> = {
         // key `<rootId>/<relPath>` → [v1 content, v2 content (null = deleted)]
         'pages/a.md': ['# A\n\nold\n', '# A\n\nnew\n'],
@@ -651,21 +761,6 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
         'pages/same.md': ['# Same\n\nsteady\n', '# Same\n\nsteady\n'],
       };
       const abs = (key: string): string => path.join(dir, key);
-      const insertVersion = (key: string, version: number, content: string | null, releaseId: number): void => {
-        const [rootId, ...rest] = key.split('/');
-        const relPath = rest.join('/');
-        db.prepare(
-          `INSERT INTO file_version (path, version, data, serializer_version, op, release_id, changed_by, rootId)
-           VALUES (?, ?, ?, 'v1', ?, ?, 'user', ?)`,
-        ).run(
-          relPath,
-          version,
-          content === null ? 'null' : JSON.stringify(fakeFileSerializer.snapshotFromContent(relPath, content)),
-          content === null ? 'delete' : version === 1 ? 'create' : 'update',
-          releaseId,
-          rootId,
-        );
-      };
       const cut = async (name: string, when: number): Promise<number> => {
         const id = Number(
           db
@@ -685,7 +780,6 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
 
       for (const [key, [v1]] of Object.entries(files)) fs.writeFileSync(abs(key), v1);
       const v1Id = await cut('v1', 0);
-      for (const [key, [v1]] of Object.entries(files)) insertVersion(key, 1, v1, v1Id);
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'v1'], dir);
 
@@ -694,12 +788,9 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
         else fs.writeFileSync(abs(key), v2);
       }
       const v2Id = await cut('v2', 1);
-      for (const [key, [v1, v2]] of Object.entries(files)) {
-        if (v2 !== v1) insertVersion(key, 2, v2, v2Id);
-      }
       await git(['add', '-A'], dir);
       await git(['commit', '-m', 'v2'], dir);
-      return { releaseService, sqlOnly, v1Id, v2Id };
+      return { releaseService, v1Id, v2Id };
     }
 
     const ids = (pages: Array<{ rootId: string; path: string; op: string }>): string[] =>
@@ -723,23 +814,18 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       expect(delta.pages).toEqual([]);
     });
 
-    it('both tracks give the same page set for the same filter', async () => {
-      const { releaseService, sqlOnly, v1Id, v2Id } = await seedTwoRoots();
-      const filters = [
-        undefined,
-        { roots: ['plugins'] },
-        { paths: ['pages/a.md'] },
-        { paths: ['pages/b.md', 'plugins/a.md'] },
-        { paths: ['pages/same.md'] },
+    it('each filter narrows the page set read from git — with no version rows at all', async () => {
+      const { releaseService, v1Id, v2Id } = await seedTwoRoots();
+      expect((db.prepare('SELECT COUNT(*) AS n FROM file_version').get() as { n: number }).n).toBe(0);
+      const cases: Array<[Parameters<ReleaseService['getReleaseDiff']>[2], string[]]> = [
+        [{ roots: ['plugins'] }, ['plugins/a.md:modified']],
+        [{ paths: ['pages/a.md'] }, ['pages/a.md:modified']],
+        [{ paths: ['pages/b.md', 'plugins/a.md'] }, ['pages/b.md:deleted', 'plugins/a.md:modified']],
+        [{ paths: ['pages/same.md'] }, []],
       ];
-      for (const opts of filters) {
-        const viaGit = ids((await releaseService.getReleaseDiff(v1Id, v2Id, opts)).pages);
-        const viaSql = ids((await sqlOnly.getReleaseDiff(v1Id, v2Id, opts)).pages);
-        expect(viaGit, JSON.stringify(opts)).toEqual(viaSql);
+      for (const [opts, expected] of cases) {
+        expect(ids((await releaseService.getReleaseDiff(v1Id, v2Id, opts)).pages), JSON.stringify(opts)).toEqual(expected);
       }
-      // …and the git track really ran: with the version table emptied, the SQL
-      // fallback would answer nothing, yet the git-backed service still sees it all.
-      db.prepare('DELETE FROM file_version').run();
       expect(ids((await releaseService.getReleaseDiff(v1Id, v2Id, { paths: ['pages/b.md'] })).pages)).toEqual([
         'pages/b.md:deleted',
       ]);
@@ -807,21 +893,31 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     it('2.1.4: the successor comes from the release AXIS — a pulled-in release with a higher id but an older created_at is not the latest\'s successor', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
-      const { releaseService } = buildReleaseService(pagesDir);
+      const { releaseService, releaseStore } = buildReleaseService(pagesDir);
       const insert = db.prepare(
         `INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, 'user', ?)`,
       );
+      const file = (name: string, createdAt: string) =>
+        releaseStore.write(name, { name, slug: name, description: name, createdAt, createdBy: 'user', roots: ['pages'] });
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'base'], dir);
       insert.run('local', 'local', 'Local', '2026-07-09T10:00:00.000Z');
+      file('local', '2026-07-09T10:00:00.000Z');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'local'], dir);
+      const localMarker = (await git(['rev-parse', 'HEAD'], dir)).trim();
       // Pulled in through git afterwards: higher id, but created before `local`.
       insert.run('pulled', 'pulled', 'Pulled', '2026-07-01T10:00:00.000Z');
+      file('pulled', '2026-07-01T10:00:00.000Z');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'pulled'], dir);
       const row = (name: string) => db.prepare(`SELECT * FROM spec_release WHERE name = ?`).get(name);
       const reign = (r: unknown) =>
-        (releaseService as unknown as { resolveReignRef(r: unknown): Promise<string | null> }).resolveReignRef(r);
+        (releaseService as unknown as { resolveReignRef(r: unknown): Promise<string> }).resolveReignRef(r);
       // `local` is the latest on the axis — its reign runs to HEAD, whatever ids say.
       expect(await reign(row('local'))).toBe('HEAD');
-      // `pulled` has `local` as successor; `local` has no marker commit here, so
-      // the git track declines (null) rather than answering HEAD.
-      expect(await reign(row('pulled'))).toBeNull();
+      // `pulled` has `local` as successor: its reign closes right before local's marker.
+      expect(await reign(row('pulled'))).toBe(`${localMarker}~1`);
     });
 
     it('an implicit plain `git commit` between two release markers is absorbed into the OLDER release\'s reign, not left out', async () => {

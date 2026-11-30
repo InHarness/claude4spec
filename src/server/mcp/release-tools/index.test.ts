@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { ReleaseService } from '../../services/release.js';
 import { ReleaseFileStore } from '../../services/release-store.js';
 import { ReleaseIndexerService } from '../../services/release-indexer.js';
 import type { SelfWriteSuppressor } from '../../fs/sources.js';
-import type { GitService } from '../../services/git.js';
+import { GitService as RealGitService, type GitService } from '../../services/git.js';
 import type { WsEmitter } from '../../ws/project-emitter.js';
 import type { RawDelta, FileDiff, SpecSnapshot } from '../../../shared/entities.js';
 import { runMigrations } from '../../db/migrate.js';
@@ -108,7 +109,7 @@ interface Calls {
   getUnreleasedDiff: unknown[];
   unreleasedOpts: unknown[];
   getReleaseSnapshot: unknown[];
-  getCurrentSnapshot: number;
+  getWorkingTreeSnapshot: number;
 }
 
 function harness() {
@@ -118,7 +119,7 @@ function harness() {
     getUnreleasedDiff: [],
     unreleasedOpts: [],
     getReleaseSnapshot: [],
-    getCurrentSnapshot: 0,
+    getWorkingTreeSnapshot: 0,
   };
   const releaseService = {
     getReleaseDiff: async (from: unknown, to: unknown, opts: unknown) => {
@@ -134,7 +135,8 @@ function harness() {
     // 2.1.11: the operation resolves each name to an id before the id-taking
     // readers run. The stand-in id IS the name, so the recorded calls read as names.
     resolveReleaseId: (name: string) => name,
-    getReleaseSnapshot: (releaseId: unknown) => {
+    // 2.1.111: both state readers are async — they read from git.
+    getReleaseSnapshot: async (releaseId: unknown) => {
       calls.getReleaseSnapshot.push(releaseId);
       // A DATABASE THAT ALREADY HOLDS a release called `current` — the shadowing
       // case the resolution order exists to rule out.
@@ -142,8 +144,9 @@ function harness() {
         ? { ...V1_SNAPSHOT, release: release(9, 'current') }
         : V1_SNAPSHOT;
     },
-    getCurrentSnapshot: () => {
-      calls.getCurrentSnapshot += 1;
+    // `current` is the uncommitted working tree, read from git (2.1.111).
+    getWorkingTreeSnapshot: async () => {
+      calls.getWorkingTreeSnapshot += 1;
       return CURRENT_SNAPSHOT;
     },
   } as unknown as ReleaseService;
@@ -175,7 +178,7 @@ describe('release_diff — the "current" branch', () => {
     expect(res.isError).toBe(false);
     expect(calls.getUnreleasedDiff).toEqual(['v1']);
     expect(calls.getReleaseDiff).toEqual([]);
-    expect(calls.getCurrentSnapshot).toBe(1);
+    expect(calls.getWorkingTreeSnapshot).toBe(1);
   });
 
   /**
@@ -442,8 +445,8 @@ describe('release_diff — the floor of the section ladder (2.1.78)', () => {
     const releaseService = {
       getReleaseDiff: async () => ({ from: { id: 1, name: 'v1' }, to: { id: 2, name: 'v2' }, entities: [], pages: [big] }),
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: () => V1_SNAPSHOT,
-      getCurrentSnapshot: () => CURRENT_SNAPSHOT,
+      getReleaseSnapshot: async () => V1_SNAPSHOT,
+      getWorkingTreeSnapshot: async () => CURRENT_SNAPSHOT,
     } as unknown as ReleaseService;
     const server = createReleaseToolsServer({
       releaseService,
@@ -499,8 +502,8 @@ describe('release_diff — a section cut by a budget shared with entity rows (2.
         pages: [big],
       }),
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: (name: string) => withEntity(name),
-      getCurrentSnapshot: () => CURRENT_SNAPSHOT,
+      getReleaseSnapshot: async (name: string) => withEntity(name),
+      getWorkingTreeSnapshot: async () => CURRENT_SNAPSHOT,
     } as unknown as ReleaseService;
     const server = createReleaseToolsServer({
       releaseService,
@@ -671,22 +674,56 @@ describe('release_diff — 2.1.11 `slugs` filter', () => {
  * A real `ReleaseService` over an in-memory database, for the record tests of the
  * writers and the list: what the records' `logic` states (trim, refusal codes,
  * actor `agent`, the assignment, camelCase counters, `gitSync`, the order of the
- * release axis) is the service's, reached through the tool. The git service and
- * the emitter are spies.
+ * release axis) is the service's, reached through the tool. The git service the
+ * TOOLS call (commit-on-release, pull) and the emitter are spies.
+ *
+ * 2.1.111: a release's content is read from git alone, so a test that reads one
+ * (`release_show`, `release_diff`) asks for `repo: true` — a real repository
+ * with a `pages` root, the metadata store and a real GitService wired into the
+ * SERVICE; `commitAll` commits the working tree (a release file committed is
+ * the release's marker).
  */
-function liveHarness(opts: { commit?: unknown; pull?: unknown } = {}) {
+function liveHarness(opts: { commit?: unknown; pull?: unknown; repo?: boolean } = {}) {
   const db = new Database(':memory:');
   runMigrations(db);
+  const cwd = opts.repo ? fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-release-tools-live-')) : null;
+  const run = (...args: string[]) => execFileSync('git', args, { cwd: cwd!, encoding: 'utf8' });
+  const pagesDir = cwd ? path.join(cwd, 'pages') : null;
+  if (cwd && pagesDir) {
+    run('init', '-q', '-b', 'main');
+    run('config', 'user.email', 'test@example.com');
+    run('config', 'user.name', 'Test');
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify({ $schemaVersion: 4, name: 'p' }));
+    fs.mkdirSync(pagesDir, { recursive: true });
+    fs.writeFileSync(path.join(pagesDir, 'a.md'), '# a');
+    run('add', '-A');
+    run('commit', '-q', '-m', 'seed');
+  }
   const releaseService = new ReleaseService(
     db,
     { getEntity: () => null, listEntities: () => [] } as unknown as PluginHost,
     {} as unknown as VersionService,
     { assignToRelease: () => {} } as unknown as FileVersionService,
-    { version: 'v1' } as unknown as FileSerializer,
+    { version: 'v1', snapshotFromContent: (_p: string, content: string) => ({ content }) } as unknown as FileSerializer,
     {} as unknown as RawEntityReader,
     {} as unknown as TagsService,
     {} as unknown as PagesService,
+    () => null,
+    cwd ?? process.cwd(),
+    cwd ? ['pages'] : [],
+    pagesDir ? [pagesDir] : [],
   );
+  const store = cwd ? new ReleaseFileStore(cwd, '.claude4spec/releases', { suppress: () => {} }) : null;
+  store?.ensureRoot();
+  if (store) releaseService.setReleaseStore(store);
+  const commitAll = (message: string) => {
+    run('add', '-A');
+    run('commit', '-q', '--allow-empty', '-m', message);
+  };
+  const cleanup = () => {
+    if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
+  };
   const gitCalls: Array<{ kind: string; releaseId: number }> = [];
   const gitService = {
     commitOnRelease: async (r: { id: number }) => {
@@ -698,7 +735,8 @@ function liveHarness(opts: { commit?: unknown; pull?: unknown } = {}) {
       return opts.pull === undefined ? { status: 'committed', branch: 'main' } : opts.pull;
     },
   } as unknown as GitService;
-  releaseService.setGitService(gitService);
+  // The service reads release states through a real GitService when there is a repository.
+  releaseService.setGitService(cwd && pagesDir ? new RealGitService(cwd, [pagesDir]) : gitService);
   const broadcasts: Array<Record<string, unknown>> = [];
   const server = createReleaseToolsServer({
     releaseService,
@@ -717,7 +755,7 @@ function liveHarness(opts: { commit?: unknown; pull?: unknown } = {}) {
       .run(slug);
   const releaseIdOf = (slug: string) =>
     (db.prepare(`SELECT release_id AS r FROM entity_version WHERE entity_slug = ?`).get(slug) as { r: number | null }).r;
-  return { db, releaseService, server, call, gitCalls, broadcasts, unreleased, releaseIdOf };
+  return { db, releaseService, server, call, gitCalls, broadcasts, unreleased, releaseIdOf, cwd, store, commitAll, cleanup };
 }
 
 const toolOf = (name: string) =>
@@ -772,12 +810,21 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     expect((h.db.prepare('SELECT COUNT(*) AS n FROM spec_release').get() as { n: number }).n).toBe(1);
   });
 
-  it('[entity:release-tools-release-create] gitSync is null when the commit did not run (git off, no repository)', async () => {
-    const h = liveHarness({ commit: null });
-    const res = await h.call('release_create', { name: 'v1', description: 'first' });
-    expect(res.isError).toBe(false);
-    expect(res.body.gitSync).toBeNull();
-    expect(res.body.countBreakdown).toEqual({ entities: {}, pages: 0, total: 0 });
+  it('[entity:release-tools-release-create] [ac:ac-createrelease-zapisuje-lekki-plik-metada] gitSync is null when the commit did not run (no detected repository) — and the metadata file is written all the same', async () => {
+    const h = liveHarness({ commit: null, repo: true });
+    try {
+      const res = await h.call('release_create', { name: 'v1', description: 'first' });
+      expect(res.isError).toBe(false);
+      expect(res.body.gitSync).toBeNull();
+      expect(res.body.countBreakdown).toEqual({ entities: {}, pages: 0, total: 0 });
+      expect(JSON.parse(fs.readFileSync(path.join(h.cwd!, '.claude4spec', 'releases', 'v1.json'), 'utf8'))).toMatchObject({
+        name: 'v1',
+        description: 'first',
+        createdBy: 'agent',
+      });
+    } finally {
+      h.cleanup();
+    }
   });
 
   it('[entity:release-tools-release-list] release_list: optional limit / offset as the record states them, no hints; default window 5 from 0 with no upper bound, newest first by created_at then id, `{ releases, total }` with total before the window, negative → INVALID_PAGINATION', async () => {
@@ -903,25 +950,39 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
   });
 
   it('[entity:release-tools-release-show] release_show: the release details of a release that accepted a shadow carry `accepted_shadow` `{ id, tipSha }` (a live release created by the acceptance variant)', async () => {
-    const h = liveHarness();
-    const tip = '9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345';
-    h.db
-      .prepare(
-        `INSERT INTO spec_release (name, slug, description, created_by, created_at, accepted_shadow_id, accepted_shadow_sha)
-         VALUES ('accepted', 'accepted', 'from a shadow', 'user', ?, 'run-42/spec', ?)`,
-      )
-      .run('2026-08-02T00:00:00.000Z', tip);
+    const h = liveHarness({ repo: true });
+    try {
+      const tip = '9f2c4e7a1b3d5f60718293a4b5c6d7e8f9012345';
+      h.db
+        .prepare(
+          `INSERT INTO spec_release (name, slug, description, created_by, created_at, accepted_shadow_id, accepted_shadow_sha)
+           VALUES ('accepted', 'accepted', 'from a shadow', 'user', ?, 'run-42/spec', ?)`,
+        )
+        .run('2026-08-02T00:00:00.000Z', tip);
+      // 2.1.111: its content comes from git — the committed release file is its marker.
+      h.store!.write('accepted', {
+        name: 'accepted',
+        slug: 'accepted',
+        description: 'from a shadow',
+        createdAt: '2026-08-02T00:00:00.000Z',
+        createdBy: 'user',
+        roots: ['pages'],
+      });
+      h.commitAll('accepted');
 
-    const res = await h.call('release_show', { releaseName: 'accepted' });
-    expect(res.isError).toBe(false);
-    expect(res.body.release).toEqual({
-      id: expect.any(Number),
-      name: 'accepted',
-      description: 'from a shadow',
-      created_by: 'user',
-      created_at: '2026-08-02T00:00:00.000Z',
-      accepted_shadow: { id: 'run-42/spec', tipSha: tip },
-    });
+      const res = await h.call('release_show', { releaseName: 'accepted' });
+      expect(res.isError).toBe(false);
+      expect(res.body.release).toEqual({
+        id: expect.any(Number),
+        name: 'accepted',
+        description: 'from a shadow',
+        created_by: 'user',
+        created_at: '2026-08-02T00:00:00.000Z',
+        accepted_shadow: { id: 'run-42/spec', tipSha: tip },
+      });
+    } finally {
+      h.cleanup();
+    }
   });
 
   it('[ac:ac-release-show-z-liczba-w-releasename-j] release_show with a number in `releaseName` is refused by the input-schema validation (a digit STRING is a name and passes)', () => {
@@ -935,13 +996,19 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
   });
 
   it('[ac:ac-release-show-z-releasename-initial-je] release_show with `releaseName: "initial"` is refused with RELEASE_NOT_FOUND', async () => {
-    const h = liveHarness();
-    await h.call('release_create', { name: 'v1', description: 'first' });
-    const r = await h.call('release_show', { releaseName: 'initial' });
-    expect(r.isError).toBe(true);
-    expect(r.body.code).toBe('RELEASE_NOT_FOUND');
-    // The real release next to it is addressable — the refusal is the literal's.
-    expect((await h.call('release_show', { releaseName: 'v1' })).isError).toBe(false);
+    const h = liveHarness({ repo: true });
+    try {
+      await h.call('release_create', { name: 'v1', description: 'first' });
+      // The tools' commit hook is a spy here: commit the release file — its marker.
+      h.commitAll('v1');
+      const r = await h.call('release_show', { releaseName: 'initial' });
+      expect(r.isError).toBe(true);
+      expect(r.body.code).toBe('RELEASE_NOT_FOUND');
+      // The real release next to it is addressable — the refusal is the literal's.
+      expect((await h.call('release_show', { releaseName: 'v1' })).isError).toBe(false);
+    } finally {
+      h.cleanup();
+    }
   });
 
   describe('a release file in the `releases` root carrying a reserved name', () => {

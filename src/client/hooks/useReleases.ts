@@ -15,6 +15,7 @@ import {
 import { GIT_SHADOWS_KEY } from '../lib/git-ws.js';
 import { useGitOpsStore } from '../state/gitOps.js';
 import { ApiError } from '../lib/api-core.js';
+import { isReleaseContentUnavailable } from '../lib/release-content.js';
 import { beginOwnReleaseWrite } from '../lib/own-writes.js';
 
 /**
@@ -102,6 +103,14 @@ export function useUnreleasedCount(opts: { refetchOnMount?: boolean } = {}): { d
   return { data };
 }
 
+/**
+ * Retry a release read, except after a `RELEASE_CONTENT_UNAVAILABLE` answer —
+ * a state of the data (2.1.111, M17 `s7554pgt`), not a transient failure.
+ */
+function retryUnlessContentUnavailable(failureCount: number, err: unknown): boolean {
+  return !isReleaseContentUnavailable(err) && failureCount < 3;
+}
+
 export function useReleaseDiff(
   from: string | null | undefined,
   to: string | undefined,
@@ -114,6 +123,7 @@ export function useReleaseDiff(
     ],
     queryFn: () => releasesApi.diff(from as string | null, to!),
     enabled: to != null && (from === null || (from !== undefined && from !== to)),
+    retry: retryUnlessContentUnavailable,
   });
 }
 
@@ -297,6 +307,7 @@ export function useReleaseSnapshot(name: string | undefined) {
     queryKey: ['release-snapshot', name ?? ''],
     queryFn: () => releasesApi.snapshot(name!),
     enabled: name != null && name.length > 0,
+    retry: retryUnlessContentUnavailable,
   });
 }
 

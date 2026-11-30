@@ -62,8 +62,10 @@ export function releasesRouter(
         // M28: best-effort git commit AFTER the release is persisted. Non-fatal —
         // gitSync rides this synchronous response and never blocks release
         // creation. 2.1.14 (M17 hybasevj): `null` when the `commitOnRelease` gate
-        // did not let it through (git off, no repo, detached/unborn HEAD in
-        // `current` mode); the UI reacts only to `status: 'error'`.
+        // did not let it through (no detected repository, detached/unborn HEAD
+        // in `current` mode — 2.1.111: no config switch gates it); the UI reacts
+        // only to `status: 'error'`. The metadata file was written by
+        // `createRelease` above whatever the repository state.
         const gitSync = gitService ? await gitService.commitOnRelease(release) : null;
         return { ...release, gitSync };
       });
@@ -102,8 +104,10 @@ export function releasesRouter(
       // ReleaseService.updateRelease's doc comment); gitSync rides this
       // response. 2.1.14 (M17 mbjdcls0): unlike `POST /api/releases`, it is
       // `null` ONLY when no pull ran (`assignUnreleased` not `true`, or no
-      // GitService wired) — git off / no repo / detached HEAD answer
-      // `commitPull`'s `{ status: 'skipped' }`. 2.1.55 (M17 18dkumzo): no
+      // GitService wired) — no detected repository / detached HEAD answer
+      // `commitPull`'s `{ status: 'skipped' }`. 2.1.111: with a detected
+      // repository on a branch the pull always commits the working tree — no
+      // config switch gates it. 2.1.55 (M17 18dkumzo): no
       // `gitPush` here — pulling into the latest release never pushes.
       const release = await releases.updateRelease({
         releaseName: releaseNameParam(req.params.name),
@@ -121,13 +125,14 @@ export function releasesRouter(
   /**
    * Internal-only consumer: konsumowane wyłącznie przez stronę release detail
    * (UI L5) do renderowania kart `single_element` w stanie `from` dla deleted
-   * entities. Projekcja domyślna to surowy SpecSnapshot z tabel wersji;
-   * `view=operation` zwraca payload `release_show` w `{ data }`.
+   * entities. Projekcja domyślna to surowy SpecSnapshot czytany z gita (koniec
+   * reign wydania, 2.1.111); `view=operation` zwraca payload `release_show` w
+   * `{ data }`. Wydanie bez commita-markera ⇒ 409 RELEASE_CONTENT_UNAVAILABLE.
    */
-  router.get('/:name/snapshot', (req, res, next) => {
+  router.get('/:name/snapshot', async (req, res, next) => {
     try {
       if (readView(req, SHOW_PARAMS)) {
-        const data = releaseShowOperation(opDeps, {
+        const data = await releaseShowOperation(opDeps, {
           releaseName: releaseNameParam(req.params.name),
           include: listParam(req, 'include') as IncludeFilter[] | undefined,
           entityTypes: listParam(req, 'entityTypes'),
@@ -137,7 +142,7 @@ export function releasesRouter(
         res.json({ data });
         return;
       }
-      const snap = releases.getReleaseSnapshot(releases.resolveReleaseId(releaseNameParam(req.params.name)));
+      const snap = await releases.getReleaseSnapshot(releases.resolveReleaseId(releaseNameParam(req.params.name)));
       res.json(snap);
     } catch (err) {
       next(err);

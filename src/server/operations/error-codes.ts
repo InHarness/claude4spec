@@ -88,6 +88,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   RELEASE_DESCRIPTION_TOO_LONG: 400,
   RELEASE_FROZEN: 409,
   RELEASE_NAME_RESERVED: 400,
+  /**
+   * 2.1.111 (M17 `s7554pgt`) — `release_diff` / `release_show` on a release
+   * whose content git cannot give: its marker (or the marker of the successor
+   * the reign model needs) is in the history of no ref outside the shadow
+   * namespace. A state of the data, not a bad request — hence 409.
+   */
+  RELEASE_CONTENT_UNAVAILABLE: 409,
   NOT_IMPLEMENTED: 501,
   // M21 Briefs
   BRIEF_SAME_RELEASE: 400,
