@@ -2408,7 +2408,7 @@ export class GitService {
   // publishing one file, the workspace home relative to the repository root ---
 
   /**
-   * The gate shared by `checkPathOnUpstream` and `publishFile`:
+   * The gate shared by `checkPathOnUpstream`, `publishFile` and `publishBranch`:
    * `config.git.enabled`, a detected repository and a named branch (else
    * `skipped`), then the branch's upstream (else `no-upstream`). Never throws.
    */
@@ -2600,9 +2600,81 @@ export class GitService {
   }
 
   /**
+   * 2.1.109 (M28 qq85qs6g): push the current branch to its upstream WITHOUT a
+   * commit — so work on another machine sees the same HEAD as here. The index
+   * and the working tree are never touched: uncommitted changes do not reach
+   * the upstream. Gate as `publishFile` (the release commit's gate in mode
+   * `current`, no push switches) → `skipped`; no upstream → `no-upstream`.
+   * The branch and its state against the upstream are read under the
+   * repository lock; a taken lock → `busy` without waiting (an agent turn does
+   * not block it — the turn itself calls it). A branch not ahead of its
+   * upstream → `nothing-to-publish`. The push runs after the lock is released,
+   * non-interactive and time-limited (as `push()`). Success → `published`
+   * with the pushed HEAD's `sha` and the branch. A failed push —
+   * non-fast-forward rejection (`recovery.kind: 'non-fast-forward'`), missing
+   * credentials, network — is `error`; no `sync()` follows, the local commits
+   * stay ahead of the upstream. Never throws.
+   */
+  async publishBranch(): Promise<GitPublishResult> {
+    try {
+      const gate = await this.upstreamGate();
+      if ('refusal' in gate) return { status: gate.refusal };
+      const { root } = gate;
+
+      type ReadStep =
+        | { branch: string; sha: string; ahead: number | null }
+        | { refusal: 'skipped' | 'no-upstream' }
+        | { error: GitPublishResult };
+      const run = lockForKey(root).tryRun(async (): Promise<ReadStep> => {
+        try {
+          // Read again under the lock: the branch may have moved since the gate.
+          const branch = await this.currentBranch(root);
+          if (!branch) return { refusal: 'skipped' };
+          if (!(await this.branchUpstream(root, branch))) return { refusal: 'no-upstream' };
+          const sha = (await this.git(['rev-parse', '--verify', `refs/heads/${branch}`], root)).stdout.trim();
+          const { ahead } = await this.aheadBehindAt(root, branch);
+          return { branch, sha, ahead };
+        } catch (err) {
+          return { error: { status: 'error', message: errMessage(err), recovery: this.publishRecovery(err, root) } };
+        }
+      });
+      if (!run) return { status: 'busy' };
+      const step = await run;
+      if ('error' in step) return step.error;
+      if ('refusal' in step) return { status: step.refusal };
+      const { branch, sha: readSha } = step;
+      // `ahead` is null when the remote-tracking ref was never fetched: the
+      // push itself then tells whether there was anything to send.
+      if (step.ahead === 0) return { status: 'nothing-to-publish' };
+
+      // After the lock is released — `push()` takes it again, waiting like the
+      // push after a release commit. Never followed by `sync()`.
+      const pushed = await this.push(branch);
+      if (pushed.status === 'error') {
+        return {
+          status: 'error',
+          message: pushed.message ?? 'git push failed',
+          recovery: pushed.recovery ?? this.publishRecovery(new Error(pushed.message ?? 'git push failed'), root),
+        };
+      }
+      if (pushed.status === 'skipped') return { status: 'skipped' };
+      if (pushed.status === 'nothing-to-push') return { status: 'nothing-to-publish' };
+      // The pushed HEAD: the branch tip `git push` sent (it may have moved
+      // between the read and the push; the push sends the tip at that moment).
+      const sha = await this.git(['rev-parse', '--verify', `refs/heads/${branch}`], root)
+        .then((r) => r.stdout.trim() || readSha)
+        .catch(() => readSha);
+      return { status: 'published', sha, branch };
+    } catch (err) {
+      const message = errMessage(err);
+      return { status: 'error', message, recovery: this.publishRecovery(err, this.cwd) };
+    }
+  }
+
+  /**
    * ASSUMPTION:dev-0002 — `GitErrorRecovery.operation` has no value for a
    * publication; a failed `publishFile` commit (or a path outside the
-   * repository) reports `operation: 'push'`, the operation the primitive exists for.
+   * repository), and a failed read of `publishBranch`, reports `operation: 'push'`, the operation the primitive exists for.
    */
   private publishRecovery(err: unknown, root: string): GitErrorRecovery {
     return this.buildRecovery('push', err, root);

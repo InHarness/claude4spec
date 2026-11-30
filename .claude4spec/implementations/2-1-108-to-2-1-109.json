@@ -62,14 +62,30 @@
             {
               "id": "p1",
               "scope": "Kontrakt usługi git i jego implementacja: metoda publishBranch z wynikami skipped/no-upstream/busy/nothing-to-publish/published/error+recovery, bez commita i bez dotykania indeksu/drzewa, nigdy nie rzuca; testy dla AC publishBranch.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "bcb6de72e2aaef7d40eb5c4e5c5ac415d2548beb",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-ga-az-i-jej-upstream-sa-czytane-dwa-razy-najpierw-przez-wspolna-bramke-upstr.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-stan-ahead-liczy-sie-lokalnie-rev-list-z-upstream-bez-fetcha-gdy-ref.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-sha-w-wyniku-published-to-refs-heads-branch-odczytany-zaraz-po-pushu-z-z.md"
+            }
+          ]
         },
         {
           "id": "u2-m55-remote-run-brief-columns",

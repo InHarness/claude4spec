@@ -12,7 +12,8 @@ import type { WsGateway } from '../ws/gateway.js';
 /**
  * 2.1.64 (M28) — the three primitives for handing work to another machine:
  * `checkPathOnUpstream` (xp56ebqc), `publishFile` (ejwze5r4) and
- * `workspaceHomePath` (tmrix8ji). Real repositories: a working clone `dir`
+ * `workspaceHomePath` (tmrix8ji); 2.1.109 adds `publishBranch` (qq85qs6g).
+ * Real repositories: a working clone `dir`
  * whose `main` tracks `origin/main` in a bare repository `bare`.
  */
 
@@ -54,6 +55,9 @@ describe('GitService contract (git-service-contract, 2.1.64 additions)', () => {
     // ASSUMPTION:dev-0008 — an optional origin thread beyond the snippet's `publishFile(path)`.
     expectTypeOf<GitService['publishFile']>().parameters.toEqualTypeOf<[string, { threadId?: string | null }?]>();
     expectTypeOf<GitService['publishFile']>().returns.resolves.toEqualTypeOf<GitPublishResult>();
+    // 2.1.109 (M28 qq85qs6g): publishBranch() — no arguments, the same result type as publishFile.
+    expectTypeOf<GitService['publishBranch']>().parameters.toEqualTypeOf<[]>();
+    expectTypeOf<GitService['publishBranch']>().returns.resolves.toEqualTypeOf<GitPublishResult>();
     expectTypeOf<GitService['workspaceHomePath']>().parameters.toEqualTypeOf<[string]>();
     expectTypeOf<GitService['workspaceHomePath']>().returns.resolves.toEqualTypeOf<string | null>();
 
@@ -342,6 +346,123 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
       expect(await svc.publishFile('pages/brief.md')).toEqual({ status: 'no-upstream' });
       // Nothing was committed by any refusal.
       expect((await git(['log', '-1', '--format=%s'], dir)).trim()).toBe('init');
+    });
+  });
+
+  describe('publishBranch() (2.1.109, M28 qq85qs6g)', () => {
+    it('[ac:ac-publishbranch-wypycha-biezaca-galaz-n] pushes the current branch to its upstream without creating a commit; index and working tree untouched', async () => {
+      write(dir, 'pages/other.md', '# other committed locally\n');
+      await git(['commit', '-am', 'local unpushed'], dir);
+      const headBefore = (await git(['rev-parse', 'HEAD'], dir)).trim();
+      const countBefore = (await git(['rev-list', '--count', 'HEAD'], dir)).trim();
+      // Uncommitted state: a staged change, an unstaged change, an untracked file.
+      write(dir, 'pages/brief.md', '# brief staged\n');
+      await git(['add', 'pages/brief.md'], dir);
+      write(dir, 'pages/other.md', '# other unstaged\n');
+      write(dir, 'pages/untracked.md', '# untracked\n');
+      const statusBefore = await git(['status', '--porcelain', '--untracked-files=all'], dir);
+      const svc = new GitService(dir, [dir]);
+      const syncSpy = vi.spyOn(svc, 'sync');
+
+      const result = await svc.publishBranch();
+
+      expect(result).toEqual({ status: 'published', sha: headBefore, branch: 'main' });
+      // No commit: HEAD and the history length are as before.
+      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
+      expect((await git(['rev-list', '--count', 'HEAD'], dir)).trim()).toBe(countBefore);
+      // Pushed: the upstream's tip is the local HEAD.
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headBefore);
+      // Index and working tree untouched; uncommitted changes did not reach the upstream.
+      expect(await git(['status', '--porcelain', '--untracked-files=all'], dir)).toBe(statusBefore);
+      expect((await git(['diff', '--cached', '--name-only'], dir)).trim()).toBe('pages/brief.md');
+      expect(fs.readFileSync(path.join(dir, 'pages/other.md'), 'utf8')).toBe('# other unstaged\n');
+      expect(await git(['show', 'main:pages/brief.md'], bare)).toBe('# brief v1\n');
+      expect(await git(['show', 'main:pages/other.md'], bare)).toBe('# other committed locally\n');
+      await expect(git(['show', 'main:pages/untracked.md'], bare)).rejects.toThrow();
+      expect(syncSpy).not.toHaveBeenCalled();
+    });
+
+    it('[ac:ac-publishbranch-na-galezi-bez-upstreamu] on a branch without an upstream returns no-upstream and pushes nothing', async () => {
+      write(dir, 'pages/other.md', '# other local\n');
+      await git(['commit', '-am', 'local unpushed'], dir);
+      const remoteTip = (await git(['rev-parse', 'main'], bare)).trim();
+      await git(['branch', '--unset-upstream'], dir);
+      const svc = new GitService(dir, [dir]);
+
+      expect(await svc.publishBranch()).toEqual({ status: 'no-upstream' });
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(remoteTip);
+
+      // A new local branch that never had an upstream: the same.
+      await git(['checkout', '-b', 'feature'], dir);
+      expect(await svc.publishBranch()).toEqual({ status: 'no-upstream' });
+      await expect(git(['rev-parse', '--verify', 'refs/heads/feature'], bare)).rejects.toThrow();
+    });
+
+    it('[ac:ac-publishbranch-odrzucony-przez-remote] a non-fast-forward rejection returns error with recovery.kind non-fast-forward; no sync follows', async () => {
+      const remoteTip = await pushFromOtherClone('pages/other.md', '# other from elsewhere\n');
+      write(dir, 'pages/brief.md', '# brief local\n');
+      await git(['commit', '-am', 'local brief'], dir);
+      const headBefore = (await git(['rev-parse', 'HEAD'], dir)).trim();
+      const svc = new GitService(dir, [dir]);
+      const syncSpy = vi.spyOn(svc, 'sync');
+
+      const result = await svc.publishBranch();
+
+      expect(result.status).toBe('error');
+      if (result.status !== 'error') throw new Error('unreachable');
+      expect(result.message).toBeTruthy();
+      expect(result.recovery.kind).toBe('non-fast-forward');
+      expect(result.recovery.operation).toBe('push');
+      // No synchronization: local commits stay ahead, the remote tip is not merged in.
+      expect(syncSpy).not.toHaveBeenCalled();
+      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
+      await expect(git(['merge-base', '--is-ancestor', remoteTip, 'HEAD'], dir)).rejects.toThrow();
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(remoteTip);
+    });
+
+    it('a branch not ahead of its upstream gives nothing-to-publish, also with uncommitted changes', async () => {
+      const svc = new GitService(dir, [dir]);
+      expect(await svc.publishBranch()).toEqual({ status: 'nothing-to-publish' });
+
+      write(dir, 'pages/brief.md', '# brief uncommitted\n');
+      expect(await svc.publishBranch()).toEqual({ status: 'nothing-to-publish' });
+      expect((await git(['log', '-1', '--format=%s'], dir)).trim()).toBe('init');
+      expect(fs.readFileSync(path.join(dir, 'pages/brief.md'), 'utf8')).toBe('# brief uncommitted\n');
+    });
+
+    it('gate and guards: skipped (git off, detached HEAD), busy (lock taken, no wait)', async () => {
+      write(dir, 'pages/other.md', '# other local\n');
+      await git(['commit', '-am', 'local unpushed'], dir);
+      const remoteTip = (await git(['rev-parse', 'main'], bare)).trim();
+
+      writeConfigJson(dir, { enabled: false });
+      expect(await new GitService(dir, [dir]).publishBranch()).toEqual({ status: 'skipped' });
+      writeConfigJson(dir, { enabled: true });
+
+      const svc = new GitService(dir, [dir]);
+      let inner: unknown;
+      await svc.tryWithRepoLock(async () => {
+        inner = await svc.publishBranch();
+      });
+      expect(inner).toEqual({ status: 'busy' });
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(remoteTip);
+
+      await git(['checkout', '--detach'], dir);
+      expect(await svc.publishBranch()).toEqual({ status: 'skipped' });
+      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(remoteTip);
+    });
+
+    it('never throws: an unreachable remote gives error with recovery', async () => {
+      write(dir, 'pages/other.md', '# other local\n');
+      await git(['commit', '-am', 'local unpushed'], dir);
+      await git(['remote', 'set-url', 'origin', path.join(tmp, 'missing.git')], dir);
+      const svc = new GitService(dir, [dir]);
+
+      const result = await svc.publishBranch();
+
+      expect(result.status).toBe('error');
+      if (result.status !== 'error') throw new Error('unreachable');
+      expect(result.recovery.operation).toBe('push');
     });
   });
 
