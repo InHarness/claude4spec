@@ -1,11 +1,12 @@
 import path from 'node:path';
+import matter from 'gray-matter';
 import type { GitShadow } from '../../shared/git.js';
 import type { GitRepoRoot } from '../services/git.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import { runInputLocator, type RemoteRunRegistry } from './remote-run-registry.js';
 import type { RunRemoteHost } from './run-remote.js';
 import { RUN_ID_PATTERN } from './run-id.js';
-import { pickPlanProposals, RUN_RECORD_FILE, type RunPlanProposal } from './run-record-proposals.js';
+import { RUN_RECORD_FILE } from './run-record-proposals.js';
 import {
   cancelRunOverHttp,
   getRunOverHttp,
@@ -48,6 +49,10 @@ import {
  * is a known reason, so it goes verbatim, not as the general outcome.
  * 2.1.109: hints for `no-handoff` and `handoff-invalid` — with a command
  * definition (`komenda`) the process writes the handoff, not a model turn.
+ * 2.1.110 (M55 `0e8792bl`, `get-run` `zachowanie`): the handoff carries no
+ * plan proposals any more — a `planProposals` field of the runner's handoff is
+ * ignored — and the plan-marking hint is given only when the shadow did not
+ * carry the input plan's flag of execution (`applied: true`).
  * Neither operation deletes a shadow ref (`1la4achf`): the automatic
  * retention of `refs/runs/<runId>/*` belongs to the master, which today
  * performs none — the protective rule of `28fe18e4` (never a ref of an
@@ -168,19 +173,21 @@ export const RUN_REASON_HINTS: Readonly<Record<string, string>> = {
 export const KNOWN_RUN_STATES: ReadonlySet<string> = new Set(['queued', 'preparing', 'running', 'finished']);
 
 /**
- * 2.1.106 (M55 `0e8792bl`, M63 `wg5976ia`): the record file and one plan proposal
- * of a Run's handoff (`c4s-runner` dto `run-handoff`, field `planProposals`) — kept
- * in run-record-proposals.ts, shared with the shadow comparison and the shadow list.
+ * The record file of a Run (`c4s-runner` dto `run-record`) — kept in
+ * run-record-proposals.ts, shared with the shadow comparison and the shadow list.
  */
-export { RUN_RECORD_FILE, type RunPlanProposal } from './run-record-proposals.js';
+export { RUN_RECORD_FILE } from './run-record-proposals.js';
 
+/**
+ * The Run's handoff as `get_run` reports it. 2.1.110 (M55 `0e8792bl`): no
+ * `planProposals` — the field is gone from the contract, and one a runner
+ * still sends is not reported.
+ */
 export interface RunHandoff {
   summary: string;
   decisions: string[];
   conflicts: string[];
   commits: string[];
-  /** 2.1.106: the handoff's plan proposals, as the runner gives them; absent when the handoff carries none. */
-  planProposals?: RunPlanProposal[];
 }
 
 /** The Run as both operations report it — no logs, no other runner field. */
@@ -235,7 +242,10 @@ export interface RunShadowView {
 export interface GetRunResult extends RunView, RunLineage {
   /** `null` when the Run left no result (`resultSha` absent) — the shadow is not read then. */
   shadow: RunShadowView | null;
-  /** The plan-marking hint (outcome `done` and the shadow accepted, not superseded); the operation marks nothing. */
+  /**
+   * The plan-marking hint (outcome `done`, the shadow accepted and not superseded, and — 2.1.110 —
+   * the shadow did not carry the input plan's flag of execution); the operation marks nothing.
+   */
   hint: string | null;
 }
 
@@ -271,6 +281,12 @@ export interface RunReadDeps {
   registry(): RemoteRunRegistry;
   getRun?: RunnerRunCall;
   cancelRun?: RunnerRunCall;
+  /**
+   * 2.1.110 (`get-run` `zachowanie`): the ABSOLUTE path of the plan file `planPath` in the plans
+   * directory of the workspace project `projectId`; `null` for a project this workspace does not
+   * have. Without it the input plan's flag is not read and the hint goes as before 2.1.110.
+   */
+  planFile?(projectId: string, planPath: string): string | null;
 }
 
 export const PLAN_HINT =
@@ -303,15 +319,13 @@ function isObject(v: unknown): v is Record<string, unknown> {
 function pickHandoff(v: unknown): RunHandoff | undefined {
   if (!isObject(v) || typeof v.summary !== 'string') return undefined;
   const strings = (a: unknown): string[] => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : []);
-  const handoff: RunHandoff = {
+  // 2.1.110 (M55 `0e8792bl`): a `planProposals` field of the handoff is not reported.
+  return {
     summary: v.summary,
     decisions: strings(v.decisions),
     conflicts: strings(v.conflicts),
     commits: strings(v.commits),
   };
-  const proposals = pickPlanProposals(v.planProposals);
-  if (proposals) handoff.planProposals = proposals;
-  return handoff;
 }
 
 /** `h6qxem12`: an unknown reason is reported as the general outcome — the reason is left out. */
@@ -531,10 +545,56 @@ async function recordAbsPath(deps: RunReadDeps, runId: string): Promise<string |
   return recordFilePath(deps, repo?.rootPath, runId);
 }
 
-function planHint(view: RunView, shadow: RunShadowView | null, input: unknown): string | null {
+/** `applied` of a plan file's front matter is `true`; `false` for a missing file or an unreadable header. */
+function planApplied(text: string | null): boolean {
+  if (text === null) return false;
+  const m = /^---\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return false;
+  try {
+    // `{}` as options bypasses gray-matter's string-keyed cache (shared mutable objects).
+    const data = matter(`---\n${m[1] ?? ''}\n---\n`, {}).data as unknown;
+    return isObject(data) && data.applied === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 2.1.110 (`get-run` `zachowanie`, M63 `6nyj9gs2`): did the shadow carry the
+ * input plan's flag of execution? The Run's input names a plan (`kind: plan`,
+ * read by `runInputLocator`); its file has `applied: true` at the shadow's tip
+ * `tip` and not at the Run's `baseSha` (when the source gives one). A plan
+ * whose file cannot be located, or a source without `planFile`, carried none.
+ */
+async function shadowCarriedPlanFlag(deps: RunReadDeps, input: unknown, tip: string, baseSha: unknown): Promise<boolean> {
+  if (!deps.planFile) return false;
+  const { projectId, planPath } = runInputLocator(input);
+  if (projectId === null || planPath === null) return false;
+  const abs = deps.planFile(projectId, planPath);
+  if (abs === null) return false;
+  try {
+    if (!planApplied(await deps.git.showFile(tip, abs))) return false;
+    if (typeof baseSha !== 'string' || baseSha === '') return true;
+    return !planApplied(await deps.git.showFile(baseSha, abs));
+  } catch {
+    // ASSUMPTION:dev-0007 — a plan file that cannot be read counts as not carried: the hint goes as before.
+    return false;
+  }
+}
+
+async function planHint(
+  deps: RunReadDeps,
+  view: RunView,
+  shadow: RunShadowView | null,
+  fields: { input?: unknown; baseSha?: unknown },
+  tip: string,
+): Promise<string | null> {
   // 2.1.68: no hint for a superseded shadow.
   if (view.outcome !== 'done' || !shadow?.accepted || shadow.supersededBy) return null;
+  const input = fields.input;
   if (isObject(input) && input.kind !== undefined && input.kind !== 'plan') return null;
+  // 2.1.110: no hint when the shadow carried the input plan's flag — accepting it marked the plan.
+  if (await shadowCarriedPlanFlag(deps, input, tip, fields.baseSha)) return null;
   return PLAN_HINT;
 }
 
@@ -551,7 +611,8 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
       }
       // ASSUMPTION:dev-0007 — git unavailable: the host's state is still reported, with `shadow: null`.
     }
-    return { ...view, ...lineageOf(answer.body), shadow, hint: planHint(view, shadow, answer.body.input) };
+    const hint = await planHint(deps, view, shadow, answer.body, answer.body.resultSha as string);
+    return { ...view, ...lineageOf(answer.body), shadow, hint };
   }
   const found = await recordPath(deps, runId, answer.trigger);
   const view = recordView(runId, found.record);
@@ -559,11 +620,19 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
     found.from === 'head'
       ? { id: `${runId}/work`, accepted: true, projects: [] }
       : await readShadow(deps, runId, `refs/runs/${runId}/work`, null);
+  const recordFields = found.record as unknown as Record<string, unknown>;
+  // The shadow's tip: the record's `resultSha`, else the result ref, else (the ref gone after the acceptance) HEAD.
+  const tip =
+    typeof recordFields.resultSha === 'string' && recordFields.resultSha !== ''
+      ? recordFields.resultSha
+      : found.from === 'ref'
+        ? `refs/runs/${runId}/work`
+        : 'HEAD';
   return {
     ...view,
-    ...lineageOf(found.record as unknown as Record<string, unknown>),
+    ...lineageOf(recordFields),
     shadow,
-    hint: planHint(view, shadow, found.record.input),
+    hint: await planHint(deps, view, shadow, recordFields, tip),
   };
 }
 

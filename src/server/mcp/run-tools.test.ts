@@ -392,8 +392,8 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     expect(unknown).not.toHaveProperty('reasonHint');
   });
 
-  it('[ac:ac-get-run-runu-z-propozycjami-planow-w] get_run of a Run whose handoff carries plan proposals returns them in the handoff — from the host and from the Run record', async () => {
-    // `c4s-runner` dto `run-handoff`, field `planProposals`: a `create` without `path`, an `update` with it.
+  it('[entity:run-tools-get-run] (2.1.110) the handoff contract has no `planProposals`: get_run of a Run whose handoff still carries the field reports the handoff without it — from the host and from the Run record', async () => {
+    // A runner or a record from before 2.1.110 may still carry the field (`c4s-runner` dto `run-handoff`).
     const planProposals = [
       {
         projectId: 'docs',
@@ -429,10 +429,8 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     expect(fromHost.isError).toBe(false);
     expect(fromHost.body.source).toBe('host');
     const hostHandoff = fromHost.body.handoff as Record<string, unknown>;
-    expect(hostHandoff.planProposals).toEqual(planProposals);
-    expect(hostHandoff.summary).toBe(handoff.summary);
-    // A `create` carries no `path`.
-    expect((hostHandoff.planProposals as Array<Record<string, unknown>>)[0]).not.toHaveProperty('path');
+    expect(hostHandoff).not.toHaveProperty('planProposals');
+    expect(hostHandoff).toEqual({ summary: handoff.summary, decisions: [], conflicts: [], commits: [] });
 
     // The same from the Run record in git, once the runner no longer knows the Run.
     stub.reply = () => ({ status: 404, body: { code: 'run_not_found', message: 'runner: run_not_found' } });
@@ -446,9 +444,10 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     const fromRecord = await call(client, { runId: RUN }, 'get_run');
     expect(fromRecord.isError).toBe(false);
     expect(fromRecord.body.source).toBe('record');
-    expect((fromRecord.body.handoff as Record<string, unknown>).planProposals).toEqual(planProposals);
+    expect(fromRecord.body.handoff).not.toHaveProperty('planProposals');
+    expect(fromRecord.body.handoff).toEqual({ summary: handoff.summary, decisions: [], conflicts: [], commits: [] });
 
-    // A handoff without proposals (or with an empty list — the same per the DTO) carries no `planProposals`.
+    // An empty list is not reported either.
     stub.reply = () => ({
       status: 200,
       body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'done', handoff: { ...handoff, outcome: 'done', planProposals: [] } },

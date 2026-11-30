@@ -16,7 +16,7 @@
     "maxRounds": 5,
     "checks": []
   },
-  "done": false,
+  "done": true,
   "waves": [
     {
       "id": "wave-1",
@@ -611,19 +611,55 @@
             {
               "id": "p1-agent-definition",
               "scope": "Treść definicji agenta w src/server/runs/plan-execution-agent.ts (wersja 10: commit plików planów w korzeniach planów, zakaz usuwania planów i plików spoza korzeni, ask o plan w innym projekcie, prośby o strony/encje innego projektu do konfliktów, flaga planu wejścia zależna tylko od konfliktów, bez planProposals); testy src/server/runs/plan-execution-agent.test.ts.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2-run-scope-and-handoff",
               "scope": "Zasięg zapisu Runu i reguła gita pod Runem (M43), kontrakt handoffu bez planProposals (src/server/mcp/run-tools.ts i testy), odczyt get-run: podsumowanie handoffu i podpowiedź oznaczenia planu jako wykonanego tylko gdy cień nie niósł flagi planu wejścia.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "8aa0998ab938bccfec95da51fd166754b512659b",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-poza-zakresem-porcji-podniesiono-wersje-oczekiwana-w-dwoch-testach-ktore-por.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-testy-ac-wycofanych-deprecated-w-2-1-110-czyli-zabran-4-5-6-8-9.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-zgodnie-ze-zmienionymi-sekcjami-m63-6nyj9gs2-i-dbyg1mn8-zmieniono-tez-dwa-pun.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-polecenie-dla-tury-c4s-z-planem-zakazuje-juz-tylko-zapisu-stron-i-encji-w-inn.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-get-run-cien-nios-flage-planu-wejscia-zaimplementowane-jako-wejscie-ru.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-usuniete-martwe-eksporty-runplanproposal-pickplanproposals-i-recordplan.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-m43-7i59cujv-i-m55-6l3newyc-to-w-kodzie-tylko-komentarz-w-operations.md"
+            }
+          ]
         }
       ]
     }

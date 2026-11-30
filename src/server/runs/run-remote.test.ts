@@ -327,7 +327,7 @@ describe('run_remote (M55)', () => {
 
     it('[ac:ac-zlecenie-runu-z-agentem-plan-executio] a plan-execution order carries the definition\'s `content` in `agent`', async () => {
       await run(fx.deps(), { agent: 'plan-execution' });
-      expect(put().body.agent).toEqual({ name: 'plan-execution', version: '9', content: PLAN_EXECUTION_AGENT.content });
+      expect(put().body.agent).toEqual({ name: 'plan-execution', version: '10', content: PLAN_EXECUTION_AGENT.content });
     });
 
     it('[ac:ac-zlecenie-runu-z-agentem-brief-impleme] a brief-implementation order without the timeout parameter carries `timeoutMinutes: 480`', async () => {

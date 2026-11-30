@@ -281,6 +281,11 @@ export async function makeRunRemoteFixture(opts: { gitEnabled?: boolean } = {}):
         projects: () => [{ projectId: 'app', git: gitService }],
         hosts: () => hosts,
         registry: () => registry,
+        // 2.1.110: the input plan's file in the plans directory of a fixture project.
+        planFile: (id: string, planPath: string) => {
+          const p = projects.find((x) => x.id === id);
+          return p ? path.join(p.plansRoot, planPath) : null;
+        },
         ...rest,
       };
     },

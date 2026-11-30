@@ -46,7 +46,14 @@
  * plan file before the Run starts (2.1.109, `7i59cujv`), but that commit and
  * push are an effect of a lower layer — the
  * subject stays the turn over the specification, so `run_remote` stays in the
- * catalog while git as such stays outside it.
+ * catalog while git as such stays outside it. 2.1.110 (`7i59cujv`, M55
+ * `6l3newyc`): a Run's shadow changes the Run's project AND the plan files of
+ * the other workspace projects whose plans directory lies in the Run's
+ * repository. `ask` still changes no peer's specification — it gives a plan
+ * written at the peer: on the master the plan stays there at once, under a Run
+ * it rides with the shadow and reaches the master with its acceptance (M56
+ * `qiujabss`). A change of another project's pages or entities is still
+ * ordered from a turn on the master and brought by a thread in that project.
  *
  * 0.2.99 adds the instruction exception: an operation whose subject is the
  * instruction governing how this specification is written — the convention its

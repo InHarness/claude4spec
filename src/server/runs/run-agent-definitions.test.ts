@@ -121,7 +121,7 @@ describe('brief-implementation (M65 L21)', () => {
 /** M55 `c6n15wxj` and `arzrwkiq` (2.1.109) — the order's `agent` and `timeoutMinutes` from the definition. */
 describe('the order from the definition (M55)', () => {
   it('[ac:ac-zlecenie-runu-z-agentem-plan-executio] a plan-execution order carries the definition\'s `content` in `agent`', () => {
-    expect(runRequestAgentOf(PLAN_EXECUTION_AGENT)).toEqual({ name: 'plan-execution', version: '9', content: PLAN_EXECUTION_AGENT.content });
+    expect(runRequestAgentOf(PLAN_EXECUTION_AGENT)).toEqual({ name: 'plan-execution', version: '10', content: PLAN_EXECUTION_AGENT.content });
   });
 
   it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] a command\'s order carries no `content` in `agent`', () => {

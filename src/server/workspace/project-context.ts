@@ -2012,6 +2012,11 @@ async function buildInner(
                 projects: () => runSources.projects(),
                 hosts: () => runSources.hosts(),
                 registry: runsRegistry,
+                // 2.1.110 (`get-run`): the input plan's file, to tell whether the shadow carried its flag.
+                planFile: (id: string, planPath: string) => {
+                  const p = liveWorkspaceRecord().projects.find((x) => x.id === id);
+                  return p ? path.join(p.cwd, '.claude4spec', 'plans', planPath) : null;
+                },
               },
               threadId,
             }),

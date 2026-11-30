@@ -166,6 +166,33 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(result.hint).toBe(PLAN_HINT);
     });
 
+    it('[entity:get-run] (2.1.110) get_run gives no plan-marking hint when the accepted shadow carried the input plan\'s flag of execution, and gives it when the shadow left the plan unmarked', async () => {
+      register();
+      const base = await fx.upstreamTip();
+      const input = { kind: 'plan', projectId: 'app', path: 'p1.md' };
+      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', input, baseSha: base }), {
+        'ws/app/pages/run.md': '# by the Run\n',
+        'ws/app/plans/p1.md': '---\ntype: plan\ntitle: P1\napplied: true\n---\n# P1\n',
+      });
+      await fx.acceptShadow(RUN);
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, input, baseSha: base }) });
+      const carried = await getRun(deps, { runId: RUN });
+      expect(carried.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
+      expect(carried.hint).toBeNull();
+    });
+
+    it('[entity:get-run] (2.1.110) get_run of a done Run whose accepted shadow did not carry the input plan\'s flag still hints at marking the plan', async () => {
+      register();
+      const base = await fx.upstreamTip();
+      const input = { kind: 'plan', projectId: 'app', path: 'p1.md' };
+      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', input, baseSha: base }), { 'ws/app/pages/run.md': '# by the Run\n' });
+      await fx.acceptShadow(RUN);
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, input, baseSha: base }) });
+      const unmarked = await getRun(deps, { runId: RUN });
+      expect(unmarked.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
+      expect(unmarked.hint).toBe(PLAN_HINT);
+    });
+
     it('[ac:ac-get-run-z-nieznanym-powodem-podaje-og] get_run with a reason this master does not know reports the general outcome, without the reason', async () => {
       register();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'quantum-flux', handoff: undefined }) });

@@ -17,6 +17,11 @@
  * only one — `POST /api/runs` orders a new Run with a brief. This tool takes no
  * `brief` input, and `agent: brief-implementation` without `fromRunId` is
  * refused by the operation with `INVALID_ARGS`.
+ * 2.1.110 (M55 `0e8792bl`): the handoff `get_run` and `cancel_run` report has
+ * no `planProposals` — a plan the Run's turn created or changed rides with the
+ * shadow (M56 `qiujabss`), and a write the turn could not make goes to
+ * `conflicts`. `get_run` hints at marking the plan only when the accepted
+ * shadow did not carry the input plan's flag.
  */
 
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
