@@ -61,7 +61,8 @@ export function ShadowFileDiffEntry({ diff, path }: { diff: ShadowDiffResponse; 
   );
 }
 
-function FilePreviewBody({
+/** The body of an expanded file preview — shared with the cards of the plan groups (2.1.110). */
+export function FilePreviewBody({
   data,
   error,
   loading,

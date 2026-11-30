@@ -158,18 +158,24 @@ export function useShadowConflict(
  * outside-spec banner, `['shadow-file-diff', <ref>, <path>, <tipSha>,
  * <headSha>]` from `GET /api/shadow-file-diff`. `diff` is the CURRENT
  * comparison answer: the SHAs of the key come from it, and the query is
- * enabled only for a path of its `outsideSpecFiles` — and only once the entry
+ * enabled only for a path of its `outsideSpecFiles` — 2.1.110: or of its
+ * `planFiles` (a card of a plan group) — and only once the entry
  * has been expanded (`enabled`). A refusal is an answer: no retry.
  */
 export function useShadowFileDiff(
-  diff: { shadow: { id: string; tipSha: string }; head: { sha: string }; outsideSpecFiles: string[] },
+  diff: {
+    shadow: { id: string; tipSha: string };
+    head: { sha: string };
+    outsideSpecFiles: string[];
+    planFiles?: ReadonlyArray<{ path: string }>;
+  },
   path: string,
   enabled: boolean,
 ) {
   return useQuery({
     queryKey: shadowFileDiffKey(diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
     queryFn: () => releasesApi.shadowFileDiff(diff.shadow.id, path),
-    enabled: enabled && diff.outsideSpecFiles.includes(path),
+    enabled: enabled && (diff.outsideSpecFiles.includes(path) || (diff.planFiles ?? []).some((p) => p.path === path)),
     retry: false,
   });
 }

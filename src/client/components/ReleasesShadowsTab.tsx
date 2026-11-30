@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, GitMerge, Loader2, X } from 'lucide-react';
 import type {
@@ -12,14 +12,13 @@ import type { GitErrorRecovery } from '../../shared/git.js';
 import { useGitShadows } from '../hooks/useGitShadows.js';
 import { useAcceptShadow, useRejectShadow, useShadowDiff } from '../hooks/useReleases.js';
 import { ApiError } from '../lib/api-core.js';
-import type { PlanProposal } from '../lib/plan-proposals-api.js';
 import { shadowDiffKey } from '../lib/release-diff-invalidation.js';
 import { openModal, showGitErrorModal, toast } from '../ui/events.js';
 import { EmptyState } from '../host-ui-kit/list/EmptyState.js';
 import { DeltaSection } from './release/DeltaSection.js';
 import { ShadowConflictEntry } from './release/ShadowConflictEntry.js';
 import { ShadowFileDiffEntry } from './release/ShadowFileDiffEntry.js';
-import { ShadowPlanProposals } from './release/ShadowPlanProposals.js';
+import { ShadowPlanFileGroups } from './release/ShadowPlanFileGroups.js';
 
 /** The states of the Shadows tab (ui-view `releases-list` → `states`). */
 const SHADOW_NONE_MESSAGE = 'No shadows to compare.';
@@ -28,14 +27,6 @@ const SHADOW_NO_CHANGES_MESSAGE = 'Accepting this shadow would change nothing in
 const SHADOW_CONFLICTS_HEADING = 'Conflicts with master — showing what the shadow changed';
 const SHADOW_ACCEPTING_MESSAGE = 'Accepting the shadow…';
 const SHADOW_REJECTING_MESSAGE = 'Rejecting the shadow…';
-
-/**
- * 2.1.110 (M56): `planProposals` left dto `shadow-diff-response` and the
- * server sends it no more, so this reads `undefined` — kept only until the UI
- * of the proposals is removed (unit m56-shadows-ui-plans).
- */
-const legacyPlanProposals = (diff: ShadowDiffResponse): PlanProposal[] | undefined =>
-  (diff as unknown as { planProposals?: PlanProposal[] }).planProposals;
 
 /**
  * 2.1.97 (M56 L5 mom65nly „Toasty odrzucenia”) — the rejection's toasts. Every
@@ -186,6 +177,10 @@ const shortSha = (sha: string) => sha.slice(0, 7);
  * - `merge` mode renders the delta as Compare does (`DeltaSection`);
  *   `shadow-only` puts the conflicting files above it; 2.1.98: each of them
  *   expands into its lazily loaded conflict preview (`ShadowConflictEntry`).
+ * - 2.1.110: after the delta (also with no specification change) the plan
+ *   groups of `planFiles` (`ShadowPlanFileGroups`): „Plans (N)” for the own
+ *   project, „Plans · {project name} (N)” for every other one; the entry
+ *   plan's flag is a card of its own; every card expands into its file preview.
  * - The cards are in their shadow form (m17ui002): `added` has no link and
  *   reads `shadow only`, `modified` / `deleted` link to the master's version,
  *   a deleted entity renders the response's `before`.
@@ -252,30 +247,18 @@ export function ReleasesShadowsTab({
   // also refetches the preview), `ACCEPT_FAILED` an `error` noting that nothing
   // was changed, `ACCEPT_ABORT_FAILED` the repair window with its `recovery`.
   //
-  // 2.1.106 (M56 mom65nly „Okna”): with a non-empty `planProposals` in the
-  // preview answer from BEFORE the acceptance, a success also opens
-  // `plan-proposals-apply` with them — and when the same success opens
-  // `git-sync-recover`, only after that window closes. The proposals are held
-  // from the click on Accept (`acceptedProposals`), because a success
-  // invalidates `['shadow-diff']` and moves the screen to List at once.
+  // 2.1.110 (M56 mom65nly): a success ends there — the message (or the repair
+  // window) and the List tab; no window of plan proposals follows it.
   const qc = useQueryClient();
-  const acceptedProposals = useRef<PlanProposal[] | undefined>(undefined);
   const accept = useAcceptShadow({
     onSuccess: (release: CreateReleaseResponse) => {
-      const proposals = acceptedProposals.current;
-      acceptedProposals.current = undefined;
       const recovery = gitRecoveryOf(release.gitSync) ?? gitRecoveryOf(release.gitPush);
       const gitError = release.gitSync?.status === 'error' || release.gitPush?.status === 'error';
       if (!gitError) toast.success(`Shadow accepted as release ${release.name}`);
       onAccepted?.();
-      void (async () => {
-        if (recovery) await openModal('git-sync-recover', { recovery });
-        if (proposals && proposals.length > 0) void openModal('plan-proposals-apply', { proposals });
-      })();
+      if (recovery) void openModal('git-sync-recover', { recovery });
     },
     onError: (err: Error, input: ShadowAcceptRequest) => {
-      // A refused or failed acceptance brings no proposal in (`bp1ykq66`: only after a successful one).
-      acceptedProposals.current = undefined;
       if (err instanceof ApiError) {
         const recovery = err.code === 'ACCEPT_ABORT_FAILED' ? recoveryOf(err) : null;
         if (recovery) {
@@ -361,7 +344,6 @@ export function ReleasesShadowsTab({
       commits: current.commits,
     });
     if (!fields) return;
-    acceptedProposals.current = legacyPlanProposals(current);
     accept.mutate({
       ref: current.shadow.id,
       name: fields.name,
@@ -597,9 +579,6 @@ function ShadowDiffView({
       {diff.touchesReleases && <Banner testId="touches-releases">This shadow changes release files.</Banner>}
       {!diff.mergePreview && <Banner testId="no-merge-preview">Merge preview requires git 2.38 or newer</Banner>}
 
-      {/* 2.1.106 (M56 mom65nly): under the banners, the Run's plan proposals — read-only, no buttons before the acceptance. */}
-      {(legacyPlanProposals(diff)?.length ?? 0) > 0 && <ShadowPlanProposals proposals={legacyPlanProposals(diff)!} />}
-
       {diff.mode === 'shadow-only' && diff.conflicts.length > 0 && (
         <section
           className="rounded-md px-3 py-2"
@@ -626,6 +605,10 @@ function ShadowDiffView({
           shadow={{ before: diff.before }}
         />
       </div>
+
+      {/* 2.1.110 (M56 mom65nly, zafy2bde): after the delta — also in `shadow-no-changes` — a group of
+          plans per root of the set E touched by `planFiles`, each card expanding into its file preview. */}
+      <ShadowPlanFileGroups diff={diff} />
     </div>
   );
 }

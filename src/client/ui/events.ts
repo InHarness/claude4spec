@@ -1,6 +1,5 @@
 import type { DtoCreateInput, EndpointCreateInput, EntityType, HttpMethod } from '../../shared/entities.js';
 import type { GitErrorRecovery } from '../../shared/git.js';
-import type { PlanProposal } from '../lib/plan-proposals-api.js';
 import type { RunnerHostResponse } from '../../shared/runner-hosts.js';
 import type { RunStartedResponse } from '../../shared/runs.js';
 import type { PageRefSyntax } from '../tiptap/extensions/PageRefNode.js';
@@ -316,17 +315,6 @@ export type ModalMap = {
       rejectSet: Array<{ id: string; tipSha: string }>;
     };
     result: true;
-  };
-  /**
-   * 2.1.106 (M56 L5 mom65nly „Okna”) — bringing the Run's plan proposals in,
-   * opened by the Shadows tab after a successful acceptance whose preview
-   * answer (from before the acceptance) carried a non-empty `planProposals`;
-   * after `git-sync-recover` closes when the same success opened that one.
-   * Payload: those `planProposals`. The window sends each request itself.
-   */
-  'plan-proposals-apply': {
-    props: { proposals: PlanProposal[] };
-    result: void;
   };
   /**
    * 2.1.103 (M65 L5 `4e4yjrq8` „Okna”) — the answer to an implementation's

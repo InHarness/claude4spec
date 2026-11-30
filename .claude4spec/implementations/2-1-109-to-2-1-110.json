@@ -406,19 +406,45 @@
             {
               "id": "p1-remove-proposals",
               "scope": "Usunięcie sekcji proponowanych planów i okna ich wniesienia: src/client/components/release/ShadowPlanProposals.tsx, src/client/ui/modals/PlanProposalsApply.tsx, src/client/lib/plan-proposals-api.ts, zdarzenie w src/client/ui/events.ts, logika acceptedProposals w src/client/components/ReleasesShadowsTab.tsx; udane przyjęcie kończy się komunikatem i przejściem do listy; testy ReleasesPage.shadow-plan-proposals.render.test.ts.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2-plan-file-groups",
               "scope": "Grupy plików planów w src/client/components/ReleasesShadowsTab.tsx (własny projekt, każdy inny projekt, osobna pozycja flagi planu wejścia), podgląd różnicy pliku dla każdej pozycji, widoczność bez zmian specyfikacji; testy renderu zakładki cieni.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "873b807f3afe2fd252a9ba682cec614398c26ac8",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-the-test-file-releasespage-shadow-plan-proposals-render-test-ts-was-deleted-c.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-also-removed-the-plan-proposals-apply-entry-from-src-client-ui-modals-regis.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-projekt-runu-grupa-plans-n-to-w-ui-biezacy-projekt-project-id-odpo.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-poza-plikiem-zak-adki-grupy-i-karty-wydzielone-do-nowego-src-client-componen.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-komponent-czyta-diff-planfiles-bo-starsze-fikstury-testow-renderu-zak.md"
+            }
+          ]
         },
         {
           "id": "m28-shadow-list-plans",
