@@ -1563,6 +1563,16 @@ export function registerCoreOperations(): void {
    * its first version and a top-level carrier thread, and starts no turn.
    * Same deliberate exception to "from outside you pass intent, not shape" as
    * `create_brief`. A taken slug is a refusal, not a suffixed variant.
+   *
+   * 2.1.110 — the `create-plan` record lists its channels explicitly, with no
+   * change of behaviour: `internal` → `plan-tools-create-plan` (thread mount),
+   * `cli` → the `create-plan` command, `mcp` → `plan-tools-create-plan-explicit`
+   * (threadless mount), `rest` → `post-api-plans` (`POST /api/plans`). The
+   * catalog's `renderings` keep carrying only the two tool renderings; the cli
+   * command and the REST route name this operation themselves. The one plan
+   * that reaches master WITHOUT a carrier thread is not founded here: a plan
+   * brought by a Run's shadow acceptance, whose provenance is the Run's commit
+   * and record (M10 `353mb55m`).
    */
   registerRow({
     name: 'create_plan',

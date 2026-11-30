@@ -7,6 +7,7 @@ import { createTestDb } from '../../../tests/helpers/test-db.js';
 import { FileWatchRuntime, type ScopedWatchRegistrar, type WatchSubscriber } from '../fs/watcher.js';
 import { ReactionBinder, validateKindRequirements } from '../fs/reactions.js';
 import { FileVersionService } from '../services/file-version.js';
+import { FileVersionCapture } from '../services/file-version-capture.js';
 import { PagesFrontmatterIndexer } from '../services/pages-frontmatter-indexer.js';
 import { ChatService } from '../services/chat.js';
 import { PlanService } from '../services/plan.js';
@@ -402,5 +403,163 @@ describe('M10 — the plan write sequence: file → version → broadcast (2.1.1
     // The broadcast is the service's, after its own recordVersion — exactly one per call.
     expect(r.serviceEvents.filter((e) => e.kind === 'plan:updated')).toHaveLength(1);
     expect(r.order.at(-1)).toBe('broadcast:plan:updated:2');
+  });
+});
+
+/**
+ * 2.1.110 — M10 `353mb55m` / `m10wstid`: a plan brought onto master by the
+ * acceptance of a Run's shadow arrives as a FILE, by an ordinary merge, with no
+ * carrier thread. The `plans` root's reaction chain gives it anchors and a
+ * version; the missing thread is a valid state (the binding is optional), and
+ * its provenance is the Run's commit and record, not a thread.
+ *
+ * The rig: the registry bound the way the context build does it, with the REAL
+ * chain the `plans` kind selects — `m06-anchor-injection` (write-back), the
+ * `m02-frontmatter-indexer` projection and `m17-capture` (a `FileVersionCapture`)
+ * — plus a `PlanService` over the root's mount. The merged file is delivered
+ * the way the watcher sees it (`flush`, origin `external`).
+ */
+async function carrierlessPlansRoot() {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-plans-merged-'));
+  tmpDirs.push(cwd);
+  const db = createTestDb();
+  dbs.push(db);
+  const runtime = new FileWatchRuntime({ fsEvents: false });
+  runtimes.push(runtime);
+  const w = runtime.scoped('context:p1#1');
+  const registry = new RootRegistry(USER_ROOTS);
+  const mounted = await mountRegistryRoots({ cwd, registry, userRoots: USER_ROOTS, w });
+  const plans = registry.system('plans');
+  const mount = mounted.artifactMounts.get('plan')!;
+  const source = mounted.sourceByRootId.get(mount.rootId)!;
+
+  const events: WsEvent[] = [];
+  const ws = { broadcast: (e: WsEvent) => void events.push(e) } as unknown as CoreReactionContext['ws'];
+  const versions = new FileVersionService(db, mount.serializer);
+  const capture = new FileVersionCapture(versions, new Map([[mount.rootId, mount.serializer]]), () => undefined);
+  const indexer = new PagesFrontmatterIndexer(new Map([[mount.rootId, mount.store]]), ws);
+  const injection = artifactAnchorInjectionSubscriber(mount.kind, mount, (s, p) => w.suppress(s, p));
+  const ctx: CoreReactionContext = {
+    ws,
+    frontmatterIndexer: indexer,
+    anchorInjectionFor: (s) => (s === source ? injection : NOOP),
+    sectionIndexer: NOOP,
+    todosIndexer: NOOP,
+    linkIndexer: NOOP,
+    versionCapture: capture,
+    entityIndexer: NOOP,
+    releaseIndexer: NOOP,
+    sidebarReducer: NOOP,
+  };
+  const binder = new ReactionBinder(w, ctx);
+  bindRegistryReactions(registry, mounted.sourceByRootId, binder);
+
+  const service = new PlanService({
+    plansPages: mount.store,
+    plansWatcher: mount.writer,
+    plansRecords: mount.store.records,
+    plansSerializer: mount.serializer,
+    pageVersions: versions,
+    chatService: new ChatService(db),
+    frontmatterIndexer: indexer,
+    ws,
+  });
+  return { cwd, db, w, plans, mount, source, events, versions, service };
+}
+
+/** A plan file as a Run's commit carries it: written in the Run, no anchors yet on the new heading. */
+const MERGED_PLAN = [
+  '---',
+  'type: plan',
+  'title: Merged rollout',
+  "created_at: '2026-11-30T10:00:00.000Z'",
+  'created_by: agent',
+  'applied: false',
+  '---',
+  '# Merged rollout',
+  '',
+  '## Step one',
+  '',
+  'do the thing',
+  '',
+].join('\n');
+
+const fileVersionRows = (db: Database.Database, p: string) =>
+  db
+    .prepare('SELECT rootId, op, changed_by AS changedBy, version FROM file_version WHERE path = ? ORDER BY id')
+    .all(p) as Array<{ rootId: string; op: string; changedBy: string; version: number }>;
+
+describe('M10 — a plan brought by a merge, with no carrier thread (2.1.110)', () => {
+  it('[section:353mb55m] the plans root\'s chain gives a merged plan file anchors and a version, with no thread and no `plan:updated`', async () => {
+    const r = await carrierlessPlansRoot();
+    const file = path.join(r.cwd, r.plans.dir, 'merged-rollout.md');
+    fs.writeFileSync(file, MERGED_PLAN);
+    await r.w.flush(r.source, 'merged-rollout.md');
+
+    // Anchors: the write-back put one before the `##` heading, the header untouched.
+    const lines = fs.readFileSync(file, 'utf-8').split('\n');
+    expect(lines[lines.indexOf('## Step one') - 1]).toMatch(ANCHOR_LINE_RE);
+    expect(lines.slice(0, 7)).toEqual(MERGED_PLAN.split('\n').slice(0, 7));
+
+    // Version: one `create` row from the capture phase, keyed by the plans root, authored by no thread.
+    expect(fileVersionRows(r.db, 'merged-rollout.md')).toEqual([
+      { rootId: 'plans', op: 'create', changedBy: 'filesystem', version: 1 },
+    ]);
+    // The version carries the anchors: capture runs after the write-back.
+    const latest = r.versions.getLatestForPath('merged-rollout.md', undefined, 'plans');
+    expect(latest?.data.content).toMatch(/<!-- anchor: [a-z0-9]{8} -->\n## Step one/);
+
+    // No thread was founded for it, and none is claimed: the watcher fires no `plan:updated`.
+    expect(r.db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get()).toEqual({ n: 0 });
+    expect(r.events.filter((e) => e.kind === 'plan:updated')).toEqual([]);
+    expect(r.events).toContainEqual(
+      expect.objectContaining({ kind: 'file:changed', rootId: 'plans', path: 'merged-rollout.md', origin: 'external' }),
+    );
+  });
+
+  it('[section:m10wstid] the plan service takes a threadless plan as a valid state: listed with no thread, read with its version, its anchor resolving to `threadId: null`', async () => {
+    const r = await carrierlessPlansRoot();
+    const file = path.join(r.cwd, r.plans.dir, 'merged-rollout.md');
+    fs.writeFileSync(file, MERGED_PLAN);
+    await r.w.flush(r.source, 'merged-rollout.md');
+
+    // The `/plans` list: the plan is there, with no thread and no last thread.
+    const listed = r.service.listPlans({ includeThreadInfo: true });
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      path: 'merged-rollout.md',
+      title: 'Merged rollout',
+      threadCount: 0,
+      lastThreadId: null,
+    });
+    expect(r.service.findLastThreadIdForPlan('merged-rollout.md')).toBeNull();
+
+    // The read: the version the chain recorded, the anchored content.
+    const plan = await r.service.getByPath('merged-rollout.md', { full: true });
+    expect(plan.currentVersion).toBe(1);
+    expect(plan.frontmatter).toMatchObject({ type: 'plan', title: 'Merged rollout', applied: false });
+    const anchor = /<!-- anchor: ([a-z0-9]{8}) -->/.exec(plan.content)?.[1];
+    expect(anchor).toBeDefined();
+    expect(await r.service.getByAnchor(anchor!)).toEqual({ planPath: 'merged-rollout.md', threadId: null });
+
+    // An explicitly addressed edit works on it: version 2, the event names no thread.
+    r.events.length = 0;
+    const edited = await r.service.update({
+      threadId: 'no-such-thread',
+      planPath: 'merged-rollout.md',
+      content: '# Merged rollout\n\n## Step one\n\ndone differently\n',
+      expectedHash: plan.hash,
+      changeSummary: 'follow-up',
+      changedBy: 'agent',
+    });
+    expect(edited.version).toBe(2);
+    expect(r.events.filter((e) => e.kind === 'plan:updated')).toEqual([
+      { kind: 'plan:updated', planPath: 'merged-rollout.md', threadId: null, version: 2, changedBy: 'agent' },
+    ]);
+    expect(r.db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get()).toEqual({ n: 0 });
+
+    // A thread can still be attached later — the binding is optional, not missing.
+    const { threadId } = await r.service.attachThreadToPlan('merged-rollout.md');
+    expect(r.service.listPlans({ includeThreadInfo: true })[0]).toMatchObject({ threadCount: 1, lastThreadId: threadId });
   });
 });

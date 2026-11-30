@@ -25,6 +25,7 @@ import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import matter from 'gray-matter';
 import { PLAN_TOOL_RECORDS } from '../../../tests/helpers/plan-tool-records.js';
 import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-records.js';
+import { createPlanCommand } from '../../bin/c4s/commands/create-plan.js';
 
 /**
  * 0.2.43 — `update_plan` over its MCP adapter.
@@ -1063,6 +1064,11 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       narzedzia: { internal: ['plan-tools-create-plan'], mcp: ['plan-tools-create-plan-explicit'] },
     });
     expect(op.opClass).toBe('plan');
+    // 2.1.110 — the record lists every channel explicitly, with no change of
+    // behaviour: internal `plan-tools-create-plan`, cli `create-plan`, mcp
+    // `plan-tools-create-plan-explicit`, rest `post-api-plans` (POST /api/plans,
+    // `routes/plans.route.test.ts`). The cli command names this operation.
+    expect(createPlanCommand).toMatchObject({ name: 'create-plan', operation: 'create_plan', executionMode: 'server-delegating' });
     expect(Object.keys(op.inputSchema).sort()).toEqual(['content', 'title']);
     expect(props(await toolOf(internal, 'create_plan'))).toEqual(['content', 'title']);
     expect(props(await toolOf(external, 'create_plan'))).toEqual(['content', 'title']);

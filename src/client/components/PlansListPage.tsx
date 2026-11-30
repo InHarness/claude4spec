@@ -10,6 +10,15 @@ import { AppliedBadge } from './AppliedBadge.js';
  *  parameter, not a value of it — see `usePlans`. */
 type AppliedFilter = 'all' | 'applied' | 'pending';
 
+/**
+ * `/plans` (ui-view `plans-list`) — read-only from the point of view of
+ * creation: there is no "Create plan" button, because a plan is founded by one
+ * of three routes, none of which starts on this list (2.1.110, M10 `353mb55m`):
+ * a chat thread (the first plan write in a new thread creates it), the
+ * `create_plan` operation called from outside, or the acceptance of a Run's
+ * shadow. A plan of the third route has no thread, so its "Last thread" action
+ * stays disabled until someone opens one with "New thread".
+ */
 export function PlansListPage() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<AppliedFilter>('all');
@@ -101,7 +110,9 @@ export function PlansListPage() {
               {filter !== 'applied' && (
                 <div className="text-[12px] mt-1">
                   Plans are created automatically when an agent calls{' '}
-                  <code style={{ color: 'var(--c-accent)' }}>update_plan</code> in a thread.
+                  <code style={{ color: 'var(--c-accent)' }}>update_plan</code> in a thread, by{' '}
+                  <code style={{ color: 'var(--c-accent)' }}>create_plan</code> called from outside, or when a
+                  Run's shadow is accepted.
                 </div>
               )}
             </div>

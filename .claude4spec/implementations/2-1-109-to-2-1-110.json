@@ -198,14 +198,30 @@
             {
               "id": "p1-plans-module",
               "scope": "Serwis planów i reakcja korzenia planów: przyjęcie pliku planu bez wątku nośnego (kotwice, wersja, pochodzenie z commita i rekordu Runu), opisy operacji create-plan (kanały) i widoku listy planów; testy modułu planów.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "032b101bcce1087850b54059aa20b4401b881ede",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-kod-juz-przyjmowa-plik-planu-bez-watku-nosnego-ancuch-korzenia-plans-m0.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-rekord-create-plan-wypisuje-teraz-kana-y-jawnie-internal-plan-tools-create-p.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-pusty-stan-listy-plans-planslistpage-wymienia-tylko-update-plan-w-watku.md"
+            }
+          ]
         }
       ]
     },

@@ -27,6 +27,19 @@
  *     `m06-anchor-injection`, selected by the `plans` root kind (2.1.8): called
  *     here synchronously in the write path, and bound by the L13 implementor
  *     on the `plans` root's source for writes made outside this service.
+ *
+ * 2.1.110 (M10 `353mb55m`) — a plan is founded by one of three routes: the
+ * first `update` in a chat thread (internal channel), `create` called from
+ * outside (`create_plan`: cli/mcp/rest — founds a carrier thread with it), or
+ * the acceptance of a Run's shadow, which brings the plan FILE onto master by an
+ * ordinary merge. The third route goes through no method of this service and
+ * leaves the plan WITHOUT a carrier thread — a valid state, since the thread
+ * binding is optional (`attach`, M36 `m10art36`). Its anchors and version come
+ * from the `plans` root's reaction chain (`m06-anchor-injection` write-back,
+ * then `m17-capture`, `q1txzrf0`) of the project the plan lies in; its
+ * provenance is the Run's commit and the Run's record, and the decision is the
+ * person's acceptance of the shadow. Every read here takes such a plan as it is:
+ * no thread count, `lastThreadId: null`, an anchor resolving to `threadId: null`.
  */
 
 import fs from 'node:fs/promises';
@@ -171,7 +184,10 @@ export interface PlanCreateResult {
   planPath: string;
   /** sha256 of the file just written — arms `expectedHash` on the first edit. */
   hash: string;
-  /** Always exactly one on creation: the carrier thread. */
+  /**
+   * Always exactly one on creation: the carrier thread. (A plan brought by a
+   * Run's shadow acceptance has none — it is not created here; see the header.)
+   */
   threads: string[];
 }
 

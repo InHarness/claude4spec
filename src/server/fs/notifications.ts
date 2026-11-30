@@ -60,6 +60,13 @@ export function fileChangedNotifier(ws: WsEmitter): {
  * service's own write never fires it in-band. Should an in-band chain run on a
  * plan file anyway (a writer other than the service), this handler only
  * refreshes the list (`plans:changed`) — it never claims a version.
+ *
+ * 2.1.110 (M10 `m10wstid`) — a plan file change seen by the watcher, a plan
+ * brought onto master by a Run's shadow acceptance included, has no author
+ * thread: its `threadId` is `null`, never a substituted attached thread. Such a
+ * plan has no carrier thread at all; the chain the `plans` kind selects gives it
+ * anchors (`m06-anchor-injection`) and a version (`m17-capture`), and the base
+ * `file:changed { rootId: 'plans' }` announces it.
  */
 export function planUpdatedNotifier(ws: WsEmitter): WatchSubscriber {
   const emit = (relPath: string, origin: WatchOrigin): void => {
