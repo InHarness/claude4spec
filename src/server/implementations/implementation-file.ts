@@ -37,6 +37,8 @@ import {
   IMPLEMENTATION_SCHEMA_VERSION,
   IMPLEMENTATION_UNIT_STATUSES,
   IMPLEMENTATION_WAITING_REASONS,
+  implementationChecksError,
+  type ImplementationCheck,
   type ImplementationDecision,
   type ImplementationDeviation,
   type ImplementationFile,
@@ -239,7 +241,12 @@ function canonical(f: ImplementationFile): ImplementationFile {
     createdAt: f.createdAt,
     createdBy: f.createdBy,
     baseSha: f.baseSha,
-    settings: { gates: f.settings.gates, review: f.settings.review, maxRounds: f.settings.maxRounds },
+    settings: {
+      gates: f.settings.gates,
+      review: f.settings.review,
+      maxRounds: f.settings.maxRounds,
+      checks: (f.settings.checks ?? []).map((c) => ({ name: c.name, run: c.run, timeoutSeconds: c.timeoutSeconds })),
+    },
     done: f.done,
     waves: f.waves.map((w) => ({
       id: w.id,
@@ -326,12 +333,24 @@ export function toImplementationFile(raw: unknown): ImplementationFile {
       gates: oneOf(settings.gates, IMPLEMENTATION_GATES, 'settings.gates'),
       review: bool(settings.review, 'settings.review'),
       maxRounds: maxRounds as number,
+      checks: checks(settings.checks),
     },
     done: bool(r.done, 'done'),
     waves,
     waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
     decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),
   };
+}
+
+/**
+ * 2.1.109 — `settings.checks`: absent (a file from before 2.1.109) is `[]`;
+ * present, it holds the rule of `implementation.checks` (M65 `8chskqxk`).
+ */
+function checks(raw: unknown): ImplementationCheck[] {
+  if (raw === undefined || raw === null) return [];
+  const error = implementationChecksError(raw);
+  if (error) throw new ImplementationFileError(`settings.${error.split(' ')[0]!.slice('implementation.'.length)}`, error);
+  return (raw as ImplementationCheck[]).map((c) => ({ name: c.name, run: c.run, timeoutSeconds: c.timeoutSeconds }));
 }
 
 function wave(raw: unknown, at: string): ImplementationWave {

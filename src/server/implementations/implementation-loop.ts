@@ -25,6 +25,12 @@
  *  - **The unit's state machine** is the table of `dagpb1rf`; rounds are fix-up
  *    cycles after a verdict, portions split only the first round; `review:
  *    false` skips the reviewer; `maxRounds` stops at `waiting` `max-rounds`.
+ *  - **The checks** (2.1.109, `ao0op0lo`): the only commands the loop runs
+ *    from the tree are those of `settings.checks`, in the code root, one after
+ *    another, after the builder's `finished` in the last portion of round one
+ *    or in a fix round ({@link runChecks}); a red check is a fix round with a
+ *    finding `from: check`, `127` a `waiting` `unclear-state`, and every result
+ *    goes into the unit commit's body. No check runs on the base.
  *  - **Each unit ends with exactly one commit** of its files and the file
  *    (`7x7v80zd`): deviations filed as patches first, then `committed` (and
  *    `done`, or a gate's `waiting`) written, then one commit with the trailers.
@@ -54,10 +60,12 @@ import {
   type ImplementationPosition,
   type ImplementationRole,
   type ImplementationSettings,
+  type ImplementationCheck,
   type ImplementationUnit,
   type ImplementationWaitingReason,
   type ImplementationWave,
 } from '../../shared/implementations.js';
+import { CHECK_COMMAND_NOT_FOUND, runCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { DomainError } from '../services/tags.js';
 import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import {
@@ -76,6 +84,7 @@ import type { PlanDraftWave } from './plan-validator.js';
 import { getSpecProjectBrief, specProjectWrite, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import {
   CodeGitError,
+  checkResultLine,
   commitFiles,
   commitMessage,
   headSha,
@@ -172,13 +181,20 @@ export const IMPLEMENTATION_LOOP_LOCKS = new ImplementationLoopLocks();
  * for and the repository can do without:
  *  - the deviations the builder reported that are not filed as patches yet
  *    (the file holds a deviation only with its patch path);
- *  - the verdicts and findings of every round, for the unit's commit message.
- * ASSUMPTION:implementation-loop-memory — a restart drops both: deviations not
- * yet filed are lost and the commit message carries the rounds since.
+ *  - the verdicts and findings of every round, for the unit's commit message;
+ *  - the round whose builder has finished and whose checks are left (2.1.109):
+ *    a run stopped on a check (`127`, an interruption) resumes at the checks,
+ *    not at the builder, in every round and in a unit with no portions.
+ * ASSUMPTION:implementation-loop-memory — a restart drops all three: deviations
+ * not yet filed are lost, the commit message carries the rounds since, and a
+ * fix round (or a unit with no portions) stopped in its checks runs its
+ * builder once more (round one of a unit with portions still resumes at the
+ * checks, from the portions' `done` in the file).
  */
 export class ImplementationLoopMemory {
   readonly deviations = new Map<string, RoleDeviation[]>();
   readonly verdicts = new Map<string, string[]>();
+  readonly builderDone = new Map<string, number>();
 }
 
 export const IMPLEMENTATION_LOOP_MEMORY = new ImplementationLoopMemory();
@@ -252,6 +268,11 @@ export interface ImplementationLoopDeps {
   actor?: string;
   /** Where a run's error (or a failed patch / mark) is reported; the run itself never rejects. */
   log?: (message: string, err?: unknown) => void;
+  /**
+   * 2.1.109 — runs one check of `settings.checks` in the code root (M65
+   * `ao0op0lo`). Default {@link runCheck}; tests pass a fake.
+   */
+  runCheck?: (check: ImplementationCheck, opts: RunCheckOptions) => Promise<CheckRunResult>;
 }
 
 export type StartImplementationInput =
@@ -876,6 +897,18 @@ async function buildStep(ctx: RunCtx, file: ImplementationFile, unit: Implementa
   if (unit.round > roundLimit(file, unit.id)) {
     throw new StepWaiting('max-rounds', at, `unit '${unit.id}' reached round ${unit.round}, over maxRounds ${file.settings.maxRounds} — how should the builder go on?`);
   }
+  // 2.1.109: round one with every portion done and the unit still `building` — the builder's
+  // part of the round is over and only its checks are left (a run stopped on a check's `127`
+  // and answered, or interrupted): the checks run again, the builder does not.
+  // Any round, with or without portions: the loop's memory says this round's builder finished.
+  const doneKey = memoryKey(ctx.deps, ctx.id, unit.id);
+  if (
+    ctx.memory.builderDone.get(doneKey) === unit.round ||
+    (unit.round === 1 && unit.portions.length > 0 && unit.portions.every((p) => p.status === 'done'))
+  ) {
+    await runChecks(ctx, file, unit, at);
+    return;
+  }
   const portion = unit.round === 1 ? unit.portions.find((p) => p.status === 'pending') : undefined;
   const prompt =
     unit.round === 1
@@ -907,13 +940,70 @@ async function buildStep(ctx: RunCtx, file: ImplementationFile, unit: Implementa
   if (portion) {
     const p = u.portions.find((x) => x.id === portion.id)!;
     p.status = 'done';
+    // A portion that is not the last: the next portion, and no check runs.
     if (u.portions.some((x) => x.status === 'pending')) {
       write(ctx, fresh);
       return;
     }
   }
-  u.status = 'verifying';
+  // The last portion of round one, or a fix round: the portion's `done` is in the file and the
+  // round's finished builder in the loop's memory before any check runs, so a check that stops
+  // the run does not repeat the builder.
   write(ctx, fresh);
+  ctx.memory.builderDone.set(memoryKey(ctx.deps, ctx.id, u.id), u.round);
+  await runChecks(ctx, fresh, u, at);
+}
+
+/**
+ * 2.1.109 (M65 `ao0op0lo`, `dagpb1rf`, `sxj0oq1u`): the checks of
+ * `settings.checks`, after the builder's `finished` in the last portion of
+ * round one or in a fix round — in the code root, one after another, each with
+ * its `timeoutSeconds`. Every result goes into the unit commit's body. The
+ * first check that does not end with `0` decides:
+ *  - `127` (the shell did not find the command) — `waiting` `unclear-state`,
+ *    the status unchanged;
+ *  - any other code, or the time limit exceeded — `building`, round + 1, one
+ *    finding `from: check` with the check's name, exit code and cut output.
+ * All `0` (or no check at all) — `verifying`. There is no base check: a check
+ * red already at the base fails here, after the first `building`, like any other.
+ */
+async function runChecks(ctx: RunCtx, file: ImplementationFile, unit: ImplementationUnit, at: ImplementationPosition): Promise<void> {
+  const { deps } = ctx;
+  const run = deps.runCheck ?? runCheck;
+  for (const check of file.settings.checks ?? []) {
+    const result = await run(check, { cwd: deps.codeRoot });
+    rememberVerdict(ctx, unit, checkResultLine(unit.round, result, check.timeoutSeconds));
+    if (!result.timedOut && result.exitCode === 0) continue;
+    if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) {
+      throw new StepWaiting(
+        'unclear-state',
+        at,
+        `the check '${check.name}' ended with exit code 127: the shell did not find its command (\`${check.run}\`) — install the command or fix implementation.checks, then answer to run the checks again?`,
+      );
+    }
+    nextRound(unit, [checkFinding(unit.round, check, result)]);
+    write(ctx, file);
+    ctx.memory.builderDone.delete(memoryKey(deps, ctx.id, unit.id));
+    return;
+  }
+  unit.status = 'verifying';
+  write(ctx, file);
+  ctx.memory.builderDone.delete(memoryKey(deps, ctx.id, unit.id));
+}
+
+/** The finding of a check that did not end with `0`: its name, exit code (or the time limit) and cut output. */
+export function checkFinding(round: number, check: ImplementationCheck, result: CheckRunResult): ImplementationFinding {
+  const head = result.timedOut
+    ? `Check '${check.name}' (\`${check.run}\`), round ${round}: time limit (limit czasu) — killed after ${check.timeoutSeconds} s, no exit code.`
+    : `Check '${check.name}' (\`${check.run}\`), round ${round}: exit code ${result.exitCode}.`;
+  const output = result.output.trim() === '' ? '(no output)' : result.output;
+  return { from: 'check', file: '', line: 0, text: `${head}\n\n${output}` };
+}
+
+/** One line of the unit commit's body, kept in the loop's memory until the commit. */
+function rememberVerdict(ctx: RunCtx, unit: ImplementationUnit, line: string): void {
+  const key = memoryKey(ctx.deps, ctx.id, unit.id);
+  ctx.memory.verdicts.set(key, [...(ctx.memory.verdicts.get(key) ?? []), line]);
 }
 
 function asFindings(from: 'verifier' | 'reviewer', findings: RoleFinding[]): ImplementationFinding[] {
@@ -921,9 +1011,8 @@ function asFindings(from: 'verifier' | 'reviewer', findings: RoleFinding[]): Imp
 }
 
 function logVerdict(ctx: RunCtx, unit: ImplementationUnit, role: 'verifier' | 'reviewer', verdict: string, findings: RoleFinding[]): void {
-  const key = memoryKey(ctx.deps, ctx.id, unit.id);
   const lines = [`Round ${unit.round} — ${role}: ${verdict}`, ...findings.map((f) => `  - ${f.file}:${f.line} ${f.text}`)];
-  ctx.memory.verdicts.set(key, [...(ctx.memory.verdicts.get(key) ?? []), lines.join('\n')]);
+  rememberVerdict(ctx, unit, lines.join('\n'));
 }
 
 /**

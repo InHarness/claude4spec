@@ -198,19 +198,75 @@
             {
               "id": "p1",
               "scope": "Konfiguracja checków: odczyt checków implementacji z pliku konfiguracyjnego projektu (src/server/config.ts, src/server/implementations/implementation-settings-fields.ts), bez edycji z UI, nota na stronie ustawień; runner pojedynczego checka (proces w drzewie, timeoutSeconds, stały limit wyjścia z ucinaniem); testy konfiguracji i runnera.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "Wpięcie checków w pętlę (src/server/implementations/implementation-loop.ts, implementation-file.ts, brief-implementation-skill.ts i szablon interaction-context): po finished buildera w ostatniej porcji każdej rundy checki po kolei; kod≠0 wraca do buildera jako uwaga z checka, 127 → oczekiwanie; wyniki checków w treści commitu unitu (code-git.ts); usunięcie zakazu uruchamiania niczego z drzewa; testy pętli dla AC checków.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "42f1e41d2f47977728ce874d8657e3a9b25147de",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-portion-s-code-was-already-in-the-working-tree-from-an-earlier-attempt-of.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-implementation-checks-is-validated-whole-when-config-json-is-read-readconf.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-spec-does-not-give-a-number-for-the-fixed-output-limit-the-runner-keeps.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-settings-page-note-is-the-description-of-the-implementation-card-sh.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-uwaga-from-check-przy-przekroczonym-limicie-czasu-ac-wymaga-dopisku-limi.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-wznowienie-po-waiting-unclear-state-z-checka-kod-127-w-rundzie-1-gdy.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-wyniki-checkow-do-tresci-commitu-nazwa-kod-wyjscia-runda-petla-trzyma-w-p.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-implementationsettings-checks-jest-w-typie-opcjonalne-plik-implementacji-s.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-pliki-ktore-check-zapisze-w-drzewie-np-artefakty-budowania-nieobjete-git.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-zakaz-uruchamiania-czegokolwiek-z-drzewa-usuniety-w-trzech-miejscach-w-komen.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-znacznik-builder-tej-rundy-skonczony-zosta-y-checki-zyje-w-pamieci-petli.md"
+            }
+          ]
         },
         {
           "id": "u4-m65-final-report-cli",
@@ -592,5 +648,17 @@
     }
   ],
   "waiting": null,
-  "decisions": []
+  "decisions": [
+    {
+      "at": {
+        "wave": "w1",
+        "unit": "u3-m65-loop-checks"
+      },
+      "reason": "unclear-state",
+      "question": "a new commit appeared during the builder's thread (HEAD 3360a1062e4d573077b30fd14f1d6eef6e892cc0 → 42f1e41d2f47977728ce874d8657e3a9b25147de); the loop undid nothing — take the current tree and HEAD as expected?",
+      "answer": "tak rob dalej swoje",
+      "answeredAt": "2026-11-30T15:05:35.321Z",
+      "answeredBy": "user"
+    }
+  ]
 }

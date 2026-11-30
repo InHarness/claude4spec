@@ -271,8 +271,8 @@ export async function commitFiles(
 ): Promise<string> {
   // 2.1.106 (M65 `7x7v80zd`): git hooks off — the repository's and the global ones — on every git
   // call that writes an index or a commit (`read-tree`, both `add`s, `commit`), so neither
-  // `pre-commit` nor `post-index-change` ever runs. The loop runs no code of the tree, and the
-  // builder can write a hook file: `core.hooksPath` points at an empty directory (it overrides the
+  // `pre-commit` nor `post-index-change` ever runs. The loop runs from the tree only the check
+  // commands of the configuration (2.1.109, `settings.checks`), and the builder can write a hook file: `core.hooksPath` points at an empty directory (it overrides the
   // repository's and the global setting and `.git/hooks/`), and `--no-verify` skips `pre-commit`
   // and `commit-msg` on top.
   return withNoHooks(async (noHooks, tmp) => {
@@ -385,6 +385,18 @@ async function seedHeadIndex(codeRoot: string, indexFile: string, noHooks: strin
     await fs.rm(indexFile, { force: true });
   }
   await git(codeRoot, ['read-tree', 'HEAD'], { indexFile, noHooks });
+}
+
+/**
+ * 2.1.109 (M65 `7x7v80zd`): one line of a unit commit's body for one check of
+ * one round — the check's name, its exit code and the round's number; a check
+ * killed past its `timeoutSeconds` has no exit code and says so.
+ */
+export function checkResultLine(round: number, result: { name: string; exitCode: number | null; timedOut: boolean }, timeoutSeconds?: number): string {
+  const outcome = result.timedOut
+    ? `no exit code, killed past its time limit${timeoutSeconds !== undefined ? ` of ${timeoutSeconds} s` : ''}`
+    : `exit code ${result.exitCode ?? 'none'}`;
+  return `Round ${round} — check ${result.name}: ${outcome}`;
 }
 
 /** A commit message: the title, a body, and the trailers last. */

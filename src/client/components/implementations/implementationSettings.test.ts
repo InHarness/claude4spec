@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { assembleSettings, effectMessagesFor, type CardDraft, type ConfigKeyPath } from '../settings/registry.js';
 import { staticSettingsContributions } from '../settings/SettingsPage.js';
 import { GeneratedElement, integerOrText } from '../settings/controls.js';
-import { IMPLEMENTATION_EFFECT, IMPLEMENTATION_SETTINGS } from './implementationSettings.js';
+import { IMPLEMENTATION_CHECKS_NOTE, IMPLEMENTATION_EFFECT, IMPLEMENTATION_SETTINGS } from './implementationSettings.js';
 import type { ConfigResponse } from '../../lib/api.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,6 +48,15 @@ describe('#implementation card (M65 L17 9zd3z8sa, 2.1.103)', () => {
     expect(
       effectMessagesFor(c.elements, [['implementation', 'gates'], ['implementation', 'review'], ['implementation', 'maxRounds']]),
     ).toEqual(['Applies to implementations started from now on.']);
+  });
+
+  it('[section:9zd3z8sa] the card carries the note on implementation.checks, which has no element: checks are edited in the config file only', () => {
+    const c = card(['code-root', 'code-write'])!;
+    expect(c.decl.description).toBe(
+      'Checks run after each build are configured in .claude4spec/config.json (implementation.checks).',
+    );
+    expect(IMPLEMENTATION_CHECKS_NOTE).toBe(c.decl.description);
+    expect(c.elements.some((e) => (e.configKey ?? []).join('.') === 'implementation.checks')).toBe(false);
   });
 
   it('[section:9zd3z8sa] the card and its elements need code-write: a project without it has neither', () => {

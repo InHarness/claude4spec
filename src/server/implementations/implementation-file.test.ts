@@ -60,7 +60,12 @@ const SNIPPET = `{
   "createdAt": "2026-11-25T10:00:00Z",
   "createdBy": "user",
   "baseSha": "<HEAD przed commitem planu>",
-  "settings": { "gates": "none", "review": true, "maxRounds": 3 },
+  "settings": {
+    "gates": "none",
+    "review": true,
+    "maxRounds": 3,
+    "checks": [ { "name": "tsc", "run": "npm run typecheck", "timeoutSeconds": 600 } ]
+  },
   "done": false,
   "waves": [
     {
@@ -80,7 +85,7 @@ const SNIPPET = `{
           "status": "pending|building|verifying|reviewing|committed",
           "round": 1,
           "baseSha": "<HEAD w chwili wejścia unitu w building>",
-          "findings": [ { "from": "verifier|reviewer|user", "file": "…", "line": 0, "text": "…" } ],
+          "findings": [ { "from": "verifier|reviewer|user|check", "file": "…", "line": 0, "text": "…" } ],
           "deviations": [ { "projectId": "app-spec", "kind": "drift|missing|incorrect|clarification", "patchPath": "…" } ]
         }
       ]
@@ -187,7 +192,12 @@ describe('M65 — the implementation file (2.1.103)', () => {
     expect(file.id).toBe('2-1-99-to-2-1-100');
     expect(file.brief).toEqual({ projectId: 'app-spec', path: '2-1-99-to-2-1-100.md', fromRelease: '2-1-99', toRelease: '2-1-100' });
     expect(file.createdBy).toBe('user');
-    expect(file.settings).toEqual({ gates: 'none', review: true, maxRounds: 3 });
+    expect(file.settings).toEqual({
+      gates: 'none',
+      review: true,
+      maxRounds: 3,
+      checks: [{ name: 'tsc', run: 'npm run typecheck', timeoutSeconds: 600 }],
+    });
     expect(file.done).toBe(false);
     const unit = file.waves[0]!.units[0]!;
     expect(unit.read).toEqual([
@@ -216,7 +226,7 @@ describe('M65 — the implementation file (2.1.103)', () => {
     const enums: Array<[string, (f: any, v: string) => void, string[]]> = [
       ['waves[0].units[0].portions[0].status', (f, v) => (f.waves[0].units[0].portions[0].status = v), ['pending', 'done']],
       ['waves[0].units[0].status', (f, v) => (f.waves[0].units[0].status = v), ['pending', 'building', 'verifying', 'reviewing', 'committed']],
-      ['waves[0].units[0].findings[0].from', (f, v) => (f.waves[0].units[0].findings[0].from = v), ['verifier', 'reviewer', 'user']],
+      ['waves[0].units[0].findings[0].from', (f, v) => (f.waves[0].units[0].findings[0].from = v), ['verifier', 'reviewer', 'user', 'check']],
       ['waves[0].units[0].deviations[0].kind', (f, v) => (f.waves[0].units[0].deviations[0].kind = v), ['drift', 'missing', 'incorrect', 'clarification']],
       ['waiting.reason', (f, v) => (f.waiting.reason = v), ['gate', 'max-rounds', 'unclear-state', 'no-valid-result']],
       ['settings.gates', (f, v) => (f.settings.gates = v), ['none', 'wave', 'unit']],
@@ -263,6 +273,37 @@ describe('M65 — the implementation file (2.1.103)', () => {
     // No thread ids, no run log in the file.
     expect(back).not.toHaveProperty('threadId');
     expect(back).not.toHaveProperty('runs');
+  });
+
+  it('[entity:plik-implementacji-briefu] `settings.checks` (2.1.109): absent in an older file reads as [] and is written back as []; a check breaking the rule is refused naming it', () => {
+    const old = JSON.parse(snippetAsFile());
+    delete old.settings.checks;
+    const parsed = parseImplementationFile(JSON.stringify(old));
+    expect(parsed.settings.checks).toEqual([]);
+    expect(JSON.parse(serializeImplementationFile(parsed)).settings).toEqual({ gates: 'none', review: true, maxRounds: 3, checks: [] });
+    for (const [checks, field] of [
+      ['npm test', 'settings.checks'],
+      [[{ name: 'a', run: 'x', timeoutSeconds: 0 }], 'settings.checks[0].timeoutSeconds'],
+      [[{ name: 'a', run: '', timeoutSeconds: 5 }], 'settings.checks[0].run'],
+      [
+        [
+          { name: 'a', run: 'x', timeoutSeconds: 5 },
+          { name: 'a', run: 'y', timeoutSeconds: 5 },
+        ],
+        'settings.checks[1].name',
+      ],
+    ] as Array<[unknown, string]>) {
+      const f = JSON.parse(snippetAsFile());
+      f.settings.checks = checks;
+      let err: unknown;
+      try {
+        parseImplementationFile(JSON.stringify(f));
+      } catch (e) {
+        err = e;
+      }
+      expect(err, field).toBeInstanceOf(ImplementationFileError);
+      expect((err as ImplementationFileError).field, field).toBe(field);
+    }
   });
 
   it('[entity:plik-implementacji-briefu] the settings defaults are those of `implementation.*`: gates none, review true, maxRounds 3', () => {

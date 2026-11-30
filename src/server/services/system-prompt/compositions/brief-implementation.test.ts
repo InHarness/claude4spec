@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt, promptCompositionFor, type SystemPromptInput } from '../../chat-context.js';
 import { CONTEXT_TYPE_REGISTRY } from '../../context-types/registry.js';
 import {
+  BRIEF_IMPLEMENTATION_ROLE_CHECK_RULES,
   BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES,
   BRIEF_IMPLEMENTATION_RULES_TEMPLATE,
   briefImplementationRules,
@@ -23,8 +24,8 @@ import { DEFAULT_COMPOSITION } from './default.js';
  * and no path scope or filesystem-access block for any role.
  */
 
-/** `szablon-interaction-context-brief-implementation`, the record's `code` verbatim (2.1.106). */
-const SNIPPET_RULES = "You are the {role} of ONE step of a brief implementation run by c4s. The implementation loop, not you, decides what happens next, writes the implementation file and commits.\n\nYour step:\n  - Start with load_skill_file(\"brief-implementation\", \"modes/{role}.md\") and follow it.\n  - Read what your step is about with the implementation-tools listed in <tooling>; you never pass paths or ids, the pin of this thread decides them.\n  - Read the specification only where your unit's `read` points.\n\nYour result:\n  - End the turn by calling submit_result exactly once with your role's result. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed step.\n\nTurn invariant:\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.\n  - {role_write_rule, by the role of the pin: builder → \"Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need.\"; planner, verifier, reviewer → \"You change no file.\"}\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
+/** `szablon-interaction-context-brief-implementation`, the record's `code` verbatim (2.1.109). */
+const SNIPPET_RULES = "You are the {role} of ONE step of a brief implementation run by c4s. The implementation loop, not you, decides what happens next, writes the implementation file and commits.\n\nYour step:\n  - Start with load_skill_file(\"brief-implementation\", \"modes/{role}.md\") and follow it.\n  - Read what your step is about with the implementation-tools listed in <tooling>; you never pass paths or ids, the pin of this thread decides them.\n  - Read the specification only where your unit's `read` points.\n  - {role_check_rule, by the role of the pin: builder → \"Findings from: check are the output of a check command for you to fix, also when the error was already there at the base.\"; verifier → \"A fix of a check error outside the unit's goal is not a deviation from the goal.\"; planner, reviewer → no line}\n\nYour result:\n  - End the turn by calling submit_result exactly once with your role's result. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed step.\n\nTurn invariant:\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.\n  - {role_write_rule, by the role of the pin: builder → \"Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need.\"; planner, verifier, reviewer → \"You change no file.\"}\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
 
 /** `szablon-tooling-implementation-tools`, the record's `code` verbatim (2.1.106). */
 const SNIPPET_TOOLING = "  <mcp name=\"implementation-tools\">{tool names the role mounts, from: get_my_unit, get_dependencies, get_implementation_overview, get_unit_diff, get_brief, validate_plan, submit_result, write_code_file, smart_replace, move_code_file, delete_code_file}</mcp>";
@@ -33,6 +34,19 @@ const SNIPPET_TOOLING = "  <mcp name=\"implementation-tools\">{tool names the ro
 const WRITE_RULE_SLOT = /\{role_write_rule, by the role of the pin: [^\n]*\}/.exec(SNIPPET_RULES)![0];
 const BUILDER_RULE = /builder → "([^"]+)"/.exec(WRITE_RULE_SLOT)![1]!;
 const OTHER_ROLES_RULE = /planner, verifier, reviewer → "([^"]+)"/.exec(WRITE_RULE_SLOT)![1]!;
+
+/** The slot of the role check rule (2.1.109) and its variants, verbatim; planner and reviewer have no line. */
+const CHECK_RULE_SLOT = /\{role_check_rule, by the role of the pin: [^\n]*\}/.exec(SNIPPET_RULES)![0];
+const BUILDER_CHECK_RULE = /builder → "([^"]+)"/.exec(CHECK_RULE_SLOT)![1]!;
+const VERIFIER_CHECK_RULE = /verifier → "([^"]+)"/.exec(CHECK_RULE_SLOT)![1]!;
+
+/** The snippet filled for one role, the way the spec reads it. */
+function fillSnippet(role: ImplementationRole): string {
+  const writeRule = role === 'builder' ? BUILDER_RULE : OTHER_ROLES_RULE;
+  const checkRule = role === 'builder' ? BUILDER_CHECK_RULE : role === 'verifier' ? VERIFIER_CHECK_RULE : null;
+  const withCheck = checkRule === null ? SNIPPET_RULES.replace(`  - ${CHECK_RULE_SLOT}\n`, '') : SNIPPET_RULES.replace(CHECK_RULE_SLOT, checkRule);
+  return withCheck.replaceAll(WRITE_RULE_SLOT, writeRule).replaceAll('{role}', role);
+}
 
 /** The tool list the template draws from, in its order. */
 const TEMPLATE_TOOLS = /\{tool names the role mounts, from: ([^}]+)\}/.exec(SNIPPET_TOOLING)![1]!.split(', ');
@@ -102,7 +116,7 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     for (const role of IMPLEMENTATION_ROLES) {
       const variant = role === 'builder' ? BUILDER_RULE : OTHER_ROLES_RULE;
       expect(BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES[role], role).toBe(variant);
-      const filled = SNIPPET_RULES.replaceAll(WRITE_RULE_SLOT, variant).replaceAll('{role}', role);
+      const filled = fillSnippet(role);
       expect(briefImplementationRules(role), role).toBe(filled);
       const prompt = buildSystemPrompt(roleInput(role));
       expect(prompt.startsWith(`<interaction_context type="brief_implementation">\n${filled}\n</interaction_context>`), role).toBe(true);
@@ -115,7 +129,7 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     expect(builder).toContain('load_skill_file("brief-implementation", "modes/builder.md")');
     expect(builder).toContain(`  - ${BUILDER_RULE}\n`);
     expect(builder).not.toContain(OTHER_ROLES_RULE);
-    expect(builder).not.toMatch(/\{role(_write_rule)?[},]/);
+    expect(builder).not.toMatch(/\{role(_write_rule|_check_rule)?[},]/);
     for (const role of ['planner', 'verifier', 'reviewer'] as const) {
       const prompt = buildSystemPrompt(roleInput(role));
       expect(prompt, role).toContain(`  - ${OTHER_ROLES_RULE}\n`);
@@ -125,6 +139,29 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     expect(interactionRulesForTurn('brief_implementation', null)).toBe(SNIPPET_RULES);
     // Another value's rules do not depend on a pin.
     expect(interactionRulesForTurn('code_reader', pinOf('builder'))).toBe(INTERACTION_RULES.code_reader);
+  });
+
+  it('[section:mn0svltc] the role check rule (2.1.109): the builder fixes findings from: check, also from the base; the verifier does not count such a fix as a deviation; planner and reviewer have no line', () => {
+    expect(BUILDER_CHECK_RULE).toBe(
+      'Findings from: check are the output of a check command for you to fix, also when the error was already there at the base.',
+    );
+    expect(VERIFIER_CHECK_RULE).toBe("A fix of a check error outside the unit's goal is not a deviation from the goal.");
+    expect(BRIEF_IMPLEMENTATION_ROLE_CHECK_RULES).toEqual({
+      planner: null,
+      builder: BUILDER_CHECK_RULE,
+      verifier: VERIFIER_CHECK_RULE,
+      reviewer: null,
+    });
+    expect(briefImplementationRules('builder')).toContain(`  - ${BUILDER_CHECK_RULE}\n`);
+    expect(briefImplementationRules('verifier')).toContain(`  - ${VERIFIER_CHECK_RULE}\n`);
+    for (const role of ['planner', 'reviewer'] as const) {
+      const rules = briefImplementationRules(role);
+      expect(rules, role).not.toContain(BUILDER_CHECK_RULE);
+      expect(rules, role).not.toContain(VERIFIER_CHECK_RULE);
+      expect(rules, role).not.toContain('role_check_rule');
+      // The line is gone whole: `Your step:` ends with the `read` line.
+      expect(rules, role).toContain("  - Read the specification only where your unit's `read` points.\n\nYour result:");
+    }
   });
 
   it('[section:mn0svltc] the role rules: only the builder changes code, with the server\'s code-write tools; every other role changes no file; no role commits or touches the implementation file', () => {

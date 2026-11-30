@@ -11,7 +11,13 @@ import {
   systemRootDir,
   type SystemRootKind,
 } from '../shared/root-kinds.js';
-import { IMPLEMENTATION_GATES, type ImplementationGates, type ImplementationSettings } from '../shared/implementations.js';
+import {
+  IMPLEMENTATION_GATES,
+  implementationChecksError,
+  type ImplementationCheck,
+  type ImplementationGates,
+  type ImplementationSettings,
+} from '../shared/implementations.js';
 import { DEFAULT_IMPLEMENTATION_SETTINGS, MAX_ROUNDS_MAX, MAX_ROUNDS_MIN } from './implementations/implementation-file.js';
 
 export interface Config {
@@ -112,10 +118,19 @@ export interface ImplementationConfig {
   gates?: ImplementationGates;
   review?: boolean;
   maxRounds?: number;
+  /**
+   * 2.1.109 (M65 `8chskqxk`, `ao0op0lo`): the commands the loop runs from the
+   * code root after the builder's step. Hand-edited only — not writable through
+   * the API; validated whole when the file is read.
+   */
+  checks?: ImplementationCheck[];
 }
 
-/** 2.1.103 (M65) — `implementation.*` with every default applied. */
-export type NormalizedImplementationConfig = ImplementationSettings;
+/**
+ * 2.1.103 (M65) — `implementation.*` with every default applied; 2.1.109 adds
+ * `checks` (default `[]` — no check, the loop behaves as without checks).
+ */
+export type NormalizedImplementationConfig = ImplementationSettings & { checks: ImplementationCheck[] };
 
 /**
  * 2.1.103 (M65 `8chskqxk`): the single place the `implementation.*` defaults
@@ -134,6 +149,8 @@ export function normalizeImplementationConfig(c: Pick<Config, 'implementation'>)
       k.maxRounds !== undefined && k.maxRounds >= MAX_ROUNDS_MIN && k.maxRounds <= MAX_ROUNDS_MAX
         ? k.maxRounds
         : DEFAULT_IMPLEMENTATION_SETTINGS.maxRounds,
+    // A copy, in file order, with exactly the three fields of a check.
+    checks: (k.checks ?? []).map((c) => ({ name: c.name, run: c.run, timeoutSeconds: c.timeoutSeconds })),
   };
 }
 
@@ -1096,6 +1113,19 @@ function validate(raw: unknown): Partial<Config> {
     if ('maxRounds' in kr) {
       if (!Number.isInteger(kr.maxRounds)) throw typeError('implementation.maxRounds', 'integer', kr.maxRounds);
       implementation.maxRounds = kr.maxRounds as number;
+    }
+    // 2.1.109 (M65 `8chskqxk`): `implementation.checks` is hand-edited only, so
+    // its whole rule (shape, unique non-empty `name`, non-empty `run`,
+    // `timeoutSeconds` 1..3600) is applied here, on read: a check is never
+    // silently dropped or run with a value outside its rule.
+    if ('checks' in kr) {
+      const error = implementationChecksError(kr.checks);
+      if (error) throw new Error(`config.json: field ${error}`);
+      implementation.checks = (kr.checks as ImplementationCheck[]).map((c) => ({
+        name: c.name,
+        run: c.run,
+        timeoutSeconds: c.timeoutSeconds,
+      }));
     }
     out.implementation = implementation;
   }

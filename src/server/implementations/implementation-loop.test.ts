@@ -45,11 +45,13 @@ import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult, ServerTurnO
 import {
   BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
   IMPLEMENTATIONS_DIR,
+  type ImplementationCheck,
   type ImplementationPin,
   type ImplementationRole,
   type ImplementationSettings,
 } from '../../shared/implementations.js';
 import { DomainError } from '../services/tags.js';
+import { CHECK_OUTPUT_LIMIT, runCheck, type CheckRunResult } from './check-runner.js';
 
 // ── the repository ────────────────────────────────────────────────────────────
 
@@ -235,6 +237,8 @@ function harness(opts: {
   plan?: PlanDraftWave[];
   settings?: Partial<ImplementationSettings>;
   roles?: Partial<Record<ImplementationRole, RoleHandler>>;
+  /** 2.1.109 — the runner of one check; default: the loop's own (`check-runner.ts`). */
+  runCheck?: ImplementationLoopDeps['runCheck'];
 } = {}): Harness {
   const root = opts.root ?? makeRepo();
   const spec = fakeSpec();
@@ -299,6 +303,7 @@ function harness(opts: {
         locks,
         memory,
         now: () => new Date('2026-11-25T10:00:00Z'),
+        ...(opts.runCheck ? { runCheck: opts.runCheck } : {}),
       };
     },
     start: (input) => startImplementation(h.deps, input),
@@ -1252,5 +1257,350 @@ describe('M65 implementation loop — the builder posture (2.1.106, 7x7v80zd, 1z
     ]);
     const builderPin = h.threadsOf('builder')[0]!.pin;
     expect(h.deps.results!.snapshotOf(roleThreadKey(h.root, builderPin))).toBeUndefined();
+  });
+});
+
+// ── 2.1.109: the checks ─────────────────────────────────────────────────────────────
+
+/** A check's result as the runner gives it. */
+function checkResult(name: string, over: Partial<CheckRunResult> = {}): CheckRunResult {
+  return { name, exitCode: 0, timedOut: false, output: '', truncated: false, durationMs: 1, ...over };
+}
+
+const LINT: ImplementationCheck = { name: 'lint', run: 'npm run lint', timeoutSeconds: 60 };
+const TSC: ImplementationCheck = { name: 'tsc', run: 'npm run typecheck', timeoutSeconds: 600 };
+
+/** A script outside the repository, run by `node` — the command of a real check. */
+function nodeScript(body: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-check-'));
+  dirs.push(dir);
+  const p = path.join(dir, 'check.js');
+  fs.writeFileSync(p, body);
+  return `${JSON.stringify(process.execPath)} ${JSON.stringify(p)}`;
+}
+
+/** The roles of `plan`, each logging `<role> <unit>[/<portion>] r<round>` into `events` before it acts. */
+function loggingRoles(plan: PlanDraftWave[], events: string[], over: Partial<Record<ImplementationRole, RoleHandler>> = {}) {
+  const base = { ...DEFAULT_ROLES(plan), ...over };
+  const wrap =
+    (role: ImplementationRole): RoleHandler =>
+    (c) => {
+      if (role !== 'planner') {
+        const u = readImplementationFile(implOf(c.root), ID)!.waves.flatMap((w) => w.units).find((x) => x.id === c.pin.unitId)!;
+        events.push(`${role} ${c.pin.unitId}${c.pin.portionId ? `/${c.pin.portionId}` : ''} r${u.round}`);
+      }
+      return base[role](c);
+    };
+  return { planner: wrap('planner'), builder: wrap('builder'), verifier: wrap('verifier'), reviewer: wrap('reviewer') };
+}
+
+describe('M65 implementation loop — the checks (2.1.109)', () => {
+  it('[ac:ac-po-finished-buildera-w-ostatniej-porc] [ac:ac-po-finished-buildera-w-porcji-ktora-n] the checks run after the builder\'s last portion, before verifying — never after a portion that is not the last', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1', portions: ['p1', 'p2', 'p3'] }]);
+    const events: string[] = [];
+    const h = harness({
+      plan,
+      settings: { checks: [LINT] },
+      roles: loggingRoles(plan, events),
+      runCheck: async (check, opts) => {
+        const u = readImplementationFile(implOf(opts.cwd), ID)!.waves[0]!.units[0]!;
+        events.push(`check ${check.name} ${u.status} ${u.portions.map((p) => p.status).join(',')}`);
+        return checkResult(check.name);
+      },
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    expect(events).toEqual([
+      'builder u1/p1 r1',
+      'builder u1/p2 r1',
+      'builder u1/p3 r1',
+      // every portion done, the unit still `building`: the checks run before `verifying`
+      'check lint building done,done,done',
+      'verifier u1 r1',
+      'reviewer u1 r1',
+    ]);
+  });
+
+  it('[ac:ac-gdy-wszystkie-checki-z-settings-check] when every check ends with 0 — run in their order, in the code root — the unit goes to verifying', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    const calls: Array<[string, string]> = [];
+    const statuses: string[] = [];
+    const h = harness({
+      plan,
+      settings: { checks: [TSC, LINT] },
+      roles: {
+        verifier: (c) => {
+          statuses.push(readImplementationFile(implOf(c.root), ID)!.waves[0]!.units[0]!.status);
+          c.submit({ role: 'verifier', verdict: 'covered', findings: [] });
+        },
+      },
+      runCheck: async (check, opts) => {
+        calls.push([check.name, opts.cwd]);
+        return checkResult(check.name);
+      },
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    expect(calls).toEqual([
+      ['tsc', h.root],
+      ['lint', h.root],
+    ]);
+    expect(statuses).toEqual(['verifying']);
+    expect(h.threadsOf('builder')).toHaveLength(1);
+  });
+
+  it('[ac:ac-przy-pustym-implementation-checks-uni] with no check in settings.checks the unit goes from the builder\'s finished straight to verifying', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1', portions: ['p1'] }]);
+    const events: string[] = [];
+    let ran = 0;
+    const h = harness({
+      plan,
+      settings: { checks: [] },
+      roles: loggingRoles(plan, events),
+      runCheck: async (check) => {
+        ran++;
+        return checkResult(check.name);
+      },
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    expect(ran).toBe(0);
+    expect(events).toEqual(['builder u1/p1 r1', 'verifier u1 r1', 'reviewer u1 r1']);
+    // the file the start founded carries the empty list
+    expect(readImplementationFile(implOf(h.root), ID)!.settings.checks).toEqual([]);
+  });
+
+  it('[ac:ac-check-zakonczony-kodem-roznym-od-0-wr] a check ending with a code other than 0 sends the unit back to building, round + 1, with a finding from: check; the checks after it do not run', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    const calls: string[] = [];
+    const seenByBuilder: unknown[] = [];
+    const h = harness({
+      plan,
+      settings: { checks: [TSC, LINT] },
+      roles: {
+        builder: (c) => {
+          const u = readImplementationFile(implOf(c.root), ID)!.waves[0]!.units[0]!;
+          seenByBuilder.push({ status: u.status, round: u.round, findings: u.findings });
+          DEFAULT_ROLES(plan).builder(c);
+        },
+      },
+      runCheck: async (check) => {
+        calls.push(check.name);
+        // tsc fails once, with its output; then everything passes
+        if (check.name === 'tsc' && calls.filter((n) => n === 'tsc').length === 1) {
+          return checkResult(check.name, { exitCode: 2, output: 'src/a.ts(1,1): error TS2304' });
+        }
+        return checkResult(check.name);
+      },
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    // round 1: tsc red — lint not run; round 2: both
+    expect(calls).toEqual(['tsc', 'tsc', 'lint']);
+    expect(seenByBuilder).toHaveLength(2);
+    expect(seenByBuilder[0]).toEqual({ status: 'building', round: 1, findings: [] });
+    const second = seenByBuilder[1] as { status: string; round: number; findings: Array<{ from: string; text: string }> };
+    expect(second.status).toBe('building');
+    expect(second.round).toBe(2);
+    expect(second.findings).toHaveLength(1);
+    expect(second.findings[0]!.from).toBe('check');
+    expect(second.findings[0]!.text).toContain("Check 'tsc'");
+    expect(second.findings[0]!.text).toContain('exit code 2');
+    expect(second.findings[0]!.text).toContain('src/a.ts(1,1): error TS2304');
+    // the fix round is not split into portions and its builder works on the findings
+    expect(h.threadsOf('builder')[1]!.prompts[0]).toContain('round 2');
+  });
+
+  it('[ac:ac-check-ktory-przekracza-timeoutseconds] a check past its timeoutSeconds gives a finding from: check marked with the time limit', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    let call = 0;
+    const findings: Array<{ from: string; text: string }> = [];
+    const h = harness({
+      plan,
+      settings: { checks: [LINT] },
+      roles: {
+        builder: (c) => {
+          findings.push(...readImplementationFile(implOf(c.root), ID)!.waves[0]!.units[0]!.findings);
+          DEFAULT_ROLES(plan).builder(c);
+        },
+      },
+      runCheck: async (check) =>
+        ++call === 1 ? checkResult(check.name, { exitCode: null, timedOut: true, output: 'still linting…' }) : checkResult(check.name),
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.from).toBe('check');
+    expect(findings[0]!.text).toContain('limit czasu');
+    expect(findings[0]!.text).toContain(`${LINT.timeoutSeconds} s`);
+    expect(findings[0]!.text).toContain('still linting…');
+  });
+
+  it.runIf(process.platform !== 'win32')(
+    '[ac:ac-check-ktory-przekracza-timeoutseconds] with the real runner: a hanging check is killed at its limit and the unit goes on to a fix round',
+    async () => {
+      const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+      const hang = nodeScript('console.log("waiting forever"); setInterval(() => {}, 1000);');
+      const marker = path.join(os.tmpdir(), `c4s-impl-check-hang-${process.pid}-${Date.now()}`);
+      dirs.push(marker);
+      // the check hangs in round 1 and passes afterwards (the marker exists from round 2 on)
+      const run = `${JSON.stringify(process.execPath)} -e ${JSON.stringify(`require('fs').existsSync(${JSON.stringify(marker)}) || process.exit(9)`)} || ${hang}`;
+      const findings: Array<{ from: string; text: string }> = [];
+      const h = harness({
+        plan,
+        settings: { checks: [{ name: 'hang', run, timeoutSeconds: 1 }] },
+        roles: {
+          builder: (c) => {
+            const u = readImplementationFile(implOf(c.root), ID)!.waves[0]!.units[0]!;
+            findings.push(...u.findings);
+            if (u.round > 1) fs.writeFileSync(marker, '');
+            DEFAULT_ROLES(plan).builder(c);
+          },
+        },
+      });
+      expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+      expect(findings).toHaveLength(1);
+      expect(findings[0]!.text).toContain('limit czasu');
+      expect(findings[0]!.text).toContain('waiting forever');
+    },
+    30_000,
+  );
+
+  it('[ac:ac-check-zakonczony-kodem-127-przenosi-i] a check ending with 127 puts the implementation in waiting unclear-state with the unit\'s status unchanged; the answer runs the checks again, not the builder', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1', portions: ['p1'] }]);
+    let missing = true;
+    const calls: string[] = [];
+    const h = harness({
+      plan,
+      settings: { checks: [TSC] },
+      runCheck: async (check) => {
+        calls.push(check.name);
+        return missing ? checkResult(check.name, { exitCode: 127, output: 'sh: npm: command not found' }) : checkResult(check.name);
+      },
+    });
+    const first = await runToEnd(h);
+    expect(first.end).toEqual({ state: 'waiting', reason: 'unclear-state' });
+    const waiting = readImplementationFile(implOf(h.root), ID)!;
+    expect(waiting.waiting).toMatchObject({ at: { wave: 'w1', unit: 'u1' }, reason: 'unclear-state' });
+    expect(waiting.waiting!.question).toContain("'tsc'");
+    expect(waiting.waiting!.question).toContain('127');
+    const u = waiting.waves[0]!.units[0]!;
+    expect([u.status, u.round, u.findings]).toEqual(['building', 1, []]);
+    expect(u.portions.map((p) => p.status)).toEqual(['done']);
+    expect(h.threadsOf('verifier')).toHaveLength(0);
+
+    missing = false;
+    const { run } = await h.start({ id: ID, answer: 'installed npm, go on' });
+    expect(await run).toEqual({ state: 'done' });
+    expect(calls).toEqual(['tsc', 'tsc']);
+    expect(h.threadsOf('builder')).toHaveLength(1);
+    expect(h.threadsOf('verifier')).toHaveLength(1);
+  });
+
+  it('[ac:ac-check-zakonczony-kodem-127-przenosi-i] a 127 in a fix round of a unit with no portions: the answer runs the checks again, not the builder', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    const calls: string[] = [];
+    const h = harness({
+      plan,
+      settings: { checks: [TSC] },
+      runCheck: async (check) => {
+        calls.push(check.name);
+        // round 1: red (a fix round follows); round 2: the command is missing; then green
+        if (calls.length === 1) return checkResult(check.name, { exitCode: 2, output: 'error TS2304' });
+        if (calls.length === 2) return checkResult(check.name, { exitCode: 127, output: 'sh: npm: command not found' });
+        return checkResult(check.name);
+      },
+    });
+    const first = await runToEnd(h);
+    expect(first.end).toEqual({ state: 'waiting', reason: 'unclear-state' });
+    const u = readImplementationFile(implOf(h.root), ID)!.waves[0]!.units[0]!;
+    expect([u.status, u.round]).toEqual(['building', 2]);
+    expect(h.threadsOf('builder')).toHaveLength(2);
+
+    const { run } = await h.start({ id: ID, answer: 'installed npm, go on' });
+    expect(await run).toEqual({ state: 'done' });
+    expect(calls).toEqual(['tsc', 'tsc', 'tsc']);
+    // the round-2 builder is not called again
+    expect(h.threadsOf('builder')).toHaveLength(2);
+    expect(h.threadsOf('verifier')).toHaveLength(1);
+  });
+
+  it('[ac:ac-tresc-commitu-unitu-niesie-wynik-kazd] the unit commit\'s body carries the result of every check of every round: name, exit code, round', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    let lintCalls = 0;
+    const h = harness({
+      plan,
+      settings: { checks: [TSC, LINT] },
+      runCheck: async (check) => {
+        if (check.name === 'lint' && ++lintCalls === 1) return checkResult(check.name, { exitCode: 1, output: 'lint: 3 problems' });
+        return checkResult(check.name);
+      },
+    });
+    const base = head(h.root);
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    const unit = commitsSince(h.root, base).find((c) => trailers(c)['C4s-Unit'] === 'u1')!;
+    const lines = unit.body.split('\n');
+    expect(lines).toContain('Round 1 — check tsc: exit code 0');
+    expect(lines).toContain('Round 1 — check lint: exit code 1');
+    expect(lines).toContain('Round 2 — check tsc: exit code 0');
+    expect(lines).toContain('Round 2 — check lint: exit code 0');
+    // in the order they ran, with the verdicts of the rounds between them, before the trailers
+    const order = ['Round 1 — check tsc', 'Round 1 — check lint', 'Round 2 — check tsc', 'Round 2 — check lint', 'Round 2 — verifier: covered', 'C4s-Implementation'];
+    const at = order.map((s) => unit.body.indexOf(s));
+    expect(at.every((x) => x >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
+  it('[ac:ac-wyjscie-checka-dluzsze-niz-staly-limi] a check\'s output longer than the fixed limit reaches the finding cut to its head and tail', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    const loud = nodeScript(`process.stdout.write('FIRST-LINE ' + 'y'.repeat(${CHECK_OUTPUT_LIMIT * 3}) + ' LAST-LINE'); process.exit(1);`);
+    let calls = 0;
+    const findings: Array<{ from: string; text: string }> = [];
+    const h = harness({
+      plan,
+      settings: { checks: [{ name: 'loud', run: loud, timeoutSeconds: 60 }] },
+      roles: {
+        builder: (c) => {
+          findings.push(...readImplementationFile(implOf(c.root), ID)!.waves[0]!.units[0]!.findings);
+          DEFAULT_ROLES(plan).builder(c);
+        },
+      },
+      // the real runner the first time, a pass afterwards
+      runCheck: async (check, opts) => (++calls === 1 ? runCheck(check, opts) : checkResult(check.name)),
+    });
+    expect((await runToEnd(h)).end).toEqual({ state: 'done' });
+    expect(findings).toHaveLength(1);
+    const text = findings[0]!.text;
+    expect(text).toContain('FIRST-LINE');
+    expect(text).toContain('LAST-LINE');
+    expect(text).toMatch(/\[\d+ characters cut\]/);
+    expect(text.length).toBeLessThan(CHECK_OUTPUT_LIMIT + 1_000);
+  });
+
+  it('[ac:ac-implementacja-startuje-na-head-na-kto] an implementation starts on a HEAD where a check is red; its errors reach the builder as findings from: check after the first building', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }]);
+    // red at the base: src/fixed.ts does not exist; run in the code root
+    const check = nodeScript("if (!require('fs').existsSync('src/fixed.ts')) { console.log('src/fixed.ts is missing'); process.exit(1); }");
+    const events: string[] = [];
+    const findings: Array<{ from: string; text: string }> = [];
+    const h = harness({
+      plan,
+      settings: { checks: [{ name: 'fixed', run: check, timeoutSeconds: 60 }] },
+      roles: loggingRoles(plan, events, {
+        builder: (c) => {
+          const u = readImplementationFile(implOf(c.root), ID)!.waves[0]!.units[0]!;
+          findings.push(...u.findings);
+          // the first build does not touch the error of the base; the fix round repairs it
+          if (u.findings.some((f) => f.from === 'check')) fs.writeFileSync(path.join(c.root, 'src', 'fixed.ts'), 'export {};\n');
+          DEFAULT_ROLES(plan).builder(c);
+        },
+      }),
+      runCheck: async (c, opts) => {
+        events.push(`check ${c.name}`);
+        return runCheck(c, opts);
+      },
+    });
+    // the start is not refused and runs no check before the first build
+    const { end } = await runToEnd(h);
+    expect(end).toEqual({ state: 'done' });
+    expect(events).toEqual(['builder u1 r1', 'check fixed', 'builder u1 r2', 'check fixed', 'verifier u1 r2', 'reviewer u1 r2']);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.from).toBe('check');
+    expect(findings[0]!.text).toContain('src/fixed.ts is missing');
   });
 });

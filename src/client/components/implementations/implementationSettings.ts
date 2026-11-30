@@ -15,11 +15,22 @@ import type { SettingsContribution } from '../settings/registry.js';
  * | `Review` | `#implementation` | 20 | `toggle` | `implementation.review` | | (same) |
  * | `Max rounds` | `#implementation` | 30 | `text` | `implementation.maxRounds` | | (same) |
  *
+ * | Element | Rodzaj | Tekst |
+ * |---|---|---|
+ * | `(karta #implementation)` | `nota karty` | `Checks run after each build are configured in .claude4spec/config.json (implementation.checks).` |
+ *
+ * 2.1.109: `implementation.checks` has no element — it is edited in the file
+ * only; the card's note (its `description`) says where.
+ *
  * The empty `Wymaga możliwości` cells inherit the module's requirement
  * (`code-write`, M65 `kku0ujzx`): a project without it has neither the card
  * nor its keys. The values are copied into a NEW implementation's file only.
  */
 export const IMPLEMENTATION_EFFECT = 'Applies to implementations started from now on.';
+
+/** The note of the `#implementation` card (M65 `9zd3z8sa`, 2.1.109). */
+export const IMPLEMENTATION_CHECKS_NOTE =
+  'Checks run after each build are configured in .claude4spec/config.json (implementation.checks).';
 
 /** `implementation.maxRounds`: from 1 to 10 (M65 `8chskqxk`) — also checked by the server. */
 export const MAX_ROUNDS_RANGE = { min: 1, max: 10 } as const;
@@ -31,6 +42,7 @@ export const IMPLEMENTATION_SETTINGS: SettingsContribution = {
     {
       anchor: 'implementation',
       title: 'Implementation',
+      description: IMPLEMENTATION_CHECKS_NOTE,
       group: 'Agent',
       weight: 50,
       owner: 'brief-implementation',

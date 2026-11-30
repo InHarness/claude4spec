@@ -15,6 +15,11 @@
  * the code-write tools of its role for changing code, and mentions neither a
  * shell nor a built-in tool.
  *
+ * 2.1.109 (M65 `mn0svltc`, `iwlvtnj7`): the builder fixes findings `from:
+ * check` (also errors already at the base) and runs nothing — the loop runs
+ * the configured checks after its step; the verifier does not count a fix of a
+ * check error outside the unit's goal as a deviation.
+ *
  * 2.1.107 (M65 `on2dufms`): the files name the implementation file, never the
  * directory of its root — that directory is the registry entry's of the
  * `implementations` kind, not a literal of this package.
@@ -74,10 +79,10 @@ Change the code of your portion so that the unit's goal and criteria hold.
 1. Take your unit from get_my_unit: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
 2. Learn what the units you depend on delivered from get_dependencies (a committed unit carries the SHA of its commit), and look into the specification only where \`read\` points.
 3. Look at the code with the code reads of code-tools (get_code_file, search_code and the others listed in <tooling>).
-4. Change the code inside the code root only with smart_replace, write_code_file, move_code_file and delete_code_file. Prefer smart_replace over rewriting a whole file. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit.
+4. Change the code inside the code root only with smart_replace, write_code_file, move_code_file and delete_code_file. Prefer smart_replace over rewriting a whole file. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit. A finding \`from: check\` is the output of a check command the loop ran after the last build: fix what it reports, also when the error was already there at the base.
 5. Check a refusal before retrying: it says what to do next and carries the data you need (the current hash, where a match diverged, the nearest paths).
 6. Check what you changed with get_unit_diff — \`stat: true\` first for the list of files.
-7. You run nothing: the implementation is static — no tests, no builds, no installs. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
+7. You run nothing: the implementation is static — no tests, no builds, no installs. The check commands of the project's configuration are run by the loop after your step, not by you. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
 8. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
 
 Leave the working tree as it is: no commit, nothing under .claude4spec/ and no change to the implementation file.
@@ -89,6 +94,8 @@ Judge whether the unit covers its goal and criteria.
 1. Read your unit with get_my_unit and its changes with get_unit_diff.
 2. Read the specification where \`read\` points, and the code with the code reads.
 3. Submit \`{ verdict, findings }\` with submit_result: \`covered\` when the unit's goal and every criterion hold in the code, \`gaps\` otherwise, each finding with its file, line and text.
+
+A fix of a check error outside the unit's goal is not a deviation from the goal.
 
 You write nothing: no file, no code, no git state.
 `,
