@@ -9,7 +9,7 @@ import {
   type AgentTurnDeps,
 } from './agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
-import { checkSelectableModel } from './models.js';
+import { checkSelectableModel, type Model } from './models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from './reasoning.js';
 import { assertKnownContextType } from '../services/chat-context.js';
 import {
@@ -291,7 +291,7 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       const result = await runAgentTurn(deps, {
         thread,
         prompt: message,
-        model,
+        model: model as Model, // selectable — checked by `checkSelectableModel` above
         architectureConfig,
         requestId: nanoid(12),
         consoleObserver: null,
