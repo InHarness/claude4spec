@@ -308,14 +308,20 @@ Brief/patch (M11 — server-delegating, like every read above):
                                      ('implemented' is the only mutable frontmatter key)
 
 Brief implementation (M65 — server-delegating, against the CODE project's server; needs code-write):
-  implement <brief> --spec-project <id> [--new]
+  implement <brief> --spec-project <id> [--new] [--wait [--handoff <file>]]
                                     orders a new implementation of the brief in this code repository
                                     (--new: another one, suffixed -2, -3, instead of a refusal)
-  implement --resume <implementationId> [--answer <text>]
-                                    resumes it; --answer answers its current waiting. Ends without
-                                    waiting for any turn: POST /api/implementations answers 202 before
-                                    the loop's first step. Prints { id, state }. A brief together with
-                                    --resume, or --answer without --resume → IMPLEMENT_ARGS_CONFLICT
+  implement --resume <implementationId> [--answer <text>] [--wait [--handoff <file>]]
+                                    resumes it; --answer answers its current waiting. Without --wait
+                                    it ends without waiting for any turn: POST /api/implementations
+                                    answers 202 before the loop's first step; prints { id, state }.
+                                    --wait polls GET /api/implementations/:id until the state is not
+                                    running (done, waiting, interrupted, failed) and prints the final
+                                    report { outcome, summary, decisions, conflicts, commits };
+                                    --handoff writes that report to <file> in the runner's handoff
+                                    format (a refused start too, as outcome failed). A brief together
+                                    with --resume, --answer without --resume, or --handoff without
+                                    --wait → IMPLEMENT_ARGS_CONFLICT
 
 Plans (M10 — server-delegating; the one plan command, the rest are agent/UI operations):
   create-plan --title <t> --body-file <f>

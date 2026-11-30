@@ -39,6 +39,8 @@ const KNOWN_BOOLEAN_FLAGS = new Set([
   'clear',
   // 2.1.103 (M65) — `c4s implement --new <brief>` must not swallow the brief as its value.
   'new',
+  // 2.1.109 (M65) — `c4s implement --wait <brief>` must not swallow the brief as its value.
+  'wait',
 ]);
 
 export function parseArgs(argv: string[]): ParsedArgs {

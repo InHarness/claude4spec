@@ -260,10 +260,147 @@ export interface ImplementationDetailWave extends Omit<ImplementationWave, 'unit
   units: ImplementationDetailUnit[];
 }
 
-/** `GET /api/implementations/:id` (endpoint `get-api-implementations-id`): the file, its state and the unit commits. */
+/**
+ * `GET /api/implementations/:id` (endpoint `get-api-implementations-id`): the
+ * file, its state and the unit commits; 2.1.109 — and, when `state` is not
+ * `running`, the final report (`report`, M65 `y5fht61t`).
+ */
 export interface ImplementationDetail extends Omit<ImplementationFile, 'waves'> {
   state: ImplementationStateValue;
   waves: ImplementationDetailWave[];
+  /** The final report; absent while the implementation runs. */
+  report?: ImplementationReport;
+}
+
+// ── the final report (2.1.109, M65 `uzoshfkk`, L21 `y5fht61t`) ───────────────
+
+/** `outcome` of the final report — the outcomes of the runner's handoff. */
+export const IMPLEMENTATION_OUTCOMES = ['done', 'partial', 'failed'] as const;
+export type ImplementationOutcome = (typeof IMPLEMENTATION_OUTCOMES)[number];
+
+/**
+ * The final report of an implementation, in the shape of the runner's handoff
+ * (`summary`, `decisions`, `conflicts`, `commits`, plus `outcome`), composed at
+ * every exit of the loop — also at a refused start and at an error.
+ */
+export interface ImplementationReport {
+  outcome: ImplementationOutcome;
+  summary: string;
+  /** The sha of the unit commits since the implementation's base, oldest first (the plan's commit is not a unit's). */
+  commits: string[];
+  /** The builder's deviations accepted by the verifier — never the person's answers of the file's `decisions`. */
+  decisions: string[];
+  /** Always empty. */
+  conflicts: string[];
+}
+
+/** How the implementation ended, as the report sees it: a state, or an error with its description. */
+export type ImplementationReportEnd =
+  | { state: 'done' }
+  | { state: 'waiting' }
+  | { state: 'interrupted' }
+  | { state: 'failed'; error: string };
+
+/** The state → `outcome` table of `y5fht61t`; `null` for `running` (no report yet). */
+export function implementationOutcome(state: ImplementationStateValue | 'failed'): ImplementationOutcome | null {
+  switch (state) {
+    case 'done':
+      return 'done';
+    case 'waiting':
+    case 'interrupted':
+      return 'partial';
+    case 'failed':
+      return 'failed';
+    default:
+      return null;
+  }
+}
+
+/**
+ * `commits` of the report: the sha of every committed unit, in plan order (the
+ * order the loop commits them in, from the base on), out of `unit → sha` found
+ * in history. A committed unit whose commit is not in history has no sha.
+ */
+export function reportCommits(file: ImplementationFile, shas: ReadonlyMap<string, string>): string[] {
+  const out: string[] = [];
+  for (const w of file.waves) {
+    for (const u of w.units) {
+      const sha = u.status === 'committed' ? shas.get(u.id) : undefined;
+      if (sha) out.push(sha);
+    }
+  }
+  return out;
+}
+
+/**
+ * `decisions` of the report: the builder's deviations accepted by the verifier.
+ * The file records a deviation only once its unit passed the verifier (it is
+ * filed as a patch at the unit's commit), so these are the `deviations` of the
+ * units, in plan order. `descriptions` (by patch path) adds the builder's text
+ * when the loop still remembers it.
+ */
+export function reportDecisions(file: ImplementationFile, descriptions?: ReadonlyMap<string, string>): string[] {
+  const out: string[] = [];
+  for (const w of file.waves) {
+    for (const u of w.units) {
+      for (const d of u.deviations) {
+        const text = descriptions?.get(d.patchPath);
+        out.push(`${u.id}: ${d.kind}${text ? ` — ${text}` : ''} (patch ${d.patchPath} in ${d.projectId})`);
+      }
+    }
+  }
+  return out;
+}
+
+/** The final report of an implementation that ended as `end`. */
+export function implementationReport(
+  file: ImplementationFile,
+  end: ImplementationReportEnd,
+  commits: readonly string[],
+  descriptions?: ReadonlyMap<string, string>,
+): ImplementationReport {
+  const units = file.waves.flatMap((w) => w.units);
+  const committed = units.filter((u) => u.status === 'committed').length;
+  const progress = `${committed} of ${units.length} units committed`;
+  let summary = '';
+  switch (end.state) {
+    case 'done':
+      summary = `Implementation '${file.id}' of brief '${file.brief.path}' is done: ${progress}.`;
+      break;
+    case 'waiting': {
+      const w = file.waiting;
+      const at = w ? (w.at.unit === undefined ? `wave '${w.at.wave}'` : `unit '${w.at.unit}' of wave '${w.at.wave}'`) : null;
+      summary = w
+        ? `Implementation '${file.id}' is waiting (${w.reason}) at ${at}: ${w.question} — ${progress}. Resume with \`c4s implement --resume ${file.id} --answer <text>\`.`
+        : `Implementation '${file.id}' is waiting — ${progress}. Resume with \`c4s implement --resume ${file.id} --answer <text>\`.`;
+      break;
+    }
+    case 'interrupted':
+      summary = `Implementation '${file.id}' is interrupted — ${progress}. Resume with \`c4s implement --resume ${file.id}\`.`;
+      break;
+    case 'failed':
+      summary = `Implementation '${file.id}' failed: ${end.error} — ${progress}.`;
+      break;
+  }
+  return {
+    outcome: implementationOutcome(end.state)!,
+    summary,
+    commits: [...commits],
+    decisions: reportDecisions(file, descriptions),
+    conflicts: [],
+  };
+}
+
+/** The report of an exit with no readable implementation file: `failed` with the description. */
+export function failedImplementationReport(description: string, commits: readonly string[] = []): ImplementationReport {
+  return { outcome: 'failed', summary: description, commits: [...commits], decisions: [], conflicts: [] };
+}
+
+/** The report of a refused start (or resume): `failed`, with the refusal's code, message and hint. */
+export function startRefusalReport(refusal: { code?: string; message: string; hint?: string }): ImplementationReport {
+  const code = refusal.code ? ` (${refusal.code})` : '';
+  const hint = refusal.hint ? ` — ${refusal.hint}` : '';
+  return failedImplementationReport(`The start of the implementation was refused${code}: ${refusal.message}${hint}`);
 }
 
 /** The body of `POST /api/implementations` (endpoint `post-api-implementations`). */

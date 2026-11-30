@@ -169,7 +169,11 @@ export type CliErrorCode =
   | 'SPEC_PROJECT_NOT_CONFIRMED'
   | 'ANSWER_NOT_EXPECTED'
   | 'ANSWER_REQUIRED'
-  | 'BRIEF_FILE_NAME_INVALID';
+  | 'BRIEF_FILE_NAME_INVALID'
+  // 2.1.109 M65 — `c4s implement --wait --handoff <file>`: the final report
+  // could not be written to `<file>` (a missing permission, a directory in the
+  // way, ENOSPC). The command's own; the generic exit 1.
+  | 'HANDOFF_WRITE_FAILED';
 
 export class CliError extends Error {
   /**

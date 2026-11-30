@@ -24,12 +24,15 @@ import {
   type StartImplementationInput,
   type StartImplementationResult,
 } from '../implementations/implementation-loop.js';
-import type {
-  ImplementationDetail,
-  ImplementationFile,
-  ImplementationListRow,
-  ImplementationsListResponse,
-  ImplementationStartResponse,
+import {
+  implementationReport,
+  reportCommits,
+  type ImplementationDetail,
+  type ImplementationFile,
+  type ImplementationListRow,
+  type ImplementationReport,
+  type ImplementationsListResponse,
+  type ImplementationStartResponse,
 } from '../../shared/implementations.js';
 
 /**
@@ -70,6 +73,13 @@ export interface ImplementationsRouterDeps {
   start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
   /** The state as seen from outside (the file and the loop lock). */
   state: (file: ImplementationFile) => ImplementationState;
+  /**
+   * 2.1.109 (M65 `y5fht61t`) — the final report of an implementation that is
+   * not running, from the file, its state and the unit shas found in history
+   * (`finalReport` of the loop, which also knows a run that stopped on an
+   * error). Absent: the report follows from the file and the state alone.
+   */
+  report?: (file: ImplementationFile, state: Exclude<ImplementationState, 'running'>, shas: ReadonlyMap<string, string>) => ImplementationReport;
 }
 
 /**
@@ -164,14 +174,22 @@ export function implementationsRouter(deps: ImplementationsRouterDeps): Router {
       const file = readImplementationFile(deps.implementations, id);
       if (!file) return refuse(res, IMPLEMENTATION_NOT_FOUND, `implementation '${id}' not found`);
       const shas = await unitCommitShas(deps.codeRoot, file.id);
+      const state = deps.state(file);
       const detail: ImplementationDetail = {
         ...file,
-        state: deps.state(file),
+        state,
         waves: file.waves.map((w) => ({
           ...w,
           units: w.units.map((u) => ({ ...u, commitSha: u.status === 'committed' ? (shas.get(u.id) ?? null) : null })),
         })),
       };
+      // 2.1.109 (endpoint `get-api-implementations-id`): an implementation that
+      // is not running carries its final report.
+      if (state !== 'running') {
+        detail.report = deps.report
+          ? deps.report(file, state, shas)
+          : implementationReport(file, { state }, reportCommits(file, shas));
+      }
       res.json({ data: detail });
     } catch (err) {
       handle(err, res, next);

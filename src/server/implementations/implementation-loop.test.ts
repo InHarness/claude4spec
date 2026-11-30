@@ -22,8 +22,10 @@ import {
   IMPLEMENTATIONS_DIR_IGNORED,
   ImplementationLoopLocks,
   ImplementationLoopMemory,
+  finalReport,
   implementationState,
   MAX_NUDGES,
+  refusedStartReport,
   startImplementation,
   WORKTREE_NOT_CLEAN,
   type ImplementationLoopDeps,
@@ -45,6 +47,7 @@ import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult, ServerTurnO
 import {
   BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
   IMPLEMENTATIONS_DIR,
+  implementationOutcome,
   type ImplementationCheck,
   type ImplementationPin,
   type ImplementationRole,
@@ -1602,5 +1605,125 @@ describe('M65 implementation loop — the checks (2.1.109)', () => {
     expect(findings).toHaveLength(1);
     expect(findings[0]!.from).toBe('check');
     expect(findings[0]!.text).toContain('src/fixed.ts is missing');
+  });
+});
+
+// ── the final report (2.1.109, M65 `uzoshfkk`, L21 `y5fht61t`) ──────────────────
+
+describe('M65 final report — composed at every exit of the loop (2.1.109)', () => {
+  it('[section:y5fht61t] the state maps onto `outcome`: done → done, waiting and interrupted → partial, an error → failed, running → no report', () => {
+    expect(implementationOutcome('done')).toBe('done');
+    expect(implementationOutcome('waiting')).toBe('partial');
+    expect(implementationOutcome('interrupted')).toBe('partial');
+    expect(implementationOutcome('failed')).toBe('failed');
+    expect(implementationOutcome('running')).toBeNull();
+  });
+
+  it('[ac:ac-pole-decisions-raportu-koncowego-nies] `decisions` carries the builder\'s deviations accepted by the verifier, never the person\'s answers; `commits` the unit commits from the base; `conflicts` is empty', async () => {
+    const plan = unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]);
+    const h = harness({
+      plan,
+      settings: { gates: 'unit' },
+      roles: {
+        builder: (c) => {
+          fs.writeFileSync(path.join(c.root, 'src', `${c.pin.unitId}.ts`), `export const v = '${c.pin.unitId}';\n`);
+          c.submit({
+            role: 'builder',
+            status: 'finished',
+            deviations: c.pin.unitId === 'u1' ? [{ kind: 'drift', description: 'Accepted drift of u1' }] : [],
+          });
+        },
+      },
+    });
+    const base = head(h.root);
+
+    // The gate after u1: the exit is `waiting`, the report `partial`.
+    const first = await h.start({ brief: BRIEF });
+    expect(await first.run).toEqual({ state: 'waiting', reason: 'gate' });
+    const waiting = await first.report;
+    expect(waiting.outcome).toBe('partial');
+    expect(waiting.decisions).toHaveLength(1);
+    expect(waiting.decisions[0]).toContain('u1: drift');
+    expect(waiting.decisions[0]).toContain('Accepted drift of u1');
+    expect(waiting.decisions[0]).toContain(`${ID}-p1.md`);
+
+    // The answer goes into the file's `decisions`, not into the report's.
+    const second = await h.start({ id: ID, answer: 'Go on with u2' });
+    expect(await second.run).toEqual({ state: 'done' });
+    const done = await second.report;
+    const unitShas = commitsSince(h.root, base)
+      .filter((c) => ['u1', 'u2'].includes(trailers(c)['C4s-Unit'] ?? ''))
+      .map((c) => c.sha);
+    expect(unitShas).toHaveLength(2);
+    expect(done).toEqual({
+      outcome: 'done',
+      summary: expect.stringContaining('is done'),
+      commits: unitShas,
+      decisions: [expect.stringContaining('Accepted drift of u1')],
+      conflicts: [],
+    });
+    expect(done.decisions.join('\n')).not.toContain('Go on with u2');
+    expect(readImplementationFile(implOf(h.root), ID)!.decisions.map((d) => d.answer)).toEqual(['Go on with u2']);
+  });
+
+  it('[ac:ac-implementacja-w-waiting-daje-w-pliku] a `waiting` exit gives `outcome: partial` with the reason and the question in `summary`', async () => {
+    const h = harness({ plan: unitPlan([{ wave: 'w1', id: 'u1' }, { wave: 'w1', id: 'u2' }]), settings: { gates: 'unit' } });
+    const started = await h.start({ brief: BRIEF });
+    await started.run;
+    const report = await started.report;
+    const question = readImplementationFile(implOf(h.root), ID)!.waiting!.question;
+    expect(report.outcome).toBe('partial');
+    expect(report.summary).toContain('(gate)');
+    expect(report.summary).toContain(question);
+    expect(report.conflicts).toEqual([]);
+  });
+
+  it('[ac:ac-implementacja-w-stanie-interrupted-da] a run that stops on an error reports `failed` with the error; once that memory is gone (a restart), the `interrupted` implementation reports `partial`', async () => {
+    const h = harness({
+      roles: {
+        builder: () => {
+          throw new Error('server stopped');
+        },
+      },
+    });
+    const started = await h.start({ brief: BRIEF });
+    expect((await started.run).state).toBe('interrupted');
+    const atExit = await started.report;
+    expect(atExit.outcome).toBe('failed');
+    expect(atExit.summary).toContain('server stopped');
+
+    const file = readImplementationFile(implOf(h.root), ID)!;
+    expect(implementationState(file, 'code', h.locks)).toBe('interrupted');
+    // Read later in the same process: still the run's failure.
+    expect(finalReport('code', file, 'interrupted', new Map(), h.deps.memory).outcome).toBe('failed');
+
+    h.restart();
+    const later = finalReport('code', file, 'interrupted', new Map(), h.deps.memory);
+    expect(later.outcome).toBe('partial');
+    expect(later.summary).toContain('interrupted');
+    expect(later.commits).toEqual([]);
+    expect(later.conflicts).toEqual([]);
+  });
+
+  it('[ac:ac-odmowa-startu-implementacji-daje-rapo] a refused start gives a report with `outcome: failed` and the refusal\'s description', async () => {
+    const h = harness();
+    fs.writeFileSync(path.join(h.root, 'src', 'dirty.ts'), 'export {};\n');
+    const err = await h.start({ brief: BRIEF }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(DomainError);
+    const report = refusedStartReport(err);
+    expect(report.outcome).toBe('failed');
+    expect(report.summary).toContain(WORKTREE_NOT_CLEAN);
+    expect(report.summary).toContain((err as DomainError).message);
+    expect(report).toMatchObject({ commits: [], decisions: [], conflicts: [] });
+
+    const notFound = await h.start({ id: 'nope' }).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(refusedStartReport(notFound)).toMatchObject({ outcome: 'failed', summary: expect.stringContaining('IMPLEMENTATION_NOT_FOUND') });
+    expect(refusedStartReport(new Error('git is missing'))).toMatchObject({ outcome: 'failed', summary: expect.stringContaining('git is missing') });
   });
 });

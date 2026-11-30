@@ -64,6 +64,12 @@ import {
   type ImplementationUnit,
   type ImplementationWaitingReason,
   type ImplementationWave,
+  type ImplementationReport,
+  type ImplementationReportEnd,
+  failedImplementationReport,
+  implementationReport,
+  reportCommits,
+  startRefusalReport,
 } from '../../shared/implementations.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { DomainError } from '../services/tags.js';
@@ -101,6 +107,7 @@ import {
   treeClean,
   treeCleanExceptImplementations,
   treeFingerprint,
+  unitCommitShas,
   type TreeFingerprint,
 } from './code-git.js';
 
@@ -195,6 +202,17 @@ export class ImplementationLoopMemory {
   readonly deviations = new Map<string, RoleDeviation[]>();
   readonly verdicts = new Map<string, string[]>();
   readonly builderDone = new Map<string, number>();
+  /**
+   * 2.1.109 (M65 `y5fht61t`) — the error of the last run of an implementation
+   * that stopped on one, keyed by `<projectId>/<implementationId>`: its final
+   * report is `failed` with that description, also when read later while the
+   * implementation is `interrupted`. Cleared when a new run of it starts.
+   * ASSUMPTION:implementation-report-failure-memory — a restart drops it; the
+   * implementation is then `interrupted`, and its report `partial`.
+   */
+  readonly failures = new Map<string, string>();
+  /** 2.1.109 — the builder's text of every filed deviation, by its patch path, for `decisions` of the final report. */
+  readonly deviationTexts = new Map<string, string>();
 }
 
 export const IMPLEMENTATION_LOOP_MEMORY = new ImplementationLoopMemory();
@@ -289,6 +307,12 @@ export interface StartImplementationResult {
   id: string;
   /** The run, already going; resolves when the lock is released. Never rejects. */
   run: Promise<ImplementationRunEnd>;
+  /**
+   * 2.1.109 (M65 `uzoshfkk`, `y5fht61t`) — the final report the loop composes
+   * at the run's exit (`done`, `waiting`, or `failed` on an error). Resolves
+   * before {@link run}. Never rejects.
+   */
+  report: Promise<ImplementationReport>;
 }
 
 /** The state of an implementation as seen from outside (M65 `ao0op0lo`). */
@@ -328,12 +352,84 @@ export async function startImplementation(
   let handedOver = false;
   try {
     const prepared = await prepare(deps, input);
-    const run = runLoop(deps, prepared).finally(() => locks.release(deps.projectId));
+    const memory = deps.memory ?? IMPLEMENTATION_LOOP_MEMORY;
+    const key = failureKey(deps.projectId, prepared.id);
+    memory.failures.delete(key);
+    // Every exit of the run composes the final report, before the lock is released.
+    const ended = runLoop(deps, prepared).then(async (end) => {
+      if (end.state === 'interrupted') memory.failures.set(key, end.error);
+      return { end, report: await runEndReport(deps, prepared.id, end, memory) };
+    });
+    const run = ended.then((x) => x.end).finally(() => locks.release(deps.projectId));
+    const report = ended.then((x) => x.report);
     locks.setHolder(deps.projectId, prepared.id, run);
     handedOver = true;
-    return { id: prepared.id, run };
+    return { id: prepared.id, run, report };
   } finally {
     if (!handedOver) locks.release(deps.projectId);
+  }
+}
+
+// ── the final report (2.1.109, M65 `uzoshfkk`, L21 `y5fht61t`) ───────────────
+
+function failureKey(projectId: string, id: string): string {
+  return `${projectId}/${id}`;
+}
+
+/**
+ * The final report of a refused start or resume: every refusal
+ * {@link startImplementation} throws (a `DomainError` with its code and hint,
+ * or any other error) is `failed`, with the refusal as its description.
+ */
+export function refusedStartReport(err: unknown): ImplementationReport {
+  if (err instanceof DomainError) return startRefusalReport({ code: err.code, message: err.message, hint: err.hint });
+  const code = typeof (err as { code?: unknown })?.code === 'string' ? ((err as { code: string }).code) : undefined;
+  return startRefusalReport({ code, message: err instanceof Error ? err.message : String(err) });
+}
+
+/**
+ * The final report of an implementation that is not running (`state` other
+ * than `running`), as `GET /api/implementations/:id` answers it: from the file,
+ * the unit shas found in history, and — for an `interrupted` one whose last
+ * run in this process stopped on an error — that error (`failed`).
+ */
+export function finalReport(
+  projectId: string,
+  file: ImplementationFile,
+  state: Exclude<ImplementationState, 'running'>,
+  shas: ReadonlyMap<string, string>,
+  memory: ImplementationLoopMemory = IMPLEMENTATION_LOOP_MEMORY,
+): ImplementationReport {
+  const failure = state === 'interrupted' ? memory.failures.get(failureKey(projectId, file.id)) : undefined;
+  const end: ImplementationReportEnd = failure !== undefined ? { state: 'failed', error: failure } : { state };
+  return implementationReport(file, end, reportCommits(file, shas), memory.deviationTexts);
+}
+
+/** The report of the run's exit; never rejects — a report that cannot be composed is `failed` with why. */
+async function runEndReport(
+  deps: ImplementationLoopDeps,
+  id: string,
+  end: ImplementationRunEnd,
+  memory: ImplementationLoopMemory,
+): Promise<ImplementationReport> {
+  const failure = end.state === 'interrupted' ? end.error : null;
+  const reportEnd: ImplementationReportEnd =
+    failure !== null ? { state: 'failed', error: failure } : end.state === 'done' ? { state: 'done' } : { state: 'waiting' };
+  try {
+    const file = readImplementationFile(deps.implementations, id);
+    if (!file) {
+      return failedImplementationReport(
+        `Implementation '${id}' failed: ${failure ?? 'its implementation file is gone from the working tree'}.`,
+      );
+    }
+    const shas = await unitCommitShas(deps.codeRoot, id);
+    return implementationReport(file, reportEnd, reportCommits(file, shas), memory.deviationTexts);
+  } catch (err) {
+    deps.log?.(`implementation '${id}': the final report could not be composed`, err);
+    const why = err instanceof Error ? err.message : String(err);
+    return failedImplementationReport(
+      `Implementation '${id}' failed: ${failure !== null ? `${failure}; ` : ''}the final report could not be composed (${why}).`,
+    );
   }
 }
 
@@ -1187,6 +1283,7 @@ async function fileDeviations(ctx: RunCtx, file: ImplementationFile, unit: Imple
       continue;
     }
     unit.deviations.push({ projectId: file.brief.projectId, kind: d.kind, patchPath });
+    ctx.memory.deviationTexts.set(patchPath, d.description);
     // The path is in the file before anything else, so an interrupted commit never files it twice.
     write(ctx, file);
   }

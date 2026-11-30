@@ -148,6 +148,7 @@ import { implementationsRoot, type ImplementationsRoot } from '../implementation
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
 import {
   IMPLEMENTATION_LOOP_LOCKS,
+  finalReport,
   implementationState,
   specProjectPort,
   startImplementation,
@@ -155,7 +156,7 @@ import {
   type StartImplementationInput,
   type StartImplementationResult,
 } from '../implementations/implementation-loop.js';
-import type { ImplementationFile } from '../../shared/implementations.js';
+import type { ImplementationFile, ImplementationReport } from '../../shared/implementations.js';
 import { implementationsRouter } from '../routes/implementations.js';
 import {
   openThreadAndRunTurn,
@@ -451,6 +452,8 @@ export interface ProjectContext {
     implementations: ImplementationsRoot;
     start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
     state: (file: ImplementationFile) => ImplementationState;
+    /** 2.1.109 (M65 `y5fht61t`) — the final report of an implementation that is not running. */
+    report: (file: ImplementationFile, state: Exclude<ImplementationState, 'running'>, shas: ReadonlyMap<string, string>) => ImplementationReport;
   };
   /**
    * 2.1.17 (M33 L11) — resolves once the context's fire-and-forget boot work
@@ -2079,6 +2082,7 @@ async function buildInner(
               input,
             ),
           state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
+          report: (file, state, shas) => finalReport(projectId, file, state, shas),
         }
       : undefined;
   // `project-bound`: the project parameter's default comes from the URL this

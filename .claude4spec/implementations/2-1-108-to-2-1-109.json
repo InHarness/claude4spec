@@ -324,19 +324,70 @@
             {
               "id": "p1",
               "scope": "Serwer: składanie raportu końcowego przy każdym wyjściu pętli, w tym przy odmowie startu i błędzie; mapowanie stanu na done/partial/failed; pole decisions z odchyleń przyjętych przez verifiera (src/server/implementations/implementation-loop.ts, implementation-file.ts); GET /api/implementations/:id zwraca raport, gdy implementacja nie jest uruchomiona (src/server/routes); testy.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "CLI src/bin/c4s/commands/implement.ts: czekanie do stanu końcowego, zapis raportu do pliku w formacie handoffu runnera, wznowienie odpowiedzią człowieka; testy w implement.test.ts dla AC c4s implement.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "85c8df05b148c135e7f59e7e1d434bc06fa15e55",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-kszta-t-raportu-koncowego-outcome-done-partial-failed-summary-commits.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-raport-nie-jest-zapisywany-w-pliku-implementacji-kszta-t-pliku-ustala-snippe.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-spec-rozroznia-b-ad-failed-i-interrupted-partial-run-zakonczony-b-ed.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-odmowa-startu-startimplementation-dalej-rzuca-domainerror-tak-jak-dotad-ra.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-decisions-plik-trzyma-odchylenie-dopiero-po-z-ozeniu-go-jako-patcha-przy-com.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-nowy-kod-b-edu-handoff-write-failed-errors-ts-errorcodes-komendy-implement.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-odmowa-startu-albo-wznowienia-przy-wait-handoff-zapisuje-do-pliku-rapor.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-assumption-implement-wait-no-report-gdy-serwer-zwroci-stan-inny-niz-running.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-wait-odpytuje-get-api-implementations-id-co-2-s-implement-poll-ms-w-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-flaga-wait-trafi-a-do-known-boolean-flags-w-args-ts-zeby-c4s-implement.md"
+            }
+          ]
         },
         {
           "id": "u5-m55-command-definitions",

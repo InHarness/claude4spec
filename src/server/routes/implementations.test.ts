@@ -24,6 +24,7 @@ import {
   ANSWERED_BY_USER,
   ImplementationLoopLocks,
   ImplementationLoopMemory,
+  finalReport,
   implementationState,
   specProjectPort,
   startImplementation,
@@ -656,6 +657,83 @@ describe('GET /api/implementations/:id', () => {
     expect(u2!.commitSha).toBeNull();
     // The file itself holds no sha.
     expect(fs.readFileSync(implementationAbsPath(h.impl, ID), 'utf8')).not.toContain(sha);
+  });
+
+  it('[entity:get-api-implementations-id] 2.1.109 — `report` (the final report) is there when the state is not `running`, and absent while the loop runs', async () => {
+    const planner = hold();
+    const h = harness({
+      plan: unitPlan(['u1', 'u2']),
+      settings: { gates: 'unit' },
+      roles: {
+        planner: async (c) => {
+          await planner.wait;
+          c.submit({ role: 'planner', waves: unitPlan(['u1', 'u2']) });
+        },
+      },
+    });
+    await post(h, { brief: BRIEF });
+    const running = (await request(h.app).get(`/api/implementations/${ID}`)).body.data as ImplementationDetail;
+    expect(running.state).toBe('running');
+    expect(running).not.toHaveProperty('report');
+    planner.open();
+    await h.runs[0];
+
+    const waiting = (await request(h.app).get(`/api/implementations/${ID}`)).body.data as ImplementationDetail;
+    expect(waiting.state).toBe('waiting');
+    const u1Sha = git(h.root, 'log', '--format=%H', '--grep=^C4s-Unit: u1$', 'HEAD').trim();
+    expect(waiting.report).toEqual({
+      outcome: 'partial',
+      summary: expect.stringContaining(waiting.waiting!.question),
+      commits: [u1Sha],
+      decisions: [],
+      conflicts: [],
+    });
+
+    await runToEnd(h, { id: ID, answer: 'go on' });
+    const done = (await request(h.app).get(`/api/implementations/${ID}`)).body.data as ImplementationDetail;
+    expect(done.state).toBe('done');
+    expect(done.report!.outcome).toBe('done');
+    expect(done.report!.commits).toHaveLength(2);
+    expect(done.report!.commits[0]).toBe(u1Sha);
+  });
+
+  it('[entity:get-api-implementations-id] 2.1.109 — the report of an implementation whose last run stopped on an error is `failed` through the loop\'s `report`; without it, `interrupted` is `partial`', async () => {
+    let fail = true;
+    const h = harness({
+      roles: {
+        builder: (c) => {
+          if (fail) throw new Error('server stopped');
+          writeUnitCode(c);
+          c.submit({ role: 'builder', status: 'finished', deviations: [] });
+        },
+      },
+    });
+    const first = await runToEnd(h);
+    expect(first.end.state).toBe('interrupted');
+    // The harness router has no `report` dep: the report follows from the state alone.
+    const plain = (await request(h.app).get(`/api/implementations/${ID}`)).body.data as ImplementationDetail;
+    expect(plain.state).toBe('interrupted');
+    expect(plain.report!.outcome).toBe('partial');
+
+    // A router wired as the project context wires it: the loop's `finalReport` over its memory.
+    const memory = new ImplementationLoopMemory();
+    memory.failures.set(`code/${ID}`, 'server stopped');
+    const app = express();
+    app.use(
+      '/api/implementations',
+      implementationsRouter({
+        codeRoot: h.root,
+        implementations: h.impl,
+        start: async () => {
+          throw new Error('not used');
+        },
+        state: (file) => implementationState(file, 'code', h.locks),
+        report: (file, state, shas) => finalReport('code', file, state, shas, memory),
+      }),
+    );
+    const failed = (await request(app).get(`/api/implementations/${ID}`)).body.data as ImplementationDetail;
+    expect(failed.report).toMatchObject({ outcome: 'failed', summary: expect.stringContaining('server stopped'), conflicts: [] });
+    fail = false;
   });
 
   it('[entity:get-api-implementations-id] 404 IMPLEMENTATION_NOT_FOUND for an unknown id and for an id that is not a file name', async () => {
