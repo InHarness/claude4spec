@@ -16,9 +16,18 @@
  *      the preview) are read once; the strict pending-changes test checks the
  *      release content (the release-flag roots + `releases`) whole and the
  *      other registry roots (`plans`, `briefs`, `patches`, `skills`) only on
- *      the paths colliding with `changedPaths` (2.1.52);
+ *      the paths colliding with `changedPaths` (2.1.52) — 2.1.110: as also the
+ *      plans roots of the set E of a Run shadow, other projects' included
+ *      (`runPlanRoots`); the content guards exempt the added and modified
+ *      plan files of E (`runPlanFiles`, M56 `qiujabss`), while a deletion, a
+ *      move, a change of `applied`, a page or an entity of another project
+ *      stays `ACCEPT_OUTSIDE_SPEC`;
  *   4. suppression of the shadow paths' events for the operation (M40) and the
- *      high-water mark of the page versions (`qi04ao7g`);
+ *      high-water mark of the page versions (`qi04ao7g`) — 2.1.110: the plan
+ *      files of the set E of ANOTHER project are not suppressed but labelled
+ *      with `markOrigin` on that project's context (`spu71m1a`): they are no
+ *      paths of this project's capture, their chain runs there from the
+ *      watcher, and the merge commit of step 8 brings them in;
  *   5. the merge into the index of the tip SHA from the preview (M28 `es9w55mr`),
  *      handed the `changedPaths` of step 3 — never re-derived;
  *   6. the in-band capture of the merged paths — no rebuild of the project
@@ -29,7 +38,9 @@
  *      row to its history (`FileVersionService.recordVersion`);
  *   7. the release, through the acceptance variant of `createRelease`
  *      (file → cache → transaction, `wh8x023p`);
- *   8. its commit under the held lock — a merge commit with two parents.
+ *   8. its commit under the held lock — a merge commit with two parents; it
+ *      carries the whole merge index, 2.1.110 (M28 `hx3ecmcl`) the plan files
+ *      the acceptance exempted included, also those of other projects.
  *
  * 2.1.91 (M17 w6cocvik / g4rsukyw, M28 ezudoqef): the push of the merge
  * commit does not belong to the sequence — it starts after the repository
@@ -46,7 +57,9 @@
  * after the merge and before it runs the ROLLBACK: the merge is aborted, the
  * chains of the reverted paths run, and the unreleased page versions the
  * operation wrote for the shadow's paths are deleted — the repository and the
- * version log are back to their state before the call — the shadow paths are
+ * version log are back to their state before the call (2.1.110 `qi04ao7g`: the
+ * plan files of another project are restored in HEAD by the abort, labelled
+ * again, and that project's watcher adds a version row there) — the shadow paths are
  * restored, the pending files outside them are left as they were. A rollback that cannot
  * abort leaves the merge open for repair (`ACCEPT_ABORT_FAILED`). A failed
  * merge commit after the point of no return is an ordinary git sync result
@@ -68,7 +81,17 @@ import { readConfig } from '../config.js';
 import type { WatchEventKind } from '../fs/watcher.js';
 import type { SnapshotData } from '../serialization/types.js';
 import type { GitHeldRepo, GitLockHandle, GitService } from './git.js';
-import { acceptanceFlags, entryPlanFlagPaths, exemptRecordDirs, gitUnavailable, type ShadowDiffScope } from './release-shadow-diff.js';
+import {
+  acceptanceFlags,
+  chainEntryPlan,
+  entryPlanFlagPaths,
+  exemptRecordDirs,
+  gitUnavailable,
+  runPlanFiles,
+  runPlanRoots,
+  type ShadowDiffScope,
+  type ShadowPlanRoot,
+} from './release-shadow-diff.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { DomainError } from './tags.js';
 
@@ -105,6 +128,14 @@ export interface AcceptShadowRuntime {
    * none outside the roots.
    */
   pageKeys(absPath: string): Array<{ rootId: string; relPath: string }>;
+  /**
+   * 2.1.110 (M56 `spu71m1a`, M40 `j37qjvvh`): label these ABSOLUTE plan files
+   * of the set E of ANOTHER project (`projectId`) with `markOrigin` on that
+   * project's current context instance, before the merge rewrites them — their
+   * chain then runs there from the `watcher` trigger. A project without a ready
+   * context is skipped. Never rejects. Optional: unwired, nothing is labelled.
+   */
+  markPeerOrigin?(projectId: string, absPaths: readonly string[]): Promise<void>;
 }
 
 /** The entity side of the capture — the index (M29) as the chain left it. */
@@ -130,6 +161,7 @@ export interface AcceptShadowDeps<R extends { name: string; description: string 
     | 'resolveShadow'
     | 'pendingChanges'
     | 'shadowChangedPaths'
+    | 'diffRefs'
     | 'mergeTree'
     | 'mergeIntoIndex'
     | 'abortMerge'
@@ -216,14 +248,44 @@ const dirty = (paths: string[]): DomainError =>
  * `releases` root), and of the other registry roots only the shadow's own
  * paths, as single-path pathspecs — a pending path there blocks only when it
  * collides with one of them.
+ * 2.1.110 (M56 `1v6myis5`, `nk344dz5`): the same for the roots of the set E
+ * of a Run shadow (`runPlanRoots`) — also those of other projects of the
+ * workspace, which are no roots of this registry.
  */
-function pendingPathspecs(scope: ShadowDiffScope, changedPaths: readonly string[]): string[] {
+function pendingPathspecs(
+  scope: ShadowDiffScope,
+  changedPaths: readonly string[],
+  planSetE: ReadonlyArray<{ dir: string }> = [],
+): string[] {
   const whole = scope.roots.pathspecs;
-  const others = scope.registryRoots.filter((root) => !whole.some((dir) => isPathWithin(dir, root.dir)));
+  const others = [...scope.registryRoots, ...planSetE].filter((root) => !whole.some((dir) => isPathWithin(dir, root.dir)));
   const colliding = changedPaths.filter(
     (abs) => !whole.some((dir) => isPathWithin(dir, abs)) && others.some((root) => isPathWithin(root.dir, abs)),
   );
   return [...whole, ...colliding];
+}
+
+/**
+ * 2.1.110 (M56 `spu71m1a`, `mghvzn0w`): the shadow paths lying in a root of
+ * the set E (`planSetE`) that is no root of this project's registry — the plan
+ * files of ANOTHER project of the workspace — grouped by that project. The
+ * guards before guarantee they are added or modified plan files.
+ */
+function peerPlanPaths(
+  scope: ShadowDiffScope,
+  planSetE: readonly ShadowPlanRoot[],
+  changedPaths: readonly string[],
+): Map<string, string[]> {
+  const peers = new Map<string, string[]>();
+  for (const abs of changedPaths) {
+    if (scope.registryRoots.some((root) => isPathWithin(root.dir, abs))) continue;
+    const root = planSetE.find((r) => r.projectId !== scope.projectId && isPathWithin(r.dir, abs));
+    if (!root) continue;
+    const list = peers.get(root.projectId);
+    if (list) list.push(abs);
+    else peers.set(root.projectId, [abs]);
+  }
+  return peers;
 }
 
 /** `VALIDATION` unless the body carries the shadow id and both preview SHAs as non-empty strings. */
@@ -331,7 +393,10 @@ async function sequence<R extends { name: string; description: string }>(
     throw new Error('Accepting the shadow failed: the pending-changes test failed (the files of the shadow could not be read).');
   }
   const scope = deps.scope();
-  const pending = await git.pendingChanges(pendingPathspecs(scope, changedPaths), held);
+  // 2.1.110 (`qiujabss`, `vtilrlp4`): the set E of a Run shadow — read before the
+  // pending-changes test, whose collisions it widens to the plans roots of E.
+  const planSetE = await runPlanRoots(git, shadow, scope, repo);
+  const pending = await git.pendingChanges(pendingPathspecs(scope, changedPaths, planSetE), held);
   if (pending.status === 'dirty') throw dirty(pending.paths);
   if (pending.status === 'busy') throw busy();
   if (pending.status !== 'clean') {
@@ -341,12 +406,25 @@ async function sequence<R extends { name: string; description: string }>(
   // shadow is not outside the specification; the merge commit brings it in.
   // 2.1.68: nor are the record directories of its continuation ancestors,
   // each identical in the shadow's tip and in the ancestor's own tip.
-  const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, { detected: true, rootPath: gate.root });
+  const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, repo);
+  // The chain's entry plan, read once for both plan exemptions.
+  const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
   // 2.1.106 (`88o6tt2w`): nor is the entry plan's file when the shadow only
   // sets its flag of execution; the merge commit brings the flag in (and the
   // plan, lying in a `plans` root, goes through the in-band capture of step 6).
-  const exemptPaths = await entryPlanFlagPaths(git, shadow, scope, { detected: true, rootPath: gate.root }, changedPaths);
-  const flags = acceptanceFlags(changedPaths, scope.registryRoots, gate.root, exemptDirs, exemptPaths);
+  const flagPaths = await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths, entryPlan);
+  // 2.1.110 (`qiujabss`): nor are the added and modified plan files of a Run
+  // shadow in the set E, other than the entry plan, `applied` kept — read as
+  // the comparison reads them (`shadowContentFlags`), off `merge-base..tip`.
+  // A deletion, a move, a change of `applied`, a page or an entity of another
+  // project stay outside the specification (`ACCEPT_OUTSIDE_SPEC`).
+  let planPaths: string[] = [];
+  if (planSetE.length > 0) {
+    const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [gate.root], repo);
+    if (!shadowFiles) throw new Error('Accepting the shadow failed: the files of the shadow could not be read.');
+    planPaths = (await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan, planSetE)).map((p) => p.abs);
+  }
+  const flags = acceptanceFlags(changedPaths, scope.registryRoots, gate.root, exemptDirs, [...flagPaths, ...planPaths]);
   if (flags.outsideSpecFiles.length > 0) {
     throw refuse(
       'ACCEPT_OUTSIDE_SPEC',
@@ -361,11 +439,24 @@ async function sequence<R extends { name: string; description: string }>(
   if (trial?.status === 'conflicts') throw conflicts(trial.files);
   if (!trial || trial.status === 'error') throw new Error('Accepting the shadow failed: the trial merge failed.');
 
-  // 4. Suppression of the shadow paths' events; the high-water mark of the page versions.
-  const suppression = deps.runtime.suppressOperation(changedPaths);
+  // 2.1.110 (`spu71m1a`, `mghvzn0w`): the plan files of the set E lying in ANOTHER
+  // project's `plans` roots (no root of this registry) are no paths of this
+  // project's capture — neither suppressed, nor run through a chain here, nor
+  // cleaned up by the rollback; that project's watcher versions them.
+  const peerPlans = peerPlanPaths(scope, planSetE, changedPaths);
+  const peerSet = new Set([...peerPlans.values()].flat());
+  const ownPaths = changedPaths.filter((p) => !peerSet.has(p));
+  const labelPeers = async (): Promise<void> => {
+    for (const [projectId, abs] of peerPlans) await deps.runtime.markPeerOrigin?.(projectId, abs);
+  };
+
+  // 4. Suppression of the shadow paths' events — 2.1.110: the labelling of the
+  // other projects' plan files instead; the high-water mark of the page versions.
+  await labelPeers();
+  const suppression = deps.runtime.suppressOperation(ownPaths);
   try {
     const mark = (deps.db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM file_version`).get() as { id: number }).id;
-    const existedBefore = new Map(changedPaths.map((p) => [p, nodeFs.existsSync(p)]));
+    const existedBefore = new Map(ownPaths.map((p) => [p, nodeFs.existsSync(p)]));
 
     // 5. The merge into the index of the PREVIEWED tip SHA.
     const merged = await git.mergeIntoIndex(request.expectedTipSha, changedPaths, held);
@@ -393,7 +484,8 @@ async function sequence<R extends { name: string; description: string }>(
       // 6. Capture of the merged paths, in-band.
       // The exempted record directories lie in no root: the merge commit
       // brings them in, without capture (`nemiv2qh`).
-      const captured = paths.filter((p) => !exemptDirs.some((dir) => isPathWithin(dir, p)));
+      // 2.1.110: nor do the other projects' plan files (`spu71m1a`).
+      const captured = paths.filter((p) => !peerSet.has(p) && !exemptDirs.some((dir) => isPathWithin(dir, p)));
       const shadowEntityVersions = await captureMerged(deps, captured, existedBefore);
       // 7. The release — acceptance variant; its transaction is the point of no return.
       release = deps.createRelease(input, {
@@ -409,7 +501,9 @@ async function sequence<R extends { name: string; description: string }>(
         err.gitSync = gitSync;
         throw err;
       }
-      await rollback(deps, paths, mark, held);
+      // The abort restores the other projects' plan files too: labelled again first.
+      await labelPeers();
+      await rollback(deps, paths, mark, held, peerSet);
       throw refuse('ACCEPT_FAILED', `Accepting the shadow failed and was rolled back: ${(err as Error).message}`);
     }
 
@@ -479,8 +573,13 @@ async function rollback(
   paths: readonly string[],
   mark: number,
   held: GitHeldRepo,
+  peerPaths: ReadonlySet<string> = new Set(),
 ): Promise<void> {
+  // The abort stages and restores every merged path, the other projects' plan
+  // files included; the chains and the clean-up concern this project only
+  // (2.1.110 `qi04ao7g`: the watcher of the plan's project versions the restore).
   const aborted = await deps.git.abortMerge([...paths], held);
+  const own = paths.filter((p) => !peerPaths.has(p));
   if (aborted.status !== 'aborted') {
     deps.git.notifyStatusChanged(false);
     throw refuse(
@@ -489,7 +588,7 @@ async function rollback(
       aborted.status === 'error' ? { recovery: aborted.recovery } : undefined,
     );
   }
-  for (const abs of paths) {
+  for (const abs of own) {
     try {
       await deps.runtime.runChain(abs, nodeFs.existsSync(abs) ? 'change' : 'unlink');
     } catch (err) {
@@ -500,7 +599,7 @@ async function rollback(
     `DELETE FROM file_version WHERE release_id IS NULL AND id > ? AND rootId = ? AND path = ?`,
   );
   deps.db.transaction(() => {
-    for (const abs of paths) {
+    for (const abs of own) {
       for (const key of deps.runtime.pageKeys(abs)) remove.run(mark, key.rootId, key.relPath);
     }
   })();

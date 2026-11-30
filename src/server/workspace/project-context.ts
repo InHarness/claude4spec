@@ -478,6 +478,16 @@ export interface ProjectContext {
    */
   runProject?: RunReadProject;
   /**
+   * 2.1.110 (M56 `spu71m1a`, M40 `j37qjvvh` / `kmsqgpvd`): label ABSOLUTE
+   * paths lying on THIS context instance's mounts (its registry roots) as
+   * caused by the server, actor `agent` — called by the shadow acceptance of
+   * ANOTHER project before its merge rewrites plan files of this project's
+   * `plans` roots (the set E), so their chain runs here from the `watcher`
+   * trigger without the "changed externally" dialog. Paths off the mounts are
+   * ignored. Optional so hand-built test contexts need not supply it.
+   */
+  markOrigin?: (absPaths: string[]) => void;
+  /**
    * 2.1.95 (M64 `ygpbjnpf`): what a code project's agent reads of THIS project
    * over its released context — its briefs and its release delta. Present only
    * with `briefs`.
@@ -1555,6 +1565,18 @@ async function buildInner(
       headChangeMounts.flatMap((mount) =>
         mountRelPaths([absPath], [mount]).map(({ relPath }) => ({ rootId: mount.rootId, relPath })),
       ),
+    // 2.1.110 (M56 `spu71m1a`): the plan files of the set E of ANOTHER project are
+    // labelled with `markOrigin` on that project's CURRENT context instance, without
+    // waiting for it — a project without a ready context has no instance to label
+    // (its plan lands in HEAD without a new version there, M56 `3k0yvmrn`).
+    markPeerOrigin: async (peerId, absPaths) => {
+      if (!deps.withReleasedContext || peerId === projectId || absPaths.length === 0) return;
+      try {
+        await deps.withReleasedContext(peerId, async (peer) => peer.markOrigin?.([...absPaths]));
+      } catch (err) {
+        console.warn(`[accept-shadow] labelling the plan files of project ${peerId} failed:`, (err as Error).message);
+      }
+    },
   });
   if (hasPages) pluginHost.registerMcpServer('release-tools', () =>
     createReleaseToolsServer({ releaseService, gitService, ws, roots: () => rootRegistry.pages() }),
@@ -2756,6 +2778,8 @@ async function buildInner(
     // 2.1.103 (M65): the loop over the `sources` root, its role turns on this context's server turn.
     ...(implementationLoop ? { implementationLoop } : {}),
     runProject: { projectId, git: gitService },
+    // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
+    markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
     ...(hasBriefs
       ? {
           specProjectReads: {

@@ -425,6 +425,29 @@ function planTitle(text: string | null, abs: string): string {
   return typeof title === 'string' && title.length > 0 ? title : nodePath.basename(abs, '.md');
 }
 
+/**
+ * 2.1.110 (M56 `vtilrlp4`, L13 set E): the roots of kind `plans` of the set E
+ * of a Run shadow — `[]` unless the shadow id has the form `<runId>/work` and
+ * the `input` of the own Run's record in the tip has the kind `plan` or
+ * `prompt`; else the roots of `scope.planRoots` of the Run's project (the
+ * record's `projectId`) or of a project with `git.enabled`, whose realpath'd
+ * dir lies in the Run's repository. Read by `runPlanFiles` and by the strict
+ * pending-changes test of the acceptance (`ACCEPT_DIRTY` on a pending path of
+ * E colliding with a shadow path, M56 `1v6myis5`).
+ */
+export async function runPlanRoots(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string },
+  scope: Pick<ShadowDiffScope, 'workspaceHome' | 'planRoots'>,
+  repo: GitRepoRoot & { rootPath: string },
+): Promise<ShadowPlanRoot[]> {
+  const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
+  if (!run) return [];
+  return scope.planRoots.filter(
+    (root) => (root.gitEnabled || root.projectId === run.projectId) && isPathWithin(repo.rootPath, root.dir),
+  );
+}
+
 /** 2.1.110: one plan file of a Run shadow exempted by the set E — its ABSOLUTE path and its item of `planFiles`. */
 export interface RunPlanFile {
   abs: string;
@@ -454,7 +477,8 @@ export interface RunPlanFile {
  * A deletion, a move, a change of `applied`, every path outside E and every
  * plan file of a shadow with another input kind (or no readable record) stay
  * in `outsideSpecFiles`. ASSUMPTION:dev-1101 — a plan file is a `.md` file;
- * another file in a plans root is no plan and stays outside.
+ * another file in a plans root is no plan and stays outside. `knownSetE` — the
+ * set E already read by the caller (`runPlanRoots`), so it is not read twice.
  */
 export async function runPlanFiles(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
@@ -463,12 +487,9 @@ export async function runPlanFiles(
   repo: GitRepoRoot & { rootPath: string },
   changed: GitRefDiff['files'],
   entryPlan: { projectId: string; path: string } | null,
+  knownSetE?: readonly ShadowPlanRoot[],
 ): Promise<RunPlanFile[]> {
-  const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
-  if (!run) return [];
-  const setE = scope.planRoots.filter(
-    (root) => (root.gitEnabled || root.projectId === run.projectId) && isPathWithin(repo.rootPath, root.dir),
-  );
+  const setE = knownSetE ?? (await runPlanRoots(git, shadow, scope, repo));
   if (setE.length === 0) return [];
   const entryPaths = entryPlan
     ? scope.planRoots.filter((root) => root.projectId === entryPlan.projectId).map((root) => nodePath.join(root.dir, entryPlan.path))

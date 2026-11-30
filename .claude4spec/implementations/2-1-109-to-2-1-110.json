@@ -318,19 +318,55 @@
             {
               "id": "p1-refusals",
               "scope": "Bramki przyjęcia w src/server/services/release-accept-shadow.ts: zwolnienie plików ze zbioru E z odmowy outsideSpecFiles, nowe odmowy (kolizja w E z oczekującą zmianą na masterze, strona/encja innego projektu, usunięcie planu innego niż plan wejścia); testy odmów w src/server/routes/shadow-accept.test.ts.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2-merge-and-rollback",
               "scope": "Commit scalający z plikami planów (także innych projektów) i oznaczanie ich zmian pochodzeniem zamiast przechwytywania; cofnięcie przyjęcia przywracające je w HEAD z dopisaniem wersji w projekcie planu; usunięcie wniesienia propozycji planów po przyjęciu po stronie serwera; testy przyjęcia i cofnięcia.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "83e58bf6bb65f8bed87eeed9aa006a3e9df909fc",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-zbior-e-w-bramkach-przyjecia-czytany-przez-nowy-eksport-runplanroots-w-rele.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-odmowy-strona-encja-innego-projektu-oraz-usuniecie-przeniesienie-planu-innego.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-wycofane-ac-ac-cien-zmieniajacy-tresc-planu-projektu-ac-cien-dodajacy-plik.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-109-to-2-1-110-testy-przyjecia-zakonczonego-sukcesem-dla-planu-innego-projektu-ac-cien-runu.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-usuniecie-wniesienia-propozycji-planow-po-przyjeciu-po-stronie-serwera-serwe.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-sciezki-planow-innego-projektu-zbior-e-korzen-spoza-rejestru-projektu-runu.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-109-to-2-1-110-ac-ac-po-przyjeciu-cienia-runu-plan-innego-nowa-wersja-w-historii-innego-pro.md"
+            }
+          ]
         },
         {
           "id": "m56-shadows-ui-plans",
