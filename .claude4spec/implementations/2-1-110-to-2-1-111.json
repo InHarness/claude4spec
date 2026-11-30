@@ -1,0 +1,853 @@
+{
+  "$schemaVersion": 1,
+  "id": "2-1-110-to-2-1-111",
+  "brief": {
+    "projectId": "app-spec",
+    "path": "2-1-110-to-2-1-111.md",
+    "fromRelease": "2.1.110",
+    "toRelease": "2.1.111"
+  },
+  "createdAt": "2026-11-30T22:42:36.404Z",
+  "createdBy": "user",
+  "baseSha": "c4d732608f2f5fe5ea60dde445489630262f6bda",
+  "settings": {
+    "gates": "none",
+    "review": true,
+    "maxRounds": 5,
+    "checks": []
+  },
+  "done": false,
+  "waves": [
+    {
+      "id": "wave-1",
+      "title": "Rdzeń gita bez przełącznika i strażnik hasha encji",
+      "units": [
+        {
+          "id": "git-core",
+          "title": "Usługa git bramkowana wykrytym repozytorium",
+          "goal": "Usługa git (M28) przestaje zależeć od przełącznika konfiguracji. Każda bramka gitService (commit wydania, pull, push, fetch, listowanie gałęzi, checkout, prymitywy odczytu historii, warstwa augmentacji) sprawdza wykryte repozytorium: detect() opiera się na nowym predykacie isInsideWorktree, który nigdy nie rzuca. Blok zarządzany w .gitignore jest dopisywany przy aktywacji, tylko przyrostowo i wyłącznie z wzorcem *.deprecated. Usunięte: klucz git.enabled jako bramka (stary klucz w config.json wczytuje się bez błędu, jest ignorowany i nie jest przepisywany), cała ścieżka „git OFF” oraz wpisywanie katalogów korzeni do .gitignore.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "4uptz1fz",
+                "k34a7279",
+                "l8xo1oyz",
+                "w5akidp1",
+                "ev4hy22c",
+                "70yv4tkx",
+                "jbgakypf",
+                "ek6ow539",
+                "ux3u0yhz",
+                "incf3qhp",
+                "eu1rffp6",
+                "dj6r1sam",
+                "43k2laa1",
+                "mm4bidri",
+                "pbpp4cxm",
+                "svbcdiz8",
+                "57bep23m",
+                "n4itjpu6",
+                "2qwi21mw",
+                "yn1oesly",
+                "sw1u84nn",
+                "ja538czb",
+                "1svflc6b",
+                "5eyq89gb",
+                "m28aug01",
+                "m28l13rt",
+                "vlxf9jw8",
+                "n3ogylee",
+                "bt0nqnzd",
+                "snn15dck",
+                "3buwjux7",
+                "rqw08s3l"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m36-chat-artifacts/m36-chat-artifacts.md",
+              "sections": []
+            },
+            {
+              "kind": "entity",
+              "type": "code-snippet",
+              "slugs": [
+                "git-service-contract"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "git-branches-response",
+                "git-checkout-response",
+                "git-fetch-response",
+                "git-status-response",
+                "git-sync-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-git-branches"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m28-requires-m02"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-b-d-operacji-git-brak-gita-w-path-bra",
+                "ac-bootstrap-tworzy-aktualizuje-gitignore",
+                "ac-brak-pola-git-committarget-lub-mode-cur",
+                "ac-checkout-przy-master-gate-off-conf",
+                "ac-commit-release-u-ma-komunikat-name-pu",
+                "ac-commitforrelease-i-push-honoruja-master",
+                "ac-commitpull-nie-podlega-committarget-za",
+                "ac-config-git-enabled-default-false-nadrz",
+                "ac-gdy-config-git-switchafterrelease-true-i",
+                "ac-gdy-gitignore-ignoruje-caly-katalog-c-2",
+                "ac-gdy-gitignore-ignoruje-caly-katalog-c",
+                "ac-get-api-git-branches-zwraca-current",
+                "ac-gitservice-commitpull-latest-commituje",
+                "ac-gitservice-push-branch-pushuje-branch",
+                "ac-gitservice-wystawia-resolvereleasecommit",
+                "ac-m28-aktywacja-nie-usuwa-linii-gitignore",
+                "ac-m28-blok-gitignore-tylko-deprecated",
+                "ac-m28-commitonrelease-null-bez-repo",
+                "ac-m28-config-git-enabled-nie-przepisany",
+                "ac-m28-config-git-enabled-wczytuje-sie",
+                "ac-m28-isinsideworktree-falsz-poza-repo",
+                "ac-nowy-branch-release-u-tryb-new-zawsz",
+                "ac-post-api-git-fetch-przy-config-git-en",
+                "ac-post-api-git-fetch-z-wynikiem-fetched",
+                "ac-post-api-git-sync-przy-config-git-ena",
+                "ac-prymitywy-odczytu-historii-log-showco",
+                "ac-przy-config-git-enabled-false-commitp",
+                "ac-przy-config-git-enabled-false-creater",
+                "ac-przy-config-git-syncpushonpush-false",
+                "ac-przy-w-czonym-config-git-synccommitonre",
+                "ac-regresja-b1-istniejacy-projekt-z-syncco",
+                "ac-resolvedefaultbranch-dla-trybu-new-z",
+                "ac-resolvereleasecommit-uzywa-git-log-all",
+                "ac-response-createrelease-oraz-release-push",
+                "ac-trigger-rebuild-on-head-change-git-on",
+                "ac-w-trybie-config-git-committarget-mode-n",
+                "ac-w-trybie-new-commitforrelease-tworzy-n"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "git-core-detect-gates",
+              "scope": "src/shared/git.ts i src/server/services/git.ts: predykat isInsideWorktree (nigdy nie rzuca), detect() na nim, każda bramka config.git.enabled (commitOnRelease, commitPull, pushRelease, fetch, sync, listBranches, checkout, prymitywy odczytu historii, merge, warstwa cieni/augmentacji) zastąpiona wykrytym repozytorium; usunięcie rozgałęzień hasPages && !enabled; testy src/server/services/git*.test.ts",
+              "status": "pending"
+            },
+            {
+              "id": "git-core-config-gitignore",
+              "scope": "src/server/config.ts: git.enabled przestaje być bramką — stary klucz wczytuje się bez błędu, jest ignorowany i nie jest przepisywany (migracja v4 nie dopisuje enabled); src/bin/gitignore.ts + src/server/workspace/bootstrap.ts: blok zarządzany .gitignore przyrostowy, tylko *.deprecated, bez katalogów korzeni i bez czytania flagi gitignore rodzajów; testy config.test.ts, gitignore.test.ts, bootstrap",
+              "status": "pending"
+            },
+            {
+              "id": "git-core-routes-artifacts",
+              "scope": "Trasy gita (src/server/routes/git.ts, git-sync, branches/checkout/fetch) i ich testy bez ścieżki „git OFF” (skipped tylko bez repozytorium), DTO odpowiedzi; artefakty czatu M36 i rebuild przy zmianie HEAD zależne od wykrytego repozytorium",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "entity-hash",
+          "title": "Optymistyczna współbieżność encji po hashu pliku",
+          "goal": "Zapis encji dostaje optymistyczną współbieżność opartą na hashu pliku encji. Rekord zwracany przy odczycie niesie hash, także przy wąskim select. Pozycja aktualizacji z expectedHash różnym od hasha na dysku jest odrzucana kodem ENTITY_CONFLICT z bieżącym hashem, a plik zostaje nietknięty. Usunięte: dotychczasowy strażnik oparty na numerze wersji wraz z kodem VERSION_CONFLICT.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m29-entity-store.md",
+              "sections": [
+                "m29wr001",
+                "m29idx001",
+                "m29top001",
+                "m29cel001",
+                "m29dep001",
+                "4p5w4eb1"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "entity-tools-get-entities",
+                "entity-tools-update-entities"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "get-entities",
+                "update-entities"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-pozycja-update-entities-odrzucona-z-e",
+                "ac-pozycja-update-entities-z-expectedhas",
+                "ac-rekord-encji-zwrocony-przez-get-entit"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "entity-hash-all",
+              "scope": "src/server/core/plugin-host/generic-crud.ts (hash przy odczycie także przy wąskim select, strażnik expectedHash → ENTITY_CONFLICT z bieżącym hashem, usunięcie expectedVersion/VERSION_CONFLICT), src/server/mcp/entity-tools.ts, src/server/operations/core-operations.ts i error-codes.ts (ENTITY_CONFLICT 409 zamiast VERSION_CONFLICT) oraz testy entity-tools.test.ts i catalog.test.ts",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "wave-2",
+      "title": "Git jako wymaganie: korzenie, projekt, wydania, cienie, ustawienia, Runy",
+      "units": [
+        {
+          "id": "root-kinds",
+          "title": "Rodzaje korzeni bez flagi gitignore",
+          "goal": "Rejestr rodzajów korzeni (M02) nie zna już flagi gitignore: każda deklaracja rodzaju ma cztery flagi, a egzekwowanie flagi znika. Dotyczy rodzajów pages, plans, briefs, patches, skills, sources, implementations i entities. Briefy, patche i plany podlegają odtąd gitowi bezwarunkowo. Usunięte: flaga gitignore i lokalne (gitignorowane) katalogi artefaktów.",
+          "dependsOn": [
+            "git-core"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m02-pages.md",
+              "sections": [
+                "h0e579eh",
+                "487vmesk",
+                "lzt9r2fu",
+                "6o9jy3sm",
+                "m02l13001",
+                "fjkog8wx"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m10-plans.md",
+              "sections": [
+                "m10top01",
+                "m10cel00",
+                "m10dep00",
+                "vgopt1vq",
+                "q1txzrf0"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m21-briefs.md",
+              "sections": [
+                "9w902z7v",
+                "m21cel001",
+                "m21zal001",
+                "m21l13rt",
+                "bcpvtk7p"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m23-patches.md",
+              "sections": [
+                "m23top01",
+                "m23cel01",
+                "m23dep01",
+                "m23l13rt",
+                "yp20j51v"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m52-spec-skills.md",
+              "sections": [
+                "w3gnkiht",
+                "q7uurue4",
+                "cppnlv9z",
+                "6zlj4k4g",
+                "i5frb6it"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m62-code-root.md",
+              "sections": [
+                "fxwttx2v",
+                "m62l13rt"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "7hayx8ii",
+                "on2dufms",
+                "wjkt8pcm"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m29-entity-store.md",
+              "sections": [
+                "f952122v",
+                "cqfxh2rs"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/layers/L13-page-roots.md",
+              "sections": [
+                "l13slice0"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-katalogi-artefaktow-briefsdir-patche",
+                "ac-przy-git-enabled-false-briefy-patche-poz"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "root-kinds-flags",
+              "scope": "src/shared/root-kinds.ts: usunięcie pola gitignore z typu flag i z deklaracji wszystkich rodzajów (cztery flagi), usunięcie egzekwowania flagi i walidacji wymagań rodzaju; aktualizacja testów registry.test.ts, artifact-registry.test.ts, reactions.test.ts, root-registry-runtime.test.ts, briefs-patches-roots.test.ts, plans-root.test.ts",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "project-repo",
+          "title": "Projekt musi leżeć w repozytorium git",
+          "goal": "Projekt musi leżeć w repozytorium git. Start serwera bez binarki git w PATH kończy się komunikatem i niezerowym kodem wyjścia. Rejestracja projektu poza repozytorium (REST, strona tworzenia projektu, trust-plugins) jest odrzucana kodem PROJECT_NOT_IN_REPO z podpowiedzią utworzenia repozytorium, a rejestr workspace'u zostaje bez zmian. Aktywacja projektu, który wypadł z repozytorium, daje stan błędu tego projektu i nie blokuje pozostałych. Kontener zakłada repozytorium (gałąź main i commit początkowy) przed rejestracją. Polityka commitowania M01 przestaje zależeć od przełącznika gita. Aktywacja i rejestracja zyskują sprzężenie M01/M31 → M28. Usunięte: tryb pracy bez repozytorium.",
+          "dependsOn": [
+            "git-core"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m01-project.md",
+              "sections": []
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m31-workspace.md",
+              "sections": []
+            },
+            {
+              "kind": "page",
+              "path": "pages/SKILL.md",
+              "sections": [
+                "xxagita3",
+                "stkyktmd"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "cli-command",
+              "slugs": [
+                "trust-plugins"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "post-api-workspace-projects"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m01-requires-m28",
+                "m31-requires-m28"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spreadsheet",
+              "slugs": [
+                "tech-stack"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-m01-aktywacja-poza-repo-stan-bledu",
+                "ac-m01-brak-binarki-git-komunikat",
+                "ac-m01-brak-binarki-git-niezerowy-kod",
+                "ac-m01-kontener-zaklada-repo-przed-rejestracja",
+                "ac-m01-projekt-poza-repo-nie-blokuje-innych",
+                "ac-m31-rejestracja-poza-repo-odmowa",
+                "ac-m31-rejestracja-poza-repo-podpowiedz"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "project-repo-startup",
+              "scope": "Start serwera (src/bin/launch.ts i okolice): sprawdzenie binarki git w PATH, komunikat i niezerowy kod wyjścia; skrypt kontenera zakładający repozytorium (gałąź main, commit początkowy) przed rejestracją; testy launch",
+              "status": "pending"
+            },
+            {
+              "id": "project-repo-registration",
+              "scope": "Rejestracja projektu w workspace (M31): REST POST /api/workspace/projects, strona tworzenia projektu w kliencie i komenda trust-plugins odrzucają projekt poza repozytorium kodem PROJECT_NOT_IN_REPO z podpowiedzią, bez zmiany rejestru; nowy kod w error-codes.ts; testy",
+              "status": "pending"
+            },
+            {
+              "id": "project-repo-activation",
+              "scope": "Aktywacja projektu (src/server/workspace/project-context.ts, lazy activation, bootstrap): projekt spoza repozytorium daje stan błędu tylko tego projektu i nie blokuje innych; polityka commitowania M01 bez przełącznika gita; testy lazy-activation i bootstrap",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "releases-git",
+          "title": "Wydania czytane wyłącznie z gita",
+          "goal": "Stan, snapshot i diff wydań (M17) czyta się wyłącznie z gita w modelu reign: snapshot wydania to stan plików w commicie końca reign, a stan bieżący to niezakomitowany working tree. Diff od pustego stanu działa na świeżym klonie bez lokalnej bazy. Wydanie, którego markera nie ma w historii żadnego refa poza przestrzenią cieni, kończy release_diff, release_show i odczyt snapshotu odmową RELEASE_CONTENT_UNAVAILABLE (409). Plik metadanych wydania jest zapisywany zawsze, commit-on-release bramkuje tylko wykryte repozytorium, a „pull” do najnowszego wydania zawsze commituje working tree. Strona wydania pokazuje stan „wydanie bez diffu”. Agent (M05) widzi wersję specyfikacji tylko z gita. Usunięte: getCurrentSnapshot, fallback do tabel wersji SQLite i rozgałęzienie „git OFF” w M17.",
+          "dependsOn": [
+            "git-core"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m17-snapshots-releases/m17-snapshots-releases.md",
+              "sections": []
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m05-agent-runtime.md",
+              "sections": [
+                "pfywa738",
+                "iv1lmc33",
+                "t3fsdybv",
+                "qi69o94d",
+                "jivl7fxv"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "code-snippet",
+              "slugs": [
+                "release-service-contract"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "release",
+                "spec-snapshot"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-releases-nameorid-snapshot"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "release-tools-release-show"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "release-create",
+                "release-diff",
+                "release-show"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ui-view",
+              "slugs": [
+                "release-detail"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-createrelease-zapisuje-lekki-plik-metada",
+                "ac-entity-version-jest-kluczowana-po-slug",
+                "ac-gdy-enabled-on-ale-synccommitonrelease-o",
+                "ac-gdy-git-enabled-i-oba-pliki-release-sa-w",
+                "ac-getcurrentsnapshot-zwraca-najnowsza-we",
+                "ac-getreleasesnapshot-id-zwraca-pelen-stan",
+                "ac-implicit-pull-git-on-zwykly-git-commi",
+                "ac-kotwica-release-u-w-gicie-commit-wprow",
+                "ac-po-commicie-z-terminala-zmian-zrobion",
+                "ac-po-merge-u-gita-ktory-przyniosl-plik",
+                "ac-przy-git-enabled-zakres-release-diff",
+                "ac-release-diff-dla-wydania-ktorego-plik",
+                "ac-release-diff-z-fromreleasename-null-n",
+                "ac-release-show-dla-wydania-ktorego-plik",
+                "ac-release-show-na-swiezym-klonie-bez-lo",
+                "ac-release-utworzony-przez-agenta-mcp-rele",
+                "ac-releaseservice-updaterelease-idorname",
+                "ac-rest-get-api-releases-from-diff-to-z",
+                "ac-rest-patch-api-releases-nameorid-z-bod",
+                "ac-ui-release-detail-inline-edit-name-desc",
+                "ac-wynik-gitsync-inny-niz-status-error-c",
+                "ac-zrodlo-diffa-briefa-m21-ida-za-m17-gd"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "releases-git-service",
+              "scope": "src/server/services/release.ts: snapshot i diff wyłącznie z gita w modelu reign (commit końca reign, working tree jako stan bieżący), diff od pustego stanu na świeżym klonie, RELEASE_CONTENT_UNAVAILABLE (409) gdy marker poza historią refów (bez przestrzeni cieni); usunięcie getCurrentSnapshot, fallbacku do tabel wersji SQLite i gałęzi „git OFF”; testy release-*.test.ts",
+              "status": "pending"
+            },
+            {
+              "id": "releases-git-create-ops",
+              "scope": "Tworzenie wydania i pull: plik metadanych zapisywany zawsze, commit-on-release bramkowany tylko wykrytym repozytorium, pull zawsze commituje working tree; src/server/services/release-operations.ts, release-create-transaction, trasy src/server/routes/releases.ts (snapshot, diff, PATCH), narzędzia MCP release-tools, error-codes; testy routes/releases.test.ts i mcp/release-tools",
+              "status": "pending"
+            },
+            {
+              "id": "releases-git-ui-agent",
+              "scope": "Klient: widok release-detail ze stanem „wydanie bez diffu” i obsługą RELEASE_CONTENT_UNAVAILABLE; M05 agent runtime: wersja specyfikacji tylko z gita; odczyty projektów specyfikacji z kodu (code-spec-projects/spec-project-reads) bez getCurrentSnapshot",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "shadows-code",
+          "title": "Cienie i historia kodu bramkowane wykrytym repozytorium",
+          "goal": "Cienie (M56) i odczyt historii kodu (M62) bramkuje wyłącznie wykryte repozytorium. GIT_UNAVAILABLE (400) pada tylko wtedy, gdy repozytorium nie wykryto, a sekcja Shadows jest widoczna przy każdym wykrytym repozytorium. Operacje odczytu historii kodu nie mają już przypadku „bez repozytorium”. Usunięte: kwalifikator git.enabled w taksonomii błędów cieni, w zbiorze projektów i przy widoczności zakładki.",
+          "dependsOn": [
+            "git-core"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "88mvpxhp",
+                "yw8xxx7b",
+                "b3jb87jw",
+                "8tf0mwxd",
+                "aijt0ll6",
+                "ndt46zyo",
+                "hanvhspl",
+                "f5ahm78n",
+                "5jwl5oni",
+                "dadc3w49",
+                "ng0h4t5o",
+                "es9w55mr",
+                "kbmq3tvb",
+                "bt0nqnzd",
+                "incf3qhp",
+                "snn15dck",
+                "eu1rffp6",
+                "dj6r1sam",
+                "43k2laa1",
+                "mm4bidri"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m56-shadows.md",
+              "sections": []
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m62-code-root.md",
+              "sections": [
+                "56jbdmmg",
+                "dz0n7aoi",
+                "qz0la92c",
+                "w6hgtxu0",
+                "perniqpr",
+                "n6p5vxcx",
+                "m62l3ops"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "git-shadows-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-git-shadows"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "get-code-blame",
+                "get-code-commit",
+                "get-code-diff",
+                "list-code-commits",
+                "list-code-refs"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-post-api-shadow-reject-przy-wylaczony",
+                "ac-przy-config-git-enabled-false-sekcji",
+                "ac-przy-git-off-get-api-shadow-conflict",
+                "ac-przy-git-off-get-api-shadow-diff-zwra",
+                "ac-w-katalogu-kodu-bez-repozytorium-git"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "shadows-server",
+              "scope": "Serwer cieni: src/server/services/release-shadow-diff.ts, release.ts (zbiór E bez git.enabled), src/server/workspace/peer-config.ts, project-context.ts, trasy shadow (list, diff, conflict, accept, reject) — GIT_UNAVAILABLE (400) tylko bez wykrytego repozytorium; testy shadow-*.test.ts",
+              "status": "pending"
+            },
+            {
+              "id": "shadows-code-root-ui",
+              "scope": "src/server/code-root/code-root-reader.ts i operacje get-code-*/list-code-* bez przypadku „bez repozytorium”; klient GitStatusBadge: sekcja Shadows widoczna przy każdym wykrytym repozytorium; testy GitStatusBadge.shadows.render.test.ts",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "git-settings-ui",
+          "title": "Karta Git bez głównego przełącznika",
+          "goal": "Karta Git w ustawieniach projektu nie ma głównego przełącznika ani stanu „Git off”, a jedynym przełącznikiem synchronizacji jest push przy wydaniu. Zmiana kluczy gita aplikuje się bez restartu przez deep-merge. Przełącznik gałęzi w slocie Nagłówek istnieje, gdy repozytorium jest wykryte, i jest tylko do odczytu, gdy listy gałęzi nie da się ustalić. Zapis ustawień (M26) nie przelicza już bloku .gitignore, więc znika sprzężenie M26 → M28. Usunięte: pole enabled z konfiguracji gita w odpowiedzi i w żądaniu PATCH oraz amber banner regresji B1.",
+          "dependsOn": [
+            "git-core"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "8i5qf0xx",
+                "846dmtbu",
+                "4cp5vqa6",
+                "fxcropku",
+                "9k88kd4v",
+                "bt0nqnzd",
+                "incf3qhp",
+                "snn15dck",
+                "eu1rffp6",
+                "rqw08s3l",
+                "vlxf9jw8",
+                "q0ez9vkq"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m26-project-settings.md",
+              "sections": []
+            },
+            {
+              "kind": "page",
+              "path": "pages/layers/L17-project-settings.md",
+              "sections": [
+                "ata1r5sz"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "app-config-response",
+                "patch-config-request"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-gdy-config-ma-synccommitonrelease-true-l",
+                "ac-gitstatusbadge-w-naglowku-sidebara-widoc",
+                "ac-patch-api-config-waliduje-git-committar",
+                "ac-patch-pojedynczego-pola-git-w-tym-zagni",
+                "ac-pole-config-git-enabled-jest-additive-be",
+                "ac-sekcja-git-w-m26-ma-nadrzedny-master-che",
+                "ac-toggle-git-w-sekcji-git-aplikuje-si-hot",
+                "ac-w-projekcie-bez-pages-przy-git-enable"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "git-settings-server",
+              "scope": "src/server/routes/config.ts (usunięcie enabled z odpowiedzi i PATCH, deep-merge kluczy gita bez restartu, brak przeliczania .gitignore przy zapisie — znika sprzężenie M26 → M28), src/server/services/git-settings-fields.ts (bez pola git.enabled), field-registry; testy config route",
+              "status": "pending"
+            },
+            {
+              "id": "git-settings-client",
+              "scope": "Klient: src/client/components/git/ (karta Git bez przełącznika i stanu „Git off”, jedyny toggle push przy wydaniu, bez amber bannera B1), GitStatusBadge.tsx i useGitBranches.ts (przełącznik gałęzi przy wykrytym repozytorium, tylko do odczytu bez listy gałęzi); testy gitSettings.render.test.ts i GitStatusBadge.capabilities.render.test.ts",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "brief-runs",
+          "title": "Runy na wykrytym repozytorium i anulowanie Runu briefu",
+          "goal": "Runy (M55) wymagają wykrytego repozytorium zamiast włączonego gita. Bez repozytorium zlecenie kończy się GIT_UNAVAILABLE, przy HEAD bez nazwanej gałęzi RUN_NO_BRANCH, bez upstreamu RUN_NO_UPSTREAM. Dochodzą odmowy RUN_WORKSPACE_WITHOUT_HOME i RUN_PROJECT_OUTSIDE_HOME. Niezacommitowany plan albo brief jest commitowany samodzielnie (tylko jego plik) i wypychany przed zleceniem, a sprawdzenie zgodności z upstreamem obejmuje już tylko prompt. Run briefu z projektu Codebase zleca się przez REST tylko jako pierwsze zlecenie (kontynuacja wyłącznie kanałem agenta, fromRunId daje INVALID_ARGS). Run briefu anuluje się nowym REST-owym kanałem anulowania, a jego wynik nie jest cieniem i scala go człowiek. Lista briefów (M65) pokazuje akcję Cancel dla Runu w stanie niekońcowym. Usunięte: bramka git.enabled w Runach i odmowa za niezacommitowany plik planu.",
+          "dependsOn": [
+            "git-core"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": []
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "4e4yjrq8",
+                "2q8lgmim",
+                "g9lvs7pk",
+                "htbzdvjr",
+                "6mloxrvo",
+                "yll3aauz"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "run-cancel-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "post-api-runs",
+                "post-api-runs-run-id-cancel"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "cancel-run",
+                "get-run",
+                "run-remote"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-badge-runu-briefu-w-stanie-niekoncowy",
+                "ac-git-enabled-false-konczy-sie-git-unav",
+                "ac-m55-brak-repozytorium-git-unavailable",
+                "ac-m55-brief-codebase-z-upstreamem-zwraca-runid",
+                "ac-m55-brief-niezacommitowany-commit-tylko-briefu",
+                "ac-m55-commit-briefu-na-upstreamie-przed-zleceniem",
+                "ac-m55-detached-head-run-no-branch",
+                "ac-m55-plan-niezacommitowany-zleca-run",
+                "ac-m55-prompt-workspace-json-rozny-na-upstreamie",
+                "ac-m55-zlecenie-bez-upstreamu-run-no-upstream",
+                "ac-plik-planu-rozny-na-head-i-upstreamie",
+                "ac-post-api-runs-runid-cancel-na-runie-b",
+                "ac-post-api-runs-runid-cancel-na-runie-k",
+                "ac-post-api-runs-z-polem-fromrunid-koncz",
+                "ac-wynik-runu-z-wejsciem-brief-nie-pojaw",
+                "ac-zlecenie-runu-briefu-dla-projektu-cod"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "brief-runs-dispatch",
+              "scope": "src/server/runs/run-remote.ts: bramka wykrytego repozytorium (GIT_UNAVAILABLE), RUN_NO_BRANCH, RUN_NO_UPSTREAM, RUN_WORKSPACE_WITHOUT_HOME, RUN_PROJECT_OUTSIDE_HOME; commit i push samego pliku niezacommitowanego planu/briefu przed zleceniem, zgodność z upstreamem tylko dla promptu; usunięcie odmowy za niezacommitowany plan; error-codes; testy run-remote.test.ts",
+              "status": "pending"
+            },
+            {
+              "id": "brief-runs-cancel-codebase",
+              "scope": "REST: POST /api/runs dla briefu projektu Codebase tylko jako pierwsze zlecenie (fromRunId → INVALID_ARGS), nowy POST /api/runs/:runId/cancel z odpowiedzią run-cancel-response, operacja cancel-run i get-run; wynik Runu briefu nie trafia do cieni; testy tras runs",
+              "status": "pending"
+            },
+            {
+              "id": "brief-runs-ui",
+              "scope": "Klient M65: lista briefów pokazuje badge Runu i akcję Cancel dla Runu w stanie niekońcowym, wołającą nowy kanał anulowania; testy renderu",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    }
+  ],
+  "waiting": null,
+  "decisions": []
+}
