@@ -13,6 +13,10 @@
  * back. A refusal carries its remedy — the host list of `RUN_HOST_REQUIRED`,
  * the refused `field` of `RUN_REJECTED`, the children of `RUN_PARENT_SUPERSEDED`.
  * 2.1.68: `run_remote` takes `fromRunId` and `instruction` (a continuation).
+ * 2.1.109 (M55 `7afo6tc0`): the agent's channel is no longer the operation's
+ * only one — `POST /api/runs` orders a new Run with a brief. This tool takes no
+ * `brief` input, and `agent: brief-implementation` without `fromRunId` is
+ * refused by the operation with `INVALID_ARGS`.
  */
 
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';

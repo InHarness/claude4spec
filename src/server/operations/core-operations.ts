@@ -3193,9 +3193,11 @@ export function registerCoreOperations(): void {
    * 2.1.64 — `run_remote` (record `run-remote`, M55 `veec5qxa`): dispatch a Run
    * to a runner host and return before it finishes — the catalog's first
    * asynchronous operation (its state is a separate read). Owning core:
-   * `runRemote` (`src/server/runs/run-remote.ts`), rendered only in `internal`
-   * by `run-tools.run_remote`: a Run is ordered only by the agent of a
-   * top-level chat thread. Workspace scope (the Run's subject is the whole
+   * `runRemote` (`src/server/runs/run-remote.ts`), rendered in `internal`
+   * by `run-tools.run_remote` and, 2.1.109 (M55 `7afo6tc0`), on `rest` by
+   * `POST /api/runs` — the brief input from the `Implement` window of a
+   * Codebase project; the rule that Run operations have only the internal
+   * channel is gone. Workspace scope (the Run's subject is the whole
    * workspace), agent-mediated (it costs a remote agent turn), effect `db` (the
    * Runs registry row), not idempotent (every call mints a new runId). The
    * `n/a` reasons are the record's `powody`, verbatim.
@@ -3212,9 +3214,9 @@ export function registerCoreOperations(): void {
     idempotent: false,
     channels: {
       internal: direct(),
-      cli: na('Run zleca wyłącznie agent wątku czatu najwyższego poziomu; wiersz poleceń nie ma wątku ani planu przypiętego do wątku'),
-      mcp: na('Run zleca wyłącznie agent wątku czatu najwyższego poziomu; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
-      rest: na('Run zleca wyłącznie agent wątku czatu najwyższego poziomu; operacja nie ma trasy dla interfejsu'),
+      cli: na('Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; wiersz poleceń nie ma wątku ani planu przypiętego do wątku'),
+      mcp: na('Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
+      rest: direct(),
     },
     renderings: { internal: ['run-tools.run_remote'] },
   });

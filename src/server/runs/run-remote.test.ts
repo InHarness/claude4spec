@@ -40,6 +40,29 @@ import {
 /** A call from the thread `t1` (the fixture pins `p1.md` to it). */
 const run = (deps: RunRemoteDeps, input: RunRemoteInput) => runRemote(deps, { threadId: 't1', ...input });
 
+/** The real git of the fixture behind a plain object, with some primitives replaced. */
+const wrapGit = (real: RunRemoteDeps['git'], over: Partial<RunRemoteDeps['git']> = {}): RunRemoteDeps['git'] => ({
+  probeRepo: () => real.probeRepo(),
+  workspaceHomePath: (h) => real.workspaceHomePath(h),
+  checkPathOnUpstream: (p) => real.checkPathOnUpstream(p),
+  publishFile: (p, o) => real.publishFile(p, o),
+  showFile: (s, a, r) => real.showFile(s, a, r),
+  fetch: () => real.fetch(),
+  shadowTip: (id, r) => real.shadowTip(id, r),
+  resolveShadow: (id, r, o) => real.resolveShadow(id, r, o),
+  upstreamRemoteUrl: () => real.upstreamRemoteUrl(),
+  publishBranch: () => real.publishBranch(),
+  ...over,
+});
+
+/** A commit in the fixture's repository, not pushed; returns the new HEAD. */
+async function commitLocally(fx: RunRemoteFixture, rel: string, content: string): Promise<string> {
+  write(fx.repo, rel, content);
+  await git(['add', '--', rel], fx.repo);
+  await git(['commit', '-m', `local: ${rel}`], fx.repo);
+  return git(['rev-parse', 'HEAD'], fx.repo);
+}
+
 async function refusal(p: Promise<unknown>): Promise<RunRemoteError> {
   try {
     await p;
@@ -244,6 +267,7 @@ describe('run_remote (M55)', () => {
       shadowTip: (id, r) => realGit.shadowTip(id, r),
       resolveShadow: (id, r, o) => realGit.resolveShadow(id, r, o),
       upstreamRemoteUrl: () => realGit.upstreamRemoteUrl(),
+      publishBranch: () => realGit.publishBranch(),
       publishFile,
     };
     await run({ ...deps, git: git2 }, {});
@@ -264,6 +288,7 @@ describe('run_remote (M55)', () => {
       shadowTip: (id, r) => realGit.shadowTip(id, r),
       resolveShadow: (id, r, o) => realGit.resolveShadow(id, r, o),
       upstreamRemoteUrl: () => realGit.upstreamRemoteUrl(),
+      publishBranch: () => realGit.publishBranch(),
       publishFile: async () => ({ status: 'published', sha: 'f'.repeat(40), branch: 'main' }),
     };
     const err = await refusal(run({ ...deps, git: git2 }, {}));
@@ -284,10 +309,16 @@ describe('run_remote (M55)', () => {
 
   /**
    * 2.1.109 (M55 `arzrwkiq`, `c6n15wxj`, `0e8792bl`) — a definition of kind `komenda` and the
-   * definition's `Limit czasu`. The command is ordered here with a prompt: the brief input and the
-   * refusal of a new brief-implementation Run without `fromRunId` arrive with u6-m55-brief-dispatch.
+   * definition's `Limit czasu`. The command is ordered with its own input, a brief of the
+   * specification project `spec` (`ffb3rhrs`).
    */
   describe('2.1.109 — command definitions and the definition\'s time limit', () => {
+    const BRIEF = { specProjectId: 'spec', briefPath: 'b1.md' } as const;
+    beforeEach(async () => {
+      fx.addSpecProject('spec');
+      await fx.pushAll('add specification project spec with brief b1.md');
+    });
+
     it('[ac:ac-zlecenie-runu-z-agentem-plan-executio-2] [ac:ac-bez-parametru-timeout-zlecenie-nie-ni] a plan-execution order without the timeout parameter carries no `timeoutMinutes` (an empty `Limit czasu`)', async () => {
       await run(fx.deps(), { agent: 'plan-execution' });
       expect(put().body.agent).toMatchObject({ name: 'plan-execution' });
@@ -300,18 +331,18 @@ describe('run_remote (M55)', () => {
     });
 
     it('[ac:ac-zlecenie-runu-z-agentem-brief-impleme] a brief-implementation order without the timeout parameter carries `timeoutMinutes: 480`', async () => {
-      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' });
+      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF });
       expect(put().body.timeoutMinutes).toBe(480);
       expect(BRIEF_IMPLEMENTATION_AGENT.timeoutMinutes).toBe(480);
     });
 
     it('a given timeout passes unchanged also with a definition that has a `Limit czasu`', async () => {
-      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p', timeoutMinutes: 30 });
+      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF, timeoutMinutes: 30 });
       expect(put().body.timeoutMinutes).toBe(30);
     });
 
     it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] a command definition\'s order carries no `content` in `agent`', async () => {
-      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' });
+      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF });
       const agent = put().body.agent as Record<string, unknown>;
       expect(agent).toEqual({ name: 'brief-implementation', version: '1' });
       expect(Object.hasOwn(agent, 'content')).toBe(false);
@@ -320,15 +351,164 @@ describe('run_remote (M55)', () => {
     it('a command definition\'s own minimal c4s version is checked against the recipe', async () => {
       write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION }));
       await fx.pushAll('recipe at the plan-execution minimum');
-      const err = await refusal(run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' }));
+      const err = await refusal(run(fx.deps(), { agent: 'brief-implementation', ...BRIEF }));
       expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
       expect(err.message).toMatch(/agent 'brief-implementation'/);
       expect(stub.requests).toHaveLength(0);
 
       write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: BRIEF_IMPLEMENTATION_MIN_C4S_VERSION }));
       await fx.pushAll('recipe at the brief-implementation minimum');
-      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' });
+      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF });
       expect(put().body.agent).toEqual({ name: 'brief-implementation', version: '1' });
+    });
+  });
+
+  /**
+   * 2.1.109 (M55 `ffb3rhrs`, `55a63udm`, `7afo6tc0`, `e9ce6072`) — the `brief` input, the agent
+   * channel's refusal of a new brief-implementation Run, and the push of the current branch before
+   * every order (M28 `qq85qs6g`).
+   */
+  describe('2.1.109 — the brief input and the push of the current branch', () => {
+    const BRIEF = { specProjectId: 'spec', briefPath: 'b1.md' } as const;
+    beforeEach(async () => {
+      fx.addSpecProject('spec');
+      await fx.pushAll('add specification project spec with brief b1.md');
+    });
+
+    it('[entity:run-remote] a brief order carries the specification project and the brief\'s path, the Codebase project as the Run\'s project, and runs brief-implementation', async () => {
+      // The window that orders a brief has no thread.
+      const result = await runRemote(fx.deps(), { ...BRIEF, host: 'a' });
+      const { body } = put();
+      expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
+      expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
+      expect(body.timeoutMinutes).toBe(480);
+      // The base is the upstream tip, with the brief on it.
+      expect(body.baseSha).toBe(await fx.upstreamTip());
+      expect(body).not.toHaveProperty('continuation');
+      // The registry row: the brief pair, no thread, no plan.
+      expect(fx.registry.get(result.runId)).toMatchObject({ parentRunId: null, briefProjectId: 'spec', briefPath: 'b1.md' });
+      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', plan_path: null });
+    });
+
+    it('a brief order names the Codebase project explicitly with projectId', async () => {
+      fx.addProject('code');
+      await fx.pushAll('add project code');
+      const result = await runRemote(fx.deps(), { ...BRIEF, projectId: 'code' });
+      expect(put().body.input).toEqual({ kind: 'brief', projectId: 'code', specProjectId: 'spec', path: 'b1.md' });
+      expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', plan_path: null });
+    });
+
+    it('a brief not on the upstream (uncommitted) is refused before the registry row — the push carries no uncommitted file', async () => {
+      write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b2.md', '---\ntype: brief\n---\n# Brief b2\n');
+      const err = await refusal(run(fx.deps(), { specProjectId: 'spec', briefPath: 'b2.md' }));
+      expect(err.code).toBe('RUN_PLAN_NOT_ON_UPSTREAM');
+      expect(err.message).toContain('ws/spec/.claude4spec/briefs/b2.md');
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
+    });
+
+    it('an unknown specification project ends with RUN_PROJECT_NOT_FOUND, a brief not in it with INVALID_ARGS — no row, no PUT', async () => {
+      expect((await refusal(run(fx.deps(), { specProjectId: 'ghost', briefPath: 'b1.md' }))).code).toBe('RUN_PROJECT_NOT_FOUND');
+      expect((await refusal(run(fx.deps(), { specProjectId: 'spec', briefPath: 'nope.md' }))).code).toBe('INVALID_ARGS');
+      // A path leaving the briefs directory is no brief of the project.
+      expect((await refusal(run(fx.deps(), { specProjectId: 'spec', briefPath: '../../../app/plans/p1.md' }))).code).toBe('INVALID_ARGS');
+      expect((await refusal(run(fx.deps(), { ...BRIEF, projectId: 'ghost' }))).code).toBe('RUN_PROJECT_NOT_FOUND');
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
+    });
+
+    it('the brief input stands alone: half of it, another input, an instruction or another agent ends with INVALID_ARGS', async () => {
+      const inputs: RunRemoteInput[] = [
+        { specProjectId: 'spec' },
+        { briefPath: 'b1.md' },
+        { ...BRIEF, planPath: 'p1.md' },
+        { ...BRIEF, prompt: 'x' },
+        { ...BRIEF, fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w' },
+        { ...BRIEF, instruction: 'x' },
+        { ...BRIEF, agent: 'plan-execution' },
+        { specProjectId: '', briefPath: 'b1.md' },
+      ];
+      for (const input of inputs) {
+        expect((await refusal(run(fx.deps(), input))).code, JSON.stringify(input)).toBe('INVALID_ARGS');
+      }
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
+    });
+
+    it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] `agent: brief-implementation` without fromRunId (and without a brief) ends with INVALID_ARGS — no push, no row, no PUT', async () => {
+      const publishBranch = vi.spyOn(fx.git, 'publishBranch');
+      for (const input of [{ agent: 'brief-implementation' }, { agent: 'brief-implementation', prompt: 'p' }, { agent: 'brief-implementation', planPath: 'p1.md' }]) {
+        const err = await refusal(run(fx.deps(), input));
+        expect(err.code).toBe('INVALID_ARGS');
+        expect(err.message).toContain('fromRunId');
+      }
+      expect(publishBranch).not.toHaveBeenCalled();
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
+    });
+
+    it('[ac:ac-run-z-promptem-wypycha-biezaca-galaz] a prompt order pushes the current branch to its upstream before the order — without a commit, uncommitted changes stay local', async () => {
+      const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
+      write(fx.project, 'pages/index.md', '# index — uncommitted\n');
+      expect(await fx.upstreamTip()).not.toBe(head);
+
+      await run(fx.deps(), { prompt: 'Tidy the glossary.' });
+
+      expect(await fx.upstreamTip()).toBe(head);
+      expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(head);
+      expect(put().body.baseSha).toBe(head);
+      expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
+    });
+
+    it('a brief order pushes the current branch as well, and its base is the pushed tip', async () => {
+      const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
+      await run(fx.deps(), { ...BRIEF });
+      expect(await fx.upstreamTip()).toBe(head);
+      expect(put().body.baseSha).toBe(head);
+    });
+
+    it('a plan order pushes the current branch also when the plan itself is already pushed', async () => {
+      const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
+      await run(fx.deps(), {});
+      expect(await fx.upstreamTip()).toBe(head);
+      expect(put().body.baseSha).toBe(head);
+    });
+
+    it('[ac:ac-odrzucony-push-biezacej-galezi-przed] a rejected push of the current branch ends with RUN_PUBLISH_FAILED before the registry row — for a prompt, a brief and a plan; the local commit stays ahead', async () => {
+      const remoteTip = await fx.pushFromOtherClone('ws/app/pages/other.md', '# other\n');
+      const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
+      for (const input of [{ prompt: 'x' }, { ...BRIEF }, {}] as RunRemoteInput[]) {
+        const err = await refusal(run(fx.deps(), input));
+        expect(err.code, JSON.stringify(input)).toBe('RUN_PUBLISH_FAILED');
+      }
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
+      // No sync: the local commit stays, the upstream is untouched.
+      expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(head);
+      expect(await fx.upstreamTip()).toBe(remoteTip);
+    });
+
+    it('step 3 maps the push results: skipped → GIT_UNAVAILABLE, no-upstream → RUN_NO_UPSTREAM, busy → RUN_GIT_BUSY, error → RUN_PUBLISH_FAILED', async () => {
+      const cases: Array<[Awaited<ReturnType<RunRemoteDeps['git']['publishBranch']>>, string]> = [
+        [{ status: 'skipped' }, 'GIT_UNAVAILABLE'],
+        [{ status: 'no-upstream' }, 'RUN_NO_UPSTREAM'],
+        [{ status: 'busy' }, 'RUN_GIT_BUSY'],
+        [
+          { status: 'error', message: 'rejected (non-fast-forward)', recovery: { reason: 'pull first' } } as unknown as Awaited<
+            ReturnType<RunRemoteDeps['git']['publishBranch']>
+          >,
+          'RUN_PUBLISH_FAILED',
+        ],
+      ];
+      for (const [result, code] of cases) {
+        const deps = fx.deps();
+        const git2 = wrapGit(deps.git, { publishBranch: async () => result });
+        for (const input of [{ prompt: 'x' }, { ...BRIEF }] as RunRemoteInput[]) {
+          expect((await refusal(run({ ...deps, git: git2 }, input))).code).toBe(code);
+        }
+      }
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
     });
   });
 
@@ -1379,6 +1559,110 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
 
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  /** 2.1.109 (`0105vx9s`): the push of the current branch before the registry row. */
+  it('[ac:ac-kontynuacja-wypycha-biezaca-galaz-na] [ac:ac-sha-bazy-kontynuacji-ktora-wypchnela] a continuation pushes the current branch before its registry row, and its base stays the tip of the parent\'s result ref', async () => {
+    const resultSha = await parentWithResult();
+    const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
+    expect(await fx.upstreamTip()).not.toBe(head);
+    const publishBranch = vi.spyOn(fx.git, 'publishBranch');
+    const insert = vi.spyOn(fx.registry, 'insert');
+
+    const child = await run(fx.deps(), { fromRunId: PARENT });
+
+    expect(await fx.upstreamTip()).toBe(head);
+    expect(publishBranch).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledTimes(1);
+    expect(publishBranch.mock.invocationCallOrder[0]!).toBeLessThan(insert.mock.invocationCallOrder[0]!);
+    const { body } = put();
+    expect(body.baseSha).toBe(resultSha);
+    expect(body.baseSha).not.toBe(head);
+    expect(fx.registry.get(child.runId)?.parentRunId).toBe(PARENT);
+  });
+
+  it('[ac:ac-odrzucony-push-biezacej-galezi-daje-o] a rejected push of the current branch refuses the continuation with no registry row and no PUT', async () => {
+    await parentWithResult();
+    const remoteTip = await fx.pushFromOtherClone('ws/app/pages/other.md', '# other\n');
+    const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
+    const before = fx.rowsWithParent();
+
+    const err = await refusal(run(fx.deps({ newRunId: () => '01jrejectedpush00000000000' }), { fromRunId: PARENT }));
+
+    expect(err.code).toBe('RUN_PUBLISH_FAILED');
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(fx.registry.get('01jrejectedpush00000000000')).toBeNull();
+    expect(stub.requests).toHaveLength(0);
+    expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(head);
+    expect(await fx.upstreamTip()).toBe(remoteTip);
+  });
+
+  /** 2.1.109 (`1ebjftvg`): a parent with a `brief` input. */
+  const briefParent = async (input: Record<string, unknown> = { kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' }) => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
+    return parentWithResult({ agent: { name: 'brief-implementation', version: '1' }, input });
+  };
+
+  it('[ac:ac-run-remote-z-parametrem-agent-brief-i] [ac:ac-kontynuacja-runu-z-wejsciem-brief-prz] a continuation of a brief Run with `agent: brief-implementation` hands on the brief input and carries the human\'s answer as the instruction', async () => {
+    const resultSha = await briefParent();
+    const answer = 'Take option B: keep the old endpoint.';
+
+    const child = await run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation', instruction: answer });
+
+    const { body } = put();
+    expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
+    expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
+    // The answer travels in the instruction; the runner hands it to `--resume <id> --answer`.
+    expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: answer });
+    expect(body.baseSha).toBe(resultSha);
+    expect(body.timeoutMinutes).toBe(480);
+    expect(fx.registry.get(child.runId)).toMatchObject({ parentRunId: PARENT, briefProjectId: 'spec', briefPath: 'b1.md' });
+    expect(fx.fullRow(child.runId)).toMatchObject({ project_id: 'app', plan_path: null });
+  });
+
+  it('a continuation of a brief Run reads no plan at the base sha', async () => {
+    await briefParent();
+    const showFile = vi.spyOn(fx.git, 'showFile');
+    await run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation', instruction: 'yes' });
+    const reads = showFile.mock.calls.map((c) => String(c[1]));
+    expect(reads.some((p) => p.includes(`${path.sep}plans${path.sep}`))).toBe(false);
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it('a brief parent whose record carries no readable specification project ends with RUN_PARENT_WITHOUT_RESULT', async () => {
+    await briefParent({ kind: 'brief', projectId: 'app', path: 'b1.md' });
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation', instruction: 'yes' }));
+    expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('a continuation of a brief Run without `agent` (the default definition) ends with INVALID_ARGS before the push and the registry row', async () => {
+    await briefParent();
+    const publishBranch = vi.spyOn(fx.git, 'publishBranch');
+    const before = fx.rowsWithParent();
+
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' }));
+
+    expect(err.code).toBe('INVALID_ARGS');
+    expect(err.message).toMatch(/brief-implementation/);
+    expect(publishBranch).not.toHaveBeenCalled();
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('a continuation of a plan Run with `agent: brief-implementation` ends with INVALID_ARGS before the push and the registry row', async () => {
+    await parentWithResult();
+    const publishBranch = vi.spyOn(fx.git, 'publishBranch');
+    const before = fx.rowsWithParent();
+
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation' }));
+
+    expect(err.code).toBe('INVALID_ARGS');
+    expect(err.message).toMatch(/executed a plan/);
+    expect(publishBranch).not.toHaveBeenCalled();
+    expect(fx.rowsWithParent()).toEqual(before);
     expect(stub.requests).toHaveLength(0);
   });
 

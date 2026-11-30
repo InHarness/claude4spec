@@ -132,13 +132,20 @@ export interface RunRemoteFixture {
    * The workspace's projects as `run_remote` reads them (`app` first, its plans
    * in `plansDir`); {@link addProject} appends to it.
    */
-  projects: Array<{ id: string; plansRoot: string }>;
+  projects: Array<{ id: string; plansRoot: string; briefsRoot?: string }>;
   /**
    * Add a project `ws/<id>/` to the workspace (and to `workspace.json`), with a
    * plan `p1.md` in its `.claude4spec/plans/`. Nothing is committed: call
    * {@link pushAll} when the test needs it on the upstream.
    */
   addProject(id: string): { dir: string; plansDir: string };
+  /**
+   * 2.1.109: add a specification project `ws/<id>/` to the workspace (and to
+   * `workspace.json`), with a brief `b1.md` in its `.claude4spec/briefs/`,
+   * listed without `briefsRoot` (the default next to its plans). Nothing is
+   * committed: call {@link pushAll} when the test needs it on the upstream.
+   */
+  addSpecProject(id: string): { dir: string; briefsDir: string };
   /** `homeless: true` makes `workspace()` a registry workspace. */
   deps(over?: Partial<RunRemoteDeps> & { homeless?: boolean; pinned?: string | null }): RunRemoteDeps;
   /** Commit every change and push it. */
@@ -212,7 +219,13 @@ export async function makeRunRemoteFixture(opts: { gitEnabled?: boolean } = {}):
   const gitService = new GitService(project, [path.join(project, 'pages')]);
   const registry = remoteRunRegistry(() => openWorkspaceDb({ name: 'ws', home }));
   const hosts: RunRemoteHost[] = [];
-  const projects: Array<{ id: string; plansRoot: string }> = [{ id: 'app', plansRoot: plansDir }];
+  const projects: Array<{ id: string; plansRoot: string; briefsRoot?: string }> = [{ id: 'app', plansRoot: plansDir }];
+  const writeWorkspace = () =>
+    write(
+      home,
+      '.claude4spec/workspace.json',
+      JSON.stringify({ projects: [{ id: 'app', path: 'app' }, ...projects.slice(1).map((p) => ({ id: p.id, path: p.id }))] }, null, 2),
+    );
 
   const fixture: RunRemoteFixture = {
     tmp,
@@ -231,12 +244,17 @@ export async function makeRunRemoteFixture(opts: { gitEnabled?: boolean } = {}):
       write(dir, '.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: id }, null, 2));
       write(projectPlans, 'p1.md', `---\ntype: plan\ntitle: ${id} P1\n---\n# ${id} P1\n`);
       projects.push({ id, plansRoot: projectPlans });
-      write(
-        home,
-        '.claude4spec/workspace.json',
-        JSON.stringify({ projects: [{ id: 'app', path: 'app' }, ...projects.slice(1).map((p) => ({ id: p.id, path: p.id }))] }, null, 2),
-      );
+      writeWorkspace();
       return { dir, plansDir: projectPlans };
+    },
+    addSpecProject(id) {
+      const dir = path.join(home, id);
+      const briefsDir = path.join(dir, '.claude4spec/briefs');
+      write(dir, '.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: id }, null, 2));
+      write(briefsDir, 'b1.md', '---\ntype: brief\nfrom_release: "1.0.0"\nto_release: "1.0.1"\n---\n# Brief b1\n');
+      projects.push({ id, plansRoot: path.join(dir, '.claude4spec/plans') });
+      writeWorkspace();
+      return { dir, briefsDir };
     },
     deps(over = {}) {
       const { homeless, pinned, ...rest } = over;

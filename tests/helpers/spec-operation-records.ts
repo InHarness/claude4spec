@@ -1484,11 +1484,11 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     internal: 'direct',
     cli: 'n/a',
     mcp: 'n/a',
-    rest: 'n/a',
+    // 2.1.109 (M55 `7afo6tc0`): rest is direct — `POST /api/runs`, the brief input from the Implement window.
+    rest: 'direct',
     powody: {
-      mcp: 'Run zleca wyłącznie agent wątku czatu najwyższego poziomu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
-      cli: 'Run zleca wyłącznie agent wątku czatu najwyższego poziomu; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
-      rest: 'Run zleca wyłącznie agent wątku czatu najwyższego poziomu; operacja nie ma trasy dla interfejsu',
+      mcp: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
+      cli: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
     },
     efekty: ['db'],
     idempotencja: 'nie',

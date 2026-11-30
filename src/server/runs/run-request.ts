@@ -7,8 +7,18 @@
  * (`<project path>/.claude4spec/plans/`) — the thread's `planPath`, never
  * recomputed. An absent optional field is left out of the body, never sent as
  * `null`.
+ *
+ * 2.1.109 (M55 `ffb3rhrs`): a `brief` input carries the specification project
+ * (`specProjectId`, the `id` of `workspace.json`) and the brief's `path` in that
+ * project (relative to its briefs directory); `projectId` is the Codebase project
+ * the implementation runs in. ASSUMPTION:dev-10902 — the field names of the
+ * runner's `brief` input (`specProjectId`, `path`) mirror `RunBriefRequest` and
+ * the plan input; no `c4s-runner` record of this release fixes them yet.
  */
-export type RunInput = { kind: 'plan'; projectId: string; path: string } | { kind: 'prompt'; projectId: string; text: string };
+export type RunInput =
+  | { kind: 'plan'; projectId: string; path: string }
+  | { kind: 'prompt'; projectId: string; text: string }
+  | { kind: 'brief'; projectId: string; specProjectId: string; path: string };
 
 /**
  * `c4s-runner` dto `run-request`, field `c4sTrust` (`c4s-runner` `modules/M06-runs.md`
@@ -33,6 +43,9 @@ export interface C4sTrust {
  * a continuation Run — `parentRunId` is the runId of the direct parent whose
  * result is the Run's base (`baseSha` = the tip of the parent's result ref);
  * `instruction` the optional instruction for the agent, left out when not given.
+ * 2.1.109 (`1ebjftvg`): for a parent with a `brief` input the instruction carries
+ * the human's answer, which the process gets by the answer argument of its L21
+ * section (`brief-implementation`: `--resume <id> --answer`).
  */
 export interface RunContinuation {
   parentRunId: string;

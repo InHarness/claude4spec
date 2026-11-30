@@ -11,6 +11,7 @@ import { readRunRecordAt, runRecordPath } from './run-read.js';
 import { sameProjectPath } from '../workspace/home-workspace.js';
 import type { HomeProjectTrust } from '../workspace/types.js';
 import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-client.js';
+import { BRIEF_IMPLEMENTATION_AGENT } from './brief-implementation-agent.js';
 import {
   DEFAULT_RUN_AGENT_NAME,
   RUN_AGENT_DEFINITIONS,
@@ -28,11 +29,16 @@ import {
  *     else the built-in default `plan-execution`; a name outside the
  *     package's definitions is `RUN_AGENT_NOT_FOUND`;
  *  2. host selection (`hcdxxeja`);
- *  3. publication of the plan with M28 `publishFile` when it is not pushed
- *     (none for a prompt);
+ *  3. 2.1.109: the push of the current branch, for every input — for a plan by
+ *     M28 `publishFile` (a commit of the plan file alone when it is not pushed,
+ *     and a push of the branch also without one), for a prompt and a brief by
+ *     M28 `publishBranch` (a push without a commit); `skipped` →
+ *     `GIT_UNAVAILABLE`, `no-upstream` → `RUN_NO_UPSTREAM`, `busy` →
+ *     `RUN_GIT_BUSY`, `error` (a rejected push included) → `RUN_PUBLISH_FAILED`,
+ *     before any registry row; the commit and the push already made stay;
  *  4. the path on the upstream with M28 `checkPathOnUpstream` — the base sha
- *     and the cleared remote (the plan's path, or `<home>/.claude4spec/workspace.json`
- *     for a prompt);
+ *     and the cleared remote (the plan's path, `<home>/.claude4spec/workspace.json`
+ *     for a prompt, the brief's path in the specification project for a brief);
  *  5. the `projectId` of the order (`ffb3rhrs`): the parameter, else the
  *     thread's project; an id outside the workspace is `RUN_PROJECT_NOT_FOUND`,
  *     another project with the plan pinned to the thread is `INVALID_ARGS`;
@@ -69,6 +75,18 @@ import {
  * `applied: true`, which blocks nothing); the project and the plan's path
  * from the parent's record; the version check and the trust at the base sha;
  * the registry row with the parent's runId; the `PUT` with `continuation`.
+ *
+ * 2.1.109 — the `brief` input (`ffb3rhrs`, `55a63udm`): the specification
+ * project and the brief's path in it, executed in the Codebase project (the
+ * Run's `projectId`) by the definition `brief-implementation`, which is its
+ * default and its only definition. A new `brief-implementation` Run needs a
+ * brief input or a parent: without either it is `INVALID_ARGS` (the agent's
+ * channel carries no brief, so there it never starts one). A continuation
+ * (`0105vx9s`) pushes the current branch with `publishBranch` before its
+ * registry row, mapped as step 3; the push does not move its base sha. A parent
+ * with a `brief` input (`1ebjftvg`) hands the kind, the specification project
+ * and the brief's path to the continuation; its `instruction` carries the
+ * human's answer and no plan is read at the base sha.
  */
 
 /** The codes of the `run-remote` record (`kodyBledow`). */
@@ -173,6 +191,8 @@ export interface RunRemoteGit {
   resolveShadow(id: string, precomputed?: GitRepoRoot, opts?: { supersession?: boolean }): Promise<{ supersededBy?: string[] } | null>;
   /** 2.1.68: the upstream's remote cleared of credentials, without a fetch or a path check. */
   upstreamRemoteUrl(): Promise<{ status: 'ok'; remote: string } | { status: 'skipped' } | { status: 'no-upstream' }>;
+  /** 2.1.109 (M28 `qq85qs6g`): push the current branch to its upstream without a commit; never throws. */
+  publishBranch(): Promise<GitPublishResult>;
 }
 
 export interface RunRemotePlans {
@@ -208,9 +228,12 @@ export interface RunRemoteDeps {
   /**
    * The projects of the workspace (its `workspace.json` records, M31
    * `fzno8pd4`), each with the absolute directory of its plans
-   * (`<project path>/.claude4spec/plans/`); read per call.
+   * (`<project path>/.claude4spec/plans/`); read per call. 2.1.109: `briefsRoot`
+   * — the absolute directory of a specification project's briefs; omitted, it
+   * is the `briefs` directory next to `plansRoot`
+   * (`<project path>/.claude4spec/briefs/`).
    */
-  projects(): Array<{ id: string; plansRoot: string }>;
+  projects(): Array<{ id: string; plansRoot: string; briefsRoot?: string }>;
   git: RunRemoteGit;
   plans: RunRemotePlans;
   /** Every runner host of the workspace (M54 `43dazlrg`), read per call. */
@@ -244,6 +267,15 @@ export interface RunRemoteInput {
   fromRunId?: string;
   /** 2.1.68: the continuation's instruction, passed as `continuation.instruction`. Only with `fromRunId`. */
   instruction?: string;
+  /**
+   * 2.1.109 (`ffb3rhrs`): the `brief` input — the `id` of the specification
+   * project holding the brief. Only together with `briefPath`; not with
+   * `planPath`, `prompt`, `fromRunId` or `instruction`. The Run's project is
+   * `projectId` (default: the calling project), the Codebase project.
+   */
+  specProjectId?: string;
+  /** 2.1.109: the brief's path in `specProjectId`, relative to its briefs directory. Only with `specProjectId`. */
+  briefPath?: string;
   /** The calling thread — the address of the pinned plan. */
   threadId?: string | null;
 }
@@ -352,7 +384,8 @@ function upstreamRefusal(result: Exclude<GitUpstreamPathResult, { status: 'on-up
   }
 }
 
-function publishRefusal(result: GitPublishResult): void {
+/** Step 3 (`55a63udm`): the result of `publishFile` or `publishBranch`; `what` names the publication in the message. */
+function publishRefusal(result: GitPublishResult, what: string): void {
   switch (result.status) {
     case 'published':
     case 'nothing-to-publish':
@@ -364,7 +397,7 @@ function publishRefusal(result: GitPublishResult): void {
     case 'busy':
       return fail('RUN_GIT_BUSY', 'the repository is busy — try again');
     case 'error':
-      return fail('RUN_PUBLISH_FAILED', `publishing the plan failed: ${result.message}`, result.recovery.reason);
+      return fail('RUN_PUBLISH_FAILED', `${what} failed: ${result.message}`, result.recovery.reason);
   }
 }
 
@@ -514,8 +547,11 @@ interface ContinuationParent {
   tipSha: string;
   /** The parent's host: the registry row's `host_id`, else the record's `hostId` (`hcdxxeja`). */
   hostId: string;
-  /** The `input` of the parent's record — a plan (a prompt input is refused). */
-  input: { projectId: string; path: string };
+  /**
+   * The `input` of the parent's record — a plan, or (2.1.109, `1ebjftvg`) a
+   * brief with its specification project; a prompt input is refused.
+   */
+  input: { kind: 'plan'; projectId: string; path: string } | { kind: 'brief'; projectId: string; specProjectId: string; path: string };
 }
 
 /**
@@ -570,13 +606,21 @@ async function recognizeParent(
       'call get_run for its state; continue only a Run that left a result',
     );
   }
-  const input = fromRef.input as { kind?: unknown; projectId?: unknown; path?: unknown } | undefined;
+  const input = fromRef.input as { kind?: unknown; projectId?: unknown; path?: unknown; specProjectId?: unknown } | undefined;
   // 2.1.69: a record without a readable project, or (for a plan input) without
   // a readable plan path, is no result to continue from — at the same place
   // in the order as a missing result ref. A prompt input carries no path and
-  // keeps its own code below.
+  // keeps its own code below. 2.1.109: a brief input also needs its readable
+  // specification project.
   const isPrompt = !!input && typeof input === 'object' && input.kind === 'prompt';
-  if (!input || typeof input !== 'object' || typeof input.projectId !== 'string' || (!isPrompt && typeof input.path !== 'string')) {
+  const isBrief = !!input && typeof input === 'object' && input.kind === 'brief';
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    typeof input.projectId !== 'string' ||
+    (!isPrompt && typeof input.path !== 'string') ||
+    (isBrief && typeof input.specProjectId !== 'string')
+  ) {
     return fail(
       'RUN_PARENT_WITHOUT_RESULT',
       `the record of Run '${parentRunId}' carries no readable project or plan path in its input`,
@@ -608,7 +652,14 @@ async function recognizeParent(
       { supersededBy: children },
     );
   }
-  return { runId: parentRunId, tipSha, hostId: row ?? fromRef.hostId, input: { projectId: input.projectId as string, path: input.path as string } };
+  return {
+    runId: parentRunId,
+    tipSha,
+    hostId: row ?? fromRef.hostId,
+    input: isBrief
+      ? { kind: 'brief', projectId: input.projectId as string, specProjectId: input.specProjectId as string, path: input.path as string }
+      : { kind: 'plan', projectId: input.projectId as string, path: input.path as string },
+  };
 }
 
 /** `hcdxxeja`, continuation: the parent's host by default, any explicit one; each needs `run-continuation`. */
@@ -658,8 +709,30 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     fail('INVALID_ARGS', '`instruction` is only for a continuation — pass it with `fromRunId`');
   }
   if (input.prompt !== undefined && input.prompt.trim() === '') fail('INVALID_ARGS', '`prompt` must not be empty');
+  // 2.1.109 (`ffb3rhrs`): the brief input — both fields, alone among the inputs, run by `brief-implementation`.
+  const briefInput = input.specProjectId !== undefined || input.briefPath !== undefined;
+  if (briefInput) {
+    if (input.specProjectId === undefined || input.briefPath === undefined) {
+      fail('INVALID_ARGS', '`specProjectId` and `briefPath` name the brief together — pass both');
+    }
+    if (input.specProjectId!.trim() === '' || input.briefPath!.trim() === '') fail('INVALID_ARGS', '`specProjectId` and `briefPath` must not be empty');
+    const extra = (['planPath', 'prompt', 'fromRunId', 'instruction'] as const).filter((k) => input[k] !== undefined);
+    if (extra.length > 0) {
+      fail('INVALID_ARGS', `a brief input is not together with ${extra.map((k) => `\`${k}\``).join(', ')}`);
+    }
+    if (input.agent !== undefined && input.agent !== BRIEF_IMPLEMENTATION_AGENT.name) {
+      fail('INVALID_ARGS', `a brief input runs with agent '${BRIEF_IMPLEMENTATION_AGENT.name}', not '${input.agent}'`);
+    }
+  } else if (input.agent === BRIEF_IMPLEMENTATION_AGENT.name && input.fromRunId === undefined) {
+    // `7afo6tc0`: a new brief-implementation Run starts only from a brief (the `Implement` window, REST);
+    // here — the agent's channel — it is a continuation of a parent or nothing.
+    fail(
+      'INVALID_ARGS',
+      `agent '${BRIEF_IMPLEMENTATION_AGENT.name}' takes a brief — a new Run with it is ordered from the Implement window of the Codebase project; here pass \`fromRunId\` to continue one`,
+    );
+  }
   // Step 1 (2.1.92): the definition — for a continuation too, never the parent's — before any registry row.
-  const agentName = input.agent ?? DEFAULT_RUN_AGENT_NAME;
+  const agentName = input.agent ?? (briefInput ? BRIEF_IMPLEMENTATION_AGENT.name : DEFAULT_RUN_AGENT_NAME);
   const agents = deps.agents ?? RUN_AGENT_DEFINITIONS;
   const agent = findRunAgentDefinition(agentName, agents);
   if (!agent) fail('RUN_AGENT_NOT_FOUND', `no agent definition named '${agentName}'`, `known: ${Object.keys(agents).join(', ')}`);
@@ -680,7 +753,7 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 
   const order =
     input.fromRunId !== undefined
-      ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId)
+      ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId, agent!.name)
       : await prepareOrder(deps, input, home!, rootPath, workspace.name);
 
   // The definition's version against the recipe at the base sha (`kcxoa7qg`).
@@ -720,18 +793,22 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
   // 2.1.73 (`gsw1z1h3`): one INSERT also writes the calling thread with its project (never inherited
   // from the parent's row), and the Run's project with the input's plan path — for a continuation
   // both from the parent's record (steps 2 and 6); a prompt input has no plan path.
+  // 2.1.109 (`55a63udm` step 8): a brief input writes the specification project and the brief's path
+  // instead of a plan, and no thread (the registry keeps a brief row's thread pair empty).
   const { host } = order;
   const runId = (deps.newRunId ?? newRunId)();
   const registry = deps.registry();
   const threadId = input.threadId ?? null;
+  const { runInput } = order;
   registry.insert({
     runId,
     hostId: host.hostId!,
     parentRunId: order.continuation?.parentRunId ?? null,
     threadId,
     threadProjectId: threadId !== null ? deps.projectId : null,
-    projectId: order.runInput.projectId,
-    planPath: order.runInput.kind === 'plan' ? order.runInput.path : null,
+    projectId: runInput.projectId,
+    planPath: runInput.kind === 'plan' ? runInput.path : null,
+    ...(runInput.kind === 'brief' ? { briefProjectId: runInput.specProjectId, briefPath: runInput.path } : {}),
   });
   const result: RunRemoteResult = {
     runId,
@@ -758,9 +835,46 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 }
 
 /**
- * `55a63udm` steps 1–4 of an order without a parent: the host, the publication
- * of a plan not pushed, the path on the upstream (the base sha and the cleared
- * remote), the `projectId` and the input.
+ * 2.1.109 (`ffb3rhrs`, `55a63udm` step 4): the brief of a `brief` input — its
+ * specification project in the workspace (else `RUN_PROJECT_NOT_FOUND`), the
+ * brief file in that project's briefs directory (else `INVALID_ARGS`,
+ * ASSUMPTION:dev-10903: the record names no code of its own for a missing
+ * brief), and its path relative to the repository root (outside the repository
+ * of the workspace home: `RUN_PROJECT_OUTSIDE_HOME`, as for any Run project).
+ */
+function resolveBrief(
+  projects: ReturnType<RunRemoteDeps['projects']>,
+  specProjectId: string,
+  briefPath: string,
+  rootPath: string,
+  workspaceName: string,
+): { specProjectId: string; path: string; repoPath: string } {
+  const spec = projects.find((p) => p.id === specProjectId);
+  if (!spec) {
+    return fail(
+      'RUN_PROJECT_NOT_FOUND',
+      `specification project '${specProjectId}' is not in workspace '${workspaceName}'`,
+      'pass the `id` of the specification project that holds the brief as `specProjectId`',
+    );
+  }
+  const briefsRoot = spec.briefsRoot ?? path.join(path.dirname(spec.plansRoot), 'briefs');
+  const briefAbs = path.join(briefsRoot, briefPath);
+  // Realpaths on both sides, as for a plan of another project: a symlink pointing outside is refused.
+  const found =
+    relativeInside(realpathOrSelf(briefsRoot), realpathOrSelf(briefAbs)) !== null &&
+    fs.existsSync(briefAbs) &&
+    fs.statSync(briefAbs).isFile();
+  if (!found) return fail('INVALID_ARGS', `brief '${briefPath}' not found in specification project '${specProjectId}'`);
+  const repoPath = relativeInside(realpathOrSelf(rootPath), realpathOrSelf(briefAbs));
+  if (repoPath === null) return fail('RUN_PROJECT_OUTSIDE_HOME', 'the brief is not in the repository of the workspace home');
+  return { specProjectId, path: briefPath, repoPath };
+}
+
+/**
+ * `55a63udm` steps 1–4 of an order without a parent: the host, the push of the
+ * current branch (2.1.109: for every input — the publication of the plan for a
+ * plan, a push without a commit for a prompt and a brief), the path on the
+ * upstream (the base sha and the cleared remote), the `projectId` and the input.
  */
 async function prepareOrder(
   deps: RunRemoteDeps,
@@ -773,8 +887,10 @@ async function prepareOrder(
   // `ffb3rhrs`) — the order's `projectId` — is decided here, because the plan
   // named explicitly is looked up in the plans directory of that project, and
   // its file is what steps 2–3 publish and check (ASSUMPTION:dev-5501).
+  // 2.1.109: with a brief, `projectId` is the Codebase project the implementation runs in.
   const projectId = input.projectId ?? deps.projectId;
-  const project = deps.projects().find((p) => p.id === projectId);
+  const projects = deps.projects();
+  const project = projects.find((p) => p.id === projectId);
   if (!project) {
     fail(
       'RUN_PROJECT_NOT_FOUND',
@@ -784,7 +900,10 @@ async function prepareOrder(
   }
   let planPath: string | null = null;
   let planRepoPath: string | null = null;
-  if (input.prompt === undefined) {
+  let brief: { specProjectId: string; path: string; repoPath: string } | null = null;
+  if (input.specProjectId !== undefined && input.briefPath !== undefined) {
+    brief = resolveBrief(projects, input.specProjectId, input.briefPath, rootPath, workspaceName);
+  } else if (input.prompt === undefined) {
     const pinned = input.planPath === undefined;
     if (pinned && projectId !== deps.projectId) {
       fail('INVALID_ARGS', `the plan attached to this thread belongs to project '${deps.projectId}', not '${projectId}' — omit \`projectId\` or pass \`planPath\``);
@@ -809,36 +928,46 @@ async function prepareOrder(
   // 1. Host.
   const host = selectHost(deps.hosts(), input.host);
 
-  // 2–3. Publication (plan only) and the path on the upstream.
-  let upstream: GitUpstreamPathResult;
+  // 3. The push of the current branch, for every input, before any registry row (2.1.109). A plan:
+  // `publishFile` commits the plan file alone when it is not pushed and pushes the branch also
+  // without a commit. A prompt and a brief: `publishBranch`, a push without a commit. A refusal
+  // here leaves the commit and the push already made.
   if (planRepoPath !== null) {
-    upstream = await deps.git.checkPathOnUpstream(planRepoPath);
-    if (upstream.status === 'path-dirty' || upstream.status === 'path-differs') {
-      publishRefusal(await deps.git.publishFile(planRepoPath, { threadId: input.threadId ?? null }));
-      upstream = await deps.git.checkPathOnUpstream(planRepoPath);
-    }
-    if (upstream.status !== 'on-upstream') upstreamRefusal(upstream, `plan file '${planRepoPath}'`);
+    publishRefusal(await deps.git.publishFile(planRepoPath, { threadId: input.threadId ?? null }), `publishing plan file '${planRepoPath}'`);
   } else {
-    const description = joinRel(home, WORKSPACE_DESCRIPTION);
-    upstream = await deps.git.checkPathOnUpstream(description);
-    if (upstream.status !== 'on-upstream') upstreamRefusal(upstream, `workspace description '${description}'`);
+    publishRefusal(await deps.git.publishBranch(), 'pushing the current branch');
   }
+
+  // 4. The path on the upstream: the plan's, the brief's, or the workspace description for a prompt.
+  const [checkedPath, what]: [string, string] =
+    planRepoPath !== null
+      ? [planRepoPath, `plan file '${planRepoPath}'`]
+      : brief !== null
+        ? [brief.repoPath, `brief file '${brief.repoPath}'`]
+        : [joinRel(home, WORKSPACE_DESCRIPTION), `workspace description '${joinRel(home, WORKSPACE_DESCRIPTION)}'`];
+  const upstream = await deps.git.checkPathOnUpstream(checkedPath);
+  if (upstream.status !== 'on-upstream') upstreamRefusal(upstream, what);
   const onUpstream = upstream as Extract<GitUpstreamPathResult, { status: 'on-upstream' }>;
 
-  // 4. The input: always the project; a plan's path as the thread holds it,
-  // relative to the plans directory of that project — the master recomputes nothing.
+  // 5. The input: always the project; a plan's path as the thread holds it,
+  // relative to the plans directory of that project — the master recomputes nothing;
+  // a brief's path as given, in its specification project.
   const runInput: RunInput =
     planPath !== null
       ? { kind: 'plan', projectId, path: planPath }
-      : { kind: 'prompt', projectId, text: input.prompt! };
+      : brief !== null
+        ? { kind: 'brief', projectId, specProjectId: brief.specProjectId, path: brief.path }
+        : { kind: 'prompt', projectId, text: input.prompt! };
   return { host, repoUrl: onUpstream.remote, baseSha: onUpstream.tipSha, projectId, runInput };
 }
 
 /**
- * `fdu51xri` steps 1–6 of a continuation: `fetch()`, the parent, the base sha
- * (the tip of the parent's local result ref), the host, no publication and no
- * path check on the upstream, the project and the plan from the parent's
- * record — the plan read at the base sha.
+ * `fdu51xri` steps 1–7 of a continuation: `fetch()`, the parent, the base sha
+ * (the tip of the parent's local result ref), the host, the push of the current
+ * branch (2.1.109, `0105vx9s`) — no publication of the plan and no path check on
+ * the upstream — the project and the plan from the parent's record, the plan
+ * read at the base sha; a parent with a brief input (`1ebjftvg`) hands on its
+ * brief, and no plan is read.
  */
 async function prepareContinuation(
   deps: RunRemoteDeps,
@@ -846,14 +975,38 @@ async function prepareContinuation(
   repo: GitRepoRoot,
   homeAbs: string,
   parentRunId: string,
+  agentName: string,
 ): Promise<PreparedOrder> {
   // 1. A fetch that fails (busy, network, no upstream) is no refusal (2.1.69):
   // the parent is recognized from the local refs, as `get_run` reads them.
   await deps.git.fetch();
   // 2–3. The parent and the base sha.
   const parent = await recognizeParent(deps, repo, homeAbs, parentRunId);
+  // The selected definition against the parent's input kind, before the push and the registry row:
+  // a brief is run by `brief-implementation` alone (`ffb3rhrs`), a plan by any other definition.
+  // The definition is never inherited from the parent (2.1.92), so a brief parent without an
+  // explicit `agent` is refused with the hint to pass it.
+  const briefParent = parent.input.kind === 'brief';
+  const briefAgent = agentName === BRIEF_IMPLEMENTATION_AGENT.name;
+  if (briefParent && !briefAgent) {
+    fail(
+      'INVALID_ARGS',
+      `Run '${parentRunId}' executed a brief — its continuation runs with agent '${BRIEF_IMPLEMENTATION_AGENT.name}', not '${agentName}'`,
+      `pass \`agent: '${BRIEF_IMPLEMENTATION_AGENT.name}'\``,
+    );
+  }
+  if (!briefParent && briefAgent) {
+    fail(
+      'INVALID_ARGS',
+      `agent '${BRIEF_IMPLEMENTATION_AGENT.name}' takes a brief, but Run '${parentRunId}' executed a plan`,
+      'omit `agent` or pass a definition for a plan',
+    );
+  }
   // 4. The host.
   const host = selectContinuationHost(deps.hosts(), input.host, parent.hostId);
+  // 2.1.109 (`0105vx9s`): the push of the current branch without a commit, mapped as step 3 of an
+  // order; a rejected push refuses before the registry row. The base stays the parent's tip.
+  publishRefusal(await deps.git.publishBranch(), 'pushing the current branch');
   // 5. The order's `repo` is the cleared remote of the current branch's upstream, as for any
   // order (M28 `xp56ebqc`) — without a fetch or a path check; no upstream is RUN_NO_UPSTREAM.
   // A `repo` outside the host's gateway repositories is the runner's synchronous rejection
@@ -866,6 +1019,19 @@ async function prepareContinuation(
   const project = deps.projects().find((p) => p.id === projectId);
   if (!project) {
     fail('RUN_PROJECT_NOT_FOUND', `project '${projectId}' of the parent Run '${parentRunId}' is not in this workspace`);
+  }
+  const continuation: RunContinuation = { parentRunId, ...(input.instruction !== undefined ? { instruction: input.instruction } : {}) };
+  if (parent.input.kind === 'brief') {
+    // 2.1.109 (`1ebjftvg`): the kind, the specification project and the brief's path from the parent's
+    // record; the instruction carries the human's answer (the process's answer argument). No plan read.
+    return {
+      host,
+      repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
+      baseSha: parent.tipSha,
+      projectId,
+      runInput: { kind: 'brief', projectId, specProjectId: parent.input.specProjectId, path: planPath },
+      continuation,
+    };
   }
   // 5. No publication: the plan is the parent's plan at the base sha. 2.1.101 (`fdu51xri`): the Run
   // Agent commits from the plan file at most its field `applied` (M63 `6nyj9gs2`), so the content is
@@ -882,7 +1048,7 @@ async function prepareContinuation(
     baseSha: parent.tipSha,
     projectId,
     runInput: { kind: 'plan', projectId, path: planPath },
-    continuation: { parentRunId, ...(input.instruction !== undefined ? { instruction: input.instruction } : {}) },
+    continuation,
   };
 }
 

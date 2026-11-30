@@ -165,6 +165,7 @@ import {
 } from '../services/server-turn.js';
 import { codeRouter } from '../routes/code.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
+import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import type { ProjectBuildState, ReleasedCall } from './context-cache.js';
 import {
@@ -173,7 +174,7 @@ import {
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
-import { runLocalConsentOf, runPlansFromService, type RunRemoteHost } from '../runs/run-remote.js';
+import { runLocalConsentOf, runPlansFromService, type RunRemoteDeps, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
 import type { RunReadProject } from '../runs/run-read.js';
 import { remoteRunRegistry } from '../runs/remote-run-registry.js';
@@ -1936,35 +1937,43 @@ async function buildInner(
    * workspace DB — opened only when a row is read or written.
    */
   const runSources = deps.runs;
-  const runTools: RunToolsFactory | undefined = runSources
+  // 2.1.109 (M55 `7afo6tc0`): the operation's dependencies, shared by `run-tools` and `POST /api/runs`.
+  const runRemoteDeps: RunRemoteDeps | undefined = runSources
     ? (() => {
         const runsRegistry = remoteRunRegistry(() => openWorkspaceDb(liveWorkspaceRecord()));
         const plans = runPlansFromService(planService);
         return {
+          workspace: liveWorkspaceRecord,
+          projectId,
+          // 2.1.66 (M55 `ffb3rhrs`): the workspace's projects, each with its plans directory
+          // (2.1.109: and its briefs directory next to it, `<project>/.claude4spec/briefs/`).
+          projects: () =>
+            liveWorkspaceRecord().projects.map((p) => ({ id: p.id, plansRoot: path.join(p.cwd, '.claude4spec', 'plans') })),
+          git: gitService,
+          plans,
+          hosts: () => runSources.hosts(),
+          registry: () => runsRegistry,
+          // 2.1.67 (M55 `jlgucjnq`): the stored local consent with its path — read
+          // raw from the registry entry (M31 `44viw74p`), not folded by the view,
+          // so a consent given for another path is seen as such.
+          localConsent: (id: string) => runLocalConsentOf(registry.readStoredEntry(liveWorkspaceRecord())?.projectTrust, id),
+          consentNeeds: (id: string) => runConsentNeedsOf(liveWorkspaceRecord().projects.find((x) => x.id === id)?.cwd ?? null),
+        };
+      })()
+    : undefined;
+  const runTools: RunToolsFactory | undefined = runSources && runRemoteDeps
+    ? (() => {
+        const runsRegistry = runRemoteDeps.registry;
+        return {
           build: (threadId: string) =>
             buildRunToolsServer({
-              deps: {
-                workspace: liveWorkspaceRecord,
-                projectId,
-                // 2.1.66 (M55 `ffb3rhrs`): the workspace's projects, each with its plans directory.
-                projects: () =>
-                  liveWorkspaceRecord().projects.map((p) => ({ id: p.id, plansRoot: path.join(p.cwd, '.claude4spec', 'plans') })),
-                git: gitService,
-                plans,
-                hosts: () => runSources.hosts(),
-                registry: () => runsRegistry,
-                // 2.1.67 (M55 `jlgucjnq`): the stored local consent with its path — read
-                // raw from the registry entry (M31 `44viw74p`), not folded by the view,
-                // so a consent given for another path is seen as such.
-                localConsent: (id: string) => runLocalConsentOf(registry.readStoredEntry(liveWorkspaceRecord())?.projectTrust, id),
-                consentNeeds: (id: string) => runConsentNeedsOf(liveWorkspaceRecord().projects.find((x) => x.id === id)?.cwd ?? null),
-              },
+              deps: runRemoteDeps,
               readDeps: {
                 workspace: liveWorkspaceRecord,
                 git: gitService,
                 projects: () => runSources.projects(),
                 hosts: () => runSources.hosts(),
-                registry: () => runsRegistry,
+                registry: runsRegistry,
               },
               threadId,
             }),
@@ -2187,6 +2196,9 @@ async function buildInner(
       }),
     );
   }
+  // 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`): `/api/runs` — the REST channel of
+  // `run_remote`, the brief input from the `Implement` window of a Codebase project (`code-root`).
+  if (mounted('M64') && runRemoteDeps) router.use('/runs', runsRouter(runRemoteDeps));
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
   // — the module's own router, only where M65 is mounted (`code-write`).

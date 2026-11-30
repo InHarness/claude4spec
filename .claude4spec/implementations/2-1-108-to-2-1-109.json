@@ -630,19 +630,85 @@
             {
               "id": "p1",
               "scope": "Rdzeń operacji run-remote (src/server/runs/run-remote.ts, run-request.ts, run-remote-schema.ts, remote-run-registry.ts): wejście z briefem (projekt specyfikacji + ścieżka briefu, projekt Codebase, definicja brief-implementation); publishBranch przed każdym zleceniem i kontynuacją, odrzucony push odmawia przed wpisem do rejestru; SHA bazy po wypchnięciu; kontynuacja Runu z briefem z odpowiedzią człowieka jako argumentem wznowienia; testy run-remote.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "Kanały: REST POST /api/runs z DTO run-brief-request / run-started-response i odmową innego pola wejścia (src/server/routes; rejestr operacji M43 w src/server/operations — zniesienie zasady wyłącznie wewnętrznego kanału operacji Runu); narzędzie MCP run_remote odmawiające nowego Runu brief-implementation bez rodzica (src/server/mcp); testy endpointu i narzędzia.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "4bb39a511ab973f2bcedbdfd51dafb5830c9eeb0",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-runner-s-wire-shape-of-the-brief-input-is-not-in-any-record-of-this-rel.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-record-names-no-error-code-for-a-brief-file-missing-from-the-specificatio.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-core-enforces-the-channel-rules-itself-a-brief-input-with-an-agent-other.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-108-to-2-1-109-the-plan-input-now-always-calls-publishfile-before-checkpathonupstream-a.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-108-to-2-1-109-a-continuation-of-a-brief-run-from-a-thread-writes-no-thread-into-the-registr.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-spec-project-s-briefs-directory-comes-from-an-optional-briefsroot-in-d.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-the-4-existing-tests-that-ordered-brief-implementation-with-a-prompt-now-orde.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-post-api-runs-jest-montowany-w-project-context-ts-poza-zakresem-src-server.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-mapowanie-kodow-na-statusy-endpointu-run-remote-rest-status-w-routes-runs-ts.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-cia-o-spoza-runbriefrequest-takze-projectid-instruction-nie-obiekt-i.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-108-to-2-1-109-zniesienie-zasady-wy-acznie-wewnetrznego-kana-u-obje-o-tylko-run-remote-rest.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-katalog-briefow-projektu-specyfikacji-w-zaleznosciach-produkcyjnych-to-domysl.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-kontynuacja-odmawia-invalid-args-po-rozpoznaniu-rodzica-przed-publishbranch.md"
+            }
+          ]
         }
       ]
     },

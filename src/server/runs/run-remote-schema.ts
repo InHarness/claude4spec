@@ -7,7 +7,9 @@ import { DEFAULT_RUN_AGENT_NAME } from './run-agent-definitions.js';
  * `baseSha` (also with `fromRunId`) and `projectId` when it is not given, so
  * none of them is a parameter. 2.1.68: `fromRunId` and `instruction` — a
  * continuation of an earlier Run (M55 `fdu51xri`). Shared by the catalog row (`core-operations.ts`) and the
- * `run-tools` server.
+ * `run-tools` server. 2.1.109 (`7afo6tc0`): the agent's channel takes no `brief` input — a new Run
+ * with a brief comes only over REST (`RunBriefRequest`) — and `agent: brief-implementation` without
+ * `fromRunId` is refused by the operation with `INVALID_ARGS`.
  */
 export const RUN_REMOTE_INPUT_SCHEMA = {
   planPath: z

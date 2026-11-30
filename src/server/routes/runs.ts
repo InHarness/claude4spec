@@ -1,0 +1,146 @@
+import express, { Router, type ErrorRequestHandler } from 'express';
+import { RUN_BRIEF_REQUEST_FIELDS, type RunBriefRequest, type RunStartedResponse } from '../../shared/runs.js';
+import { RunRemoteError, runRemote, type RunRemoteDeps, type RunRemoteErrorCode } from '../runs/run-remote.js';
+import { BRIEF_IMPLEMENTATION_AGENT } from '../runs/brief-implementation-agent.js';
+import { errorHandler } from './errors.js';
+
+/**
+ * 2.1.109 (endpoint `post-api-runs`) — the status of a refusal of `run_remote`
+ * on the REST channel: `400` for `INVALID_ARGS`, `RUN_REJECTED` and the
+ * refusals of the order's conditions (`GIT_UNAVAILABLE`, `RUN_NO_UPSTREAM`,
+ * `RUN_PLAN_NOT_ON_UPSTREAM` among them), `404` for the `*_NOT_FOUND` codes,
+ * `409` for `RUN_GIT_BUSY` and `RUN_PUBLISH_FAILED` (a rejected push of the
+ * current branch), `500` for `RUN_INTERNAL` and the host's errors.
+ */
+export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 | 500> = {
+  GIT_UNAVAILABLE: 400,
+  RUN_WORKSPACE_WITHOUT_HOME: 400,
+  RUN_PROJECT_OUTSIDE_HOME: 400,
+  RUN_PROJECT_NOT_FOUND: 404,
+  RUN_NO_HOST: 400,
+  RUN_HOST_REQUIRED: 400,
+  RUN_HOST_NOT_FOUND: 404,
+  RUN_HOST_NOT_CONNECTED: 400,
+  RUN_HOST_WITHOUT_RUNS: 400,
+  RUN_HOST_WITHOUT_CONTINUATION: 400,
+  RUN_PARENT_NOT_FOUND: 404,
+  RUN_PARENT_WITHOUT_RESULT: 400,
+  RUN_PARENT_PROMPT_INPUT: 400,
+  RUN_PARENT_RECIPE_MODIFIED: 400,
+  RUN_PARENT_SUPERSEDED: 400,
+  RUN_AGENT_NOT_FOUND: 404,
+  RUN_C4S_VERSION_INCOMPATIBLE: 400,
+  INVALID_ARGS: 400,
+  PLAN_NOT_FOUND: 404,
+  RUN_NO_UPSTREAM: 400,
+  RUN_PLAN_NOT_ON_UPSTREAM: 400,
+  RUN_PUBLISH_FAILED: 409,
+  RUN_GIT_BUSY: 409,
+  RUN_REJECTED: 400,
+  RUN_HOST_UNAUTHENTICATED: 500,
+  RUN_HOST_ERROR: 500,
+  RUN_HOST_UNREACHABLE: 500,
+  RUN_INTERNAL: 500,
+};
+
+/** A refusal of the request's shape, before the operation runs. */
+class InvalidRunBriefRequest extends Error {}
+
+/**
+ * The `RunBriefRequest` rule: an object with exactly the DTO's fields — a field
+ * outside them (another input's `planPath`, `prompt`, `fromRunId`, `agent`,
+ * `projectId`, …) is refused; `specProjectId`, `briefPath` and `host` are
+ * non-empty strings, `timeoutMinutes` a number when given.
+ */
+export function parseRunBriefRequest(body: unknown): RunBriefRequest {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new InvalidRunBriefRequest('the body must be a RunBriefRequest object');
+  }
+  const b = body as Record<string, unknown>;
+  const allowed = new Set<string>(RUN_BRIEF_REQUEST_FIELDS);
+  const extra = Object.keys(b).filter((k) => !allowed.has(k));
+  if (extra.length > 0) {
+    throw new InvalidRunBriefRequest(
+      `POST /api/runs orders only a brief input with agent '${BRIEF_IMPLEMENTATION_AGENT.name}' — field(s) ${extra.map((k) => `\`${k}\``).join(', ')} not accepted`,
+    );
+  }
+  for (const field of ['specProjectId', 'briefPath', 'host'] as const) {
+    if (typeof b[field] !== 'string' || (b[field] as string).trim() === '') {
+      throw new InvalidRunBriefRequest(`\`${field}\` must be a non-empty string`);
+    }
+  }
+  if (b.timeoutMinutes !== undefined && (typeof b.timeoutMinutes !== 'number' || !Number.isFinite(b.timeoutMinutes))) {
+    throw new InvalidRunBriefRequest('`timeoutMinutes` must be a number');
+  }
+  return {
+    specProjectId: b.specProjectId as string,
+    briefPath: b.briefPath as string,
+    host: b.host as string,
+    ...(b.timeoutMinutes !== undefined ? { timeoutMinutes: b.timeoutMinutes as number } : {}),
+  };
+}
+
+/** The envelope of a refusal: the operation's code, its message, hint and remedy (host list, refused field). */
+function refuse(res: express.Response, code: RunRemoteErrorCode, message: string, hint?: string, extra?: Record<string, unknown>) {
+  return res.status(RUN_REMOTE_REST_STATUS[code]).json({
+    error: { code, message, ...(hint ? { hint } : {}), ...(extra ?? {}) },
+  });
+}
+
+/**
+ * 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`) — the REST channel of
+ * `run_remote`, mounted at `/api/runs` behind the project prefix of a Codebase
+ * project. It takes only the `brief` input with the fixed agent
+ * `brief-implementation`; the Run's project is the project of the route
+ * (`deps.projectId`), and the window has no thread. `201 { data:
+ * RunStartedResponse }` when the host accepted the order, or when a network
+ * error left it unconfirmed (`unconfirmed: true`); the route does not wait for
+ * the Run. A refusal carries the operation's code in the envelope, with the
+ * status of {@link RUN_REMOTE_REST_STATUS}; a body outside `RunBriefRequest`
+ * (malformed JSON included) is `400 INVALID_ARGS`.
+ */
+export function runsRouter(deps: RunRemoteDeps | (() => RunRemoteDeps)): Router {
+  const router = Router();
+  const resolveDeps = typeof deps === 'function' ? deps : () => deps;
+
+  router.post('/', express.json(), async (req, res, next) => {
+    let request: RunBriefRequest;
+    try {
+      request = parseRunBriefRequest(req.body);
+    } catch (err) {
+      if (err instanceof InvalidRunBriefRequest) return refuse(res, 'INVALID_ARGS', err.message);
+      return next(err);
+    }
+    try {
+      const result = await runRemote(resolveDeps(), {
+        specProjectId: request.specProjectId,
+        briefPath: request.briefPath,
+        host: request.host,
+        agent: BRIEF_IMPLEMENTATION_AGENT.name,
+        ...(request.timeoutMinutes !== undefined ? { timeoutMinutes: request.timeoutMinutes } : {}),
+        threadId: null,
+      });
+      const data: RunStartedResponse = {
+        runId: result.runId,
+        host: result.host,
+        ...(result.unconfirmed ? { unconfirmed: true } : {}),
+      };
+      return res.status(201).json({ data });
+    } catch (err) {
+      if (err instanceof RunRemoteError) return refuse(res, err.code, err.message, err.hint, err.extra);
+      return next(err);
+    }
+  });
+
+  // A body `express.json` cannot parse is a request outside `RunBriefRequest`: `400 INVALID_ARGS`.
+  const bodyErrors: ErrorRequestHandler = (err, _req, res, next) => {
+    const type = (err as { type?: unknown } | null)?.type;
+    if (typeof type === 'string' && type.startsWith('entity.') && !res.headersSent) {
+      return refuse(res, 'INVALID_ARGS', (err as Error).message);
+    }
+    return next(err);
+  };
+  router.use(bodyErrors);
+  router.use(errorHandler);
+  return router;
+}

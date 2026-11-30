@@ -176,6 +176,21 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     expect(bad.body.code).toBe('INVALID_ARGS');
   });
 
+  /** 2.1.109 (M55 `7afo6tc0`): the agent's channel takes no new `brief` input. */
+  it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] [entity:run-tools-run-remote] `agent: brief-implementation` without fromRunId ends with INVALID_ARGS — no row, no PUT; the tool has no brief parameter', async () => {
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    for (const args of [{ agent: 'brief-implementation' }, { agent: 'brief-implementation', prompt: 'p' }, { agent: 'brief-implementation', planPath: 'p1.md' }]) {
+      const res = await call(client, args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('INVALID_ARGS');
+      expect(String(res.body.message)).toContain('fromRunId');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+    const props = (await client.listTools()).tools.find((t) => t.name === 'run_remote')!.inputSchema.properties ?? {};
+    for (const brief of ['specProjectId', 'briefPath']) expect(props).not.toHaveProperty(brief);
+  });
+
   it('[entity:run-tools-run-remote] a refusal carries its remedy: the host list of RUN_HOST_REQUIRED, the field of RUN_REJECTED', async () => {
     fx.hosts.push(host('b', fx.hosts[0]!.url));
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
@@ -515,7 +530,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
 });
 
 describe('the catalog row run_remote (spec-operation run-remote)', () => {
-  it('[entity:run-remote] run_remote: workspace, agent-mediated, internal direct rendered by run-tools.run_remote, cli/mcp/rest n/a with the record\'s reasons, effect db, not idempotent, the record\'s 28 codes (RUN_PROJECT_NOT_FOUND, RUN_HOST_WITHOUT_CONTINUATION and the five RUN_PARENT_* in, RUN_HOST_GATEWAY_UNAVAILABLE out), rules error-code-once/echo-free/explicit-addressing', () => {
+  it('[entity:run-remote] run_remote: workspace, agent-mediated, internal direct rendered by run-tools.run_remote, rest direct (2.1.109, POST /api/runs), cli/mcp n/a with the record\'s reasons, effect db, not idempotent, the record\'s 28 codes (RUN_PROJECT_NOT_FOUND, RUN_HOST_WITHOUT_CONTINUATION and the five RUN_PARENT_* in, RUN_HOST_GATEWAY_UNAVAILABLE out), rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
       {
         nazwa: 'run_remote',
@@ -525,13 +540,13 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           internal: { kind: 'direct' },
           cli: {
             kind: 'na',
-            reason: 'Run zleca wyłącznie agent wątku czatu najwyższego poziomu; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
+            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
           },
           mcp: {
             kind: 'na',
-            reason: 'Run zleca wyłącznie agent wątku czatu najwyższego poziomu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
+            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
           },
-          rest: { kind: 'na', reason: 'Run zleca wyłącznie agent wątku czatu najwyższego poziomu; operacja nie ma trasy dla interfejsu' },
+          rest: { kind: 'direct' },
         },
         efekty: ['db'],
         idempotencja: false,
@@ -580,7 +595,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
   });
 });
 
-describe('job:M55 — ordering a Run from the chat and reporting it (through the run-tools server, the module\'s only channel)', () => {
+describe('job:M55 — ordering a Run from the chat and reporting it (through the run-tools server, the agent\'s channel)', () => {
   let fx: RunRemoteFixture;
   let stub: RunsApiStub;
 

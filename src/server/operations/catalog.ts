@@ -38,10 +38,13 @@
  * runner host** (`run_remote`, with its reads `get_run` / `cancel_run`): an
  * agent turn over the specification of the Run's project, reading the
  * workspace composition (2.1.106; until then the whole workspace's
- * specification), executed on a remote host and ordered from inside a turn. A turn the caller holds in its own
+ * specification), executed on a remote host and ordered from inside a turn
+ * or (2.1.109) from the brief-implementation action of a Codebase project
+ * (`POST /api/runs`). A turn the caller holds in its own
  * top-level thread has no row. Git under a Run does not take the order out of
- * the catalog: ordering a Run may commit and push the plan file before the Run
- * starts, but that commit and push are an effect of a lower layer — the
+ * the catalog: ordering a Run pushes the current branch and may commit the
+ * plan file before the Run starts (2.1.109, `7i59cujv`), but that commit and
+ * push are an effect of a lower layer — the
  * subject stays the turn over the specification, so `run_remote` stays in the
  * catalog while git as such stays outside it.
  *
