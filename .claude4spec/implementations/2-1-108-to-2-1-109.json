@@ -115,14 +115,30 @@
             {
               "id": "p1",
               "scope": "Migracja tabeli remote_run (src/server/db): dwie nullowalne kolumny — projekt specyfikacji i ścieżka briefu, bez indeksu; src/server/runs/remote-run-registry.ts: zapis i odczyt Runu z briefem przy pustych polach wątku i planu; testy rejestru/migracji.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "e06d5cf132ffa646429b0ea653a0c4222e85aaa3",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-kolumny-nazwane-wg-encji-database-table-remote-run-2-1-109-brief-project-i.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-rejestr-sam-pilnuje-regu-para-briefu-jest-obie-albo-zadna-null-gd.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-remoterunrow-z-get-zwraca-teraz-takze-briefprojectid-i-briefpath-odczyt-ru.md"
+            }
+          ]
         },
         {
           "id": "u3-m65-loop-checks",

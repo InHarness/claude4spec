@@ -187,6 +187,9 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       { name: 'thread_project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'plan_path', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      // 2.1.109: the brief pair, nullable TEXT without a default, after plan_path.
+      { name: 'brief_project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'brief_path', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
     ]);
   });
 
@@ -217,8 +220,8 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
         'host-a',
         '01jparent00000000000000000',
       );
-      expect(runWorkspaceMigrations(db)).toEqual(['003_remote_run_thread_plan']);
-      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 3))).toEqual(['003_remote_run_thread_plan']);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 3))).toEqual([]);
       expect(db.prepare('SELECT * FROM remote_run').get()).toMatchObject({
         run_id: '01jold00000000000000000000',
         host_id: 'host-a',
@@ -230,11 +233,92 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       });
       const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
       expect(versions).toEqual(['001_remote_run', '002_remote_run_parent_run_id', '003_remote_run_thread_plan']);
-      // The shipped entries are unchanged: 003 is appended at the end of the chain.
-      expect(WORKSPACE_MIGRATIONS.map((m) => m.version)).toEqual(['001_remote_run', '002_remote_run_parent_run_id', '003_remote_run_thread_plan']);
     } finally {
       db.close();
     }
+  });
+
+  it('[entity:remote-run] 2.1.109: a workspace DB from before (001–003) gets brief_project_id and brief_path from 004 — an existing row has NULL in both, and the ledger records 004 once', () => {
+    const file = path.join(tmp, 'pre-2109.sqlite');
+    const db = new Database(file);
+    try {
+      runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 3));
+      db.prepare('INSERT INTO remote_run (run_id, host_id, project_id, plan_path) VALUES (?, ?, ?, ?)').run(
+        '01jold00000000000000000000',
+        'host-a',
+        'docs',
+        'p1.md',
+      );
+      expect(runWorkspaceMigrations(db)).toEqual(['004_remote_run_brief']);
+      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(db.prepare('SELECT * FROM remote_run').get()).toMatchObject({
+        run_id: '01jold00000000000000000000',
+        host_id: 'host-a',
+        project_id: 'docs',
+        plan_path: 'p1.md',
+        brief_project_id: null,
+        brief_path: null,
+      });
+      const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
+      expect(versions).toEqual(['001_remote_run', '002_remote_run_parent_run_id', '003_remote_run_thread_plan', '004_remote_run_brief']);
+      // The shipped entries are unchanged: 004 is appended at the end of the chain.
+      expect(WORKSPACE_MIGRATIONS.map((m) => m.version)).toEqual([
+        '001_remote_run',
+        '002_remote_run_parent_run_id',
+        '003_remote_run_thread_plan',
+        '004_remote_run_brief',
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('[entity:remote-run] 2.1.109: a Run with a brief is written and read with its brief pair, empty thread columns and an empty plan; the brief pair is both-or-neither and \'\' is NULL', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    registry.insert({ runId: '01jbrief00000000000000000a', hostId: 'host-a', projectId: 'code', briefProjectId: 'app-spec', briefPath: '2-1-108-to-2-1-109.md' });
+    // Thread and plan values handed in with a brief are not stored: a brief Run has neither.
+    registry.insert({
+      runId: '01jbrief00000000000000000b',
+      hostId: 'host-a',
+      threadId: 't1',
+      threadProjectId: 'app',
+      projectId: 'code',
+      planPath: 'p1.md',
+      briefProjectId: 'app-spec',
+      briefPath: 'b.md',
+    });
+    registry.insert({ runId: '01jbrief00000000000000000c', hostId: 'host-a', projectId: 'code', briefProjectId: 'app-spec', briefPath: '' });
+    registry.insert({ runId: '01jplan000000000000000000d', hostId: 'host-a', threadId: 't1', threadProjectId: 'app', projectId: 'docs', planPath: 'p1.md' });
+    const sel = db.prepare(
+      'SELECT thread_id, thread_project_id, project_id, plan_path, brief_project_id, brief_path FROM remote_run WHERE run_id = ?',
+    );
+    expect(sel.get('01jbrief00000000000000000a')).toEqual({
+      thread_id: null,
+      thread_project_id: null,
+      project_id: 'code',
+      plan_path: null,
+      brief_project_id: 'app-spec',
+      brief_path: '2-1-108-to-2-1-109.md',
+    });
+    expect(sel.get('01jbrief00000000000000000b')).toEqual({
+      thread_id: null,
+      thread_project_id: null,
+      project_id: 'code',
+      plan_path: null,
+      brief_project_id: 'app-spec',
+      brief_path: 'b.md',
+    });
+    expect(sel.get('01jbrief00000000000000000c')).toMatchObject({ brief_project_id: null, brief_path: null });
+    expect(sel.get('01jplan000000000000000000d')).toMatchObject({ thread_id: 't1', plan_path: 'p1.md', brief_project_id: null, brief_path: null });
+    expect(registry.get('01jbrief00000000000000000a')).toMatchObject({
+      runId: '01jbrief00000000000000000a',
+      hostId: 'host-a',
+      parentRunId: null,
+      briefProjectId: 'app-spec',
+      briefPath: '2-1-108-to-2-1-109.md',
+    });
+    expect(registry.get('01jplan000000000000000000d')).toMatchObject({ briefProjectId: null, briefPath: null });
   });
 
   it('[entity:remote-run] 2.1.73: one INSERT writes the thread and plan columns; missing values and empty strings are NULL, and the thread pair is both-or-neither', () => {

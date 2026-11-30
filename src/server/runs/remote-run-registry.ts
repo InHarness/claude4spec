@@ -16,11 +16,21 @@ import type Database from 'better-sqlite3';
  * with (`project_id` + `plan_path`). ONE INSERT writes every column; a missing
  * value is NULL, never `''`. Nothing reads the new columns in this release, so
  * `get` / `hostOf` leave them out.
+ *
+ * 2.1.109: a row also carries the brief of a Run dispatched with a `brief`
+ * input (`brief_project_id` + `brief_path`, both set or both NULL). Such a
+ * dispatch comes from a window without a thread, so a row with a brief keeps
+ * the thread pair and `plan_path` NULL — the registry enforces it. `get`
+ * returns the brief pair.
  */
 export interface RemoteRunRow {
   runId: string;
   hostId: string;
   parentRunId: string | null;
+  /** The spec project of the input brief; NULL exactly when `briefPath` is. */
+  briefProjectId: string | null;
+  /** The input brief's path in `briefProjectId`; NULL for a Run without a brief. */
+  briefPath: string | null;
   createdAt: string;
 }
 
@@ -37,6 +47,10 @@ export interface RemoteRunEntry {
   projectId?: string | null;
   /** The input's plan path, relative to the plans directory of `projectId`; NULL for a prompt. */
   planPath?: string | null;
+  /** The `id` of the spec project holding the input brief (`workspace.json`); set only for a `brief` input. */
+  briefProjectId?: string | null;
+  /** The input brief's path in `briefProjectId`; NULL exactly when `briefProjectId` is. */
+  briefPath?: string | null;
 }
 
 export interface RemoteRunRegistry {
@@ -58,10 +72,17 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
       let threadProjectId = orNull(entry.threadProjectId);
       // The thread pair: both set or both NULL.
       if (threadId === null || threadProjectId === null) threadId = threadProjectId = null;
+      let briefProjectId = orNull(entry.briefProjectId);
+      let briefPath = orNull(entry.briefPath);
+      // The brief pair: both set or both NULL.
+      if (briefProjectId === null || briefPath === null) briefProjectId = briefPath = null;
+      let planPath = orNull(entry.planPath);
+      // A Run with a brief has no ordering thread and no plan.
+      if (briefProjectId !== null) threadId = threadProjectId = planPath = null;
       db()
         .prepare(
-          `INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, plan_path)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, plan_path, brief_project_id, brief_path)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           entry.runId,
@@ -70,7 +91,9 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
           threadId,
           threadProjectId,
           orNull(entry.projectId),
-          orNull(entry.planPath),
+          planPath,
+          briefProjectId,
+          briefPath,
         );
     },
     delete(runId) {
@@ -84,9 +107,27 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
     },
     get(runId) {
       const row = db()
-        .prepare('SELECT run_id, host_id, parent_run_id, created_at FROM remote_run WHERE run_id = ?')
-        .get(runId) as { run_id: string; host_id: string; parent_run_id: string | null; created_at: string } | undefined;
-      return row ? { runId: row.run_id, hostId: row.host_id, parentRunId: row.parent_run_id, createdAt: row.created_at } : null;
+        .prepare('SELECT run_id, host_id, parent_run_id, brief_project_id, brief_path, created_at FROM remote_run WHERE run_id = ?')
+        .get(runId) as
+        | {
+            run_id: string;
+            host_id: string;
+            parent_run_id: string | null;
+            brief_project_id: string | null;
+            brief_path: string | null;
+            created_at: string;
+          }
+        | undefined;
+      return row
+        ? {
+            runId: row.run_id,
+            hostId: row.host_id,
+            parentRunId: row.parent_run_id,
+            briefProjectId: row.brief_project_id,
+            briefPath: row.brief_path,
+            createdAt: row.created_at,
+          }
+        : null;
     },
   };
 }

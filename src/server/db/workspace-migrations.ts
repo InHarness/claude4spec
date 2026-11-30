@@ -62,6 +62,20 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
       ALTER TABLE remote_run ADD COLUMN plan_path TEXT;
     `,
   },
+  {
+    // 2.1.109 (M55 `gsw1z1h3`, database-table `remote-run`): the brief a Run
+    // with a `brief` input started from — `brief_project_id` (the spec
+    // project's `id` from `workspace.json`) + `brief_path` (the brief's path in
+    // that project), a pair: both set or both NULL. Only a dispatch with a
+    // `brief` input fills them; such a row has empty thread columns and an
+    // empty `plan_path`. No FK, no index, no default. Rows from before this
+    // migration, and rows restored from a Run record, keep NULL in both.
+    version: '004_remote_run_brief',
+    sql: `
+      ALTER TABLE remote_run ADD COLUMN brief_project_id TEXT;
+      ALTER TABLE remote_run ADD COLUMN brief_path TEXT;
+    `,
+  },
 ];
 
 /**
