@@ -64,7 +64,6 @@ import type {
 } from '../../shared/git.js';
 import { renderCommitTargetTemplate, localDateYYYYMMDD } from '../../shared/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
-import { recordPlanProposals, runIdOfShadow, runRecordFile } from '../runs/run-record-proposals.js';
 
 const pexec = promisify(execFile);
 
@@ -384,14 +383,23 @@ export class GitService {
   private readonly createdBranchBases = new WeakMap<GitCommitResult, string>();
 
   /**
-   * 2.1.106 (M28 `dadc3w49`): the home directory of the project's workspace,
-   * read per call — `null` for a workspace without one (unwired: `null`). The
-   * shadow list reads the own Run's record in a shadow's tip under it, on the
-   * conditions of the entry plan (M56 `1kvkuthm`).
+   * 2.1.110 (M28 `dadc3w49`, `m28l13rt`): the plan admission of the shadow
+   * list — does `shadow` (a ref whose diff `merge-base..tip` does not touch
+   * the release-flag roots) still go on the list, because it is a Run shadow
+   * of THIS project with an input of kind `plan` or `prompt` whose diff
+   * touches a plan file the acceptance admits (the entry plan's flag, M56
+   * `88o6tt2w`, or a plan of the set E, M56 `qiujabss` / `vtilrlp4`)? The
+   * rule and the roots of kind `plans` (read in the registries of the
+   * workspace's projects) live with the shadow comparison (M56), so the
+   * project context wires it in (`ReleaseService.shadowListAdmitsByPlans`).
+   * Unwired: no shadow is admitted by its plans. A rejection reads as `false`.
    */
-  private shadowWorkspaceHome: () => string | null = () => null;
-  setWorkspaceHome(read: () => string | null): void {
-    this.shadowWorkspaceHome = read;
+  private shadowPlanAdmission: (shadow: { id: string; tipSha: string; baseSha: string }, rootPath: string) => Promise<boolean> =
+    async () => false;
+  setShadowPlanAdmission(
+    admits: (shadow: { id: string; tipSha: string; baseSha: string }, rootPath: string) => Promise<boolean>,
+  ): void {
+    this.shadowPlanAdmission = admits;
   }
 
   /**
@@ -3050,10 +3058,12 @@ export class GitService {
    *   - a common ancestor with HEAD (otherwise skipped, with a log line);
    *   - not an ancestor of HEAD (merge-base === tip — already contained in HEAD);
    *   - `git diff <merge-base> <tip>` touches the release-flag roots, the
-   *     `releases` root excluded (`shadowPathspecs`) — 2.1.106: OR the own
-   *     Run's record in the tip carries a non-empty `planProposals`
-   *     (`shadowCarriesPlanProposals`); a missing or unreadable record does
-   *     not let the shadow in.
+   *     `releases` root excluded (`shadowPathspecs`) — 2.1.110: OR the shadow
+   *     is a Run shadow of this project with an input of kind `plan` or
+   *     `prompt` whose diff touches a plan file admitted by the acceptance
+   *     (`shadowPlanAdmission`, wired from M56); a missing or unreadable
+   *     record does not let the shadow in. (The 2.1.106 admission by a record
+   *     carrying plan proposals is gone.)
    * No rejection or hiding beyond that; no `current` field. Gate:
    * `config.git.enabled` + a detected repository, else `null`. No repository
    * lock (a read, like the status read). Never throws. One `for-each-ref
@@ -3103,32 +3113,23 @@ export class GitService {
         return null;
       }
       if (pathspecs.length > 0 && (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id))) return shadow;
-      // 2.1.106 (M28 dadc3w49): a shadow that changes no release content is still listed when it carries plan proposals.
-      return (await this.shadowCarriesPlanProposals(root, shadow)) ? shadow : null;
+      // 2.1.110 (M28 dadc3w49): a shadow that changes no release content is still listed when it is a
+      // plan/prompt Run shadow of this project carrying plan files the acceptance admits.
+      return (await this.shadowAdmittedByPlans(root, { ...shadow, baseSha: base })) ? shadow : null;
     });
     return kept.filter((s): s is GitShadow => s !== null);
   }
 
   /**
-   * 2.1.106 (M28 `dadc3w49`, M56 `zp99d7b2`): does the own Run's record in the
-   * tip of `shadow` carry a non-empty `planProposals` in its handoff? The
-   * record is read on the conditions of the entry plan (M56 `1kvkuthm`): a
-   * `<runId>/work` id with a runId of the runner's pattern, a workspace home
-   * inside the repository, `<home>/.claude4spec/runs/<runId>/run.json` IN THE
-   * TIP. A missing or unreadable record, or any failure → `false`. Never throws.
-   * ASSUMPTION:dev-1064 — "non-empty proposals" is the record's own list (items
-   * of the handoff's shape), before the comparison's rules of omission.
+   * 2.1.110 (M28 `dadc3w49`): the plan admission of a shadow that changes no
+   * release content (`setShadowPlanAdmission`). Any failure → `false`, with a
+   * warning. Never throws.
    */
-  private async shadowCarriesPlanProposals(root: string, shadow: GitShadow): Promise<boolean> {
+  private async shadowAdmittedByPlans(root: string, shadow: GitShadow & { baseSha: string }): Promise<boolean> {
     try {
-      const runId = runIdOfShadow(shadow.id);
-      const home = this.shadowWorkspaceHome();
-      if (runId === null || home === null) return false;
-      const homeRel = await this.workspaceHomePath(home);
-      if (homeRel === null) return false;
-      const text = await this.showFile(shadow.tipSha, runRecordFile(path.join(root, homeRel), runId), { detected: true, rootPath: root });
-      return recordPlanProposals(text) !== undefined;
-    } catch {
+      return await this.shadowPlanAdmission({ id: shadow.id, tipSha: shadow.tipSha, baseSha: shadow.baseSha }, root);
+    } catch (err) {
+      console.warn(`[git] shadow ${shadow.id}: the plan admission failed — not listed by its plans:`, errMessage(err));
       return false;
     }
   }

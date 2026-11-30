@@ -490,14 +490,35 @@
             {
               "id": "p1-shadow-list-filter",
               "scope": "Filtr listy cieni GET /api/git/shadows (src/server/routes/git.ts i jego serwis): dopuszczenie cienia Runu z wejściem planu/promptu po plikach planów z rejestrów korzeni `plans` (także innych projektów w repozytorium) albo fladze planu wejścia, przypisanie do projektu Runu, usunięcie dopuszczenia po rekordzie z propozycjami; testy src/server/routes/git.test.ts.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "452f5fd0d9f3f0609abc4a645c26b3db5f2b6dc7",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-regu-e-dopuszczenia-po-planach-shadowadmittedbyplans-umiesci-em-w-release-s.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-cien-runu-tego-projektu-sprawdzam-przez-input-projectid-w-rekordzie-w-asneg.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-usuna-em-gitservice-setworkspacehome-i-jego-podpiecie-w-project-context-ts-s.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-test-wycofanego-ac-ac-cien-runu-ktorego-jedyna-zmiana-jest-zastapi-em-testem.md"
+            }
+          ]
         },
         {
           "id": "m63-run-plan-commits",

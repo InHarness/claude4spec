@@ -1523,8 +1523,9 @@ async function buildInner(
   // 2.1.64 (M17 nemiv2qh): the workspace home gates the exemption of the own
   // Run's record directory (`<home>/.claude4spec/runs/<runId>/`) — re-read per call.
   releaseService.setWorkspaceHome(() => (registry.getWorkspace(workspace.name) ?? workspace).home ?? null);
-  // 2.1.106 (M28 dadc3w49): the shadow list reads the own Run's record in a shadow's tip under the same home.
-  gitService.setWorkspaceHome(() => (registry.getWorkspace(workspace.name) ?? workspace).home ?? null);
+  // 2.1.110 (M28 dadc3w49 → M56): the shadow list admits a plan/prompt Run shadow of this project by
+  // the plan files the acceptance admits — the rule and the plans roots are the comparison's.
+  gitService.setShadowPlanAdmission((shadow, rootPath) => releaseService.shadowListAdmitsByPlans(shadow, rootPath));
   // 2.1.100 (M56 → M31): the workspace's projects — where a shadow's entry `plan` may lie.
   releaseService.setWorkspaceProjects(() =>
     listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),

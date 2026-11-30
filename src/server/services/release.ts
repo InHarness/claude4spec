@@ -74,6 +74,7 @@ import {
   computeShadowDiff,
   gitUnavailable,
   requireShadowRef,
+  shadowAdmittedByPlans,
   type ShadowDiffScope,
   type ShadowPlanRoot,
 } from './release-shadow-diff.js';
@@ -1383,6 +1384,21 @@ export class ReleaseService {
       ref,
       path,
     );
+  }
+
+  /**
+   * 2.1.110 (M28 `dadc3w49` → M56): the plan admission of the shadow list,
+   * wired into the git service (`GitService.setShadowPlanAdmission`) — is the
+   * shadow, which changes no release content, a plan/prompt Run shadow of this
+   * project carrying plan files the acceptance admits
+   * (`shadowAdmittedByPlans`, over the comparison's scope)? `false` without a
+   * git service; a failure rejects (the git service logs it and drops the
+   * shadow).
+   */
+  async shadowListAdmitsByPlans(shadow: { id: string; tipSha: string; baseSha: string }, rootPath: string): Promise<boolean> {
+    const gitService = this.gitService;
+    if (!gitService) return false;
+    return shadowAdmittedByPlans(gitService, shadow, this.resolveShadowDiffScope(), rootPath);
   }
 
   /**

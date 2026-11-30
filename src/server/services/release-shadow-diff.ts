@@ -526,6 +526,45 @@ export async function runPlanFiles(
   return out;
 }
 
+/**
+ * 2.1.110 (M28 `dadc3w49`, `m28l13rt` gated behavior (5)): the plan admission
+ * of the shadow list — is `shadow`, whose diff `merge-base..tip` does not touch
+ * the release-flag roots, still listed because it carries plan files the
+ * acceptance brings in with it (the items of the comparison's `planFiles`,
+ * M56 `zafy2bde`)? `true` only when every condition holds at once:
+ *   - it is a Run shadow of THIS project: a `<runId>/work` id whose own Run's
+ *     record in the tip (`shadowRunRecord`, read as for the entry plan, M56
+ *     `1kvkuthm`) has an `input` of kind `plan` or `prompt` with a `projectId`
+ *     equal to `scope.projectId` — a `brief` input, a missing or unreadable
+ *     record and a Run of another project are no admission, so a shadow whose
+ *     only change is a plan lies on the list of the RUN's project, never on
+ *     the list of the project holding the plan;
+ *   - its diff touches an admitted plan file: the entry plan's flag of
+ *     execution (`entryPlanFlagPaths`, M56 `88o6tt2w`) or a plan of the set E
+ *     (`runPlanFiles`, M56 `qiujabss`) — the roots of kind `plans` from the
+ *     registries of the Run's project and of the workspace projects of E
+ *     (`scope.planRoots`, M56 `vtilrlp4`).
+ * The record directory alone (with or without plan proposals in the handoff)
+ * admits nothing. A failed `git diff` → `false`.
+ */
+export async function shadowAdmittedByPlans(
+  git: Pick<GitService, 'diffRefs' | 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string; baseSha: string },
+  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>,
+  rootPath: string,
+): Promise<boolean> {
+  if (scope.projectId === null) return false;
+  const repo = { detected: true, rootPath } as const;
+  const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
+  if (!run || run.projectId !== scope.projectId) return false;
+  const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
+  if (!shadowFiles || shadowFiles.files.length === 0) return false;
+  const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
+  const changedPaths = shadowFiles.files.map((f) => f.path);
+  if ((await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths, entryPlan)).length > 0) return true;
+  return (await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan)).length > 0;
+}
+
 export interface ShadowDiffDeps {
   git: Pick<
     GitService,
