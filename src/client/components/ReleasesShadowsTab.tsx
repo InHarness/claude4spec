@@ -12,6 +12,7 @@ import type { GitErrorRecovery } from '../../shared/git.js';
 import { useGitShadows } from '../hooks/useGitShadows.js';
 import { useAcceptShadow, useRejectShadow, useShadowDiff } from '../hooks/useReleases.js';
 import { ApiError } from '../lib/api-core.js';
+import type { PlanProposal } from '../lib/plan-proposals-api.js';
 import { shadowDiffKey } from '../lib/release-diff-invalidation.js';
 import { openModal, showGitErrorModal, toast } from '../ui/events.js';
 import { EmptyState } from '../host-ui-kit/list/EmptyState.js';
@@ -27,6 +28,14 @@ const SHADOW_NO_CHANGES_MESSAGE = 'Accepting this shadow would change nothing in
 const SHADOW_CONFLICTS_HEADING = 'Conflicts with master — showing what the shadow changed';
 const SHADOW_ACCEPTING_MESSAGE = 'Accepting the shadow…';
 const SHADOW_REJECTING_MESSAGE = 'Rejecting the shadow…';
+
+/**
+ * 2.1.110 (M56): `planProposals` left dto `shadow-diff-response` and the
+ * server sends it no more, so this reads `undefined` — kept only until the UI
+ * of the proposals is removed (unit m56-shadows-ui-plans).
+ */
+const legacyPlanProposals = (diff: ShadowDiffResponse): PlanProposal[] | undefined =>
+  (diff as unknown as { planProposals?: PlanProposal[] }).planProposals;
 
 /**
  * 2.1.97 (M56 L5 mom65nly „Toasty odrzucenia”) — the rejection's toasts. Every
@@ -250,7 +259,7 @@ export function ReleasesShadowsTab({
   // from the click on Accept (`acceptedProposals`), because a success
   // invalidates `['shadow-diff']` and moves the screen to List at once.
   const qc = useQueryClient();
-  const acceptedProposals = useRef<ShadowDiffResponse['planProposals']>(undefined);
+  const acceptedProposals = useRef<PlanProposal[] | undefined>(undefined);
   const accept = useAcceptShadow({
     onSuccess: (release: CreateReleaseResponse) => {
       const proposals = acceptedProposals.current;
@@ -352,7 +361,7 @@ export function ReleasesShadowsTab({
       commits: current.commits,
     });
     if (!fields) return;
-    acceptedProposals.current = current.planProposals;
+    acceptedProposals.current = legacyPlanProposals(current);
     accept.mutate({
       ref: current.shadow.id,
       name: fields.name,
@@ -589,7 +598,7 @@ function ShadowDiffView({
       {!diff.mergePreview && <Banner testId="no-merge-preview">Merge preview requires git 2.38 or newer</Banner>}
 
       {/* 2.1.106 (M56 mom65nly): under the banners, the Run's plan proposals — read-only, no buttons before the acceptance. */}
-      {diff.planProposals && diff.planProposals.length > 0 && <ShadowPlanProposals proposals={diff.planProposals} />}
+      {(legacyPlanProposals(diff)?.length ?? 0) > 0 && <ShadowPlanProposals proposals={legacyPlanProposals(diff)!} />}
 
       {diff.mode === 'shadow-only' && diff.conflicts.length > 0 && (
         <section

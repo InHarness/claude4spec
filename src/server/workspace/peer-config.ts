@@ -70,6 +70,20 @@ export function readPeerSkillConfig(cwd: string): NormalizedSkillConfig | null {
 }
 
 /**
+ * 2.1.110 (M56 `vtilrlp4`) — the peer's `git.enabled`, or `false` when its
+ * config cannot be read: a project whose config is unreadable does not enter
+ * the set E of a Run shadow's plans. The same sanctioned read as
+ * {@link readPeerConfigSummary}, kept in this file for the same reason.
+ */
+export function readPeerGitEnabled(cwd: string): boolean {
+  try {
+    return readConfig(cwd).git.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 0.1.58 / 2.1.77 — the peers of `<workspace_projects>`: every workspace project
  * except the current one, addressed by its registry `id` alone. `name` and
  * `description` come from the peer's own `config.json` through `readSummary`

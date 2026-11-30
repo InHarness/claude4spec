@@ -22,6 +22,12 @@
  * `outsideSpecFiles` — every path when the list is empty). Not reproducible
  * (`856sq0nw`): the answer carries the tip and HEAD SHAs it was computed on.
  * No budget and no truncation: its one channel renders the whole preview.
+ *
+ * 2.1.110 (M56 `upfhq49v`, endpoint `get-api-shadow-file-diff`): the path may
+ * also be one of the comparison's `planFiles` (the plan files the plan
+ * exemptions cover, set E and the entry plan's flag) — the preview of a plan
+ * file is the same diff `merge-base..tip`. `SHADOW_FILE_NOT_FOUND` is then a
+ * path outside both `outsideSpecFiles` and `planFiles`.
  */
 
 import nodePath from 'node:path';
@@ -44,7 +50,7 @@ export interface ShadowFileDiffDeps {
     | 'treeEntrySha'
   >;
   /** The scope of the comparison — the same roots and exemptions its `outsideSpecFiles` is computed with. */
-  scope: () => Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>;
+  scope: () => Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>;
   /**
    * The workspace project whose directory holds the ABSOLUTE path — its id
    * and name — or `null` when the path lies in no project's directory.
@@ -57,7 +63,7 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
   if (typeof path !== 'string' || path.length === 0) {
     throw new DomainError(
       'VALIDATION',
-      "Query parameter 'path' is required: the path of a file outside the specification, as in the comparison's outsideSpecFiles.",
+      "Query parameter 'path' is required: the path of a file outside the specification or of a plan file, as in the comparison's outsideSpecFiles or planFiles.",
     );
   }
 }
@@ -65,8 +71,8 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
 function fileNotFound(ref: string, path: string): DomainError {
   return new DomainError(
     'SHADOW_FILE_NOT_FOUND',
-    `'${path}' is not a file the shadow '${ref}' changes outside the specification (it is not in the comparison's outsideSpecFiles).`,
-    'Read the current outsideSpecFiles with GET /api/shadow-diff.',
+    `'${path}' is not a file the shadow '${ref}' changes outside the specification nor one of its plan files (it is in neither the comparison's outsideSpecFiles nor its planFiles).`,
+    'Read the current outsideSpecFiles and planFiles with GET /api/shadow-diff.',
   );
 }
 
@@ -129,9 +135,10 @@ export async function computeShadowFileDiff(
   }
   const { tipSha, baseSha, headSha } = shadow;
 
-  // `outsideSpecFiles` of the comparison at the moment of the read — refused before any content is read.
-  const { outsideSpecFiles } = await shadowContentFlags(deps.git, shadow, deps.scope(), rootPath);
-  if (!outsideSpecFiles.includes(path)) throw fileNotFound(ref, path);
+  // `outsideSpecFiles` and (2.1.110) `planFiles` of the comparison at the moment of the read —
+  // refused before any content is read.
+  const { outsideSpecFiles, planFiles } = await shadowContentFlags(deps.git, shadow, deps.scope(), rootPath);
+  if (!outsideSpecFiles.includes(path) && !planFiles.some((p) => p.path === path)) throw fileNotFound(ref, path);
 
   const change = await deps.git.shadowFileChange(baseSha, tipSha, path, repo);
   if (change === null) throw new Error('The file preview failed: the change of the file could not be read.');

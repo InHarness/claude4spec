@@ -608,27 +608,24 @@ export interface ShadowDiffResponse {
    */
   plan?: { projectId: string; path: string };
   /**
-   * 2.1.106 (dto `shadow-diff-response`, M56 `zp99d7b2` / `watspjml`): the plan
-   * proposals of the handoff of the Run that produced the shadow — read off its
-   * record IN THE SHADOW TIP, on the conditions of `plan` — the items left
-   * after the rules of omission (a project outside the workspace, an `update`
-   * of the entry plan). `path`, `baseContent`, `baseHash` and `stale` are
-   * present only with `kind: 'update'`; the three base values are computed by
-   * the comparison (the merge-base file, its sha256 by the plan write-path's
-   * `expectedHash` algorithm, and whether HEAD's file differs from it). Absent
-   * — never `[]`, never a refusal — when nothing is left; it never affects
-   * `outsideSpecFiles` or the forecast of a refused acceptance.
+   * 2.1.110 (dto `shadow-diff-response`, M56 `zafy2bde`): the plan files the
+   * plan exemptions cover — the entry plan's flag of execution
+   * (`entryPlanFlag: true`, `88o6tt2w`) and the plans of a Run shadow in the
+   * set E (`qiujabss`). `projectId` / `rootId` — the project and the root of
+   * kind `plans` holding the file; `path` — repository-relative, the form of
+   * `outsideSpecFiles` (it also addresses the file preview); `title` — the
+   * plan's title off the header on the tip side. Always present: `[]` for a
+   * shadow without plan changes. A function of `merge-base..tip` in both
+   * modes; it does not affect the forecast of a refused acceptance (a plan
+   * file that forecasts one is in `outsideSpecFiles`).
    */
-  planProposals?: Array<{
+  planFiles: Array<{
     projectId: string;
-    kind: 'create' | 'update';
-    path?: string;
+    rootId: string;
+    path: string;
     title: string;
-    content: string;
-    reason: string;
-    baseContent?: string;
-    baseHash?: string;
-    stale?: boolean;
+    status: 'added' | 'modified';
+    entryPlanFlag?: boolean;
   }>;
   /** The HEAD SHA the result was computed on. */
   head: { sha: string };
@@ -643,8 +640,9 @@ export interface ShadowDiffResponse {
   /**
    * Paths (repository-relative) the shadow changes on `merge-base..tip` outside
    * the set B (every registry root minus the roots of kind `plans`) and outside
-   * the exemptions: the Run record directories and the entry plan's flag of
-   * execution (M56 `n8q4uesw`, `nemiv2qh`; 2.1.106 `88o6tt2w`).
+   * the exemptions: the Run record directories, the entry plan's flag of
+   * execution and (2.1.110 `qiujabss`) the plans of a Run shadow in the set E
+   * (M56 `n8q4uesw`, `nemiv2qh`; 2.1.106 `88o6tt2w`).
    */
   outsideSpecFiles: string[];
   /** Whether the shadow changes anything in the `releases` root on `merge-base..tip`. */

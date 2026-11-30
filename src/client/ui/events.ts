@@ -1,11 +1,6 @@
-import type {
-  DtoCreateInput,
-  EndpointCreateInput,
-  EntityType,
-  HttpMethod,
-  ShadowDiffResponse,
-} from '../../shared/entities.js';
+import type { DtoCreateInput, EndpointCreateInput, EntityType, HttpMethod } from '../../shared/entities.js';
 import type { GitErrorRecovery } from '../../shared/git.js';
+import type { PlanProposal } from '../lib/plan-proposals-api.js';
 import type { RunnerHostResponse } from '../../shared/runner-hosts.js';
 import type { RunStartedResponse } from '../../shared/runs.js';
 import type { PageRefSyntax } from '../tiptap/extensions/PageRefNode.js';
@@ -330,7 +325,7 @@ export type ModalMap = {
    * Payload: those `planProposals`. The window sends each request itself.
    */
   'plan-proposals-apply': {
-    props: { proposals: NonNullable<ShadowDiffResponse['planProposals']> };
+    props: { proposals: PlanProposal[] };
     result: void;
   };
   /**

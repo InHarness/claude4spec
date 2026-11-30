@@ -10,7 +10,6 @@
  * M28 gate uses), so the old-git path never depends on the host's git.
  */
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -29,7 +28,6 @@ import type { SelfWriteSuppressor } from '../fs/sources.js';
 import { EntityStore } from '../services/entity-store.js';
 import { FileSerializer } from '../services/file-serializer.js';
 import type { FileVersionService } from '../services/file-version.js';
-import { hashContent } from '../services/artifact-content.js';
 import { GitRepoLock, GitService } from '../services/git.js';
 import type { PagesService } from '../services/pages.js';
 import { ReleaseService } from '../services/release.js';
@@ -310,9 +308,10 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
       expect(res.body.plan).toEqual({ projectId: 'other-spec', path: 'feature-x.md' });
-      // Between `rejectSet` and `head`.
+      // Between `rejectSet` and (2.1.110) `planFiles`, which comes right before `head`.
       const keys = Object.keys(res.body);
-      expect(keys.indexOf('plan')).toBe(keys.indexOf('head') - 1);
+      expect(keys.indexOf('plan')).toBe(keys.indexOf('planFiles') - 1);
+      expect(keys.indexOf('planFiles')).toBe(keys.indexOf('head') - 1);
     });
 
     it('[ac:ac-porownanie-cienia-runu-zleconego-z-pl] the record is read in the TIP: a record only in the working tree gives no `plan`', async () => {
@@ -370,261 +369,250 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     });
   });
 
-  describe('2.1.106 (M56 zp99d7b2 / watspjml) — `planProposals`: the plan proposals of the Run handoff, read off the Run record in the shadow tip', () => {
+  describe('2.1.110 (M56 qiujabss / vtilrlp4 / zafy2bde) — `planFiles`: the plan files of a Run shadow in the set E and the entry plan\'s flag, exempted from outsideSpecFiles', () => {
     const RUN = 'run-prop-0001';
     const P_BASE = '---\ntitle: P\napplied: false\n---\n# P\n\nThe entry plan.\n';
     const Q_BASE = '---\ntitle: Q\n---\n# Q\n\nThe base body.\n';
     const O_BASE = '---\ntitle: O\n---\n# O (other project)\n';
-    const sha256 = (text: string): string => createHash('sha256').update(text, 'utf-8').digest('hex');
-    const create = { projectId: 'app-spec', kind: 'create', title: 'Export to CSV', content: '# Export to CSV\n\nSteps.\n', reason: 'A new plan outside the write boundaries.' };
-    const updateQ = { projectId: 'app-spec', kind: 'update', path: 'q.md', title: 'Q', content: '---\ntitle: Q\n---\n# Q\n\nThe new body.\n', reason: 'Q needs a new step.' };
-    const updateO = { projectId: 'other-spec', kind: 'update', path: 'o.md', title: 'O', content: '# O — new\n', reason: 'O in another project.' };
+    const PLAN_INPUT = { kind: 'plan', projectId: 'app-spec', path: 'p.md' };
+    type ProjectDir = { id: string; name: string; dir: string; gitEnabled?: boolean; projectType?: string };
 
     /**
      * Plans on the master (app-spec: p.md, q.md; other-spec in `other/`: o.md) committed as the
-     * base; a `<RUN>/work` shadow on top of it changing a page and writing `record` as the Run's
-     * `run.json`. The home is the repository root; the workspace is app-spec + other-spec.
+     * base; a `<id>` shadow on top of it writing `record` (raw text, `null`: none) as the Run's
+     * `run.json` and applying `edit`. The home is the repository root; the workspace is app-spec
+     * (current) + other-spec, unless `projects` says otherwise.
      */
-    const proposalShadow = async (
+    const planShadow = async (
       record: string | null,
-      opts: { page?: boolean; masterAfter?: () => void } = {},
-    ): Promise<{ base: string; head: string }> => {
+      edit: () => void,
+      opts: { id?: string; projects?: ProjectDir[] } = {},
+    ): Promise<string> => {
+      const id = opts.id ?? `${RUN}/work`;
       releaseService.setWorkspaceHome(() => dir);
       releaseService.setWorkspaceProjects(() => ['app-spec', 'other-spec']);
       releaseService.setProjectId('app-spec');
-      releaseService.setWorkspaceProjectDirs(() => [
-        { id: 'app-spec', name: 'App', dir },
-        { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other') },
-      ]);
+      releaseService.setWorkspaceProjectDirs(
+        () => opts.projects ?? [
+          { id: 'app-spec', name: 'App', dir },
+          { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other'), gitEnabled: true },
+        ],
+      );
       write('.claude4spec/plans/p.md', P_BASE);
       write('.claude4spec/plans/q.md', Q_BASE);
       write('other/.claude4spec/plans/o.md', O_BASE);
       const base = await commitAll('plans');
-      await shadow(`${RUN}/work`, base, [
+      return shadow(id, base, [
         {
           edit: () => {
-            if (opts.page !== false) write('pages/a.md', 'A shadow');
-            if (record !== null) write(`.claude4spec/runs/${RUN}/run.json`, record);
+            if (record !== null) write(`.claude4spec/runs/${id.replace(/\/work$/, '')}/run.json`, record);
+            edit();
           },
-          message: `run ${RUN}: done`,
+          message: `run ${id.replace(/\/work$/, '')}: done`,
         },
       ]);
-      let head = base;
-      if (opts.masterAfter) {
-        opts.masterAfter();
-        head = await commitAll('master after the base');
-      }
-      return { base, head };
     };
-    const rec = (planProposals: unknown, input: unknown = { kind: 'plan', projectId: 'app-spec', path: 'p.md' }): string =>
-      JSON.stringify({
-        runId: RUN,
-        input,
-        outcome: 'done',
-        handoff: { summary: 'Done but one point held.', decisions: [], conflicts: [], commits: [], ...(planProposals === undefined ? {} : { planProposals }) },
-      }) + '\n';
+    const rec = (input: unknown = PLAN_INPUT, handoff?: Record<string, unknown>): string =>
+      JSON.stringify({ runId: RUN, input, outcome: 'done', ...(handoff ? { handoff } : {}) }) + '\n';
+    /** Back to the first commit, with no shadow ref — to grow the next scenario. */
+    const restart = async (id = `${RUN}/work`): Promise<void> => {
+      await git(['update-ref', '-d', `refs/runs/${id}`], dir);
+      await git(['reset', '-q', '--hard', c1], dir);
+    };
 
-    it('[ac:ac-porownanie-cienia-runu-z-propozycja-p] [entity:shadow-diff] the comparison of a Run shadow with a plan proposal in the handoff carries it in `planProposals` — a `create` as in the handoff, an `update` with baseContent / baseHash / stale computed off the merge-base and HEAD', async () => {
-      await proposalShadow(rec([create, updateQ, updateO]), {
-        // The master changes o.md after the base: its update is stale; q.md is not.
-        masterAfter: () => write('other/.claude4spec/plans/o.md', '---\ntitle: O\n---\n# O (changed on master)\n'),
+    it('[ac:ac-get-api-shadow-diff-dla-cienia-runu-d] [entity:get-api-shadow-diff] GET /api/shadow-diff for a Run shadow adding a plan in another project carries that plan in `planFiles`, not in outsideSpecFiles', async () => {
+      await planShadow(rec(), () => {
+        write('pages/a.md', 'A shadow');
+        write('other/.claude4spec/plans/new.md', '---\ntitle: New in other\n---\n# New\n');
       });
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
-      expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
-      expect(res.body.planProposals).toEqual([
-        create,
-        { ...updateQ, baseContent: Q_BASE, baseHash: sha256(Q_BASE), stale: false },
-        { ...updateO, baseContent: O_BASE, baseHash: sha256(O_BASE), stale: true },
+      expect(res.body.planFiles).toEqual([
+        { projectId: 'other-spec', rootId: 'plans', path: 'other/.claude4spec/plans/new.md', title: 'New in other', status: 'added' },
       ]);
-      // `baseHash` is the plan write-path's `expectedHash` algorithm (the guard's `hashContent` of the whole file).
-      expect(res.body.planProposals[1].baseHash).toBe(hashContent(Q_BASE));
+      expect(res.body.outsideSpecFiles).toEqual([]);
       // After `plan`, before `head`.
       const keys = Object.keys(res.body);
-      expect(keys.indexOf('planProposals')).toBe(keys.indexOf('plan') + 1);
-      expect(keys.indexOf('planProposals')).toBe(keys.indexOf('head') - 1);
+      expect(keys.indexOf('planFiles')).toBe(keys.indexOf('plan') + 1);
+      expect(keys.indexOf('planFiles')).toBe(keys.indexOf('head') - 1);
     });
 
-    it('[ac:ac-porownanie-cienia-runu-z-propozycja-p] the proposals come from the record IN THE TIP — a record only in the working tree gives none; the shadow also needs no page change to carry them', async () => {
-      await proposalShadow(rec([create]), { page: false });
-      const res = await get(`${RUN}/work`);
-      expect(res.status).toBe(200);
-      expect(res.body.planProposals).toEqual([create]);
-      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-      await shadow(`${RUN}/work`, c1, [{ edit: () => write('pages/a.md', 'A again'), message: 'Run turn' }]);
-      write(`.claude4spec/runs/${RUN}/run.json`, rec([create]));
-      expect((await get(`${RUN}/work`)).body).not.toHaveProperty('planProposals');
-    });
-
-    it('[ac:ac-propozycja-planu-w-handoffie-nie-zmie] [entity:shadow-diff] a plan proposal in the handoff does not change `outsideSpecFiles` (nor touchesReleases) — the same shadow without proposals has the same flags', async () => {
-      await proposalShadow(rec(undefined));
-      const without = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
-      expect(without).not.toHaveProperty('planProposals');
-      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-      await git(['reset', '-q', '--hard', c1], dir);
-      // A proposal whose path is a file the shadow does not change, and one for a new plan.
-      await proposalShadow(rec([create, updateQ]));
-      const withProposals = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
-      expect(withProposals.planProposals).toHaveLength(2);
-      expect(withProposals.outsideSpecFiles).toEqual(without.outsideSpecFiles);
-      expect(withProposals.outsideSpecFiles).toEqual([]);
-      expect(withProposals.touchesReleases).toBe(without.touchesReleases);
-      expect(withProposals.conflicts).toEqual(without.conflicts);
-    });
-
-    it('[ac:ac-propozycja-update-wskazujaca-plan-wej] [entity:shadow-diff] a proposal `update` pointing at the entry plan does not reach `planProposals` — the same path in another project and a `create` do', async () => {
-      write('other/.claude4spec/plans/p.md', O_BASE);
-      const updateEntry = { projectId: 'app-spec', kind: 'update', path: 'p.md', title: 'P', content: '# P rewritten\n', reason: 'The entry plan.' };
-      const updateOtherP = { ...updateEntry, projectId: 'other-spec' };
-      await proposalShadow(rec([updateEntry, updateOtherP, create]));
-      const res = await get(`${RUN}/work`);
-      expect(res.status).toBe(200);
-      expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
-      expect(res.body.planProposals).toEqual([
-        { ...updateOtherP, baseContent: O_BASE, baseHash: sha256(O_BASE), stale: false },
-        create,
-      ]);
-      // Only the entry plan's update → nothing left → no field.
-      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-      await git(['reset', '-q', '--hard', c1], dir);
-      await proposalShadow(rec([updateEntry]));
-      const only = await get(`${RUN}/work`);
-      expect(only.status).toBe(200);
-      expect(only.body).not.toHaveProperty('planProposals');
-    });
-
-    it('[ac:ac-propozycja-update-wskazujaca-plan-wej] (review u6 rev-0002) for a continuation started from a prompt, the entry plan is the chain\'s — the nearest ancestor\'s: an `update` of it does not reach `planProposals`, an `update` of another plan does', async () => {
-      const CHILD = 'run-prop-0002';
-      const updateEntry = { projectId: 'app-spec', kind: 'update', path: 'p.md', title: 'P', content: '# P rewritten\n', reason: 'The entry plan.' };
-      // The parent Run (plan input p.md) ends its shadow with its record; the child grows from its tip.
-      await proposalShadow(rec(undefined));
-      const parentTip = (await git(['rev-parse', `refs/runs/${RUN}/work`], dir)).trim();
-      const childRecord = (parentRunId: string | undefined): string =>
-        JSON.stringify({
-          runId: CHILD,
-          ...(parentRunId ? { parentRunId } : {}),
-          input: { kind: 'prompt', projectId: 'app-spec', prompt: 'continue' },
-          outcome: 'done',
-          handoff: { summary: 'Continued.', decisions: [], conflicts: [], commits: [], planProposals: [updateEntry, updateQ] },
-        }) + '\n';
-      await shadow(`${CHILD}/work`, parentTip, [
-        { edit: () => write(`.claude4spec/runs/${CHILD}/run.json`, childRecord(RUN)), message: `run ${CHILD}: done` },
-      ]);
-      const res = await get(`${CHILD}/work`);
-      expect(res.status).toBe(200);
-      // The own record carries no plan (a prompt input), so the answer has no `plan`…
-      expect(res.body).not.toHaveProperty('plan');
-      // …but the chain's entry plan is the parent's p.md: its update is left out, q.md's stays.
-      expect(res.body.planProposals).toEqual([{ ...updateQ, baseContent: Q_BASE, baseHash: sha256(Q_BASE), stale: false }]);
-
-      // The same child record without a parent: no entry plan in the chain, so the update of p.md is listed.
-      await git(['update-ref', '-d', `refs/runs/${CHILD}/work`], dir);
-      await shadow(`${CHILD}/work`, parentTip, [
-        { edit: () => write(`.claude4spec/runs/${CHILD}/run.json`, childRecord(undefined)), message: `run ${CHILD}: done` },
-      ]);
-      const alone = await get(`${CHILD}/work`);
-      expect(alone.status).toBe(200);
-      expect(alone.body.planProposals.map((p: { path?: string }) => p.path)).toEqual(['p.md', 'q.md']);
-    });
-
-    it("[ac:ac-propozycja-z-projektem-spoza-workspac] [entity:shadow-diff] a proposal with a project outside the workspace does not reach `planProposals` — neither a `create` nor an `update`", async () => {
-      const foreignCreate = { ...create, projectId: 'foreign-spec' };
-      const foreignUpdate = { ...updateQ, projectId: 'foreign-spec' };
-      await proposalShadow(rec([foreignCreate, foreignUpdate, create]));
-      const res = await get(`${RUN}/work`);
-      expect(res.status).toBe(200);
-      expect(res.body.planProposals).toEqual([create]);
-      await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-      await git(['reset', '-q', '--hard', c1], dir);
-      await proposalShadow(rec([foreignCreate, foreignUpdate]));
-      const none = await get(`${RUN}/work`);
-      expect(none.status).toBe(200);
-      expect(none.body).not.toHaveProperty('planProposals');
-    });
-
-    it('[entity:shadow-diff-response] [entity:shadow-diff] no field, an empty list, a missing or unreadable record, or no workspace home give no `planProposals` — never a refusal or an error of the comparison', async () => {
-      const cases: Array<{ record: string | null; home?: boolean }> = [
-        { record: rec(undefined) },
-        { record: rec([]) },
-        { record: null },
-        { record: '{not json' },
-        { record: JSON.stringify({ runId: RUN, outcome: 'done', handoff: { summary: 'x', planProposals: 'not a list' } }) },
-        { record: rec([create]), home: false },
-      ];
-      for (const c of cases) {
-        await proposalShadow(c.record);
-        if (c.home === false) releaseService.setWorkspaceHome(() => null);
-        const res = await get(`${RUN}/work`);
-        expect(res.status).toBe(200);
-        expect(res.body.mode).toBe('merge');
-        expect(res.body).not.toHaveProperty('planProposals');
-        await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-        await git(['reset', '-q', '--hard', c1], dir);
-      }
-    });
-
-    it('[entity:shadow-diff-response] (2.1.106) the optional `planProposals` is `{ projectId, kind, path?, title, content, reason, baseContent?, baseHash?, stale? }[]` — path and the three base values only with kind `update` — and sits beside the other fields of the DTO', async () => {
-      await proposalShadow(rec([create, updateQ]));
+    it('[section:qiujabss] [section:zafy2bde] [entity:shadow-diff-response] a plan added or changed in the Run\'s project without a change of `applied`, and the entry plan\'s flag, are `planFiles` items sorted by path — the flag one with `entryPlanFlag: true`; outsideSpecFiles stays empty', async () => {
+      await planShadow(rec(), () => {
+        write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan.\n');
+        write('.claude4spec/plans/q.md', '---\ntitle: Q\n---\n# Q\n\nThe new body.\n');
+        write('.claude4spec/plans/new.md', '---\ntitle: New\napplied: false\n---\n# New\n');
+        write('.claude4spec/plans/untitled.md', '# No header\n');
+      });
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
       const body = res.body as ShadowDiffResponse;
-      expect(Object.keys(body).sort()).toEqual(
-        ['base', 'before', 'commits', 'conflicts', 'entities', 'head', 'masterAhead', 'mergePreview', 'mode', 'outsideSpecFiles', 'pages', 'plan', 'planProposals', 'rejectSet', 'shadow', 'touchesReleases'].sort(),
-      );
-      const [c, u] = body.planProposals!;
-      expect(Object.keys(c!)).toEqual(['projectId', 'kind', 'title', 'content', 'reason']);
-      expect(Object.keys(u!)).toEqual(['projectId', 'kind', 'path', 'title', 'content', 'reason', 'baseContent', 'baseHash', 'stale']);
-      for (const item of body.planProposals!) {
-        expect(['create', 'update']).toContain(item.kind);
-        for (const k of ['projectId', 'title', 'content', 'reason'] as const) expect(typeof item[k]).toBe('string');
+      expect(body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
+      expect(body.outsideSpecFiles).toEqual([]);
+      expect(body.planFiles).toEqual([
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/new.md', title: 'New', status: 'added' },
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/p.md', title: 'P', status: 'modified', entryPlanFlag: true },
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/q.md', title: 'Q', status: 'modified' },
+        // ASSUMPTION:dev-1103 — a plan without a header `title` is titled by its file name.
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/untitled.md', title: 'untitled', status: 'added' },
+      ]);
+      expect(Object.keys(body.planFiles[1]!)).toEqual(['projectId', 'rootId', 'path', 'title', 'status', 'entryPlanFlag']);
+      for (const item of body.planFiles) {
+        for (const k of ['projectId', 'rootId', 'path', 'title'] as const) expect(typeof item[k]).toBe('string');
+        expect(['added', 'modified']).toContain(item.status);
       }
-      expect([typeof u!.path, typeof u!.baseContent, typeof u!.baseHash, typeof u!.stale]).toEqual(['string', 'string', 'string', 'boolean']);
-      expect(u!.baseHash).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it('[section:qiujabss] [section:88o6tt2w] a deletion, a change of `applied` of a plan other than the entry plan (an added plan with `applied: true` included) and a change of the entry plan beyond its flag stay in outsideSpecFiles and out of `planFiles`', async () => {
+      await planShadow(rec(), () => {
+        write('pages/a.md', 'A shadow');
+        rmFile('.claude4spec/plans/q.md');
+        write('.claude4spec/plans/flagged.md', '---\ntitle: Flagged\napplied: true\n---\n# F\n');
+        write('other/.claude4spec/plans/o.md', '---\ntitle: O\napplied: true\n---\n# O (other project)\n');
+        write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan, rewritten.\n');
+      });
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.outsideSpecFiles).toEqual([
+        '.claude4spec/plans/flagged.md',
+        '.claude4spec/plans/p.md',
+        '.claude4spec/plans/q.md',
+        'other/.claude4spec/plans/o.md',
+      ]);
+      expect(res.body.planFiles).toEqual([]);
+    });
+
+    it('[section:88o6tt2w] the entry plan\'s flag is exempted only for a plan of the current project — with another current project it stays in outsideSpecFiles', async () => {
+      await planShadow(rec(), () => write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan.\n'));
+      releaseService.setProjectId('other-spec');
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/p.md']);
+      expect(res.body.planFiles.some((p: { entryPlanFlag?: boolean }) => p.entryPlanFlag)).toBe(false);
+    });
+
+    it('[section:vtilrlp4] the set E holds the plans roots of the Run\'s project and of the workspace projects with git.enabled — not of a project without it, nor of a Codebase project', async () => {
+      const edit = (): void => write('other/.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
+      const other = (over: Partial<ProjectDir>): ProjectDir[] => [
+        { id: 'app-spec', name: 'App', dir },
+        { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other'), ...over },
+      ];
+
+      // other-spec without git.enabled: outside E.
+      await planShadow(rec(), edit, { projects: other({ gitEnabled: false }) });
+      let res = await get(`${RUN}/work`);
+      expect(res.body.outsideSpecFiles).toEqual(['other/.claude4spec/plans/new.md']);
+      expect(res.body.planFiles).toEqual([]);
+
+      // …unless it is the Run's project (the record's projectId).
+      await restart();
+      await planShadow(rec({ kind: 'prompt', projectId: 'other-spec', prompt: 'do it' }), edit, { projects: other({ gitEnabled: false }) });
+      res = await get(`${RUN}/work`);
+      expect(res.body.outsideSpecFiles).toEqual([]);
+      expect(res.body.planFiles.map((p: { path: string }) => p.path)).toEqual(['other/.claude4spec/plans/new.md']);
+
+      // A Codebase project has no plans root.
+      await restart();
+      await planShadow(rec(), edit, { projects: other({ gitEnabled: true, projectType: 'codebase' }) });
+      res = await get(`${RUN}/work`);
+      expect(res.body.outsideSpecFiles).toEqual(['other/.claude4spec/plans/new.md']);
+      expect(res.body.planFiles).toEqual([]);
+    });
+
+    it('[section:qiujabss] the exemption needs a `<runId>/work` shadow whose own record has an input of kind `plan` or `prompt` — `prompt` exempts, `brief`, no record and a shadow that is not a Run\'s do not', async () => {
+      const edit = (): void => {
+        write('pages/a.md', 'A shadow');
+        write('.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
+      };
+      await planShadow(rec({ kind: 'prompt', projectId: 'app-spec', prompt: 'do it' }), edit);
+      let res = await get(`${RUN}/work`);
+      expect(res.body).not.toHaveProperty('plan');
+      expect(res.body.outsideSpecFiles).toEqual([]);
+      expect(res.body.planFiles.map((p: { path: string }) => p.path)).toEqual(['.claude4spec/plans/new.md']);
+
+      for (const record of [rec({ kind: 'brief', projectId: 'app-spec', path: 'b.md' }), null, '{not json']) {
+        await restart();
+        await planShadow(record, edit);
+        res = await get(`${RUN}/work`);
+        expect(res.status).toBe(200);
+        expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/new.md']);
+        expect(res.body.planFiles).toEqual([]);
+      }
+
+      await restart();
+      await planShadow(null, edit, { id: 'run-1/spec' });
+      res = await get('run-1/spec');
+      expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/new.md']);
+      expect(res.body.planFiles).toEqual([]);
+    });
+
+    it('[ac:ac-rekord-runu-z-polem-planproposals-w-h] [entity:get-api-shadow-diff] a Run record with `planProposals` in its handoff does not change the answer of GET /api/shadow-diff — no `planProposals` field, the same plan files and flags', async () => {
+      const create = { projectId: 'app-spec', kind: 'create', title: 'Export to CSV', content: '# Export\n', reason: 'A new plan.' };
+      const updateQ = { projectId: 'app-spec', kind: 'update', path: 'q.md', title: 'Q', content: '# Q new\n', reason: 'Q needs a step.' };
+      const handoff = (planProposals?: unknown[]): Record<string, unknown> => ({
+        summary: 'Done.',
+        decisions: [],
+        conflicts: [],
+        commits: [],
+        ...(planProposals ? { planProposals } : {}),
+      });
+      const edit = (): void => {
+        write('pages/a.md', 'A shadow');
+        write('.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
+        write('src/app.ts', 'export {};\n');
+      };
+      const view = (body: ShadowDiffResponse) => ({
+        mode: body.mode,
+        plan: body.plan,
+        planFiles: body.planFiles,
+        outsideSpecFiles: body.outsideSpecFiles,
+        touchesReleases: body.touchesReleases,
+        conflicts: body.conflicts,
+        mergePreview: body.mergePreview,
+        entities: body.entities,
+        pages: ops(body).pages,
+      });
+      await planShadow(rec(PLAN_INPUT, handoff()), edit);
+      const without = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
+      await restart();
+      await planShadow(rec(PLAN_INPUT, handoff([create, updateQ])), edit);
+      const withProposals = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
+      expect(withProposals).not.toHaveProperty('planProposals');
+      expect(view(withProposals)).toEqual(view(without));
+      expect(withProposals.outsideSpecFiles).toEqual(['src/app.ts']);
+      expect(withProposals.planFiles.map((p) => p.path)).toEqual(['.claude4spec/plans/new.md']);
     });
   });
 
-  it('[entity:shadow-diff-response] [section:88o6tt2w] (2.1.106) outsideSpecFiles lies outside the set B without the plans roots and outside the exemptions — the entry plan\'s change limited to `applied: true` is exempted, any other plan file change stays in it', async () => {
-    const RUN = 'run-plan-0002';
-    releaseService.setWorkspaceHome(() => dir);
-    releaseService.setWorkspaceProjects(() => ['app-spec']);
-    releaseService.setProjectId('app-spec');
-    write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: false\n---\n# P\n\nThe body.\n');
-    write('.claude4spec/plans/q.md', '---\ntitle: Q\napplied: false\n---\n# Q\n');
+  it('[entity:shadow-diff-response] [section:n8q4uesw] (2.1.110) a plan file of a shadow that is not a Run\'s lies outside the set B and no exemption covers it — it stays in outsideSpecFiles and `planFiles` is empty', async () => {
+    write('.claude4spec/plans/q.md', '---\ntitle: Q\n---\n# Q\n');
     const base = await commitAll('plans');
-    await shadow(`${RUN}/work`, base, [
+    await shadow('run-1/spec', base, [
       {
         edit: () => {
           write('pages/a.md', 'A shadow');
-          write(`.claude4spec/runs/${RUN}/run.json`, JSON.stringify({ runId: RUN, input: { kind: 'plan', projectId: 'app-spec', path: 'p.md' }, outcome: 'done' }) + '\n');
-          write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe body.\n');
-          write('.claude4spec/plans/q.md', '---\ntitle: Q\napplied: false\n---\n# Q\n\nedited\n');
-          write('.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
+          write('.claude4spec/plans/q.md', '---\ntitle: Q\n---\n# Q\n\nedited\n');
         },
-        message: `run ${RUN}: done`,
+        message: 'Shadow turn',
       },
     ]);
-    const res = await get(`${RUN}/work`);
+    const res = await get('run-1/spec');
     expect(res.status).toBe(200);
-    expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'p.md' });
-    expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/new.md', '.claude4spec/plans/q.md']);
-    // Another current project: the entry plan is not the current project's, so its flag is no exemption.
-    releaseService.setProjectId('other-spec');
-    expect((await get(`${RUN}/work`)).body.outsideSpecFiles).toEqual([
-      '.claude4spec/plans/new.md',
-      '.claude4spec/plans/p.md',
-      '.claude4spec/plans/q.md',
-    ]);
+    expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/q.md']);
+    expect(res.body.planFiles).toEqual([]);
   });
 
-  it('[entity:shadow-diff-response] the payload carries every required field with its type — mode, shadow, head, base, masterAhead, conflicts, mergePreview, outsideSpecFiles, touchesReleases, commits, entities, pages, before — plus (2.1.97) the optional rejectSet of a shadow without supersededBy, and nothing else', async () => {
+  it('[entity:shadow-diff-response] the payload carries every required field with its type — mode, shadow, (2.1.110) planFiles, head, base, masterAhead, conflicts, mergePreview, outsideSpecFiles, touchesReleases, commits, entities, pages, before — plus (2.1.97) the optional rejectSet of a shadow without supersededBy, and nothing else (no planProposals)', async () => {
     const tip = await baseScenario();
     const res = await get('run-1/spec');
     expect(res.status).toBe(200);
     const body = res.body as ShadowDiffResponse;
 
     expect(Object.keys(body).sort()).toEqual(
-      ['base', 'before', 'commits', 'conflicts', 'entities', 'head', 'masterAhead', 'mergePreview', 'mode', 'outsideSpecFiles', 'pages', 'rejectSet', 'shadow', 'touchesReleases'].sort(),
+      ['base', 'before', 'commits', 'conflicts', 'entities', 'head', 'masterAhead', 'mergePreview', 'mode', 'outsideSpecFiles', 'pages', 'planFiles', 'rejectSet', 'shadow', 'touchesReleases'].sort(),
     );
+    // 2.1.110: `planFiles` is always present — `[]` for a shadow without plan changes.
+    expect(body.planFiles).toEqual([]);
     // 2.1.97: `rejectSet` — `{ id: string, tipSha: string }[]`; a lone shadow's set is the shadow itself.
     expect(body.rejectSet).toEqual([{ id: 'run-1/spec', tipSha: tip }]);
     for (const pair of body.rejectSet!) {

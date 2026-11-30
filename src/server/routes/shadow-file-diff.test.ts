@@ -354,7 +354,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
   // ── refusals (M56 22u3o5bx, upfhq49v) ───────────────────────────────────
 
-  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s] GET /api/shadow-file-diff with a path outside `outsideSpecFiles` answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideSpecFiles` (and outside the empty `planFiles` of a shadow that is not a Run\'s) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
     await scenario();
     // `pages/b.md` is changed by the shadow inside the specification; `src/untouched.ts` is not changed; `src/none.ts` does not exist.
     for (const p of ['pages/b.md', 'src/untouched.ts', 'src/none.ts']) {
@@ -433,6 +433,92 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     expect(second.status).toBe(200);
     expect(second.body.head).toEqual({ sha: moved });
     expect(second.body.shadow).toEqual({ id: 'run-1/work', tipSha: tip });
+  });
+
+  // ── 2.1.110: the plan files of the comparison (M56 upfhq49v, `planFiles`) ──
+
+  describe('2.1.110 (M56 upfhq49v) — a path of the comparison\'s `planFiles`', () => {
+    const RUN = 'run-prop-0001';
+    const Q_BASE = lines('---', 'title: Q', '---', '# Q', '', 'The base body.');
+    const Q_TIP = lines('---', 'title: Q', '---', '# Q', '', 'The new body.');
+    const NEW_PLAN = lines('---', 'title: New', '---', '# New');
+
+    /**
+     * A Run shadow `<RUN>/work` (record input `prompt` of this project, so the set E applies): it
+     * changes the body of `.claude4spec/plans/q.md` (no change of `applied`), adds a plan in the
+     * plans root of the workspace project `other` (`apps/other`, git.enabled) and changes
+     * `src/app.ts` (outside the specification). The workspace home is the repository root.
+     */
+    const planScenario = async (): Promise<{ tip: string }> => {
+      releaseService.setProjectId('test');
+      releaseService.setWorkspaceHome(() => dir);
+      releaseService.setWorkspaceProjects(() => ['test', 'other']);
+      projects = [
+        { id: 'test', name: 'Test project', dir },
+        { id: 'other', name: 'Other project', dir: path.join(dir, 'apps', 'other') },
+      ];
+      releaseService.setWorkspaceProjectDirs(() =>
+        projects.map((p) => ({ ...p, gitEnabled: true })),
+      );
+      write('.claude4spec/plans/q.md', Q_BASE);
+      write('.claude4spec/plans/untouched.md', lines('---', 'title: U', '---', '# U'));
+      const base = await commitAll('plans');
+      const tip = await shadow(`${RUN}/work`, base, () => {
+        write(
+          `.claude4spec/runs/${RUN}/run.json`,
+          JSON.stringify({ runId: RUN, input: { kind: 'prompt', projectId: 'test', prompt: 'do it' }, outcome: 'done' }) + '\n',
+        );
+        write('.claude4spec/plans/q.md', Q_TIP);
+        write('apps/other/.claude4spec/plans/new.md', NEW_PLAN);
+        write('src/app.ts', TIP_APP);
+        write('pages/b.md', 'B shadow\n');
+      });
+      return { tip };
+    };
+
+    it('[ac:ac-get-api-shadow-file-diff-dla-sciezki-3] [entity:get-api-shadow-file-diff] GET /api/shadow-file-diff for a path of `planFiles` answers the file\'s diff between the merge-base and the tip', async () => {
+      const { tip } = await planScenario();
+      const res = await get({ ref: `${RUN}/work`, path: '.claude4spec/plans/q.md' });
+      expect(res.status).toBe(200);
+      const body = res.body as ShadowFileDiffResponse;
+      expect(body.path).toBe('.claude4spec/plans/q.md');
+      expect(body.status).toBe('modified');
+      expect(body.binary).toBe(false);
+      expect(body.shadow).toEqual({ id: `${RUN}/work`, tipSha: tip });
+      expect(body.hunks).toEqual([
+        {
+          start: { base: 6, theirs: 6 },
+          contextBefore: ['---', '# Q', ''],
+          base: ['The base body.'],
+          theirs: ['The new body.'],
+          contextAfter: [],
+        },
+      ]);
+      expect([body.projectId, body.projectName]).toEqual(['test', 'Test project']);
+    });
+
+    it('[section:upfhq49v] [entity:shadow-file-diff-response] a plan added in the plans root of another workspace project previews as `added`, with that project', async () => {
+      await planScenario();
+      const res = await get({ ref: `${RUN}/work`, path: 'apps/other/.claude4spec/plans/new.md' });
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('added');
+      expect(res.body.hunks).toEqual([
+        { start: { base: null, theirs: 1 }, contextBefore: [], base: [], theirs: ['---', 'title: New', '---', '# New'], contextAfter: [] },
+      ]);
+      expect([res.body.projectId, res.body.projectName]).toEqual(['other', 'Other project']);
+      // A path of outsideSpecFiles of the same shadow still previews.
+      expect((await get({ ref: `${RUN}/work`, path: 'src/app.ts' })).status).toBe(200);
+    });
+
+    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside both `outsideSpecFiles` and `planFiles` answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+      await planScenario();
+      // A page changed inside the specification, a plan the shadow does not change, a path that does not exist.
+      for (const p of ['pages/b.md', '.claude4spec/plans/untouched.md', '.claude4spec/plans/none.md']) {
+        const res = await get({ ref: `${RUN}/work`, path: p });
+        expect(res.status, p).toBe(404);
+        expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
+      }
+    });
   });
 });
 

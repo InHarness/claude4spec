@@ -8,7 +8,10 @@ import type { ReleaseService } from '../services/release.js';
  * because a literal under `/api/releases/` would collide with
  * `/api/releases/:name`; singular because it previews one file of one shadow.
  *
- * `GET /?ref=<shadow id>&path=<file of outsideSpecFiles>` — both travel
+ * 2.1.110 (M56 `upfhq49v`): also the preview of a plan file of the shadow —
+ * a path of the comparison's `planFiles`.
+ *
+ * `GET /?ref=<shadow id>&path=<file of outsideSpecFiles or planFiles>` — both travel
  * percent-encoded in the query, never in a path segment, because both may
  * contain `/`. The route is the only channel of the operation
  * `shadow_file_diff` and adds no semantics of its own: refusals

@@ -98,19 +98,65 @@
             {
               "id": "p1-diff-service",
               "scope": "Serwis porównania cienia (src/server/services/release-shadow-diff.ts) i typy DTO shadow-diff-response: wyznaczenie zbioru E, nowa zawsze obecna lista plików planów, wyłączenie E z outsideSpecFiles, usunięcie planProposals i odczytu propozycji z rekordu Runu (shadowPlanProposals w core-operations); testy src/server/routes/shadow-diff.test.ts.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2-file-diff",
               "scope": "Podgląd pojedynczego pliku cienia (src/server/routes/shadow-file-diff.ts, operacja w core-operations, kody błędów) przyjmujący ścieżki z listy plików planów; testy src/server/routes/shadow-file-diff.test.ts.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "05d34585bb7ef507c26bb35881383259645c9098",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-zbior-e-shadowdiffscope-workspaceplandirs-zastapione-przez-planroots-proje.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-do-podpiecia-e-poza-zakresem-porcji-workspaceprojectdir-w-release-ts-dosta.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-109-to-2-1-110-pole-planproposals-znikne-o-z-shadowdiffresponse-wiec-zeby-klient-sie-kompil.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-podglad-pliku-release-shadow-file-diff-ts-zmieni-em-tylko-typ-zakresu-pic.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-za-ozenia-dev-1101-plikiem-planu-jest-tylko-plik-md-w-korzeniu-planow-de.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-acceptanceflags-i-entryplanflagpaths-maja-zgodna-wstecz-sygnature-nowy-opcjo.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-testy-usuna-em-testy-wycofanych-ac-propozycji-porownanie-z-propozycja-p.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-the-404-test-of-the-ac-ac-get-api-shadow-file-diff-ze-sciezka-s-deprecated.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-109-to-2-1-110-the-plan-file-tests-use-a-run-whose-record-has-a-prompt-input-no-entry-pla.md"
+            }
+          ]
         },
         {
           "id": "m10-carrierless-plans",

@@ -30,6 +30,7 @@ import nodePath from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import matter from 'gray-matter';
 import type { ShadowDiffResponse } from '../../shared/entities.js';
+import type { GitRefDiff } from '../../shared/git.js';
 import type { RootKind } from '../../shared/root-kinds.js';
 import type { GitRepoRoot, GitService } from './git.js';
 import {
@@ -43,8 +44,7 @@ import { isPathWithin } from '../workspace/registry.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import { RUN_RECORD_FILE } from '../runs/run-read.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
-import { recordPlanProposals, runIdOfShadow } from '../runs/run-record-proposals.js';
-import { hashContent } from './artifact-content.js';
+import { runIdOfShadow } from '../runs/run-record-proposals.js';
 import { runInputLocator } from '../runs/remote-run-registry.js';
 
 /** Where the comparison looks — resolved by the release service from the root registry. */
@@ -80,15 +80,28 @@ export interface ShadowDiffScope {
    */
   projectId: string | null;
   /**
-   * 2.1.106 (M56 `watspjml`): project id → the ABSOLUTE, realpath'd plans
-   * directory of that workspace project — where the base of an `update` plan
-   * proposal is read. A project without an entry has no readable base.
+   * 2.1.110 (M56 `vtilrlp4`, L13 set E `n8q4uesw`): the roots of kind `plans`
+   * of the workspace's projects (the current one included) — each with its
+   * project, its root id, its ABSOLUTE realpath'd dir and whether the project
+   * has `git.enabled`. The set E of a Run shadow is read off it
+   * (`runPlanFiles`): the roots of the Run's project and of the projects with
+   * `git.enabled`, those whose dir lies in the Run's repository. A Codebase
+   * project has no plans root, so it has no entry.
    */
-  workspacePlanDirs: ReadonlyMap<string, string>;
+  planRoots: ReadonlyArray<ShadowPlanRoot>;
 }
 
-/** 2.1.106 (dto `shadow-diff-response`, field `planProposals`): one item of the answer. */
-export type ShadowPlanProposal = NonNullable<ShadowDiffResponse['planProposals']>[number];
+/** 2.1.110 (M56 `vtilrlp4`): one root of kind `plans` of a workspace project — a candidate of the set E. */
+export interface ShadowPlanRoot {
+  projectId: string;
+  rootId: string;
+  /** ABSOLUTE, realpath'd. */
+  dir: string;
+  gitEnabled: boolean;
+}
+
+/** 2.1.110 (dto `shadow-diff-response`, field `planFiles`): one item of the answer. */
+export type ShadowPlanFile = ShadowDiffResponse['planFiles'][number];
 
 /**
  * 2.1.64 (M17 L2 `nemiv2qh`, `rnwev4kg`): the exemption of the record directory
@@ -245,7 +258,8 @@ export async function shadowRunPlan(
  * entry plan (M56 `1kvkuthm`): a `<runId>/work` id with a runId of the
  * runner's pattern, a workspace home inside the repository. `null` — never an
  * error — otherwise, and for a missing record. Read once by the comparison for
- * both `plan` and (2.1.106) `planProposals`.
+ * `plan`; (2.1.110, M56 `qiujabss`) also the gate of the set E
+ * (`runPlanFiles`). The handoff's `planProposals` in it is ignored.
  */
 export async function shadowRunRecord(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
@@ -261,79 +275,6 @@ export async function shadowRunRecord(
   } catch {
     return null;
   }
-}
-
-/**
- * 2.1.106 (M56 `zp99d7b2`, `watspjml`; dto `shadow-diff-response`
- * `planProposals`): the plan proposals of the handoff of the own Run's record
- * `recordText`, after the rules of omission, with the base values of an
- * `update` computed here (the handoff does not carry them):
- *   - an item whose `projectId` is not a project of the workspace is left out;
- *   - an `update` whose project and `path` are those of the entry plan `plan`
- *     is left out — the only change of the entry plan a Run brings is its flag;
- *     `plan` is the chain's entry plan (`chainEntryPlan`: the own record's, or
- *     the nearest ancestor's when the own record carries none), the one whose
- *     flag `entryPlanFlagPaths` exempts;
- *   - an `update` gets `baseContent` (the plan file at the merge-base),
- *     `baseHash` (sha256 of that file by the plan write-path's `expectedHash`
- *     algorithm, `hashContent`) and `stale` (`true` when the file at HEAD
- *     differs from the one at the merge-base, a file gone at HEAD included).
- *     ASSUMPTION:dev-1063 — an `update` whose `path`
- *     is not a plan file name (has `/`, does not end in `.md`) or whose file
- *     cannot be read at the merge-base (also: its project's plans lie outside
- *     this repository) has no base to apply against and is left out.
- * The ancestors' records are not read: a continuation's record carries the
- * full list. `undefined` — never an error — when no item is left (also for a
- * missing or unreadable record, or one without the field). The proposals are
- * record data, not file changes: nothing here touches `outsideSpecFiles`.
- */
-export async function shadowPlanProposals(
-  git: Pick<GitService, 'showFile'>,
-  recordText: string | null,
-  plan: { projectId: string; path: string } | null,
-  shadow: { baseSha: string; headSha: string },
-  scope: Pick<ShadowDiffScope, 'workspaceProjectIds' | 'workspacePlanDirs'>,
-  repo: GitRepoRoot & { rootPath: string },
-): Promise<ShadowPlanProposal[] | undefined> {
-  const proposals = recordPlanProposals(recordText);
-  if (!proposals) return undefined;
-  const out: ShadowPlanProposal[] = [];
-  for (const p of proposals) {
-    if (!scope.workspaceProjectIds.has(p.projectId)) continue;
-    if (p.kind === 'create') {
-      out.push({ projectId: p.projectId, kind: 'create', title: p.title, content: p.content, reason: p.reason });
-      continue;
-    }
-    const planPath = p.path!;
-    if (planPath.includes('/') || planPath.includes('\\') || !planPath.endsWith('.md')) continue;
-    if (plan && plan.projectId === p.projectId && plan.path === planPath) continue;
-    const dir = scope.workspacePlanDirs.get(p.projectId);
-    if (dir === undefined) continue;
-    const abs = nodePath.join(dir, planPath);
-    let baseContent: string | null;
-    let headContent: string | null;
-    try {
-      [baseContent, headContent] = await Promise.all([
-        git.showFile(shadow.baseSha, abs, repo),
-        git.showFile(shadow.headSha, abs, repo),
-      ]);
-    } catch {
-      continue;
-    }
-    if (baseContent === null) continue;
-    out.push({
-      projectId: p.projectId,
-      kind: 'update',
-      path: planPath,
-      title: p.title,
-      content: p.content,
-      reason: p.reason,
-      baseContent,
-      baseHash: hashContent(baseContent),
-      stale: headContent !== baseContent,
-    });
-  }
-  return out.length > 0 ? out : undefined;
 }
 
 /**
@@ -417,8 +358,10 @@ export function isAppliedFlagOnlyChange(before: string | null, after: string | n
  * KIND, never by an id or a dir); between merge-base and tip the change is
  * limited to `applied` going to `true` (`isAppliedFlagOnlyChange`). Any other
  * change of the file (its body, an injected anchor, `title`, `applied: false`,
- * a deletion, a move), any other plan file and every plan file of a chain
- * without an entry plan stay in `outsideSpecFiles`.
+ * a deletion, a move) stays in `outsideSpecFiles`; another plan file is
+ * exempted only by the set E (2.1.110, `runPlanFiles`). `knownPlan` — the
+ * chain's entry plan when the caller has already read it (`undefined`: read
+ * here).
  */
 export async function entryPlanFlagPaths(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
@@ -426,9 +369,13 @@ export async function entryPlanFlagPaths(
   scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>,
   repo: GitRepoRoot & { rootPath: string },
   changedPaths: readonly string[],
+  knownPlan?: { projectId: string; path: string } | null,
 ): Promise<string[]> {
   if (scope.projectId === null) return [];
-  const plan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
+  const plan =
+    knownPlan !== undefined
+      ? knownPlan
+      : await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
   if (!plan || plan.projectId !== scope.projectId) return [];
   const changed = new Set(changedPaths);
   const exempt: string[] = [];
@@ -443,6 +390,119 @@ export async function entryPlanFlagPaths(
     if (isAppliedFlagOnlyChange(before, after)) exempt.push(abs);
   }
   return exempt;
+}
+
+/**
+ * The project of the Run whose own record is `text`, when its `input` has the
+ * kind `plan` or `prompt` (read as for the entry plan, M56 `1kvkuthm`, by
+ * `runInputLocator`): `{ projectId }`, `projectId` `null` when the input names
+ * none. `null` for another kind (e.g. `brief`), a missing input and a missing
+ * or unreadable record — the gate of the set E.
+ */
+function planOrPromptRun(text: string | null): { projectId: string | null } | null {
+  if (text === null) return null;
+  try {
+    const record = JSON.parse(text) as { input?: unknown } | null;
+    if (!record || typeof record !== 'object') return null;
+    const input = record.input as { kind?: unknown } | null | undefined;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    if (input.kind !== 'plan' && input.kind !== 'prompt') return null;
+    return { projectId: runInputLocator(input).projectId };
+  } catch {
+    return null;
+  }
+}
+
+/** The value of `applied` in the parsed header of a plan file — `undefined` without the key (or without a readable header). */
+function appliedOf(text: string): unknown {
+  const parsed = splitHeader(text);
+  return parsed && 'applied' in parsed.header ? parsed.header.applied : undefined;
+}
+
+/** The title of a plan file: its header's `title`, else its file name without `.md`. */
+function planTitle(text: string | null, abs: string): string {
+  const title = text === null ? undefined : splitHeader(text)?.header.title;
+  return typeof title === 'string' && title.length > 0 ? title : nodePath.basename(abs, '.md');
+}
+
+/** 2.1.110: one plan file of a Run shadow exempted by the set E — its ABSOLUTE path and its item of `planFiles`. */
+export interface RunPlanFile {
+  abs: string;
+  projectId: string;
+  rootId: string;
+  status: 'added' | 'modified';
+  title: string;
+}
+
+/**
+ * 2.1.110 (M56 `qiujabss`, `vtilrlp4`; L13 set E, gated behavior (7)): the
+ * plan files of a Run shadow exempted from `outsideSpecFiles` by the set E.
+ * A changed path is exempted only when every condition holds at once:
+ *   - the shadow id has the form `<runId>/work` and the `input` of the own
+ *     Run's record in the tip has the kind `plan` or `prompt`
+ *     (`shadowRunRecord`, read as for the entry plan; the agent definition is
+ *     no condition);
+ *   - the path lies in E: a root of kind `plans` (`scope.planRoots`, by the
+ *     KIND) of the Run's project (the record's `projectId`) or of a workspace
+ *     project with `git.enabled`, whose realpath'd dir lies in the Run's
+ *     repository;
+ *   - its change between merge-base and tip is `added` or `modified`;
+ *   - it is not the entry plan's file (`entryPlan`, the chain's — in any
+ *     project);
+ *   - the parsed header keeps `applied` equal by meaning on both sides, and
+ *     an added file has `applied: false` or no key.
+ * A deletion, a move, a change of `applied`, every path outside E and every
+ * plan file of a shadow with another input kind (or no readable record) stay
+ * in `outsideSpecFiles`. ASSUMPTION:dev-1101 — a plan file is a `.md` file;
+ * another file in a plans root is no plan and stays outside.
+ */
+export async function runPlanFiles(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string; baseSha: string },
+  scope: Pick<ShadowDiffScope, 'workspaceHome' | 'planRoots'>,
+  repo: GitRepoRoot & { rootPath: string },
+  changed: GitRefDiff['files'],
+  entryPlan: { projectId: string; path: string } | null,
+): Promise<RunPlanFile[]> {
+  const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
+  if (!run) return [];
+  const setE = scope.planRoots.filter(
+    (root) => (root.gitEnabled || root.projectId === run.projectId) && isPathWithin(repo.rootPath, root.dir),
+  );
+  if (setE.length === 0) return [];
+  const entryPaths = entryPlan
+    ? scope.planRoots.filter((root) => root.projectId === entryPlan.projectId).map((root) => nodePath.join(root.dir, entryPlan.path))
+    : [];
+  const out: RunPlanFile[] = [];
+  for (const file of changed) {
+    if (file.status !== 'A' && file.status !== 'M') continue;
+    if (!file.path.endsWith('.md') || entryPaths.includes(file.path)) continue;
+    // The deepest plans root holding the path (roots are never nested — a guard, not a rule).
+    let owner: ShadowPlanRoot | null = null;
+    for (const root of setE) {
+      if (isPathWithin(root.dir, file.path) && (!owner || root.dir.length > owner.dir.length)) owner = root;
+    }
+    if (!owner) continue;
+    const [before, after] = await Promise.all([
+      file.status === 'A' ? Promise.resolve(null) : git.showFile(shadow.baseSha, file.path, repo),
+      git.showFile(shadow.tipSha, file.path, repo),
+    ]);
+    if (after === null) continue;
+    const appliedAfter = appliedOf(after);
+    if (file.status === 'A') {
+      if (appliedAfter !== undefined && appliedAfter !== false) continue;
+    } else {
+      if (before === null || !isDeepStrictEqual(appliedOf(before), appliedAfter)) continue;
+    }
+    out.push({
+      abs: file.path,
+      projectId: owner.projectId,
+      rootId: owner.rootId,
+      status: file.status === 'A' ? 'added' : 'modified',
+      title: planTitle(after, file.path),
+    });
+  }
+  return out;
 }
 
 export interface ShadowDiffDeps {
@@ -475,7 +535,8 @@ export interface ShadowDiffDeps {
  * own Run's record directory and those of its continuation ancestors: a path
  * inside one of them is not `outsideSpecFiles`. `exemptPaths` (2.1.106
  * `entryPlanFlagPaths`) — the entry plan's file when its change is limited to
- * its flag of execution.
+ * its flag of execution; (2.1.110 `runPlanFiles`) the plan files of a Run
+ * shadow in the set E.
  */
 export function acceptanceFlags(
   absPaths: readonly string[],
@@ -501,26 +562,59 @@ export function acceptanceFlags(
  * The content flags of the acceptance (`nemiv2qh`) of the shadow `shadow`,
  * read off its own change `merge-base..tip` over the whole repository, with
  * the exemptions (the Run record directories, `exemptRecordDirs`; 2.1.106 the
- * entry plan's flag of execution, `entryPlanFlagPaths`). Shared by the
- * comparison and (2.1.106, M56 `upfhq49v`) by the preview of a file outside
- * the specification, which refuses a path outside the `outsideSpecFiles`
- * computed here at the moment of its read. A failed `git diff` is a server
- * fault (`Error`).
+ * entry plan's flag of execution, `entryPlanFlagPaths`; 2.1.110 the plans of
+ * a Run shadow in the set E, `runPlanFiles`). Shared by the comparison and
+ * (2.1.106, M56 `upfhq49v`) by the preview of a file outside the
+ * specification, which refuses a path outside the `outsideSpecFiles` (and,
+ * 2.1.110, the `planFiles`) computed here at the moment of its read. A failed
+ * `git diff` is a server fault (`Error`).
+ *
+ * 2.1.110 (M56 `zafy2bde`, dto `shadow-diff-response` `planFiles`): also
+ * the plan files the plan exemptions cover — the entry plan's flag
+ * (`entryPlanFlag: true`) and the plans of the set E — sorted by `path`
+ * (repository-relative, the form of `outsideSpecFiles`); `[]` for a shadow
+ * without such a change. A function of `merge-base..tip`, as the flags.
  */
 export async function shadowContentFlags(
   git: Pick<GitService, 'diffRefs' | 'workspaceHomePath' | 'showFile' | 'commitBySubjectPrefix' | 'treeEntrySha'>,
   shadow: { id: string; tipSha: string; baseSha: string },
-  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>,
+  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>,
   rootPath: string,
-): Promise<{ outsideSpecFiles: string[]; touchesReleases: boolean }> {
+): Promise<{ outsideSpecFiles: string[]; touchesReleases: boolean; planFiles: ShadowPlanFile[] }> {
   const repo = { detected: true, rootPath } as const;
   const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
   if (!shadowFiles) throw gitFailed('the files of the shadow could not be read');
   const changedPaths = shadowFiles.files.map((f) => f.path);
   const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, repo);
+  // The chain's entry plan, read once for both plan exemptions.
+  const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
   // 2.1.106 (`88o6tt2w`): the entry plan's flag of execution is exempted too.
-  const exemptPaths = await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths);
-  return acceptanceFlags(changedPaths, scope.registryRoots, rootPath, exemptDirs, exemptPaths);
+  const flagPaths = await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths, entryPlan);
+  // 2.1.110 (`qiujabss`): and the plan files of a Run shadow in the set E.
+  const runPlans = await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan);
+  const flags = acceptanceFlags(changedPaths, scope.registryRoots, rootPath, exemptDirs, [
+    ...flagPaths,
+    ...runPlans.map((p) => p.abs),
+  ]);
+  const rel = (abs: string): string => nodePath.relative(rootPath, abs).split(nodePath.sep).join('/');
+  const planFiles: ShadowPlanFile[] = [];
+  for (const abs of flagPaths) {
+    const root = scope.planRoots.find((r) => r.projectId === scope.projectId && isPathWithin(r.dir, abs));
+    planFiles.push({
+      projectId: scope.projectId!,
+      // ASSUMPTION:dev-1102 — the entry plan's plans root is a system root (`id = kind`) when the scope lists none for it.
+      rootId: root?.rootId ?? 'plans',
+      path: rel(abs),
+      title: planTitle(await git.showFile(shadow.tipSha, abs, repo), abs),
+      status: 'modified',
+      entryPlanFlag: true,
+    });
+  }
+  for (const p of runPlans) {
+    planFiles.push({ projectId: p.projectId, rootId: p.rootId, path: rel(p.abs), title: p.title, status: p.status });
+  }
+  planFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { ...flags, planFiles };
 }
 
 /** `GIT_UNAVAILABLE` (400) — also raised by the release service when no git service is wired. */
@@ -597,16 +691,10 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   if (!delta) throw gitFailed('the file list of the delta could not be read');
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
-  // ONE read of the own Run's record in the tip, for `plan` and (2.1.106, M56 `zp99d7b2`) `planProposals`.
+  // The own Run's record in the tip, for `plan`. 2.1.110 (M56): the handoff's `planProposals` is ignored.
   const runRepo = { detected: true, rootPath } as const;
-  const record = await shadowRunRecord(deps.git, shadow, scope.workspaceHome, runRepo);
-  const plan = recordPlan(record, scope.workspaceProjectIds);
-  // The `update` aimed at the entry plan is left out against the CHAIN's entry plan (as the flag
-  // exemption reads it): the own record's, or — for a continuation without one (a `prompt`
-  // input) — the nearest ancestor's. The ancestors are read only when the own record has none.
-  const entryPlan = plan ?? (await chainEntryPlan(deps.git, shadow, scope.workspaceHome, runRepo, scope.workspaceProjectIds));
-  const planProposals = await shadowPlanProposals(deps.git, record, entryPlan, shadow, scope, runRepo);
-  const { outsideSpecFiles, touchesReleases } = flags;
+  const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, runRepo, scope.workspaceProjectIds);
+  const { outsideSpecFiles, touchesReleases, planFiles } = flags;
 
   return {
     mode,
@@ -614,7 +702,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     ...(shadow.supersededBy ? { supersededBy: shadow.supersededBy } : {}),
     ...(!shadow.supersededBy && shadow.rejectSet ? { rejectSet: shadow.rejectSet } : {}),
     ...(plan ? { plan } : {}),
-    ...(planProposals ? { planProposals } : {}),
+    planFiles,
     head: { sha: headSha },
     base: { sha: baseSha },
     masterAhead,

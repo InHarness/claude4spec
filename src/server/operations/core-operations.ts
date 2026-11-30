@@ -2984,11 +2984,12 @@ export function registerCoreOperations(): void {
    * whole project shadow list (about n+1 git calls). A superseded shadow can
    * be compared, but neither accepted nor rejected. The row's fields are
    * unchanged by it.
-   * 2.1.106 (record `zachowanie`, M56 `zp99d7b2`): the answer of a Run shadow
-   * carries `planProposals`, read off the same read of the Run record as
-   * `plan` (`shadowPlanProposals`); they change neither `outsideSpecFiles` nor
-   * the forecast of a refusal, and their absence is no field, never a
-   * refusal. The row's fields are unchanged by it.
+   * 2.1.110 (record `zachowanie`, M56 `zafy2bde`): the answer carries
+   * `planFiles` — the plan files the entry plan's flag exemption and the
+   * exemption of a Run shadow's plans (set E) cover, on `merge-base..tip` in
+   * both modes; plan files no exemption covers stay in `outsideSpecFiles`. The
+   * handoff's `planProposals` in the Run record is ignored (the 2.1.106 field
+   * of the answer is gone). The row's fields are unchanged by it.
    */
   const SHADOW_DIFF_UI_ONLY = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
   registerRow({
@@ -3058,17 +3059,20 @@ export function registerCoreOperations(): void {
    * empty result. Addressed by the shadow id and the path of a file outside
    * the specification; one target. The `n/a` reasons are the record's
    * `powody`, verbatim.
+   * 2.1.110 (M56 `upfhq49v`, endpoint `get-api-shadow-file-diff`): the path
+   * may also be one of the comparison's `planFiles` — the preview of a plan
+   * file; `SHADOW_FILE_NOT_FOUND` is a path outside both lists.
    */
   registerRow({
     name: 'shadow_file_diff',
     summary:
-      "The diff of one file outside the specification that a shadow changes, between the merge-base and the shadow's tip — its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the shadow id and a path of the comparison's outsideSpecFiles; refuses before reading the content, never with an empty result; no budget, no truncation.",
+      "The diff of one file outside the specification, or of one plan file, that a shadow changes, between the merge-base and the shadow's tip — its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the shadow id and a path of the comparison's outsideSpecFiles or planFiles; refuses before reading the content, never with an empty result; no budget, no truncation.",
     scope: 'project',
     mediation: 'direct',
     opClass: 'read',
     inputSchema: {
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
-      path: z.string().describe("The path of a file outside the specification, as in the comparison's outsideSpecFiles."),
+      path: z.string().describe("The path of a file outside the specification or of a plan file, as in the comparison's outsideSpecFiles or planFiles."),
     },
     errorCodes: ['SHADOW_NOT_FOUND', 'SHADOW_FILE_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
     sideEffects: ['none'],

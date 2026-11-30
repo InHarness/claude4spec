@@ -70,7 +70,13 @@ import {
   type DeltaRoots,
 } from './git-two-state-delta.js';
 import type { FileDiff } from './file-serializer.js';
-import { computeShadowDiff, gitUnavailable, requireShadowRef, type ShadowDiffScope } from './release-shadow-diff.js';
+import {
+  computeShadowDiff,
+  gitUnavailable,
+  requireShadowRef,
+  type ShadowDiffScope,
+  type ShadowPlanRoot,
+} from './release-shadow-diff.js';
 import { computeShadowConflict, requireConflictPath } from './release-shadow-conflict.js';
 import { computeShadowFileDiff, requireOutsideSpecPath } from './release-shadow-file-diff.js';
 import {
@@ -84,6 +90,24 @@ import {
 import { parseShadowRejectRequest, rejectGitUnavailable, rejectShadow as rejectShadowImpl } from './release-reject-shadow.js';
 import { releaseMutexFor } from './release-mutex.js';
 import { indexReleaseFile, unindexReleaseFile } from './release-indexer.js';
+
+/**
+ * A workspace project as the release service reads it (M31 `t97gncju`): its
+ * id, display name and directory; 2.1.110 (M56 `vtilrlp4`) also its
+ * `git.enabled` and its type (the record's copy) — the candidates of the set E.
+ */
+export interface WorkspaceProjectDir {
+  id: string;
+  name: string;
+  dir: string;
+  /** The project's `git.enabled`; absent reads as `true`. */
+  gitEnabled?: boolean;
+  /** The project's type slug; absent reads as a spec project. */
+  projectType?: string;
+}
+
+/** M61: the slug of the Codebase project type — a project without a plans root. */
+const CODEBASE_PROJECT_TYPE_SLUG = 'codebase';
 
 /**
  * 0.1.122: release names reserved by the `:to`/`:from` diff-route sentinel
@@ -735,9 +759,12 @@ export class ReleaseService {
    * their directories (the project records of the workspace description) and
    * display names, read per call — the project a previewed file outside the
    * specification lies in. Unwired: none.
+   * 2.1.110 (M56 `vtilrlp4`): with the project's `git.enabled` and its type —
+   * the candidates of the set E (a missing `gitEnabled` reads as `true`, a
+   * missing `projectType` as a spec project).
    */
-  private workspaceProjectDirs: () => ReadonlyArray<{ id: string; name: string; dir: string }> = () => [];
-  setWorkspaceProjectDirs(read: () => ReadonlyArray<{ id: string; name: string; dir: string }>): void {
+  private workspaceProjectDirs: () => ReadonlyArray<WorkspaceProjectDir> = () => [];
+  setWorkspaceProjectDirs(read: () => ReadonlyArray<WorkspaceProjectDir>): void {
     this.workspaceProjectDirs = read;
   }
   setAcceptShadowRuntime(runtime: AcceptShadowRuntime): void {
@@ -1329,6 +1356,7 @@ export class ReleaseService {
    * (`release-shadow-file-diff.ts`); this method hands it the git primitives,
    * the comparison's scope and the workspace project whose directory holds a
    * path (`setWorkspaceProjectDirs`).
+   * 2.1.110 (M56 `upfhq49v`): also one path of the comparison's `planFiles`.
    */
   async shadowFileDiff(ref: unknown, path: unknown): Promise<ShadowFileDiffResponse> {
     const gitService = this.gitService;
@@ -1377,20 +1405,32 @@ export class ReleaseService {
       ...this.pagesKindRootDirs.map((d) => ({ kind: PAGES_KIND, dir: realpathOrSelf(nodePath.resolve(this.cwd, d)) })),
       ...SYSTEM_ROOTS.map((r) => ({ kind: r.kind, dir: storeDirs[r.kind] ?? realpathOrSelf(nodePath.resolve(this.cwd, r.dir)) })),
     ];
-    // 2.1.106 (M56 `watspjml`): the plans directory of every workspace project — where the
-    // base of an `update` plan proposal is read; the current project's is its registry plans root.
-    const workspacePlanDirs = new Map<string, string>(
-      this.workspaceProjectDirs().map((p) => [p.id, realpathOrSelf(nodePath.resolve(p.dir, systemRootDir('plans')))] as const),
-    );
-    const ownPlans = registryRoots.find((r) => r.kind === 'plans');
-    if (this.projectId !== null && ownPlans) workspacePlanDirs.set(this.projectId, ownPlans.dir);
+    // 2.1.110 (M56 `vtilrlp4`, L13 set E): the roots of kind `plans` of the workspace's projects —
+    // the current project's from its registry (by the KIND), another project's at the fixed dir of
+    // the system root (`id = kind`). A Codebase project has no plans root (M61) and gives none.
+    const plansRoot = SYSTEM_ROOTS.find((r) => r.kind === 'plans');
+    const planRoots: ShadowPlanRoot[] = [];
+    if (this.projectId !== null) {
+      for (const root of registryRoots) {
+        if (root.kind === 'plans') planRoots.push({ projectId: this.projectId, rootId: plansRoot?.id ?? 'plans', dir: root.dir, gitEnabled: true });
+      }
+    }
+    for (const p of this.workspaceProjectDirs()) {
+      if (p.id === this.projectId || p.projectType === CODEBASE_PROJECT_TYPE_SLUG || !plansRoot) continue;
+      planRoots.push({
+        projectId: p.id,
+        rootId: plansRoot.id,
+        dir: realpathOrSelf(nodePath.resolve(p.dir, systemRootDir('plans'))),
+        gitEnabled: p.gitEnabled ?? true,
+      });
+    }
     return {
       roots,
       registryRoots,
       workspaceHome: this.workspaceHome(),
       workspaceProjectIds: new Set(this.workspaceProjects()),
       projectId: this.projectId,
-      workspacePlanDirs,
+      planRoots,
     };
   }
 

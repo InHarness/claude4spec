@@ -1,10 +1,24 @@
-import type { ArtifactWriteResponse, PlanCreateRequest, PlanResponse, ShadowDiffResponse } from '../../shared/entities.js';
+import type { ArtifactWriteResponse, PlanCreateRequest, PlanResponse } from '../../shared/entities.js';
 import { handle } from './api-core.js';
 import { encodeArtifactPath } from './artifact-path.js';
 import { specProjectApiBase } from './code-spec-projects-api.js';
 
-/** One entry of `planProposals` on the shadow comparison (dto `shadow-diff-response`). */
-export type PlanProposal = NonNullable<ShadowDiffResponse['planProposals']>[number];
+/**
+ * One entry of the former `planProposals` of the shadow comparison (2.1.106).
+ * 2.1.110 (M56): the field left dto `shadow-diff-response` — the server sends
+ * it no more; the type is kept here until the UI of the proposals is removed.
+ */
+export interface PlanProposal {
+  projectId: string;
+  kind: 'create' | 'update';
+  path?: string;
+  title: string;
+  content: string;
+  reason: string;
+  baseContent?: string;
+  baseHash?: string;
+  stale?: boolean;
+}
 
 /**
  * 2.1.106 (M56 `bp1ykq66` „Wniesienie po przyjęciu”) — bringing ONE Run plan
