@@ -9,7 +9,9 @@ import type { GitFetchResponse, GitShadowsResponse, GitStatusResponse, GitSyncRe
  * others — never surface an HTTP error for a domain outcome
  * (dirty tree, unknown branch, busy, git failure): every result rides
  * `status`/`message` in a 200 body. The only non-200 here is a malformed
- * request body.
+ * request body. 2.1.111 (M28): no route reads a config switch — every gate is
+ * the repository `gitService` detects; with none, the reads answer their empty
+ * shapes and the writes `skipped`.
  */
 export function gitRouter(
   gitService: GitService,
@@ -63,7 +65,7 @@ export function gitRouter(
   // GET /api/git/shadows — 2.1.46 (endpoint get-api-git-shadows, dto
   // git-shadows-response, M28 dadc3w49): the shadows from `refs/runs/*` that
   // pass the list filter. Read-only, no body, no repository lock, never throws;
-  // git off or no repository (`listShadows() === null`) → an empty list.
+  // no repository (`listShadows() === null`) → an empty list.
   router.get('/shadows', async (_req, res, next) => {
     try {
       const body: GitShadowsResponse = { shadows: (await gitService.listShadows()) ?? [] };

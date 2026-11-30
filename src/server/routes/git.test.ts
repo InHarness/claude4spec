@@ -101,7 +101,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
 
     await pexec('git', ['init', '--bare', '-b', 'main', bare]);
     await initRepo(work);
-    writeConfigJson(work, { enabled: true });
+    writeConfigJson(work, {});
     fs.writeFileSync(path.join(work, 'page.md'), '# page v1\n');
     await git(['add', 'page.md'], work);
     await git(['commit', '-m', 'first'], work);
@@ -170,7 +170,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
   it('[entity:git-status-response] GET /api/git/status outside a repository → detected false with ahead/behind/lastFetchedAt null', async () => {
     const plain = path.join(base, 'plain');
     fs.mkdirSync(plain);
-    writeConfigJson(plain, { enabled: true });
+    writeConfigJson(plain, {});
     const res = await request(appFor(new GitService(plain, [plain]))).get('/api/git/status');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
@@ -209,7 +209,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
   it('[ac:ac-gdy-zaden-korzen-objety-detect-nie-le] no root covered by detect() (the `pages` roots and the `sources` root) inside a git worktree → GET /api/git/status detected:false', async () => {
     const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-plain-'));
     try {
-      writeConfigJson(plain, { enabled: true });
+      writeConfigJson(plain, {});
       const pagesDir = path.join(plain, 'pages');
       fs.mkdirSync(pagesDir);
       // Both the page root and the `sources` root (dir `.`) lie outside any worktree.
@@ -240,7 +240,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
   it('[entity:git-status-response] 2.1.14: on detached HEAD GET /api/git/status reports branch null (every field present, typed) — and with branch null a `current`-mode release commit does not run (null), the pull commit is skipped, `named` still commits', async () => {
     const head = (await git(['rev-parse', 'HEAD'], work)).trim();
     await git(['checkout', head], work);
-    writeConfigJson(work, { enabled: true });
+    writeConfigJson(work, {});
     const svc = new GitService(work, [work]);
 
     const res = await request(appFor(svc)).get('/api/git/status');
@@ -262,7 +262,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
     expect(await svc.commitPull({ name: 'v1' })).toEqual({ status: 'skipped' });
 
     await git(['branch', 'release-target', 'main'], work);
-    writeConfigJson(work, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
+    writeConfigJson(work, { commitTarget: { mode: 'named', branch: 'release-target' } });
     const named = await svc.commitOnRelease({ name: 'v1', description: 'd' });
     expect(named?.status).toBe('committed');
     expect(named?.branch).toBe('release-target');
@@ -303,13 +303,25 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
     expect(res.body).toEqual({ status: 'no-upstream', ahead: null, behind: null, message: null });
   });
 
-  it('[ac:ac-post-api-git-fetch-przy-config-git-en] POST /api/git/fetch with config.git.enabled === false → skipped', async () => {
+  it('[ac:ac-post-api-git-fetch-przy-config-git-en] POST /api/git/fetch is skipped only without a repository — a legacy git.enabled = false is ignored', async () => {
+    // 2.1.111 (M28): no switch — a legacy `git.enabled: false` loads and has no effect.
     writeConfigJson(work, { enabled: false });
-    const res = await request(appFor(new GitService(work, [work]))).post('/api/git/fetch');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await request(appFor(new GitService(work, [work]))).post('/api/git/fetch');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ status: 'fetched', ahead: 0, behind: 3, message: null });
+    } finally {
+      warn.mockRestore();
+    }
+
+    // No repository: skipped, nothing fetched.
+    const plain = path.join(base, 'plain');
+    fs.mkdirSync(plain);
+    writeConfigJson(plain, {});
+    const res = await request(appFor(new GitService(plain, [plain]))).post('/api/git/fetch');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: 'skipped', ahead: null, behind: null, message: null });
-    // Nothing was fetched.
-    expect((await git(['rev-list', '--count', 'main..origin/main'], work)).trim()).toBe('0');
   });
 
   it('[ac:ac-post-api-git-fetch-w-detached-head-zw] POST /api/git/fetch on a detached HEAD → skipped', async () => {
@@ -483,13 +495,13 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     return express().use(express.json()).use('/api/git', gitRouter(svc)).use(errorHandler);
   }
 
-  function writeConfig(enabled: boolean): void {
+  function writeConfig(): void {
     const dir = path.join(work, '.claude4spec');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(
       path.join(dir, 'config.json'),
       JSON.stringify(
-        { $schemaVersion: 4, name: 'test', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], git: { enabled } },
+        { $schemaVersion: 4, name: 'test', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], git: {} },
         null,
         2,
       ),
@@ -524,7 +536,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
   beforeEach(async () => {
     work = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-shadows-'));
     await initRepo(work);
-    writeConfig(true);
+    writeConfig();
     first = await commit({ 'pages/spec.md': '# spec v1\n', 'notes/outside.md': '# notes v1\n' }, 'first');
     await commit({ 'pages/other.md': '# other (main)\n' }, 'second');
   });
@@ -737,17 +749,15 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(ids((await request(appFor(service())).get('/api/git/shadows')).body)).toEqual([]);
   });
 
-  it('[entity:get-api-git-shadows] git off or no repository → 200 { shadows: [] }', async () => {
+  it('[entity:get-api-git-shadows] no repository → 200 { shadows: [] }', async () => {
     await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
-    writeConfig(false);
-    const off = await request(appFor(service())).get('/api/git/shadows');
-    expect(off.status).toBe(200);
-    expect(off.body).toEqual({ shadows: [] });
+    // Control: with the repository detected the shadow is listed.
+    expect(ids((await request(appFor(service())).get('/api/git/shadows')).body)).toEqual(['run-1/spec']);
 
     const noRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-shadows-norepo-'));
     try {
       fs.mkdirSync(path.join(noRepo, 'pages'));
-      writeConfigJson(noRepo, { enabled: true });
+      writeConfigJson(noRepo, {});
       const res = await request(appFor(new GitService(noRepo, [path.join(noRepo, 'pages')]))).get('/api/git/shadows');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ shadows: [] });
@@ -843,7 +853,7 @@ describe('GET /api/git/status + GET /api/git/branches — the settings card and 
     bare = path.join(base, 'remote.git');
     await pexec('git', ['init', '--bare', '-b', 'main', bare]);
     await initRepo(work);
-    writeConfigJson(work, { enabled: true });
+    writeConfigJson(work, {});
     fs.writeFileSync(path.join(work, 'page.md'), '# page v1\n');
     await git(['add', '-A'], work);
     await git(['commit', '-m', 'first'], work);
@@ -874,18 +884,23 @@ describe('GET /api/git/status + GET /api/git/branches — the settings card and 
     expect(res.body.lastFetchedAt).toBeNull();
   });
 
-  it('[entity:get-api-git-status] [entity:git-status-response] with the git master switch off GET /api/git/status still answers 200 with every field present', async () => {
+  it('[entity:get-api-git-status] [entity:git-status-response] with a legacy git.enabled = false GET /api/git/status answers as with no key — the switch is gone, ahead/behind are measured', async () => {
     writeConfigJson(work, { enabled: false });
-    const res = await request(appFor(new GitService(work, [work]))).get('/api/git/status');
-    expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(
-      ['ahead', 'behind', 'branch', 'detected', 'isDirty', 'lastFetchedAt', 'remoteUrl', 'rootPath'].sort(),
-    );
-    expect(typeof res.body.detected).toBe('boolean');
-    expect(typeof res.body.isDirty).toBe('boolean');
-    // ahead/behind need the master switch: `null` while it is off.
-    expect(res.body.ahead).toBeNull();
-    expect(res.body.behind).toBeNull();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await request(appFor(new GitService(work, [work]))).get('/api/git/status');
+      expect(res.status).toBe(200);
+      expect(Object.keys(res.body).sort()).toEqual(
+        ['ahead', 'behind', 'branch', 'detected', 'isDirty', 'lastFetchedAt', 'remoteUrl', 'rootPath'].sort(),
+      );
+      expect(res.body.detected).toBe(true);
+      expect(res.body.branch).toBe('main');
+      // 2.1.111 (M28): ahead/behind need only a detected repository with an upstream.
+      expect(res.body.ahead).toBe(0);
+      expect(res.body.behind).toBe(0);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('[entity:get-api-git-branches] [entity:git-branches-response] GET /api/git/branches → 200 { current, branches } with the current branch and the local branches only', async () => {
@@ -899,7 +914,7 @@ describe('GET /api/git/status + GET /api/git/branches — the settings card and 
     expect(res.body.branches.some((b: string) => b.startsWith('origin/'))).toBe(false);
   });
 
-  it('[entity:get-api-git-branches] [entity:git-branches-response] [ac:ac-get-api-git-branches-zwraca-current] on a branch → current + the local branches; detached HEAD → current null with a non-empty list; master switch off or no repository (listBranches() null) → current null with an empty list (always 200)', async () => {
+  it('[entity:get-api-git-branches] [entity:git-branches-response] [ac:ac-get-api-git-branches-zwraca-current] on a branch → current + the local branches; detached HEAD → current null with a non-empty list; a legacy git.enabled = false is ignored; only no repository → current null with an empty list (always 200)', async () => {
     const onBranch = await request(appFor(new GitService(work, [work]))).get('/api/git/branches');
     expect(onBranch.status).toBe(200);
     expect(onBranch.body.current).toBe('main');
@@ -912,14 +927,21 @@ describe('GET /api/git/status + GET /api/git/branches — the settings card and 
     expect(detached.body.current).toBeNull();
     expect([...detached.body.branches].sort()).toEqual(['feature', 'main']);
 
+    // 2.1.111 (M28 ja538czb): a legacy `git.enabled: false` has no effect.
     writeConfigJson(work, { enabled: false });
-    const off = await request(appFor(new GitService(work, [work]))).get('/api/git/branches');
-    expect(off.status).toBe(200);
-    expect(off.body).toEqual({ current: null, branches: [] });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const legacy = await request(appFor(new GitService(work, [work]))).get('/api/git/branches');
+      expect(legacy.status).toBe(200);
+      expect(legacy.body.current).toBeNull(); // still detached
+      expect([...legacy.body.branches].sort()).toEqual(['feature', 'main']);
+    } finally {
+      warn.mockRestore();
+    }
 
     const plain = path.join(base, 'plain');
     fs.mkdirSync(plain);
-    writeConfigJson(plain, { enabled: true });
+    writeConfigJson(plain, {});
     const noRepo = await request(appFor(new GitService(plain, [plain]))).get('/api/git/branches');
     expect(noRepo.status).toBe(200);
     expect(noRepo.body).toEqual({ current: null, branches: [] });
@@ -944,7 +966,7 @@ describe('GET /api/git/status — detection edge cases (2.1.49)', () => {
     base = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-detect-'));
     work = path.join(base, 'work');
     await initRepo(work);
-    writeConfigJson(work, { enabled: true });
+    writeConfigJson(work, {});
     fs.mkdirSync(path.join(work, 'pages'));
     fs.writeFileSync(path.join(work, 'seed.txt'), 'seed');
     await git(['add', 'seed.txt'], work);
@@ -984,7 +1006,7 @@ describe('GET /api/git/status — detection edge cases (2.1.49)', () => {
     // No repository at all (git present): the same answer.
     const plain = path.join(base, 'plain');
     fs.mkdirSync(path.join(plain, 'pages'), { recursive: true });
-    writeConfigJson(plain, { enabled: true });
+    writeConfigJson(plain, {});
     const noRepo = new GitService(plain, [path.join(plain, 'pages')]);
     await expect(noRepo.detect()).resolves.toMatchObject({ detected: false, rootPath: null });
     const res = await request(appFor(noRepo)).get('/api/git/status');

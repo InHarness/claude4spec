@@ -114,33 +114,35 @@ describe('bootstrapProject — system roots', () => {
     for (const dir of ['pages', 'docs/adr']) expect(fs.statSync(path.join(cwd, dir)).isDirectory()).toBe(true);
   });
 
-  it('[ac:ac-bootstrap-tworzy-aktualizuje-gitignore] with git disabled the managed .gitignore block lists the gitignore-flagged roots, then *.deprecated', () => {
+  it('[ac:ac-bootstrap-tworzy-aktualizuje-gitignore] [ac:ac-m28-blok-gitignore-tylko-deprecated] activating a fresh project writes a managed .gitignore block holding only *.deprecated', () => {
     boot();
     const text = fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8');
     const block = text.slice(text.indexOf('# claude4spec (auto-added)'), text.indexOf('# /claude4spec (auto-added)'));
-    expect(block.split('\n').slice(1).filter(Boolean)).toEqual([
-      '.claude4spec/plans/',
-      '.claude4spec/briefs/',
-      '.claude4spec/patches/',
-      '.claude4spec/releases/',
-      '*.deprecated',
-    ]);
-    expect(block).not.toContain('entities');
-    expect(block).not.toContain('config.json');
+    expect(block.split('\n').slice(1).filter(Boolean)).toEqual(['*.deprecated']);
+    for (const root of SYSTEM_ROOTS) expect(text).not.toContain(root.dir);
+    expect(text).not.toContain('config.json');
     expect(text).not.toContain('db.sqlite');
   });
 
-  it('[ac:ac-bootstrap-tworzy-aktualizuje-gitignore] with git disabled bootstrap updates an existing .gitignore — the user lines stay, the managed block is appended', () => {
+  it('[ac:ac-bootstrap-tworzy-aktualizuje-gitignore] activation appends the managed block to an existing .gitignore — the author lines stay first', () => {
     fs.writeFileSync(path.join(cwd, '.gitignore'), 'node_modules/\n');
     boot();
     const text = fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8');
-    expect(text.startsWith('node_modules/\n')).toBe(true);
-    const block = text.slice(text.indexOf('# claude4spec (auto-added)'), text.indexOf('# /claude4spec (auto-added)'));
-    for (const d of ['.claude4spec/plans/', '.claude4spec/briefs/', '.claude4spec/patches/', '.claude4spec/releases/', '*.deprecated']) {
-      expect(block).toContain(d);
-    }
-    expect(block).not.toContain('entities');
-    expect(block).not.toContain('config.json');
-    expect(text).not.toContain('db.sqlite');
+    expect(text).toBe('node_modules/\n\n# claude4spec (auto-added)\n*.deprecated\n# /claude4spec (auto-added)\n');
+  });
+
+  it('[ac:ac-m28-aktywacja-nie-usuwa-linii-gitignore] activation removes no line of an existing .gitignore — a managed block of an older version with root dirs included', () => {
+    const legacy =
+      'node_modules/\n\n# claude4spec (auto-added)\n.claude4spec/plans/\n.claude4spec/briefs/\n.claude4spec/patches/\n' +
+      '.claude4spec/releases/\n*.deprecated\n# /claude4spec (auto-added)\n\ndist/\n';
+    fs.writeFileSync(path.join(cwd, '.gitignore'), legacy);
+    boot();
+    expect(fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8')).toBe(legacy);
+  });
+
+  it('[ac:ac-gdy-gitignore-ignoruje-caly-katalog-c-2] a .gitignore ignoring the whole .claude4spec/ dir is left unchanged by activation', () => {
+    fs.writeFileSync(path.join(cwd, '.gitignore'), '.claude4spec/\n');
+    boot();
+    expect(fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8')).toBe('.claude4spec/\n');
   });
 });

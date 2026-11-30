@@ -331,8 +331,8 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
       .patch('/config')
       .send({ git: { commitTarget: { mode: 'named', branch: 'release' } } });
     expect(nested.status).toBe(200);
+    // 2.1.111 (M28): the response carries no `enabled` — the switch is gone.
     expect(nested.body.git).toEqual({
-      enabled: true,
       syncPushOnRelease: true,
       commitTarget: { mode: 'named', branch: 'release', template: null, base: null },
       switchAfterRelease: true,
@@ -342,7 +342,6 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
     const single = await request(app()).patch('/config').send({ git: { syncPushOnRelease: false } });
     expect(single.status).toBe(200);
     expect(single.body.git).toEqual({
-      enabled: true,
       syncPushOnRelease: false,
       commitTarget: { mode: 'named', branch: 'release', template: null, base: null },
       switchAfterRelease: true,
@@ -568,7 +567,6 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     });
     expect(body.remoteApiUrl).toBeNull();
     expect(body.git).toEqual({
-      enabled: false,
       syncPushOnRelease: false,
       commitTarget: { mode: 'current', branch: null, template: null, base: null },
       switchAfterRelease: false,

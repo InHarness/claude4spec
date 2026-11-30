@@ -376,7 +376,7 @@ export function backgroundBuild<T>(
  *     type mismatch throws, never an empty config);
  *  4. write a fresh file from the defaults (bootstrap key set only, onboarding
  *     open) when there was none — an existing file is never rewritten;
- *     the managed `.gitignore` block follows the roots;
+ *     the managed `.gitignore` block (`*.deprecated` only) is appended when missing;
  *  5. create the directory of every registry root;
  *  6. the welcome page, only once onboarding has closed.
  *
@@ -436,7 +436,14 @@ export function activateProjectDir(
   if (multiRoot) throw new Error(multiRoot);
 
   const rootRegistry = new RootRegistry(userRoots, { capabilities: type.capabilities });
-  ensureGitignore(cwd, { roots: rootRegistry.list(), gitEnabled: config.git.enabled });
+  // 2.1.111 (M28 `2qwi21mw`): the managed block is appended, never rewritten,
+  // and holds only `*.deprecated` — no root dir, no read of any config switch.
+  // Best-effort: a failed write is logged and never fails the activation.
+  try {
+    ensureGitignore(cwd);
+  } catch (err) {
+    console.error(`[bootstrap] ${cwd}: ensureGitignore failed:`, err);
+  }
   // 2.1.8 (M31 bootstrap): activation creates the directory of EVERY registry
   // root — the user roots (`kind: pages`) and the system roots, none of the
   // latter written to `config.json`. 2.1.9: which roots are system roots is the

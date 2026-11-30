@@ -407,13 +407,12 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     expect(delta.pages).toEqual([]);
   });
 
-  it('falls back to the SQL path when git.enabled is false, even if both releases have files committed', async () => {
+  it('falls back to the SQL path when no repository is detected, even if both releases have files', async () => {
     const pagesDir = path.join(dir, 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
-    fs.writeFileSync(
-      path.join(dir, '.claude4spec/config.json'),
-      JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2),
-    );
+    // M28: the gate is the detected repository, not `git.enabled` — drop the
+    // repository the beforeEach created, so the project lies outside any.
+    fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
     const { releaseService, releaseStore } = buildReleaseService(pagesDir);
 
     fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A v1');
@@ -439,8 +438,6 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       createdBy: 'user',
       roots: ['pages'],
     });
-    await git(['add', '.'], dir);
-    await git(['commit', '-m', 'both releases, git disabled'], dir);
 
     const delta = await releaseService.getReleaseDiff(
       Number(info1.lastInsertRowid),

@@ -512,16 +512,16 @@ describe('run_remote (M55)', () => {
     });
   });
 
-  it('ac-git-enabled-false-konczy-sie-git-unav: `git.enabled = false` ends with GIT_UNAVAILABLE', async () => {
-    const off = await makeRunRemoteFixture({ gitEnabled: false });
-    try {
-      off.hosts.push(host('a', url));
-      const err = await refusal(run(off.deps(), {}));
-      expect(err.code).toBe('GIT_UNAVAILABLE');
-      expect(stub.requests).toHaveLength(0);
-    } finally {
-      off.dispose();
-    }
+  // M28: `git.enabled` is no gate any more — git is unavailable when no
+  // repository is detected (`probeRepo()` gives null). The contract of the
+  // Run operation (ac-git-enabled-false-konczy-sie-git-unav) is rebuilt by
+  // brief-runs; here the refusal is pinned on the detected-repository gate.
+  it('ac-git-enabled-false-konczy-sie-git-unav: no detected repository ends with GIT_UNAVAILABLE', async () => {
+    const deps = fx.deps();
+    const noRepo = wrapGit(deps.git, { probeRepo: async () => null });
+    const err = await refusal(run({ ...deps, git: noRepo }, {}));
+    expect(err.code).toBe('GIT_UNAVAILABLE');
+    expect(stub.requests).toHaveLength(0);
   });
 
   it('ac-workspace-rejestrowy-konczy-sie-run-w: a registry workspace (no home) ends with RUN_WORKSPACE_WITHOUT_HOME', async () => {

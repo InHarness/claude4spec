@@ -150,14 +150,12 @@ describe('GitService.deleteShadowRefs (2.1.97)', () => {
     }
   });
 
-  it('[entity:git-service-contract] the gate: git off or no repository → skipped, detached HEAD → no-branch; nothing is deleted', async () => {
+  it('[entity:git-service-contract] the gate: no repository → skipped, detached HEAD → no-branch; nothing is deleted', async () => {
     const tip = await shadow('r1/work');
     const svc = new GitService(dir, [dir]);
 
+    // 2.1.111: a legacy git.enabled = false is ignored — the gate is the repository.
     writeConfigJson(dir, { enabled: false });
-    expect(await deleteUnderLock(svc, [{ id: 'r1/work', tipSha: tip }])).toEqual({ status: 'skipped' });
-
-    writeConfigJson(dir, { enabled: true });
     await git(['checkout', '-q', '--detach', 'HEAD'], dir);
     expect(await deleteUnderLock(svc, [{ id: 'r1/work', tipSha: tip }])).toEqual({ status: 'no-branch' });
 
@@ -166,7 +164,7 @@ describe('GitService.deleteShadowRefs (2.1.97)', () => {
 
     const noRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-norepo-'));
     try {
-      writeConfigJson(noRepo, { enabled: true });
+      writeConfigJson(noRepo, {});
       const outside = new GitService(noRepo, [noRepo]);
       const res = await outside.tryWithRepoLock((lock) =>
         outside.deleteShadowRefs([{ id: 'r1/work', tipSha: tip }], { root: noRepo, lock }),

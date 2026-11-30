@@ -1502,8 +1502,8 @@ async function buildInner(
       return source ? [{ source, dir: rootDirAbs(cwd, root), rootId: root.id }] : [];
     });
   // 2.1.89 (M28 mm4bidri / q0ez9vkq): `detect()` also probes the root of kind
-  // `sources` (present only with `code-root`), and without `pages` the
-  // `git.enabled` gate of the branch list and the checkout is skipped.
+  // `sources` (present only with `code-root`). 2.1.111 (M28): every gate of
+  // the service is a detected repository, with or without `pages`.
   const gitService = new GitService(
     cwd,
     pagesKindRootDirs,
@@ -1534,7 +1534,8 @@ async function buildInner(
   releaseService.setProjectId(projectId);
   // 2.1.106 (M56 pxj5amp1 → M31 t97gncju): the workspace's project records — the project whose
   // directory holds a previewed file outside the specification (its name from config.json, else its id).
-  // 2.1.110 (M56 vtilrlp4): with `git.enabled` (the peer's config) and the record's type — the
+  // 2.1.110 (M56 vtilrlp4): with whether the peer has git (its config loads and a repository is
+  // detected; M28: `git.enabled` is no gate) and the record's type — the
   // candidates of the set E of a Run shadow's plans.
   releaseService.setWorkspaceProjectDirs(() => {
     const ws = registry.getWorkspace(workspace.name) ?? workspace;

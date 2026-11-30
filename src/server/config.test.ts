@@ -8,6 +8,7 @@ import {
   loadOrCreateConfig,
   configPath,
   migrateConfigToV4,
+  migrateConfigToV3,
   validateRootDirs,
   parseRootsArray,
   builtinPagesRoot,
@@ -353,34 +354,56 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     expect(JSON.parse(fs.readFileSync(configPath(dir), 'utf8')).$schemaVersion).toBe(99);
   });
 
-  it('migrateConfigToV4 carries a legacy git.syncCommitOnRelease onto git.enabled', () => {
-    writeRaw({
-      $schemaVersion: 4,
-      name: 'X',
-      roots: [builtinPagesRoot('pages')],
-      git: { syncCommitOnRelease: true, syncPushOnRelease: false },
-    });
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      expect(migrateConfigToV4(dir).migrated).toBe(true);
-    } finally {
-      log.mockRestore();
-    }
-    const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8'));
-    expect(raw.git).toEqual({ enabled: true, syncPushOnRelease: false });
-    expect(readConfig(dir).git.enabled).toBe(true);
+  it('2.1.111: migrateConfigToV4 no longer carries a legacy git.syncCommitOnRelease onto git.enabled — the git branch is untouched', () => {
+    const text =
+      JSON.stringify(
+        { $schemaVersion: 4, name: 'X', roots: [builtinPagesRoot('pages')], git: { syncCommitOnRelease: true, syncPushOnRelease: false } },
+        null,
+        2,
+      ) + '\n';
+    fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
+    fs.writeFileSync(configPath(dir), text);
+    expect(migrateConfigToV4(dir).migrated).toBe(false);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+    expect(readConfig(dir).git).not.toHaveProperty('enabled');
   });
 
-  it('migrateConfigToV4 lets an explicit git.enabled win over the legacy flag', () => {
-    writeRaw({
-      $schemaVersion: 4,
-      name: 'X',
-      roots: [builtinPagesRoot('pages')],
-      git: { enabled: false, syncCommitOnRelease: true },
-    });
+  it('2.1.111: the v4 migration of a pre-v4 file never writes git.enabled', () => {
+    writeRaw({ $schemaVersion: 3, name: 'X', pagesDir: 'pages', git: { syncCommitOnRelease: true } });
     expect(migrateConfigToV4(dir).migrated).toBe(true);
     const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8'));
-    expect(raw.git).toEqual({ enabled: false });
+    expect(raw.git).not.toHaveProperty('enabled');
+  });
+
+  it('[ac:ac-m28-config-git-enabled-wczytuje-sie] a config.json carrying git.enabled loads without an error and the key has no effect', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const value of [true, false, 'yes']) {
+        writeRaw({ $schemaVersion: 4, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: value, syncPushOnRelease: true } });
+        const cfg = readConfig(dir);
+        expect(cfg.git).not.toHaveProperty('enabled');
+        expect(cfg.git.syncPushOnRelease).toBe(true);
+      }
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("'git.enabled' is no longer read"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-m28-config-git-enabled-nie-przepisany] reading and migrating a config.json carrying git.enabled does not rewrite it', () => {
+    const text =
+      JSON.stringify({ $schemaVersion: 4, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: true } }, null, 2) + '\n';
+    fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
+    fs.writeFileSync(configPath(dir), text);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      readConfig(dir);
+      expect(migrateConfigToV4(dir).migrated).toBe(false);
+      expect(migrateConfigToV3(dir).migrated).toBe(false);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
   });
 
   it('readConfig synthesizes the pages root from a legacy pagesDir (in-memory forward-compat)', () => {
@@ -664,8 +687,8 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
       disallowedPaths: [],
       disableDirectFilesystemAccess: true,
     });
+    // 2.1.111: no `enabled` — the git layer has no master switch.
     expect(cfg.git).toEqual({
-      enabled: false,
       syncPushOnRelease: false,
       commitTarget: { mode: 'current', branch: null, template: null, base: null },
       switchAfterRelease: false,
@@ -676,9 +699,9 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
   });
 
   it('merges a partial branch instead of replacing it', () => {
-    write({ git: { enabled: true } });
+    write({ git: { switchAfterRelease: true } });
     const cfg = readConfig(dir);
-    expect(cfg.git.enabled).toBe(true);
+    expect(cfg.git.switchAfterRelease).toBe(true);
     expect(cfg.git.syncPushOnRelease).toBe(false);
     expect(cfg.git.commitTarget.mode).toBe('current');
   });
@@ -739,7 +762,8 @@ describe('config — central default normalizer (C23, 0.2.8)', () => {
       const { config, created } = loadOrCreateConfig(fresh);
       expect(created).toBe(true);
       // Normalized in memory…
-      expect(config.git.enabled).toBe(false);
+      expect(config.git.syncPushOnRelease).toBe(false);
+      expect(config.git).not.toHaveProperty('enabled');
       expect(config.agent.claudeUsePreset).toBe(false);
       // …absent on disk.
       const onDisk = JSON.parse(fs.readFileSync(configPath(fresh), 'utf8')) as Record<string, unknown>;

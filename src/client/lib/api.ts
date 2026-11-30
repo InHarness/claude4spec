@@ -282,7 +282,11 @@ export interface ConfigResponse {
    * (where a release commit lands) and `switchAfterRelease`.
    */
   git: {
-    enabled: boolean;
+    /**
+     * @deprecated 2.1.111 (M28): the server no longer sends it — git sync has
+     * no switch, a detected repository is the gate.
+     */
+    enabled?: boolean;
     syncPushOnRelease: boolean;
     commitTarget: {
       mode: 'current' | 'named' | 'new';

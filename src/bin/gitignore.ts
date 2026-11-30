@@ -1,133 +1,77 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { KIND_DECLARATIONS, SYSTEM_ROOTS, type RegistryRoot } from '../shared/root-kinds.js';
+
+const MARKER_START = '# claude4spec (auto-added)';
+const MARKER_END = '# /claude4spec (auto-added)';
 
 type PatternSpec = {
   canonical: string;
   equivalents: readonly string[];
 };
 
-export interface EnsureGitignoreOpts {
-  /**
-   * 2.1.8: the root registry. The managed block lists the dir of every root
-   * whose kind carries the `gitignore` flag. Default: the system roots (user
-   * roots are of kind `pages`, which never carries the flag).
-   */
-  roots?: readonly RegistryRoot[];
-  /**
-   * 0.1.118: the git master switch. `false` (default) ⇒ the `gitignore`-flagged
-   * roots stay local-only (ignored). `true` ⇒ `ensureGitignore` OMITS them, so
-   * they are committed and shared with the team.
-   */
-  gitEnabled?: boolean;
-}
+/**
+ * Lines of the author's own that already cover the whole `.claude4spec/` dir.
+ * 2.1.111 (M28 `2qwi21mw`): such a broad ignore counts as covering the managed
+ * block, so nothing is appended — the fix of that ignore (entities, plans and
+ * release metadata fall out of git) belongs to the author of the repository.
+ */
+const BROAD_DOTFOLDER_IGNORES: readonly string[] = [
+  '.claude4spec',
+  '.claude4spec/',
+  '/.claude4spec',
+  '/.claude4spec/',
+  '.claude4spec/*',
+  '.claude4spec/**',
+  '/.claude4spec/*',
+  '/.claude4spec/**',
+];
 
-const MARKER_START = '# claude4spec (auto-added)';
-const MARKER_END = '# /claude4spec (auto-added)';
-
-// M33 phase 2: the derived SQLite moved to the workspace slot
-// (`~/.claude4spec/<ws>/<id>/db.sqlite`, M31), so `db.sqlite*` is no longer
-// emitted here. `.claude4spec/plugins/` is intentionally NOT ignored — committed
-// plugins must travel with the repo (like `entities/`). 0.2.93: the
-// `.claude4spec/mcp.json` entry is gone with the file itself — the MCP config is
-// served on demand, so nothing is written there to ignore. Always present
-// regardless of the git master switch.
-const STATIC_PATTERNS: readonly PatternSpec[] = [
+/**
+ * 2.1.111 (M28 `2qwi21mw`): the managed block holds exactly one pattern —
+ * `*.deprecated`. Root dirs are no longer written (briefs, patches, plans and
+ * release metadata are committed like the rest of the text), and the
+ * `gitignore` flag of the root kinds is no longer read. `config.json`, the
+ * entities, the tags and `.claude4spec/plugins/` stay visible to git; the
+ * derived SQLite lives in the workspace slot (M31), so no `db.sqlite*` either.
+ * A pattern without a leading slash matches at any depth, so it works when the
+ * dotfolder does not sit at the repository root.
+ */
+const PATTERNS: readonly PatternSpec[] = [
   {
     canonical: '*.deprecated',
-    equivalents: ['*.deprecated', '*.deprecated/'],
+    equivalents: ['*.deprecated', '*.deprecated/', ...BROAD_DOTFOLDER_IGNORES],
   },
 ];
 
-function dirPatternSpec(dir: string): PatternSpec {
-  const withSlash = dir.endsWith('/') ? dir : `${dir}/`;
-  return {
-    canonical: withSlash,
-    // A broad existing ignore of the whole `.claude4spec/` dir already covers
-    // the system roots under `.claude4spec/` (briefs, patches, releases, ...) — never append a
-    // redundant line.
-    equivalents: [withSlash, dir, '.claude4spec/', '.claude4spec'],
-  };
-}
-
 /**
- * 0.1.118 / 2.1.8: the dirs of the registry roots whose kind carries the
- * `gitignore` flag (plans, briefs, patches, releases) are ignored ONLY when the
- * git master switch is off (the default) — local-only, per-solo-dev. When on,
- * they are committed and shared with the team (see `GitService`'s staging
- * scope), so this returns [] and the managed block omits them. The entities
- * root never carries the flag: it is always committed.
- */
-function dynamicPatterns(opts: Required<EnsureGitignoreOpts>): PatternSpec[] {
-  if (opts.gitEnabled) return [];
-  return opts.roots.filter((r) => KIND_DECLARATIONS[r.kind].flags.gitignore).map((r) => dirPatternSpec(r.dir));
-}
-
-/** Trim leading AND trailing blank lines from a line array, in place semantics via slice. */
-function trimBlankEdges(lines: string[]): string[] {
-  let start = 0;
-  let end = lines.length;
-  while (start < end && lines[start]!.trim() === '') start++;
-  while (end > start && lines[end - 1]!.trim() === '') end--;
-  return lines.slice(start, end);
-}
-
-/**
- * Idempotent, additive-AND-subtractive sync of the `.gitignore` managed block
- * (delimited by `# claude4spec (auto-added)` / `# /claude4spec (auto-added)`
- * marker lines). Recomputes the desired pattern set on every call and
- * regenerates ONLY that block, so a pattern that stops applying (e.g.
- * `git.enabled` flips true) is REMOVED, not just never re-added — the
- * "removal path" a strictly-additive design can't express. Content the user
- * placed BEFORE the start marker (preamble) or AFTER the end marker
- * (postamble) is preserved verbatim across regeneration — the end marker
- * exists specifically so a user's own rules appended below our block (a
- * natural place to add new ignores) survive every `PATCH /api/config` that
- * touches `git`. A file written before
- * this end-marker existed has no postamble to recover on its first rewrite
- * under this version (nothing to disambiguate it from), but every rewrite
- * from here on carries the marker forward and stays lossless. A pattern
- * already covered by an equivalent line in the PREAMBLE (genuine user
- * content) is skipped; the old managed block itself is never treated as
- * "already covered" — it's wholesale replaced every call.
+ * 2.1.111 (M28 `2qwi21mw`): additive-only sync of the `.gitignore` managed
+ * block, run at project activation. Every pattern of {@link PATTERNS} that no
+ * existing line covers (the line itself, an equivalent, or a broad ignore of
+ * the whole `.claude4spec/` dir) is appended at the END of the file, under the
+ * `# claude4spec (auto-added)` comment. Nothing already in the file is ever
+ * rewritten, reordered or removed — including the lines an older version wrote
+ * into its own managed block (e.g. the root dirs of the former «git off»
+ * path): they stay until the author deletes them.
  *
- * Called once at bootstrap AND (0.1.118) again whenever `PATCH /api/config`
- * touches the `git` branch (2.1.8: a `roots[]` save never changes the block), so an existing project's `.gitignore` stays in
- * sync without a restart. Best-effort by convention — callers should not let
- * a write failure here fail the caller's own request.
+ * Idempotent: a file that already covers every pattern is not touched (no
+ * mtime churn). Best-effort by convention — the caller logs a failure and
+ * never lets it fail the activation.
  */
-export function ensureGitignore(cwd: string, opts: EnsureGitignoreOpts = {}): void {
-  const resolved: Required<EnsureGitignoreOpts> = {
-    roots: opts.roots ?? SYSTEM_ROOTS,
-    gitEnabled: opts.gitEnabled ?? false,
-  };
-
+export function ensureGitignore(cwd: string): void {
   const file = path.join(cwd, '.gitignore');
   const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  const rawLines = existing.split('\n');
+  const present = new Set(existing.split(/\r?\n/).map((l) => l.trim()));
 
-  const startIdx = rawLines.findIndex((l) => l.trim() === MARKER_START);
-  const preambleLines = trimBlankEdges(startIdx === -1 ? rawLines : rawLines.slice(0, startIdx));
-  const preambleLineSet = new Set(preambleLines.map((l) => l.trim()));
+  const missing = PATTERNS.filter((spec) => !spec.equivalents.some((p) => present.has(p))).map((spec) => spec.canonical);
+  if (missing.length === 0) return;
 
-  let postambleLines: string[] = [];
-  if (startIdx !== -1) {
-    const endIdx = rawLines.findIndex((l, i) => i > startIdx && l.trim() === MARKER_END);
-    if (endIdx !== -1) postambleLines = trimBlankEdges(rawLines.slice(endIdx + 1));
+  const block = `${MARKER_START}\n${missing.join('\n')}\n${MARKER_END}\n`;
+  let prefix = '';
+  if (existing.trim() !== '') {
+    prefix = existing.endsWith('\n') ? '\n' : '\n\n';
+  } else if (existing !== '') {
+    // A file of blank lines only: keep it as is and start the block on a fresh line.
+    prefix = existing.endsWith('\n') ? '' : '\n';
   }
-
-  const allPatterns = [...dynamicPatterns(resolved), ...STATIC_PATTERNS];
-  const desired = allPatterns
-    .filter((spec) => !spec.equivalents.some((p) => preambleLineSet.has(p)))
-    .map((spec) => spec.canonical);
-
-  const sections: string[] = [];
-  if (preambleLines.length > 0) sections.push(preambleLines.join('\n'));
-  if (desired.length > 0) sections.push(`${MARKER_START}\n${desired.join('\n')}\n${MARKER_END}`);
-  if (postambleLines.length > 0) sections.push(postambleLines.join('\n'));
-
-  const next = sections.length > 0 ? `${sections.join('\n\n')}\n` : '';
-
-  if (next === existing) return; // no-op — avoid needless mtime churn on every PATCH
-  fs.writeFileSync(file, next, 'utf8');
+  fs.appendFileSync(file, `${prefix}${block}`, 'utf8');
 }

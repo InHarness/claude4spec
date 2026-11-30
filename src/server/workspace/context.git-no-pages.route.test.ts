@@ -1,8 +1,9 @@
 /**
  * 2.1.89 (M28 1svflc6b / ja538czb, L19 q0ez9vkq) — on a real project context
  * of a type without `pages`, `GET /git/branches` and `POST /git/checkout` work
- * with `git.enabled = false` once a repository is detected; a `spec` control
- * keeps them behind `git.enabled`. No host type lacks `pages` in this window,
+ * once a repository is detected. 2.1.111 (M28): the `git.enabled` switch is
+ * gone — a `spec` project (with `pages`) in a detected repository lists and
+ * switches the same way. No host type lacks `pages` in this window,
  * so the host's entries are extended through their module seam (as in
  * `context.pages-capability.route.test.ts`).
  *
@@ -63,7 +64,7 @@ describe('the branch switch on a project context without `pages` (2.1.89)', () =
     vi.resetModules();
   });
 
-  it('[goal:git-multi-root] without `pages`, git.enabled false: GET /git/status detects the repository, GET /git/branches lists the local branches and POST /git/checkout switches; with `pages` both stay behind git.enabled', async () => {
+  it('[goal:git-core] with or without `pages`: GET /git/status detects the repository, GET /git/branches lists the local branches and POST /git/checkout switches — a detected repository is the whole gate', async () => {
     const status = await request(none.app).get(`${none.baseUrl}/git/status`);
     expect(status.body.detected).toBe(true);
 
@@ -73,10 +74,13 @@ describe('the branch switch on a project context without `pages` (2.1.89)', () =
     const switched = await request(none.app).post(`${none.baseUrl}/git/checkout`).send({ branch: 'feature' });
     expect(switched.body).toMatchObject({ status: 'switched', branch: 'feature' });
 
-    // Control: the `spec` type (with `pages`), git.enabled false by default.
+    // The `spec` type (with `pages`): no switch to turn on — the detected
+    // repository alone lets the list and the checkout through.
+    const specStatus = await request(spec.app).get(`${spec.baseUrl}/git/status`);
+    expect(specStatus.body.detected).toBe(true);
     const specBranches = await request(spec.app).get(`${spec.baseUrl}/git/branches`);
-    expect(specBranches.body).toEqual({ current: null, branches: [] });
-    const skipped = await request(spec.app).post(`${spec.baseUrl}/git/checkout`).send({ branch: 'feature' });
-    expect(skipped.body.status).toBe('skipped');
+    expect(specBranches.body).toEqual({ current: 'main', branches: ['feature', 'main'] });
+    const specSwitched = await request(spec.app).post(`${spec.baseUrl}/git/checkout`).send({ branch: 'feature' });
+    expect(specSwitched.body).toMatchObject({ status: 'switched', branch: 'feature' });
   });
 });

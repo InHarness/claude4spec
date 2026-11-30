@@ -445,13 +445,21 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     });
 
     it('[entity:get-run] git unavailable on the record path refuses GIT_UNAVAILABLE rather than claiming the Run is unknown', async () => {
-      const off = await makeRunRemoteFixture({ gitEnabled: false });
-      try {
-        expect((await refusal(getRun(off.readDeps(), { runId: RUN }))).code).toBe('GIT_UNAVAILABLE');
-        expect((await refusal(cancelRun(off.readDeps(), { runId: RUN }))).code).toBe('GIT_UNAVAILABLE');
-      } finally {
-        off.dispose();
-      }
+      // M28: git is unavailable when no repository is detected (`probeRepo()` gives null);
+      // the legacy `git.enabled` is no gate.
+      const base = fx.readDeps();
+      const noRepo: RunReadDeps = {
+        ...base,
+        git: {
+          probeRepo: async () => null,
+          fetch: () => base.git.fetch(),
+          workspaceHomePath: (h) => base.git.workspaceHomePath(h),
+          showFile: (s, a, r) => base.git.showFile(s, a, r),
+          isAncestorOfHead: (s) => base.git.isAncestorOfHead(s),
+        },
+      };
+      expect((await refusal(getRun(noRepo, { runId: RUN }))).code).toBe('GIT_UNAVAILABLE');
+      expect((await refusal(cancelRun(noRepo, { runId: RUN }))).code).toBe('GIT_UNAVAILABLE');
     });
   });
   describe('continuation Runs (2.1.68: resultSha, parentRunId, supersededBy, parent reasons)', () => {

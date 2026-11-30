@@ -224,21 +224,17 @@ export function normalizeSkillConfig(c: Pick<Config, 'skill'>): NormalizedSkillC
 
 export interface GitSyncConfig {
   /**
-   * 0.1.118: master switch for the entire git layer. Absent/missing ⇒ `false`
-   * (opt-in). When `false`, ALL git operations no-op — the release entries
-   * (`commitOnRelease`, `pushOnRelease`) answer `null`, the rest
-   * `status: 'skipped'`; `detect()` may still run.
-   *
-   * 0.1.124: `enabled` alone now also gates commit-on-release/commit-on-pull —
-   * the separate `syncCommitOnRelease` sub-toggle was removed (there is no
-   * longer a "git on, but doesn't commit" state). 0.2.8: a `config.json` still
-   * carrying `syncCommitOnRelease` is no longer silently dropped — the v4
-   * migration maps `true` onto `enabled` (see {@link migrateConfigToV4}), so a
-   * project that had commit-on-release keeps it after upgrading.
+   * @deprecated 2.1.111 (M28 `vlxf9jw8`): the retired master switch. A
+   * `config.json` carrying `git.enabled` loads without an error (whatever its
+   * value), the key has no effect, a warning is logged and the file is not
+   * rewritten. `readConfig` NEVER populates this field — the gate of every git
+   * operation is the detected repository (`GitService.detect()`), not a switch.
+   * Kept on the type only so consumers not yet migrated off it still compile;
+   * it always reads `undefined`.
    */
   enabled?: boolean;
   /**
-   * 2.1.55 (M28 dj6r1sam): when on (and `enabled`), creating a release
+   * 2.1.55 (M28 dj6r1sam): when on (and a repository is detected), creating a release
    * best-effort `git push`es the branch its release commit landed on. Renamed
    * from `syncPushOnPush` WITHOUT a migration: a legacy `syncPushOnPush` in
    * `config.json` is an unknown key — ignored on read, dropped by the next write.
@@ -347,7 +343,6 @@ export interface NormalizedGitCommitTargetConfig {
 }
 
 export interface NormalizedGitSyncConfig {
-  enabled: boolean;
   syncPushOnRelease: boolean;
   commitTarget: NormalizedGitCommitTargetConfig;
   switchAfterRelease: boolean;
@@ -370,7 +365,7 @@ export interface NormalizedAgentConfig {
 /**
  * 0.2.8 (C23): the shape `readConfig` GUARANTEES. Every nested branch that
  * `defaults()` covers is present with a real value, so consumers read
- * `config.git.enabled` / `config.agent.claudeUsePreset` directly — never
+ * `config.git.syncPushOnRelease` / `config.agent.claudeUsePreset` directly — never
  * `?? false` / `?? true` at the point of use. Applying those defaults is the
  * job of exactly one function ({@link normalizeConfig}); `defaults()` remains
  * the only source of the VALUES.
@@ -482,9 +477,9 @@ export function defaults(cwd: string): NormalizedConfig {
       // wprost, bez `?? true` rozsianego po call-siteach.
       disableDirectFilesystemAccess: true,
     },
-    // M28/0.1.118/0.1.125: git layer off unless opted in; commits land on HEAD.
+    // M28/0.1.125: commits land on HEAD. 2.1.111: no master switch — the gate
+    // of the git layer is the detected repository.
     git: {
-      enabled: false,
       syncPushOnRelease: false,
       commitTarget: { mode: 'current', branch: null, template: null, base: null },
       switchAfterRelease: false,
@@ -989,17 +984,11 @@ function validate(raw: unknown): Partial<Config> {
     }
     const git: GitSyncConfig = {};
     const gr = g as Record<string, unknown>;
-    if ('enabled' in gr) {
-      if (typeof gr.enabled !== 'boolean') {
-        throw typeError('git.enabled', 'boolean', gr.enabled);
-      }
-      git.enabled = gr.enabled;
-    }
+    // 2.1.111 (M28 `vlxf9jw8`): `enabled` — the retired master switch — is
+    // ignored whatever its value: never an error, never copied into `git`
+    // (`readValidatedFile` logs the warning; the file is not rewritten).
     // 0.1.124: `syncCommitOnRelease` is no longer a field — it is not copied
-    // into `git` here, and not an error either. Carrying it over to `enabled`
-    // is the v4 migration's job (`migrateConfigToV4`), which runs at project
-    // activation; this function must stay tolerant since it also runs on every
-    // boot, including on files the migration has not reached yet.
+    // into `git` here, and not an error either.
     // 2.1.55: `syncPushOnPush` was renamed to `syncPushOnRelease` with no
     // migration — the old key is not copied, so it is an unknown key.
     if ('syncPushOnRelease' in gr) {
@@ -1195,6 +1184,25 @@ function warnLegacyDirKeys(cwd: string, raw: Record<string, unknown>): void {
   }
 }
 
+/** `cwd`s already warned about a legacy `git.enabled` — `readConfig` runs per agent turn. */
+const WARNED_LEGACY_GIT_ENABLED = new Set<string>();
+
+/**
+ * 2.1.111 (M28 `vlxf9jw8`): the only trace a legacy `git.enabled` leaves — a
+ * log warning, once per project directory. The key has no effect and the file
+ * is not rewritten.
+ */
+function warnLegacyGitEnabled(cwd: string, raw: Record<string, unknown>): void {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const git = raw.git;
+  if (git === null || typeof git !== 'object' || Array.isArray(git) || !('enabled' in git)) return;
+  if (WARNED_LEGACY_GIT_ENABLED.has(cwd)) return;
+  WARNED_LEGACY_GIT_ENABLED.add(cwd);
+  console.warn(
+    `[config] ${cwd}: 'git.enabled' is no longer read — git sync has no switch; every git operation runs when a repository is detected`,
+  );
+}
+
 /**
  * Pure disk read configu — bez side-effectow (mkdir/atomic write/CLI merge).
  * Uzywany przez SkillResolver per query, zeby edycja config.json miedzy turami
@@ -1289,6 +1297,7 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   // validated, never in the normalized view); the file keeps it.
   const loaded = validate(withoutInactiveKeys(parsed));
   warnLegacyDirKeys(cwd, parsed as Record<string, unknown>);
+  warnLegacyGitEnabled(cwd, parsed as Record<string, unknown>);
   // Auto-bump older schemas in memory (v1→v2: `entities` undefined = all
   // plugins active; v2→v3: stale port/mode ignored; v3→v4: legacy pagesDir →
   // pages root). Physical rewrite happens in migrateConfigToV3/V4 (activation
@@ -1438,18 +1447,19 @@ function rewriteToV3(raw: Record<string, unknown>, carried: MigrateV3Result['car
 
 /**
  * The v4 rewrite of `raw`, in place: `pagesDir` → the built-in `pages` root,
- * `git.syncCommitOnRelease` → `git.enabled`, `$schemaVersion` 4. `changed` is
- * `false` (nothing touched) when nothing needed changing; `gitCarried` says the
- * legacy git flag turned git sync ON (the caller says it out loud).
+ * `$schemaVersion` 4. `changed` is `false` (nothing touched) when nothing
+ * needed changing. 2.1.111 (M28 `vlxf9jw8`): the `git` branch is never
+ * touched — `git.enabled` is neither written nor removed, and a legacy
+ * `git.syncCommitOnRelease` is an unknown key like any other.
  */
-function rewriteToV4(raw: Record<string, unknown>, opts: MigrateV4Options = {}): { changed: boolean; gitCarried: boolean } {
+function rewriteToV4(raw: Record<string, unknown>, opts: MigrateV4Options = {}): { changed: boolean } {
   const pages = opts.pages ?? true;
   // A file from a NEWER claude4spec is not ours to touch. Repairing it would
   // mean re-adding fields that version deliberately dropped and stamping
   // `$schemaVersion` back down to 4 — a silent downgrade. Hand it to readConfig,
   // which refuses it with "schema version N not supported" and leaves it intact.
   if (typeof raw.$schemaVersion === 'number' && raw.$schemaVersion > CURRENT_SCHEMA_VERSION) {
-    return { changed: false, gitCarried: false };
+    return { changed: false };
   }
 
   // 2.1.89 (M61 `2zv0u219`): a project without the `pages` capability has no
@@ -1461,7 +1471,6 @@ function rewriteToV4(raw: Record<string, unknown>, opts: MigrateV4Options = {}):
     !('pagesDir' in raw);
 
   let changed = false;
-  let gitCarried = false;
 
   // Map legacy pagesDir → built-in pages root. Preserve an existing `roots[]` if
   // one is somehow already present (defensive); otherwise synthesize from pagesDir.
@@ -1475,24 +1484,9 @@ function rewriteToV4(raw: Record<string, unknown>, opts: MigrateV4Options = {}):
     changed = true;
   }
 
-  // `git.syncCommitOnRelease` (removed in 0.1.124) becomes the `git.enabled`
-  // master toggle, which alone activates commit-on-release. Only a config that
-  // has not yet stated `enabled` is mapped — an explicit value always wins.
-  if (raw.git !== null && typeof raw.git === 'object' && !Array.isArray(raw.git)) {
-    const git = raw.git as Record<string, unknown>;
-    if ('syncCommitOnRelease' in git) {
-      if (!('enabled' in git) && git.syncCommitOnRelease === true) {
-        git.enabled = true;
-        gitCarried = true;
-      }
-      delete git.syncCommitOnRelease;
-      changed = true;
-    }
-  }
-
-  if (alreadyV4 && !changed) return { changed: false, gitCarried };
+  if (alreadyV4 && !changed) return { changed: false };
   raw.$schemaVersion = 4;
-  return { changed: true, gitCarried };
+  return { changed: true };
 }
 
 /**
@@ -1530,11 +1524,12 @@ export interface MigrateV4Options {
  * root (with default props), deletes `pagesDir`, and bumps `$schemaVersion` to 4.
  * (2.1.8: the former `briefsDir`/`patchesDir`/`entitiesDir` keys are gone — unknown fields, never touched.)
  *
- * 0.2.8 adds a repair that must run even on an ALREADY-v4 file:
- * `git.syncCommitOnRelease` → `git.enabled`. (2.1.8: `roots[]` entries are no
- * longer materialized — four fields, complete or invalid; legacy per-root
- * flags are unknown fields and stay in the file untouched.) Atomic write;
- * no-op when nothing needed changing.
+ * 2.1.111 (M28 `vlxf9jw8`): the former 0.2.8 repair `git.syncCommitOnRelease`
+ * → `git.enabled` is gone — the migration never writes `git.enabled` and never
+ * touches the `git` branch. (2.1.8: `roots[]` entries are no longer
+ * materialized — four fields, complete or invalid; legacy per-root flags are
+ * unknown fields and stay in the file untouched.) Atomic write; no-op when
+ * nothing needed changing.
  */
 export function migrateConfigToV4(
   cwd: string,
@@ -1542,7 +1537,7 @@ export function migrateConfigToV4(
 ): { config: NormalizedConfig; migrated: boolean } {
   const raw = readRawConfigObject(cwd);
   if (raw === null) return { config: readConfig(cwd), migrated: false };
-  const { changed, gitCarried } = rewriteToV4(raw, opts);
+  const { changed } = rewriteToV4(raw, opts);
   if (!changed) return { config: readConfig(cwd), migrated: false };
   // Validate BEFORE writing. A file this migration cannot fully repair (missing
   // `id`, a duplicate root `id`, …) fails to load either way — but it must fail
@@ -1550,15 +1545,6 @@ export function migrateConfigToV4(
   // repo a partial rewrite is a dirty tree the next auto-commit would sweep up.
   assertMigratable(raw);
   atomicWrite(configPath(cwd), JSON.stringify(raw, null, 2) + '\n');
-  if (gitCarried) {
-    // Say it out loud. `enabled` is the master switch, so restoring the
-    // pre-0.1.118 intent also re-arms commit-on-pull and stops `.gitignore`
-    // ignoring the artifact dirs. A user who has since come to rely on git
-    // being off must be able to see WHY their repo started taking commits.
-    console.log(
-      `[config] ${cwd}: legacy git.syncCommitOnRelease carried onto git.enabled — git sync is ON for this project (set "git": { "enabled": false } to turn it back off)`,
-    );
-  }
   return { config: readConfig(cwd), migrated: true };
 }
 
@@ -1646,7 +1632,7 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   }
   atomicWrite(file, JSON.stringify(merged, null, 2) + '\n');
   // Return the NORMALIZED view of what was just persisted — callers read
-  // `updated.git.enabled` & co. directly (no `??` at the point of use).
+  // `updated.git.syncPushOnRelease` & co. directly (no `??` at the point of use).
   return normalizeConfig(merged, defaults(cwd));
 }
 

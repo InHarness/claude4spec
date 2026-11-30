@@ -51,21 +51,41 @@ describe('GitService — 0.1.118 read-only methods', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  describe('gated on config.git.enabled', () => {
-    it('[ac:ac-gitservice-wystawia-resolvereleasecommit] resolveReleaseCommit/diffRefs/statusAheadBehind all return null when git.enabled is false', async () => {
+  describe('gated on a detected repository (2.1.111)', () => {
+    it('[ac:ac-gitservice-wystawia-resolvereleasecommit] a legacy git.enabled = false is ignored — with a detected repository the reads run', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: false });
+      fs.writeFileSync(path.join(dir, 'foo.md'), 'foo');
+      await git(['add', 'foo.md'], dir);
+      await git(['commit', '-m', 'foo'], dir);
       const svc = new GitService(dir, [dir]);
 
-      expect(await svc.resolveReleaseCommit(path.join(dir, 'foo.json'))).toBeNull();
-      expect(await svc.diffRefs('HEAD~1', 'HEAD', [dir])).toBeNull();
-      expect(await svc.statusAheadBehind()).toBeNull();
-      expect(await svc.showFile('HEAD', path.join(dir, 'foo.md'))).toBeNull();
+      expect(await svc.statusAheadBehind()).toEqual({ branch: 'main', isDirty: true, ahead: null, behind: null });
+      expect(await svc.showFile('HEAD', path.join(dir, 'foo.md'))).toBe('foo');
     });
 
-    it('all three return null (not throw) when git.enabled is true but no repo exists', async () => {
+    it('[ac:ac-m28-isinsideworktree-falsz-poza-repo] isInsideWorktree is false outside any repository (also a missing dir), never a throw; true inside one', async () => {
+      const svc = new GitService(dir, [dir]);
+      expect(await svc.isInsideWorktree(dir)).toBe(false);
+      expect(await svc.isInsideWorktree(path.join(dir, 'does-not-exist'))).toBe(false);
+      await initRepo(dir);
+      fs.mkdirSync(path.join(dir, 'sub'));
+      expect(await svc.isInsideWorktree(dir)).toBe(true);
+      expect(await svc.isInsideWorktree(path.join(dir, 'sub'))).toBe(true);
+    });
+
+    it('[section:mm4bidri] detect() needs the project dir itself inside a worktree, not only a root', async () => {
+      const repo = path.join(dir, 'repo');
+      await initRepo(repo);
+      const project = path.join(dir, 'project');
+      fs.mkdirSync(project);
+      expect((await new GitService(project, [repo]).detect()).detected).toBe(false);
+      expect((await new GitService(repo, [repo]).detect()).detected).toBe(true);
+    });
+
+    it('all return null (not throw) when no repo exists', async () => {
       fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, { enabled: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
 
       expect(await svc.resolveReleaseCommit(path.join(dir, 'foo.json'))).toBeNull();
@@ -330,7 +350,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(diff!.files.some((f) => f.path.includes('\\') || f.path.includes('"'))).toBe(false);
     });
 
-    it('[section:m28aug01] statusAheadBehind on detached HEAD is not null (null only without a repo or with the master switch off): branch null, nothing to compare ahead/behind against', async () => {
+    it('[section:m28aug01] statusAheadBehind on detached HEAD is not null (null only without a repo): branch null, nothing to compare ahead/behind against', async () => {
       const svc = new GitService(dir, [dir]);
       fs.writeFileSync(path.join(dir, 'x.txt'), 'x');
       await git(['add', '.'], dir);
@@ -342,18 +362,18 @@ describe('GitService — 0.1.118 read-only methods', () => {
     });
   });
 
-  describe('commitOnRelease gating (0.1.118 master switch)', () => {
-    it('commitOnRelease returns null when enabled is false', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: false });
+  describe('commitOnRelease gating (2.1.111: a detected repository)', () => {
+    it('[ac:ac-m28-commitonrelease-null-bez-repo] commitOnRelease returns null without a detected repository', async () => {
+      fs.mkdirSync(dir, { recursive: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       const result = await svc.commitOnRelease({ name: 'v1', description: 'desc' });
       expect(result).toBeNull();
     });
 
-    it('commitOnRelease proceeds when enabled is true (0.1.124: enabled alone is the gate, no separate sub-toggle)', async () => {
+    it('commitOnRelease proceeds with a detected repository, a legacy git.enabled = false ignored', async () => {
       await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
+      writeConfigJson(dir, { enabled: false });
       // detect()'s branch probe (`rev-parse --abbrev-ref HEAD`) fails on an
       // unborn branch (zero commits) — seed an initial commit first, same as
       // the other detect()-dependent tests above.
@@ -515,16 +535,16 @@ describe('GitService — 0.1.118 read-only methods', () => {
   });
 
   describe('commitPull (0.1.124)', () => {
-    it('returns skipped when enabled is false', async () => {
+    it('[ac:ac-przy-config-git-enabled-false-commitp] returns skipped (never null) without a named branch — an unborn HEAD', async () => {
       await initRepo(dir);
-      writeConfigJson(dir, { enabled: false });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       expect(await svc.commitPull({ name: 'v2' })).toEqual({ status: 'skipped' });
     });
 
-    it('returns skipped when enabled but no repo exists', async () => {
+    it('[ac:ac-przy-config-git-enabled-false-commitp] returns skipped (never null) when no repo exists', async () => {
       fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, { enabled: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       expect(await svc.commitPull({ name: 'v2' })).toEqual({ status: 'skipped' });
     });
@@ -616,9 +636,9 @@ describe('GitService — 0.1.118 read-only methods', () => {
   });
 
   describe('isAncestorOfHead (0.1.124)', () => {
-    it('returns false when enabled is false', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: false });
+    it('returns false without a repository', async () => {
+      fs.mkdirSync(dir, { recursive: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       expect(await svc.isAncestorOfHead('HEAD')).toBe(false);
     });
@@ -669,25 +689,28 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(byPath.get('b.md')).toBe('A');
     });
 
-    it('returns null when git.enabled is false', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: false });
+    it('returns null without a repository', async () => {
+      fs.mkdirSync(dir, { recursive: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       expect(await svc.diffRefToWorkingTree('HEAD', [dir])).toBeNull();
     });
   });
 
   describe('listBranches (0.1.123)', () => {
-    it('returns {current: null, branches: []} when git.enabled is false', async () => {
+    it('[ac:ac-get-api-git-branches-zwraca-current] a legacy git.enabled = false is ignored — a detected repository is the gate', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: false });
+      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'seed'], dir);
       const svc = new GitService(dir, [dir]);
-      expect(await svc.listBranches()).toEqual({ current: null, branches: [] });
+      expect(await svc.listBranches()).toEqual({ current: 'main', branches: ['main'] });
     });
 
-    it('returns {current: null, branches: []} when enabled but no repo exists', async () => {
+    it('returns {current: null, branches: []} when no repo exists', async () => {
       fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, { enabled: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       expect(await svc.listBranches()).toEqual({ current: null, branches: [] });
     });
@@ -725,16 +748,9 @@ describe('GitService — 0.1.118 read-only methods', () => {
   });
 
   describe('checkout (0.1.123)', () => {
-    it('returns skipped when git.enabled is false', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: false });
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.checkout('main')).toEqual({ status: 'skipped', branch: null, message: null });
-    });
-
-    it('returns skipped when enabled but no repo exists', async () => {
+    it('[ac:ac-checkout-przy-master-gate-off-conf] returns skipped when no repo exists', async () => {
       fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, { enabled: true });
+      writeConfigJson(dir, {});
       const svc = new GitService(dir, [dir]);
       expect(await svc.checkout('main')).toEqual({ status: 'skipped', branch: null, message: null });
     });
@@ -1528,16 +1544,27 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
     });
   });
 
-  it('[ac:ac-przy-config-git-enabled-false-commitp] with config.git.enabled=false commitPull returns { status: skipped }, not null', async () => {
+  it('[ac:ac-przy-config-git-enabled-false-commitp] a legacy config.git.enabled=false is ignored: with a detected repository and a branch commitPull commits; without a repository it returns { status: skipped }, not null', async () => {
     await seed(dir);
     writeConfigJson(dir, { enabled: false });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# would be committed if the gate let it');
+    fs.writeFileSync(path.join(dir, 'spec.md'), '# committed: the legacy key is no gate');
     const headBefore = await sha('HEAD');
 
     const result = await new GitService(dir, [dir]).commitPull({ name: 'v2' });
     expect(result).not.toBeNull();
-    expect(result).toEqual({ status: 'skipped' });
-    expect(await sha('HEAD')).toBe(headBefore);
+    expect(result?.status).toBe('committed');
+    expect(await sha('HEAD')).not.toBe(headBefore);
+
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'git-commitpull-norepo-'));
+    try {
+      writeConfigJson(plain, { enabled: false });
+      fs.writeFileSync(path.join(plain, 'spec.md'), '# no repository');
+      const outside = await new GitService(plain, [plain]).commitPull({ name: 'v2' });
+      expect(outside).not.toBeNull();
+      expect(outside).toEqual({ status: 'skipped' });
+    } finally {
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
   });
 
   it('[ac:ac-w-swiezym-repo-bez-commitow-commitonr] in a fresh repository with no commits commitOnRelease in mode `named` returns status error with recovery.kind branch-missing', async () => {
@@ -1702,13 +1729,13 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
     // Clean working tree (within the staging scope) → nothing-to-commit.
     expect(await svc.commitPull({ name: 'v1' })).toEqual({ status: 'nothing-to-commit' });
 
-    // Gate: detached HEAD → skipped; master off → skipped; never a throw.
+    // Gate: detached HEAD → skipped; never a throw; a legacy git.enabled = false is ignored.
     fs.writeFileSync(path.join(dir, 'pages', 'c.md'), '# c');
     await detachHead();
     expect(await svc.commitPull({ name: 'v1' })).toEqual({ status: 'skipped' });
     await git(['checkout', 'main'], dir);
     writeConfigJson(dir, { enabled: false }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
-    await expect(svc.commitPull({ name: 'v1' })).resolves.toEqual({ status: 'skipped' });
+    await expect(svc.commitPull({ name: 'v1' })).resolves.toMatchObject({ status: 'committed' });
   });
 
   it('[ac:ac-w-trybie-config-git-committarget-mode-n] mode `named`: commitOnRelease commits the spec deltas onto the existing branch tip via a temp index (commit-tree -p <tip> + update-ref) — working tree, HEAD and the real index untouched', async () => {
@@ -2387,17 +2414,18 @@ describe('GitService — 2.1.46 shadow layer', () => {
     expect(await repoState()).toEqual(before);
   });
 
-  it('[section:eu1rffp6] the shadow layer is gated on config.git.enabled and a repository — null, never a throw', async () => {
+  it('[section:eu1rffp6] the shadow layer is gated on a detected repository alone — null without one, never a throw', async () => {
     const tip = await shadow('run-1/spec', first, { 'spec.md': '# spec (shadow)\n' });
+    // A legacy git.enabled = false is ignored.
     writeConfigJson(dir, { enabled: false });
-    const off = new GitService(dir, [dir]);
-    expect(await off.listShadows()).toBeNull();
-    expect(await off.resolveShadow('run-1/spec')).toBeNull();
-    expect(await off.mergeTree(second, tip)).toBeNull();
+    const legacy = new GitService(dir, [dir]);
+    expect(await legacy.listShadows()).not.toBeNull();
+    expect(await legacy.resolveShadow('run-1/spec')).not.toBeNull();
+    expect(await legacy.mergeTree(second, tip)).not.toBeNull();
 
     const noRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-norepo-'));
     try {
-      writeConfigJson(noRepo, { enabled: true });
+      writeConfigJson(noRepo, {});
       const svc = new GitService(noRepo, [noRepo]);
       expect(await svc.listShadows()).toBeNull();
       expect(await svc.resolveShadow('run-1/spec')).toBeNull();
@@ -2592,7 +2620,7 @@ describe('GitService — push on release (2.1.55)', () => {
     expect(await remoteSha('release/v1')).toBe(await localSha('release/v1'));
   });
 
-  it('[section:sw1u84nn] the gate: git off, push-on-release off, or a commit other than committed (nothing-to-commit, skipped, error, null) → null, nothing pushed; a named HEAD is not a condition', async () => {
+  it('[section:sw1u84nn] the gate: push-on-release off, or a commit other than committed (nothing-to-commit, skipped, error, null) → null, nothing pushed; a named HEAD is not a condition', async () => {
     fs.writeFileSync(path.join(dir, 'ahead.txt'), 'x');
     await git(['add', 'ahead.txt'], dir);
     await git(['commit', '-m', 'ahead'], dir);
@@ -2601,12 +2629,10 @@ describe('GitService — push on release (2.1.55)', () => {
     const committed = { status: 'committed' as const, sha: head, branch: 'main', switched: false };
     const svc = new GitService(dir, [dir]);
 
-    writeConfigJson(dir, { enabled: false, syncPushOnRelease: true });
-    expect(await svc.pushOnRelease(committed)).toBeNull();
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: false });
+    writeConfigJson(dir, { syncPushOnRelease: false });
     expect(await svc.pushOnRelease(committed)).toBeNull();
 
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
+    writeConfigJson(dir, { syncPushOnRelease: true });
     for (const notCommitted of [
       null,
       { status: 'nothing-to-commit' as const },
@@ -2623,18 +2649,10 @@ describe('GitService — push on release (2.1.55)', () => {
     expect(await remoteSha('main')).toBe(head);
   });
 
-  it('[ac:ac-config-git-enabled-default-false-nadrz] git.enabled defaults to false and gates the whole layer — no release commit, no push — and syncPushOnRelease counts only when enabled is true', async () => {
-    writeConfigJson(dir, { syncPushOnRelease: true }); // enabled absent → false
+  it('[ac:ac-m28-config-git-enabled-wczytuje-sie] 2.1.111: a legacy git.enabled = false loads and is ignored — with a detected repository the release commit and the push run', async () => {
+    writeConfigJson(dir, { enabled: false, syncPushOnRelease: true });
     fs.writeFileSync(path.join(dir, 'spec.md'), '# delta');
-    const head = await localSha('HEAD');
     const svc = new GitService(dir, [dir]);
-
-    expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toBeNull();
-    expect(await svc.pushOnRelease({ status: 'committed', sha: head, branch: 'main', switched: false })).toBeNull();
-    expect(await localSha('HEAD')).toBe(head);
-
-    // The same push toggle, now with the master switch on: it takes effect.
-    writeConfigJson(dir, { enabled: true, syncPushOnRelease: true });
     const commit = await svc.commitOnRelease({ name: 'v1', description: 'd' });
     expect(commit?.status).toBe('committed');
     expect(await svc.pushOnRelease(commit)).toEqual({ status: 'pushed', branch: 'main' });

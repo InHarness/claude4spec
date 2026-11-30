@@ -177,7 +177,7 @@ export interface RunRemoteHost {
 
 /** The M28 primitives the operation composes, over the thread's project repository. */
 export interface RunRemoteGit {
-  /** `config.git.enabled` and a detected repository, else `null` (`GitService.probeRepo`). */
+  /** The detected repository, else `null` (`GitService.probeRepo`; M28: `git.enabled` is no gate). */
   probeRepo(): Promise<GitRepoRoot | null>;
   workspaceHomePath(home: string): Promise<string | null>;
   checkPathOnUpstream(relPath: string): Promise<GitUpstreamPathResult>;

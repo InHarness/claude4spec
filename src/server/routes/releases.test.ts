@@ -250,10 +250,10 @@ describe('GET /api/releases/:from/diff/:to?view=operation — a section cut by a
 });
 
 /**
- * 2.1.8 (M28 aqys9dje): with `git.enabled === true` and a detected repo, creating
- * a release commits — best-effort — the dir of every registry root + config.json,
- * with the message composed from the release's name and description. `enabled`
- * alone is the gate: no sub-toggle exists.
+ * 2.1.8 (M28 aqys9dje): with a detected repo, creating a release commits —
+ * best-effort — the dir of every registry root + config.json, with the message
+ * composed from the release's name and description. 2.1.111: the detected
+ * repository alone is the gate — no `git.enabled` switch, no sub-toggle.
  */
 describe('POST /api/releases — commit-on-release (M28)', () => {
   let db: Database.Database;
@@ -279,8 +279,8 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
         name: 'p',
         roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
         // A stale legacy sub-toggle set to false: it no longer exists, so it
-        // cannot hold the commit back — `enabled` alone is the gate.
-        git: { enabled: true, syncCommitOnRelease: false },
+        // cannot hold the commit back — the detected repository is the gate.
+        git: { syncCommitOnRelease: false },
       }),
     );
     fs.mkdirSync(path.join(cwd, 'pages'), { recursive: true });
@@ -306,7 +306,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it('[ac:ac-przy-w-czonym-config-git-synccommitonre] git.enabled alone makes createRelease commit the registry roots + config.json with a message from the release name and description', async () => {
+  it('[ac:ac-przy-w-czonym-config-git-synccommitonre] a detected repository alone (no switch) makes createRelease commit the registry roots + config.json with a message from the release name and description', async () => {
     const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
     expect(res.status).toBe(201);
     expect(res.body.gitSync.status).toBe('committed');
@@ -343,7 +343,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
 
   it('[ac:ac-gdy-docelowy-branch-tryb-named-zniknal] named target branch gone between configuration and release → gitSync status error with recovery.kind branch-missing, the branch is not created, the release stays created', async () => {
     git('branch', 'release-target');
-    setGitConfig({ enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
+    setGitConfig({ commitTarget: { mode: 'named', branch: 'release-target' } });
     git('branch', '-D', 'release-target'); // removed after it was configured
 
     const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
@@ -362,7 +362,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
 
   it('[ac:ac-gdy-explicit-committarget-base-tryb-new] explicit commitTarget.base (mode new) gone before the release → gitSync status error with recovery.kind base-missing, the release itself succeeds', async () => {
     git('branch', 'base-branch');
-    setGitConfig({ enabled: true, commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'base-branch' } });
+    setGitConfig({ commitTarget: { mode: 'new', template: 'release/{release_slug}', base: 'base-branch' } });
     git('branch', '-D', 'base-branch');
 
     const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
@@ -393,7 +393,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     git('config', 'core.hooksPath', hooks);
     // Named target: an open merge still takes the `current` path, so the failure is merge-open, not a target error.
     git('branch', 'release-target');
-    setGitConfig({ enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } });
+    setGitConfig({ commitTarget: { mode: 'named', branch: 'release-target' } });
 
     const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'accepts a shadow' });
     expect(res.status).toBe(201);
@@ -461,23 +461,59 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
     }
   });
 
-  it('[ac:ac-commitforrelease-i-push-honoruja-master] [entity:release] with git.enabled=false commitOnRelease does not run — createRelease answers gitSync: null and makes no commit; no commit-on-release sub-toggle can switch it on', async () => {
-    // A legacy sub-toggle left `true` is not a switch: `enabled` is the only gate.
-    setGitConfig({ enabled: false, syncCommitOnRelease: true });
-    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b'); // work a commit would pick up
+  it('[ac:ac-commitforrelease-i-push-honoruja-master] [ac:ac-m28-commitonrelease-null-bez-repo] [entity:release] a legacy git.enabled = false (and a legacy sub-toggle) is ignored — with a detected repository createRelease commits; only the absence of a repository answers gitSync: null with no commit', async () => {
+    // 2.1.111 (M28): no switch — neither a legacy `enabled: false` nor a legacy sub-toggle gates the commit.
+    setGitConfig({ enabled: false, syncCommitOnRelease: false });
+    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b'); // work a commit picks up
 
     const res = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
 
     expect(res.status).toBe(201);
     expectReleasePayload(res.body);
     expect(res.body.name).toBe('v1');
-    expect(res.body).toHaveProperty('gitSync', null);
-    expect(commitSubjects()).toEqual(['seed']); // SQLite-only: the repository is untouched
-    expect(git('status', '--porcelain')).toContain('pages/');
+    expect(res.body.gitSync.status).toBe('committed');
+    expect(commitSubjects()).toContain('v1');
+    expect(git('ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toContain('pages/b.md');
+
+    // No repository: commitOnRelease answers null and nothing is committed anywhere.
+    const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-rel-norepo-'));
+    const bareDb = new Database(':memory:');
+    try {
+      fs.mkdirSync(path.join(bare, '.claude4spec'), { recursive: true });
+      fs.writeFileSync(
+        path.join(bare, '.claude4spec', 'config.json'),
+        JSON.stringify({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }] }),
+      );
+      fs.mkdirSync(path.join(bare, 'pages'), { recursive: true });
+      fs.writeFileSync(path.join(bare, 'pages', 'a.md'), '# a');
+      runMigrations(bareDb);
+      const bareReleases = new ReleaseService(
+        bareDb,
+        fakeHost,
+        fakeVersions,
+        fakeFileVersions,
+        fakeFileSerializer,
+        fakeRawReader,
+        fakeTagsService,
+        fakePagesService,
+      );
+      const bareGit = new GitService(bare, [path.join(bare, 'pages')]);
+      const bareApp = express()
+        .use(express.json())
+        .use('/api/releases', releasesRouter(bareReleases, undefined, bareGit))
+        .use(errorHandler);
+      const noRepo = await request(bareApp).post('/api/releases').send({ name: 'v1', description: 'first cut' });
+      expect(noRepo.status).toBe(201);
+      expect(noRepo.body).toHaveProperty('gitSync', null);
+      expect(fs.existsSync(path.join(bare, '.git'))).toBe(false);
+    } finally {
+      bareDb.close();
+      fs.rmSync(bare, { recursive: true, force: true });
+    }
   });
 
   it('[ac:ac-przy-detached-head-lub-unborn-branch-d] detached HEAD in commitTarget `current` → createRelease answers gitSync: null and makes no commit', async () => {
-    setGitConfig({ enabled: true, commitTarget: { mode: 'current' } });
+    setGitConfig({ commitTarget: { mode: 'current' } });
     git('checkout', '--detach');
     const head = git('rev-parse', 'HEAD').trim();
 
@@ -505,7 +541,7 @@ describe('POST /api/releases — commit-on-release (M28)', () => {
           $schemaVersion: 4,
           name: 'p',
           roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
-          git: { enabled: true, commitTarget: { mode: 'current' } },
+          git: { commitTarget: { mode: 'current' } },
         }),
       );
       fs.mkdirSync(path.join(fresh, 'pages'), { recursive: true });
@@ -563,9 +599,9 @@ function expectReleasePayload(body: Record<string, unknown>): void {
 /**
  * 2.1.14 (M17 mbjdcls0, M28 aqys9dje) — `PATCH /api/releases/:name` with
  * `{ name?, description?, assignUnreleased? }`. Its `gitSync` is `null` ONLY
- * when no pull ran; git off / no repo answer `commitPull`'s `skipped`
- * (unlike `POST /api/releases`, where those cases are `null`); git on commits
- * the working tree (`Pull to <name>`).
+ * when no pull ran; no repo answers `commitPull`'s `skipped` (unlike
+ * `POST /api/releases`, where that case is `null`); a detected repository
+ * commits the working tree (`Pull to <name>`). 2.1.111: no `git.enabled` gate.
  */
 describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)', () => {
   let db: Database.Database;
@@ -627,7 +663,7 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
 
   it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] [entity:release] git on: assignUnreleased commits the working tree (commitPull) and gitSync carries the commit; a PATCH with no pull answers gitSync: null', async () => {
     initRepo();
-    writeProjectConfig({ enabled: true });
+    writeProjectConfig({});
     mount();
     await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' }).expect(201);
     fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b'); // unreleased work in the working tree
@@ -648,22 +684,24 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
     expect(rename.body).toHaveProperty('gitSync', null);
   });
 
-  it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] git off: assignUnreleased answers gitSync { status: "skipped" } (not null) and commits nothing', async () => {
+  it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] a legacy git.enabled = false is ignored: with a detected repository the create commits and assignUnreleased commits the pull', async () => {
+    // 2.1.111 (M28): no "git off" path — the detected repository is the gate.
     initRepo();
     writeProjectConfig({ enabled: false });
     mount();
     const created = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
-    expect(created.body).toHaveProperty('gitSync', null); // the create gate: null
+    expect(created.body.gitSync).toMatchObject({ status: 'committed' });
+    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b');
 
     const pull = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
 
     expect(pull.status).toBe(200);
-    expect(pull.body.gitSync).toEqual({ status: 'skipped' });
-    expect(git('log', '--all', '--format=%s').split('\n').filter(Boolean)).toEqual(['seed']);
+    expect(pull.body.gitSync).toMatchObject({ status: 'committed' });
+    expect(git('log', '-1', '--format=%s').trim()).toBe('Pull to v1');
   });
 
   it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] no repository: assignUnreleased answers gitSync { status: "skipped" } (not null)', async () => {
-    writeProjectConfig({ enabled: true }); // git on, but `cwd` is no git worktree
+    writeProjectConfig({}); // `cwd` is no git worktree
     mount();
     await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' }).expect(201);
 
@@ -675,7 +713,7 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
 
   it('[ac:ac-gdy-repo-zniknelo-miedzy-akcjami-przeni] the repository vanishing between actions (`.git` removed) → GET /api/git/status reports detected: false, the next release answers gitSync null and the pull gitSync { status: "skipped" } — no error anywhere', async () => {
     initRepo();
-    writeProjectConfig({ enabled: true });
+    writeProjectConfig({});
     mount();
     const status = express()
       .use('/api/git', gitRouter(new GitService(cwd, [path.join(cwd, 'pages')])))
@@ -705,7 +743,7 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
 
   it('[ac:ac-wariant-error-gitcommitresult-gitpushres] a failed git commit answers gitSync { status: error, message } plus the additive recovery { operation, reason, gitStderr, intentPrompt } — operation commit-on-release on createRelease, pull on updateRelease', async () => {
     initRepo();
-    writeProjectConfig({ enabled: true });
+    writeProjectConfig({});
     // A pre-commit hook that refuses every commit — a plain git failure (no `kind`).
     // A local core.hooksPath wins over any ambient global one.
     const hooks = path.join(cwd, 'test-hooks');
@@ -742,7 +780,7 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
 
   it('[ac:ac-b-d-operacji-git-brak-gita-w-path-bra] a git operation that fails (the repository broken under the app: a stale index.lock) never changes the outcome of the release or the pull — 201/200, the release persisted and updated, gitSync { status: error, message, recovery }', async () => {
     initRepo();
-    writeProjectConfig({ enabled: true });
+    writeProjectConfig({});
     mount();
     // Another git process left the index locked: every `git add` now fails.
     fs.writeFileSync(path.join(cwd, '.git', 'index.lock'), '');
@@ -836,7 +874,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     git('config', 'user.email', 'test@example.com');
     git('config', 'user.name', 'Test');
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
-    setGitConfig({ enabled: true, syncPushOnRelease: true });
+    setGitConfig({ syncPushOnRelease: true });
     fs.mkdirSync(path.join(cwd, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(cwd, 'pages', 'a.md'), '# a');
     git('add', '-A');
@@ -908,7 +946,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
   });
 
   it('[ac:ac-przy-config-git-syncpushonpush-false] with config.git.syncPushOnRelease=false createRelease answers gitPush: null — the commit lands, nothing is pushed', async () => {
-    setGitConfig({ enabled: true, syncPushOnRelease: false });
+    setGitConfig({ syncPushOnRelease: false });
     const remoteBefore = remoteSha('main');
     work();
     const res = await createRelease();
@@ -918,15 +956,15 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect(remoteSha('main')).toBe(remoteBefore);
   });
 
-  it('[ac:ac-przy-config-git-enabled-false-creater] with config.git.enabled=false createRelease answers gitPush: null — whatever the push toggle says', async () => {
+  it('[ac:ac-przy-config-git-enabled-false-creater] a legacy git.enabled=false is ignored — with a detected repository and syncPushOnRelease on, createRelease commits and pushes; the push toggle and the repository are the only gates', async () => {
+    // 2.1.111 (M28): no switch — a legacy `enabled: false` loads and has no effect.
     setGitConfig({ enabled: false, syncPushOnRelease: true });
-    const remoteBefore = remoteSha('main');
     work();
     const res = await createRelease();
     expect(res.status).toBe(201);
-    expect(res.body).toHaveProperty('gitSync', null);
-    expect(res.body).toHaveProperty('gitPush', null);
-    expect(remoteSha('main')).toBe(remoteBefore);
+    expect(res.body.gitSync.status).toBe('committed');
+    expect(res.body.gitPush).toEqual({ status: 'pushed', branch: 'main' });
+    expect(remoteSha('main')).toBe(res.body.gitSync.sha);
   });
 
   it('[ac:ac-przy-gitsync-status-innym-niz-committ] with gitSync other than committed createRelease runs no git push and answers gitPush: null — nothing-to-commit, and an error of the commit', async () => {
@@ -959,13 +997,13 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
   });
 
   it('[ac:ac-response-createrelease-oraz-release-push] gitSync of createRelease with status committed carries the additive branch (where the commit landed) and switched (whether HEAD moved)', async () => {
-    setGitConfig({ enabled: true });
+    setGitConfig({});
     work();
     const current = await createRelease('v1');
     expect(current.body.gitSync).toMatchObject({ status: 'committed', branch: 'main', switched: false });
 
     git('branch', 'release-target');
-    setGitConfig({ enabled: true, commitTarget: { mode: 'named', branch: 'release-target' }, switchAfterRelease: true });
+    setGitConfig({ commitTarget: { mode: 'named', branch: 'release-target' }, switchAfterRelease: true });
     work('c.md');
     const named = await createRelease('v2');
     expect(named.body.gitSync).toMatchObject({ status: 'committed', branch: 'release-target', switched: true });

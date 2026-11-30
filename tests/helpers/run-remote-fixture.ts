@@ -181,7 +181,7 @@ export interface RunRemoteFixture {
   dispose(): void;
 }
 
-export async function makeRunRemoteFixture(opts: { gitEnabled?: boolean } = {}): Promise<RunRemoteFixture> {
+export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-run-remote-')));
   const bare = path.join(tmp, 'remote.git');
   const repo = path.join(tmp, 'repo');
@@ -203,7 +203,6 @@ export async function makeRunRemoteFixture(opts: { gitEnabled?: boolean } = {}):
         $schemaVersion: 4,
         name: 'app',
         roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
-        git: { enabled: opts.gitEnabled ?? true },
       },
       null,
       2,

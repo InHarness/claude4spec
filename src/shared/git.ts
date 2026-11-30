@@ -14,7 +14,8 @@ import { slugify } from './slug.js';
  * upstream measurement. `GET /api/git/status` widens it to `GitStatusResponse`.
  */
 export interface GitRepoInfo {
-  /** `true` when a release-flag root is inside a git worktree and `git` is on PATH. */
+  /** `true` when the project dir is inside a git worktree (`isInsideWorktree`) and a root of kind
+   *  `pages` or the root of kind `sources` lies in it (2.1.111, M28 mm4bidri). */
   detected: boolean;
   /** Worktree root (`git rev-parse --show-toplevel`); `null` when not detected. */
   rootPath: string | null;
@@ -51,7 +52,7 @@ export interface GitStatusResponse extends GitRepoInfo {
 /**
  * 2.1.10 (M28 `fetch()`, dto `git-fetch-response`) — result of
  * `POST /api/git/fetch`. Always a 200 body; every field is present.
- * `fetched` — remote refs fetched; `skipped` — git off, no repo or no named
+ * `fetched` — remote refs fetched; `skipped` — no repo or no named
  * branch (detached/unborn HEAD); `no-upstream` — the current branch has no
  * upstream; `busy` — another git operation holds the repository lock;
  * `error` — git failed (network, auth, timeout), its message in `message`.
@@ -77,7 +78,7 @@ export interface GitFetchResponse {
  * `fast-forwarded` — HEAD moved to the upstream; `merged` — a merge commit was
  * created; `dirty-blocked` — local changes block the operation, nothing changed
  * (`paths`); `diverged` — a divergence sync does not merge, nothing changed
- * (`reason`, `paths` on `conflicts`); `skipped` — git off, no repo or
+ * (`reason`, `paths` on `conflicts`); `skipped` — no repo or
  * detached/unborn HEAD; `no-upstream` — the branch has no upstream; `busy` —
  * another git operation or an agent turn mutating disk is running; `error` —
  * git failed, its message in `message`.
@@ -227,9 +228,9 @@ export type GitPublishResult =
  * 0.1.124: shared shape for the `gitSync` field riding the synchronous
  * create/update-release responses — `CreateReleaseResponse`,
  * `UpdateReleaseResponse`. 2.1.14: on create `null` means the gated entry
- * (`commitOnRelease`) did not let the operation through (git off, no repo,
+ * (`commitOnRelease`) did not let the operation through (no repo,
  * detached HEAD); on update `null` means no pull ran at all (e.g. a rename
- * with no `assignUnreleased`) — git off / no repo there answer `skipped`. The
+ * with no `assignUnreleased`) — no repo there answers `skipped`. The
  * release page reacts only to `status: 'error'` (`surfaceGitSync`).
  *
  * 0.1.125: `branch`/`switched` added — see `GitCommitResult`. 2.1.55: `sha`.
@@ -243,7 +244,7 @@ export type GitSyncField<TStatus extends string> =
  * best-effort `git push` after the release commit — `pushOnRelease(gitSync)`.
  * Only on the createRelease response, 2.1.91 also in its shadow-acceptance
  * variant (the push of the merge commit, after the acceptance's sequence);
- * `null` when the push gate did not let it through (git off,
+ * `null` when the push gate did not let it through (
  * `git.syncPushOnRelease` off, or `gitSync` other than `committed`). The
  * release page reacts only to `status: 'error'`, as for `gitSync`.
  */
@@ -254,8 +255,8 @@ export type GitPushField =
 /**
  * 0.1.118: result of `gitService.diffRefs()` — a file-level `git diff
  * --name-status <a> <b>` between two release-anchor commits (2.1.46: the right
- * side may also be a tree SHA, e.g. a `mergeTree` result). Gated on
- * `config.git.enabled`; never throws (returns `null` on any failure). `path`
+ * side may also be a tree SHA, e.g. a `mergeTree` result). Gated on a
+ * detected repository; never throws (returns `null` on any failure). `path`
  * is an ABSOLUTE filesystem path (git reports repo-root-relative paths
  * internally, resolved here so callers never re-derive the repo root).
  */
@@ -266,8 +267,7 @@ export interface GitRefDiff {
 /**
  * 2.1.89 (M28 dj6r1sam / 43k2laa1, code-snippet `git-service-contract`): the
  * results of the history-read primitives (`log`, `showCommit`, `blame`,
- * `diffText`, `readFileAtRef`, `listRefs`). These reads are independent of
- * `config.git.enabled`, take no repository lock and never change the index,
+ * `diffText`, `readFileAtRef`, `listRefs`). These reads take no repository lock and never change the index,
  * the working tree, HEAD or a ref; with no repository the method returns
  * `null`. An unknown ref or SHA → `ref-not-found`. Paths are relative to the
  * worktree root (`rootPath`).
@@ -340,7 +340,7 @@ export interface GitShadow {
 
 /**
  * 2.1.46 (dto `git-shadows-response`) — `GET /api/git/shadows`: the result of
- * `gitService.listShadows()` as a DTO. Git off or no repository
+ * `gitService.listShadows()` as a DTO. No repository
  * (`listShadows() === null`) → an empty list. 2.1.68: an entry carries
  * `supersededBy?: string[]` when its shadow is superseded.
  */
@@ -390,7 +390,7 @@ export type GitMergeTreeResult =
 /**
  * 2.1.47 (M28 es9w55mr): the refusals shared by the merge primitives of the
  * shadow acceptance (`pendingChanges`, `mergeIntoIndex`, `abortMerge`) —
- * `skipped`: git off or no repository; `no-branch`: HEAD has no named branch;
+ * `skipped`: no repository; `no-branch`: HEAD has no named branch;
  * `busy`: the repository lock is taken and the caller passed no live handle
  * of it. None of these results ever throws or rides a REST response.
  */
@@ -442,9 +442,9 @@ export type GitShadowDeleteResult =
 
 /**
  * 0.1.118: result of `gitService.statusAheadBehind()` — read-only HEAD status
- * vs. upstream, gated on `config.git.enabled`. Distinct from
- * `GitStatusResponse` (the `detect()` shape, unconditionally available):
- * `null` = no repo detected or git disabled; a non-null result with
+ * vs. upstream, gated on a detected repository. Distinct from
+ * `GitStatusResponse` (the `detect()` shape):
+ * `null` = no repo detected; a non-null result with
  * `ahead`/`behind` both `null` = a repo with no upstream configured for the
  * current branch.
  */
@@ -458,10 +458,10 @@ export interface GitAheadBehindStatus {
 /**
  * 0.1.123: result of `gitService.listBranches()`, exposed by `GET /api/git/branches`.
  * Local branches only — no remote-tracking `origin/*`. Never throws; degrades to
- * `{ current: null, branches: [] }` when git is disabled or no repo is detected.
+ * `{ current: null, branches: [] }` when no repo is detected.
  */
 export interface GitBranchesResponse {
-  /** `git rev-parse --abbrev-ref HEAD`; `null` on detached HEAD, no repo, or git disabled. */
+  /** `git rev-parse --abbrev-ref HEAD`; `null` on detached HEAD or no repo. */
   current: string | null;
   /** The names under `refs/heads/` (`git for-each-ref`). Non-empty in detached HEAD — branches
    *  still exist, there's just no current one, so the UI can offer a way out. */
@@ -473,7 +473,7 @@ export interface GitBranchesResponse {
  * `'switched'` = success; `'dirty-blocked'` = tracked modified/staged files exist
  * (a pre-check, NOT derived from the actual checkout's exit code); `'not-found'` =
  * branch doesn't exist locally; `'busy'` = an in-flight agent turn is mutating disk;
- * `'skipped'` = git master switch off or no repo detected; `'error'` = git itself
+ * `'skipped'` = no repo detected; `'error'` = git itself
  * failed the checkout (e.g. an untracked-file collision) despite the pre-checks
  * passing. Never a non-200 HTTP response — every outcome, including failure, rides
  * `status`/`message` here.

@@ -151,24 +151,125 @@
             {
               "id": "git-core-detect-gates",
               "scope": "src/shared/git.ts i src/server/services/git.ts: predykat isInsideWorktree (nigdy nie rzuca), detect() na nim, każda bramka config.git.enabled (commitOnRelease, commitPull, pushRelease, fetch, sync, listBranches, checkout, prymitywy odczytu historii, merge, warstwa cieni/augmentacji) zastąpiona wykrytym repozytorium; usunięcie rozgałęzień hasPages && !enabled; testy src/server/services/git*.test.ts",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "git-core-config-gitignore",
               "scope": "src/server/config.ts: git.enabled przestaje być bramką — stary klucz wczytuje się bez błędu, jest ignorowany i nie jest przepisywany (migracja v4 nie dopisuje enabled); src/bin/gitignore.ts + src/server/workspace/bootstrap.ts: blok zarządzany .gitignore przyrostowy, tylko *.deprecated, bez katalogów korzeni i bez czytania flagi gitignore rodzajów; testy config.test.ts, gitignore.test.ts, bootstrap",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "git-core-routes-artifacts",
               "scope": "Trasy gita (src/server/routes/git.ts, git-sync, branches/checkout/fetch) i ich testy bez ścieżki „git OFF” (skipped tylko bez repozytorium), DTO odpowiedzi; artefakty czatu M36 i rebuild przy zmianie HEAD zależne od wykrytego repozytorium",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 3,
+          "baseSha": "6472641de1d24ad8bd2c5e9c620420619873e61b",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-isinsideworktree-is-async-promise-boolean-both-as-the-gitservice-method-an.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-detect-via-proberoot-so-also-proberepo-listbranches-checkout-fetch-sy.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-gitservicescope-haspages-is-kept-in-the-interface-marked-as-no-longer-read.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-110-to-2-1-111-this-portion-does-not-cover-the-rest-of-the-git-core-unit-the-managed-gitig.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-gitsyncconfig-enabled-boolean-stays-on-the-type-marked-deprecated-r.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-in-wave-2-until-releases-git-shadows-code-git-settings-ui-and-brief-runs-a.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-outside-my-portion-s-files-src-server-routes-config-ts-i-removed-the-giti.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-v4-migration-the-mapping-git-synccommitonrelease-git-enabled-is-gone.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-a-legacy-git-enabled-of-any-value-including-a-non-boolean-loads-without-a.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-ensuregitignore-cwd-only-appends-now-if-no-line-in-the-file-already-cover.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-tests-updated-gitignore-test-ts-rewritten-for-the-new-behaviour-with-acs-b.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-trasy-gita-src-server-routes-git-ts-nie-czyta-y-prze-acznika-bramke-daje.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-artefakty-czatu-m36-w-kodzie-serwera-nie-znalaz-em-zadnej-zaleznosci-artefak.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-rebuild-przy-zmianie-head-onheadchanged-nie-mia-bramki-git-enabled-doda-e.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-110-to-2-1-111-poza-zakresem-tej-czesci-ale-skutek-usuniecia-git-enabled-z-readconfig-serv.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-get-patch-config-responses-no-longer-emit-git-enabled-routes-config-ts-th.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-releases-test-ts-follows-the-new-contract-a-legacy-git-enabled-false-is-igno.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-readpeergitenabled-peer-config-ts-no-longer-reads-git-enabled-it-is-true-w.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-the-run-tests-ac-git-enabled-false-konczy-sie-git-unav-run-remote-test-ts-a.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-release-diff-git-test-ts-the-sql-fallback-test-now-removes-the-repository-in.md"
+            }
+          ]
         },
         {
           "id": "entity-hash",

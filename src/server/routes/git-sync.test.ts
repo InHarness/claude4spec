@@ -136,7 +136,7 @@ describe('POST /api/git/sync (2.1.10)', () => {
     fs.mkdirSync(work, { recursive: true });
     await git(['init', '-b', 'main'], work);
     await identity(work, 'Test', 'test@example.com');
-    writeConfigJson(work, { enabled: true });
+    writeConfigJson(work, {});
     await commitFiles(work, { 'page.md': '# page v1\n', 'notes.md': '# notes v1\n' }, 'first');
     await git(['remote', 'add', 'origin', bare], work);
     await git(['push', '-u', 'origin', 'main'], work);
@@ -368,15 +368,29 @@ describe('POST /api/git/sync (2.1.10)', () => {
     expect(res.body).toEqual({ status: 'no-upstream', paths: null, reason: null, message: null });
   });
 
-  it('[ac:ac-post-api-git-sync-przy-config-git-ena] with config.git.enabled === false → skipped, nothing fetched or moved', async () => {
+  it('[ac:ac-post-api-git-sync-przy-config-git-ena] skipped only without a repository — a legacy git.enabled = false is ignored and the sync runs', async () => {
+    // 2.1.111 (M28): no switch — a legacy `git.enabled: false` loads and has no effect.
     writeConfigJson(work, { enabled: false });
     await teammatePushes(other, { 'remote-1.md': '# remote 1\n' });
-    const before = await head(work);
-    const res = await request(appFor(new GitService(work, [work]))).post('/api/git/sync');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await request(appFor(new GitService(work, [work]))).post('/api/git/sync');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ status: 'fast-forwarded', paths: null, reason: null, message: null });
+      expect(await head(work)).toBe((await git(['rev-parse', 'origin/main'], work)).trim());
+    } finally {
+      warn.mockRestore();
+    }
+
+    // No repository: skipped, nothing moved, no reload.
+    const plain = path.join(base, 'plain');
+    fs.mkdirSync(plain);
+    writeConfigJson(plain, {});
+    const onHeadChanged = vi.fn();
+    const res = await request(appFor(new GitService(plain, [plain]), onHeadChanged)).post('/api/git/sync');
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: 'skipped', paths: null, reason: null, message: null });
-    expect(await head(work)).toBe(before);
-    expect((await git(['rev-parse', 'origin/main'], work)).trim()).toBe(before);
+    expect(onHeadChanged).not.toHaveBeenCalled();
   });
 
   it('[ac:ac-post-api-git-sync-w-detached-head-zwr] on a detached HEAD → skipped', async () => {
@@ -595,6 +609,27 @@ describe('POST /api/git/sync (2.1.10)', () => {
         expect(live).not.toBe(old);
         expect(live.entityTitle).toBe('List all users');
       } finally {
+        await t.cache.disposeAll();
+      }
+    });
+
+    it('[ac:ac-trigger-rebuild-on-head-change-git-on] 2.1.111: a HEAD change from the app rebuilds the project whenever the repository is detected — a legacy git.enabled = false has no say', async () => {
+      await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List users"}\n' }, 'entity v1');
+      await git(['checkout', '-b', 'other-branch'], work);
+      await commitFiles(work, { [ENTITY]: '{"slug":"get-users","title":"List all users"}\n' }, 'entity v2');
+      await git(['checkout', 'main'], work);
+      writeConfigJson(work, { enabled: false });
+
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const t = reloadingApp(new GitService(work, [work]));
+      try {
+        expect(await t.entityTitle()).toBe('List users');
+        const res = await request(t.app).post('/api/git/checkout').send({ branch: 'other-branch' });
+        expect(res.body.status).toBe('switched');
+        expect(await t.entityTitle()).toBe('List all users');
+        expect(t.builds()).toBe(2);
+      } finally {
+        warn.mockRestore();
         await t.cache.disposeAll();
       }
     });

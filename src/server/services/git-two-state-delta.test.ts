@@ -203,7 +203,7 @@ describe('M17 two-state delta core (2.1.46)', () => {
     expect(await repoState()).toEqual(before);
   });
 
-  it('[review:rev-0001][section:0jsqpl74] the core probes the repository once per diff — one `rev-parse`, shared by the file list and every file read, no full `detect()` — and spawns nothing when git is off', async () => {
+  it('[review:rev-0001][section:0jsqpl74] the core probes the repository once per diff — one `rev-parse`, shared by the file list and every file read, no full `detect()` — and spawns nothing through the service without a repository', async () => {
     const { c1, c2 } = await seed();
     const { host } = makeHost();
     const probeRepo = vi.spyOn(gitService, 'probeRepo');
@@ -232,13 +232,19 @@ describe('M17 two-state delta core (2.1.46)', () => {
     expect(verbs.filter((v) => v !== 'rev-parse' && v !== 'diff').every((v) => v === 'show')).toBe(true);
     expect(verbs.filter((v) => v === 'show')).toHaveLength(showFile.mock.calls.length);
 
-    // Git off: no probe subprocess, no file list — `null` straight away.
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
-    spawns.mockClear();
-    diffRefs.mockClear();
-    expect(await computeTwoStateDelta({ git: gitService, pageSerializer, host }, c1, c2, roots())).toBeNull();
-    expect(spawns).not.toHaveBeenCalled();
-    expect(diffRefs).not.toHaveBeenCalled();
+    // No repository (2.1.111: the gate is the repository, not git.enabled): the
+    // project-dir predicate fails first — no service subprocess, no file list, `null`.
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-two-state-norepo-'));
+    try {
+      const outside = new GitService(plain, [plain]);
+      const outsideSpawns = vi.spyOn(outside as unknown as { git: (args: string[], cwd: string) => Promise<unknown> }, 'git');
+      const outsideDiffRefs = vi.spyOn(outside, 'diffRefs');
+      expect(await computeTwoStateDelta({ git: outside, pageSerializer, host }, c1, c2, roots())).toBeNull();
+      expect(outsideSpawns).not.toHaveBeenCalled();
+      expect(outsideDiffRefs).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
   });
 
   it('[section:87eua06x] a differing file enters the delta by its root: page root → M02 page diff of both contents; entities root → host entity diff of both payloads; releases root → nothing; system-fields-only change → no entry', async () => {
@@ -294,9 +300,14 @@ describe('M17 two-state delta core (2.1.46)', () => {
       );
     }
 
-    // No file list (git off) → `null`, for the caller to interpret.
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
-    expect(await computeTwoStateDelta({ git: gitService, pageSerializer, host }, c1, c2, roots())).toBeNull();
+    // No file list (no repository) → `null`, for the caller to interpret.
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-two-state-norepo-'));
+    try {
+      const outside = new GitService(plain, [plain]);
+      expect(await computeTwoStateDelta({ git: outside, pageSerializer, host }, c1, c2, roots())).toBeNull();
+    } finally {
+      fs.rmSync(plain, { recursive: true, force: true });
+    }
   });
 
   it('[section:m17reldiff] release_diff(vA, vB) from git is the two-state core on snapshot(vA) = M_next~1 and snapshot(vB) = HEAD — one file list, no direct ref diff of its own', async () => {

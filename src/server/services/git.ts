@@ -324,6 +324,31 @@ export async function isValidGitRefName(name: string): Promise<boolean> {
 }
 
 /**
+ * 2.1.111 (M28 mm4bidri, code-snippet `git-service-contract`): the base
+ * predicate — does `dir` lie in the worktree of some git repository
+ * (`git rev-parse --show-toplevel` run in it)? No requirement on a project's
+ * roots. Called by project activation and registration (a dir outside any
+ * repository ends in an error with its cause) and by `detect()`. Never
+ * throws: a failing command, a missing directory or a missing `git` binary
+ * read as `false` — the missing binary is the server start's check, not
+ * this predicate's.
+ */
+export async function isInsideWorktree(dir: string): Promise<boolean> {
+  let real: string;
+  try {
+    real = fs.realpathSync(dir);
+  } catch {
+    return false;
+  }
+  try {
+    const { stdout } = await pexec('git', ['rev-parse', '--show-toplevel'], { cwd: real });
+    return stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * 2.1.46: the part of a `detect()` result the read-only primitives below
  * (`diffRefs`, `diffRefToWorkingTree`, `showFile`) actually use — `probeRepo()`
  * returns exactly this, and a full `detect()` result satisfies it too.
@@ -349,9 +374,9 @@ export interface GitServiceScope {
    */
   sourceRootDirs?: string[];
   /**
-   * Does the project have the `pages` capability? Without it the `git.enabled`
-   * gate of `listBranches()` and `checkout()` is skipped — a detected
-   * repository is the whole gate (L19 q0ez9vkq). Default `true`.
+   * Does the project have the `pages` capability? 2.1.111 (M28): no longer
+   * read — every gate of the service is a detected repository, with or
+   * without pages. Kept so existing call sites compile.
    */
   hasPages?: boolean;
 }
@@ -367,9 +392,6 @@ export class GitService {
    * `pages` has `zapis = tak`, `sources` has `zapis = nie`).
    */
   private readonly detectRootDirs: string[];
-
-  /** 2.1.89 (L19 q0ez9vkq): the project has the `pages` capability. */
-  private readonly hasPages: boolean;
 
   /**
    * 2.1.55 (M28 sw1u84nn): the release commits that CREATED their branch in
@@ -435,7 +457,6 @@ export class GitService {
     this.detectRootDirs = [
       ...new Set([...this.pageRootDirs, ...(scope.sourceRootDirs ?? []).map((d) => path.resolve(cwd, d))]),
     ];
-    this.hasPages = scope.hasPages ?? true;
   }
 
   /**
@@ -568,6 +589,8 @@ export class GitService {
    * root, not the full `remote get-url`/`status --porcelain` probe.
    */
   private async probeRoot(): Promise<string | null> {
+    // 2.1.111 (M28 mm4bidri): the project dir itself must lie in a worktree.
+    if (!(await isInsideWorktree(this.cwd))) return null;
     for (const dir of this.detectRootDirs) {
       let real: string;
       try {
@@ -621,36 +644,32 @@ export class GitService {
   /**
    * 2.1.46 read-only: the repository probe for a caller that reads many files
    * at two states (the M17 two-state delta, the unreleased diff) — ONE
-   * `rev-parse --show-toplevel`, gated on `config.git.enabled` (so git off
-   * spawns nothing), instead of `detect()`'s full probe (remote, branch and a
+   * `rev-parse --show-toplevel` (plus the project-dir predicate), instead of `detect()`'s full probe (remote, branch and a
    * `status --porcelain` scan of the whole working tree) that none of those
    * reads need. Pass the result as `precomputedStatus` to `diffRefs` /
-   * `diffRefToWorkingTree` / `showFile`. `null` when git is disabled, the
-   * config is unreadable, or no page root is inside a worktree. Never throws.
+   * `diffRefToWorkingTree` / `showFile`. `null` when no repository is
+   * detected. Never throws.
    */
   async probeRepo(): Promise<GitRepoRoot | null> {
-    if (!this.gitEnabled()) return null;
     const rootPath = await this.probeRoot();
     return rootPath ? { detected: true, rootPath } : null;
   }
 
   /**
-   * 2.1.49 (M28 eu1rffp6 / m28aug01): is the git master switch on? Read per
-   * call (hot reload). An unreadable `config.json` reads as off — the read-only
-   * methods never throw to their caller (`diffRefs`, `resolveReleaseCommit`,
-   * `statusAheadBehind`, the merge primitives' gate).
+   * 2.1.111 (M28 mm4bidri, code-snippet `git-service-contract`): the base
+   * predicate — does `dir` lie in the worktree of some git repository? No
+   * requirement on the project's roots. Never throws: a failing command, a
+   * missing directory or a missing `git` binary all read as `false`.
    */
-  private gitEnabled(): boolean {
-    try {
-      return readConfig(this.cwd).git.enabled;
-    } catch {
-      return false;
-    }
+  isInsideWorktree(dir: string): Promise<boolean> {
+    return isInsideWorktree(dir);
   }
 
   /**
    * Probe the roots of kind `pages` and the root of kind `sources` (2.1.89,
    * M28 mm4bidri — the sum of two Root iteration forms) for a git worktree.
+   * 2.1.111: `isInsideWorktree` on the project dir first — a project dir
+   * outside any repository is no repository, whatever its roots say.
    * Never throws — git missing, no repo, or none of these roots inside a
    * worktree all map to `detected: false`.
    */
@@ -691,9 +710,8 @@ export class GitService {
    * later), `plans`, `briefs`, `patches` and (2.1.52) `skills`. A root of a
    * read-only kind (`zapis = nie`: `sources`, and any such system root) never
    * enters the release commit. Roots of a kind without the `release` flag ride along in the
-   * commit, outside the `release_diff` dimension. While the git master switch is
-   * off the `gitignore`-flagged roots are still ignored, so staging them is a
-   * harmless no-op (`git add` on an ignored path adds nothing).
+   * commit, outside the `release_diff` dimension. A path the repository ignores
+   * is a harmless no-op here (`git add` on an ignored path adds nothing).
    */
   private resolveStagingTargets(root: string): string[] {
     // 2.1.107 (M28 svbcdiz8, L13 `zapis`): the staging set is derived from the
@@ -1170,14 +1188,12 @@ export class GitService {
    * exclusion of the `releases` root is needed: this method is never called
    * alongside a NEW release-identity-file write, so no new marker file ever
    * lands in this commit; staging the `releases` root here is harmless. Gate:
-   * `config.git.enabled` + a detected repo with a branch (mirrors
+   * a detected repo with a branch (mirrors
    * `commitOnRelease`) — on gate failure returns `{ status:
    * 'skipped' }` rather than `null` (unlike the other two hooks, this method
    * always returns a result, never throws).
    */
   async commitPull(latest: { name: string }): Promise<GitCommitResult> {
-    const config = readConfig(this.cwd);
-    if (!config.git.enabled) return { status: 'skipped' };
     const status = await this.detect();
     if (!status.detected || !status.branch) return { status: 'skipped' };
     // 2.1.10 (M28 ezudoqef): release-driven — waits for the repository lock.
@@ -1193,10 +1209,10 @@ export class GitService {
 
   /**
    * Gated commit ENTRY (2.1.14 M28 aqys9dje). `null` — never `'skipped'` —
-   * when the gate is not met: the git master switch is off, no repo is
+   * when the gate is not met: no repo is
    * detected, or (mode `current` only) HEAD is detached/unborn; otherwise the
-   * `commit()` result, passed by createRelease verbatim as `gitSync`. `enabled` is checked FIRST so a disabled project
-   * never pays for the `detect()` subprocess round-trip. Reads config
+   * `commit()` result, passed by createRelease verbatim as `gitSync`. 2.1.111: no config switch — a detected
+   * repository is the gate. Reads config
    * per-call (hot-reload).
    *
    * 0.1.124: the gate no longer also checks a separate commit-sync toggle —
@@ -1215,10 +1231,9 @@ export class GitService {
     release: { name: string; description: string },
     lockHandle?: GitLockHandle,
   ): Promise<GitCommitResult | null> {
-    const config = readConfig(this.cwd);
-    if (!config.git.enabled) return null;
     const status = await this.detect();
     if (!status.detected) return null;
+    const config = readConfig(this.cwd);
     const mode = config.git.commitTarget.mode;
     if (mode === 'current' && !status.branch) return null;
     // 2.1.47 (M28 ezudoqef): with the caller's live lock handle the commit runs
@@ -1302,7 +1317,7 @@ export class GitService {
 
   /**
    * Gated push ENTRY (2.1.55, M28 sw1u84nn). `null` — never `'skipped'` — when
-   * the git master switch is off, `git.syncPushOnRelease` is off, or the
+   * `git.syncPushOnRelease` is off, or the
    * release commit `commit` is not `committed` (`nothing-to-commit`,
    * `skipped`, `error`, or `null` — no commit ran); createRelease passes it on
    * verbatim as `gitPush`. A named HEAD is not a condition: the branch comes
@@ -1319,7 +1334,7 @@ export class GitService {
    */
   async pushOnRelease(commit: GitCommitResult | null): Promise<GitPushResult | null> {
     const config = readConfig(this.cwd);
-    if (!config.git.enabled || !config.git.syncPushOnRelease) return null;
+    if (!config.git.syncPushOnRelease) return null;
     if (commit?.status !== 'committed' || !commit.branch) return null;
     const setUpstreamFrom = this.createdBranchBases.get(commit);
     return this.push(commit.branch, setUpstreamFrom ? { setUpstreamFrom } : {});
@@ -1334,13 +1349,12 @@ export class GitService {
   // acceptance's guards belong to the acceptance, not here.
 
   /**
-   * Gate of the merge primitives: `config.git.enabled` and a detected
+   * Gate of the merge primitives: a detected
    * repository (else `skipped`), HEAD on a named branch (else `no-branch`).
    * Public for the acceptance, whose first two guards (git unavailable, no
    * branch) are exactly this gate, read once under its lock.
    */
   async mergePrimitiveRoot(): Promise<{ root: string } | { refusal: GitMergePrimitiveRefusal }> {
-    if (!this.gitEnabled()) return { refusal: { status: 'skipped' } };
     const root = await this.probeRoot();
     if (!root) return { refusal: { status: 'skipped' } };
     if (!(await this.currentBranch(root))) return { refusal: { status: 'no-branch' } };
@@ -1636,7 +1650,7 @@ export class GitService {
    * rejection set and its guards are the caller's. Independent of
    * `syncPushOnRelease`. Gate and guards in this order (first match wins):
    *
-   *   1. gate — `config.git.enabled` and a detected repository, else `skipped`;
+   *   1. gate — a detected repository, else `skipped`;
    *   2. HEAD without a named branch → `no-branch`;
    *   3. no upstream → the local refs only, one transaction → `local-only`;
    *   4. the pairs' refs on the upstream's remote (the one `fetch()` pulls the
@@ -1672,8 +1686,7 @@ export class GitService {
     pairs: { id: string; tipSha: string }[],
     held: GitHeldRepo,
   ): Promise<GitShadowDeleteResult> {
-    // 1. gate
-    if (!this.gitEnabled()) return { status: 'skipped' };
+    // 1. gate — a detected repository
     const root = await this.probeRoot();
     if (!root) return { status: 'skipped' };
     // 2. no-branch
@@ -1920,7 +1933,7 @@ export class GitService {
   /**
    * 0.1.118 read-only: SHA of the commit that first ADDED `absPath` — this is
    * a release's "marker" commit (0.1.124 terminology; previously "anchor").
-   * `null` when git is disabled, no repo is detected, `absPath` is outside
+   * `null` when no repo is detected, `absPath` is outside
    * the repo, or the file has never been added (e.g. `git.enabled` was off
    * when it was created — B3, a known open edge). Never throws.
    *
@@ -1953,7 +1966,6 @@ export class GitService {
    * SQLite version tables. There is no unrestricted all-refs search any more.
    */
   async resolveReleaseCommit(absPath: string): Promise<string | null> {
-    if (!this.gitEnabled()) return null;
     const status = await this.detect();
     if (!status.detected || !status.rootPath) return null;
     let real: string;
@@ -2083,7 +2095,7 @@ export class GitService {
    * eu1rffp6): the two sides go as two arguments (`git diff <a> <b>`, the same
    * diff as the `<a>..<b>` range for two commits), so the right side may also
    * be a TREE SHA — a `mergeTree()` result — which a range does not accept. Never throws
-   * — `null` when git is disabled or no repo is detected; an empty
+   * — `null` when no repo is detected; an empty
    * `{files: []}` when none of `pathspecs` resolve inside the repo.
    * `precomputedStatus` (2.1.46): an already-taken probe (`probeRepo()`), so a
    * caller that also reads files does not pay for a second one.
@@ -2094,7 +2106,6 @@ export class GitService {
     pathspecs: string[],
     precomputedStatus?: GitRepoRoot,
   ): Promise<GitRefDiff | null> {
-    if (!this.gitEnabled()) return null;
     const status = precomputedStatus ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
     const root = status.rootPath;
@@ -2143,7 +2154,6 @@ export class GitService {
     pathspecs: string[],
     precomputedStatus?: GitRepoRoot,
   ): Promise<GitRefDiff | null> {
-    if (!this.gitEnabled()) return null;
     const status = precomputedStatus ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
     const root = status.rootPath;
@@ -2178,13 +2188,11 @@ export class GitService {
    * against a release marker that's no longer reachable from HEAD (e.g. an
    * implicit-pull commit later rebased away) — the reign-model diff must
    * fall back to the SQL/version-table path rather than trust a stale
-   * marker. Gated on `config.git.enabled`; never throws — any failure (git
-   * disabled, no repo, `sha` doesn't exist, `sha` genuinely isn't an
+   * marker. Gated on a detected repository; never throws — any failure (no repo, `sha` doesn't exist, `sha` genuinely isn't an
    * ancestor) all resolve to `false`, the conservative "don't trust it"
    * answer.
    */
   async isAncestorOfHead(sha: string): Promise<boolean> {
-    if (!this.gitEnabled()) return false;
     const status = await this.detect();
     if (!status.detected || !status.rootPath) return false;
     try {
@@ -2221,7 +2229,6 @@ export class GitService {
     absPath?: string,
     precomputedStatus?: GitRepoRoot,
   ): Promise<string | null> {
-    if (!this.gitEnabled()) return null;
     const status = precomputedStatus ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
     if (absPath === undefined) {
@@ -2256,8 +2263,7 @@ export class GitService {
 
   /**
    * 0.1.118 read-only: HEAD status vs. upstream. Reuses `detect()`'s
-   * branch/dirty rather than re-probing. `null` ONLY when git is disabled
-   * (or the config is unreadable) or no repo is detected (2.1.49 M28
+   * branch/dirty rather than re-probing. `null` ONLY when no repo is detected (2.1.49 M28
    * m28aug01). A detached HEAD is a repository with no branch:
    * `branch: null` with `ahead`/`behind` `null` (nothing to compare against).
    * A non-null result with `ahead`/`behind` both `null` and a branch means no
@@ -2270,7 +2276,6 @@ export class GitService {
   async statusAheadBehind(precomputedStatus?: GitRepoInfo): Promise<GitAheadBehindStatus | null> {
     // Class-wide contract (see file header): never throw to the caller — a
     // malformed config.json mid-run degrades to "can't tell" (`null`).
-    if (!this.gitEnabled()) return null;
     const status = precomputedStatus ?? (await this.detect());
     if (!status.detected || !status.rootPath) return null;
     if (!status.branch) return { branch: null, isDirty: status.isDirty, ahead: null, behind: null };
@@ -2328,7 +2333,7 @@ export class GitService {
    * 2.1.10 (M28 5eyq89gb, endpoint `post-api-git-fetch`): fetch the refs of
    * the remote the current branch tracks, without touching HEAD or the
    * working tree. Guard chain, first match wins:
-   *   1. gate — `config.git.enabled`, a detected repo and a NAMED branch;
+   *   1. gate — a detected repo and a NAMED branch;
    *      otherwise `skipped` (also detached/unborn HEAD).
    *   2. `no-upstream` — the current branch has no upstream.
    *   3. `busy` — the repository lock is taken by another git operation.
@@ -2341,13 +2346,6 @@ export class GitService {
    */
   async fetch(): Promise<GitFetchResponse> {
     const skipped: GitFetchResponse = { status: 'skipped', ahead: null, behind: null, message: null };
-    let config: ReturnType<typeof readConfig>;
-    try {
-      config = readConfig(this.cwd);
-    } catch {
-      return skipped;
-    }
-    if (!config.git.enabled) return skipped;
     const root = await this.probeRoot();
     if (!root) return skipped;
     const branch = await this.currentBranch(root);
@@ -2417,14 +2415,13 @@ export class GitService {
 
   /**
    * The gate shared by `checkPathOnUpstream`, `publishFile` and `publishBranch`:
-   * `config.git.enabled`, a detected repository and a named branch (else
+   * a detected repository and a named branch (else
    * `skipped`), then the branch's upstream (else `no-upstream`). Never throws.
    */
   private async upstreamGate(): Promise<
     | { root: string; branch: string; upstream: { remote: string; merge: string } }
     | { refusal: 'skipped' | 'no-upstream' }
   > {
-    if (!this.gitEnabled()) return { refusal: 'skipped' };
     const root = await this.probeRoot();
     if (!root) return { refusal: 'skipped' };
     const branch = await this.currentBranch(root);
@@ -2733,13 +2730,6 @@ export class GitService {
    */
   async sync(): Promise<GitSyncResponse> {
     const skipped = syncResult('skipped');
-    let config: ReturnType<typeof readConfig>;
-    try {
-      config = readConfig(this.cwd);
-    } catch {
-      return skipped;
-    }
-    if (!config.git.enabled) return skipped;
     const root = await this.probeRoot();
     if (!root) return skipped;
     const branch = await this.currentBranch(root);
@@ -2992,7 +2982,7 @@ export class GitService {
   }
 
   /**
-   * 2.1.46: the gate of the shadow layer — `config.git.enabled` and a detected
+   * 2.1.46: the gate of the shadow layer — a detected
    * repository; the worktree root, or `null`. Lighter than `detect()` (no
    * remote/status probe). Never throws.
    */
@@ -3065,7 +3055,7 @@ export class GitService {
    *     record does not let the shadow in. (The 2.1.106 admission by a record
    *     carrying plan proposals is gone.)
    * No rejection or hiding beyond that; no `current` field. Gate:
-   * `config.git.enabled` + a detected repository, else `null`. No repository
+   * a detected repository, else `null`. No repository
    * lock (a read, like the status read). Never throws. One `for-each-ref
    * --no-merged=<HEAD>` for the namespace (drops the ancestors of HEAD in the
    * same subprocess), then — per remaining ref, at most
@@ -3258,7 +3248,7 @@ export class GitService {
    * commits in `base..HEAD`, `headSha` = the HEAD commit both were computed on
    * (HEAD is read once, so the three answers belong to the same HEAD even if it
    * moves meanwhile). `null` when the ref does not exist, has no common
-   * ancestor with HEAD or is already an ancestor of HEAD; also git off / no
+   * ancestor with HEAD or is already an ancestor of HEAD; also no
    * repository / an unborn HEAD. Read-only, no lock, never throws. The id names
    * a ref EXACTLY: it is never interpolated into a revision expression, so
    * `run-1/spec~1`, `run-1/spec@{1}` or `run-1/spec^` (no ref has such a name)
@@ -3471,7 +3461,7 @@ export class GitService {
 
   // --- 2.1.89 (M28 dj6r1sam / 43k2laa1): history reads --------------------
   //
-  // Independent of `config.git.enabled`: no gate but a detected repository
+  // No gate but a detected repository
   // (`probeRoot()` over the page roots and the `sources` root). No repository
   // lock, and `--no-optional-locks` on every command, so none of them touches
   // the index, the working tree, HEAD or a ref. No repository → `null`; an
@@ -3736,19 +3726,12 @@ export class GitService {
    * (2.1.49) the commit-target lists of the `#git` settings card. `current` is `null` on detached
    * HEAD. `branches` is non-empty even in detached HEAD, so the UI can offer a
    * way out. Never throws — degrades to `{ current: null, branches: [] }` when
-   * git is disabled or no repo is detected. Uses `probeRoot()`/`currentBranch()`
+   * no repo is detected. Uses `probeRoot()`/`currentBranch()`
    * rather than the full `detect()` — this doesn't need the remote URL or a
    * working-tree status probe.
    */
   async listBranches(): Promise<GitBranchesResponse> {
-    let config: ReturnType<typeof readConfig>;
-    try {
-      config = readConfig(this.cwd);
-    } catch {
-      return { current: null, branches: [] };
-    }
-    // 2.1.89 (L19 q0ez9vkq): without `pages` the `git.enabled` gate is skipped.
-    if (this.hasPages && !config.git.enabled) return { current: null, branches: [] };
+    // 2.1.111 (M28 ja538czb): a detected repository is the whole gate.
     const rootPath = await this.probeRoot();
     if (!rootPath) return { current: null, branches: [] };
     const [current, branches] = await Promise.all([this.currentBranch(rootPath), this.listBranchesAt(rootPath)]);
@@ -3759,7 +3742,7 @@ export class GitService {
    * 0.1.123: switch HEAD/working tree to an EXISTING local branch. Never
    * throws — every failure maps to a `status`, no HTTP error. Does not create
    * branches or tags. Guard chain, first match wins:
-   *   1. `'skipped'`   — git master switch off or no repo.
+   *   1. `'skipped'`   — no repo.
    *   2. `'busy'`      — an in-flight agent turn is mutating disk.
    *   3. `'dirty-blocked'` — tracked modified/staged files exist (untracked
    *      files alone do NOT block — checked via `--untracked-files=no`).
@@ -3769,16 +3752,7 @@ export class GitService {
    *      that case must NOT be reported as `'dirty-blocked'`.
    */
   async checkout(branch: string): Promise<GitCheckoutResponse> {
-    let config: ReturnType<typeof readConfig>;
-    try {
-      config = readConfig(this.cwd);
-    } catch {
-      return { status: 'skipped', branch: null, message: null };
-    }
-    // 2.1.89 (M28 1svflc6b, L19 q0ez9vkq): in a project without pages the gate
-    // is `detect() !== null` alone.
-    if (this.hasPages && !config.git.enabled) return { status: 'skipped', branch: null, message: null };
-
+    // 2.1.111 (M28 1svflc6b): the gate is a detected repository alone.
     // Doesn't need detect()'s remote-URL/status probe — just the root, plus
     // its own dirty check below (narrower than detect()'s isDirty).
     const root = await this.probeRoot();

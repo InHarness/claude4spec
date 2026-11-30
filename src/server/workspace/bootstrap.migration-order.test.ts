@@ -52,19 +52,21 @@ describe('bootstrapProject — config migrations run before the validating load'
     expect(readConfigFile().roots[0]).toEqual(legacyRoot);
   });
 
-  it('carries a legacy git.syncCommitOnRelease through a real bootstrap', () => {
+  // 2.1.111 (M28 `vlxf9jw8`): the migrations never write `git.enabled` and a
+  // file carrying it (or the older `syncCommitOnRelease`) is not rewritten.
+  it('[ac:ac-m28-config-git-enabled-nie-przepisany] a real bootstrap leaves a config.json carrying git.enabled / git.syncCommitOnRelease byte-for-byte', () => {
     writeConfigFile({
       $schemaVersion: 4,
       name: 'Legacy',
       roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
-      git: { syncCommitOnRelease: true },
+      git: { enabled: false, syncCommitOnRelease: true },
     });
+    const before = fs.readFileSync(configPath(cwd), 'utf8');
 
-    boot();
+    const result = boot();
 
-    const git = readConfigFile().git;
-    expect(git.enabled).toBe(true);
-    expect('syncCommitOnRelease' in git).toBe(false);
+    expect(fs.readFileSync(configPath(cwd), 'utf8')).toBe(before);
+    expect(result.config.git).not.toHaveProperty('enabled');
   });
 
   it('still bootstraps a fresh project (no config.json) unchanged', () => {

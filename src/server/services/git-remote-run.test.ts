@@ -213,10 +213,10 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
       expect(await svc.checkPathOnUpstream('pages/nowhere.md')).toEqual({ status: 'path-differs' });
     });
 
-    it('gate and guards: skipped (git off), no-upstream, busy (lock taken), error (fetch fails)', async () => {
-      writeConfigJson(dir, { enabled: false });
-      expect(await new GitService(dir, [dir]).checkPathOnUpstream('pages/brief.md')).toEqual({ status: 'skipped' });
-      writeConfigJson(dir, { enabled: true });
+    it('gate and guards: skipped (no repository), no-upstream, busy (lock taken), error (fetch fails)', async () => {
+      const plain = path.join(tmp, 'plain-check');
+      fs.mkdirSync(plain);
+      expect(await new GitService(plain, [plain]).checkPathOnUpstream('pages/brief.md')).toEqual({ status: 'skipped' });
 
       const svc = new GitService(dir, [dir]);
       let inner: unknown;
@@ -329,11 +329,11 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
       expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headBefore);
     });
 
-    it('gate and guards: skipped (git off), no-upstream, busy (lock taken, no wait)', async () => {
+    it('gate and guards: skipped (no repository), no-upstream, busy (lock taken, no wait)', async () => {
       write(dir, 'pages/brief.md', '# changed\n');
-      writeConfigJson(dir, { enabled: false });
-      expect(await new GitService(dir, [dir]).publishFile('pages/brief.md')).toEqual({ status: 'skipped' });
-      writeConfigJson(dir, { enabled: true });
+      const plain = path.join(tmp, 'plain-publish');
+      fs.mkdirSync(plain);
+      expect(await new GitService(plain, [plain]).publishFile('pages/brief.md')).toEqual({ status: 'skipped' });
 
       const svc = new GitService(dir, [dir]);
       let inner: unknown;
@@ -430,14 +430,14 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
       expect(fs.readFileSync(path.join(dir, 'pages/brief.md'), 'utf8')).toBe('# brief uncommitted\n');
     });
 
-    it('gate and guards: skipped (git off, detached HEAD), busy (lock taken, no wait)', async () => {
+    it('gate and guards: skipped (no repository, detached HEAD), busy (lock taken, no wait)', async () => {
       write(dir, 'pages/other.md', '# other local\n');
       await git(['commit', '-am', 'local unpushed'], dir);
       const remoteTip = (await git(['rev-parse', 'main'], bare)).trim();
 
-      writeConfigJson(dir, { enabled: false });
-      expect(await new GitService(dir, [dir]).publishBranch()).toEqual({ status: 'skipped' });
-      writeConfigJson(dir, { enabled: true });
+      const plain = path.join(tmp, 'plain-branch');
+      fs.mkdirSync(plain);
+      expect(await new GitService(plain, [plain]).publishBranch()).toEqual({ status: 'skipped' });
 
       const svc = new GitService(dir, [dir]);
       let inner: unknown;

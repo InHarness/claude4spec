@@ -194,7 +194,7 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
       expect(await svc.pendingChanges([pages()])).toEqual({ status: 'dirty', paths: ['pages/only-untracked.md'] });
     });
 
-    it('gate: git off → skipped; detached HEAD → no-branch; lock taken without its handle → busy, with the handle → runs', async () => {
+    it('gate: no repository → skipped; detached HEAD → no-branch; lock taken without its handle → busy, with the handle → runs', async () => {
       await git(['checkout', '-q', '--detach'], dir);
       expect(await svc.pendingChanges([pages()])).toEqual({ status: 'no-branch' });
       await git(['checkout', '-q', 'main'], dir);
@@ -205,8 +205,15 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
       }));
       expect(inside).toEqual({ without: { status: 'busy' }, withHandle: { status: 'clean' } });
 
-      writeConfigJson(dir, { enabled: false });
-      expect(await svc.pendingChanges([pages()])).toEqual({ status: 'skipped' });
+      const noRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-norepo-'));
+      try {
+        writeConfigJson(noRepo, {});
+        fs.mkdirSync(path.join(noRepo, 'pages'));
+        const outside = new GitService(noRepo, [path.join(noRepo, 'pages')]);
+        expect(await outside.pendingChanges([path.join(noRepo, 'pages')])).toEqual({ status: 'skipped' });
+      } finally {
+        fs.rmSync(noRepo, { recursive: true, force: true });
+      }
     });
 
     it('a caller holding the lock with the gate already read (root + live handle) is not gated again; a handle no longer live falls back to the gate', async () => {
@@ -787,7 +794,7 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
       expect(pending.status === 'error' && pending.message.length > 0).toBe(true);
     });
 
-    it('[section:m28aug01] diffRefs takes a tree SHA on the right (two arguments, not a range) and returns the files with status A/M/D; statusAheadBehind is null only without a repo or with the master switch off', async () => {
+    it('[section:m28aug01] diffRefs takes a tree SHA on the right (two arguments, not a range) and returns the files with status A/M/D; statusAheadBehind is null only without a repo', async () => {
       const before = await sha('HEAD');
       fs.writeFileSync(path.join(pages(), 'a.md'), '# a\n\nline 2\n');
       fs.rmSync(path.join(pages(), 'b.md'));
@@ -804,12 +811,10 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
       expect(await svc.diffRefs('0000000000000000000000000000000000000000', tree, [pages()])).toBeNull();
 
       expect(await svc.statusAheadBehind()).toEqual({ branch: 'main', isDirty: true, ahead: null, behind: null });
-      writeConfigJson(dir, { enabled: false });
-      expect(await svc.statusAheadBehind()).toBeNull();
 
       const noRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-norepo-'));
       try {
-        writeConfigJson(noRepo, { enabled: true });
+        writeConfigJson(noRepo, {});
         fs.mkdirSync(path.join(noRepo, 'pages'));
         expect(await new GitService(noRepo, [path.join(noRepo, 'pages')]).statusAheadBehind()).toBeNull();
       } finally {

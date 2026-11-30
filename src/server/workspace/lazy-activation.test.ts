@@ -510,7 +510,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
       remoteApiUrl: null,
     });
     // Absent keys are not "off": the read fills them from the defaults.
-    expect(activation.config.git.enabled).toBe(false);
+    expect(activation.config.git.syncPushOnRelease).toBe(false);
     expect(activation.config.agent.disableDirectFilesystemAccess).toBe(true);
   });
 

@@ -2,8 +2,8 @@
  * 2.1.89 (M28 mm4bidri / dj6r1sam / 43k2laa1 / q0ez9vkq) — `detect()` over the
  * roots of kind `pages` plus the root of kind `sources`; the history-read
  * primitives (`log`, `showCommit`, `blame`, `diffText`, `readFileAtRef`,
- * `listRefs`), independent of `git.enabled`; the `git.enabled` gate of
- * `listBranches()` / `checkout()` skipped in a project without `pages`.
+ * `listRefs`); 2.1.111: every gate of the service is a detected repository —
+ * a legacy `git.enabled = false` is ignored, with or without `pages`.
  * Against real repositories.
  */
 import { execFile } from 'node:child_process';
@@ -87,7 +87,7 @@ describe('detect() — the roots of kind pages and the root of kind sources (M28
   });
 });
 
-describe('history reads — independent of git.enabled (M28 dj6r1sam, 43k2laa1)', () => {
+describe('history reads — gated on a detected repository only (M28 dj6r1sam, 43k2laa1)', () => {
   let repo: string;
   let first: string;
   let second: string;
@@ -236,7 +236,7 @@ describe('the branch switch in a project without pages (M28 1svflc6b / ja538czb,
     await git(['branch', 'feature'], repo);
   });
 
-  it('[goal:git-multi-root] without pages, listBranches() and checkout() skip the git.enabled gate — a detected repository is the gate', async () => {
+  it('[goal:git-core] with or without pages, listBranches() and checkout() are gated on a detected repository alone — a legacy git.enabled = false is ignored', async () => {
     const noPages = new GitService(repo, [repo], undefined, null, null, { hasPages: false });
     expect(await noPages.listBranches()).toEqual({ current: 'main', branches: ['feature', 'main'] });
     expect(await noPages.checkout('feature')).toMatchObject({ status: 'switched', branch: 'feature' });
@@ -244,10 +244,10 @@ describe('the branch switch in a project without pages (M28 1svflc6b / ja538czb,
     // The other guards stay: an unknown branch is not-found.
     expect((await noPages.checkout('nope')).status).toBe('not-found');
 
-    // With pages the same calls stay behind git.enabled.
+    // With pages the same calls run too (2.1.111: no git.enabled gate).
     const withPages = new GitService(repo, [repo]);
-    expect(await withPages.listBranches()).toEqual({ current: null, branches: [] });
-    expect((await withPages.checkout('main')).status).toBe('skipped');
+    expect(await withPages.listBranches()).toEqual({ current: 'feature', branches: ['feature', 'main'] });
+    expect(await withPages.checkout('main')).toMatchObject({ status: 'switched', branch: 'main' });
 
     // Without pages and without a repository → nothing to list, checkout skipped.
     const plain = path.join(base, 'plain');

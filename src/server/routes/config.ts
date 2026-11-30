@@ -41,7 +41,6 @@ import {
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../services/agent-tool-posture.js';
-import { ensureGitignore } from '../../bin/gitignore.js';
 import { hostCapabilityRegistry, projectCapabilitySet, type ProjectCapabilities } from '../project-types/capabilities.js';
 import { contextTypesFor, contextTypeShellRowsFor } from '../services/chat-context.js';
 import { multiRootViolation, userRootsFor } from '../project-types/resolve.js';
@@ -312,8 +311,9 @@ function baseConfigResponse(
        */
       toolGating: agentToolGating,
     },
+    // 2.1.111 (M28 `vlxf9jw8`): no `enabled` — git sync has no switch; a
+    // detected repository is the gate, so the response carries no master toggle.
     git: {
-      enabled: c.git.enabled,
       syncPushOnRelease: c.git.syncPushOnRelease,
       commitTarget: {
         mode: c.git.commitTarget.mode,
@@ -495,19 +495,8 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         onlyFixed
           ? currentConfig
           : writeConfig(cwd, patch as Partial<Config>, removed.map((d) => d.key as keyof Config));
-      // 0.1.118: re-sync .gitignore when the `git` branch changes — the only
-      // field the managed block depends on (2.1.8: a `roots[]` save never
-      // changes it). Best-effort (never fail the PATCH over a gitignore hiccup).
-      if ('git' in patch) {
-        try {
-          ensureGitignore(cwd, {
-            roots: new RootRegistry(updated.roots, { capabilities }).list(),
-            gitEnabled: updated.git.enabled,
-          });
-        } catch (err) {
-          console.error('[config] ensureGitignore re-sync failed:', err);
-        }
-      }
+      // 2.1.111 (M28 `2qwi21mw`): a settings save no longer touches `.gitignore`
+      // — the managed block depends on no config key and is appended at activation.
       // 0.1.56: create the deferred welcome page BEFORE invalidating the context,
       // so the rebuild's indexAll() picks it up. Runs on the effective
       // post-write pages root (a roots change in the same atomic body is already
