@@ -220,6 +220,14 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // repository refuses instead of answering an empty delta.
   SHADOW_NOT_FOUND: 404,
   GIT_UNAVAILABLE: 400,
+  /**
+   * 2.1.111 (M31 `bzgfftsf`) — the registration core refuses a directory that
+   * lies in no git repository (`POST /api/workspace/projects`, `c4s
+   * trust-plugins`), before the registry is written. 400 like the other path
+   * refusals of the registration: deterministic, the repair is on the caller's
+   * side (`git init && git commit --allow-empty`), carried in the message.
+   */
+  PROJECT_NOT_IN_REPO: 400,
   // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
   // trial merge computed at the read (every path when the merge is clean or unavailable).
   SHADOW_CONFLICT_NOT_FOUND: 404,

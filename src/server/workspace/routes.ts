@@ -11,6 +11,8 @@ import { readPackageVersion } from '../../bin/c4s/package-version.js';
 import { ProjectPathModeError, WorkspaceHomeNotProjectError } from './bootstrap.js';
 import { ProjectTypeError } from '../project-types/resolve.js';
 import { ProjectPathError } from './home-workspace.js';
+import { assertProjectInRepo, ProjectNotInRepoError } from './project-repo.js';
+import { httpStatusForCode } from '../operations/error-codes.js';
 import type { WorkspaceResponse } from '../../shared/workspace-response.js';
 import type { AddProjectResponse, ProjectTypeListResponse } from '../../shared/project-types.js';
 import { hostProjectTypeRegistry, type ProjectTypeRegistry } from '../project-types/registry.js';
@@ -195,6 +197,10 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       return res.status(400).json({ error: { code: 'VALIDATION', message: unusable } });
     }
     try {
+      // 2.1.111 (M31 `bzgfftsf`): a directory outside any git repository is
+      // refused PROJECT_NOT_IN_REPO on both paths, before the activation writes
+      // anything and before the registry is written.
+      await assertProjectInRepo(target);
       const project = await deps.activateProject(target, projectType as string | undefined);
       // 2.1.60 (M31 `m31boot01`): the registered project joins the background
       // build queue — it builds without waiting for a request.
@@ -211,6 +217,11 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       // the other path refusals).
       if (err instanceof ProjectPathError || err instanceof ProjectNestedError) {
         return res.status(400).json({ error: { code: err.code, message: err.message } });
+      }
+      if (err instanceof ProjectNotInRepoError) {
+        return res
+          .status(httpStatusForCode(err.code))
+          .json({ error: { code: err.code, message: err.message, hint: err.hint } });
       }
       if (err instanceof WorkspaceEntryGoneError) return refuseEntryGone(res, err);
       const code = (err as NodeJS.ErrnoException | null)?.code;

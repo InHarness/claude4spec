@@ -4,6 +4,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import {
   activateProject,
@@ -56,6 +57,8 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-type-'));
+    // 2.1.111: a project must lie in a git repository — every directory below `tmp` does.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     registryHome = dirOf(tmp, 'registry');
     home = dirOf(tmp, 'repo');
     dirOf(home, '.claude4spec');

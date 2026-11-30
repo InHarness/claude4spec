@@ -58,6 +58,10 @@ export type CliErrorCode =
   // `c4s trust-plugins` for a directory inside or around another project. The
   // generic exit 1.
   | 'PROJECT_NESTED'
+  // 2.1.111 (M31 `bzgfftsf`) — the registration core's repository refusal, met
+  // by `c4s trust-plugins` (and `confirm-skill-uses`) for a directory that lies
+  // in no git repository. The generic exit 1.
+  | 'PROJECT_NOT_IN_REPO'
   // 2.1.0 — a registry-writing command (`c4s trust-plugins`) met a registry that
   // still carries pre-2.1.0 hash ids. Only the server migrates; start it once.
   | 'REGISTRY_MIGRATION_PENDING'

@@ -10,6 +10,7 @@ import {
 } from './registry.js';
 import type { WorkspaceRecord } from './types.js';
 import { readFileProjectType } from '../project-types/resolve.js';
+import { assertProjectInRepoSync } from './project-repo.js';
 
 /**
  * M31 core of `c4s trust-plugins` (record `trust-plugins`, mode
@@ -28,7 +29,9 @@ import { readFileProjectType } from '../project-types/resolve.js';
  *     WORKSPACE_FILE_INVALID), before any mutation.
  *  3. otherwise the registry workspace selected by `port` (default 4500) or
  *     created with it → `registerProject` (mints the id under the registry lock
- *     when the directory has no record yet) → `setProjectTrust`.
+ *     when the directory has no record yet) → `setProjectTrust`. 2.1.111: a
+ *     directory outside any git repository is refused `PROJECT_NOT_IN_REPO`
+ *     first — before a workspace is created, a record written or the trust set.
  */
 
 export type TrustPluginsErrorCode = 'PROJECT_NOT_IN_WORKSPACE_FILE' | 'WORKSPACE_FILE_INVALID' | 'INVALID_ARGS';
@@ -93,6 +96,9 @@ export function resolveProjectForDirectory(
   }
 
   // 3. A registry workspace by `defaultPort`, created when none has it.
+  // 2.1.111 (M31 `bzgfftsf`): the registration core's repository refusal comes
+  // before any write — not even the workspace is created for such a directory.
+  assertProjectInRepoSync(cwd);
   const port = opts.port ?? DEFAULT_WORKSPACE_PORT;
   const owner = views.find((w) => w.defaultPort === port);
   if (owner?.home !== undefined) {

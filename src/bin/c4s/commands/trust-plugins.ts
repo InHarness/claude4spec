@@ -60,6 +60,13 @@ export const trustPluginsCommand: CliCommandContribution = {
   // the workspace registry directly and creates the project record on demand.
   executionMode: 'registry-write',
   flags: ['cwd', 'port', 'mode'],
-  errorCodes: ['INVALID_ARGS', 'REGISTRY_MIGRATION_PENDING', 'PROJECT_NOT_IN_WORKSPACE_FILE', 'WORKSPACE_FILE_INVALID'],
+  errorCodes: [
+    'INVALID_ARGS',
+    'REGISTRY_MIGRATION_PENDING',
+    'PROJECT_NOT_IN_WORKSPACE_FILE',
+    'WORKSPACE_FILE_INVALID',
+    'PROJECT_NOT_IN_REPO',
+    'PROJECT_NESTED',
+  ],
   handler: runTrustPlugins,
 };

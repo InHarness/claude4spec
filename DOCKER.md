@@ -278,32 +278,27 @@ production server's boot path entirely (it's a one-off CLI mutation of
 
 ## Testing Git Sync (M28)
 
-The runtime image includes the `git` binary, so a container can satisfy
-`GitService`'s (`src/server/services/git.ts`) repo detection — the sole git
-shell-out in the server, powering the Git settings section and `GET
-/api/git/status`. The fixture project isn't a git repo by default; initialize
-one inside a running container with:
+The runtime image includes the `git` binary, which the server requires: a
+start without `git` on `PATH` exits with `GIT_NOT_FOUND` and code 1. A project
+must lie in a git repository, so the entrypoint runs `init-git.sh` before it
+registers `$PROJECT_DIR`: a directory outside a git work tree gets its own
+repository (branch `main`, a local commit identity, one initial commit, no
+remote); a directory already in a repository is left untouched. A host-repo
+subdirectory mounted into the container does not see the host's repository,
+so it gets a nested repository of its own. The container runs as root while a
+bind-mounted project usually belongs to your host uid; git (>= 2.35.2) would
+refuse such a directory as «dubious ownership», so the image sets
+`git config --system safe.directory '*'` — a mounted repository is recognised
+as one and the project is not refused with `PROJECT_NOT_IN_REPO`. Override the
+commit identity with:
 
 ```bash
-docker exec <container> init-git.sh
-# or, with Compose:
-docker compose exec app-registry init-git.sh
+docker run -e GIT_AUTHOR_NAME="Your Name" -e GIT_AUTHOR_EMAIL="you@example.com" ...
 ```
 
-This runs `git init` against `$PROJECT_DIR`, configures a commit identity,
-and makes an initial commit — idempotent, safe to re-run (a no-op once the
-project is already a repo). Override the commit identity with:
-
-```bash
-docker exec -e GIT_AUTHOR_NAME="Your Name" -e GIT_AUTHOR_EMAIL="you@example.com" \
-  <container> init-git.sh
-```
-
-After running it, the app's Settings → Git section (and `GET
-/api/git/status`) should report a detected repo instead of the "not inside a
-git repository" empty state. No remote is configured, so push-sync will
-correctly report no upstream — this is only meant for exercising
-detect/commit locally.
+The script is idempotent and can still be run by hand
+(`docker exec <container> init-git.sh`). No remote is configured, so
+push-sync will correctly report no upstream.
 
 ## Using your local Claude Code login instead of ANTHROPIC_API_KEY
 

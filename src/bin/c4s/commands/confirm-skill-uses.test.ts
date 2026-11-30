@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { parseArgs } from '../args.js';
 import { CliError, codeToExit } from '../errors.js';
 import { confirmSkillUsesCommand, runConfirmSkillUses } from './confirm-skill-uses.js';
@@ -25,6 +26,8 @@ describe('c4s confirm-skill-uses', () => {
 
   beforeEach(() => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-confirm-skill-uses-')));
+    // 2.1.111: the on-demand registration (step 3) needs a git repository — every directory below `tmp` lies in one.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     registryHome = path.join(tmp, 'registry');
     registryFile = path.join(registryHome, 'workspaces.json');
     prevHome = process.env.C4S_HOME;
@@ -91,6 +94,8 @@ describe('c4s confirm-skill-uses', () => {
       'REGISTRY_MIGRATION_PENDING',
       'PROJECT_NOT_IN_WORKSPACE_FILE',
       'WORKSPACE_FILE_INVALID',
+      'PROJECT_NOT_IN_REPO',
+      'PROJECT_NESTED',
     ]);
     expect(confirmSkillUsesCommand.output?.fields).toEqual([
       'workspace',

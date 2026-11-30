@@ -4,6 +4,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import { bootstrapProject } from '../workspace/bootstrap.js';
 import { workspaceFilePath } from '../workspace/home-workspace.js';
@@ -42,6 +43,9 @@ describe('M31 workspace routes — workspace with a home and registry workspace 
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-route-'));
+    // 2.1.111: a project must lie in a git repository — every directory below
+    // `tmp` does.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     registryHome = dirOf(tmp, 'registry');
     home = dirOf(tmp, 'repo');
     dirOf(home, '.claude4spec');
@@ -194,6 +198,40 @@ describe('M31 workspace routes — workspace with a home and registry workspace 
     expect(snapshot(home)).toEqual(before);
     expect(snapshot(elsewhere)).toEqual({});
     expect(fs.existsSync(path.join(elsewhere, '.claude4spec'))).toBe(false);
+  });
+
+  it('[entity:post-api-workspace-projects] [ac:ac-m31-rejestracja-poza-repo-odmowa] [ac:ac-m31-rejestracja-poza-repo-podpowiedz] (2.1.111) a directory outside any git repository is refused 400 PROJECT_NOT_IN_REPO on both paths, with the hint `git init && git commit --allow-empty`, the registry and the directory unchanged', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-no-repo-'));
+    try {
+      const { app } = appFor('solo');
+      const registryBefore = fs.readFileSync(registryFile(), 'utf8');
+
+      for (const body of [{ cwd: outside, projectType: 'spec' }, { cwd: outside }]) {
+        const res = await request(app).post('/api/workspace/projects').send(body);
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('PROJECT_NOT_IN_REPO');
+        expect(res.body.error.message).toContain('git init && git commit --allow-empty');
+      }
+      expect(fs.readFileSync(registryFile(), 'utf8')).toBe(registryBefore);
+      expect(registry.getWorkspace('solo')?.projects ?? []).toEqual([]);
+      expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('[entity:post-api-workspace-projects] [ac:ac-m31-rejestracja-poza-repo-odmowa] (2.1.111) in a workspace with a home, a home outside any git repository refuses PROJECT_NOT_IN_REPO and workspace.json stays as it was', async () => {
+    fs.rmSync(path.join(tmp, '.git'), { recursive: true, force: true });
+    const { app } = appFor('team');
+    const billing = dirOf(home, 'services', 'billing');
+    const before = snapshot(home);
+
+    const res = await request(app).post('/api/workspace/projects').send({ cwd: billing, projectType: 'spec' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('PROJECT_NOT_IN_REPO');
+    expect(snapshot(home)).toEqual(before);
+    expect(fs.existsSync(configPath(billing))).toBe(false);
   });
 
   it('[entity:post-api-workspace-projects] [ac:ac-dodanie-samego-katalogu-domowego-work] adding the workspace home itself as a project is refused with PROJECT_PATH_IS_HOME before anything is written', async () => {

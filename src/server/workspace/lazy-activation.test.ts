@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import express, { Router } from 'express';
 import request from 'supertest';
 import { WorkspaceRegistry } from './registry.js';
@@ -55,6 +56,9 @@ describe('M01 lazy project activation (2.1.58)', () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-lazy-activation-'));
+    // 2.1.111 (M01 step 1): the activation refuses a directory outside any git
+    // repository — every project directory of these tests lies under `tmp`.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     registryHome = path.join(tmp, 'registry');
     registry = new WorkspaceRegistry(registryHome);
     ws = registry.selectOrCreate({ name: 'default' });
@@ -69,6 +73,12 @@ describe('M01 lazy project activation (2.1.58)', () => {
   const dirOf = (name: string) => {
     const dir = path.join(tmp, name);
     fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  };
+  /** 2.1.111: a directory registered through POST must lie in a git repository. */
+  const repoDirOf = (name: string) => {
+    const dir = dirOf(name);
+    execFileSync('git', ['init', '-q'], { cwd: dir });
     return dir;
   };
   const writeRawConfig = (cwd: string, text: string) => {
@@ -225,7 +235,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
   });
 
   it('[ac:ac-aktywacja-katalogu-ktorego-claude4spe] POST /api/workspace/projects at a workspace home answers 400 VALIDATION (never a 500) and registers nothing', async () => {
-    const home = dirOf('team-home-post');
+    const home = repoDirOf('team-home-post');
     fs.mkdirSync(path.join(home, '.claude4spec'), { recursive: true });
     fs.writeFileSync(workspaceFilePath(home), JSON.stringify({ projects: [], plugins: [] }));
     const before = snapshot(home);
@@ -248,7 +258,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
   });
 
   it('[section:dsh8ezbz] a project added through POST /api/workspace/projects is activated once — its first build only builds, it does not re-run the activation\'s file steps', async () => {
-    const cwd = dirOf('added');
+    const cwd = repoDirOf('added');
     const built: string[] = [];
     const { app } = serveWithRegistration(built);
 
@@ -632,7 +642,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     cache.start(view().projects);
     await outcomes.until(existing.id);
 
-    const added = await request(app).post('/api/workspace/projects').send({ cwd: dirOf('late'), projectType: 'spec' });
+    const added = await request(app).post('/api/workspace/projects').send({ cwd: repoDirOf('late'), projectType: 'spec' });
     expect(added.status).toBe(201);
     const lateId = added.body.projectId as string;
     // No request to the project: the registration queued it, and it builds.

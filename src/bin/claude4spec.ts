@@ -9,7 +9,14 @@ import {
 import { effectivePublicUrl } from '../core/workspace/network.js';
 import type { StoredWorkspaceRecord } from '../server/workspace/types.js';
 import { WorkspaceSelectionError } from '../server/workspace/start-selection.js';
-import { parseLaunchArgs, prepareStart, printStartWarnings, type CliArgs, type PreparedStart } from './launch.js';
+import {
+  parseLaunchArgs,
+  prepareStart,
+  printStartWarnings,
+  requireGitBinary,
+  type CliArgs,
+  type PreparedStart,
+} from './launch.js';
 
 function openBrowser(url: string): void {
   const { platform } = process;
@@ -40,6 +47,10 @@ try {
   process.exit(1);
 }
 const { noOpen } = args;
+
+// 2.1.111 (M01 `k0rzeclx`): no `git` binary on PATH stops the start before
+// anything is read or written — a readable error and exit code 1.
+requireGitBinary();
 
 const registry = new WorkspaceRegistry();
 

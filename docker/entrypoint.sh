@@ -27,6 +27,11 @@ set -euo pipefail
 # server: the environment contract is the only input of the start. A
 # registration refused with a 4xx is final: logged, not retried, the server is
 # stopped and the container exits with code 1.
+#
+# 2.1.111 (M01 `uxlvmu4n`) — a project must lie in a git repository: before
+# the registration, a PROJECT_DIR outside a git work tree gets its own
+# repository (`init-git.sh`: branch `main`, local author identity, initial
+# commit, no remote); one already inside a work tree is left untouched.
 
 PROJECT_DIR="${PROJECT_DIR:-/workspace/project}"
 PORT="${PORT:-3000}"
@@ -50,6 +55,16 @@ node dist/bin/claude4spec.js \
 SERVER_PID=$!
 # Forward a stop to the server and let it shut down before the container exits.
 trap 'kill -TERM "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID"; exit $?' TERM INT
+
+# The repository comes before the registration: the server refuses a directory
+# outside a repository (PROJECT_NOT_IN_REPO). A failure here is final, like a
+# 4xx refusal — the server is stopped and the container exits with code 1.
+if ! PROJECT_DIR="$PROJECT_DIR" bash "$(dirname "$0")/init-git.sh"; then
+  echo "creating a git repository in $PROJECT_DIR failed" >&2
+  kill -TERM "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  exit 1
+fi
 
 # Register PROJECT_DIR as a workspace project: POST /api/workspace/projects
 # (M31 `zovs1ohc`), retried until it succeeds — also while the server does not

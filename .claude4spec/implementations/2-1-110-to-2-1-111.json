@@ -567,24 +567,100 @@
             {
               "id": "project-repo-startup",
               "scope": "Start serwera (src/bin/launch.ts i okolice): sprawdzenie binarki git w PATH, komunikat i niezerowy kod wyjścia; skrypt kontenera zakładający repozytorium (gałąź main, commit początkowy) przed rejestracją; testy launch",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "project-repo-registration",
               "scope": "Rejestracja projektu w workspace (M31): REST POST /api/workspace/projects, strona tworzenia projektu w kliencie i komenda trust-plugins odrzucają projekt poza repozytorium kodem PROJECT_NOT_IN_REPO z podpowiedzią, bez zmiany rejestru; nowy kod w error-codes.ts; testy",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "project-repo-activation",
               "scope": "Aktywacja projektu (src/server/workspace/project-context.ts, lazy activation, bootstrap): projekt spoza repozytorium daje stan błędu tylko tego projektu i nie blokuje innych; polityka commitowania M01 bez przełącznika gita; testy lazy-activation i bootstrap",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "129b26c15589c3601f8d0b432dd59e056d2f64e7",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-specyfikacja-nie-ustala-tresci-komunikatu-ani-kodu-przy-braku-binarki-git-pr.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-skrypt-init-git-sh-rozpoznaje-repozytorium-przez-git-rev-parse-is-inside-w.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-110-to-2-1-111-pe-nej-sciezki-kontenera-rejestracja-po-za-ozeniu-repozytorium-nie-da-sie-p.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-zaktualizowano-sekcje-testing-git-sync-w-docker-md-entrypoint-zak-ada-tera.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-the-repository-check-is-not-inside-workspaceregistry-registerproject-it-sits.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-assumption-trust-plugins-does-not-check-a-cwd-that-does-not-exist-on-this.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-assumption-project-not-in-repo-is-http-400-status-for-code-in-error-codes-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-trustpluginscommand-errorcodes-now-also-lists-project-not-in-repo-and-project.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-fixtures-of-the-existing-registration-tests-now-run-git-init-in-their-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-repository-refusal-lives-in-step-1-of-the-activation-in-src-server-worksp.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-activateprojectdir-bootstrapproject-the-registration-path-are-not-checked.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-commit-policy-m01-without-the-git-switch-after-git-core-no-code-in-the-m01-a.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-tests-in-background-build-test-ts-and-lazy-activation-test-ts-the-temp-direc.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-docker-safe-directory-the-container-trusts-every-directory-system-wide-git.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-bootstrap-ts-the-async-paths-backgroundbuild-activatingbuild-now-run-the.md"
+            }
+          ]
         },
         {
           "id": "releases-git",

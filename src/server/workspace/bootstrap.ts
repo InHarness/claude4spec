@@ -30,6 +30,7 @@ import type { ProjectTypeEntry } from '../project-types/registry.js';
 import { legacyDbToMove, migrateLegacyDbIfNeeded } from './db-migration.js';
 import { readRenameJournal, recoverPendingRootRename } from '../root-renames.js';
 import { assertNotNested, canonicalDirPath, findProjectByCwd, type WorkspaceRegistry } from './registry.js';
+import { assertProjectInRepo, isInsideWorktreeSync, ProjectNotInRepoError } from './project-repo.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
 
 /** What the activation's file steps (M01 `dsh8ezbz` steps 1–6) leave behind. */
@@ -164,8 +165,22 @@ export class ProjectDirMissingError extends Error {
  * activation on a request alike: a workspace home and a directory that does
  * not exist are refused before anything is read or written. (Registration
  * refuses a missing directory earlier, at the route — `unusableDirectoryReason`.)
+ *
+ * 2.1.111 (M01 `qp426hfl` step 1, `7yzhxgmw`; M01 → M28): a directory that
+ * does not lie in a git repository is refused too — the predicate «the
+ * directory lies in a worktree» is M28's (`isInsideWorktree`, here its
+ * synchronous twin), not repeated. The refusal only reads, so the background
+ * build runs it already: the project ends in the error state with the cause
+ * ({@link ProjectNotInRepoError}, `PROJECT_NOT_IN_REPO`), and since the build
+ * of each project fails on its own, the other projects of the workspace keep
+ * serving.
+ *
+ * `repoChecked`: the async callers (the background build, the activation on a
+ * request) have already run the repository check with M28's async predicate
+ * ({@link refuseNonProjectDirAsync}), so the synchronous `git` spawn — which
+ * would block the event loop — is skipped here.
  */
-function refuseNonProjectDir(cwd: string): void {
+function refuseNonProjectDir(cwd: string, repoChecked = false): void {
   if (fs.existsSync(workspaceFilePath(cwd))) throw new WorkspaceHomeNotProjectError(cwd);
   let isDir = false;
   try {
@@ -174,6 +189,24 @@ function refuseNonProjectDir(cwd: string): void {
     /* absent, or unreadable as a directory */
   }
   if (!isDir) throw new ProjectDirMissingError(cwd);
+  if (!repoChecked && !isInsideWorktreeSync(cwd)) throw new ProjectNotInRepoError(path.resolve(cwd));
+}
+
+/**
+ * The same refusals as {@link refuseNonProjectDir}, in the same order, with the
+ * repository check run through M28's async `isInsideWorktree` — for the
+ * server's async build paths, so the `git` process does not block the event
+ * loop. The sync steps that follow are then called with `repoChecked`.
+ */
+async function refuseNonProjectDirAsync(cwd: string): Promise<void> {
+  refuseNonProjectDir(cwd, true);
+  await assertProjectInRepo(cwd);
+}
+
+/** Options of the synchronous activation steps. */
+export interface ActivationStepOptions {
+  /** The repository check of step 1 already ran (async) — do not spawn `git` again. */
+  repoChecked?: boolean;
 }
 
 /**
@@ -264,9 +297,10 @@ export function backgroundActivationSteps(
   project: ProjectRecord,
   /** 2.1.89: the workspace view the project belongs to — the nesting refusal of step 1. */
   workspace?: WorkspaceRecord,
+  options: ActivationStepOptions = {},
 ): BackgroundStepsResult {
   const cwd = project.cwd;
-  refuseNonProjectDir(cwd);
+  refuseNonProjectDir(cwd, options.repoChecked === true);
   refuseNestedProject(registry, workspace, project);
   const needs: ActivationNeed[] = [];
   // 2.1.77 (step 3): an unknown type, or one that disagrees with the copy in the
@@ -351,7 +385,8 @@ export function backgroundBuild<T>(
   workspace?: WorkspaceRecord,
 ): (project: ProjectRecord, signal?: AbortSignal) => Promise<BackgroundBuildResult<T>> {
   return async (project, signal) => {
-    const steps = backgroundActivationSteps(registry, project, workspace);
+    await refuseNonProjectDirAsync(project.cwd);
+    const steps = backgroundActivationSteps(registry, project, workspace, { repoChecked: true });
     if (steps.state === 'needs-activation') return steps;
     try {
       return { state: 'ready', context: await build(project, { projectWrites: 'none', signal }) };
@@ -479,10 +514,11 @@ export function activateProject(
   registry: WorkspaceRegistry,
   workspace: WorkspaceRecord,
   project: ProjectRecord,
+  options: ActivationStepOptions = {},
 ): ActivationResult {
   // 2.1.60 (step 1): a registered project's directory that no longer exists is
   // refused, not created.
-  refuseNonProjectDir(project.cwd);
+  refuseNonProjectDir(project.cwd, options.repoChecked === true);
   // 2.1.89 (step 1, M31 `bzgfftsf`): a project hand-written into `workspace.json`
   // inside another project (or around one) → `PROJECT_NESTED`, nothing written.
   refuseNestedProject(registry, workspace, project);
@@ -533,7 +569,8 @@ export function activatingBuild<T>(
 ): (project: ProjectRecord, signal?: AbortSignal) => Promise<T> {
   return async (project, signal) => {
     if (!activated.has(project)) {
-      activateProject(registry, workspace, project);
+      await refuseNonProjectDirAsync(project.cwd);
+      activateProject(registry, workspace, project, { repoChecked: true });
       activated.add(project);
     }
     return build(project, signal);

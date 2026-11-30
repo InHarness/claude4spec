@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { startServer, type ServerHandle } from '../../../src/server/index.js';
 import { WorkspaceRegistry } from '../../../src/server/workspace/registry.js';
 import { workspaceNodeModulesDir } from '../../../src/server/core/plugin-host/workspace-packages.js';
@@ -39,6 +40,8 @@ describe('base frontend tier through startServer — workspace npm package', () 
 
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-start-base-asset-'));
+    // 2.1.111 (M01 step 1): the activation refuses a project outside any git repository.
+    execFileSync('git', ['init', '-q'], { cwd: home });
     prevHome = process.env.C4S_HOME;
     const registryDir = path.join(home, 'registry');
     process.env.C4S_HOME = registryDir;

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { parseArgs } from '../args.js';
 import { CliError, codeToExit } from '../errors.js';
 import { runTrustPlugins, trustPluginsCommand } from './trust-plugins.js';
@@ -26,6 +27,8 @@ describe('c4s trust-plugins', () => {
 
   beforeEach(() => {
     tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-trust-plugins-')));
+    // 2.1.111: a project must lie in a git repository — every directory below `tmp` does.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     registryHome = path.join(tmp, 'registry');
     registryFile = path.join(registryHome, 'workspaces.json');
     prevHome = process.env.C4S_HOME;
@@ -77,7 +80,7 @@ describe('c4s trust-plugins', () => {
     return err as CliError;
   };
 
-  it('[entity:trust-plugins] registry-write; --cwd, --port, --mode; value true|false; codes INVALID_ARGS, REGISTRY_MIGRATION_PENDING, PROJECT_NOT_IN_WORKSPACE_FILE, WORKSPACE_FILE_INVALID; returns { workspace, projectId, cwd, trustProjectPlugins }', async () => {
+  it('[entity:trust-plugins] registry-write; --cwd, --port, --mode; value true|false; codes INVALID_ARGS, REGISTRY_MIGRATION_PENDING, PROJECT_NOT_IN_WORKSPACE_FILE, WORKSPACE_FILE_INVALID, PROJECT_NOT_IN_REPO, PROJECT_NESTED; returns { workspace, projectId, cwd, trustProjectPlugins }', async () => {
     expect(trustPluginsCommand.executionMode).toBe('registry-write');
     expect(trustPluginsCommand.flags).toEqual(['cwd', 'port', 'mode']);
     expect(trustPluginsCommand.errorCodes).toEqual([
@@ -85,6 +88,8 @@ describe('c4s trust-plugins', () => {
       'REGISTRY_MIGRATION_PENDING',
       'PROJECT_NOT_IN_WORKSPACE_FILE',
       'WORKSPACE_FILE_INVALID',
+      'PROJECT_NOT_IN_REPO',
+      'PROJECT_NESTED',
     ]);
     expect(trustPluginsCommand.operation).toBeUndefined();
 
@@ -173,6 +178,26 @@ describe('c4s trust-plugins', () => {
     expect(fs.readFileSync(registryFile, 'utf8')).toBe(registryBefore);
     expect(snapshotDir(home)).toEqual({ ...homeBefore });
     expect(stdout).toBe('');
+  });
+
+  it('[entity:trust-plugins] [ac:ac-m31-rejestracja-poza-repo-odmowa] [ac:ac-m31-rejestracja-poza-repo-podpowiedz] (2.1.111) a --cwd outside any git repository → PROJECT_NOT_IN_REPO with the hint `git init && git commit --allow-empty`, before any mutation: no workspace, no record, no trust', async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-trust-plugins-no-repo-')));
+    try {
+      const err = await refusal(['trust-plugins', '--cwd', outside, '--port', '4615', 'true']);
+      expect(err.code).toBe('PROJECT_NOT_IN_REPO');
+      expect(err.message).toContain('git init && git commit --allow-empty');
+      expect(err.details?.steps).toEqual([
+        { action: 'create-repository', command: 'git init && git commit --allow-empty' },
+        { action: 'rerun' },
+      ]);
+      expect(codeToExit(err.code)).toBe(1);
+      // The registry was not even created; the directory got no file.
+      expect(fs.existsSync(registryFile)).toBe(false);
+      expect(dirEntries(outside)).toEqual([]);
+      expect(stdout).toBe('');
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('[section:m31cli01] an unreadable workspace.json of the home --cwd lies in → WORKSPACE_FILE_INVALID before any mutation', async () => {

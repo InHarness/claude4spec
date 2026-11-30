@@ -4,6 +4,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { WorkspaceRegistry, assertNotNested } from '../workspace/registry.js';
 import { activateProject, backgroundActivationSteps, bootstrapProject } from '../workspace/bootstrap.js';
 import { workspaceFilePath } from '../workspace/home-workspace.js';
@@ -51,6 +52,8 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-nest-'));
+    // 2.1.111: a project must lie in a git repository — every directory below `tmp` does.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     registryHome = dirOf(tmp, 'registry');
     home = dirOf(tmp, 'repo');
     dirOf(home, '.claude4spec');
@@ -206,6 +209,28 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     expect(caught).toMatchObject({ code: 'PROJECT_NESTED' });
     expect(registryWriteCliError(caught)).toMatchObject({ code: 'PROJECT_NESTED' });
     expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
+  });
+
+  it('[entity:trust-plugins] [ac:ac-m31-rejestracja-poza-repo-odmowa] [ac:ac-m31-rejestracja-poza-repo-podpowiedz] (2.1.111) `c4s trust-plugins` registers through the same core: a directory outside any git repository is refused PROJECT_NOT_IN_REPO as a CLI error with the hint, no workspace created, no record, no trust', () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-nest-no-repo-'));
+    try {
+      const before = fs.readFileSync(registryFile(), 'utf8');
+      let caught: unknown;
+      try {
+        // A port no workspace has: without the refusal a workspace would be created.
+        setPluginTrustForDirectory({ cwd: outside, value: true, port: 4699 }, registry);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toMatchObject({ code: 'PROJECT_NOT_IN_REPO' });
+      const cli = registryWriteCliError(caught);
+      expect(cli).toMatchObject({ code: 'PROJECT_NOT_IN_REPO' });
+      expect(`${cli!.message} ${cli!.hint ?? ''}`).toContain('git init && git commit --allow-empty');
+      expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
+      expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it('[ac:ac-aktywacja-projektu-wpisanego-recznie] the activation of a project hand-written into workspace.json inside another project\'s directory is refused PROJECT_NESTED, nothing written', () => {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import express, { Router } from 'express';
 import request from 'supertest';
 import { WorkspaceRegistry } from './registry.js';
@@ -19,6 +20,7 @@ import { workspaceFilePath } from './home-workspace.js';
 import type { ProjectContext } from './project-context.js';
 import type { ProjectRecord, WorkspaceRecord } from './types.js';
 import { configPath } from '../config.js';
+import { ProjectNotInRepoError } from './project-repo.js';
 
 /**
  * 2.1.60 — M01 `dsh8ezbz` («Budowa w tle a aktywacja»): the activation's steps
@@ -31,11 +33,17 @@ import { configPath } from '../config.js';
  */
 describe('M01 — the activation steps of the background build (2.1.60)', () => {
   let tmp: string;
+  /** 2.1.111: a directory outside any git repository (`tmp` itself is one). */
+  let outside: string;
   let registry: WorkspaceRegistry;
   let ws: WorkspaceRecord;
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-background-build-'));
+    // 2.1.111 (M01 step 1): a project must lie in a git repository — every
+    // project directory of these tests lies under `tmp`.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
+    outside = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-background-build-norepo-'));
     registry = new WorkspaceRegistry(path.join(tmp, 'registry'));
     ws = registry.selectOrCreate({ name: 'default' });
   });
@@ -44,6 +52,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
   afterEach(async () => {
     for (const cache of caches.splice(0)) await cache.disposeAll();
     fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
   });
 
   const BASE_ROOT = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
@@ -349,5 +358,74 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     // The queue went on.
     expect(await until(ready.id)).toEqual({ projectId: ready.id, state: 'ready' });
     expect(built).toEqual([{ id: ready.id, projectWrites: 'none' }]);
+  });
+
+  /** 2.1.111: a registered project whose directory lies in no git repository (it fell out of one). */
+  const projectOutsideRepo = (name: string): ProjectRecord => {
+    const dir = path.join(outside, name);
+    fs.mkdirSync(dir, { recursive: true });
+    return registry.registerProject(ws, dir);
+  };
+
+  it('[ac:ac-m01-aktywacja-poza-repo-stan-bledu] the background build of a project outside any git repository is the error state with a cause naming the missing repository — nothing is written', async () => {
+    const p = projectOutsideRepo('no-repo');
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 4, name: 'No Repo', roots: [BASE_ROOT] }));
+    const before = snapshot(p.cwd);
+    const { calls, build } = recordingBuild();
+
+    await expect(backgroundBuild(registry, build)(p)).rejects.toBeInstanceOf(ProjectNotInRepoError);
+    await expect(backgroundBuild(registry, build)(p)).rejects.toMatchObject({ code: 'PROJECT_NOT_IN_REPO' });
+    await expect(backgroundBuild(registry, build)(p)).rejects.toThrow(/git repository/);
+    // The refusal only reads: no root directory, no file, and the context build never ran.
+    expect(snapshot(p.cwd)).toEqual(before);
+    expect(calls).toEqual([]);
+  });
+
+  it('[ac:ac-m01-aktywacja-poza-repo-stan-bledu] the activation with writes on a request to such a project is its 500 PROJECT_BUILD_FAILED with the cause, and writes nothing', async () => {
+    const p = projectOutsideRepo('no-repo-request');
+    const before = snapshot(p.cwd);
+    const built: string[] = [];
+    const cache = new ProjectContextCache(
+      activatingBuild(registry, view(), async (rec) => {
+        built.push(rec.id);
+        return { projectId: rec.id, router: Router(), hasInFlightTurn: () => false, dispose: async () => {} } as unknown as ProjectContext;
+      }),
+    );
+    caches.push(cache);
+    const app = express().use('/api/projects/:id', projectDispatchMiddleware(registry, view(), cache));
+
+    const res = await request(app).get(`/api/projects/${p.id}/anything`);
+    expect(res.status).toBe(500);
+    expect(res.body.error.code).toBe('PROJECT_BUILD_FAILED');
+    expect(res.body.error.message).toContain('git repository');
+    expect(built).toEqual([]);
+    // No config.json, no .claude4spec/, no .gitignore.
+    expect(snapshot(p.cwd)).toEqual(before);
+  });
+
+  it('[ac:ac-m01-projekt-poza-repo-nie-blokuje-innych] a project in the error state for a missing repository does not block the other projects of the workspace — they build and serve requests', async () => {
+    const stray = projectOutsideRepo('stray');
+    writeRawConfig(stray.cwd, JSON.stringify({ $schemaVersion: 4, name: 'stray', roots: [BASE_ROOT] }));
+    const ready = project('in-repo');
+    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 4, name: 'in repo', roots: [BASE_ROOT] }));
+    const { cache, app, built, until } = compose();
+    cache.start([stray, ready]);
+
+    expect(await until(stray.id)).toEqual({
+      projectId: stray.id,
+      state: 'failed',
+      cause: expect.stringContaining('git repository'),
+    });
+    expect(await until(ready.id)).toEqual({ projectId: ready.id, state: 'ready' });
+    expect(built).toEqual([{ id: ready.id, projectWrites: 'none' }]);
+
+    // The other project answers normally while the stray one stays refused.
+    const ok = await request(app).get(`/api/projects/${ready.id}/ping`);
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ project: ready.id, projectWrites: 'none' });
+    const refused = await request(app).get(`/api/projects/${stray.id}/ping`);
+    expect(refused.status).toBe(500);
+    expect(refused.body.error.code).toBe('PROJECT_BUILD_FAILED');
+    expect(fs.existsSync(path.join(stray.cwd, 'pages'))).toBe(false);
   });
 });

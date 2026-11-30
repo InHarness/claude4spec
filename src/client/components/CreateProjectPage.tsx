@@ -61,6 +61,10 @@ const WRONG_PATH: Record<string, { message: string; switchTo: CreateProjectPath;
  */
 const DIRECTORY_ERROR_MESSAGE: Record<string, string> = {
   PROJECT_NESTED: 'This directory is inside another project or contains one.',
+  // 2.1.111 (M31 `bzgfftsf`): a project must lie in a git repository; the
+  // refusal carries the command that creates one.
+  PROJECT_NOT_IN_REPO:
+    'This directory is not in a git repository. Create one first: git init && git commit --allow-empty',
 };
 
 export function CreateProjectPage() {

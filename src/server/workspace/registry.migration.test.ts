@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { WorkspaceRegistry, RegistryMigrationPendingError } from './registry.js';
 import { legacyHashId } from './project-id.js';
 import { readSlotMarker, writeSlotMarker } from './slot-marker.js';
@@ -164,6 +165,8 @@ describe('registry migration: hash ids → readable ids', () => {
     it('mints the record by the registry rule and stays idempotent per --cwd', async () => {
       const cwd = path.join(dir, 'repos', 'fresh');
       writeConfig(cwd, 'Fresh Spec');
+      // 2.1.111: the registration needs a git repository.
+      execFileSync('git', ['init', '-q'], { cwd });
       const stdout: string[] = [];
       const write = process.stdout.write.bind(process.stdout);
       process.stdout.write = ((chunk: string) => (stdout.push(String(chunk)), true)) as typeof process.stdout.write;

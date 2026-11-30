@@ -46,7 +46,16 @@ export const confirmSkillUsesCommand: CliCommandContribution = {
   name: 'confirm-skill-uses',
   executionMode: 'registry-write',
   flags: ['cwd', 'port', 'clear'],
-  errorCodes: ['INVALID_ARGS', 'REGISTRY_MIGRATION_PENDING', 'PROJECT_NOT_IN_WORKSPACE_FILE', 'WORKSPACE_FILE_INVALID'],
+  // 2.1.111: step 3 is the registration core's, so its repository and nesting
+  // refusals reach this command too (mapped by `registryWriteCliError`).
+  errorCodes: [
+    'INVALID_ARGS',
+    'REGISTRY_MIGRATION_PENDING',
+    'PROJECT_NOT_IN_WORKSPACE_FILE',
+    'WORKSPACE_FILE_INVALID',
+    'PROJECT_NOT_IN_REPO',
+    'PROJECT_NESTED',
+  ],
   output: { unit: 'one project', fields: ['workspace', 'projectId', 'cwd', 'confirmedSkillUses', 'notInSkillUses'] },
   handler: runConfirmSkillUses,
 };

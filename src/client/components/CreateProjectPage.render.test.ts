@@ -282,6 +282,22 @@ describe('create-project-page (/create-project)', () => {
     expect(nav.hrefs).toEqual([]);
   });
 
+  it('[entity:create-project-page] [ac:ac-m31-rejestracja-poza-repo-podpowiedz] state `directory-error` (2.1.111): PROJECT_NOT_IN_REPO stands inline under the list with the hint `git init && git commit --allow-empty`, on both paths, and nothing navigates', async () => {
+    await render();
+    await click(card('Skill'));
+    await enter('fresh');
+    postAnswer = { status: 400, body: { error: { code: 'PROJECT_NOT_IN_REPO', message: 'server wording' } } };
+    await click(button('Create project'));
+    const expected = 'This directory is not in a git repository. Create one first: git init && git commit --allow-empty';
+    expect(dirErrors()).toEqual([expected]);
+    expect(card('Skill').getAttribute('aria-checked')).toBe('true');
+    await click(tab('Add existing directory'));
+    await click(button('Add project'));
+    expect(dirErrors()).toEqual([expected]);
+    expect(toasts).toEqual([]);
+    expect(nav.hrefs).toEqual([]);
+  });
+
   it('[entity:create-project-page] the page lists the type registry: the Codebase type (M61) shows up as a card right after Skill, and Create project sends its slug', async () => {
     typesAnswer = {
       status: 200,

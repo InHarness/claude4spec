@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { PluginRegistryImpl } from '../../../src/server/core/plugin-host/registry.js';
 import { loadBuiltinEnvelopes } from '../../../src/server/core/plugin-host/loader.js';
 import { FileWatchRuntime } from '../../../src/server/fs/watcher.js';
@@ -41,6 +42,8 @@ describe('M01 — the background context build writes nothing into the project',
 
   beforeAll(async () => {
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-m01-background-'));
+    // 2.1.111 (M01 step 1): the background build refuses a project outside any git repository.
+    execFileSync('git', ['init', '-q'], { cwd: home });
     prevHome = process.env.C4S_HOME;
     process.env.C4S_HOME = path.join(home, 'registry');
     registry = new WorkspaceRegistry(process.env.C4S_HOME);

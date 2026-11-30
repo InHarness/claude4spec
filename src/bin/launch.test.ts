@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +10,16 @@ import { WorkspaceFileError, workspaceFilePath } from '../server/workspace/home-
 import { WorkspaceSelectionError, type WorkspaceSelectionErrorCode } from '../server/workspace/start-selection.js';
 import { effectivePublicUrl, localServerUrl } from '../core/workspace/network.js';
 import type { StoredWorkspaceRecord, WorkspacesFile } from '../server/workspace/types.js';
-import { openStartWorkspace, parseLaunchArgs, prepareStart, printStartWarnings, type CliArgs } from './launch.js';
+import {
+  GIT_BINARY_MISSING_CODE,
+  hasGitBinary,
+  openStartWorkspace,
+  parseLaunchArgs,
+  prepareStart,
+  printStartWarnings,
+  requireGitBinary,
+  type CliArgs,
+} from './launch.js';
 
 /** The refusal a start gets, with its code. */
 function refusal(fn: () => unknown): WorkspaceSelectionError {
@@ -734,5 +745,126 @@ describe('claude4spec launcher — the start of a workspace with a home (M31 ssn
     expect(() => prepareStart(registry, parseLaunchArgs(['--cwd', home], tmp))).toThrow(WorkspaceFileError);
     expect(gitignoreAtRead).toEqual([true]);
     expect(fs.existsSync(path.join(home, '.claude4spec', 'local'))).toBe(false);
+  });
+});
+
+/**
+ * 2.1.111 (M01 `k0rzeclx`) — the application works only on a git repository:
+ * a start without the `git` binary on PATH stops with a readable message and a
+ * non-zero exit code, before anything is read or written.
+ */
+describe('claude4spec launcher — the git binary is required (M01 k0rzeclx)', () => {
+  let emptyBin: string;
+
+  beforeEach(() => {
+    emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-launch-nogit-'));
+  });
+  afterEach(() => {
+    fs.rmSync(emptyBin, { recursive: true, force: true });
+  });
+
+  /** An environment whose PATH has no `git` on it. */
+  const noGitEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: emptyBin, Path: emptyBin });
+
+  it('finds the git binary on the PATH of this machine and not on a PATH without it', () => {
+    expect(hasGitBinary()).toBe(true);
+    expect(hasGitBinary(noGitEnv())).toBe(false);
+  });
+
+  it('[ac:ac-m01-brak-binarki-git-komunikat] a start without git on PATH prints that the application requires the git binary', () => {
+    const printed: string[] = [];
+    requireGitBinary(noGitEnv(), (line) => printed.push(line), () => {});
+    expect(printed).toHaveLength(1);
+    expect(printed[0]).toContain(GIT_BINARY_MISSING_CODE);
+    expect(printed[0]).toContain('requires the `git` binary');
+  });
+
+  it('[ac:ac-m01-brak-binarki-git-niezerowy-kod] a start without git on PATH ends the process with a non-zero exit code', () => {
+    const exit = vi.fn();
+    expect(requireGitBinary(noGitEnv(), () => {}, exit)).toBe(false);
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(exit.mock.calls[0]![0]).not.toBe(0);
+  });
+
+  it('a start with git on PATH passes the gate silently', () => {
+    const printed: string[] = [];
+    const exit = vi.fn();
+    expect(requireGitBinary(process.env, (line) => printed.push(line), exit)).toBe(true);
+    expect(printed).toEqual([]);
+    expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * 2.1.111 (M01 `uxlvmu4n`) — the container creates the repository before the
+ * registration: `docker/init-git.sh`, run by the entrypoint ahead of the
+ * registration POST, gives a PROJECT_DIR outside a git work tree its own
+ * repository (branch `main`, one initial commit) and leaves one inside a work
+ * tree untouched.
+ */
+describe.skipIf(process.platform === 'win32')('container entrypoint — the repository before the registration (M01 uxlvmu4n)', () => {
+  const dockerDir = fileURLToPath(new URL('../../docker/', import.meta.url));
+  const initGit = path.join(dockerDir, 'init-git.sh');
+  let tmp: string;
+
+  beforeEach(() => {
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-init-git-')));
+  });
+  afterEach(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const env = (projectDir: string): NodeJS.ProcessEnv => ({
+    ...process.env,
+    PROJECT_DIR: projectDir,
+    // The test directory must not see a repository above the temp dir.
+    GIT_CEILING_DIRECTORIES: path.dirname(tmp),
+  });
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const runInitGit = (projectDir: string) =>
+    spawnSync('bash', [initGit], { env: env(projectDir), encoding: 'utf8' });
+
+  it('[ac:ac-m01-kontener-zaklada-repo-przed-rejestracja] a PROJECT_DIR outside a repository gets one on branch main with a single initial commit, and keeps it on a re-run', () => {
+    const project = path.join(tmp, 'project');
+    fs.mkdirSync(project);
+    fs.writeFileSync(path.join(project, 'README.md'), 'hello\n');
+
+    const first = runInitGit(project);
+    expect(first.status, first.stderr).toBe(0);
+    expect(fs.existsSync(path.join(project, '.git'))).toBe(true);
+    expect(git(project, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+    expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(project, 'remote')).toBe('');
+    expect(git(project, 'ls-files')).toBe('README.md');
+
+    // Idempotent: a restart on an already-provisioned volume adds nothing.
+    const second = runInitGit(project);
+    expect(second.status, second.stderr).toBe(0);
+    expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('1');
+  });
+
+  it('a PROJECT_DIR already inside a repository is left untouched', () => {
+    const host = path.join(tmp, 'host');
+    const project = path.join(host, 'sub');
+    fs.mkdirSync(project, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: host });
+
+    const res = runInitGit(project);
+    expect(res.status, res.stderr).toBe(0);
+    expect(fs.existsSync(path.join(project, '.git'))).toBe(false);
+    expect(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: host }).status).not.toBe(0); // no commit was made
+  });
+
+  it('the entrypoint runs init-git.sh before the registration request', () => {
+    const entrypoint = fs.readFileSync(path.join(dockerDir, 'entrypoint.sh'), 'utf8');
+    const init = entrypoint.indexOf('init-git.sh"; then');
+    const register = entrypoint.indexOf('/api/workspace/projects`');
+    expect(init).toBeGreaterThan(-1);
+    expect(register).toBeGreaterThan(init);
+  });
+
+  it('the image trusts a bind-mounted project owned by another uid (safe.directory, system-wide)', () => {
+    const dockerfile = fs.readFileSync(path.join(dockerDir, 'Dockerfile'), 'utf8');
+    expect(dockerfile).toMatch(/git config --system --add safe\.directory '\*'/);
   });
 });

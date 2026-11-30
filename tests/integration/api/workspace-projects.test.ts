@@ -4,6 +4,7 @@ import request from 'supertest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { workspaceRouter } from '../../../src/server/workspace/routes.js';
 import { errorHandler } from '../../../src/server/routes/errors.js';
 import { resolveSpaRoute } from '../../../src/server/workspace/spa-route.js';
@@ -57,6 +58,8 @@ describe('workspace project registration routes', () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-routes-'));
+    // 2.1.111: the route refuses a directory outside any git repository.
+    execFileSync('git', ['init', '-q'], { cwd: tmp });
     activated = [];
     activate = async (cwd) => {
       activated.push(cwd);

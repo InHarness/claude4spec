@@ -2,6 +2,7 @@ import { CliError } from '../errors.js';
 import { ProjectNestedError, RegisterHomeError, RegistryMigrationPendingError } from '../../../server/workspace/registry.js';
 import { WorkspaceSelectionError } from '../../../server/workspace/start-selection.js';
 import { TrustPluginsError } from '../../../server/workspace/trust-plugins.js';
+import { ProjectNotInRepoError } from '../../../server/workspace/project-repo.js';
 
 /**
  * M31 `m31cli01` — the refusals of the three `registry-write` commands
@@ -49,6 +50,13 @@ export function registryWriteCliError(err: unknown): CliError | null {
   // 2.1.89 (M31 `bzgfftsf`): `trust-plugins` registers through the same core.
   if (err instanceof ProjectNestedError) {
     return new CliError(err.code, err.message, 'run the command for the directory of the project itself, not one inside or around it');
+  }
+  // 2.1.111 (M31 `bzgfftsf`): the directory lies in no git repository — the
+  // registration core refused before the record and the trust were written.
+  if (err instanceof ProjectNotInRepoError) {
+    return new CliError(err.code, err.message, err.hint, {
+      steps: [{ action: 'create-repository', command: 'git init && git commit --allow-empty' }, { action: 'rerun' }],
+    });
   }
   return null;
 }

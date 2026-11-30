@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { StartOptions } from '../server/index.js';
 import type { WorkspaceRegistry } from '../server/workspace/registry.js';
@@ -204,6 +205,46 @@ export function prepareStart(
       remoteApiUrl: args.remoteUrl,
     },
   };
+}
+
+/**
+ * 2.1.111 (M01 `k0rzeclx`): the application works only on a git repository and
+ * runs every git operation through the `git` binary on `PATH`. The start checks
+ * that binary before listen — separately from detecting a project's repository —
+ * and a missing one stops the process with a readable error and a non-zero exit
+ * code, like a taken port, instead of raising a server in which no project
+ * could pass activation.
+ */
+export const GIT_BINARY_MISSING_CODE = 'GIT_NOT_FOUND';
+
+// ASSUMPTION — the wording of the message and its code (not settled by the pages).
+export const GIT_BINARY_MISSING_MESSAGE =
+  'claude4spec requires the `git` binary, and none was found on PATH. Install git and start again.';
+
+/**
+ * Whether a `git` binary can be run from `PATH` of `env`. Never throws: a spawn
+ * error (ENOENT above all) means the binary is missing. The exit status of
+ * `git --version` is not judged — the binary is there.
+ */
+export function hasGitBinary(env: NodeJS.ProcessEnv = process.env): boolean {
+  const res = spawnSync('git', ['--version'], { env, stdio: 'ignore', windowsHide: true });
+  return res.error === undefined;
+}
+
+/**
+ * The start's git-binary gate. With git on `PATH` it does nothing and returns
+ * `true`; without it it prints `<CODE> — <message>` and exits with code 1 (the
+ * `exit` hook returns in tests, so does this function, with `false`).
+ */
+export function requireGitBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  print: (line: string) => void = (line) => console.error(line),
+  exit: (code: number) => void = (code) => process.exit(code),
+): boolean {
+  if (hasGitBinary(env)) return true;
+  print(`\x1b[31m${GIT_BINARY_MISSING_CODE}\x1b[0m — ${GIT_BINARY_MISSING_MESSAGE}`);
+  exit(1);
+  return false;
 }
 
 /**

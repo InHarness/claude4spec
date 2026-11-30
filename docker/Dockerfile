@@ -128,6 +128,12 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
+# 2.1.111 (M01 `uxlvmu4n`): a project must lie in a git repository. The
+# container runs as root, and a project bind-mounted from the host belongs to
+# another uid — git >= 2.35.2 would refuse it as «dubious ownership», so
+# init-git.sh would die and the server's repository check would read it as
+# PROJECT_NOT_IN_REPO. The container trusts every directory it is given.
+RUN git config --system --add safe.directory '*'
 ENV NODE_ENV=production \
     C4S_HOME=/data \
     PROJECT_DIR=/workspace/project \
