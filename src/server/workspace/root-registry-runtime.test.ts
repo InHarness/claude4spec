@@ -435,7 +435,7 @@ describe('2.1.8 — root-registry runtime per ProjectContext (M02 m02multidir, L
         validateKindRequirements({
           ...KIND_DECLARATIONS.entities,
           reactions: [id],
-          flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: true },
+          flags: { release: false, references: false, agentDirectFs: false, zapis: true },
         }),
       ).not.toThrow();
     }

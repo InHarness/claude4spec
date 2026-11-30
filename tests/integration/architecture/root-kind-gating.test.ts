@@ -79,7 +79,7 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
       pages: reg.pages().length,
       release: reg.withFlag('release').map((r) => r.kind),
       references: reg.withFlag('references').map((r) => r.kind),
-      gitignore: reg.withFlag('gitignore').map((r) => r.id),
+      zapis: reg.withFlag('zapis', false).map((r) => r.id),
       agentDirectFs: reg.withFlag('agentDirectFs', false).map((r) => r.id),
       sectionIndexer: reg.selecting('m06-section-indexer').map((r) => r.kind),
       capture: reg.selecting('m17-capture').map((r) => r.kind),
@@ -89,7 +89,7 @@ describe('2.1.8 — L13: per-file behaviour is gated by kind or kind flag', () =
     expect(renamed.selecting('m06-section-indexer').map((r) => r.id)).toEqual(['docs', 'adr']);
     // Every flag value the registry reports is the kind declaration's, for every root.
     for (const root of renamed.list()) {
-      for (const flag of ['release', 'references', 'gitignore', 'agentDirectFs'] as const) {
+      for (const flag of ['release', 'references', 'agentDirectFs', 'zapis'] as const) {
         expect(renamed.withFlag(flag).includes(root)).toBe(KIND_DECLARATIONS[root.kind].flags[flag]);
       }
     }

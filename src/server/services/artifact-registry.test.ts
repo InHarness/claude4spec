@@ -101,7 +101,7 @@ describe('root registry — the kind enumeration includes `sources`', () => {
     expect(sources.name).toBe('Code');
     expect(sources.capability).toBe(CODE_ROOT_CAPABILITY_NAME);
     expect(sources.reactions).toEqual([]);
-    expect(sources.flags).toEqual({ release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false });
+    expect(sources.flags).toEqual({ release: false, references: false, agentDirectFs: false, zapis: false });
 
     // Its root enters the registry only with the capability, after the system roots.
     expect(codeRootsFor(undefined)).toEqual([...SYSTEM_ROOTS]);

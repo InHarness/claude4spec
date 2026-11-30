@@ -50,7 +50,6 @@ describe('RootRegistry', () => {
     const reg = new RootRegistry(user);
     expect(reg.withFlag('release').map((r) => r.id)).toEqual(['pages', 'adr', 'entities']);
     expect(reg.withFlag('references').map((r) => r.id)).toEqual(['pages', 'adr', 'skills']);
-    expect(reg.withFlag('gitignore').map((r) => r.id)).toEqual(['plans', 'briefs', 'patches', 'releases']);
     expect(reg.selecting('m06-anchor-injection').map((r) => r.id)).toEqual(['pages', 'adr', 'plans']);
     expect(reg.selecting('m06-section-indexer').map((r) => r.id)).toEqual(['pages', 'adr']);
   });
@@ -135,7 +134,7 @@ describe('root kinds', () => {
         { pattern: 'tags.json', format: 'json', track: 'HEAD' },
         { pattern: '*/*.json', format: 'json', track: 'entity_version' },
       ],
-      flags: { release: true, references: false, gitignore: false, agentDirectFs: false, zapis: true },
+      flags: { release: true, references: false, agentDirectFs: false, zapis: true },
       reactions: ['m29-entity-indexer'],
     });
     // First matching entry wins: tag definitions vs one entity snapshot per `<type>/<slug>.json`.
@@ -160,18 +159,17 @@ describe('root kinds', () => {
     const reg = new RootRegistry(user);
     expect(reg.withFlag('release').filter((r) => r.kind !== 'pages').map((r) => r.id)).toEqual(['entities']);
     expect(reg.withFlag('references').some((r) => r.kind === 'entities')).toBe(false);
-    expect(reg.withFlag('gitignore').some((r) => r.kind === 'entities')).toBe(false);
     expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).toContain('entities');
     expect(reg.selecting('m29-entity-indexer').map((r) => r.id)).toEqual(['entities']);
   });
 
-  it('M17 1dufnk2n: the `releases` kind declaration — one root from code at .claude4spec/releases, *.json on track none, only `gitignore` = yes, reaction m29-release-cache', () => {
+  it('M17 1dufnk2n: the `releases` kind declaration — one root from code at .claude4spec/releases, *.json on track none, only `zapis` = yes, reaction m29-release-cache', () => {
     expect(KIND_DECLARATIONS.releases).toEqual({
       kind: 'releases',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+      flags: { release: false, references: false, agentDirectFs: false, zapis: true },
       reactions: ['m29-release-cache'],
     });
     // Exactly one root, reserved id, fixed dir — found by kind even under a renamed base root at `.`.
@@ -195,10 +193,9 @@ describe('root kinds', () => {
     expect(fileMapEntryOf('releases', 'v1-0.json')).toMatchObject({ format: 'json', track: 'none' });
     expect(fileMapEntryOf('releases', 'nested/v1-0.json')).toBeUndefined();
     expect(fileMapEntryOf('releases', 'notes.md')).toBeUndefined();
-    // Not in the release-flag set (git pathspecs add it separately, m17reldiff); gitignored; release cache bound on it only.
+    // Not in the release-flag set (git pathspecs add it separately, m17reldiff); release cache bound on it only.
     const reg = new RootRegistry(user);
     expect(reg.withFlag('release').some((r) => r.kind === 'releases')).toBe(false);
-    expect(reg.withFlag('gitignore').map((r) => r.id)).toContain('releases');
     expect(reg.selecting('m29-release-cache').map((r) => r.id)).toEqual(['releases']);
   });
 
@@ -214,9 +211,10 @@ describe('root kinds', () => {
     }
   });
 
-  it('every kind carries the five policy flags (2.1.89: `zapis`) and only system kinds come from code', () => {
+  it('every kind carries the four policy flags (2.1.111: no `gitignore`) and only system kinds come from code', () => {
     for (const decl of Object.values(KIND_DECLARATIONS)) {
-      expect(Object.keys(decl.flags).sort()).toEqual(['agentDirectFs', 'gitignore', 'references', 'release', 'zapis']);
+      expect(Object.keys(decl.flags).sort()).toEqual(['agentDirectFs', 'references', 'release', 'zapis']);
+      expect(decl.flags).not.toHaveProperty('gitignore');
       expect(decl.source).toBe(decl.kind === 'pages' ? 'config' : 'code');
     }
   });
@@ -226,7 +224,7 @@ describe('2.1.9 — M52 i5frb6it: the `skills` kind declaration', () => {
   it('one root from code: id `skills` (reserved), fixed .claude4spec/skills, references + agentDirectFs, only m17-capture, a sidebar reducer', () => {
     const decl = KIND_DECLARATIONS.skills;
     expect(decl.source).toBe('code');
-    expect(decl.flags).toEqual({ release: false, references: true, gitignore: false, agentDirectFs: true, zapis: true });
+    expect(decl.flags).toEqual({ release: false, references: true, agentDirectFs: true, zapis: true });
     expect(decl.reactions).toEqual(['m17-capture']);
     expect(typeof decl.sidebar).toBe('object');
     const renamed = new RootRegistry([{ id: 'docs', name: 'Docs', dir: '.', builtin: true }]);
@@ -294,7 +292,7 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(fileMapEntryOf('sources', 'src/index.ts')).toMatchObject({ format: 'text' });
     expect(fileMapEntryOf('sources', 'README.md')).toMatchObject({ format: 'text' });
     expect(decl.exclusions).toEqual(['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore']);
-    expect(decl.flags).toEqual({ release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false });
+    expect(decl.flags).toEqual({ release: false, references: false, agentDirectFs: false, zapis: false });
     expect(decl.reactions).toEqual([]);
     // The registry: no `sources` root without the capability; with it, id `sources` at `.`.
     const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
@@ -317,7 +315,7 @@ describe('2.1.107 — M65 7hayx8ii: the `implementations` kind declaration', () 
       capability: 'code-write',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
-      flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
+      flags: { release: false, references: false, agentDirectFs: false, zapis: false },
       reactions: [],
     });
     // No exclusions field = the dot rule; no `dir` = `.claude4spec/<kind>`.
@@ -345,7 +343,7 @@ describe('2.1.107 — M65 7hayx8ii: the `implementations` kind declaration', () 
     expect(reg.facades().some((r) => r.kind === 'implementations')).toBe(false);
     expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'implementations']);
     expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).toContain('implementations');
-    for (const flag of ['release', 'references', 'gitignore'] as const) {
+    for (const flag of ['release', 'references'] as const) {
       expect(reg.withFlag(flag).some((r) => r.kind === 'implementations')).toBe(false);
     }
     expect(namespacesOverlap('.', '.claude4spec/implementations')).toBe(false);

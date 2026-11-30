@@ -185,7 +185,7 @@ describe('2.1.8 — page reactions as named definitions (M08 j5vqicfm, M14 1z265
     const decl: KindDeclaration = {
       ...KIND_DECLARATIONS.pages,
       reactions: m14,
-      flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: true },
+      flags: { release: false, references: false, agentDirectFs: false, zapis: true },
     };
     expect(() => validateKindRequirements(decl)).not.toThrow();
     for (const id of m14) expect(KIND_DECLARATIONS.pages.reactions).toContain(id);
@@ -207,7 +207,7 @@ describe('2.1.8 — page reactions as named definitions (M08 j5vqicfm, M14 1z265
     const ctx = { ...coreCtx([]), todosIndexer: { onChange: (_s: unknown, _src: string, rel: string) => void ran.push(rel), onUnlink: () => {} } };
     const binder = new ReactionBinder(w, ctx as CoreReactionContext);
     expect(() =>
-      validateKindRequirements({ ...KIND_DECLARATIONS.pages, reactions: ['m08-todos-indexer'], flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: true } }),
+      validateKindRequirements({ ...KIND_DECLARATIONS.pages, reactions: ['m08-todos-indexer'], flags: { release: false, references: false, agentDirectFs: false, zapis: true } }),
     ).not.toThrow();
     binder.bindReaction('m08-todos-indexer', 'pages:pages', 'pages', { rootId: 'pages' });
     fs.writeFileSync(path.join(dir, 'a.md'), '<todo/>\n');

@@ -469,14 +469,30 @@
             {
               "id": "root-kinds-flags",
               "scope": "src/shared/root-kinds.ts: usunięcie pola gitignore z typu flag i z deklaracji wszystkich rodzajów (cztery flagi), usunięcie egzekwowania flagi i walidacji wymagań rodzaju; aktualizacja testów registry.test.ts, artifact-registry.test.ts, reactions.test.ts, root-registry-runtime.test.ts, briefs-patches-roots.test.ts, plans-root.test.ts",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "23a99f2d754f240bd04f4c26058e4c064ffaae13",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-usuniecie-egzekwowania-flagi-i-walidacji-wymagan-rodzaju-odczytane-jako-usu.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-rodzaj-releases-m17-tez-traci-flage-gitignore-bo-typ-kindflags-jest-wspoln.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-poza-wskazanymi-testami-zaktualizowany-zosta-tez-tests-integration-architect.md"
+            }
+          ]
         },
         {
           "id": "project-repo",

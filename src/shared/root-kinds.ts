@@ -2,7 +2,7 @@
  * 2.1.8 — the ROOT REGISTRY's vocabulary: root kinds and their declarations.
  *
  * There is one registry of roots. Every entry has a KIND, and the kind alone
- * decides how a file under that root behaves — its file map, five policy flags
+ * decides how a file under that root behaves — its file map, four policy flags
  * and the reactions that run on it. Nothing is decided by a directory or by an
  * identifier: the base root is recognised by `builtin`, a system root by `kind`.
  *
@@ -119,8 +119,6 @@ export interface KindFlags {
   release: boolean;
   /** Markdown entries belong to the entity/section reference graph (validated, searched, rewritten). */
   references: boolean;
-  /** With git disabled, the root's dir goes into the managed `.gitignore` block. */
-  gitignore: boolean;
   /** `false` excludes the root's dir from the agent's direct file access (Read/Write/Edit/Bash). */
   agentDirectFs: boolean;
   /**
@@ -129,7 +127,8 @@ export interface KindFlags {
    * page write (`create_page`, `update_page`, `delete_page`, `move_page`) refuses
    * `ROOT_NOT_WRITABLE` before it touches a file, and the commit staging set
    * covers only the roots of kinds with `zapis = true`. Named as the spec names
-   * it, like the other four flags.
+   * it, like the other three flags. 2.1.111: the `gitignore` flag is gone — every
+   * root's files are subject to git unconditionally.
    */
   zapis: boolean;
 }
@@ -294,7 +293,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: '**/*.{md,mdx}', format: 'markdown', track: 'file_version' },
       { pattern: '**/*.html', format: 'raw', track: 'none' },
     ],
-    flags: { release: true, references: true, gitignore: false, agentDirectFs: true, zapis: true },
+    flags: { release: true, references: true, agentDirectFs: true, zapis: true },
     reactions: [
       'm06-anchor-injection',
       'm06-section-indexer',
@@ -311,7 +310,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PLAN_HEADER }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+    flags: { release: false, references: false, agentDirectFs: false, zapis: true },
     reactions: ['m06-anchor-injection', 'm02-frontmatter-indexer', 'm17-capture', 'm10-plan-updated'],
   },
   // M21 (bcpvtk7p) — one root, reserved id `briefs`, fixed dir `.claude4spec/briefs`
@@ -324,7 +323,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: BRIEF_HEADER }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+    flags: { release: false, references: false, agentDirectFs: false, zapis: true },
     reactions: ['m02-frontmatter-indexer', 'm17-capture'],
   },
   // M23 (yp20j51v) — one root, reserved id `patches`, fixed dir
@@ -336,7 +335,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PATCH_HEADER }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+    flags: { release: false, references: false, agentDirectFs: false, zapis: true },
     reactions: ['m02-frontmatter-indexer', 'm17-capture'],
   },
   // M29 (f952122v) — two entries, first match wins: `tags.json` (tag
@@ -353,14 +352,14 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: 'tags.json', format: 'json', track: 'HEAD' },
       { pattern: '*/*.json', format: 'json', track: 'entity_version' },
     ],
-    flags: { release: true, references: false, gitignore: false, agentDirectFs: false, zapis: true },
+    flags: { release: true, references: false, agentDirectFs: false, zapis: true },
     reactions: ['m29-entity-indexer'],
   },
   // M17 (1dufnk2n) — exactly one root, reserved id `releases`, fixed dir
   // `.claude4spec/releases` (no config key). One entry: `*.json` — the release
   // metadata record (`name`, `slug`, `description`, `createdAt`, `createdBy`,
   // `roots`), immutable once created except for an edit of the latest release;
-  // track `none`. Flags: only `gitignore`. Reaction: `m29-release-cache`. The
+  // track `none`. Flags: only `zapis`. Reaction: `m29-release-cache`. The
   // root is not in the `release` flag set, but the git-anchored release diff
   // always adds it to its pathspecs beside the release-flag roots (m17reldiff).
   releases: {
@@ -368,7 +367,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     source: 'code',
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
-    flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+    flags: { release: false, references: false, agentDirectFs: false, zapis: true },
     reactions: ['m29-release-cache'],
   },
   // M52 (i5frb6it) — one root, reserved id `skills`, fixed dir
@@ -388,7 +387,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: '*/**/*', format: 'raw', track: 'none' },
       { pattern: '*', format: 'raw', track: 'none' },
     ],
-    flags: { release: false, references: true, gitignore: false, agentDirectFs: true, zapis: true },
+    flags: { release: false, references: true, agentDirectFs: true, zapis: true },
     reactions: ['m17-capture'],
   },
   // M62 (fxwttx2v) — one root, reserved id `sources`, dir `.` (the whole project
@@ -410,7 +409,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: '**/*', format: 'text', track: 'none' },
     ],
     exclusions: ['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore'],
-    flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
+    flags: { release: false, references: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },
   // M65 (7hayx8ii, 2.1.107) — one root, reserved id `implementations`, fixed dir
@@ -420,8 +419,8 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // track `none`. Exclusions omitted (the dot rule). Every flag `nie`: `zapis =
   // nie` keeps every content write off the file (the loop writes it outside the
   // facade, its single writer) and the root out of the release commit's staging
-  // set; `agentDirectFs = nie` puts the dir on the turn's deny-list; `gitignore =
-  // nie` keeps it out of the managed block (every unit commit carries the file).
+  // set; `agentDirectFs = nie` puts the dir on the turn's deny-list (every unit
+  // commit carries the file).
   // No reactions; the implementor adds the base one (file:changed with this id).
   implementations: {
     kind: 'implementations',
@@ -429,7 +428,7 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     capability: CODE_WRITE_CAPABILITY_NAME,
     sidebar: 'hidden',
     fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
-    flags: { release: false, references: false, gitignore: false, agentDirectFs: false, zapis: false },
+    flags: { release: false, references: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },
 };

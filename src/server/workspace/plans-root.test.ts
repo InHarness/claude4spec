@@ -78,14 +78,14 @@ async function boundPlansRoot() {
 }
 
 describe('M10 — the `plans` root kind (2.1.8)', () => {
-  it('declares the plans kind: one code root `.claude4spec/plans`, `*.md` with the plan header contract on `file_version`, gitignore only, four reactions', async () => {
+  it('declares the plans kind: one code root `.claude4spec/plans`, `*.md` with the plan header contract on `file_version`, only `zapis` (no gitignore flag), four reactions', async () => {
     const decl = KIND_DECLARATIONS.plans;
     expect(decl).toEqual({
       kind: 'plans',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PLAN_HEADER }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+      flags: { release: false, references: false, agentDirectFs: false, zapis: true },
       reactions: ['m06-anchor-injection', 'm02-frontmatter-indexer', 'm17-capture', 'm10-plan-updated'],
     });
     expect(PLAN_HEADER.mutable).toEqual(['title', 'applied']);

@@ -161,13 +161,13 @@ const rows = (db: Database.Database, p: string) =>
     .all(p) as Array<{ rootId: string; op: string; changedBy: string; version: number }>;
 
 describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
-  it('declares the briefs kind: one code root `.claude4spec/briefs`, `*.md` with the brief header on `file_version`, gitignore only, indexer + capture', async () => {
+  it('declares the briefs kind: one code root `.claude4spec/briefs`, `*.md` with the brief header on `file_version`, only `zapis` (no gitignore flag), indexer + capture', async () => {
     expect(KIND_DECLARATIONS.briefs).toEqual({
       kind: 'briefs',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: BRIEF_HEADER }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+      flags: { release: false, references: false, agentDirectFs: false, zapis: true },
       reactions: ['m02-frontmatter-indexer', 'm17-capture'],
     });
     expect(BRIEF_HEADER).toEqual({
@@ -195,13 +195,13 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     });
   });
 
-  it('declares the patches kind: one code root `.claude4spec/patches`, `*.md` with the patch header on `file_version`, gitignore only, indexer + capture', async () => {
+  it('declares the patches kind: one code root `.claude4spec/patches`, `*.md` with the patch header on `file_version`, only `zapis` (no gitignore flag), indexer + capture', async () => {
     expect(KIND_DECLARATIONS.patches).toEqual({
       kind: 'patches',
       source: 'code',
       sidebar: 'hidden',
       fileMap: [{ pattern: '*.md', format: 'markdown', track: 'file_version', header: PATCH_HEADER }],
-      flags: { release: false, references: false, gitignore: true, agentDirectFs: false, zapis: true },
+      flags: { release: false, references: false, agentDirectFs: false, zapis: true },
       reactions: ['m02-frontmatter-indexer', 'm17-capture'],
     });
     expect(PATCH_HEADER).toEqual({
