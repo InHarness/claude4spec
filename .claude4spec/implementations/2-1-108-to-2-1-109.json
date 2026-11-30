@@ -1,0 +1,564 @@
+{
+  "$schemaVersion": 1,
+  "id": "2-1-108-to-2-1-109",
+  "brief": {
+    "projectId": "app-spec",
+    "path": "2-1-108-to-2-1-109.md",
+    "fromRelease": "2.1.108",
+    "toRelease": "2.1.109"
+  },
+  "createdAt": "2026-11-30T14:41:58.031Z",
+  "createdBy": "user",
+  "baseSha": "0872d5da7721a2279ebd9600493378bc6948075e",
+  "settings": {
+    "gates": "none",
+    "review": true,
+    "maxRounds": 5
+  },
+  "done": false,
+  "waves": [
+    {
+      "id": "w1",
+      "title": "Fundamenty: publish gałęzi, kolumny Runu z briefem, checki pętli, raport końcowy, definicje-komendy",
+      "units": [
+        {
+          "id": "u1-m28-publish-branch",
+          "title": "M28: prymityw publishBranch",
+          "goal": "Usługa git zyskuje prymityw, który wypycha bieżącą gałąź na upstream bez tworzenia commita i bez dotykania indeksu i drzewa roboczego. Prymityw nigdy nie rzuca: zwraca jeden z wyników skipped, no-upstream, busy, nothing-to-publish, published albo error z recovery. Usunięć brak. (Zmiana: qq85qs6g; kontekst: pozostałe wymienione sekcje.)",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m28-git-sync.md",
+              "sections": [
+                "qq85qs6g",
+                "incf3qhp",
+                "snn15dck",
+                "43k2laa1",
+                "pbpp4cxm",
+                "ezudoqef",
+                "h8tvjbdd",
+                "ejwze5r4"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "code-snippet",
+              "slugs": [
+                "git-service-contract"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-publishbranch-na-galezi-bez-upstreamu",
+                "ac-publishbranch-odrzucony-przez-remote",
+                "ac-publishbranch-wypycha-biezaca-galaz-n"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Kontrakt usługi git i jego implementacja: metoda publishBranch z wynikami skipped/no-upstream/busy/nothing-to-publish/published/error+recovery, bez commita i bez dotykania indeksu/drzewa, nigdy nie rzuca; testy dla AC publishBranch.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "u2-m55-remote-run-brief-columns",
+          "title": "M55: kolumny briefu w rejestrze Runów",
+          "goal": "Rejestr Runów potrafi zapisać Run zlecony z briefem. Dostaje dwie addytywne, nullowalne kolumny projektu specyfikacji i ścieżki briefu, bez indeksu. Przy takim Runie pola wątku zostają puste, a pole planu jest puste. Usunięć brak. (Zmiana: gsw1z1h3; kontekst: reszta.)",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": [
+                "gsw1z1h3",
+                "ewqj6w60",
+                "tq1frs04",
+                "ffb3rhrs"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "database-table",
+              "slugs": [
+                "remote-run"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Migracja tabeli remote_run (src/server/db): dwie nullowalne kolumny — projekt specyfikacji i ścieżka briefu, bez indeksu; src/server/runs/remote-run-registry.ts: zapis i odczyt Runu z briefem przy pustych polach wątku i planu; testy rejestru/migracji.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "u3-m65-loop-checks",
+          "title": "M65: checki pętli implementacji",
+          "goal": "Pętla implementacji uruchamia z drzewa checki z konfiguracji projektu, po kolei po ostatniej porcji buildera w każdej rundzie, z limitem czasu i ucinaniem wyjścia. Kod różny od zera wraca do buildera jako uwaga z checka, kod 127 przenosi implementację w oczekiwanie, a wynik każdego checka trafia do treści commita unitu. Konfiguracja checków żyje tylko w pliku konfiguracyjnym projektu, a strona ustawień pokazuje o niej notę. Znika ograniczenie, że pętla nie uruchamia niczego z drzewa; checków bazowych brak. Nie teraz: w g9lvs7pk i 3tmej7b9 ten sam proces uruchamiany w Runie jako miejscu (bez osobnego trybu Run) — należy do u7-m65-implementation-place. (Zmiana: g9lvs7pk, 7x7v80zd, ao0op0lo, mn0svltc, iwlvtnj7, dagpb1rf, sxj0oq1u, 3tmej7b9, 8chskqxk, 9zd3z8sa; reszta to kontekst.)",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "g9lvs7pk",
+                "7x7v80zd",
+                "ao0op0lo",
+                "mn0svltc",
+                "iwlvtnj7",
+                "dagpb1rf",
+                "sxj0oq1u",
+                "3tmej7b9",
+                "8chskqxk",
+                "9zd3z8sa",
+                "htbzdvjr",
+                "6mloxrvo",
+                "spivppxm",
+                "qrtk4std",
+                "q1eqh2kp",
+                "rcs4dsha",
+                "t7fw7nwq"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "code-snippet",
+              "slugs": [
+                "plik-implementacji-briefu",
+                "szablon-interaction-context-brief-implementation"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-check-ktory-przekracza-timeoutseconds",
+                "ac-check-zakonczony-kodem-127-przenosi-i",
+                "ac-check-zakonczony-kodem-roznym-od-0-wr",
+                "ac-gdy-wszystkie-checki-z-settings-check",
+                "ac-implementacja-startuje-na-head-na-kto",
+                "ac-po-finished-buildera-w-ostatniej-porc",
+                "ac-po-finished-buildera-w-porcji-ktora-n",
+                "ac-przy-pustym-implementation-checks-uni",
+                "ac-tresc-commitu-unitu-niesie-wynik-kazd",
+                "ac-wyjscie-checka-dluzsze-niz-staly-limi"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Konfiguracja checków: odczyt checków implementacji z pliku konfiguracyjnego projektu (src/server/config.ts, src/server/implementations/implementation-settings-fields.ts), bez edycji z UI, nota na stronie ustawień; runner pojedynczego checka (proces w drzewie, timeoutSeconds, stały limit wyjścia z ucinaniem); testy konfiguracji i runnera.",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "Wpięcie checków w pętlę (src/server/implementations/implementation-loop.ts, implementation-file.ts, brief-implementation-skill.ts i szablon interaction-context): po finished buildera w ostatniej porcji każdej rundy checki po kolei; kod≠0 wraca do buildera jako uwaga z checka, 127 → oczekiwanie; wyniki checków w treści commitu unitu (code-git.ts); usunięcie zakazu uruchamiania niczego z drzewa; testy pętli dla AC checków.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "u4-m65-final-report-cli",
+          "title": "M65: raport końcowy i c4s implement z czekaniem",
+          "goal": "Implementacja przy każdym wyjściu składa raport końcowy, także przy odmowie startu i przy błędzie. Stan końcowy mapuje się na done, partial albo failed, a raport niesie odchylenia przyjęte przez verifiera. Odczyt pojedynczej implementacji zwraca ten raport, gdy nie jest już uruchomiona. Komenda implementacji umie czekać do stanu końcowego i zapisać raport do pliku w formacie handoffu runnera, a wznawia się odpowiedzią człowieka. Usunięć brak. (Zmiana: uzoshfkk, b8n37nlo, dbbkm6tj, y5fht61t, 6mloxrvo; reszta to kontekst.)",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "uzoshfkk",
+                "b8n37nlo",
+                "dbbkm6tj",
+                "y5fht61t",
+                "6mloxrvo",
+                "g9lvs7pk",
+                "htbzdvjr",
+                "spivppxm",
+                "sxj0oq1u",
+                "q1eqh2kp",
+                "yll3aauz",
+                "w10lobd7",
+                "e4olnlp0"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "cli-command",
+              "slugs": [
+                "implement"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-implementations-id"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-c4s-implement-wait-handoff-plik-zapis",
+                "ac-c4s-implement-wait-konczy-sie-dopiero",
+                "ac-implementacja-w-stanie-interrupted-da",
+                "ac-implementacja-w-waiting-daje-w-pliku",
+                "ac-odmowa-startu-implementacji-daje-rapo",
+                "ac-pole-decisions-raportu-koncowego-nies"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Serwer: składanie raportu końcowego przy każdym wyjściu pętli, w tym przy odmowie startu i błędzie; mapowanie stanu na done/partial/failed; pole decisions z odchyleń przyjętych przez verifiera (src/server/implementations/implementation-loop.ts, implementation-file.ts); GET /api/implementations/:id zwraca raport, gdy implementacja nie jest uruchomiona (src/server/routes); testy.",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "CLI src/bin/c4s/commands/implement.ts: czekanie do stanu końcowego, zapis raportu do pliku w formacie handoffu runnera, wznowienie odpowiedzią człowieka; testy w implement.test.ts dla AC c4s implement.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        },
+        {
+          "id": "u5-m55-command-definitions",
+          "title": "M55: definicje agenta Runu typu komenda",
+          "goal": "Definicja agenta Runu ma rodzaj wejścia: owijka albo komenda. Przy komendzie Run uruchamia proces z wejściem, odpowiedzią i wynikiem odczytanymi z sekcji L21 modułu procesu (konwencja L21: pages/layers/L21-runnable-process.md, vw55icri); zlecenie nie niesie treści definicji, a handoff pisze sam proces. Wbudowane definicje: plan-execution (owijka, wersja 9, bez limitu czasu) i nowa brief-implementation (komenda, wersja 1, limit 480 minut). Gdy zlecenie nie podaje limitu, master bierze go z tabeli definicji. Dochodzą powody Runu „brak raportu” i „raport niezgodny z formatem”. Usunięć brak. Nie teraz w spec-operation run-remote: wejście z briefem, wypchnięcie bieżącej gałęzi przed zleceniem i kontynuacją, kanał REST, kontynuacja rodzica z wejściem z briefem — należą do u6-m55-brief-dispatch.",
+          "dependsOn": [],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": [
+                "6qr50tic",
+                "361n2mqb",
+                "arzrwkiq",
+                "e1dwekyc",
+                "nosqcr6z",
+                "c6n15wxj",
+                "0e8792bl",
+                "ewqj6w60",
+                "tq1frs04",
+                "kcxoa7qg"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "e4olnlp0",
+                "kyrtqntb",
+                "g9lvs7pk",
+                "htbzdvjr",
+                "b8n37nlo",
+                "dbbkm6tj",
+                "y5fht61t"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m63-plan-execution-agent.md",
+              "sections": [
+                "lyabz3fo",
+                "mqel74aa",
+                "vv6ga1vy",
+                "orr9kbdi",
+                "wub1io2n",
+                "41d3hcq3",
+                "jdkazmfg",
+                "qmdm7jz1",
+                "l4yoyjfp",
+                "hgcgqt3y"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/layers/L21-runnable-process.md",
+              "sections": [
+                "vw55icri"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "run-remote"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spreadsheet",
+              "slugs": [
+                "warstwy"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-bez-parametru-timeout-zlecenie-nie-ni",
+                "ac-zlecenie-runu-z-agentem-brief-impleme",
+                "ac-zlecenie-runu-z-agentem-plan-executio",
+                "ac-zlecenie-runu-z-agentem-plan-executio-2",
+                "ac-zlecenie-runu-z-definicja-komenda-nie"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Tabela definicji (src/server/runs/run-agent-definitions.ts, plan-execution-agent.ts): rodzaj wejścia owijka|komenda, plan-execution v9 bez limitu, nowa brief-implementation v1 komenda z limitem 480 min, wejście/odpowiedź/wynik z sekcji L21 modułu procesu; testy definicji i plan-execution-agent.",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "Zlecenie Runu z definicją-komendą (src/server/runs/run-remote.ts, run-request.ts, run-remote-schema.ts, runner-runs-client.ts, run-read.ts): zlecenie bez treści definicji, handoff pisany przez proces, domyślny limit z tabeli definicji, gdy brak timeout, powody Runu „brak raportu” i „raport niezgodny z formatem”; testy run-remote dla AC.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "w2",
+      "title": "Zlecenie Runu z briefem",
+      "units": [
+        {
+          "id": "u6-m55-brief-dispatch",
+          "title": "M55: zlecenie Runu z briefem i wypychanie gałęzi",
+          "goal": "Zlecenie Runu przyjmuje trzeci rodzaj wejścia: brief z projektu specyfikacji, wykonywany w projekcie Codebase przez definicję brief-implementation; zleca się je tylko kanałem REST z okna bez wątku. Narzędzie agenta odmawia nowego Runu z tą definicją bez wskazania rodzica. Każde zlecenie i każda kontynuacja najpierw wypycha bieżącą gałąź, a odrzucony push odmawia przed wpisem do rejestru. Kontynuacja Runu z briefem przekazuje procesowi odpowiedź człowieka argumentem wznowienia. Znika zasada, że operacje Runu mają wyłącznie kanał wewnętrzny. Domyka w spec-operation run-remote części odłożone z u5 (wejście z briefem, push przed zleceniem i kontynuacją, kanał REST, kontynuacja rodzica z briefem).",
+          "dependsOn": [
+            "u1-m28-publish-branch",
+            "u2-m55-remote-run-brief-columns",
+            "u5-m55-command-definitions"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m55-runs.md",
+              "sections": [
+                "7afo6tc0",
+                "0105vx9s",
+                "1ebjftvg",
+                "4obenvxh",
+                "tq1frs04",
+                "e9ce6072",
+                "ffb3rhrs",
+                "55a63udm",
+                "fdu51xri",
+                "1la4achf",
+                "veec5qxa",
+                "eqw9gsqt",
+                "7bo43wak",
+                "ewqj6w60",
+                "hcdxxeja",
+                "6l3newyc",
+                "kcxoa7qg",
+                "gsw1z1h3",
+                "6qr50tic"
+              ]
+            },
+            {
+              "kind": "page",
+              "path": "pages/modules/m43-spec-operations-core.md",
+              "sections": [
+                "l3admit0",
+                "7i59cujv",
+                "zpvxirvp",
+                "gkugsry5"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spec-operation",
+              "slugs": [
+                "run-remote"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "mcp-tool",
+              "slugs": [
+                "run-tools-run-remote"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "post-api-runs"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "dto",
+              "slugs": [
+                "run-brief-request",
+                "run-started-response"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m55-requires-m28"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-kontynuacja-runu-z-wejsciem-brief-prz",
+                "ac-kontynuacja-wypycha-biezaca-galaz-na",
+                "ac-narzedzie-run-remote-z-agent-brief-im",
+                "ac-odrzucony-push-biezacej-galezi-daje-o",
+                "ac-odrzucony-push-biezacej-galezi-przed",
+                "ac-post-api-runs-z-briefem-zleca-run-z-a",
+                "ac-post-api-runs-z-polem-wejscia-innym-n",
+                "ac-run-remote-z-parametrem-agent-brief-i",
+                "ac-run-z-promptem-wypycha-biezaca-galaz",
+                "ac-sha-bazy-kontynuacji-ktora-wypchnela"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Rdzeń operacji run-remote (src/server/runs/run-remote.ts, run-request.ts, run-remote-schema.ts, remote-run-registry.ts): wejście z briefem (projekt specyfikacji + ścieżka briefu, projekt Codebase, definicja brief-implementation); publishBranch przed każdym zleceniem i kontynuacją, odrzucony push odmawia przed wpisem do rejestru; SHA bazy po wypchnięciu; kontynuacja Runu z briefem z odpowiedzią człowieka jako argumentem wznowienia; testy run-remote.",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "Kanały: REST POST /api/runs z DTO run-brief-request / run-started-response i odmową innego pola wejścia (src/server/routes; rejestr operacji M43 w src/server/operations — zniesienie zasady wyłącznie wewnętrznego kanału operacji Runu); narzędzie MCP run_remote odmawiające nowego Runu brief-implementation bez rodzica (src/server/mcp); testy endpointu i narzędzia.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    },
+    {
+      "id": "w3",
+      "title": "Wybór miejsca implementacji",
+      "units": [
+        {
+          "id": "u7-m65-implementation-place",
+          "title": "M65: okno wyboru miejsca i Runy na liście implementacji",
+          "goal": "Akcja implementacji przy briefie otwiera okno wyboru miejsca, gdy workspace ma co najmniej jeden połączony host runnera; domyślnie zaznaczone jest uruchomienie lokalne, a wybór hosta zleca Run. Bez połączonego hosta implementacja startuje lokalnie, bez okna. Lista implementacji projektu niesie też Runy implementacji briefów, a badge przy briefie pokazuje ich stan, zanim wynik wróci. Znika ograniczenie „implementacja działa wyłącznie lokalnie” i wszelki osobny tryb Run. Domyka odłożone z u3: w g9lvs7pk i 3tmej7b9 ten sam proces uruchamiany w Runie jako miejscu.",
+          "dependsOn": [
+            "u6-m55-brief-dispatch",
+            "u2-m55-remote-run-brief-columns"
+          ],
+          "read": [
+            {
+              "kind": "page",
+              "path": "pages/modules/m65-brief-implementation.md",
+              "sections": [
+                "htbzdvjr",
+                "m737nwsx",
+                "hjyxv7m3",
+                "4e4yjrq8",
+                "g9lvs7pk",
+                "3tmej7b9",
+                "yll3aauz",
+                "e4olnlp0",
+                "kyrtqntb"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "endpoint",
+              "slugs": [
+                "get-api-implementations"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "module-dependency",
+              "slugs": [
+                "m65-requires-m54",
+                "m65-requires-m55"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "spreadsheet",
+              "slugs": [
+                "moduly-feature"
+              ]
+            },
+            {
+              "kind": "entity",
+              "type": "ac",
+              "slugs": [
+                "ac-badge-briefu-z-runem-implementacji-po",
+                "ac-bez-hosta-runnera-o-statusie-connecte",
+                "ac-przy-co-najmniej-jednym-hoscie-runner",
+                "ac-wybor-hosta-w-oknie-implementation-pl",
+                "ac-wybor-w-oknie-implementation-place-ho"
+              ]
+            }
+          ],
+          "portions": [
+            {
+              "id": "p1",
+              "scope": "Serwer: GET /api/implementations łączy implementacje lokalne z Runami implementacji briefów czytanymi z kolumn briefu rejestru (src/server/routes, src/server/runs/remote-run-registry.ts, src/server/runner-hosts dla stanu hostów); testy endpointu.",
+              "status": "pending"
+            },
+            {
+              "id": "p2",
+              "scope": "Klient: akcja implementacji przy briefie — okno implementation-place (lokalnie domyślnie, wybór hosta zleca Run przez POST /api/runs) tylko przy ≥1 połączonym hoście runnera, bez hosta start lokalny bez okna; badge briefu pokazujący stan Runu implementacji; usunięcie ograniczenia „wyłącznie lokalnie”; testy UI.",
+              "status": "pending"
+            }
+          ],
+          "status": "pending",
+          "round": 0,
+          "baseSha": null,
+          "findings": [],
+          "deviations": []
+        }
+      ]
+    }
+  ],
+  "waiting": null,
+  "decisions": []
+}
