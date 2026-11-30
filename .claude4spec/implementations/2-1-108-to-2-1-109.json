@@ -477,19 +477,50 @@
             {
               "id": "p1",
               "scope": "Tabela definicji (src/server/runs/run-agent-definitions.ts, plan-execution-agent.ts): rodzaj wejścia owijka|komenda, plan-execution v9 bez limitu, nowa brief-implementation v1 komenda z limitem 480 min, wejście/odpowiedź/wynik z sekcji L21 modułu procesu; testy definicji i plan-execution-agent.",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "p2",
               "scope": "Zlecenie Runu z definicją-komendą (src/server/runs/run-remote.ts, run-request.ts, run-remote-schema.ts, runner-runs-client.ts, run-read.ts): zlecenie bez treści definicji, handoff pisany przez proces, domyślny limit z tabeli definicji, gdy brak timeout, powody Runu „brak raportu” i „raport niezgodny z formatem”; testy run-remote dla AC.",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "db1bb23096e5e05f8648c2bf1ac36611967fee12",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-minimalna-wersja-c4s-definicji-brief-implementation-pierwsze-wydanie-z-chec.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-pola-l21-modu-u-procesu-wejscie-czekanie-i-odpowiedz-wynik-zamodelowano-j.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-108-to-2-1-109-poza-zakresem-porcji-tylko-po-to-zeby-kod-sie-kompilowa-po-zmianie-kszta-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-108-to-2-1-109-nie-zrobiono-w-tej-porcji-powodow-runu-no-handoff-i-handoff-invalid-m55.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-zakres-p2-by-juz-w-drzewie-roboczym-gdy-zacza-sie-ten-krok-run-remote-ts.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-108-to-2-1-109-runner-runs-client-ts-nie-wymaga-zmian-wysy-a-runrequest-bez-zmian-wiec-br.md"
+            }
+          ]
         }
       ]
     },
@@ -709,6 +740,17 @@
       "question": "a new commit appeared during the builder's thread (HEAD 3360a1062e4d573077b30fd14f1d6eef6e892cc0 → 42f1e41d2f47977728ce874d8657e3a9b25147de); the loop undid nothing — take the current tree and HEAD as expected?",
       "answer": "tak rob dalej swoje",
       "answeredAt": "2026-11-30T15:05:35.321Z",
+      "answeredBy": "user"
+    },
+    {
+      "at": {
+        "wave": "w1",
+        "unit": "u5-m55-command-definitions"
+      },
+      "reason": "unclear-state",
+      "question": "a new commit appeared during the builder's thread (HEAD 6d2ebcc2b5fe0b685f6c19d21d9e7d577a15b707 → c54a9c9b39c884d6a049ed03cbb6512256ea61eb); the loop undid nothing — take the current tree and HEAD as expected?",
+      "answer": "tak jedz dalej do konca",
+      "answeredAt": "2026-11-30T15:36:07.260Z",
       "answeredBy": "user"
     }
   ]

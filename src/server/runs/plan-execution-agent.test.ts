@@ -25,7 +25,7 @@ describe('agent definition "plan-execution" (M63)', () => {
     expect(PLAN_EXECUTION_AGENT.name).toBe('plan-execution');
     expect(DEFAULT_RUN_AGENT_NAME).toBe('plan-execution');
     expect(Object.isFrozen(PLAN_EXECUTION_AGENT)).toBe(true);
-    expect(Object.keys(RUN_AGENT_DEFINITIONS)).toEqual(['plan-execution']);
+    expect(Object.keys(RUN_AGENT_DEFINITIONS)).toContain('plan-execution');
     expect(RUN_AGENT_DEFINITIONS['plan-execution']).toBe(PLAN_EXECUTION_AGENT);
     expect(Object.hasOwn(RUN_AGENT_DEFINITIONS, 'shadow')).toBe(false);
   });
@@ -33,7 +33,12 @@ describe('agent definition "plan-execution" (M63)', () => {
   it('[section:qmdm7jz1] is version 9 (2.1.106) and carries the minimal c4s version only', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('9');
     expect(PLAN_EXECUTION_AGENT.minC4sVersion).toBe(PLAN_EXECUTION_MIN_C4S_VERSION);
-    expect(Object.keys(PLAN_EXECUTION_AGENT).sort()).toEqual(['content', 'minC4sVersion', 'name', 'version']);
+    expect(Object.keys(PLAN_EXECUTION_AGENT).sort()).toEqual(['content', 'inputKind', 'minC4sVersion', 'name', 'version']);
+  });
+
+  it('[section:qmdm7jz1] 2.1.109: is a wrapper (`owijka`) with an empty time limit — no `timeoutMinutes`', () => {
+    expect(PLAN_EXECUTION_AGENT.inputKind).toBe('owijka');
+    expect(Object.hasOwn(PLAN_EXECUTION_AGENT, 'timeoutMinutes')).toBe(false);
   });
 
   it('describes the plan turn and the prompt turn through `c4s agent`, with path and projectId from the Run context and no --server', () => {

@@ -46,6 +46,8 @@ import {
  * children's runIds) and no plan hint for it; hints for the parent reasons.
  * 2.1.69: hints for `environment-failed` and `reserved-subject`; the latter
  * is a known reason, so it goes verbatim, not as the general outcome.
+ * 2.1.109: hints for `no-handoff` and `handoff-invalid` — with a command
+ * definition (`komenda`) the process writes the handoff, not a model turn.
  * Neither operation deletes a shadow ref (`1la4achf`): the automatic
  * retention of `refs/runs/<runId>/*` belongs to the master, which today
  * performs none — the protective rule of `28fe18e4` (never a ref of an
@@ -128,7 +130,9 @@ export const KNOWN_RUN_REASONS: ReadonlySet<string> = new Set([
  * whose cause lies on the c4s side, 2.1.68 the three of a continuation's
  * parent and, 2.1.69, `environment-failed` (a failure of the Run's environment
  * on the host) and `reserved-subject` (a commit with the subject reserved for
- * the record commit). The reason itself goes verbatim; the hint stands next to
+ * the record commit); 2.1.109 `no-handoff` (the Run left no report) and
+ * `handoff-invalid` (the report does not match the handoff format), whose cause
+ * with a command definition lies in the process. The reason itself goes verbatim; the hint stands next to
  * it (`reasonHint`, mcp-tool `run-tools-get-run` `returns`); the row carries
  * only the master's hint, the reason's meaning stays with the runner. A reason
  * outside this table goes without a hint.
@@ -145,8 +149,13 @@ export const RUN_REASON_HINTS: Readonly<Record<string, string>> = {
   'parent-recipe-modified': 'The parent changed the environment recipe; order a new Run from the upstream.',
   'environment-failed':
     "The Run's environment failed on the host; the cause is in the Run's log with the host's operator. Order the Run again with a new runId once the failure was transient or the operator has fixed it.",
+  // 2.1.109 (`361n2mqb`) — with a command definition the process writes the report (M55 `0e8792bl`).
+  'no-handoff':
+    "The Run left no report; with a command definition the process writes the report, so the cause is in the Run's log with the host's operator.",
+  'handoff-invalid':
+    "The report does not match the handoff format; with a command definition check the definition's version against the recipe's `c4sVersion`.",
   'reserved-subject':
-    "The Run's agent made a commit with the subject reserved for the record commit, so the Run left no result; fix the agent definition before ordering the Run again, with a new runId.",
+    "The Run made a commit with the subject reserved for the record commit, so it left no result; fix the agent definition before ordering the Run again, with a new runId — with a command definition, fix the process that made the commit.",
 };
 
 /**

@@ -1,4 +1,4 @@
-import type { RunAgentDefinition } from './run-agent-definitions.js';
+import type { RunAgentWrapperDefinition } from './run-agent-definitions.js';
 
 /**
  * M63 "Plan Execution Agent" (2.1.92; until 2.1.91 M55 `e1dwekyc`) — the
@@ -7,6 +7,12 @@ import type { RunAgentDefinition } from './run-agent-definitions.js';
  * the master's package (L10 `yopfnuxs`: process lifetime, no key — it carries
  * no project's data —, created at module import, released implicitly by GC).
  * It is the default definition of `run_remote` (spec-operation `run-remote`).
+ *
+ * M63 Runnable Process (L21) "Definicja agenta Runu" (`qmdm7jz1`, 2.1.109): `plan-execution` is a
+ * definition of kind `owijka` (a model wrapper), version `9`, with an empty `Limit czasu` — no
+ * `timeoutMinutes`, so an order without a timeout carries none and the host's default applies.
+ * Its `Wejście`, `Czekanie i odpowiedź` and `Wynik` are `n/d`: the wrapper is the supervising agent
+ * and the only definition that does not run in a Run the same input the work runs with locally.
  *
  * The module does not order work, select a definition, check its version
  * against the environment recipe (M55 does all three, `run-agent-definitions.ts`
@@ -58,8 +64,9 @@ export const PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS: readonly string[] = Objec
 
 const FORBIDDEN = PLAN_EXECUTION_HUMAN_DECISION_OPERATIONS.join(', ');
 
-export const PLAN_EXECUTION_AGENT: RunAgentDefinition = Object.freeze({
+export const PLAN_EXECUTION_AGENT: RunAgentWrapperDefinition = Object.freeze({
   name: 'plan-execution',
+  inputKind: 'owijka' as const,
   // 2.1.74 (M55 `nosqcr6z`) — 4 → 5: the catalog lost `mark_patch_applied`.
   // 2.1.97 (M63 `qmdm7jz1`) — 5 → 6: the catalog gained `reject_shadow`.
   // 2.1.101 (M63 `qmdm7jz1`) — 6 → 7: the catalog lost `mark_plan_applied` and

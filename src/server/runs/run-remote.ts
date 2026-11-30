@@ -11,7 +11,14 @@ import { readRunRecordAt, runRecordPath } from './run-read.js';
 import { sameProjectPath } from '../workspace/home-workspace.js';
 import type { HomeProjectTrust } from '../workspace/types.js';
 import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-client.js';
-import { DEFAULT_RUN_AGENT_NAME, RUN_AGENT_DEFINITIONS, findRunAgentDefinition, type RunAgentDefinition } from './run-agent-definitions.js';
+import {
+  DEFAULT_RUN_AGENT_NAME,
+  RUN_AGENT_DEFINITIONS,
+  findRunAgentDefinition,
+  runRequestAgentOf,
+  runTimeoutMinutesOf,
+  type RunAgentDefinition,
+} from './run-agent-definitions.js';
 
 /**
  * M55 — `run_remote` (spec-operation `run-remote`): dispatch a Run to a runner
@@ -694,11 +701,16 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     repo: order.repoUrl,
     home: home!,
     baseSha: order.baseSha,
-    agent: { name: agent!.name, version: agent!.version, content: agent!.content },
+    // `c6n15wxj` (2.1.109): `content` only for a wrapper; a command's order carries none.
+    agent: runRequestAgentOf(agent!),
     input: order.runInput,
     ...(input.notes !== undefined ? { notes: input.notes } : {}),
-    // `arzrwkiq`: no parameter → no field (the host's default applies); a given value passes unchanged.
-    ...(input.timeoutMinutes !== undefined ? { timeoutMinutes: input.timeoutMinutes } : {}),
+    // `arzrwkiq` (2.1.109): a given value passes unchanged; without one the definition's `Limit czasu`;
+    // with an empty cell no field (the host's default applies).
+    ...(() => {
+      const timeoutMinutes = runTimeoutMinutesOf(agent!, input.timeoutMinutes);
+      return timeoutMinutes !== undefined ? { timeoutMinutes } : {};
+    })(),
     ...(input.model !== undefined ? { model: input.model } : {}),
     ...(trust.c4sTrust !== undefined ? { c4sTrust: trust.c4sTrust } : {}),
     ...(order.continuation !== undefined ? { continuation: order.continuation } : {}),

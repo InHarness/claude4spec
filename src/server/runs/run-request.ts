@@ -43,7 +43,8 @@ export interface RunRequest {
   repo: string;
   home: string;
   baseSha: string;
-  agent: { name: string; version: string; content: string };
+  /** M55 `c6n15wxj` (2.1.109): `content` only for a wrapper (`owijka`); a command's order carries none. */
+  agent: { name: string; version: string; content?: string };
   input: RunInput;
   notes?: string;
   timeoutMinutes?: number;

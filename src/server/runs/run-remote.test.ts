@@ -20,6 +20,7 @@ import { runConsentNeedsOf } from './run-consent-needs.js';
 import { rejectShadow } from '../services/release-reject-shadow.js';
 import { PLAN_EXECUTION_AGENT, PLAN_EXECUTION_MIN_C4S_VERSION } from './plan-execution-agent.js';
 import type { RunAgentDefinition } from './run-agent-definitions.js';
+import { BRIEF_IMPLEMENTATION_AGENT, BRIEF_IMPLEMENTATION_MIN_C4S_VERSION } from './brief-implementation-agent.js';
 import {
   deadUrl,
   git,
@@ -279,6 +280,56 @@ describe('run_remote (M55)', () => {
     stub.requests.length = 0;
     await run(fx.deps(), { timeoutMinutes: 45, notes: 'n', model: 'm' });
     expect(put().body).toMatchObject({ timeoutMinutes: 45, notes: 'n', model: 'm' });
+  });
+
+  /**
+   * 2.1.109 (M55 `arzrwkiq`, `c6n15wxj`, `0e8792bl`) — a definition of kind `komenda` and the
+   * definition's `Limit czasu`. The command is ordered here with a prompt: the brief input and the
+   * refusal of a new brief-implementation Run without `fromRunId` arrive with u6-m55-brief-dispatch.
+   */
+  describe('2.1.109 — command definitions and the definition\'s time limit', () => {
+    it('[ac:ac-zlecenie-runu-z-agentem-plan-executio-2] [ac:ac-bez-parametru-timeout-zlecenie-nie-ni] a plan-execution order without the timeout parameter carries no `timeoutMinutes` (an empty `Limit czasu`)', async () => {
+      await run(fx.deps(), { agent: 'plan-execution' });
+      expect(put().body.agent).toMatchObject({ name: 'plan-execution' });
+      expect(put().body).not.toHaveProperty('timeoutMinutes');
+    });
+
+    it('[ac:ac-zlecenie-runu-z-agentem-plan-executio] a plan-execution order carries the definition\'s `content` in `agent`', async () => {
+      await run(fx.deps(), { agent: 'plan-execution' });
+      expect(put().body.agent).toEqual({ name: 'plan-execution', version: '9', content: PLAN_EXECUTION_AGENT.content });
+    });
+
+    it('[ac:ac-zlecenie-runu-z-agentem-brief-impleme] a brief-implementation order without the timeout parameter carries `timeoutMinutes: 480`', async () => {
+      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' });
+      expect(put().body.timeoutMinutes).toBe(480);
+      expect(BRIEF_IMPLEMENTATION_AGENT.timeoutMinutes).toBe(480);
+    });
+
+    it('a given timeout passes unchanged also with a definition that has a `Limit czasu`', async () => {
+      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p', timeoutMinutes: 30 });
+      expect(put().body.timeoutMinutes).toBe(30);
+    });
+
+    it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] a command definition\'s order carries no `content` in `agent`', async () => {
+      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' });
+      const agent = put().body.agent as Record<string, unknown>;
+      expect(agent).toEqual({ name: 'brief-implementation', version: '1' });
+      expect(Object.hasOwn(agent, 'content')).toBe(false);
+    });
+
+    it('a command definition\'s own minimal c4s version is checked against the recipe', async () => {
+      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION }));
+      await fx.pushAll('recipe at the plan-execution minimum');
+      const err = await refusal(run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' }));
+      expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+      expect(err.message).toMatch(/agent 'brief-implementation'/);
+      expect(stub.requests).toHaveLength(0);
+
+      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: BRIEF_IMPLEMENTATION_MIN_C4S_VERSION }));
+      await fx.pushAll('recipe at the brief-implementation minimum');
+      await run(fx.deps(), { agent: 'brief-implementation', prompt: 'p' });
+      expect(put().body.agent).toEqual({ name: 'brief-implementation', version: '1' });
+    });
   });
 
   it('ac-git-enabled-false-konczy-sie-git-unav: `git.enabled = false` ends with GIT_UNAVAILABLE', async () => {
@@ -541,7 +592,7 @@ describe('run_remote (M55)', () => {
   });
 
   /** 2.1.92 — a second built-in definition next to "plan-execution", through `deps.agents`. */
-  const other: RunAgentDefinition = { name: 'other', version: '2', content: 'Other agent.', minC4sVersion: '9.0.0' };
+  const other: RunAgentDefinition = { name: 'other', version: '2', inputKind: 'owijka', content: 'Other agent.', minC4sVersion: '9.0.0' };
   const withOther = { [PLAN_EXECUTION_AGENT.name]: PLAN_EXECUTION_AGENT, other };
 
   it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] run_remote with an `agent` outside the package\'s definitions ends with RUN_AGENT_NOT_FOUND', async () => {

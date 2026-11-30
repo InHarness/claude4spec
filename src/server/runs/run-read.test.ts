@@ -405,7 +405,16 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(read).toMatchObject({ source: 'record', outcome: 'failed', reason: 'no-handoff' });
       expect(read).not.toHaveProperty('handoff');
       const cancelled = await cancelRun(deps, { runId: RUN });
-      expect(cancelled).toEqual({ runId: RUN, source: 'record', state: 'finished', outcome: 'failed', reason: 'no-handoff', resultRef: `refs/runs/${RUN}/work` });
+      // 2.1.109 (`361n2mqb`): `no-handoff` is a reason of the table, so the master's hint goes with it.
+      expect(cancelled).toEqual({
+        runId: RUN,
+        source: 'record',
+        state: 'finished',
+        outcome: 'failed',
+        reason: 'no-handoff',
+        reasonHint: RUN_REASON_HINTS['no-handoff'],
+        resultRef: `refs/runs/${RUN}/work`,
+      });
     });
 
     it('[entity:get-run] git unavailable on the record path refuses GIT_UNAVAILABLE rather than claiming the Run is unknown', async () => {
@@ -510,6 +519,21 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       }
       expect(RUN_REASON_HINTS['parent-mismatch']).toMatch(/new runId/);
       expect(RUN_REASON_HINTS['parent-recipe-modified']).toMatch(/new Run from the upstream/);
+    });
+
+    it('[entity:get-run] 2.1.109 (`361n2mqb`): `no-handoff` and `handoff-invalid` go verbatim with the master\'s hint for a command definition', async () => {
+      register();
+      for (const reason of ['no-handoff', 'handoff-invalid']) {
+        stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason, handoff: undefined }) });
+        const result = await getRun(deps, { runId: RUN });
+        expect(result.reason).toBe(reason);
+        expect(result.reasonHint).toBe(RUN_REASON_HINTS[reason]);
+      }
+      expect(RUN_REASON_HINTS['no-handoff']).toMatch(/process writes the report/);
+      expect(RUN_REASON_HINTS['no-handoff']).toMatch(/log with the host's operator/);
+      expect(RUN_REASON_HINTS['handoff-invalid']).toMatch(/handoff format/);
+      expect(RUN_REASON_HINTS['handoff-invalid']).toMatch(/c4sVersion/);
+      expect(RUN_REASON_HINTS['reserved-subject']).toMatch(/process that made the commit/);
     });
   });
 
