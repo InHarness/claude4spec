@@ -368,6 +368,52 @@ describe('c4s-reader — the read tools as their 2.1.26 records declare them', (
     await expectPassThroughAdapter('get_entities', 'getEntities', args, args);
   });
 
+  it('[entity:c4s-reader-get-entities] [ac:ac-rekord-encji-zwrocony-przez-get-entit] get_entities: every record carries `hash`, the entity file hash, also under a narrow select; `entity: null` stays null', async () => {
+    const core: Core = {
+      getEntities: () => ({
+        type: 'dto',
+        selectedFields: [],
+        results: [
+          { slug: 'dto-field', entity: { slug: 'dto-field', title: 'Field', tags: [] } },
+          { slug: 'dto-unknown', entity: null },
+          { slug: 'dto-cut', entity: null, truncated: true },
+        ],
+        truncated: true,
+        message: 'retry',
+      }),
+    };
+    const asked: Array<[string, string]> = [];
+    const tool = createC4sReaderServer({
+      reader: {} as RawEntityReader,
+      discovery: core as DiscoveryCore,
+      db: {} as Database.Database,
+      projectDir: '/tmp/unused',
+      packageVersion: 'test',
+      entityHash: (type, slug) => (asked.push([type, slug]), `hash-of-${type}/${slug}`),
+    }).tools.find((t) => t.name === 'get_entities')!;
+    const res = (await tool.handler({ type: 'dto', slugs: ['dto-field', 'dto-unknown', 'dto-cut'], select: [] }, {})) as {
+      content: Array<{ text: string }>;
+      isError?: boolean;
+    };
+    expect(res.isError).toBeFalsy();
+    expect(JSON.parse(res.content[0]!.text)).toEqual({
+      type: 'dto',
+      selectedFields: [],
+      results: [
+        { slug: 'dto-field', entity: { slug: 'dto-field', title: 'Field', tags: [], hash: 'hash-of-dto/dto-field' } },
+        { slug: 'dto-unknown', entity: null },
+        { slug: 'dto-cut', entity: null, truncated: true },
+      ],
+      truncated: true,
+      message: 'retry',
+    });
+    expect(asked).toEqual([['dto', 'dto-field']]);
+
+    // Without a hash source (rigs) the record still carries the key, as null.
+    const bare = await invoke(core, 'get_entities', { type: 'dto', slugs: ['dto-field'] });
+    expect((bare.body.results as Array<{ entity: Record<string, unknown> }>)[0]!.entity.hash).toBeNull();
+  });
+
   it('[entity:c4s-reader-list-tags] list_tags: the record\'s contract; `withCounts` true only when it is true, minCount, coOccurringWith and the window forwarded', async () => {
     expectToolMatchesRecord(declaredTool('list_tags'), 'c4s-reader-list-tags');
     const args = { withCounts: true, minCount: 2, coOccurringWith: 'm39', limit: 10, offset: 0 };

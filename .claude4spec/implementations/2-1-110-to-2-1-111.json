@@ -319,14 +319,40 @@
             {
               "id": "entity-hash-all",
               "scope": "src/server/core/plugin-host/generic-crud.ts (hash przy odczycie także przy wąskim select, strażnik expectedHash → ENTITY_CONFLICT z bieżącym hashem, usunięcie expectedVersion/VERSION_CONFLICT), src/server/mcp/entity-tools.ts, src/server/operations/core-operations.ts i error-codes.ts (ENTITY_CONFLICT 409 zamiast VERSION_CONFLICT) oraz testy entity-tools.test.ts i catalog.test.ts",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "c6ffa62afe9217548f8a6c28519fd89056028f18",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-hash-on-read-is-added-in-the-get-entities-handler-of-entity-tools-ts-not.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-hash-after-a-write-is-read-in-update-entities-entity-tools-right-after.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-files-changed-outside-the-portion-s-list-because-they-mirror-the-changed-con.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-entitystore-stub-in-entity-tools-test-ts-is-now-in-memory-persist-derive.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-hash-rekordu-w-c4s-reader-get-entities-jest-dok-adany-w-adapterze-c4s-reade.md"
+            }
+          ]
         }
       ]
     },

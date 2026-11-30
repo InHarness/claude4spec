@@ -36,7 +36,6 @@ import { normalizePayload } from '../../../shared/plugin-host/data-schema.js';
 import type { ChangedBy } from '../../../shared/entities.js';
 import type { RawEntity, RawEntityReader, RawEntityType } from '../../discovery/raw-entity-reader.js';
 import type { EntityStore } from '../../services/entity-store.js';
-import { currentEntityVersion } from '../../services/versions.js';
 import type { TagsService } from '../../services/tags.js';
 import type { ReferencesService } from '../../services/references.js';
 import type { ProjectPluginHost, BackendModule } from './types.js';
@@ -211,6 +210,31 @@ export interface GenericMutateResult {
   warnings?: string[];
 }
 
+/**
+ * 2.1.111 — the hash of an entity's file on disk, or null when it has none.
+ *
+ * What a read hands out and what `expectedHash` is compared against: one
+ * computation, the record primitive's JSON adapter over the actual bytes.
+ */
+export function entityFileHash(store: EntityStore, type: string, slug: string): string | null {
+  return store.hashOf(type, slug);
+}
+
+/**
+ * 2.1.111 — the per-item guard refused: the caller's `expectedHash` is not the
+ * hash of the entity file on disk. Carries the current hash, so the caller can
+ * re-read and retry instead of overwriting blind.
+ */
+export class EntityConflictError extends DomainError {
+  constructor(
+    message: string,
+    readonly currentHash: string | null,
+  ) {
+    super('ENTITY_CONFLICT', message);
+    this.name = 'EntityConflictError';
+  }
+}
+
 /** `POST /api/{type}s` and `create_entities`, for a type with no service. */
 export function genericCreate(
   deps: GenericCrudDeps,
@@ -305,12 +329,14 @@ function mergeUpdate(
 
 export interface GenericUpdateOptions {
   /**
-   * 2.1.57 (M13 `update-entities`) — the optional per-item concurrency guard:
-   * the entity's `entity_version` number the caller based the change on. A
-   * different current number refuses the write with `VERSION_CONFLICT` and
-   * writes nothing; omitted, the write goes through unchecked, as before.
+   * 2.1.111 (M13 `update-entities`, M29 write-path) — the optional per-item
+   * concurrency guard: the hash of the entity FILE the caller based the change
+   * on, as `get_entities` or a previous mutation returned it. A different hash
+   * on disk refuses the write with `ENTITY_CONFLICT` carrying the current hash
+   * and writes nothing; omitted, the write goes through unchecked. The
+   * `entity_version` number serves the history of writes, not this guard.
    */
-  expectedVersion?: number;
+  expectedHash?: string;
 }
 
 /** `PATCH /api/{type}s/:slug` and `update_entities`, for a type with no service. */
@@ -353,21 +379,21 @@ export function genericUpdate(
    */
   /**
    * The guard is the transaction's FIRST statement, so the check and the write
-   * are one critical section: the read of the version log, the row write, the
-   * capture that moves the number on, and the file derived after commit run
-   * without a single `await` between them, on the one connection every entity
-   * writer of this project shares. Two writers holding the same number cannot
-   * both pass — the second reads the number the first one's capture wrote.
-   * A refusal throws before anything is written, so the transaction has nothing
-   * to roll back and the file is never touched.
+   * are one critical section: the read of the file's hash, the row write, the
+   * capture, and the file derived after commit run without a single `await`
+   * between them. Two writers holding the same hash cannot both pass — the
+   * second reads the file the first one derived. A refusal throws before
+   * anything is written, so the transaction has nothing to roll back and the
+   * file is never touched. An ABSENT file is not a conflict, as in the record
+   * primitive: there is no state on disk to have moved on.
    */
   const warnings = inOneTransaction(deps, () => {
-    if (opts.expectedVersion !== undefined) {
-      const now = currentEntityVersion(deps.projection.db, type, slug);
-      if (now !== opts.expectedVersion) {
-        throw new DomainError(
-          'VERSION_CONFLICT',
-          `${type} '${slug}' is at version ${now}, not ${opts.expectedVersion} — re-read it and apply the change again`,
+    if (opts.expectedHash !== undefined) {
+      const now = entityFileHash(deps.store, type, slug);
+      if (now !== null && now !== opts.expectedHash) {
+        throw new EntityConflictError(
+          `${type} '${slug}' changed since it was read (file hash ${now}, not ${opts.expectedHash}) — re-read it and apply the change again`,
+          now,
         );
       }
     }

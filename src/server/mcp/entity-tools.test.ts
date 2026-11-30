@@ -1,6 +1,7 @@
 import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../tests/helpers/fixture-module.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
+import crypto from 'node:crypto';
 import { buildEntityTools, type EntityToolsDeps } from './entity-tools.js';
 import { createTestDb } from '../../../tests/helpers/test-db.js';
 import { applyProjection } from '../db/projection.js';
@@ -59,10 +60,14 @@ afterEach(() => {
   for (const db of openDbs.splice(0)) db.close();
 });
 
+const sha256 = (bytes: string): string => crypto.createHash('sha256').update(bytes, 'utf-8').digest('hex');
+
 function fakeDeps(extraActive: BackendModule[] = []): {
   deps: EntityToolsDeps;
   db: Database.Database;
   rows: () => Widget[];
+  /** The stub's entity files, `<type>/<slug>` → bytes. */
+  files: Map<string, string>;
 } {
   const modules = new Map<string, BackendModule>([
     ['widget', widgetModule()],
@@ -122,9 +127,26 @@ function fakeDeps(extraActive: BackendModule[] = []): {
   const reader = new RawEntityReader(db, host);
   const tagsService = new TagsService(db, host);
   const versionService = new VersionService(db);
-  // The file store is not what these tests are about; a no-op stub keeps the
-  // write path off the filesystem without changing what it writes to the db.
-  const entityStore = { persist: vi.fn(), remove: vi.fn() } as unknown as EntityStore;
+  /**
+   * The file store is not what these tests are about; an in-memory stub keeps
+   * the write path off the filesystem without changing what it writes to the db.
+   * `persist` derives the "file" from the row, so its bytes — and its hash, the
+   * guard of `update_entities` — move whenever the entity does.
+   */
+  const files = new Map<string, string>();
+  const derive = (type: string, slug: string): void => {
+    const row = db.prepare(`SELECT * FROM "${type}" WHERE slug = ?`).get(slug);
+    if (row) files.set(`${type}/${slug}`, JSON.stringify(row, null, 2) + '\n');
+  };
+  derive('widget', 'widget-existing');
+  const entityStore = {
+    persist: vi.fn(derive),
+    remove: vi.fn((type: string, slug: string) => files.delete(`${type}/${slug}`)),
+    hashOf: vi.fn((type: string, slug: string) => {
+      const bytes = files.get(`${type}/${slug}`);
+      return bytes === undefined ? null : sha256(bytes);
+    }),
+  } as unknown as EntityStore;
 
   // Seeded through the same door the tools use, so the fixture cannot drift
   // from what a create actually produces.
@@ -226,7 +248,7 @@ function fakeDeps(extraActive: BackendModule[] = []): {
     } as unknown as EntityToolsDeps['referencesService'],
   };
 
-  return { deps, db, rows };
+  return { deps, db, rows, files };
 }
 
 /** Create through the tool under test, so a seed cannot drift from a real create. */
@@ -374,14 +396,15 @@ describe('entity-tools: a named validator, at the MCP door', () => {
 });
 
 describe('entity-tools: update_entities rename', () => {
-  it('newSlug renames; result.slug is the NEW slug; propagateSlugChange is called', async () => {
-    const { deps, rows } = fakeDeps();
+  it('newSlug renames; result.slug is the NEW slug and its hash the hash of the file at the new slug; propagateSlugChange is called', async () => {
+    const { deps, rows, files } = fakeDeps();
     const result = await tool(deps, 'update_entities').handler({
       type: 'widget',
       updates: [{ slug: 'widget-existing', data: { title: 'renamed' }, newSlug: 'widget-renamed' }],
     });
     const { results } = parse(result) as { results: Array<Record<string, unknown>> };
-    expect(results[0]).toEqual({ slug: 'widget-renamed' });
+    expect(results[0]).toEqual({ slug: 'widget-renamed', hash: sha256(files.get('widget/widget-renamed')!) });
+    expect(files.has('widget/widget-existing')).toBe(false);
     expect(rows().map((w) => w.slug)).toEqual(['widget-renamed']);
     expect(deps.referencesService.propagateSlugChange).toHaveBeenCalledWith(
       'widget',
@@ -1005,7 +1028,8 @@ describe('entity-tools — the read tools as their 2.1.26 records declare them',
     expect(Object.keys(body).sort()).toEqual(['results', 'selectedFields', 'type']);
     expect(body).toMatchObject({ type: 'widget', selectedFields: ['title'] });
     expect(body.results).toHaveLength(51);
-    expect(body.results[2]).toEqual({ slug: 'w-2', entity: { slug: 'w-2', title: 'w-2' } });
+    // No entity file behind the stub's `w-2`: the record still carries `hash`, empty.
+    expect(body.results[2]).toEqual({ slug: 'w-2', entity: { slug: 'w-2', title: 'w-2', hash: null } });
     // A slug with no entity is an item with an empty record, not a refusal.
     expect(body.results[50]).toEqual({ slug: 'w-gone', entity: null });
     for (const row of body.results) expect(Object.keys(row).sort()).toEqual(['entity', 'slug']);
@@ -1297,7 +1321,7 @@ describe('entity-tools — the mutation tools as their 2.1.26 records declare th
     expect(r[0]).toMatchObject({ code: 'VALIDATION_ERROR' });
     expect(r[1]).toMatchObject({ code: 'NOT_FOUND' });
     expect(r[2]).toEqual({ error: 'disk full', code: 'INTERNAL' });
-    expect(r[3]).toEqual({ slug: 'widget-existing' });
+    expect(r[3]).toEqual({ slug: 'widget-existing', hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(rows().find((w) => w.slug === 'widget-existing')?.title).toBe('changed');
   });
 
@@ -1313,7 +1337,7 @@ describe('entity-tools — the mutation tools as their 2.1.26 records declare th
       ],
     });
     const r = results(result);
-    expect(r[0]).toEqual({ slug: 'uno' });
+    expect(r[0]).toEqual({ slug: 'uno', hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
     expect(deps.referencesService.propagateSlugChange).toHaveBeenCalledWith('pal', 'one', 'uno');
     expect(r[1]!.slug).toBe('two');
     expect(r[1]!.warnings).toEqual([expect.stringMatching(/ghost.*dangling/)]);
@@ -1368,10 +1392,12 @@ describe('entity-tools — the mutation tools as their 2.1.26 records declare th
  * 2.1.57 — the two entity operations' new behaviour, through the tools that
  * render them (`internal` and `mcp`):
  *
- *   - `update-entities` guard `opcjonalny`: an item may carry `expectedVersion`
- *     (the entity's `entity_version` number); a different current number fails
- *     that item with VERSION_CONFLICT and writes nothing, the rest goes on; an
- *     item without it writes unchecked;
+ *   - `update-entities` guard `opcjonalny` (2.1.111: by the entity FILE hash):
+ *     an item may carry `expectedHash`; a different hash on disk fails that item
+ *     with ENTITY_CONFLICT carrying the current hash and writes nothing, the rest
+ *     goes on; an item without it writes unchecked; a written item carries the
+ *     hash of its file after the write;
+ *   - `get-entities`: every record carries `hash`, also under a narrow `select`;
  *   - `create-entities`: an explicit taken slug is SLUG_CONFLICT; a collision of
  *     the DERIVED slug follows the type's `slugCollision` (refusal by default,
  *     a suffix for `'suffix'`); a refusal does not undo the other items.
@@ -1385,34 +1411,52 @@ describe('entity-tools — the 2.1.57 entity operation guards', () => {
         .get(slug) as { v: number | null }
     ).v ?? 0;
 
-  it('[entity:update-entities] [entity:entity-tools-update-entities] expectedVersion: a matching number writes, a stale one is VERSION_CONFLICT for its item and writes nothing, an item without one writes unguarded — the rest of the batch goes on', async () => {
-    const { deps, db, rows } = fakeDeps();
+  const hashOf = (files: Map<string, string>, slug: string): string => sha256(files.get(`widget/${slug}`)!);
+
+  it('[entity:get-entities] [entity:entity-tools-get-entities] every record carries `hash`, the hash of the entity file on disk, also under a narrow `select`', async () => {
+    const { deps, files } = fakeDeps();
+    await seed(deps, 'a');
+    for (const select of [undefined, [], ['title']]) {
+      const body = parse(
+        (await tool(deps, 'get_entities').handler(
+          { type: 'widget', slugs: ['a', 'widget-existing', 'ghost'], ...(select ? { select } : {}) },
+          {},
+        )) as never,
+      ) as { results: Array<{ slug: string; entity: Record<string, unknown> | null }> };
+      expect(body.results[0]!.entity).toMatchObject({ slug: 'a', hash: hashOf(files, 'a') });
+      expect(body.results[1]!.entity).toMatchObject({ slug: 'widget-existing', hash: hashOf(files, 'widget-existing') });
+      // Absence is still an item with an empty record — no hash invented for it.
+      expect(body.results[2]).toEqual({ slug: 'ghost', entity: null });
+    }
+  });
+
+  it('[entity:update-entities] [entity:entity-tools-update-entities] expectedHash: a matching hash writes and answers the new hash, a stale one is ENTITY_CONFLICT with the current hash for its item and writes nothing, an item without one writes unguarded — the rest of the batch goes on', async () => {
+    const { deps, db, rows, files } = fakeDeps();
     await seed(deps, 'a', 'b');
-    expect(versionOf(db, 'a')).toBe(1);
-    expect(versionOf(db, 'b')).toBe(1);
-    // Seeded straight into the table: an entity the log never captured is at 0.
-    expect(versionOf(db, 'widget-existing')).toBe(0);
+    const aRead = hashOf(files, 'a');
+    const bRead = hashOf(files, 'b');
+    const existingRead = hashOf(files, 'widget-existing');
 
     const result = await tool(deps, 'update_entities').handler({
       type: 'widget',
       updates: [
-        { slug: 'a', data: { title: 'a two' }, expectedVersion: 1 },
-        // A second writer holding the same number: the first one moved it on.
-        { slug: 'a', data: { title: 'a stale' }, expectedVersion: 1 },
-        { slug: 'b', data: { title: 'b never' }, expectedVersion: 7 },
+        { slug: 'a', data: { title: 'a two' }, expectedHash: aRead },
+        // A second writer holding the same hash: the first one moved the file on.
+        { slug: 'a', data: { title: 'a stale' }, expectedHash: aRead },
+        { slug: 'b', data: { title: 'b never' }, expectedHash: 'f'.repeat(64) },
         { slug: 'b', data: { title: 'b unguarded' } },
-        { slug: 'widget-existing', data: { title: 'changed' }, expectedVersion: 0 },
+        { slug: 'widget-existing', data: { title: 'changed' }, expectedHash: existingRead },
       ],
     });
     expect(result.isError).toBeUndefined();
     const r = results(result);
     expect(r).toHaveLength(5);
-    expect(r[0]).toEqual({ slug: 'a' });
-    expect(r[1]).toMatchObject({ code: 'VERSION_CONFLICT' });
-    expect(String(r[1]!.error)).toMatch(/version 2, not 1/);
-    expect(r[2]).toMatchObject({ code: 'VERSION_CONFLICT' });
-    expect(r[3]).toEqual({ slug: 'b' });
-    expect(r[4]).toEqual({ slug: 'widget-existing' });
+    expect(r[0]).toEqual({ slug: 'a', hash: hashOf(files, 'a') });
+    expect(r[0]!.hash).not.toBe(aRead);
+    expect(r[1]).toMatchObject({ code: 'ENTITY_CONFLICT', currentHash: hashOf(files, 'a') });
+    expect(r[2]).toMatchObject({ code: 'ENTITY_CONFLICT', currentHash: bRead });
+    expect(r[3]).toEqual({ slug: 'b', hash: hashOf(files, 'b') });
+    expect(r[4]).toEqual({ slug: 'widget-existing', hash: hashOf(files, 'widget-existing') });
 
     const titles = Object.fromEntries(rows().map((w) => [w.slug, w.title]));
     expect(titles).toEqual({ a: 'a two', b: 'b unguarded', 'widget-existing': 'changed' });
@@ -1429,14 +1473,31 @@ describe('entity-tools — the 2.1.57 entity operation guards', () => {
     expect(broadcasts.map((e) => e.slug)).toEqual(['a', 'b', 'widget-existing']);
   });
 
-  it('[entity:update-entities] [entity:entity-tools-update-entities] two concurrent calls holding the same expectedVersion: exactly one writes, the other answers VERSION_CONFLICT', async () => {
-    const { deps, db, rows } = fakeDeps();
+  it('[entity:update-entities] [entity:entity-tools-update-entities] an item refused with ENTITY_CONFLICT leaves the entity file byte-identical', async () => {
+    const { deps, files } = fakeDeps();
     await seed(deps, 'a');
+    const before = files.get('widget/a');
+    const persistedBefore = (deps.entityStore!.persist as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
+    const result = await tool(deps, 'update_entities').handler({
+      type: 'widget',
+      updates: [{ slug: 'a', data: { title: 'never' }, newSlug: 'a-moved', expectedHash: 'stale' }],
+    });
+    expect(results(result)[0]).toMatchObject({ code: 'ENTITY_CONFLICT', currentHash: sha256(before!) });
+    expect(files.get('widget/a')).toBe(before);
+    expect(files.has('widget/a-moved')).toBe(false);
+    expect((deps.entityStore!.persist as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBe(persistedBefore);
+    expect(deps.entityStore!.remove).not.toHaveBeenCalled();
+  });
+
+  it('[entity:update-entities] [entity:entity-tools-update-entities] two concurrent calls holding the same expectedHash: exactly one writes, the other answers ENTITY_CONFLICT', async () => {
+    const { deps, db, rows, files } = fakeDeps();
+    await seed(deps, 'a');
+    const read = hashOf(files, 'a');
     const update = (title: string) =>
-      tool(deps, 'update_entities').handler({ type: 'widget', updates: [{ slug: 'a', data: { title }, expectedVersion: 1 }] });
+      tool(deps, 'update_entities').handler({ type: 'widget', updates: [{ slug: 'a', data: { title }, expectedHash: read }] });
     const [first, second] = await Promise.all([update('first'), update('second')]);
     const codes = [results(first)[0], results(second)[0]].map((x) => (x as { code?: string }).code ?? 'ok').sort();
-    expect(codes).toEqual(['VERSION_CONFLICT', 'ok']);
+    expect(codes).toEqual(['ENTITY_CONFLICT', 'ok']);
     expect(versionOf(db, 'a')).toBe(2);
     expect(['first', 'second']).toContain(rows().find((w) => w.slug === 'a')?.title);
   });

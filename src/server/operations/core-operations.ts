@@ -969,7 +969,7 @@ export function registerCoreOperations(): void {
   // consulted about. Now they are absent from its `tools/list`.
   //
   // Batch semantics are per-item and NON-TRANSACTIONAL: each element gets its own
-  // result envelope, and a refused element (SLUG_CONFLICT, VERSION_CONFLICT, …)
+  // result envelope, and a refused element (SLUG_CONFLICT, ENTITY_CONFLICT, …)
   // fails alone rather than rolling back its siblings.
   //
   // 2.1.57 — none of the three has a `cli` rendering (the generic `c4s` entity
@@ -1036,16 +1036,18 @@ export function registerCoreOperations(): void {
    * takes. (This row named the list `items`, a second spelling of the input the
    * tool has never accepted.)
    *
-   * 2.1.57 — guard `opcjonalny`, per element: an element may carry
-   * `expectedVersion`, the entity's `entity_version` number the caller based the
-   * change on. A different current number fails that element with
-   * `VERSION_CONFLICT` and writes nothing; the rest of the batch goes on. The
-   * check and the write are one critical section (`genericUpdate`).
+   * 2.1.111 — guard `opcjonalny`, per element: an element may carry
+   * `expectedHash`, the hash of the entity file the caller based the change on
+   * (from `get_entities` or a previous mutation). A different hash on disk fails
+   * that element with `ENTITY_CONFLICT` carrying the current hash and writes
+   * nothing; the rest of the batch goes on. The check and the write are one
+   * critical section (`genericUpdate`). The `entity_version` number serves the
+   * history of writes, not the guard.
    */
   registerRow(
     entityWrite(
       'update_entities',
-      'Update several entities of one type, partial by field (each changed field gets its full value). Idempotent per element; an absent slug fails that item with ENTITY_NOT_FOUND; an item carrying `expectedVersion` other than the entity\'s current `entity_version` number fails with VERSION_CONFLICT and writes nothing, the rest still applied; an item whose write raised warnings reports them beside its slug.',
+      'Update several entities of one type, partial by field (each changed field gets its full value). Idempotent per element; an absent slug fails that item with ENTITY_NOT_FOUND; an item carrying `expectedHash` other than the hash of the entity file on disk fails with ENTITY_CONFLICT carrying the current hash and writes nothing, the rest still applied; a written item carries the hash of its file after the write; an item whose write raised warnings reports them beside its slug.',
       {
         type: z.string(),
         updates: z
@@ -1054,13 +1056,13 @@ export function registerCoreOperations(): void {
               slug: z.string(),
               data: z.record(z.string(), z.unknown()),
               newSlug: z.string().optional(),
-              expectedVersion: z.number().int().optional(),
+              expectedHash: z.string().optional(),
             }),
           )
           .min(1),
       },
       true,
-      ['INVALID_TYPE', 'ENTITY_NOT_FOUND', 'VALIDATION', 'VERSION_CONFLICT'],
+      ['INVALID_TYPE', 'ENTITY_NOT_FOUND', 'VALIDATION', 'ENTITY_CONFLICT'],
       'literal',
     ),
   );

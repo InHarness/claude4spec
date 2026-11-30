@@ -69,12 +69,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   VERSION_NOT_FOUND: 404,
   SLUG_CONFLICT: 409,
   /**
-   * 2.1.57 (M13 `update-entities`) — an `update_entities` item whose
-   * `expectedVersion` is not the entity's current `entity_version` number. 409
-   * like `PAGE_CONFLICT`, for the same reason: the refusal is about server state
-   * that moved, so re-reading and re-applying the identical intent succeeds.
+   * 2.1.111 (M13 `update-entities`) — an `update_entities` item whose
+   * `expectedHash` is not the hash of the entity file on disk; it carries the
+   * current hash. 409 like `PAGE_CONFLICT`, for the same reason: the refusal is
+   * about server state that moved, so re-reading and re-applying the identical
+   * intent succeeds. Replaces 2.1.57's `VERSION_CONFLICT`.
    */
-  VERSION_CONFLICT: 409,
+  ENTITY_CONFLICT: 409,
   VALIDATION: 400,
   SECTION_NOT_FOUND: 400,
   AMBIGUOUS_HEADING: 400,

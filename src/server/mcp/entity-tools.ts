@@ -31,6 +31,8 @@ import { getEntitiesAll, type DiscoveryCore } from '../discovery/index.js';
 import { resolveSearchFields } from '../discovery/search/fields.js';
 import { buildCreateShape, buildUpdateShape } from '../core/plugin-host/crud-schema-gen.js';
 import {
+  EntityConflictError,
+  entityFileHash,
   genericCreate,
   genericDelete,
   genericUpdate,
@@ -278,10 +280,26 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
         slugs,
         ...(select ? { select } : {}),
       });
+      /**
+       * 2.1.111 — every record carries `hash`, the hash of the entity FILE on
+       * disk, whatever `select` asked for: it is what arms `expectedHash` in
+       * `update_entities`, and a narrow read is exactly the read that precedes a
+       * targeted write. Added here rather than in the core because the core
+       * projects the index, and the hash is a property of the file.
+       */
       return ok({
         type,
         selectedFields,
-        results: results.map((r) => ({ slug: r.slug, entity: r.entity })),
+        results: results.map((r) => ({
+          slug: r.slug,
+          entity:
+            r.entity && typeof r.entity === 'object'
+              ? {
+                  ...(r.entity as Record<string, unknown>),
+                  hash: deps.entityStore ? entityFileHash(deps.entityStore, type, r.slug) : null,
+                }
+              : r.entity,
+        })),
       });
     },
   );
@@ -312,7 +330,7 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
   // ─── update_entities ──────────────────────────────────────────────────────
   const updateEntities = mcpTool(
     'update_entities',
-    'Update one or more entities in a single batch. `data` is validated against the type\'s updateSchema (partial by default). The slug is stable — pass an explicit `newSlug` to rename (collision → SLUG_CONFLICT); a rename propagates to every markdown reference. Optional per-item concurrency guard: pass `expectedVersion` — the entity\'s `entity_version` number you based the change on — and the item is refused with VERSION_CONFLICT if the entity has moved on; omit it to write unguarded. Non-transactional. Returns { results: [{ slug } | { error, code }] } in input order (slug is the NEW slug if renamed).',
+    'Update one or more entities in a single batch. `data` is validated against the type\'s updateSchema (partial by default). The slug is stable — pass an explicit `newSlug` to rename (collision → SLUG_CONFLICT); a rename propagates to every markdown reference. Optional per-item concurrency guard: pass `expectedHash` — the entity file hash you based the change on, as returned by get_entities or by a previous update — and the item is refused with ENTITY_CONFLICT carrying the current hash if the file has moved on; omit it to write unguarded. Non-transactional. Returns { results: [{ slug, hash } | { error, code }] } in input order (slug is the NEW slug if renamed).',
     {
       type: z.string(),
       updates: z
@@ -321,12 +339,12 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
             slug: z.string(),
             data: z.record(z.string(), z.unknown()),
             newSlug: z.string().optional(),
-            expectedVersion: z.number().int().optional(),
+            expectedHash: z.string().optional(),
           }),
         )
         // The record's own wording, verbatim (ASSUMPTION:dev-0012 — it is Polish).
         .describe(
-          'Pozycje `{ slug, data, newSlug?, expectedVersion? }`; `expectedVersion` (liczba całkowita) to opcjonalny guard: numer `entity_version`, na którym oparto zmianę.',
+          'Pozycje `{ slug, data, newSlug?, expectedHash? }`; `expectedHash` (string) to opcjonalny guard: hash pliku encji, na którym oparto zmianę, z odczytu `get_entities` albo z poprzedniej mutacji.',
         ),
     },
     async (args) => {
@@ -338,10 +356,13 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
         slug: string;
         data: Record<string, unknown>;
         newSlug?: string;
-        expectedVersion?: number;
+        expectedHash?: string;
       }>;
 
-      const results: ItemResult<{ slug: string; warnings?: string[] }>[] = [];
+      const results: (
+        | ItemResult<{ slug: string; hash: string | null; warnings?: string[] }>
+        | { error: string; code: string; currentHash: string | null }
+      )[] = [];
       for (const u of updates) {
         const parsed = schema.safeParse(u.data);
         if (!parsed.success) {
@@ -350,17 +371,28 @@ export function buildEntityTools(deps: EntityToolsDeps): McpToolDefinition[] {
         }
         try {
           const data = u.newSlug !== undefined ? { ...parsed.data, newSlug: u.newSlug } : parsed.data;
-          // A refused guard throws VERSION_CONFLICT before anything is written;
-          // `itemError` keeps the code and the loop moves on to the next item.
+          // A refused guard throws ENTITY_CONFLICT before anything is written;
+          // the item carries the current hash and the loop moves on.
           const updated = genericUpdate(genericDeps(), type, u.slug, data, 'agent', {
-            ...(u.expectedVersion !== undefined ? { expectedVersion: u.expectedVersion } : {}),
+            ...(u.expectedHash !== undefined ? { expectedHash: u.expectedHash } : {}),
           });
+          // The settled state: the hash of the file this write just derived,
+          // read before the first `await` so no other writer can slip in between.
+          const hash = entityFileHash(genericDeps().store, type, updated.slug);
           if (updated.slug !== u.slug) {
             await deps.referencesService.propagateSlugChange(type as EntityType, u.slug, updated.slug);
           }
           broadcastChanged(type, updated.slug, 'update');
-          results.push(updated.warnings?.length ? updated : { slug: updated.slug });
+          results.push(
+            updated.warnings?.length
+              ? { slug: updated.slug, hash, warnings: updated.warnings }
+              : { slug: updated.slug, hash },
+          );
         } catch (err) {
+          if (err instanceof EntityConflictError) {
+            results.push({ error: err.message, code: err.code, currentHash: err.currentHash });
+            continue;
+          }
           results.push(itemError(err));
         }
       }

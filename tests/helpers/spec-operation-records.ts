@@ -1387,8 +1387,9 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'dosłowny',
     reguly: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }, { id: 'operation-only-write' }],
-    // 2.1.57 — guard `opcjonalny`: the per-item `expectedVersion` and its refusal.
-    kodyBledow: ['INVALID_TYPE', 'ENTITY_NOT_FOUND', 'VALIDATION', 'VERSION_CONFLICT'],
+    // 2.1.57 — guard `opcjonalny`; 2.1.111 — by the per-item `expectedHash`
+    // (entity file hash), refused with ENTITY_CONFLICT.
+    kodyBledow: ['INVALID_TYPE', 'ENTITY_NOT_FOUND', 'VALIDATION', 'ENTITY_CONFLICT'],
     narzedzia: { internal: ['entity-tools-update-entities'], mcp: ['entity-tools-update-entities'] },
   },
   {

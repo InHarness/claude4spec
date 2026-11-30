@@ -56,6 +56,13 @@ export interface C4sReaderDeps {
   db: Database.Database | null;
   projectDir: string | null;
   packageVersion: string;
+  /**
+   * 2.1.111 — the hash of an entity FILE on disk (`<type>/<slug>.json`), or null
+   * when there is no file. `get_entities` stamps it on every record it returns,
+   * whatever `select` asked for: it is what arms `expectedHash` in
+   * `update_entities`. Absent (rigs) = every record carries `hash: null`.
+   */
+  entityHash?: ((type: string, slug: string) => string | null) | null;
 }
 
 /**
@@ -403,12 +410,36 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       slugs: z.array(z.string()).describe('Slugs to fetch, in order'),
       select: selectShape,
     },
-    (discovery, args) =>
-      discovery.getEntities({
-        type: asTypeId(args.type),
+    (discovery, args) => {
+      const type = asTypeId(args.type);
+      const result = discovery.getEntities({
+        type,
         slugs: (args.slugs as string[]).map(String),
         select: args.select as string[] | undefined,
-      }),
+      });
+      /**
+       * 2.1.111 — every record carries `hash`, the hash of the entity FILE on
+       * disk, also under a narrow `select`: the same value `entity-tools`
+       * hands out, so an external agent can arm `expectedHash` too. Added here
+       * rather than in the core because the core projects the index, and the
+       * hash is a property of the file. An `entity: null` item stays null.
+       */
+      if (!result || !Array.isArray(result.results)) return result;
+      return {
+        ...result,
+        results: result.results.map((r) =>
+          r.entity && typeof r.entity === 'object'
+            ? {
+                ...r,
+                entity: {
+                  ...(r.entity as Record<string, unknown>),
+                  hash: deps.entityHash ? deps.entityHash(type, r.slug) : null,
+                },
+              }
+            : r,
+        ),
+      };
+    },
   );
 
   const getFieldContent = op(

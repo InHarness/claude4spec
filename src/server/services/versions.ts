@@ -48,13 +48,11 @@ export interface CreateVersionInput {
 /**
  * 2.1.57 (M13 `update-entities`) — the entity's current number in the
  * `entity_version` log: the highest captured version, `0` for an entity the log
- * has never captured. The next capture takes this plus one, and the optional
- * per-item guard of `update_entities` (`expectedVersion`) compares against it.
+ * has never captured. The next capture takes this plus one.
  *
- * A free function over the handle rather than a `VersionService` method so the
- * generic write door can read it on the SAME connection, inside the SAME
- * transaction as its write — the check and the write are then one critical
- * section, not two statements another writer could slip between.
+ * 2.1.111 — no longer the guard of `update_entities`: that compares the entity
+ * FILE hash (`expectedHash`, `generic-crud.ts`). The number serves the history
+ * of writes.
  */
 export function currentEntityVersion(db: Database.Database, entityType: string, entitySlug: string): number {
   const row = db

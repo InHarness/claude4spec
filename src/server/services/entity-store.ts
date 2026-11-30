@@ -33,6 +33,7 @@ import { attachPayloadVersion } from '../serialization/payload-upgrade.js';
 import { DomainError } from './tags.js';
 import type { SelfWriteSuppressor } from '../fs/sources.js';
 import type { RecordStore } from '../fs/record-store.js';
+import { jsonAdapter } from '../fs/record-adapters.js';
 
 const TAGS_FILE = 'tags.json';
 const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -152,6 +153,25 @@ export class EntityStore {
   /** Parse `<type>/<slug>.json`. Throws on ENOENT or invalid JSON (caller decides). */
   read(type: string, slug: string): SnapshotData {
     return this.readRel(this.relPathFor(type, slug));
+  }
+
+  /**
+   * 2.1.111 — the hash of `<type>/<slug>.json` as it is on disk, or null when
+   * there is no file.
+   *
+   * The same digest the record primitive compares `expectedHash` against (the
+   * JSON adapter's, over the actual bytes), so a value read here arms the
+   * per-item guard of `update_entities` exactly as a page hash arms a page write.
+   */
+  hashOf(type: string, slug: string): string | null {
+    const relPath = this.relPathFor(type, slug);
+    if (this.records) return this.records.hashOf(relPath);
+    try {
+      return jsonAdapter.hash(fs.readFileSync(this.absFor(relPath), 'utf-8'));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw err;
+    }
   }
 
   readRel(relPath: string): SnapshotData {

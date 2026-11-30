@@ -2100,6 +2100,8 @@ async function buildInner(
       db: db.handle,
       projectDir: cwd,
       packageVersion: readPackageVersion(),
+      // 2.1.111: `get_entities` stamps each record with its file hash.
+      entityHash: (type: string, slug: string) => entityStore.hashOf(type, slug),
     },
     pluginHost,
     planService,
