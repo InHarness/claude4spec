@@ -278,15 +278,11 @@ export interface ConfigResponse {
   };
   /**
    * M28: hot-reload git-sync toggles (always resolved; all default false).
-   * 0.1.118 adds the `enabled` master switch. 0.1.125 adds `commitTarget`
-   * (where a release commit lands) and `switchAfterRelease`.
+   * 0.1.125 adds `commitTarget` (where a release commit lands) and
+   * `switchAfterRelease`. 2.1.111: no `enabled` — git sync has no switch, a
+   * detected repository is the gate.
    */
   git: {
-    /**
-     * @deprecated 2.1.111 (M28): the server no longer sends it — git sync has
-     * no switch, a detected repository is the gate.
-     */
-    enabled?: boolean;
     syncPushOnRelease: boolean;
     commitTarget: {
       mode: 'current' | 'named' | 'new';
@@ -377,10 +373,10 @@ export interface ConfigPatch {
   /**
    * M28: hot-reload — deep-merged server-side, so one toggle can be sent
    * alone. 0.1.125: `commitTarget` deep-merges one level deeper too (a
-   * single sub-field patch preserves the others).
+   * single sub-field patch preserves the others). 2.1.111: no `enabled` —
+   * the server drops it from a body without an error.
    */
   git?: {
-    enabled?: boolean;
     syncPushOnRelease?: boolean;
     commitTarget?: {
       mode?: 'current' | 'named' | 'new';

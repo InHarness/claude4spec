@@ -7,10 +7,11 @@ import {
   renderCommitTargetTemplate,
   localDateYYYYMMDD,
 } from '../../../shared/git.js';
-import { EFFECT, readKey, type ElementContext, type SettingsContribution } from '../settings/registry.js';
+import { EFFECT, type ElementContext, type SettingsContribution } from '../settings/registry.js';
 
+// 2.1.111 (M28 4cp5vqa6): `git.enabled` is no longer a key of the card — a
+// detected repository is the whole gate, so the card writes only these.
 const K = {
-  enabled: ['git', 'enabled'],
   syncPushOnRelease: ['git', 'syncPushOnRelease'],
   mode: ['git', 'commitTarget', 'mode'],
   branch: ['git', 'commitTarget', 'branch'],
@@ -20,10 +21,12 @@ const K = {
 } as const;
 
 /**
- * 0.2.113 — the git-sync module's card. One element, three states: git off
- * (an empty state, plus the amber regression banner when a stale
- * `syncPushOnRelease: true` survives from before the master switch), no repository
- * detected, and a detected repository with its settings. Everything saves through
+ * 0.2.113 — the git-sync module's card. 2.1.111 (M28 fxcropku): one element,
+ * two states read from `GET /api/git/status` alone — no repository detected,
+ * and a detected repository with its settings. There is no master switch, no
+ * „Git off” state and no B1 regression banner: commit on release and on a pull
+ * of unreleased changes happens whenever a repository is detected, and the push
+ * on release is the card's only sync toggle. Everything saves through
  * the card's [Save]; a change acts on the next release, pull or shadow
  * acceptance (2.1.55, M28 4cp5vqa6: the push is a step of creating a release,
  * not an action of its own; 2.1.91, M28 fxcropku: accepting a shadow creates a
@@ -60,8 +63,7 @@ export const GIT_SETTINGS: SettingsContribution = {
   ],
 };
 
-function GitIntegrationElement({ config, draft }: ElementContext) {
-  const enabled = Boolean(draft.get(K.enabled));
+function GitIntegrationElement({ draft }: ElementContext) {
   const syncPushOnRelease = Boolean(draft.get(K.syncPushOnRelease));
   const mode = (draft.get(K.mode) as 'current' | 'named' | 'new' | undefined) ?? 'current';
   const branch = (draft.get(K.branch) as string | null | undefined) ?? '';
@@ -74,9 +76,9 @@ function GitIntegrationElement({ config, draft }: ElementContext) {
   // (`["git-status"]`); the branch list (`GET /api/git/branches`,
   // `["git-branches"]`) feeds only the commit-target lists, which exist only
   // with a detected repository — so it is not read before that.
-  const { data: status, isLoading } = useGitStatus({ enabled });
+  const { data: status, isLoading } = useGitStatus();
   const { data: branches } = useGitBranches({
-    enabled: enabled && status?.detected === true && mode !== 'current',
+    enabled: status?.detected === true && mode !== 'current',
   });
 
   // The companion field of the active mode must be set before anything is sent —
@@ -100,34 +102,7 @@ function GitIntegrationElement({ config, draft }: ElementContext) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Toggle
-        checked={enabled}
-        disabled={disabled}
-        onChange={(next) => {
-          draft.set(K.enabled, next);
-          // Switching git off hides the commit-target controls. An unfinished target
-          // left behind would hold [Save] with no visible reason (and the server
-          // would refuse it anyway), so it falls back to what config holds.
-          if (!next && (branchMissing || templateMissing)) {
-            for (const k of [K.mode, K.branch, K.template]) draft.set(k, readKey(config, k));
-          }
-        }}
-        title="Enable Git integration"
-        hint="When enabled, creating a release or pulling unreleased changes automatically git commits the pages, entities, releases and config."
-      />
-
-      {!enabled && syncPushOnRelease ? (
-        <div
-          className="rounded-md px-3 py-2 text-[12px]"
-          style={{ background: 'rgba(168, 112, 51, 0.18)', color: '#a87033' }}
-        >
-          Git sync was previously configured but is now off. Enable Git integration to restore it.
-        </div>
-      ) : null}
-
-      {!enabled ? (
-        <EmptyText>Git off — using local history only. Enable to restore commit-on-release and git status.</EmptyText>
-      ) : isLoading ? (
+      {isLoading ? (
         <EmptyText>Loading…</EmptyText>
       ) : !status?.detected ? (
         <EmptyText>

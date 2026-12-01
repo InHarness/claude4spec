@@ -22,9 +22,13 @@ const field = (key: string, owner: string): FieldDeclaration => ({
 
 describe('field registry — one declarant per key (0.2.113)', () => {
   it('a key declared by two modules is a registration error naming both', () => {
-    const registry = new FieldRegistry().register(field('git.enabled', 'git-sync'));
-    expect(() => registry.register(field('git.enabled', 'someone-else'))).toThrow(FieldRegistrationError);
-    expect(() => registry.register(field('git.enabled', 'someone-else'))).toThrow(/git-sync.*someone-else/);
+    const registry = new FieldRegistry().register(field('git.syncPushOnRelease', 'git-sync'));
+    expect(() => registry.register(field('git.syncPushOnRelease', 'someone-else'))).toThrow(FieldRegistrationError);
+    expect(() => registry.register(field('git.syncPushOnRelease', 'someone-else'))).toThrow(/git-sync.*someone-else/);
+  });
+
+  it('2.1.111 (M28 `vlxf9jw8`): the assembled registry declares no `git.enabled` — git sync has no switch', () => {
+    expect(buildFieldRegistry().get('git.enabled')).toBeUndefined();
   });
 
   it('a key overlapping an ancestor or a descendant leaf is a registration error', () => {

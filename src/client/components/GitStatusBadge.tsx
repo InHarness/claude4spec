@@ -48,6 +48,11 @@ import { hasPagesCapability } from '../lib/capabilities.js';
  * time (the subject in the tooltip). Picking a shadow ONLY navigates to
  * `/releases?tab=shadow&ref=<id>` (the router percent-encodes the id): no
  * checkout, no dirty/busy guard, no lock, HEAD and the disk untouched.
+ *
+ * 2.1.111 (M28 846dmtbu): the entry exists only with a detected repository —
+ * no config switch gates it, with or without `pages`. When the branch list
+ * cannot be determined (`GET /api/git/branches` fails) the entry is read-only:
+ * the list shows no branch to switch to, only a note that it is unavailable.
  */
 
 declare module '@tanstack/history' {
@@ -72,7 +77,7 @@ export function GitStatusBadge() {
   const [listHint, setListHint] = useState<string | null>(null);
   const anchorRef = useRef<HTMLButtonElement>(null);
   // Only fetch the branch list while the dropdown is actually open.
-  const { data: branchesData } = useGitBranches({ enabled: open && gated });
+  const { data: branchesData, isError: branchesUnavailable } = useGitBranches({ enabled: open && gated });
   const { data: shadowsData } = useGitShadows({ enabled: open && gated && hasPages });
   const endShadows = (shadowsData?.shadows ?? []).filter((s) => !(s.supersededBy && s.supersededBy.length > 0));
   const checkout = useGitCheckout();
@@ -278,7 +283,17 @@ export function GitStatusBadge() {
             </span>
           ) : null}
           <SectionLabel>Branches</SectionLabel>
-          {(branchesData?.branches ?? []).map((branch) => {
+          {branchesUnavailable ? (
+            <span
+              className="px-2 py-1 text-[11px]"
+              style={{ color: 'var(--c-muted)' }}
+              role="status"
+              data-git-branches-unavailable
+            >
+              Branch list unavailable
+            </span>
+          ) : null}
+          {(branchesUnavailable ? [] : (branchesData?.branches ?? [])).map((branch) => {
             const isCurrent = branch === (branchesData?.current ?? status.branch);
             return (
               <button
@@ -301,7 +316,7 @@ export function GitStatusBadge() {
               </button>
             );
           })}
-          {branchesData && branchesData.branches.length === 0 ? (
+          {!branchesUnavailable && branchesData && branchesData.branches.length === 0 ? (
             <span className="px-2 py-1 text-[11px]" style={{ color: 'var(--c-muted)' }}>
               No local branches
             </span>

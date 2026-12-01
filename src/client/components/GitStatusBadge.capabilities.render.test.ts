@@ -4,6 +4,8 @@
  * reads the `pages` capability. 2.1.111: the entry exists with every detected
  * repository, whatever the config says; without `pages` it carries only the
  * local branch list and the switch (no shadows, Fetch, Sync or settings link).
+ * 2.1.111 (M28 846dmtbu): `git.enabled` is gone from the config; when the
+ * branch list cannot be determined the entry is read-only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -11,10 +13,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { GitStatusResponse } from '../../shared/git.js';
 
-const cfg = vi.hoisted(() => ({ gitEnabled: false, capabilities: ['pages'] as string[] }));
+const cfg = vi.hoisted(() => ({ capabilities: ['pages'] as string[] }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 vi.mock('../hooks/useConfig.js', () => ({
-  useConfig: () => ({ data: { git: { enabled: cfg.gitEnabled }, capabilities: cfg.capabilities } }),
+  useConfig: () => ({ data: { git: {}, capabilities: cfg.capabilities } }),
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => () => {} }));
 
@@ -47,6 +49,7 @@ let host: HTMLDivElement;
 let root: Root;
 let status: GitStatusResponse;
 let requested: string[];
+let branchesFail: boolean;
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
 
@@ -71,13 +74,17 @@ const q = (sel: string) => document.body.querySelector<HTMLElement>(sel);
 beforeEach(() => {
   requested = [];
   status = DETECTED;
+  branchesFail = false;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
       const p = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
       requested.push(p);
       if (p === '/api/git/status') return json(status);
-      if (p === '/api/git/branches') return json({ current: 'main', branches: ['feature', 'main'] });
+      if (p === '/api/git/branches') {
+        if (branchesFail) return new Response(JSON.stringify({ error: 'boom' }), { status: 500 });
+        return json({ current: 'main', branches: ['feature', 'main'] });
+      }
       if (p === '/api/git/shadows') return json({ shadows: [{ id: 'r1/work', tipSha: 'a', tipCommittedAt: '2026-01-01T00:00:00Z', tipSubject: 's' }] });
       throw new Error(`unexpected request ${p}`);
     }),
@@ -98,23 +105,20 @@ describe('header branch switcher — the pages capability (L19 q0ez9vkq)', () =>
     cfg.capabilities = ['pages'];
 
     // No repository → no entry.
-    cfg.gitEnabled = true;
     status = NOT_DETECTED;
     await mount();
     expect(requested).toContain('/api/git/status');
     expect(q('[data-git-entry]')).toBeNull();
 
-    // A detected repository → the entry, whatever a stale `git.enabled` says.
-    cfg.gitEnabled = false;
+    // A detected repository is enough for the entry — no config switch gates it.
     status = DETECTED;
     await remount();
     expect(q('[data-git-entry]')).not.toBeNull();
     expect(q('[data-git-fetch]')).not.toBeNull();
   });
 
-  it('[ac:ac-w-projekcie-bez-pages-przy-git-enable] in a project without `pages`, with git.enabled = false and a detected repository, the entry shows the local branch list', async () => {
+  it('[ac:ac-w-projekcie-bez-pages-przy-git-enable] in a project without `pages`, with a detected repository, the entry shows the local branch list', async () => {
     cfg.capabilities = ['code-root'];
-    cfg.gitEnabled = false;
     status = DETECTED;
     await mount();
     expect(q('[data-git-entry]')).not.toBeNull();
@@ -142,5 +146,23 @@ describe('header branch switcher — the pages capability (L19 q0ez9vkq)', () =>
     status = NOT_DETECTED;
     await remount();
     expect(q('[data-git-entry]')).toBeNull();
+  });
+
+  it('[section:846dmtbu] with a detected repository whose branch list cannot be determined, the entry is read-only: no branch to switch to, only a note', async () => {
+    cfg.capabilities = ['pages'];
+    status = DETECTED;
+    branchesFail = true;
+    await mount();
+    expect(q('[data-git-entry]')).not.toBeNull();
+
+    await act(async () => {
+      q('[data-git-entry-toggle]')!.click();
+    });
+    await vi.waitFor(() => expect(q('[data-git-branches-unavailable]')).not.toBeNull());
+    expect(requested).toContain('/api/git/branches');
+    expect(q('[data-git-branches-unavailable]')!.textContent).toBe('Branch list unavailable');
+    const text = document.body.textContent ?? '';
+    expect(text).not.toContain('feature');
+    expect(text).not.toContain('No local branches');
   });
 });

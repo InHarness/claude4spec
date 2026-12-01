@@ -58,7 +58,6 @@ const CONFIG = {
     pathScopeStrength: 'none',
   },
   git: {
-    enabled: false,
     syncPushOnRelease: false,
     commitTarget: { mode: 'current', branch: null, template: null, base: null },
     switchAfterRelease: false,

@@ -18,7 +18,7 @@ vi.mock('../lib/project-reload.js', () => ({
     reload.calls += 1;
   },
 }));
-vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: { git: { enabled: true } } }) }));
+vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: { git: { syncPushOnRelease: false } } }) }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => () => {} }));
 
 import { GitStatusBadge } from './GitStatusBadge.js';

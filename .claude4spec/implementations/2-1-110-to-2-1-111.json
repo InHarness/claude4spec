@@ -1052,19 +1052,50 @@
             {
               "id": "git-settings-server",
               "scope": "src/server/routes/config.ts (usunięcie enabled z odpowiedzi i PATCH, deep-merge kluczy gita bez restartu, brak przeliczania .gitignore przy zapisie — znika sprzężenie M26 → M28), src/server/services/git-settings-fields.ts (bez pola git.enabled), field-registry; testy config route",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "git-settings-client",
               "scope": "Klient: src/client/components/git/ (karta Git bez przełącznika i stanu „Git off”, jedyny toggle push przy wydaniu, bez amber bannera B1), GitStatusBadge.tsx i useGitBranches.ts (przełącznik gałęzi przy wykrytym repozytorium, tylko do odczytu bez listy gałęzi); testy gitSettings.render.test.ts i GitStatusBadge.capabilities.render.test.ts",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "da312a8ec8ed1d9887e96850db4e591af67a733f",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-src-server-routes-config-ts-needed-no-change-in-this-portion-at-the-base-the.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-src-shared-app-config-ts-still-has-the-deprecated-optional-git-enabled-in.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-a-patch-touching-git-rewrites-the-git-object-from-the-validated-file-view.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-spec-m28-846dmtbu-says-the-header-entry-is-read-only-when-listbranches.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-the-deprecated-acs-ac-sekcja-git-w-m26-ma-nadrzedny-master-che-and-ac-gdy.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-left-as-they-were-because-this-window-does-not-change-them-some-copy-in-the.md"
+            }
+          ]
         },
         {
           "id": "brief-runs",

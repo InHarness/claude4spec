@@ -43,13 +43,8 @@ export interface AppConfigResponse {
   };
   /** Remote-API override as the file holds it; `null` = production constant. */
   remoteApiUrl?: string | null;
+  /** 2.1.111 (M28): no `enabled` — git sync has no switch, a detected repository is the gate. */
   git?: {
-    /**
-     * @deprecated 2.1.111 (M28): the server no longer sends it — git sync has
-     * no switch, a detected repository is the gate. Kept optional until the
-     * client drops its last reads.
-     */
-    enabled?: boolean;
     syncPushOnRelease: boolean;
     commitTarget: {
       mode: 'current' | 'named' | 'new';

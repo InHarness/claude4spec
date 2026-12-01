@@ -320,10 +320,10 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
     });
   });
 
-  it('[ac:ac-patch-pojedynczego-pola-git-w-tym-zagni] PATCH of a single git field — the nested commitTarget too — deep-merges onto the git object: enabled, syncPushOnRelease and switchAfterRelease survive', async () => {
+  it('[ac:ac-patch-pojedynczego-pola-git-w-tym-zagni] PATCH of a single git field — the nested commitTarget too — deep-merges onto the git object: syncPushOnRelease and switchAfterRelease survive', async () => {
     const seeded = await request(app())
       .patch('/config')
-      .send({ git: { enabled: true, syncPushOnRelease: true, switchAfterRelease: true } });
+      .send({ git: { syncPushOnRelease: true, switchAfterRelease: true } });
     expect(seeded.status).toBe(200);
 
     // One nested field alone.
@@ -347,7 +347,70 @@ describe('PATCH /config — git.commitTarget (0.1.125)', () => {
       switchAfterRelease: true,
     });
     const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { git: Record<string, unknown> };
-    expect(onDisk.git).toMatchObject({ enabled: true, syncPushOnRelease: false, switchAfterRelease: true });
+    expect(onDisk.git).toMatchObject({ syncPushOnRelease: false, switchAfterRelease: true });
+    expect('enabled' in onDisk.git).toBe(false);
+  });
+
+  it('2.1.111 (M28 `vlxf9jw8`): `git.enabled` is no field — PATCH drops it without an error, writes nothing for it, and neither GET nor PATCH answers it', async () => {
+    const res = await request(app())
+      .patch('/config')
+      .send({ git: { enabled: true, syncPushOnRelease: true } });
+    expect(res.status).toBe(200);
+    expect('enabled' in res.body.git).toBe(false);
+    expect(res.body.git.syncPushOnRelease).toBe(true);
+    const onDisk = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as { git: Record<string, unknown> };
+    expect('enabled' in onDisk.git).toBe(false);
+
+    // An `enabled`-only body carries no field at all: 200, the file's git keys untouched.
+    const only = await request(app()).patch('/config').send({ git: { enabled: false } });
+    expect(only.status).toBe(200);
+    expect(only.body.git.syncPushOnRelease).toBe(true);
+
+    const get = await request(app()).get('/config');
+    expect('enabled' in get.body.git).toBe(false);
+  });
+
+  it('[ac:ac-toggle-git-w-sekcji-git-aplikuje-si-hot] a save of git keys applies at once, without a restart or a context rebuild — the next read sees it', async () => {
+    let rebuilds = 0;
+    const hot = () =>
+      express()
+        .use(express.json())
+        .use(
+          configRouter({
+            cwd: dir,
+            skillRegistry: {} as unknown as SkillRegistry,
+            onContextConfigChanged: () => {
+              rebuilds++;
+            },
+          }),
+        );
+    const res = await request(hot())
+      .patch('/config')
+      .send({ git: { syncPushOnRelease: true, switchAfterRelease: true, commitTarget: { mode: 'named', branch: 'release' } } });
+    expect(res.status).toBe(200);
+    expect(rebuilds).toBe(0);
+    // Same router instance not required: GET reads the file per request.
+    const get = await request(hot()).get('/config');
+    expect(get.body.git).toEqual({
+      syncPushOnRelease: true,
+      commitTarget: { mode: 'named', branch: 'release', template: null, base: null },
+      switchAfterRelease: true,
+    });
+  });
+
+  it('2.1.111 (M28 `2qwi21mw`): a settings save never touches `.gitignore` — no file is created, an existing one is left byte for byte', async () => {
+    const gitignore = path.join(dir, '.gitignore');
+    const first = await request(app()).patch('/config').send({ git: { syncPushOnRelease: true }, name: 'renamed' });
+    expect(first.status).toBe(200);
+    expect(fs.existsSync(gitignore)).toBe(false);
+
+    const before = 'node_modules/\n# user line\n';
+    fs.writeFileSync(gitignore, before);
+    const second = await request(app())
+      .patch('/config')
+      .send({ git: { syncPushOnRelease: false, commitTarget: { mode: 'named', branch: 'release' } }, description: 'x' });
+    expect(second.status).toBe(200);
+    expect(fs.readFileSync(gitignore, 'utf8')).toBe(before);
   });
 
   it('accepts switchAfterRelease and rejects a non-boolean value', async () => {
@@ -594,6 +657,7 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
         language: 'English',
         agent: { claudeUsePreset: true, conversationalLanguage: 'Polski', allowedPaths: ['/opt/x'], disallowedPaths: ['/opt/y'], disableDirectFilesystemAccess: false },
         // 2.1.55: the renamed push toggle is writable; the old name is not a field any more.
+        // 2.1.111 (M28): neither is the retired `enabled` switch.
         git: { enabled: true, syncPushOnRelease: true, syncPushOnPush: true },
         onboardingCompleted: true,
         // Not writable here: fixed system roots, response-only fields, the removed per-plugin namespace,
@@ -616,10 +680,12 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
       writingStyle: null,
       language: 'English',
       agent: { claudeUsePreset: true, conversationalLanguage: 'Polski', allowedPaths: ['/opt/x'], disallowedPaths: ['/opt/y'], disableDirectFilesystemAccess: false },
-      git: { enabled: true, syncPushOnRelease: true },
+      git: { syncPushOnRelease: true },
       onboardingCompleted: true,
     });
     expect('syncPushOnPush' in (file.git as Record<string, unknown>)).toBe(false);
+    expect('enabled' in (file.git as Record<string, unknown>)).toBe(false);
+    expect('enabled' in res.body.git).toBe(false);
     expect(res.body.git.syncPushOnRelease).toBe(true);
     expect('syncPushOnPush' in res.body.git).toBe(false);
     expect(res.body.elementsMenu).toEqual(file.elementsMenu);
