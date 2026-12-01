@@ -20,9 +20,8 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const cfg = vi.hoisted(() => ({ gitEnabled: true }));
 vi.mock('../hooks/useConfig.js', () => ({
-  useConfig: () => ({ data: { git: { enabled: cfg.gitEnabled } } }),
+  useConfig: () => ({ data: {} }),
 }));
 vi.mock('@tanstack/react-router', async () => {
   const React = await import('react');
@@ -193,7 +192,6 @@ beforeEach(() => {
   reload.calls = 0;
   useGitOpsStore.setState({ ops: [] });
   takeGitFlashToast(); // no flash toast left over from another test
-  cfg.gitEnabled = true;
   diffBody = shadowDiff();
   shadowList = [{ id: SHADOW, tipSha: TIP, tipCommittedAt: '2026-10-23T10:00:00.000Z', tipSubject: 'Spec run' }];
   releases = [];

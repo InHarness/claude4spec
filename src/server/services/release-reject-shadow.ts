@@ -75,12 +75,12 @@ export function parseShadowRejectRequest(body: unknown): ShadowRejectRequest {
   };
 }
 
-/** `GIT_UNAVAILABLE` (400) — git off or no repository (`22u3o5bx`); also raised when no git service is wired. */
+/** `GIT_UNAVAILABLE` (400) — no repository detected (`22u3o5bx`); also raised when no git service is wired. */
 export function rejectGitUnavailable(): DomainError {
   return new DomainError(
     'GIT_UNAVAILABLE',
-    'A shadow is rejected on git only, and git is disabled or no repository was detected.',
-    'Enable git in the project settings and make sure the specification lives in a git repository.',
+    'A shadow is rejected on git only, and no repository was detected.',
+    'Make sure the specification lives in a git repository.',
   );
 }
 

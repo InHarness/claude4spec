@@ -17,7 +17,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: { git: { enabled: true } } }) }));
+vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: {} }) }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 vi.mock('../hooks/useBriefs.js', () => ({ useBriefs: () => ({ data: [] }) }));
 vi.mock('./BriefsList.js', () => ({ ImplementedBadge: () => null }));

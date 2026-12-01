@@ -1135,7 +1135,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(suppressions).toEqual([]);
   });
 
-  it('[entity:accept-shadow] the guards refuse in the record\'s order, git off is GIT_UNAVAILABLE, an unknown shadow SHADOW_NOT_FOUND, and a repeated call after success is refused without a second release', async () => {
+  it('[entity:accept-shadow] the guards refuse in the record\'s order, no detected repository is GIT_UNAVAILABLE, an unknown shadow SHADOW_NOT_FOUND, and a repeated call after success is refused without a second release', async () => {
     await baseScenario();
     // No branch beats a stale SHA.
     await git(['checkout', '-q', '--detach'], dir);
@@ -1147,12 +1147,12 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     write('pages/new.md', '# New\n');
     expect((await accept({ expectedHeadSha: c1 })).body.error.code).toBe('ACCEPT_STALE');
     fs.rmSync(path.join(dir, 'pages/new.md'));
-    // Git off.
-    setConfig({ enabled: false });
+    // 2.1.111 (M28): no repository detected — the only way git is unavailable (no `git.enabled` switch).
+    fs.renameSync(path.join(dir, '.git'), path.join(dir, '.git-hidden'));
     const off = await accept();
     expect(off.status).toBe(400);
     expect(off.body.error.code).toBe('GIT_UNAVAILABLE');
-    setConfig({ enabled: true });
+    fs.renameSync(path.join(dir, '.git-hidden'), path.join(dir, '.git'));
 
     expect((await accept()).status).toBe(201);
     const again = await accept({ name: 'v2' });
@@ -1915,11 +1915,15 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     });
 
     // ─── 2.1.110 (M56 qiujabss / vtilrlp4 / 1v6myis5): the plan files of the set E ───
-    /** Another project of the workspace at `other/` (in the Run's repository), with its `git.enabled`. */
-    const wireOther = (gitEnabled = true): void => {
+    /**
+     * Another project of the workspace at `other/` (in the Run's repository) — or, with `outside`,
+     * one whose directory lies outside the Run's repository. 2.1.111: no `git.enabled` qualifier.
+     */
+    const wireOther = (outside = false): void => {
+      const otherDir = outside ? path.join(path.dirname(dir), `${path.basename(dir)}-elsewhere`) : path.join(dir, 'other');
       releaseService.setWorkspaceProjectDirs(() => [
         { id: 'app-spec', name: 'App', dir },
-        { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other'), gitEnabled },
+        { id: 'other-spec', name: 'Other', dir: otherDir },
       ]);
     };
     const OTHER_PROJECT_PLAN = `other/${PLANS}/o.md`;
@@ -1941,8 +1945,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(await git(['show', `HEAD:${PLANS}/new.md`], dir)).toBe(added);
     });
 
-    it('[section:vtilrlp4] a Run shadow adding a plan file in another project of the workspace without git.enabled (not the Run\'s project) → 409 ACCEPT_OUTSIDE_SPEC — that project is outside the set E', async () => {
-      wireOther(false);
+    it('[section:vtilrlp4] a Run shadow adding a plan file under `other/` while the workspace project `other-spec` lies outside the Run\'s repository (not the Run\'s project) → 409 ACCEPT_OUTSIDE_SPEC — that project is outside the set E', async () => {
+      wireOther(true);
       await runFromBase(() => write(`other/${PLANS}/new.md`, planFile('type: plan\ntitle: New\napplied: false', '# New\n')));
       await expectOutside([`other/${PLANS}/new.md`]);
     });

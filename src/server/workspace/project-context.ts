@@ -64,7 +64,7 @@ import { rootRenameRouter } from '../routes/config-rename.js';
 import { mcpConfigRouter } from '../routes/mcp-config.js';
 import { PROJECTION_IDS, ProjectionStatusRegistry, type ProjectionId } from '../services/projection-status.js';
 import { listProjects } from './list-projects.js';
-import { readPeerConfigSummary, readPeerGitEnabled, workspacePeers } from './peer-config.js';
+import { readPeerConfigSummary, workspacePeers } from './peer-config.js';
 import { PatchService } from '../services/patch.js';
 import { artifactsRouter } from '../routes/artifacts.js';
 import { RemoteAuthService } from '../services/remote-auth.js';
@@ -1534,9 +1534,9 @@ async function buildInner(
   releaseService.setProjectId(projectId);
   // 2.1.106 (M56 pxj5amp1 → M31 t97gncju): the workspace's project records — the project whose
   // directory holds a previewed file outside the specification (its name from config.json, else its id).
-  // 2.1.110 (M56 vtilrlp4): with whether the peer has git (its config loads and a repository is
-  // detected; M28: `git.enabled` is no gate) and the record's type — the
-  // candidates of the set E of a Run shadow's plans.
+  // 2.1.110 (M56 vtilrlp4): with the record's type — the candidates of the set E of a Run
+  // shadow's plans. 2.1.111: no `git.enabled` qualifier — a project enters E when its plans
+  // root lies in the Run's repository, which the shadow comparison checks itself.
   releaseService.setWorkspaceProjectDirs(() => {
     const ws = registry.getWorkspace(workspace.name) ?? workspace;
     const names = new Map(listProjects(ws).projects.map((p) => [p.id, p.name]));
@@ -1544,7 +1544,6 @@ async function buildInner(
       id: p.id,
       name: names.get(p.id) ?? p.id,
       dir: p.cwd,
-      gitEnabled: readPeerGitEnabled(p.cwd),
       ...(p.projectType ? { projectType: p.projectType } : {}),
     }));
   });

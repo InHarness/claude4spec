@@ -126,7 +126,7 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
     await git(['init', '-q', '-b', 'main'], dir);
     await git(['config', 'user.email', 'test@example.com'], dir);
     await git(['config', 'user.name', 'Test'], dir);
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: true } }, null, 2));
+    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test' }, null, 2));
 
     db = new Database(':memory:');
     runMigrations(db);
@@ -431,9 +431,12 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
     expect(res.body.error.code).toBe('SHADOW_NOT_FOUND');
   });
 
-  it('[ac:ac-przy-git-off-get-api-shadow-conflict] with git off GET /api/shadow-conflict answers 400 GIT_UNAVAILABLE', async () => {
+  it('[ac:ac-przy-git-off-get-api-shadow-conflict] without a detected repository GET /api/shadow-conflict answers 400 GIT_UNAVAILABLE; a legacy git.enabled = false is ignored', async () => {
     await contentScenario();
+    // 2.1.111 (M28): a legacy `git.enabled: false` loads and has no effect — the repository is detected.
     write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
+    expect((await get({ ref: 'run-1/work', path: 'pages/a.md' })).status).toBe(200);
+    fs.renameSync(path.join(dir, '.git'), path.join(dir, '.git-hidden'));
     const res = await get({ ref: 'run-1/work', path: 'pages/a.md' });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('GIT_UNAVAILABLE');

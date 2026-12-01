@@ -5,12 +5,11 @@ import { GIT_STATUS_KEY } from '../lib/git-ws.js';
 
 /**
  * M28 — git repo detection (`GET /api/git/status`). 2.1.49 (M28 rhj0h9rl):
- * two consumers — the `#git` settings card and the header's `GitStatusBadge`. `detect()` spawns several git subprocesses
- * server-side, so callers that only care about status when git integration
- * is actually on should pass `enabled: config?.git?.enabled === true` —
- * `GitStatusBadge` is mounted unconditionally in the sidebar (every page
- * load, for every project) and git is off by default, so an ungated fetch
- * there would be a wasted round trip for the common case.
+ * consumers — the `#git` settings card, the header's `GitStatusBadge` and the
+ * `/releases` Shadows tab. No config switch gates the git entry nor the
+ * shadows: they exist with every detected repository, so callers gate the
+ * query only on what they need loaded first (e.g. the config, which decides
+ * the entry's shape).
  *
  * 2.1.10 (M28 8i5qf0xx "Stan"): besides the WS map (`git:status-changed` →
  * invalidate, `lib/git-ws.ts`), `["git-status"]` is read again when the window

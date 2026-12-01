@@ -131,7 +131,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     await git(['init', '-q', '-b', 'main'], dir);
     await git(['config', 'user.email', 'test@example.com'], dir);
     await git(['config', 'user.name', 'Test'], dir);
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: true } }, null, 2));
+    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test' }, null, 2));
 
     db = new Database(':memory:');
     runMigrations(db);
@@ -397,7 +397,10 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
   it('[ac:ac-get-api-shadow-file-diff-bez-dostepu] GET /api/shadow-file-diff without access to git answers 400 GIT_UNAVAILABLE', async () => {
     await scenario();
+    // 2.1.111 (M28): a legacy `git.enabled: false` has no effect — only no detected repository refuses.
     write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
+    expect((await get({ ref: 'run-1/work', path: 'src/app.ts' })).status).toBe(200);
+    fs.renameSync(path.join(dir, '.git'), path.join(dir, '.git-hidden'));
     const off = await get({ ref: 'run-1/work', path: 'src/app.ts' });
     expect(off.status).toBe(400);
     expect(off.body.error.code).toBe('GIT_UNAVAILABLE');
@@ -446,7 +449,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     /**
      * A Run shadow `<RUN>/work` (record input `prompt` of this project, so the set E applies): it
      * changes the body of `.claude4spec/plans/q.md` (no change of `applied`), adds a plan in the
-     * plans root of the workspace project `other` (`apps/other`, git.enabled) and changes
+     * plans root of the workspace project `other` (`apps/other`, in the Run's repository) and changes
      * `src/app.ts` (outside the specification). The workspace home is the repository root.
      */
     const planScenario = async (): Promise<{ tip: string }> => {
@@ -457,9 +460,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
         { id: 'test', name: 'Test project', dir },
         { id: 'other', name: 'Other project', dir: path.join(dir, 'apps', 'other') },
       ];
-      releaseService.setWorkspaceProjectDirs(() =>
-        projects.map((p) => ({ ...p, gitEnabled: true })),
-      );
+      releaseService.setWorkspaceProjectDirs(() => projects);
       write('.claude4spec/plans/q.md', Q_BASE);
       write('.claude4spec/plans/untouched.md', lines('---', 'title: U', '---', '# U'));
       const base = await commitAll('plans');

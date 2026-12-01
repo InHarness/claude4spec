@@ -105,6 +105,9 @@ describe('M56 shadow rejection — POST /api/shadow-reject (2.1.97)', () => {
   };
   const setConfig = (gitCfg: Record<string, unknown>): void =>
     write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: gitCfg }, null, 2));
+  /** 2.1.111 (M28): git is unavailable only without a detected repository — hide `.git` and bring it back. */
+  const hideRepo = (): void => fs.renameSync(path.join(dir, '.git'), path.join(dir, '.git-hidden'));
+  const restoreRepo = (): void => fs.renameSync(path.join(dir, '.git-hidden'), path.join(dir, '.git'));
 
   /**
    * A shadow `refs/runs/<id>`: a page edit on top of `from`, committed, set
@@ -232,8 +235,9 @@ describe('M56 shadow rejection — POST /api/shadow-reject (2.1.97)', () => {
     expect(unknown.status).toBe(404);
     expect((unknown.body as ErrorBody).error.code).toBe('SHADOW_NOT_FOUND');
 
-    setConfig({ enabled: false });
+    hideRepo();
     const off = await reject({ ref: 'run-1/work', expectedTipSha: tip, expectedRejectSet: [{ id: 'run-1/work', tipSha: tip }] });
+    restoreRepo();
     expect(off.status).toBe(400);
     expect((off.body as ErrorBody).error.code).toBe('GIT_UNAVAILABLE');
   });
@@ -309,11 +313,13 @@ describe('M56 shadow rejection — POST /api/shadow-reject (2.1.97)', () => {
 
   // ── refusals ───────────────────────────────────────────────────────────────
 
-  it('[ac:ac-post-api-shadow-reject-przy-wylaczony] POST /api/shadow-reject with git disabled → 400 GIT_UNAVAILABLE', async () => {
+  it('[ac:ac-post-api-shadow-reject-przy-wylaczony] POST /api/shadow-reject without a detected repository → 400 GIT_UNAVAILABLE, nothing deleted', async () => {
     const tip = await shadow('run-1/work', main);
-    setConfig({ enabled: false });
+    const body = { ref: 'run-1/work', expectedTipSha: tip, expectedRejectSet: [{ id: 'run-1/work', tipSha: tip }] };
+    hideRepo();
 
-    const res = await reject({ ref: 'run-1/work', expectedTipSha: tip, expectedRejectSet: [{ id: 'run-1/work', tipSha: tip }] });
+    const res = await reject(body);
+    restoreRepo();
 
     expect(res.status).toBe(400);
     expect((res.body as ErrorBody).error.code).toBe('GIT_UNAVAILABLE');

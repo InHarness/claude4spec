@@ -21,9 +21,8 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const cfg = vi.hoisted(() => ({ gitEnabled: true }));
 vi.mock('../hooks/useConfig.js', () => ({
-  useConfig: () => ({ data: { git: { enabled: cfg.gitEnabled } } }),
+  useConfig: () => ({ data: {} }),
 }));
 vi.mock('@tanstack/react-router', async () => {
   const React = await import('react');
@@ -173,7 +172,6 @@ async function gitStatusChanged() {
 }
 
 beforeEach(() => {
-  cfg.gitEnabled = true;
   diff = shadowDiff();
   conflicts = {
     [PAGE]: { status: 200, body: contentConflict(PAGE) },

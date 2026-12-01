@@ -629,8 +629,8 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       workspaceProjectIds: new Set(['app-spec', 'other-spec']),
       projectId,
       planRoots: [
-        { projectId: 'app-spec', rootId: 'plans', dir: plansDir(real), gitEnabled: true },
-        { projectId: 'other-spec', rootId: 'plans', dir: plansDir(path.join(real, 'other')), gitEnabled: true },
+        { projectId: 'app-spec', rootId: 'plans', dir: plansDir(real) },
+        { projectId: 'other-spec', rootId: 'plans', dir: plansDir(path.join(real, 'other')) },
       ],
     };
     svc.setShadowPlanAdmission((s, rootPath) => shadowAdmittedByPlans(svc, s, scope, rootPath));

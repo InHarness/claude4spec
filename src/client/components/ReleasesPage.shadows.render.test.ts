@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * 2.1.46 (M17 `releases-list` → Shadows, render contract m17ui002) — the
- * Shadows tab of `/releases`: shown with git on and a detected repository; the
+ * Shadows tab of `/releases`: shown with every detected repository; the
  * picker „Compare shadow:” fed by `GET /api/git/shadows`, preset from the `ref`
  * param; the header (`base @ … → shadow @ …`, „master +N commits since base”)
  * and the flag banners; the delta rendered as Compare does (`merge`) or under
@@ -20,9 +20,11 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-const cfg = vi.hoisted(() => ({ gitEnabled: true }));
+// The config carries no switch for shadows; `legacyGit` models a stale
+// `git.enabled` left in an old config, which must change nothing.
+const cfg = vi.hoisted(() => ({ legacyGit: undefined as { enabled: boolean } | undefined }));
 vi.mock('../hooks/useConfig.js', () => ({
-  useConfig: () => ({ data: { git: { enabled: cfg.gitEnabled } } }),
+  useConfig: () => ({ data: cfg.legacyGit ? { git: cfg.legacyGit } : {} }),
 }));
 vi.mock('@tanstack/react-router', async () => {
   const React = await import('react');
@@ -180,7 +182,7 @@ const panel = (id: string) => host.querySelector<HTMLElement>(`[role="tabpanel"]
 const card = (key: string) => host.querySelector<HTMLElement>(`[data-diff-card="${key}"]`);
 
 beforeEach(() => {
-  cfg.gitEnabled = true;
+  cfg.legacyGit = undefined;
   detected = true;
   shadowsFail = false;
   shadows = [
@@ -224,7 +226,7 @@ afterEach(() => {
 });
 
 describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
-  it('[entity:releases-list] three tabs with git on and a detected repository — List, Compare, Shadows; `?tab=shadow&ref=<id>` lands on Shadows with the shadow preset in the picker "Compare shadow:"', async () => {
+  it('[entity:releases-list] three tabs with a detected repository — List, Compare, Shadows; `?tab=shadow&ref=<id>` lands on Shadows with the shadow preset in the picker "Compare shadow:"', async () => {
     await mount();
 
     expect(tabs().map((t) => t.textContent)).toEqual(['Releases', 'Changes', 'Shadows']);
@@ -261,23 +263,23 @@ describe('/releases Shadows tab (M17 releases-list, 2.1.46)', () => {
     expect(host.querySelector('[data-shadow-header]')!.textContent).toContain(OTHER);
   });
 
-  it('[entity:releases-list] no Shadows tab with git off, nor without a detected repository — a `?tab=shadow` visit lands on the list and asks for no shadow', async () => {
-    cfg.gitEnabled = false;
+  it('[ac:ac-przy-config-git-enabled-false-sekcji] [entity:releases-list] a stale `git.enabled: false` in the config changes nothing — with a detected repository the Shadows tab is there', async () => {
+    cfg.legacyGit = { enabled: false };
+    await mount();
+    expect(paths()).toContain('/api/git/status');
+    expect(tabs().map((t) => t.textContent)).toEqual(['Releases', 'Changes', 'Shadows']);
+    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(panel('shadow')!.hidden).toBe(false);
+    expect(diffRequests()).toEqual(['/api/shadow-diff?ref=run-1%2Fspec']);
+  });
+
+  it('[entity:releases-list] no Shadows tab without a detected repository — a `?tab=shadow` visit lands on the list and asks for no shadow', async () => {
+    detected = false;
     await mount();
     expect(tabs().map((t) => t.textContent)).toEqual(['Releases', 'Changes']);
     expect(panel('list')!.hidden).toBe(false);
     expect(panel('shadow')).toBeNull();
-    expect(paths().filter((p) => p.startsWith('/api/git/'))).toEqual([]);
-    expect(diffRequests()).toEqual([]);
-
-    act(() => root.unmount());
-    root = createRoot(host);
-    qc.clear();
-    cfg.gitEnabled = true;
-    detected = false;
-    await mount();
-    expect(tabs().map((t) => t.textContent)).toEqual(['Releases', 'Changes']);
-    expect(panel('shadow')).toBeNull();
+    expect(paths()).not.toContain('/api/git/shadows');
     expect(diffRequests()).toEqual([]);
   });
 

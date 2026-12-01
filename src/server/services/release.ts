@@ -87,15 +87,14 @@ import { indexReleaseFile, unindexReleaseFile } from './release-indexer.js';
 
 /**
  * A workspace project as the release service reads it (M31 `t97gncju`): its
- * id, display name and directory; 2.1.110 (M56 `vtilrlp4`) also its
- * `git.enabled` and its type (the record's copy) — the candidates of the set E.
+ * id, display name and directory; 2.1.110 (M56 `vtilrlp4`) also its type
+ * (the record's copy) — the candidates of the set E. 2.1.111: no `git.enabled`
+ * — the set E has no such qualifier, the repository alone decides.
  */
 export interface WorkspaceProjectDir {
   id: string;
   name: string;
   dir: string;
-  /** The project's `git.enabled`; absent reads as `true`. */
-  gitEnabled?: boolean;
   /** The project's type slug; absent reads as a spec project. */
   projectType?: string;
 }
@@ -739,9 +738,8 @@ export class ReleaseService {
    * their directories (the project records of the workspace description) and
    * display names, read per call — the project a previewed file outside the
    * specification lies in. Unwired: none.
-   * 2.1.110 (M56 `vtilrlp4`): with the project's `git.enabled` and its type —
-   * the candidates of the set E (a missing `gitEnabled` reads as `true`, a
-   * missing `projectType` as a spec project).
+   * 2.1.110 (M56 `vtilrlp4`): with the project's type — the candidates of
+   * the set E (a missing `projectType` reads as a spec project).
    */
   private workspaceProjectDirs: () => ReadonlyArray<WorkspaceProjectDir> = () => [];
   setWorkspaceProjectDirs(read: () => ReadonlyArray<WorkspaceProjectDir>): void {
@@ -1222,7 +1220,7 @@ export class ReleaseService {
    * 2.1.46 (M17 `jssreefn`, spec-operation `shadow-diff`): the comparison of the
    * shadow `ref` (its ref name without `refs/runs/`) with the master — what the
    * master's specification becomes once the shadow is accepted. The git track
-   * only, never SQLite: no git service, git off or no repository is
+   * only, never SQLite: no git service or no repository is
    * `GIT_UNAVAILABLE`. Read-only and takes no repository lock. The modes, flags
    * and refusals are `computeShadowDiff`'s (`release-shadow-diff.ts`); this
    * method hands it the git primitives and the roots of the delta — the same
@@ -1249,8 +1247,8 @@ export class ReleaseService {
   /**
    * 2.1.98 (M56 `m3ygqn8g`, spec-operation `shadow-conflict`): the conflict
    * preview of the file `path` of the shadow `ref` — its conflict hunks off the
-   * trial merge computed at the moment of the read. Git only: no git service,
-   * git off or no repository is `GIT_UNAVAILABLE`. Read-only, no repository
+   * trial merge computed at the moment of the read. Git only: no git service
+   * or no repository is `GIT_UNAVAILABLE`. Read-only, no repository
    * lock. The refusals and the split are `computeShadowConflict`'s
    * (`release-shadow-conflict.ts`); this method hands it the git primitives
    * and the entity of a conflicted file: set D (M56 `n8q4uesw`) — the roots
@@ -1290,8 +1288,8 @@ export class ReleaseService {
    * 2.1.106 (M56 `pxj5amp1`, spec-operation `shadow-file-diff`): the preview
    * of the file `path` of the shadow `ref` — one path of the comparison's
    * `outsideSpecFiles` computed at the moment of the read, as its diff between
-   * the merge-base and the tip. Git only: no git service, git off or no
-   * repository is `GIT_UNAVAILABLE`. Read-only, no repository lock. The
+   * the merge-base and the tip. Git only: no git service or no repository is
+   * `GIT_UNAVAILABLE`. Read-only, no repository lock. The
    * refusals and the hunks are `computeShadowFileDiff`'s
    * (`release-shadow-file-diff.ts`); this method hands it the git primitives,
    * the comparison's scope and the workspace project whose directory holds a
@@ -1367,7 +1365,7 @@ export class ReleaseService {
     const planRoots: ShadowPlanRoot[] = [];
     if (this.projectId !== null) {
       for (const root of registryRoots) {
-        if (root.kind === 'plans') planRoots.push({ projectId: this.projectId, rootId: plansRoot?.id ?? 'plans', dir: root.dir, gitEnabled: true });
+        if (root.kind === 'plans') planRoots.push({ projectId: this.projectId, rootId: plansRoot?.id ?? 'plans', dir: root.dir });
       }
     }
     for (const p of this.workspaceProjectDirs()) {
@@ -1376,7 +1374,6 @@ export class ReleaseService {
         projectId: p.id,
         rootId: plansRoot.id,
         dir: realpathOrSelf(nodePath.resolve(p.dir, systemRootDir('plans'))),
-        gitEnabled: p.gitEnabled ?? true,
       });
     }
     return {

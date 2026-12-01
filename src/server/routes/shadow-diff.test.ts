@@ -100,6 +100,8 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     return tip;
   };
   const rmFile = (rel: string): void => fs.rmSync(path.join(dir, rel));
+  /** 2.1.111 (M28): the only way to take git away — no repository is detected any more (no `git.enabled` switch). */
+  const hideRepo = (): void => fs.renameSync(path.join(dir, '.git'), path.join(dir, '.git-hidden'));
 
   /** The repository as a value — the index bytes read first, status without optional locks. */
   const repoState = async (): Promise<{ head: string; symbolicHead: string; refs: string; index: string; worktree: Record<string, string | null>; status: string; mergeInProgress: boolean }> => {
@@ -129,7 +131,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     await git(['init', '-q', '-b', 'main'], dir);
     await git(['config', 'user.email', 'test@example.com'], dir);
     await git(['config', 'user.name', 'Test'], dir);
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: true } }, null, 2));
+    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test' }, null, 2));
 
     db = new Database(':memory:');
     runMigrations(db);
@@ -228,7 +230,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
 
   // ── endpoint + DTO ────────────────────────────────────────────────────────
 
-  it('[entity:get-api-shadow-diff] GET /api/shadow-diff?ref=<id> answers 200 with ShadowDiffResponse; no ref → 400 VALIDATION; git off → 400 GIT_UNAVAILABLE; unknown ref → 404 SHADOW_NOT_FOUND', async () => {
+  it('[entity:get-api-shadow-diff] GET /api/shadow-diff?ref=<id> answers 200 with ShadowDiffResponse; no ref → 400 VALIDATION; no repository → 400 GIT_UNAVAILABLE; unknown ref → 404 SHADOW_NOT_FOUND', async () => {
     const tip = await baseScenario();
 
     const ok = await get('run-1/spec');
@@ -249,7 +251,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     expect(unknown.status).toBe(404);
     expect(unknown.body.error.code).toBe('SHADOW_NOT_FOUND');
 
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
+    hideRepo();
     const off = await get('run-1/spec');
     expect(off.status).toBe(400);
     expect(off.body.error.code).toBe('GIT_UNAVAILABLE');
@@ -375,7 +377,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     const Q_BASE = '---\ntitle: Q\n---\n# Q\n\nThe base body.\n';
     const O_BASE = '---\ntitle: O\n---\n# O (other project)\n';
     const PLAN_INPUT = { kind: 'plan', projectId: 'app-spec', path: 'p.md' };
-    type ProjectDir = { id: string; name: string; dir: string; gitEnabled?: boolean; projectType?: string };
+    type ProjectDir = { id: string; name: string; dir: string; projectType?: string };
 
     /**
      * Plans on the master (app-spec: p.md, q.md; other-spec in `other/`: o.md) committed as the
@@ -395,7 +397,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       releaseService.setWorkspaceProjectDirs(
         () => opts.projects ?? [
           { id: 'app-spec', name: 'App', dir },
-          { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other'), gitEnabled: true },
+          { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other') },
         ],
       );
       write('.claude4spec/plans/p.md', P_BASE);
@@ -491,29 +493,29 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(res.body.planFiles.some((p: { entryPlanFlag?: boolean }) => p.entryPlanFlag)).toBe(false);
     });
 
-    it('[section:vtilrlp4] the set E holds the plans roots of the Run\'s project and of the workspace projects with git.enabled — not of a project without it, nor of a Codebase project', async () => {
+    it('[section:vtilrlp4] the set E holds the plans roots of the Run\'s project and of every workspace project whose plans root lies in the Run\'s repository — no git.enabled qualifier; not of a project outside the repository, nor of a Codebase project', async () => {
       const edit = (): void => write('other/.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
       const other = (over: Partial<ProjectDir>): ProjectDir[] => [
         { id: 'app-spec', name: 'App', dir },
         { id: 'other-spec', name: 'Other', dir: path.join(dir, 'other'), ...over },
       ];
 
-      // other-spec without git.enabled: outside E.
-      await planShadow(rec(), edit, { projects: other({ gitEnabled: false }) });
+      // 2.1.111: other-spec in the Run's repository, not the Run's project, no git switch to consult: inside E.
+      await planShadow(rec(), edit, { projects: other({}) });
       let res = await get(`${RUN}/work`);
-      expect(res.body.outsideSpecFiles).toEqual(['other/.claude4spec/plans/new.md']);
-      expect(res.body.planFiles).toEqual([]);
-
-      // …unless it is the Run's project (the record's projectId).
-      await restart();
-      await planShadow(rec({ kind: 'prompt', projectId: 'other-spec', prompt: 'do it' }), edit, { projects: other({ gitEnabled: false }) });
-      res = await get(`${RUN}/work`);
       expect(res.body.outsideSpecFiles).toEqual([]);
       expect(res.body.planFiles.map((p: { path: string }) => p.path)).toEqual(['other/.claude4spec/plans/new.md']);
 
+      // A project whose plans root lies outside the Run's repository: outside E.
+      await restart();
+      await planShadow(rec(), edit, { projects: other({ dir: path.join(path.dirname(dir), `${path.basename(dir)}-elsewhere`) }) });
+      res = await get(`${RUN}/work`);
+      expect(res.body.outsideSpecFiles).toEqual(['other/.claude4spec/plans/new.md']);
+      expect(res.body.planFiles).toEqual([]);
+
       // A Codebase project has no plans root.
       await restart();
-      await planShadow(rec(), edit, { projects: other({ gitEnabled: true, projectType: 'codebase' }) });
+      await planShadow(rec(), edit, { projects: other({ projectType: 'codebase' }) });
       res = await get(`${RUN}/work`);
       expect(res.body.outsideSpecFiles).toEqual(['other/.claude4spec/plans/new.md']);
       expect(res.body.planFiles).toEqual([]);
@@ -977,15 +979,19 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     expect(res.body.error.code).toBe('SHADOW_NOT_FOUND');
   });
 
-  it('[ac:ac-przy-git-off-get-api-shadow-diff-zwra] with git off GET /api/shadow-diff answers 400 GIT_UNAVAILABLE', async () => {
+  it('[ac:ac-przy-git-off-get-api-shadow-diff-zwra] without a detected repository GET /api/shadow-diff answers 400 GIT_UNAVAILABLE; a legacy git.enabled = false is ignored', async () => {
     await baseScenario();
+    // 2.1.111 (M28): a legacy `git.enabled: false` loads and has no effect — the repository is detected.
     write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
+    const legacy = await get('run-1/spec');
+    expect(legacy.status).toBe(200);
+    hideRepo();
     const res = await get('run-1/spec');
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('GIT_UNAVAILABLE');
   });
 
-  it('[section:22u3o5bx] SHADOW_NOT_FOUND (404) refuses an id with no ref, a ref with no common ancestor with HEAD and a ref already contained in HEAD; GIT_UNAVAILABLE (400) refuses git off and a missing repository — never an empty delta, never the SQLite track', async () => {
+  it('[section:22u3o5bx] SHADOW_NOT_FOUND (404) refuses an id with no ref, a ref with no common ancestor with HEAD and a ref already contained in HEAD; GIT_UNAVAILABLE (400) refuses a missing repository — never an empty delta, never the SQLite track', async () => {
     await baseScenario();
     // No common ancestor with HEAD: an orphan commit under refs/runs/.
     await git(['checkout', '-q', '--orphan', 'lonely'], dir);
@@ -1007,17 +1013,12 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
 
     // A release in SQLite changes nothing: the comparison never falls back to it.
     db.prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES ('v1', 'v1', 'v1', 'user', '2026-01-01T00:00:00.000Z')`).run();
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
-    const off = await get('run-1/spec');
-    expect(off.status).toBe(400);
-    expect(off.body.error.code).toBe('GIT_UNAVAILABLE');
-    expect(off.body).not.toHaveProperty('entities');
 
-    // Git on, but no repository around the page roots.
+    // No repository around the project and its page roots.
     const noRepo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-shadow-norepo-')));
     try {
       fs.mkdirSync(path.join(noRepo, '.claude4spec'), { recursive: true });
-      fs.writeFileSync(path.join(noRepo, '.claude4spec', 'config.json'), JSON.stringify({ $schemaVersion: 4, name: 't', git: { enabled: true } }));
+      fs.writeFileSync(path.join(noRepo, '.claude4spec', 'config.json'), JSON.stringify({ $schemaVersion: 4, name: 't' }));
       fs.mkdirSync(path.join(noRepo, 'pages'));
       const svc = new ReleaseService(db, host, {} as VersionService, {} as FileVersionService, pageSerializer, {} as RawEntityReader, {} as TagsService, {} as PagesService, () => null, noRepo, ['pages'], [path.join(noRepo, 'pages')]);
       svc.setReleaseStore(new ReleaseFileStore(noRepo, '.claude4spec/releases', { suppress: () => {} } as SelfWriteSuppressor));
@@ -1026,9 +1027,16 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     } finally {
       fs.rmSync(noRepo, { recursive: true, force: true });
     }
+
+    // The project's own repository gone: the same refusal over the route.
+    hideRepo();
+    const off = await get('run-1/spec');
+    expect(off.status).toBe(400);
+    expect(off.body.error.code).toBe('GIT_UNAVAILABLE');
+    expect(off.body).not.toHaveProperty('entities');
   });
 
-  it('[review:rev-0001] [section:22u3o5bx] a missing release store is a wiring fault (500), not GIT_UNAVAILABLE — git off and no git service still answer GIT_UNAVAILABLE', async () => {
+  it('[review:rev-0001] [section:22u3o5bx] a missing release store is a wiring fault (500), not GIT_UNAVAILABLE — no repository and no git service still answer GIT_UNAVAILABLE', async () => {
     await baseScenario();
     const unwired = (withGit: boolean): ReleaseService => {
       const svc = new ReleaseService(db, host, {} as VersionService, {} as FileVersionService, pageSerializer, {} as RawEntityReader, {} as TagsService, {} as PagesService, () => null, dir, ['pages'], [pagesDir]);
@@ -1056,8 +1064,8 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     expect(noGit.status).toBe(400);
     expect(noGit.body.error.code).toBe('GIT_UNAVAILABLE');
 
-    // Git off with the store missing: the refusal, not the wiring fault.
-    write('.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'test', git: { enabled: false } }, null, 2));
+    // No repository with the store missing: the refusal, not the wiring fault.
+    hideRepo();
     const off = await route(unwired(true))('run-1/spec');
     expect(off.status).toBe(400);
     expect(off.body.error.code).toBe('GIT_UNAVAILABLE');

@@ -19,8 +19,6 @@
  * a context, nor writes the config back.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
 import { DEFAULT_PROJECT_TYPE, normalizeSkillConfig, readConfig, type NormalizedSkillConfig } from '../config.js';
 import type { PeerProject } from '../services/system-prompt/types.js';
 import type { ProjectRecord } from './types.js';
@@ -68,37 +66,6 @@ export function readPeerSkillConfig(cwd: string): NormalizedSkillConfig | null {
     return normalizeSkillConfig(readConfig(cwd));
   } catch {
     return null;
-  }
-}
-
-/**
- * 2.1.110 (M56 `vtilrlp4`) — whether the peer has git: its config loads and
- * its directory lies inside a git repository (a `.git` entry in it or in one of
- * its ancestors). `false` when its config cannot be read or no repository is
- * found: such a project does not enter the set E of a Run shadow's plans.
- *
- * M28: the legacy `git.enabled` key is no longer a gate and is not read here —
- * the repository is detected. The check is synchronous and filesystem-only
- * (the callers build the list synchronously); it never throws. The same
- * sanctioned read as {@link readPeerConfigSummary}, kept in this file for the
- * same reason.
- */
-export function readPeerGitEnabled(cwd: string): boolean {
-  try {
-    readConfig(cwd);
-  } catch {
-    return false;
-  }
-  try {
-    let dir = path.resolve(cwd);
-    for (;;) {
-      if (fs.existsSync(path.join(dir, '.git'))) return true;
-      const parent = path.dirname(dir);
-      if (parent === dir) return false;
-      dir = parent;
-    }
-  } catch {
-    return false;
   }
 }
 

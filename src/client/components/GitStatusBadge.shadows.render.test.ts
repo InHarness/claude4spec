@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 /**
  * 2.1.46 (M28 8i5qf0xx / 846dmtbu) — the header branch switcher's dropdown has
- * two sections: „Branches” and, with git on and a non-empty shadow list
- * (`GET /api/git/shadows`), „Shadows” — set apart, never current, each item
+ * two sections: „Branches” and, with a detected repository and a non-empty
+ * shadow list (`GET /api/git/shadows`), „Shadows” — set apart, never current, each item
  * its id and the tip commit's time, the subject in the tooltip. Picking a
  * shadow only navigates to `/releases?tab=shadow&ref=<id>`: no checkout, no
- * guard, no lock, HEAD untouched.
+ * guard, no lock, HEAD untouched. 2.1.111: no config switch gates the
+ * section — the detected repository alone does.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -13,10 +14,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { GitShadow, GitStatusResponse } from '../../shared/git.js';
 
-const cfg = vi.hoisted(() => ({ gitEnabled: true }));
 const nav = vi.hoisted(() => ({ calls: [] as unknown[] }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
-vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: { git: { enabled: cfg.gitEnabled } } }) }));
+vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: { git: {} } }) }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => (opts: unknown) => {
     nav.calls.push(opts);
@@ -41,6 +41,17 @@ const STATUS: GitStatusResponse = {
   lastFetchedAt: null,
 };
 
+const NOT_DETECTED: GitStatusResponse = {
+  detected: false,
+  rootPath: null,
+  remoteUrl: null,
+  branch: null,
+  isDirty: false,
+  ahead: null,
+  behind: null,
+  lastFetchedAt: null,
+};
+
 const SHADOW: GitShadow = {
   id: 'run-1/spec',
   tipSha: 'bbbbbbb2222222222222222222222222222222',
@@ -52,6 +63,7 @@ let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
 let shadows: GitShadow[];
+let status: GitStatusResponse;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const requests = () =>
@@ -87,14 +99,14 @@ const shadowSection = () => document.body.querySelector<HTMLElement>('[data-git-
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(NOW);
-  cfg.gitEnabled = true;
   nav.calls = [];
   shadows = [SHADOW];
+  status = STATUS;
   useGitOpsStore.setState({ ops: [] });
   window.sessionStorage.clear();
   fetchMock = vi.fn(async (url: string) => {
     const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
-    if (path === '/api/git/status') return new Response(JSON.stringify(STATUS), { status: 200 });
+    if (path === '/api/git/status') return new Response(JSON.stringify(status), { status: 200 });
     if (path === '/api/git/branches') {
       return new Response(JSON.stringify({ current: 'main', branches: ['main', 'feature'] }), { status: 200 });
     }
@@ -168,24 +180,24 @@ describe('header branch switcher — Shadows section', () => {
     expect(shadowSection()).toBeNull();
   });
 
-  it('[ac:ac-przy-config-git-enabled-false-sekcji] with config.git.enabled = false there is no Shadows section in the sidebar header', async () => {
-    cfg.gitEnabled = false;
-    await mount();
-
-    expect(host.querySelector('[data-git-entry]')).toBeNull();
-    expect(shadowSection()).toBeNull();
-    expect(document.body.textContent).not.toContain('Shadows');
-    // Nothing is asked of git at all — neither the status nor the shadow list.
-    expect(requests()).toEqual([]);
-
-    // Contrast: git on, the same shadow list → the section is there.
-    act(() => root.unmount());
-    root = createRoot(host);
-    qc.clear();
-    cfg.gitEnabled = true;
+  it('[section:846dmtbu] 2.1.111 (M28): the Shadows section is shown at every detected repository — no config switch gates it; without a detected repository there is no entry and no section', async () => {
+    // A detected repository, a config without any git switch → the section is there.
     await mount();
     await openDropdown();
     expect(shadowSection()).not.toBeNull();
+    expect(requests().map((r) => r.path)).toContain('/api/git/shadows');
+
+    // No repository detected → no entry, no section, the shadow list never read.
+    act(() => root.unmount());
+    root = createRoot(host);
+    qc.clear();
+    fetchMock.mockClear();
+    status = NOT_DETECTED;
+    await mount();
+    expect(host.querySelector('[data-git-entry]')).toBeNull();
+    expect(shadowSection()).toBeNull();
+    expect(document.body.textContent).not.toContain('Shadows');
+    expect(requests().map((r) => r.path)).toEqual(['/api/git/status']);
   });
 
   it('[ac:ac-klik-pozycji-w-sekcji-shadows-nie-zmi] a click on an item of the Shadows section does not change `branch` in GET /api/git/status — it only navigates to /releases?tab=shadow&ref=<id>', async () => {

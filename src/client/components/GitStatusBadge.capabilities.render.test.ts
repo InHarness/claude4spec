@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 /**
  * 2.1.89 (M28 846dmtbu / 8i5qf0xx, L19 q0ez9vkq) — the header branch switcher
- * reads the `pages` capability: with `pages` the entry exists only with
- * `git.enabled` and a detected repository; without `pages` a detected
- * repository is enough, and the entry carries only the local branch list and
- * the switch (no shadows, Fetch, Sync or settings link).
+ * reads the `pages` capability. 2.1.111: the entry exists with every detected
+ * repository, whatever the config says; without `pages` it carries only the
+ * local branch list and the switch (no shadows, Fetch, Sync or settings link).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -95,24 +94,18 @@ afterEach(() => {
 });
 
 describe('header branch switcher — the pages capability (L19 q0ez9vkq)', () => {
-  it('[ac:ac-gitstatusbadge-w-naglowku-sidebara-widoc] in a project with `pages` there is no branch-switch entry when git.enabled is false or detect() finds no repository', async () => {
+  it('[ac:ac-gitstatusbadge-w-naglowku-sidebara-widoc] in a project with `pages` there is no branch-switch entry when detect() finds no repository; a detected repository is enough', async () => {
     cfg.capabilities = ['pages'];
 
-    // git.enabled false, repository detected → no entry (and no status probe at all).
-    cfg.gitEnabled = false;
-    status = DETECTED;
-    await mount();
-    expect(q('[data-git-entry]')).toBeNull();
-    expect(requested).not.toContain('/api/git/status');
-
-    // git.enabled true, no repository → no entry.
+    // No repository → no entry.
     cfg.gitEnabled = true;
     status = NOT_DETECTED;
-    await remount();
+    await mount();
     expect(requested).toContain('/api/git/status');
     expect(q('[data-git-entry]')).toBeNull();
 
-    // Control: git.enabled true and a detected repository → the entry.
+    // A detected repository → the entry, whatever a stale `git.enabled` says.
+    cfg.gitEnabled = false;
     status = DETECTED;
     await remount();
     expect(q('[data-git-entry]')).not.toBeNull();

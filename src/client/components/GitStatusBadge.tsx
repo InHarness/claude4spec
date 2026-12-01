@@ -59,14 +59,13 @@ declare module '@tanstack/history' {
 
 export function GitStatusBadge() {
   const { data: config } = useConfig();
-  // 2.1.89 (M28 846dmtbu, L19 q0ez9vkq): with `pages` the entry exists only
-  // with `git.enabled` and a detected repository, and carries shadows, Fetch
-  // and Sync. Without `pages` a detected repository is enough, whatever
-  // `git.enabled` says, and the entry is the local branch list and the switch only.
+  // 2.1.111 (M28 846dmtbu, L19 q0ez9vkq): the entry exists with every detected
+  // repository — no config switch gates it. With `pages` it carries shadows
+  // (the Shadows section is shown at every detected repository), Fetch and
+  // Sync; without `pages` it is the local branch list and the switch only.
   const hasPages = config ? hasPagesCapability(config.capabilities) : true;
-  const gated = config !== undefined && (!hasPages || config.git?.enabled === true);
-  // Gated: fires only once config confirms the entry may exist, so the common
-  // (git off) case never pays for the server-side detect() subprocess spawns.
+  // Gated on the loaded config only (the capabilities decide the entry's shape).
+  const gated = config !== undefined;
   const { data: status } = useGitStatus({ enabled: gated });
   const [open, setOpen] = useState(false);
   const [entryHint, setEntryHint] = useState<string | null>(null);

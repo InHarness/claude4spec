@@ -25,7 +25,7 @@ vi.hoisted(() => {
 });
 
 vi.mock('../hooks/useConfig.js', () => ({
-  useConfig: () => ({ data: { git: { enabled: true } } }),
+  useConfig: () => ({ data: {} }),
 }));
 vi.mock('@tanstack/react-router', async () => {
   const React = await import('react');

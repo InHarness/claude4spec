@@ -942,19 +942,50 @@
             {
               "id": "shadows-server",
               "scope": "Serwer cieni: src/server/services/release-shadow-diff.ts, release.ts (zbiór E bez git.enabled), src/server/workspace/peer-config.ts, project-context.ts, trasy shadow (list, diff, conflict, accept, reject) — GIT_UNAVAILABLE (400) tylko bez wykrytego repozytorium; testy shadow-*.test.ts",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "shadows-code-root-ui",
               "scope": "src/server/code-root/code-root-reader.ts i operacje get-code-*/list-code-* bez przypadku „bez repozytorium”; klient GitStatusBadge: sekcja Shadows widoczna przy każdym wykrytym repozytorium; testy GitStatusBadge.shadows.render.test.ts",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 2,
+          "baseSha": "f579ef223c0b4dcd177a6ea16ccf30c035d30310",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-usunieto-readpeergitenabled-z-peer-config-ts-zamiast-je-przemianowac-zbior-e.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-testy-shadow-test-ts-symuluja-brak-repozytorium-przez-przemianowanie-git-n.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-poza-wymienionymi-plikami-zmieniono-git-test-ts-litera-planroots-z-gitenab.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-spec-operations-get-code-list-code-in-2-1-111-still-list-git-unavailable.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-gitstatusbadge-gating-changed-from-git-enabled-to-config-loaded-only-the-e.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-in-gitstatusbadge-shadows-render-test-ts-the-test-for-the-deprecated-ac-ac-pr.md"
+            }
+          ]
         },
         {
           "id": "git-settings-ui",

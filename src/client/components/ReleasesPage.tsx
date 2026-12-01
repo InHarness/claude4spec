@@ -30,7 +30,7 @@ function compareTabLabel(count: number | undefined): string {
  * is active.
  *
  * 2.1.46 (ui-view `releases-list`): three tabs — List, Compare and Shadows; the
- * Shadows tab exists only with git on and a detected repository. The screen's
+ * Shadows tab exists with every detected repository (no config switch gates it). The screen's
  * params `tab` and `ref` (the route's search) say where a visit lands: the
  * header's Shadows section opens `?tab=shadow&ref=<id>`, `ref` presetting the
  * shadow. A click on a tab still only switches the tab — no navigation. Every
@@ -71,10 +71,11 @@ export function ReleasesPage({
 }) {
   const { data: unreleasedCount } = useUnreleasedCount();
   const { data: config } = useConfig();
-  const gitOn = config?.git?.enabled === true;
-  // Shared with the header's git entry: the same `["git-status"]` query.
-  const { data: gitStatus } = useGitStatus({ enabled: gitOn });
-  const shadowsAvailable = gitOn && gitStatus?.detected === true;
+  // Shared with the header's git entry: the same `["git-status"]` query, gated
+  // on the loaded config only — no config switch gates the Shadows tab (M56):
+  // it exists with every detected repository.
+  const { data: gitStatus } = useGitStatus({ enabled: config !== undefined });
+  const shadowsAvailable = gitStatus?.detected === true;
 
   const [tab, setTab] = useState<ReleasesTab>(requestedTab ?? 'list');
   const [shown, setShown] = useState<ReadonlySet<ReleasesTab>>(() => new Set([requestedTab ?? 'list']));
@@ -96,7 +97,7 @@ export function ReleasesPage({
     setShown((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
   }
 
-  // Without git the Shadows tab does not exist: a `?tab=shadow` visit lands on the list.
+  // Without a detected repository the Shadows tab does not exist: a `?tab=shadow` visit lands on the list.
   const activeTab: ReleasesTab = tab === 'shadow' && !shadowsAvailable ? 'list' : tab;
 
   return (

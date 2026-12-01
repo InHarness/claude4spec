@@ -223,8 +223,8 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // M17 — no release under the given name.
   RELEASE_NOT_FOUND: 404,
   // M17 shadow diff (2.1.46, `22u3o5bx`) — the shadow is unknown, unrelated to
-  // HEAD or already accepted; the comparison is git-only, so git off / no
-  // repository refuses instead of answering an empty delta.
+  // HEAD or already accepted; the comparison is git-only, so no detected
+  // repository refuses instead of answering an empty delta (2.1.111: no switch).
   SHADOW_NOT_FOUND: 404,
   GIT_UNAVAILABLE: 400,
   /**

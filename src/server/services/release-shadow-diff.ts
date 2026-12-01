@@ -21,7 +21,7 @@
  *
  * Read-only: no repository lock, nothing touches HEAD, the index, the working
  * tree or a ref — the trial merge writes objects only. Refusals (`22u3o5bx`):
- * `VALIDATION` (no `ref`), `GIT_UNAVAILABLE` (git off or no repository — never
+ * `VALIDATION` (no `ref`), `GIT_UNAVAILABLE` (no repository detected — never
  * an empty delta and never the SQLite track), `SHADOW_NOT_FOUND` (no such ref,
  * no common ancestor with HEAD, or already an ancestor of HEAD).
  */
@@ -82,10 +82,10 @@ export interface ShadowDiffScope {
   /**
    * 2.1.110 (M56 `vtilrlp4`, L13 set E `n8q4uesw`): the roots of kind `plans`
    * of the workspace's projects (the current one included) — each with its
-   * project, its root id, its ABSOLUTE realpath'd dir and whether the project
-   * has `git.enabled`. The set E of a Run shadow is read off it
-   * (`runPlanFiles`): the roots of the Run's project and of the projects with
-   * `git.enabled`, those whose dir lies in the Run's repository. A Codebase
+   * project, its root id and its ABSOLUTE realpath'd dir. The set E of a Run
+   * shadow is read off it (`runPlanFiles`): the roots of the Run's project and
+   * of the workspace's projects, those whose dir lies in the Run's repository
+   * (2.1.111: no `git.enabled` qualifier — the repository alone). A Codebase
    * project has no plans root, so it has no entry.
    */
   planRoots: ReadonlyArray<ShadowPlanRoot>;
@@ -97,7 +97,6 @@ export interface ShadowPlanRoot {
   rootId: string;
   /** ABSOLUTE, realpath'd. */
   dir: string;
-  gitEnabled: boolean;
 }
 
 /** 2.1.110 (dto `shadow-diff-response`, field `planFiles`): one item of the answer. */
@@ -430,8 +429,8 @@ function planTitle(text: string | null, abs: string): string {
  * of a Run shadow — `[]` unless the shadow id has the form `<runId>/work` and
  * the `input` of the own Run's record in the tip has the kind `plan` or
  * `prompt`; else the roots of `scope.planRoots` of the Run's project (the
- * record's `projectId`) or of a project with `git.enabled`, whose realpath'd
- * dir lies in the Run's repository. Read by `runPlanFiles` and by the strict
+ * record's `projectId`) or of another workspace project, whose realpath'd
+ * dir lies in the Run's repository (2.1.111: no `git.enabled` qualifier). Read by `runPlanFiles` and by the strict
  * pending-changes test of the acceptance (`ACCEPT_DIRTY` on a pending path of
  * E colliding with a shadow path, M56 `1v6myis5`).
  */
@@ -443,9 +442,7 @@ export async function runPlanRoots(
 ): Promise<ShadowPlanRoot[]> {
   const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
   if (!run) return [];
-  return scope.planRoots.filter(
-    (root) => (root.gitEnabled || root.projectId === run.projectId) && isPathWithin(repo.rootPath, root.dir),
-  );
+  return scope.planRoots.filter((root) => isPathWithin(repo.rootPath, root.dir));
 }
 
 /** 2.1.110: one plan file of a Run shadow exempted by the set E — its ABSOLUTE path and its item of `planFiles`. */
@@ -467,8 +464,7 @@ export interface RunPlanFile {
  *     no condition);
  *   - the path lies in E: a root of kind `plans` (`scope.planRoots`, by the
  *     KIND) of the Run's project (the record's `projectId`) or of a workspace
- *     project with `git.enabled`, whose realpath'd dir lies in the Run's
- *     repository;
+ *     project, whose realpath'd dir lies in the Run's repository;
  *   - its change between merge-base and tip is `added` or `modified`;
  *   - it is not the entry plan's file (`entryPlan`, the chain's — in any
  *     project);
@@ -681,8 +677,8 @@ export async function shadowContentFlags(
 export function gitUnavailable(): DomainError {
   return new DomainError(
     'GIT_UNAVAILABLE',
-    'The shadow comparison is computed from git only, and git is disabled or no repository was detected.',
-    'Enable git in the project settings and make sure the specification lives in a git repository.',
+    'The shadow comparison is computed from git only, and no repository was detected.',
+    'Make sure the specification lives in a git repository.',
   );
 }
 

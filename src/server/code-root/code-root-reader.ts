@@ -31,9 +31,11 @@ import type { CodeRootErrorCode } from './code-tools-schema.js';
  *   UTF-8), never by extension.
  * - History reads go through the M28 history primitives (`GitService.log`,
  *   `showCommit`, `blame`, `diffText`, `readFileAtRef`, `hashFileAtRef`,
- *   `listRefs`): no lock, no
- *   dependence on `git.enabled`, never a checkout. No repository → only these
- *   refuse, with `GIT_UNAVAILABLE`; the file operations go on working.
+ *   `listRefs`): no lock, never a checkout. 2.1.111 (M62 `56jbdmmg`): git is
+ *   a system requirement and its gate is the detected repository alone — no
+ *   config switch. `GIT_UNAVAILABLE` stays only as the primitives' defensive
+ *   answer (a repository that vanished under a running project); the file
+ *   operations never depend on it.
  *
  * Nothing here writes: no file, no index, no ref.
  */
