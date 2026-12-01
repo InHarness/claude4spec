@@ -29,16 +29,21 @@ import {
  *     else the built-in default `plan-execution`; a name outside the
  *     package's definitions is `RUN_AGENT_NOT_FOUND`;
  *  2. host selection (`hcdxxeja`);
- *  3. 2.1.109: the push of the current branch, for every input — for a plan by
- *     M28 `publishFile` (a commit of the plan file alone when it is not pushed,
- *     and a push of the branch also without one), for a prompt and a brief by
- *     M28 `publishBranch` (a push without a commit); `skipped` →
- *     `GIT_UNAVAILABLE`, `no-upstream` → `RUN_NO_UPSTREAM`, `busy` →
- *     `RUN_GIT_BUSY`, `error` (a rejected push included) → `RUN_PUBLISH_FAILED`,
- *     before any registry row; the commit and the push already made stay;
+ *  3. 2.1.109: the push of the current branch, for every input — 2.1.111: for a
+ *     plan and a brief by M28 `publishFile` (a commit of the plan or brief
+ *     file alone when it is uncommitted or differs from HEAD, and a push of
+ *     the branch also without one), for a prompt by M28 `publishBranch` (a
+ *     push without a commit); `skipped` → `GIT_UNAVAILABLE` without a detected
+ *     repository, else `RUN_NO_BRANCH` (HEAD detached or without commits),
+ *     `no-upstream` → `RUN_NO_UPSTREAM`, `busy` → `RUN_GIT_BUSY`, `error` (a
+ *     rejected push included) → `RUN_PUBLISH_FAILED`, before any registry
+ *     row; the commit and the push already made stay;
  *  4. the path on the upstream with M28 `checkPathOnUpstream` — the base sha
- *     and the cleared remote (the plan's path, `<home>/.claude4spec/workspace.json`
- *     for a prompt, the brief's path in the specification project for a brief);
+ *     and the cleared remote. 2.1.111 (`co15xdon`): for a plan and a brief the
+ *     file is on the upstream by construction of step 3, so `path-dirty` and
+ *     `path-differs` refuse nothing (the base is then the upstream tip read
+ *     by `upstreamTip`); only a prompt's `<home>/.claude4spec/workspace.json`,
+ *     which step 3 does not publish, refuses with `RUN_PLAN_NOT_ON_UPSTREAM`;
  *  5. the `projectId` of the order (`ffb3rhrs`): the parameter, else the
  *     thread's project; an id outside the workspace is `RUN_PROJECT_NOT_FOUND`,
  *     another project with the plan pinned to the thread is `INVALID_ARGS`;
@@ -92,6 +97,7 @@ import {
 /** The codes of the `run-remote` record (`kodyBledow`). */
 export type RunRemoteErrorCode =
   | 'GIT_UNAVAILABLE'
+  | 'RUN_NO_BRANCH'
   | 'RUN_WORKSPACE_WITHOUT_HOME'
   | 'RUN_PROJECT_OUTSIDE_HOME'
   | 'RUN_PROJECT_NOT_FOUND'
@@ -122,6 +128,7 @@ export type RunRemoteErrorCode =
 
 export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'GIT_UNAVAILABLE',
+  'RUN_NO_BRANCH',
   'RUN_WORKSPACE_WITHOUT_HOME',
   'RUN_PROJECT_OUTSIDE_HOME',
   'RUN_PROJECT_NOT_FOUND',
@@ -193,6 +200,13 @@ export interface RunRemoteGit {
   upstreamRemoteUrl(): Promise<{ status: 'ok'; remote: string } | { status: 'skipped' } | { status: 'no-upstream' }>;
   /** 2.1.109 (M28 `qq85qs6g`): push the current branch to its upstream without a commit; never throws. */
   publishBranch(): Promise<GitPublishResult>;
+  /**
+   * 2.1.111 (`co15xdon` step 4): the upstream's cleared remote and its local
+   * remote-tracking tip, without a fetch or a path check; never throws.
+   */
+  upstreamTip(): Promise<
+    { status: 'ok'; remote: string; tipSha: string } | { status: 'skipped' } | { status: 'no-upstream' } | { status: 'error'; message: string }
+  >;
 }
 
 export interface RunRemotePlans {
@@ -364,10 +378,29 @@ function selectHost(hosts: RunRemoteHost[], requested: string | undefined): RunR
   return candidates[0]!;
 }
 
-function upstreamRefusal(result: Exclude<GitUpstreamPathResult, { status: 'on-upstream' }>, what: string): never {
+/**
+ * 2.1.111 (`co15xdon` step 3, `0105vx9s`): a M28 `skipped` — the gate of a
+ * detected repository and a named branch — is `GIT_UNAVAILABLE` when no
+ * repository is detected (probed again: it may have gone since the
+ * conditions), else `RUN_NO_BRANCH` (HEAD detached or without commits).
+ */
+async function skippedRefusal(git: RunRemoteGit): Promise<never> {
+  if ((await git.probeRepo()) === null) return fail('GIT_UNAVAILABLE', 'no git repository is detected for the project');
+  return fail(
+    'RUN_NO_BRANCH',
+    'HEAD is not on a named branch (detached, or a branch without commits)',
+    'check out a branch with an upstream and order the Run again',
+  );
+}
+
+async function upstreamRefusal(
+  git: RunRemoteGit,
+  result: Exclude<GitUpstreamPathResult, { status: 'on-upstream' }>,
+  what: string,
+): Promise<never> {
   switch (result.status) {
     case 'skipped':
-      return fail('GIT_UNAVAILABLE', 'git is disabled, there is no repository, or HEAD is not on a branch');
+      return skippedRefusal(git);
     case 'no-upstream':
       return fail('RUN_NO_UPSTREAM', 'the current branch has no upstream');
     case 'busy':
@@ -384,14 +417,14 @@ function upstreamRefusal(result: Exclude<GitUpstreamPathResult, { status: 'on-up
   }
 }
 
-/** Step 3 (`55a63udm`): the result of `publishFile` or `publishBranch`; `what` names the publication in the message. */
-function publishRefusal(result: GitPublishResult, what: string): void {
+/** Step 3 (`co15xdon`): the result of `publishFile` or `publishBranch`; `what` names the publication in the message. */
+async function publishRefusal(git: RunRemoteGit, result: GitPublishResult, what: string): Promise<void> {
   switch (result.status) {
     case 'published':
     case 'nothing-to-publish':
       return;
     case 'skipped':
-      return fail('GIT_UNAVAILABLE', 'git is disabled, there is no repository, or HEAD is not on a branch');
+      return skippedRefusal(git);
     case 'no-upstream':
       return fail('RUN_NO_UPSTREAM', 'the current branch has no upstream');
     case 'busy':
@@ -739,7 +772,8 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 
   // Conditions (`e9ce6072`).
   const repo = await deps.git.probeRepo();
-  if (!repo) fail('GIT_UNAVAILABLE', 'git is disabled or the project is not in a repository');
+  // 2.1.111 (`e9ce6072`): a detected repository is the gate — `git.enabled` is none.
+  if (!repo) fail('GIT_UNAVAILABLE', 'no git repository is detected for the project');
   const workspace = deps.workspace();
   if (workspace.home === undefined) {
     fail('RUN_WORKSPACE_WITHOUT_HOME', `workspace '${workspace.name}' has no home directory — a registry workspace cannot dispatch Runs`);
@@ -872,9 +906,10 @@ function resolveBrief(
 
 /**
  * `55a63udm` steps 1–4 of an order without a parent: the host, the push of the
- * current branch (2.1.109: for every input — the publication of the plan for a
- * plan, a push without a commit for a prompt and a brief), the path on the
- * upstream (the base sha and the cleared remote), the `projectId` and the input.
+ * current branch (2.1.109: for every input — 2.1.111: the publication of the
+ * file for a plan and a brief, a push without a commit for a prompt), the path
+ * on the upstream (the base sha and the cleared remote; a refusal only for a
+ * prompt's workspace description), the `projectId` and the input.
  */
 async function prepareOrder(
   deps: RunRemoteDeps,
@@ -928,26 +963,46 @@ async function prepareOrder(
   // 1. Host.
   const host = selectHost(deps.hosts(), input.host);
 
-  // 3. The push of the current branch, for every input, before any registry row (2.1.109). A plan:
-  // `publishFile` commits the plan file alone when it is not pushed and pushes the branch also
-  // without a commit. A prompt and a brief: `publishBranch`, a push without a commit. A refusal
-  // here leaves the commit and the push already made.
-  if (planRepoPath !== null) {
-    publishRefusal(await deps.git.publishFile(planRepoPath, { threadId: input.threadId ?? null }), `publishing plan file '${planRepoPath}'`);
+  // 3. The push of the current branch, for every input, before any registry row (2.1.109). A plan
+  // and (2.1.111) a brief: `publishFile` commits that file alone when it is uncommitted or differs
+  // from HEAD — an uncommitted plan or brief is no refusal — and pushes the branch also without a
+  // commit. A prompt: `publishBranch`, a push without a commit. A refusal here leaves the commit
+  // and the push already made.
+  const published: { repoPath: string; what: string } | null =
+    planRepoPath !== null
+      ? { repoPath: planRepoPath, what: `plan file '${planRepoPath}'` }
+      : brief !== null
+        ? { repoPath: brief.repoPath, what: `brief file '${brief.repoPath}'` }
+        : null;
+  if (published !== null) {
+    await publishRefusal(
+      deps.git,
+      await deps.git.publishFile(published.repoPath, { threadId: input.threadId ?? null }),
+      `publishing ${published.what}`,
+    );
   } else {
-    publishRefusal(await deps.git.publishBranch(), 'pushing the current branch');
+    await publishRefusal(deps.git, await deps.git.publishBranch(), 'pushing the current branch');
   }
 
-  // 4. The path on the upstream: the plan's, the brief's, or the workspace description for a prompt.
-  const [checkedPath, what]: [string, string] =
-    planRepoPath !== null
-      ? [planRepoPath, `plan file '${planRepoPath}'`]
-      : brief !== null
-        ? [brief.repoPath, `brief file '${brief.repoPath}'`]
-        : [joinRel(home, WORKSPACE_DESCRIPTION), `workspace description '${joinRel(home, WORKSPACE_DESCRIPTION)}'`];
-  const upstream = await deps.git.checkPathOnUpstream(checkedPath);
-  if (upstream.status !== 'on-upstream') upstreamRefusal(upstream, what);
-  const onUpstream = upstream as Extract<GitUpstreamPathResult, { status: 'on-upstream' }>;
+  // 4. The path on the upstream — the base sha and the cleared remote (`co15xdon`). A plan and a
+  // brief: the published file; `path-dirty` and `path-differs` are no refusal (the file is on the
+  // upstream by construction of step 3), the base is then the upstream tip the check just fetched.
+  // A prompt: the workspace description, which step 3 does not publish — the only refusal
+  // `RUN_PLAN_NOT_ON_UPSTREAM` is left.
+  const checked =
+    published ?? { repoPath: joinRel(home, WORKSPACE_DESCRIPTION), what: `workspace description '${joinRel(home, WORKSPACE_DESCRIPTION)}'` };
+  const upstream = await deps.git.checkPathOnUpstream(checked.repoPath);
+  let base: { remote: string; tipSha: string };
+  if (upstream.status === 'on-upstream') {
+    base = { remote: upstream.remote, tipSha: upstream.tipSha };
+  } else if (published !== null && (upstream.status === 'path-dirty' || upstream.status === 'path-differs')) {
+    const tip = await deps.git.upstreamTip();
+    if (tip.status === 'ok') base = { remote: tip.remote, tipSha: tip.tipSha };
+    else if (tip.status === 'error') return fail('RUN_INTERNAL', `reading the upstream of the current branch failed: ${tip.message}`);
+    else return upstreamRefusal(deps.git, tip, checked.what);
+  } else {
+    return upstreamRefusal(deps.git, upstream as Exclude<GitUpstreamPathResult, { status: 'on-upstream' }>, checked.what);
+  }
 
   // 5. The input: always the project; a plan's path as the thread holds it,
   // relative to the plans directory of that project — the master recomputes nothing;
@@ -958,7 +1013,7 @@ async function prepareOrder(
       : brief !== null
         ? { kind: 'brief', projectId, specProjectId: brief.specProjectId, path: brief.path }
         : { kind: 'prompt', projectId, text: input.prompt! };
-  return { host, repoUrl: onUpstream.remote, baseSha: onUpstream.tipSha, projectId, runInput };
+  return { host, repoUrl: base.remote, baseSha: base.tipSha, projectId, runInput };
 }
 
 /**
@@ -979,7 +1034,12 @@ async function prepareContinuation(
 ): Promise<PreparedOrder> {
   // 1. A fetch that fails (busy, network, no upstream) is no refusal (2.1.69):
   // the parent is recognized from the local refs, as `get_run` reads them.
-  await deps.git.fetch();
+  // 2.1.111 (`fdu51xri` step 2): only `skipped` without a detected repository refuses
+  // (`GIT_UNAVAILABLE`); `skipped` on HEAD without a named branch does not.
+  const fetched = await deps.git.fetch();
+  if (fetched.status === 'skipped' && (await deps.git.probeRepo()) === null) {
+    fail('GIT_UNAVAILABLE', 'no git repository is detected for the project');
+  }
   // 2–3. The parent and the base sha.
   const parent = await recognizeParent(deps, repo, homeAbs, parentRunId);
   // The selected definition against the parent's input kind, before the push and the registry row:
@@ -1006,13 +1066,13 @@ async function prepareContinuation(
   const host = selectContinuationHost(deps.hosts(), input.host, parent.hostId);
   // 2.1.109 (`0105vx9s`): the push of the current branch without a commit, mapped as step 3 of an
   // order; a rejected push refuses before the registry row. The base stays the parent's tip.
-  publishRefusal(await deps.git.publishBranch(), 'pushing the current branch');
+  await publishRefusal(deps.git, await deps.git.publishBranch(), 'pushing the current branch');
   // 5. The order's `repo` is the cleared remote of the current branch's upstream, as for any
   // order (M28 `xp56ebqc`) — without a fetch or a path check; no upstream is RUN_NO_UPSTREAM.
   // A `repo` outside the host's gateway repositories is the runner's synchronous rejection
   // with the field `repo` — RUN_REJECTED, mapped at the `PUT` like any order's.
   const upstream = await deps.git.upstreamRemoteUrl();
-  if (upstream.status === 'skipped') fail('GIT_UNAVAILABLE', 'git is disabled, there is no repository, or HEAD is not on a branch');
+  if (upstream.status === 'skipped') await skippedRefusal(deps.git);
   if (upstream.status === 'no-upstream') fail('RUN_NO_UPSTREAM', 'the current branch has no upstream');
   // 6. The project of the parent's record (checked before the plan, whose directory it names).
   const { projectId, path: planPath } = parent.input;

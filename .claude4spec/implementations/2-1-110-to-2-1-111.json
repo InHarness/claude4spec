@@ -16,7 +16,7 @@
     "maxRounds": 5,
     "checks": []
   },
-  "done": false,
+  "done": true,
   "waves": [
     {
       "id": "wave-1",
@@ -1173,24 +1173,70 @@
             {
               "id": "brief-runs-dispatch",
               "scope": "src/server/runs/run-remote.ts: bramka wykrytego repozytorium (GIT_UNAVAILABLE), RUN_NO_BRANCH, RUN_NO_UPSTREAM, RUN_WORKSPACE_WITHOUT_HOME, RUN_PROJECT_OUTSIDE_HOME; commit i push samego pliku niezacommitowanego planu/briefu przed zleceniem, zgodność z upstreamem tylko dla promptu; usunięcie odmowy za niezacommitowany plan; error-codes; testy run-remote.test.ts",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "brief-runs-cancel-codebase",
               "scope": "REST: POST /api/runs dla briefu projektu Codebase tylko jako pierwsze zlecenie (fromRunId → INVALID_ARGS), nowy POST /api/runs/:runId/cancel z odpowiedzią run-cancel-response, operacja cancel-run i get-run; wynik Runu briefu nie trafia do cieni; testy tras runs",
-              "status": "pending"
+              "status": "done"
             },
             {
               "id": "brief-runs-ui",
               "scope": "Klient M65: lista briefów pokazuje badge Runu i akcję Cancel dla Runu w stanie niekońcowym, wołającą nowy kanał anulowania; testy renderu",
-              "status": "pending"
+              "status": "done"
             }
           ],
-          "status": "pending",
-          "round": 0,
-          "baseSha": null,
+          "status": "committed",
+          "round": 1,
+          "baseSha": "65e2ef4a855a499998d6ef42d2c11b8c096666c2",
           "findings": [],
-          "deviations": []
+          "deviations": [
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-for-a-plan-and-a-brief-step-4-co15xdon-treats-path-dirty-path-differs.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-run-no-branch-vs-git-unavailable-m28-gives-one-skipped-for-both-cases-run.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "drift",
+              "patchPath": "2-1-110-to-2-1-111-outside-the-portion-s-file-i-changed-what-the-code-needs-to-compile-and-the-t.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-runcancelresponse-reason-the-route-takes-reason-from-the-cancel-run-view.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-post-api-runs-runid-cancel-decides-run-unknown-before-it-calls-the-operat.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-brief-run-results-are-kept-off-the-shadow-lists-by-a-new-hook-gitservice-set.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-get-run-cancel-run-already-met-the-new-fetch-git-unavailable-rule-becaus.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "missing",
+              "patchPath": "2-1-110-to-2-1-111-no-client-helper-for-the-cancel-endpoint-was-added-to-src-client-lib-runs-api.md"
+            },
+            {
+              "projectId": "app-spec",
+              "kind": "clarification",
+              "patchPath": "2-1-110-to-2-1-111-cancel-is-shown-only-for-a-run-that-implementationrunpending-treats-as-mo.md"
+            }
+          ]
         }
       ]
     }

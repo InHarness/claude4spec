@@ -1,5 +1,5 @@
 import { apiFetch, unwrap } from './api-core.js';
-import type { RunBriefRequest, RunStartedResponse } from '../../shared/runs.js';
+import type { RunBriefRequest, RunCancelResponse, RunStartedResponse } from '../../shared/runs.js';
 
 /**
  * 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`; M65 L5 `4e4yjrq8` „Okna”) —
@@ -21,6 +21,18 @@ export const runsApi = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),
+    );
+  },
+
+  /**
+   * 2.1.111 (endpoint `post-api-runs-run-id-cancel`) — `POST /api/runs/:runId/cancel`,
+   * no body: `200 { data: RunCancelResponse }`, the Run cancelled or, when it had
+   * already finished, unchanged. A refusal is an `ApiError` carrying the
+   * operation's code and its English message.
+   */
+  async cancel(runId: string): Promise<RunCancelResponse> {
+    return unwrap<RunCancelResponse>(
+      await apiFetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST' }),
     );
   },
 };

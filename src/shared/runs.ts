@@ -36,3 +36,21 @@ export interface RunStartedResponse {
   /** `true` when the order did not reach the host for a network error; the Run's state is settled later. */
   unconfirmed?: boolean;
 }
+
+/**
+ * 2.1.111 (dto `run-cancel-response`, endpoint `post-api-runs-run-id-cancel`) —
+ * the Run after `POST /api/runs/:runId/cancel`: cancelled or, when it had
+ * already finished, unchanged. `state`, `outcome` and `reason` go as the runner
+ * (`c4s-runner` dto `run`) or the Run record (dto `run-record`) gives them,
+ * never rewritten.
+ */
+export interface RunCancelResponse {
+  /** The runId of the cancelled Run. */
+  runId: string;
+  /** The Run's state after the call, verbatim from the runner or the record. */
+  state: string;
+  /** The Run's outcome, when it has finished. */
+  outcome?: string;
+  /** The outcome's reason, when the runner or the record gives one. */
+  reason?: string;
+}

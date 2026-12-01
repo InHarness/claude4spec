@@ -412,6 +412,31 @@ function planOrPromptRun(text: string | null): { projectId: string | null } | nu
   }
 }
 
+/**
+ * 2.1.111 (M55, ac `ac-wynik-runu-z-wejsciem-brief-nie-pojaw`): is the shadow
+ * the result of a Run implementing a brief — a `<runId>/work` shadow whose own
+ * Run's record in the tip (`shadowRunRecord`) has an `input` of kind `brief`?
+ * Such a result is code a human merges, never a shadow: it is on no project's
+ * shadow list. A missing or unreadable record → `false`. Never throws.
+ */
+export async function shadowIsBriefRun(
+  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
+  shadow: { id: string; tipSha: string },
+  workspaceHome: string | null,
+  rootPath: string,
+): Promise<boolean> {
+  const text = await shadowRunRecord(git, shadow, workspaceHome, { detected: true, rootPath } as const);
+  if (text === null) return false;
+  try {
+    const record = JSON.parse(text) as { input?: unknown } | null;
+    if (!record || typeof record !== 'object') return false;
+    const input = record.input as { kind?: unknown } | null | undefined;
+    return !!input && typeof input === 'object' && !Array.isArray(input) && input.kind === 'brief';
+  } catch {
+    return false;
+  }
+}
+
 /** The value of `applied` in the parsed header of a plan file — `undefined` without the key (or without a readable header). */
 function appliedOf(text: string): unknown {
   const parsed = splitHeader(text);

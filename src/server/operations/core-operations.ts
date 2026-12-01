@@ -3270,7 +3270,8 @@ export function registerCoreOperations(): void {
       internal: direct(),
       cli: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
       mcp: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
-      rest: na('moduł nie wnosi ekranu; stan Runu podaje agent na prośbę użytkownika'),
+      // 2.1.111: the reason is the record's new `powody.rest`.
+      rest: na('stan Runu briefu okno Codebase bierze z listy implementacji projektu, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent'),
     },
     renderings: { internal: ['run-tools.get_run'] },
   });
@@ -3281,6 +3282,9 @@ export function registerCoreOperations(): void {
    * rendered only in `internal` by `run-tools.cancel_run`. Workspace scope,
    * direct mediation, effect `db` (the registry row restored from the
    * record), idempotent. The `n/a` reasons are the record's `powody`, verbatim.
+   * 2.1.111 (endpoint `post-api-runs-run-id-cancel`): also `rest` direct —
+   * `POST /api/runs/:runId/cancel`, for a Run implementing a brief of the
+   * route's Codebase project only (the window has no agent to cancel it).
    */
   registerRow({
     name: 'cancel_run',
@@ -3294,9 +3298,9 @@ export function registerCoreOperations(): void {
     idempotent: true,
     channels: {
       internal: direct(),
-      cli: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
-      mcp: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
-      rest: na('moduł nie wnosi ekranu; anulowanie zleca agent na prośbę użytkownika'),
+      cli: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu'),
+      mcp: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu'),
+      rest: direct(),
     },
     renderings: { internal: ['run-tools.cancel_run'] },
   });

@@ -52,6 +52,7 @@ const wrapGit = (real: RunRemoteDeps['git'], over: Partial<RunRemoteDeps['git']>
   resolveShadow: (id, r, o) => real.resolveShadow(id, r, o),
   upstreamRemoteUrl: () => real.upstreamRemoteUrl(),
   publishBranch: () => real.publishBranch(),
+  upstreamTip: () => real.upstreamTip(),
   ...over,
 });
 
@@ -258,43 +259,43 @@ describe('run_remote (M55)', () => {
     const deps = fx.deps();
     const realGit = deps.git;
     const publishFile = vi.fn((p: string, opts?: { threadId?: string | null }) => realGit.publishFile(p, opts));
-    const git2: RunRemoteDeps['git'] = {
-      probeRepo: () => realGit.probeRepo(),
-      workspaceHomePath: (h) => realGit.workspaceHomePath(h),
-      checkPathOnUpstream: (p) => realGit.checkPathOnUpstream(p),
-      showFile: (s, a, r) => realGit.showFile(s, a, r),
-      fetch: () => realGit.fetch(),
-      shadowTip: (id, r) => realGit.shadowTip(id, r),
-      resolveShadow: (id, r, o) => realGit.resolveShadow(id, r, o),
-      upstreamRemoteUrl: () => realGit.upstreamRemoteUrl(),
-      publishBranch: () => realGit.publishBranch(),
-      publishFile,
-    };
+    const git2 = wrapGit(realGit, { publishFile });
     await run({ ...deps, git: git2 }, {});
     expect(publishFile).toHaveBeenCalledWith('ws/app/plans/p1.md', { threadId: 't1' });
   });
 
-  it('ac-plik-planu-rozny-na-head-i-upstreamie: a plan file still different on HEAD and the upstream after the publication ends with RUN_PLAN_NOT_ON_UPSTREAM, no row and no PUT', async () => {
+  it('[ac:ac-plik-planu-rozny-na-head-i-upstreamie] 2.1.111: a plan file still different on HEAD and the upstream after the publication is no refusal — the path check only gives the base sha (the upstream tip) and the remote', async () => {
     write(fx.plansDir, 'p1.md', '# P1 — edited\n');
     const deps = fx.deps();
-    // A publication that reports success but leaves the upstream behind.
-    const realGit = deps.git;
-    const git2: RunRemoteDeps['git'] = {
-      probeRepo: () => realGit.probeRepo(),
-      workspaceHomePath: (h) => realGit.workspaceHomePath(h),
-      checkPathOnUpstream: (p) => realGit.checkPathOnUpstream(p),
-      showFile: (s, a, r) => realGit.showFile(s, a, r),
-      fetch: () => realGit.fetch(),
-      shadowTip: (id, r) => realGit.shadowTip(id, r),
-      resolveShadow: (id, r, o) => realGit.resolveShadow(id, r, o),
-      upstreamRemoteUrl: () => realGit.upstreamRemoteUrl(),
-      publishBranch: () => realGit.publishBranch(),
-      publishFile: async () => ({ status: 'published', sha: 'f'.repeat(40), branch: 'main' }),
-    };
-    const err = await refusal(run({ ...deps, git: git2 }, {}));
-    expect(err.code).toBe('RUN_PLAN_NOT_ON_UPSTREAM');
-    expect(stub.requests).toHaveLength(0);
-    expect(fx.rows()).toEqual([]);
+    // A publication that reports success but leaves the upstream behind: the check sees `path-dirty`.
+    const git2 = wrapGit(deps.git, { publishFile: async () => ({ status: 'published', sha: 'f'.repeat(40), branch: 'main' }) });
+    expect((await deps.git.checkPathOnUpstream('ws/app/plans/p1.md')).status).toBe('path-dirty');
+    const result = await run({ ...deps, git: git2 }, {});
+    const { body } = put();
+    expect(body.baseSha).toBe(await fx.upstreamTip());
+    expect(body.repo).toBe(fx.bare);
+    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(fx.rows()).toEqual([{ run_id: result.runId, host_id: 'h_a' }]);
+  });
+
+  it('[ac:ac-plik-planu-rozny-na-head-i-upstreamie] 2.1.111: a plan reported `path-differs` after the publication is no refusal either', async () => {
+    const deps = fx.deps();
+    const git2 = wrapGit(deps.git, { checkPathOnUpstream: async () => ({ status: 'path-differs' }) });
+    await run({ ...deps, git: git2 }, {});
+    expect(put().body.baseSha).toBe(await fx.upstreamTip());
+  });
+
+  it('[ac:ac-m55-plan-niezacommitowany-zleca-run] an uncommitted (untracked) plan orders the Run: the plan file alone is committed and pushed before the order', async () => {
+    write(fx.plansDir, 'p3.md', '---\ntype: plan\ntitle: P3\n---\n# P3 — new\n');
+    write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
+    expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/plans/p3.md');
+    await run(fx.deps(), { planPath: 'p3.md' });
+    const tip = await fx.upstreamTip();
+    expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/app/plans/p3.md');
+    expect(put().body.baseSha).toBe(tip);
+    expect(put().body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p3.md' });
+    expect(await git(['status', '--porcelain'], fx.repo)).not.toContain('ws/app/plans/p3.md');
+    expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
   });
 
   it('ac-bez-parametru-timeout-zlecenie-nie-ni: without the timeout parameter the order carries no `timeoutMinutes`; a given value passes unchanged', async () => {
@@ -398,13 +399,43 @@ describe('run_remote (M55)', () => {
       expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', plan_path: null });
     });
 
-    it('a brief not on the upstream (uncommitted) is refused before the registry row — the push carries no uncommitted file', async () => {
+    it('[ac:ac-m55-brief-niezacommitowany-commit-tylko-briefu] [ac:ac-m55-commit-briefu-na-upstreamie-przed-zleceniem] 2.1.111: an uncommitted brief is committed alone and pushed before the order — other uncommitted changes stay local', async () => {
       write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b2.md', '---\ntype: brief\n---\n# Brief b2\n');
-      const err = await refusal(run(fx.deps(), { specProjectId: 'spec', briefPath: 'b2.md' }));
-      expect(err.code).toBe('RUN_PLAN_NOT_ON_UPSTREAM');
-      expect(err.message).toContain('ws/spec/.claude4spec/briefs/b2.md');
-      expect(fx.rows()).toEqual([]);
-      expect(stub.requests).toHaveLength(0);
+      write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
+      let tipAtPut: string | null = null;
+      const reply = stub.reply;
+      stub.reply = (req) => {
+        tipAtPut = req.body.baseSha as string;
+        return reply(req);
+      };
+
+      const result = await runRemote(fx.deps(), { specProjectId: 'spec', briefPath: 'b2.md', host: 'a', threadId: null });
+
+      const tip = await fx.upstreamTip();
+      expect(await git(['log', '-1', '--format=%s', tip], fx.bare)).toBe(PUBLISH_FILE_SUBJECT);
+      expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/spec/.claude4spec/briefs/b2.md');
+      // The order went out after the commit was on the upstream, on top of it.
+      expect(tipAtPut).toBe(tip);
+      expect(put().body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b2.md' });
+      expect(fx.registry.get(result.runId)).toMatchObject({ briefProjectId: 'spec', briefPath: 'b2.md' });
+      const status = await git(['status', '--porcelain'], fx.repo);
+      expect(status).not.toContain('b2.md');
+      expect(status).toContain('ws/app/pages/index.md');
+    });
+
+    it('2.1.111: a brief edited against HEAD is committed alone as well', async () => {
+      write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b1.md', '---\ntype: brief\n---\n# Brief b1 — edited\n');
+      await run(fx.deps(), { ...BRIEF });
+      const tip = await fx.upstreamTip();
+      expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/spec/.claude4spec/briefs/b1.md');
+      expect(put().body.baseSha).toBe(tip);
+    });
+
+    it('[ac:ac-m55-brief-codebase-z-upstreamem-zwraca-runid] a brief order from a Codebase project in a repository with an upstream returns a runId and the host', async () => {
+      const result = await runRemote(fx.deps(), { ...BRIEF, host: 'a', threadId: null });
+      expect(result.runId).toMatch(RUN_ID_PATTERN);
+      expect(result.host).toEqual({ id: 'a', name: 'name-a' });
+      expect(put().url).toBe(`/runs/${result.runId}`);
     });
 
     it('an unknown specification project ends with RUN_PROJECT_NOT_FOUND, a brief not in it with INVALID_ARGS — no row, no PUT', async () => {
@@ -488,9 +519,9 @@ describe('run_remote (M55)', () => {
       expect(await fx.upstreamTip()).toBe(remoteTip);
     });
 
-    it('step 3 maps the push results: skipped → GIT_UNAVAILABLE, no-upstream → RUN_NO_UPSTREAM, busy → RUN_GIT_BUSY, error → RUN_PUBLISH_FAILED', async () => {
+    it('step 3 maps the push results: skipped → RUN_NO_BRANCH (a repository is detected), no-upstream → RUN_NO_UPSTREAM, busy → RUN_GIT_BUSY, error → RUN_PUBLISH_FAILED', async () => {
       const cases: Array<[Awaited<ReturnType<RunRemoteDeps['git']['publishBranch']>>, string]> = [
-        [{ status: 'skipped' }, 'GIT_UNAVAILABLE'],
+        [{ status: 'skipped' }, 'RUN_NO_BRANCH'],
         [{ status: 'no-upstream' }, 'RUN_NO_UPSTREAM'],
         [{ status: 'busy' }, 'RUN_GIT_BUSY'],
         [
@@ -502,8 +533,8 @@ describe('run_remote (M55)', () => {
       ];
       for (const [result, code] of cases) {
         const deps = fx.deps();
-        const git2 = wrapGit(deps.git, { publishBranch: async () => result });
-        for (const input of [{ prompt: 'x' }, { ...BRIEF }] as RunRemoteInput[]) {
+        const git2 = wrapGit(deps.git, { publishBranch: async () => result, publishFile: async () => result });
+        for (const input of [{ prompt: 'x' }, { ...BRIEF }, {}] as RunRemoteInput[]) {
           expect((await refusal(run({ ...deps, git: git2 }, input))).code).toBe(code);
         }
       }
@@ -512,15 +543,58 @@ describe('run_remote (M55)', () => {
     });
   });
 
-  // M28: `git.enabled` is no gate any more — git is unavailable when no
-  // repository is detected (`probeRepo()` gives null). The contract of the
-  // Run operation (ac-git-enabled-false-konczy-sie-git-unav) is rebuilt by
-  // brief-runs; here the refusal is pinned on the detected-repository gate.
-  it('ac-git-enabled-false-konczy-sie-git-unav: no detected repository ends with GIT_UNAVAILABLE', async () => {
+  // 2.1.111 (M55 `e9ce6072`): `git.enabled` is no gate — git is unavailable
+  // when no repository is detected (`probeRepo()` gives null).
+  it('[ac:ac-m55-brak-repozytorium-git-unavailable] [ac:ac-git-enabled-false-konczy-sie-git-unav] no detected repository ends with GIT_UNAVAILABLE — for a plan, a prompt and a brief; no publication, no row, no PUT', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
     const deps = fx.deps();
-    const noRepo = wrapGit(deps.git, { probeRepo: async () => null });
-    const err = await refusal(run({ ...deps, git: noRepo }, {}));
+    const publishFile = vi.fn(deps.git.publishFile.bind(deps.git));
+    const publishBranch = vi.fn(deps.git.publishBranch.bind(deps.git));
+    const noRepo = wrapGit(deps.git, { probeRepo: async () => null, publishFile, publishBranch });
+    for (const input of [{}, { prompt: 'x' }, { specProjectId: 'spec', briefPath: 'b1.md' }] as RunRemoteInput[]) {
+      const err = await refusal(run({ ...deps, git: noRepo }, input));
+      expect(err.code, JSON.stringify(input)).toBe('GIT_UNAVAILABLE');
+    }
+    expect(publishFile).not.toHaveBeenCalled();
+    expect(publishBranch).not.toHaveBeenCalled();
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('a repository gone between the conditions and the push (M28 skipped, no repository probed) ends with GIT_UNAVAILABLE', async () => {
+    const deps = fx.deps();
+    let probes = 0;
+    const vanishing = wrapGit(deps.git, {
+      probeRepo: async () => (probes++ === 0 ? deps.git.probeRepo() : null),
+      publishFile: async () => ({ status: 'skipped' }),
+    });
+    const err = await refusal(run({ ...deps, git: vanishing }, {}));
     expect(err.code).toBe('GIT_UNAVAILABLE');
+    expect(fx.rows()).toEqual([]);
+  });
+
+  it('[ac:ac-m55-detached-head-run-no-branch] a detached HEAD ends with RUN_NO_BRANCH — for a plan, a prompt and a brief; no row, no PUT', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
+    await git(['checkout', '--detach'], fx.repo);
+    for (const input of [{}, { prompt: 'x' }, { specProjectId: 'spec', briefPath: 'b1.md' }] as RunRemoteInput[]) {
+      const err = await refusal(run(fx.deps(), input));
+      expect(err.code, JSON.stringify(input)).toBe('RUN_NO_BRANCH');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[ac:ac-m55-zlecenie-bez-upstreamu-run-no-upstream] a branch without an upstream ends with RUN_NO_UPSTREAM — for a plan, a prompt and a brief; no row, no PUT', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
+    await git(['branch', '--unset-upstream'], fx.repo);
+    for (const input of [{}, { prompt: 'x' }, { specProjectId: 'spec', briefPath: 'b1.md' }] as RunRemoteInput[]) {
+      const err = await refusal(run(fx.deps(), input));
+      expect(err.code, JSON.stringify(input)).toBe('RUN_NO_UPSTREAM');
+    }
+    expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
 
@@ -687,7 +761,7 @@ describe('run_remote (M55)', () => {
     });
   });
 
-  it('a prompt checks the workspace description on the upstream, publishes nothing and orders the prompt for the current project by default', async () => {
+  it('[ac:ac-m55-prompt-workspace-json-rozny-na-upstreamie] a prompt checks the workspace description on the upstream, publishes nothing and orders the prompt for the current project by default; a workspace.json differing from the upstream ends with RUN_PLAN_NOT_ON_UPSTREAM', async () => {
     write(fx.plansDir, 'p1.md', '# P1 — not pushed\n');
     const before = await fx.upstreamTip();
     await run(fx.deps(), { prompt: 'Tidy the glossary.' });
@@ -1596,6 +1670,21 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
     expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(head);
     expect(await fx.upstreamTip()).toBe(remoteTip);
+  });
+
+  it('2.1.111 (`0105vx9s`): a continuation on a detached HEAD ends with RUN_NO_BRANCH at the push (its fetch refuses nothing); without a detected repository with GIT_UNAVAILABLE', async () => {
+    await parentWithResult();
+    // On a detached HEAD the continuation's fetch() is skipped: the parent's ref must already be local.
+    await fetchParentRef();
+    await git(['checkout', '--detach'], fx.repo);
+    const before = fx.rowsWithParent();
+    expect((await refusal(run(fx.deps(), { fromRunId: PARENT }))).code).toBe('RUN_NO_BRANCH');
+
+    const deps = fx.deps();
+    const noRepo = wrapGit(deps.git, { probeRepo: async () => null });
+    expect((await refusal(run({ ...deps, git: noRepo }, { fromRunId: PARENT }))).code).toBe('GIT_UNAVAILABLE');
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(stub.requests).toHaveLength(0);
   });
 
   /** 2.1.109 (`1ebjftvg`): a parent with a `brief` input. */

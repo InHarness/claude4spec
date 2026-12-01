@@ -478,15 +478,20 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
   });
 });
 
-const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string): OperationRecord => ({
+const GET_RUN_CHANNEL_REASON = 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił';
+// 2.1.111: cancel_run has the REST channel of the Codebase window too (`post-api-runs-run-id-cancel`).
+const CANCEL_RUN_CHANNEL_REASON =
+  'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu';
+
+const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | null): OperationRecord => ({
   nazwa,
   zasieg: 'workspace',
   mediacja: 'direct',
   channels: {
     internal: { kind: 'direct' },
-    cli: { kind: 'na', reason: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił' },
-    mcp: { kind: 'na', reason: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił' },
-    rest: { kind: 'na', reason: rest },
+    cli: { kind: 'na', reason: nazwa === 'get_run' ? GET_RUN_CHANNEL_REASON : CANCEL_RUN_CHANNEL_REASON },
+    mcp: { kind: 'na', reason: nazwa === 'get_run' ? GET_RUN_CHANNEL_REASON : CANCEL_RUN_CHANNEL_REASON },
+    rest: rest === null ? { kind: 'direct' } : { kind: 'na', reason: rest },
   },
   // 2.1.82 — get_run declares `none` (`brak`) (rebuilding the derived registry row is no state change); cancel_run keeps `db`.
   efekty: nazwa === 'get_run' ? ['none'] : ['db'],
@@ -508,7 +513,11 @@ const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string): 
 describe('the catalog rows get_run and cancel_run (spec-operations get-run, cancel-run)', () => {
   it('[entity:get-run] get_run: workspace, direct, internal direct rendered by run-tools.get_run, cli/mcp/rest n/a with the record\'s reasons, effect none (2.1.82), idempotent, the record\'s 8 codes, rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
-      READ_ROW('get_run', 'run-tools-get-run', 'moduł nie wnosi ekranu; stan Runu podaje agent na prośbę użytkownika'),
+      READ_ROW(
+        'get_run',
+        'run-tools-get-run',
+        'stan Runu briefu okno Codebase bierze z listy implementacji projektu, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
+      ),
       RUN_TOOL_RECORDS,
     );
     expect(op.summary).toBe('Podaje zwięzły stan Runu zleconego wcześniej i drogę do jego cienia w Releases → Shadows.');
@@ -517,9 +526,9 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
     expect([...op.errorCodes]).toEqual([...RUN_READ_ERROR_CODES]);
   });
 
-  it('[entity:cancel-run] cancel_run: workspace, direct, internal direct rendered by run-tools.cancel_run, cli/mcp/rest n/a with the record\'s reasons, effect db, idempotent, the record\'s 8 codes, rules error-code-once/echo-free/explicit-addressing', () => {
+  it('[entity:cancel-run] cancel_run: workspace, direct, internal direct rendered by run-tools.cancel_run, rest direct (2.1.111, POST /api/runs/:runId/cancel), cli/mcp n/a with the record\'s reasons, effect db, idempotent, the record\'s 8 codes, rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
-      READ_ROW('cancel_run', 'run-tools-cancel-run', 'moduł nie wnosi ekranu; anulowanie zleca agent na prośbę użytkownika'),
+      READ_ROW('cancel_run', 'run-tools-cancel-run', null),
       RUN_TOOL_RECORDS,
     );
     expect(op.summary).toBe('Anuluje Run zlecony wcześniej; Run już zakończony wraca bez zmian.');
@@ -552,6 +561,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
         opisTresci: undefined,
         kodyBledow: [
           'GIT_UNAVAILABLE',
+          'RUN_NO_BRANCH',
           'RUN_WORKSPACE_WITHOUT_HOME',
           'RUN_PROJECT_OUTSIDE_HOME',
           'RUN_PROJECT_NOT_FOUND',

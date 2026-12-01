@@ -425,6 +425,22 @@ export class GitService {
   }
 
   /**
+   * 2.1.111 (M55, ac `ac-wynik-runu-z-wejsciem-brief-nie-pojaw`): the exclusion
+   * of the shadow list — is `shadow` the result of a Run implementing a brief
+   * (its own Run's record in the tip has an input of kind `brief`)? Such a
+   * result is code a human merges, not a shadow, so it is on no project's list
+   * whatever it changes. The record's place (the workspace home) is known to
+   * the project context, which wires it in
+   * (`ReleaseService.shadowListExcludesBriefRun`). Unwired: nothing is
+   * excluded. A rejection reads as `false`.
+   */
+  private shadowListExclusion: (shadow: { id: string; tipSha: string }, rootPath: string) => Promise<boolean> = async () =>
+    false;
+  setShadowListExclusion(excludes: (shadow: { id: string; tipSha: string }, rootPath: string) => Promise<boolean>): void {
+    this.shadowListExclusion = excludes;
+  }
+
+  /**
    * @param cwd               project root (holds `.claude4spec/config.json`).
    * @param pageRootDirs       2.1.8: dirs of the roots of KIND `pages` (absolute
    *                           or cwd-relative) — the probe locations for repo
@@ -2525,6 +2541,33 @@ export class GitService {
   }
 
   /**
+   * 2.1.111 (M55 `co15xdon` step 4): the current branch's upstream as the
+   * local remote-tracking ref holds it — the remote cleared of credentials and
+   * the full tip sha — without a fetch and without checking any path. A Run
+   * of a plan or a brief takes its base from here when `checkPathOnUpstream`
+   * (which fetched just before) reports the published file as `path-dirty`
+   * or `path-differs`: for those inputs the path check is no refusal. Gate as
+   * `checkPathOnUpstream` (`skipped`, `no-upstream`); a failed read is
+   * `error`. Read-only, no lock, never throws.
+   */
+  async upstreamTip(): Promise<
+    { status: 'ok'; remote: string; tipSha: string } | { status: 'skipped' } | { status: 'no-upstream' } | { status: 'error'; message: string }
+  > {
+    try {
+      const gate = await this.upstreamGate();
+      if ('refusal' in gate) return { status: gate.refusal };
+      const { root, branch, upstream } = gate;
+      const tipSha = (await this.git(['rev-parse', '--verify', `${branch}@{upstream}`], root)).stdout.trim();
+      const remoteUrl = await this.git(['remote', 'get-url', upstream.remote], root)
+        .then((r) => r.stdout.trim() || upstream.remote)
+        .catch(() => upstream.remote);
+      return { status: 'ok', remote: sanitizeRemoteUrl(remoteUrl), tipSha };
+    } catch (err) {
+      return { status: 'error', message: errMessage(err) };
+    }
+  }
+
+  /**
    * 2.1.64 (M28 ejwze5r4): commit exactly `relPath` (relative to `rootPath`)
    * and push the current branch to its upstream. Every other change in the
    * index and the working tree stays as it was — out of the commit, still
@@ -3102,6 +3145,8 @@ export class GitService {
         console.warn(`[git] shadow ${shadow.id} has no common ancestor with HEAD — not listed`);
         return null;
       }
+      // 2.1.111 (M55): the result of a Run implementing a brief is never a shadow.
+      if (await this.shadowExcludedFromList(root, shadow)) return null;
       if (pathspecs.length > 0 && (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id))) return shadow;
       // 2.1.110 (M28 dadc3w49): a shadow that changes no release content is still listed when it is a
       // plan/prompt Run shadow of this project carrying plan files the acceptance admits.
@@ -3115,6 +3160,15 @@ export class GitService {
    * release content (`setShadowPlanAdmission`). Any failure → `false`, with a
    * warning. Never throws.
    */
+  private async shadowExcludedFromList(root: string, shadow: GitShadow): Promise<boolean> {
+    try {
+      return await this.shadowListExclusion({ id: shadow.id, tipSha: shadow.tipSha }, root);
+    } catch (err) {
+      console.warn(`[git] shadow ${shadow.id}: the brief-Run exclusion failed — not excluded:`, errMessage(err));
+      return false;
+    }
+  }
+
   private async shadowAdmittedByPlans(root: string, shadow: GitShadow & { baseSha: string }): Promise<boolean> {
     try {
       return await this.shadowPlanAdmission({ id: shadow.id, tipSha: shadow.tipSha, baseSha: shadow.baseSha }, root);

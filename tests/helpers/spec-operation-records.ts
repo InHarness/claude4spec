@@ -1497,6 +1497,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
     kodyBledow: [
       'GIT_UNAVAILABLE',
+      // 2.1.111: HEAD without a named branch (M55 `co15xdon` step 3).
+      'RUN_NO_BRANCH',
       'RUN_WORKSPACE_WITHOUT_HOME',
       'RUN_PROJECT_OUTSIDE_HOME',
       // 2.1.66: the order's `projectId` outside the workspace (M55 `55a63udm` step 4).
@@ -1541,7 +1543,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     powody: {
       mcp: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
       cli: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
-      rest: 'moduł nie wnosi ekranu; stan Runu podaje agent na prośbę użytkownika',
+      // 2.1.111: the record's new `powody.rest`.
+      rest: 'stan Runu briefu okno Codebase bierze z listy implementacji projektu, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
     },
     efekty: ['brak'], // 2.1.82 — was ['db']: restoring the registry row rebuilds a derived index
     idempotencja: 'tak',
@@ -1567,11 +1570,11 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     internal: 'direct',
     cli: 'n/a',
     mcp: 'n/a',
-    rest: 'n/a',
+    // 2.1.111 (endpoint `post-api-runs-run-id-cancel`): rest is direct — the Codebase window cancels a brief Run.
+    rest: 'direct',
     powody: {
-      mcp: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
-      cli: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
-      rest: 'moduł nie wnosi ekranu; anulowanie zleca agent na prośbę użytkownika',
+      mcp: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu',
+      cli: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu',
     },
     efekty: ['db'],
     idempotencja: 'tak',

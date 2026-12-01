@@ -42,6 +42,8 @@ let runnerHosts: RunnerHostResponse[] | null;
 let hostReads: number;
 let modals: ModalRequest[];
 let modalAnswer: ModalResult<'implementation-place'> | null;
+let cancels: { url: string; method: string | undefined; body: unknown }[];
+let cancelAnswer: { status: number; body: unknown };
 
 function json(status: number, payload: unknown): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
@@ -96,6 +98,8 @@ beforeEach(() => {
   hostReads = 0;
   modals = [];
   modalAnswer = null;
+  cancels = [];
+  cancelAnswer = { status: 200, body: { data: { runId: '01jrunnew', state: 'cancelled' } } };
   window.addEventListener(UI_EVENTS.TOAST, onToast);
   window.addEventListener(UI_EVENTS.MODAL, onModal);
   vi.spyOn(window, 'open').mockImplementation(() => null);
@@ -123,6 +127,10 @@ beforeEach(() => {
         hostReads += 1;
         if (runnerHosts === null) return json(500, { error: { code: 'INTERNAL', message: 'no hosts' } });
         return json(200, { data: runnerHosts, total: runnerHosts.length });
+      }
+      if (/^\/api\/projects\/code-app\/runs\/[^/]+\/cancel$/.test(u.pathname)) {
+        cancels.push({ url: u.pathname, method: init?.method, body: init?.body });
+        return json(cancelAnswer.status, cancelAnswer.body);
       }
       if (u.pathname === '/api/projects/code-app/implementations') {
         if (init?.method === 'POST') {
@@ -181,6 +189,8 @@ async function renderView(): Promise<void> {
 }
 
 const fragment = (path: string) => host.querySelector(`[data-brief-implement="${path}"]`) as HTMLElement | null;
+const cancelButton = (path: string) =>
+  fragment(path)?.querySelector('[data-brief-run-cancel] button') as HTMLButtonElement | null | undefined;
 const implementButton = (path: string) =>
   [...(fragment(path)?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === 'Implement') as
     | HTMLButtonElement
@@ -346,6 +356,71 @@ describe('Spec briefs view — M65 place of the implementation and the Run badge
     await renderView();
     expect(fragment('b-00.md')!.querySelector('[data-brief-run-badge]')!.textContent).toBe('Run finished · done');
     expect(fragment('b-01.md')!.querySelector('[data-brief-run-badge]')!.getAttribute('data-brief-run-badge')).toBe('unknown');
+  });
+
+  it('[ac:ac-badge-runu-briefu-w-stanie-niekoncowy] the badge of a Run in a state that is not final shows `Cancel`; a finished Run and a Run in the unknown state do not', async () => {
+    implementations = {
+      data: [],
+      total: 0,
+      dirIgnored: false,
+      unignoreLine: UNIGNORE,
+      runs: [
+        runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
+        runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
+      ],
+    };
+    await renderView();
+    expect(cancelButton('b-00.md')).toBeFalsy();
+    const button = cancelButton('b-01.md')!;
+    expect(button).toBeTruthy();
+    expect(button.textContent?.trim()).toBe('Cancel');
+    expect(button.closest('[data-brief-run-cancel]')!.getAttribute('data-brief-run-cancel')).toBe('01jrunnew');
+
+    implementations = { ...implementations, runs: [runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z')] };
+    act(() => root.unmount());
+    root = createRoot(host);
+    await renderView();
+    expect(cancelButton('b-01.md')).toBeFalsy();
+    for (const state of ['queued', 'preparing']) {
+      implementations = { ...implementations, runs: [runRow('01jrunq', 'b-00.md', state, '2026-11-30T10:00:00Z')] };
+      act(() => root.unmount());
+      root = createRoot(host);
+      await renderView();
+      expect(cancelButton('b-00.md'), state).toBeTruthy();
+    }
+  });
+
+  it('[ac:ac-badge-runu-briefu-w-stanie-niekoncowy] `Cancel` posts to `POST /api/runs/:runId/cancel` with no body and re-reads the implementations list', async () => {
+    implementations = {
+      data: [],
+      total: 0,
+      dirIgnored: false,
+      unignoreLine: UNIGNORE,
+      runs: [runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')],
+    };
+    await renderView();
+    const readsBefore = implementationReads;
+    await click(cancelButton('b-01.md'));
+    expect(cancels).toEqual([{ url: '/api/projects/code-app/runs/01jrunnew/cancel', method: 'POST', body: undefined }]);
+    expect(implementationReads).toBeGreaterThan(readsBefore);
+    expect(toasts).toEqual([]);
+    expect(posts).toEqual([]);
+    expect(router.state.location.pathname).toBe('/spec-briefs');
+  });
+
+  it('[section:4e4yjrq8] a refused `Cancel` is a toast with the route\'s English message', async () => {
+    implementations = {
+      data: [],
+      total: 0,
+      dirIgnored: false,
+      unignoreLine: UNIGNORE,
+      runs: [runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')],
+    };
+    cancelAnswer = { status: 500, body: { error: { code: 'RUN_HOST_UNREACHABLE', message: 'the runner host does not answer' } } };
+    await renderView();
+    await click(cancelButton('b-01.md'));
+    expect(cancels).toHaveLength(1);
+    expect(toasts).toEqual([expect.objectContaining({ variant: 'error', message: 'the runner host does not answer' })]);
   });
 
   it('[section:4e4yjrq8] while the list carries a Run in a state that is not final, the list is re-read at an interval', () => {

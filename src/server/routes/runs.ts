@@ -1,19 +1,33 @@
 import express, { Router, type ErrorRequestHandler } from 'express';
-import { RUN_BRIEF_REQUEST_FIELDS, type RunBriefRequest, type RunStartedResponse } from '../../shared/runs.js';
+import {
+  RUN_BRIEF_REQUEST_FIELDS,
+  type RunBriefRequest,
+  type RunCancelResponse,
+  type RunStartedResponse,
+} from '../../shared/runs.js';
 import { RunRemoteError, runRemote, type RunRemoteDeps, type RunRemoteErrorCode } from '../runs/run-remote.js';
+import {
+  cancelRun,
+  RUN_UNKNOWN_MESSAGE,
+  RunReadError,
+  type RunReadDeps,
+  type RunReadErrorCode,
+} from '../runs/run-read.js';
+import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { BRIEF_IMPLEMENTATION_AGENT } from '../runs/brief-implementation-agent.js';
 import { errorHandler } from './errors.js';
 
 /**
  * 2.1.109 (endpoint `post-api-runs`) — the status of a refusal of `run_remote`
  * on the REST channel: `400` for `INVALID_ARGS`, `RUN_REJECTED` and the
- * refusals of the order's conditions (`GIT_UNAVAILABLE`, `RUN_NO_UPSTREAM`,
+ * refusals of the order's conditions (`GIT_UNAVAILABLE`, `RUN_NO_BRANCH`, `RUN_NO_UPSTREAM`,
  * `RUN_PLAN_NOT_ON_UPSTREAM` among them), `404` for the `*_NOT_FOUND` codes,
  * `409` for `RUN_GIT_BUSY` and `RUN_PUBLISH_FAILED` (a rejected push of the
  * current branch), `500` for `RUN_INTERNAL` and the host's errors.
  */
 export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 | 500> = {
   GIT_UNAVAILABLE: 400,
+  RUN_NO_BRANCH: 400,
   RUN_WORKSPACE_WITHOUT_HOME: 400,
   RUN_PROJECT_OUTSIDE_HOME: 400,
   RUN_PROJECT_NOT_FOUND: 404,
@@ -41,6 +55,24 @@ export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 
   RUN_HOST_ERROR: 500,
   RUN_HOST_UNREACHABLE: 500,
   RUN_INTERNAL: 500,
+};
+
+/**
+ * 2.1.111 (endpoint `post-api-runs-run-id-cancel`) — the status of a refusal
+ * of `cancel_run` on the REST channel: `400` for `GIT_UNAVAILABLE`, `404` for
+ * `RUN_UNKNOWN`, `RUN_UNTRACEABLE` and `RUN_HOST_NOT_FOUND`, `500` for the
+ * host's errors (`RUN_HOST_ERROR`, `RUN_HOST_UNREACHABLE`,
+ * `RUN_HOST_UNAUTHENTICATED`, `RUN_HOST_WITHOUT_RUNS`).
+ */
+export const RUN_CANCEL_REST_STATUS: Record<RunReadErrorCode, 400 | 404 | 500> = {
+  GIT_UNAVAILABLE: 400,
+  RUN_UNKNOWN: 404,
+  RUN_UNTRACEABLE: 404,
+  RUN_HOST_NOT_FOUND: 404,
+  RUN_HOST_ERROR: 500,
+  RUN_HOST_UNREACHABLE: 500,
+  RUN_HOST_UNAUTHENTICATED: 500,
+  RUN_HOST_WITHOUT_RUNS: 500,
 };
 
 /** A refusal of the request's shape, before the operation runs. */
@@ -87,6 +119,27 @@ function refuse(res: express.Response, code: RunRemoteErrorCode, message: string
   });
 }
 
+/** The envelope of a refusal of `cancel_run`: the operation's code, its message and hint. */
+function refuseCancel(res: express.Response, code: RunReadErrorCode, message: string, hint?: string) {
+  return res.status(RUN_CANCEL_REST_STATUS[code]).json({
+    error: { code, message, ...(hint ? { hint } : {}) },
+  });
+}
+
+/**
+ * 2.1.111 (`cancel-run`, channel `rest`): is `runId` a Run this route may
+ * cancel — a registry row with a `brief` input whose Run's project is the
+ * Codebase project of the route? Without a workspace home there is no
+ * registry, so no such Run.
+ */
+function isProjectBriefRun(projectId: string, read: RunReadDeps, runId: string): boolean {
+  if (read.workspace().home === undefined || !RUN_ID_PATTERN.test(runId)) return false;
+  return read
+    .registry()
+    .listBriefRuns(projectId)
+    .some((row) => row.runId === runId);
+}
+
 /**
  * 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`) — the REST channel of
  * `run_remote`, mounted at `/api/runs` behind the project prefix of a Codebase
@@ -97,11 +150,47 @@ function refuse(res: express.Response, code: RunRemoteErrorCode, message: string
  * error left it unconfirmed (`unconfirmed: true`); the route does not wait for
  * the Run. A refusal carries the operation's code in the envelope, with the
  * status of {@link RUN_REMOTE_REST_STATUS}; a body outside `RunBriefRequest`
- * (malformed JSON included) is `400 INVALID_ARGS`.
+ * (malformed JSON included) is `400 INVALID_ARGS`. 2.1.111: only a FIRST order
+ * — a continuation (`fromRunId`) goes through the agent's channel alone and is
+ * refused here with `INVALID_ARGS`, as any field outside `RunBriefRequest`.
+ *
+ * 2.1.111 (endpoint `post-api-runs-run-id-cancel`, given `readDeps`) —
+ * `POST /:runId/cancel`, the REST channel of `cancel_run`: only a Run whose
+ * registry row has a `brief` input and the route's project as the Run's
+ * project; any other Run, and a Run without a row, is `404 RUN_UNKNOWN`. No
+ * body. `200 { data: RunCancelResponse }` — also when repeated and for a Run
+ * already finished (the Run unchanged).
  */
-export function runsRouter(deps: RunRemoteDeps | (() => RunRemoteDeps)): Router {
+export function runsRouter(
+  deps: RunRemoteDeps | (() => RunRemoteDeps),
+  readDeps?: RunReadDeps | (() => RunReadDeps),
+): Router {
   const router = Router();
   const resolveDeps = typeof deps === 'function' ? deps : () => deps;
+  const resolveReadDeps = readDeps === undefined ? null : typeof readDeps === 'function' ? readDeps : () => readDeps;
+
+  if (resolveReadDeps) {
+    router.post('/:runId/cancel', async (req, res, next) => {
+      const runId = req.params.runId;
+      try {
+        const read = resolveReadDeps();
+        if (!isProjectBriefRun(resolveDeps().projectId, read, runId)) {
+          return refuseCancel(res, 'RUN_UNKNOWN', RUN_UNKNOWN_MESSAGE);
+        }
+        const view = await cancelRun(read, { runId });
+        const data: RunCancelResponse = {
+          runId: view.runId,
+          state: view.state,
+          ...(view.outcome !== undefined ? { outcome: view.outcome } : {}),
+          ...(view.reason !== undefined ? { reason: view.reason } : {}),
+        };
+        return res.status(200).json({ data });
+      } catch (err) {
+        if (err instanceof RunReadError) return refuseCancel(res, err.code, err.message, err.hint);
+        return next(err);
+      }
+    });
+  }
 
   router.post('/', express.json(), async (req, res, next) => {
     let request: RunBriefRequest;

@@ -176,7 +176,7 @@ import {
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { runLocalConsentOf, runPlansFromService, type RunRemoteDeps, type RunRemoteHost } from '../runs/run-remote.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
-import { getRunState, type RunReadProject } from '../runs/run-read.js';
+import { getRunState, type RunReadDeps, type RunReadProject } from '../runs/run-read.js';
 import { listImplementationRuns, type ImplementationRunState } from '../runs/implementation-runs.js';
 import { remoteRunRegistry } from '../runs/remote-run-registry.js';
 import { openWorkspaceDb } from '../db/workspace-db.js';
@@ -1526,6 +1526,8 @@ async function buildInner(
   // 2.1.110 (M28 dadc3w49 → M56): the shadow list admits a plan/prompt Run shadow of this project by
   // the plan files the acceptance admits — the rule and the plans roots are the comparison's.
   gitService.setShadowPlanAdmission((shadow, rootPath) => releaseService.shadowListAdmitsByPlans(shadow, rootPath));
+  // 2.1.111 (M55): the result of a Run implementing a brief is on no project's shadow list.
+  gitService.setShadowListExclusion((shadow, rootPath) => releaseService.shadowListExcludesBriefRun(shadow, rootPath));
   // 2.1.100 (M56 → M31): the workspace's projects — where a shadow's entry `plan` may lie.
   releaseService.setWorkspaceProjects(() =>
     listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),
@@ -1999,29 +2001,31 @@ async function buildInner(
         };
       })()
     : undefined;
-  const runTools: RunToolsFactory | undefined = runSources && runRemoteDeps
-    ? (() => {
-        const runsRegistry = runRemoteDeps.registry;
-        return {
-          build: (threadId: string) =>
-            buildRunToolsServer({
-              deps: runRemoteDeps,
-              readDeps: {
-                workspace: liveWorkspaceRecord,
-                git: gitService,
-                projects: () => runSources.projects(),
-                hosts: () => runSources.hosts(),
-                registry: runsRegistry,
-                // 2.1.110 (`get-run`): the input plan's file, to tell whether the shadow carried its flag.
-                planFile: (id: string, planPath: string) => {
-                  const p = liveWorkspaceRecord().projects.find((x) => x.id === id);
-                  return p ? path.join(p.cwd, '.claude4spec', 'plans', planPath) : null;
-                },
-              },
-              threadId,
-            }),
-        };
-      })()
+  // 2.1.111 (M55): the dependencies of `get_run` / `cancel_run`, shared by `run-tools` and
+  // `POST /api/runs/:runId/cancel`.
+  const runReadDeps: RunReadDeps | undefined = runSources && runRemoteDeps
+    ? {
+        workspace: liveWorkspaceRecord,
+        git: gitService,
+        projects: () => runSources.projects(),
+        hosts: () => runSources.hosts(),
+        registry: runRemoteDeps.registry,
+        // 2.1.110 (`get-run`): the input plan's file, to tell whether the shadow carried its flag.
+        planFile: (id: string, planPath: string) => {
+          const p = liveWorkspaceRecord().projects.find((x) => x.id === id);
+          return p ? path.join(p.cwd, '.claude4spec', 'plans', planPath) : null;
+        },
+      }
+    : undefined;
+  const runTools: RunToolsFactory | undefined = runSources && runRemoteDeps && runReadDeps
+    ? {
+        build: (threadId: string) =>
+          buildRunToolsServer({
+            deps: runRemoteDeps,
+            readDeps: runReadDeps,
+            threadId,
+          }),
+      }
     : undefined;
 
   // Wspolne deps tury agenta — `threadsRouter` (POST /:id/ask) i `chatRouter`
@@ -2273,7 +2277,9 @@ async function buildInner(
   }
   // 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`): `/api/runs` — the REST channel of
   // `run_remote`, the brief input from the `Implement` window of a Codebase project (`code-root`).
-  if (mounted('M64') && runRemoteDeps) router.use('/runs', runsRouter(runRemoteDeps));
+  // 2.1.111 (endpoint `post-api-runs-run-id-cancel`): `/api/runs/:runId/cancel` — the REST channel
+  // of `cancel_run` for a Run implementing a brief of this Codebase project.
+  if (mounted('M64') && runRemoteDeps) router.use('/runs', runsRouter(runRemoteDeps, runReadDeps));
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
   // — the module's own router, only where M65 is mounted (`code-write`).

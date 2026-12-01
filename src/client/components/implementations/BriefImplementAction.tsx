@@ -19,6 +19,13 @@
  * window. A second badge shows the state of the brief's newest implementation
  * Run, taken from the implementations list (`runs`), before the Run's result
  * comes back to the code.
+ *
+ * 2.1.111 (M65 `4e4yjrq8`, endpoint `post-api-runs-run-id-cancel`): beside the
+ * badge of a Run in a state that is not final, a `Cancel` action cancels the
+ * Run through `POST /api/runs/:runId/cancel` and invalidates the
+ * implementations list; a refusal is a toast with the route's own message. The
+ * unknown state (a host that does not answer) is not a runner state and has no
+ * `Cancel`.
  */
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -32,6 +39,7 @@ import {
 } from '../../../shared/implementations.js';
 import { IMPLEMENTATIONS_LIST_PREFIX, implementationsApi } from '../../lib/implementations-api.js';
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
+import { runsApi } from '../../lib/runs-api.js';
 import { openModal, toast } from '../../ui/events.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { IMPLEMENTATION_STATE_COLOR, IMPLEMENTATION_STATE_LABEL } from './implementation-labels.js';
@@ -72,6 +80,19 @@ export function BriefImplementAction({
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  async function cancelRun(runId: string) {
+    setCancelling(true);
+    try {
+      await runsApi.cancel(runId);
+      void qc.invalidateQueries({ queryKey: [...IMPLEMENTATIONS_LIST_PREFIX] });
+    } catch (err) {
+      toast.error(startRefusalMessage(err));
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   async function startLocally() {
     try {
@@ -154,6 +175,16 @@ export function BriefImplementAction({
           }}
         >
           {runBadgeLabel(run)}
+        </span>
+      )}
+      {run && implementationRunPending(run) && (
+        <span data-brief-run-cancel={run.runId}>
+          <ActionButton
+            label={cancelling ? 'Cancelling…' : 'Cancel'}
+            disabled={cancelling}
+            title={`Cancel Run ${run.runId}`}
+            onClick={() => void cancelRun(run.runId)}
+          />
         </span>
       )}
       <span data-brief-implement-action>
