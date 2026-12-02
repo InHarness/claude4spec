@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.111] - 2026-12-02
+
+Covers 2.1.89–2.1.111: the intermediate versions were never published to npm.
+
+### Added
+
+- **Brief implementation loop (M65).** A server-side loop implements a brief in waves and units with builder, verifier and reviewer roles; `/api/implementations`, the implementation list and page, loop checks (`settings.checks`), a final report, and `c4s implement <brief> --wait --handoff <file>`.
+- **Brief-implementation Runs (M55).** A Run can be ordered with a brief (agent definition of the command kind, brief columns in the Run registry, branch publishing via `publishBranch`), and a brief's Run can be cancelled.
+- **Codebase projects (M64, M22).** The `code-write` capability next to `code-root`; spec-project consent and the `#spec-projects` card; the Spec briefs view; read operations on declared spec projects; a workflow-implementer skill renderer and local saving of external skills.
+- **Shadow review.** Reject next to Accept on the Shadows tab; conflict preview with three versions; per-file diff preview of files outside the specification; plan files and plan proposals carried by a shadow and applied on accept.
+- **Server defaults for model and reasoning level**, used by `c4s ask`/`c4s agent`, MCP ask and the thinking control.
+- `smart_replace` file editing for the builder role; code file reads return a sha256 of the content.
+
+### Changed
+
+- **Git is detected, not switched on.** The project must live in a git repository; git services, shadows, code history and Runs follow the detected repository; releases are read from git only; the Git card has no main switch.
+- Optimistic concurrency for entity writes by file hash.
+- `plan-execution` agent definition up to v10 with a declared Run write scope; the human-decision catalog no longer covers plan and brief marking.
+- Version history: at most one version per save and none for flag-only or header-only writes; the release commit stages only writable roots; root kinds no longer carry a gitignore flag.
+
 ## [2.1.88] - 2026-11-15
 
 Covers 2.1.69–2.1.88: the intermediate versions were never published to npm.
@@ -586,3 +606,4 @@ Initial public release.
 [2.1.64]: https://github.com/InHarness/claude4spec/compare/v2.1.11...v2.1.64
 [2.1.68]: https://github.com/InHarness/claude4spec/compare/v2.1.64...v2.1.68
 [2.1.88]: https://github.com/InHarness/claude4spec/compare/v2.1.68...v2.1.88
+[2.1.111]: https://github.com/InHarness/claude4spec/compare/v2.1.88...v2.1.111
