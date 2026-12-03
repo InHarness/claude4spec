@@ -35,6 +35,7 @@ import { pluginsCommand } from './c4s/commands/plugins.js';
 import { trustPluginsCommand } from './c4s/commands/trust-plugins.js';
 import { registerHomeCommand } from './c4s/commands/register-home.js';
 import { confirmSkillUsesCommand } from './c4s/commands/confirm-skill-uses.js';
+import { convertToWorkspaceCommand } from './c4s/commands/convert-to-workspace.js';
 import { createBriefCommand } from './c4s/commands/create-brief.js';
 import { listBriefsCommand } from './c4s/commands/list-briefs.js';
 import { getBriefCommand } from './c4s/commands/get-brief.js';
@@ -95,6 +96,9 @@ const COMMANDS: CliCommandContribution[] = [
   trustPluginsCommand,
   registerHomeCommand,
   confirmSkillUsesCommand,
+  // 2.1.112 (M31 `udmmamcq`) — mode `home-write`: registry administration
+  // outside the operations catalog (M43 `hueys3ol`), like the three above.
+  convertToWorkspaceCommand,
   createBriefCommand,
   listBriefsCommand,
   getBriefCommand,
@@ -285,6 +289,24 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
                                     Build a registry in an empty HOME in this order:
                                     register-home → trust-plugins → confirm-skill-uses. All three
                                     exit 0 on a write and on an idempotent repeat.
+  convert-to-workspace [--cwd <dir>] [--to <dir>] [--yes]
+                                    server-free, mode home-write (2.1.112): turns the project in the
+                                    root of its git repository (<dir>, default the current directory)
+                                    into a project of a workspace whose home is that repository root.
+                                    Moves the project's .claude4spec/ and page roots into <to>/
+                                    (default: the project's id) with git history, writes
+                                    .claude4spec/workspace.json with the same id, registers the home,
+                                    unpins the project from every registry workspace and moves its
+                                    db slot; a failed step undoes the earlier ones. Nothing is
+                                    committed. Asks for a confirmation in a terminal; --yes skips it.
+                                    Prints { home, workspace, created, id, path, moved, slot, unpinned }.
+                                    NOT idempotent: a repeat is refused NOT_A_ROOT_PROJECT.
+                                    Refusals: NOT_A_ROOT_PROJECT, PROJECT_IS_CODEBASE, WORKTREE_DIRTY
+                                    (commit or stash the listed paths), CONVERT_TARGET_EXISTS,
+                                    SERVER_RUNNING (stop the server of the source workspace),
+                                    TTY_REQUIRED (no terminal and no --yes). Takes no
+                                    --project/--workspace/--server. Voids trustProjectPlugins and the
+                                    confirmed skill uses and spec projects of the project.
 
 Brief/patch (M11 — server-delegating, like every read above):
   create-brief --body-file <f> [--from <release>] [--suffix <slug>]
@@ -369,7 +391,8 @@ Server required — for every step:
   ~/.claude4spec/workspaces.json, the <home>/.claude4spec/workspace.json of each
   registered home, defaultPort) and every command above delegates
   to \`npx @inharness-ai/claude4spec\`. Exceptions: install-skills, trust-plugins,
-  register-home, confirm-skill-uses, create-plugin, list-workspaces. Those six address the machine rather than a
+  register-home, confirm-skill-uses, convert-to-workspace, create-plugin, list-workspaces.
+  Those seven address the machine rather than a
   specification — a code repo's skills directory, the workspace registry (written
   by one, read by the other), a new directory — so there is no specification for
   them to ask a server about. Note the boundary is "navigation vs registry
@@ -383,7 +406,10 @@ Server required — for every step:
 The server bin — \`npx @inharness-ai/claude4spec\` (\`claude4spec\`, no subcommands):
   In a git repository the bare command founds or opens the workspace whose home
   is that repository (its root, or the workspace.json a walk-up finds); in a
-  directory without git it first asks whether to create a repository. Questions
+  directory without git it first asks whether to create a repository. In a
+  project of no workspace it asks: open it globally (default), convert it into a
+  workspace (as convert-to-workspace; not for a codebase project, nor for a
+  repository created in that start), or cancel. Questions
   are asked only in an interactive terminal, before the server listens.
   --global                open the global workspace (= --workspace default)
   --cwd <dir>             found or open the workspace whose home is <dir> (a home, never a project)

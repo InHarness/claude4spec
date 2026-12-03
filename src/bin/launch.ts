@@ -9,6 +9,7 @@ import type { WorkspaceSelection } from '../server/workspace/start-selection.js'
 import {
   questionsWithoutTerminal,
   resolveStartSelection,
+  type StartPlan,
   type StartQuestions,
   type StartRuleDeps,
 } from '../server/workspace/start-rule.js';
@@ -197,6 +198,8 @@ export interface StartDeps {
   /** The start's questions; without them the start cannot ask (`--yes`, `--init-repo` or a refusal). */
   questions?: StartQuestions;
   git?: StartRuleDeps['git'];
+  /** The conversion into a workspace the question about a project outside the workspaces may run (M31 `udmmamcq`). */
+  convert?: StartRuleDeps['convert'];
 }
 
 /** Everything a start does before listen, and the options it then listens with. */
@@ -208,6 +211,8 @@ export interface PreparedStart {
   /** What the browser opens under the local address (`startPath`). */
   openPath: string;
   options: StartOptions;
+  /** The conversion into a workspace this start ran (the answer "convert", M31 `udmmamcq`). */
+  converted?: StartPlan['converted'];
 }
 
 /**
@@ -240,6 +245,7 @@ export async function prepareStart(
     {
       questions: deps.questions ?? questionsWithoutTerminal({ yes: args.yes, initRepo: args.initRepo }),
       ...(deps.git !== undefined ? { git: deps.git } : {}),
+      ...(deps.convert !== undefined ? { convert: deps.convert } : {}),
     },
   );
   const workspace = openStartWorkspace(registry, plan.selection, network, plan.registerProject);
@@ -249,6 +255,7 @@ export async function prepareStart(
     workspace,
     mode: workspace.mode,
     openPath: startPath(workspace),
+    ...(plan.converted !== undefined ? { converted: plan.converted } : {}),
     options: {
       cwd: args.launchDir,
       registry,

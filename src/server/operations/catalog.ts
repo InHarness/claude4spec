@@ -27,7 +27,10 @@
  * entities, tags, references, briefs, patches, plans, releases) or an agent turn
  * over that content. Deliberately outside: `trust-plugins`, `create-plugin`,
  * `install-skills`, SSE, upload, settings, git, `remote-account`, and workspace
- * registry mutations. One conscious navigational exception is IN the catalog:
+ * registry mutations — registry administration: `trust-plugins`,
+ * `register-home`, `confirm-skill-uses` and (2.1.112, M43 `hueys3ol`)
+ * `convert-to-workspace`, which stand behind the navigational exception's
+ * boundary as well (`rddb796n`). One conscious navigational exception is IN the catalog:
  * `list_projects` — its subject is the workspace registry rather than
  * specification content, but without it a project-scoped catalog is unreachable
  * from outside.

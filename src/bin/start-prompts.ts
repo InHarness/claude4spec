@@ -68,12 +68,26 @@ export function startQuestions(opts: StartPromptOptions, io?: PromptIO): StartQu
         ['cancel', 'cancel'],
       ], 'root');
     },
-    async outsideProject(projectDir) {
+    async outsideProject(projectDir, ctx) {
       io.say(`${projectDir} is a project of no workspace.`);
+      // M31 `sgthrajg`: no conversion for a `codebase` project, nor for one whose
+      // repository this start created (its files are untracked).
       return askChoice<OutsideProjectAnswer>(io, [
         ['global', 'open it globally — register it in workspace default'],
+        ...(ctx.convertible
+          ? [['convert', 'convert it into a workspace with its home in this repository'] as const]
+          : []),
         ['cancel', 'cancel'],
       ], 'global');
+    },
+    async convertTarget(projectDir, defaultTarget) {
+      // M31 `udmmamcq` / `sgthrajg`: the second confirmation, with the target to change.
+      io.say(`Converting moves .claude4spec/ and the page roots of ${projectDir} into a subdirectory,`);
+      io.say('with git history; the rest of the repository stays in its root. Nothing is committed.');
+      let target = (await io.ask(`Target directory relative to the repository root [Enter = ${defaultTarget}]: `)).trim();
+      if (target === '') target = defaultTarget;
+      const go = await askYesNo(io, `Convert the project into ${target}/ ? [y/N] `, false);
+      return go ? target : null;
     },
     async chooseWorkspace(projectDir, candidates) {
       io.say(`${projectDir} is a project of several workspaces. Which one should open?`);

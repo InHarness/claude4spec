@@ -1197,6 +1197,26 @@ export class WorkspaceRegistry {
   }
 
   /**
+   * 2.1.112 (M31 `udmmamcq`): drop one stored entry — matched like every other
+   * write, by name with the same home — under the registry lock. The rollback
+   * of the entry the conversion of a project into a workspace created; a home's
+   * `workspace.json` is not touched, and this instance forgets its read of it.
+   * `false` = no such entry.
+   */
+  removeEntry(ws: Pick<WorkspaceRecord, 'name' | 'home'>): boolean {
+    const removed = this.withLock((data) => {
+      const before = data.workspaces.length;
+      data.workspaces = data.workspaces.filter((w) => !isStoredEntryOf(w, ws));
+      return data.workspaces.length < before;
+    });
+    if (ws.home !== undefined) {
+      this.homeFiles.delete(ws.home);
+      this.missingHomes.delete(ws.home);
+    }
+    return removed;
+  }
+
+  /**
    * 2.1.0: persist `--host` / `--public-url` on a workspace. `undefined` leaves
    * a field untouched; `''` removes it (back to the default: loopback /
    * `http://localhost:<defaultPort>`). Callers validate `publicUrl` first.

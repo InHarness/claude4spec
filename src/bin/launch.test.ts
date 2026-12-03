@@ -81,6 +81,7 @@ function answering(answers: Partial<StartQuestions> = {}): StartQuestions & { as
     gitIdentity: wrap('gitIdentity'),
     foundingPlace: wrap('foundingPlace'),
     outsideProject: wrap('outsideProject'),
+    convertTarget: wrap('convertTarget'),
     chooseWorkspace: wrap('chooseWorkspace'),
   };
 }
@@ -938,6 +939,79 @@ describe('claude4spec launcher — the bare command (M31 m31wsel01 steps 3–5)'
       initRepo: async () => ({ status: 'error', message: 'unreachable' }),
     };
     await expect(start(['--yes', '--init-repo'], dir('x'), { git: broken })).rejects.toThrow(/dubious ownership/);
+    expect(names()).toEqual([]);
+  });
+
+  it('[ac:ac-gola-komenda-w-katalogu-projektu-spoz] [section:udmmamcq] the answer "convert" turns the root project into a project of a workspace with its home in the repository, and the start opens that home', async () => {
+    const repo = fs.realpathSync(projectDir(gitRepo(dir('repo'))));
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Readme\n');
+    const git = (...a: string[]) =>
+      execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...a], { cwd: repo });
+    git('add', '-A');
+    git('commit', '-q', '-m', 'init');
+
+    const seen: Array<{ convertible: boolean; target?: string }> = [];
+    const questions = answering({
+      outsideProject: async (_dir, ctx) => {
+        seen.push({ convertible: ctx.convertible });
+        return 'convert';
+      },
+      convertTarget: async (_dir, dflt) => {
+        seen.push({ convertible: true, target: dflt });
+        return dflt;
+      },
+    });
+    const prepared = await start([], repo, { questions });
+    expect(questions.asked).toEqual(['outsideProject', 'convertTarget']);
+    expect(seen).toEqual([{ convertible: true }, { convertible: true, target: 'repo' }]);
+    expect(prepared.converted).toMatchObject({ home: repo, id: 'repo', path: 'repo' });
+    expect(prepared.workspace.home).toBe(repo);
+    expect(prepared.workspace.projects.map((p) => p.id)).toEqual(['repo']);
+    expect(fs.existsSync(path.join(repo, 'repo', '.claude4spec', 'config.json'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'README.md'))).toBe(true);
+    expect(JSON.parse(fs.readFileSync(workspaceFilePath(repo), 'utf8')).projects).toEqual([{ id: 'repo', path: 'repo' }]);
+    // No registry workspace holds the project; the next bare start opens the home without a question.
+    expect(storedEntries(registryHome).filter((w) => w.home === undefined).flatMap((w) => w.projects ?? [])).toEqual([]);
+    expect((await start([], repo, { questions: answering() })).workspace.home).toBe(repo);
+  });
+
+  it('[section:sgthrajg] a cancelled second confirmation of the conversion cancels the start with nothing changed', async () => {
+    const repo = projectDir(gitRepo(dir('repo')));
+    let converted = false;
+    const questions = answering({ outsideProject: async () => 'convert', convertTarget: async () => null });
+    await expect(
+      start([], repo, {
+        questions,
+        convert: async () => {
+          converted = true;
+          throw new Error('unreachable');
+        },
+      }),
+    ).rejects.toBeInstanceOf(StartCancelledError);
+    expect(converted).toBe(false);
+    expect(names()).toEqual([]);
+    expect(fs.readdirSync(path.join(repo, '.claude4spec'))).toEqual(['config.json']);
+  });
+
+  it('[ac:ac-pytanie-o-projekt-spoza-workspace-ow] the conversion is not offered for a codebase project, nor below the repository root; "convert" answered anyway cancels', async () => {
+    const code = projectDir(gitRepo(dir('code')));
+    fs.writeFileSync(
+      path.join(code, '.claude4spec', 'config.json'),
+      JSON.stringify({ $schemaVersion: 4, name: 'code', projectType: 'codebase' }),
+    );
+    const flags: boolean[] = [];
+    const ask = () =>
+      answering({
+        outsideProject: async (_dir, ctx) => {
+          flags.push(ctx.convertible);
+          return 'convert';
+        },
+      });
+    await expect(start([], code, { questions: ask() })).rejects.toBeInstanceOf(StartCancelledError);
+    gitRepo(dir('mono'));
+    const nested = projectDir(dir('mono', 'specs'));
+    await expect(start([], nested, { questions: ask() })).rejects.toBeInstanceOf(StartCancelledError);
+    expect(flags).toEqual([false, false]);
     expect(names()).toEqual([]);
   });
 

@@ -41,6 +41,8 @@ const KNOWN_BOOLEAN_FLAGS = new Set([
   'new',
   // 2.1.109 (M65) — `c4s implement --wait <brief>` must not swallow the brief as its value.
   'wait',
+  // 2.1.112 (M31) — `c4s convert-to-workspace --yes --cwd <dir>` must not swallow `--cwd`'s neighbour.
+  'yes',
 ]);
 
 export function parseArgs(argv: string[]): ParsedArgs {

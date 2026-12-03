@@ -10,6 +10,7 @@ import { effectivePublicUrl } from '../core/workspace/network.js';
 import type { StoredWorkspaceRecord } from '../server/workspace/types.js';
 import { WorkspaceSelectionError } from '../server/workspace/start-selection.js';
 import { StartCancelledError } from '../server/workspace/start-rule.js';
+import { ConvertToWorkspaceError } from '../server/workspace/convert-to-workspace.js';
 import {
   parseLaunchArgs,
   prepareStart,
@@ -111,9 +112,20 @@ try {
     console.error(`  hint: ${err.hint}`);
     process.exit(1);
   }
+  // 2.1.112 (M31 `udmmamcq`): the conversion chosen at the question refused
+  // before anything was written — the same shape as a refused selection.
+  if (err instanceof ConvertToWorkspaceError) {
+    console.error(`\x1b[31m${err.code}\x1b[0m — ${err.message}`);
+    if (err.hint !== undefined) console.error(`  hint: ${err.hint}`);
+    process.exit(1);
+  }
   failToStart(err);
 }
 promptIO?.close();
+if (prepared.converted !== undefined) {
+  const c = prepared.converted;
+  console.log(`  converted project ${c.id} into ${c.path}/ of the workspace home ${c.home} — the changes are not committed`);
+}
 const { workspace } = prepared;
 
 startServer(prepared.options)

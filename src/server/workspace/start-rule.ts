@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { projectlessGit, type GitIdentity, type GitServiceProjectless } from '../services/git.js';
+import { readFileProjectType } from '../project-types/resolve.js';
+import { convertToWorkspace, unregisteredConversionId, type ConvertToWorkspaceOptions } from './convert-to-workspace.js';
 import { PROJECT_NOT_IN_REPO_HINT } from './project-repo.js';
 import { isPathWithin, type WorkspaceRegistry } from './registry.js';
 import {
@@ -43,10 +45,24 @@ import {
 export type FoundingPlaceAnswer = 'root' | 'here' | 'cancel';
 
 /**
- * The answer to the question about a project outside the workspaces. The
- * conversion into a workspace (`udmmamcq`) is not offered yet.
+ * The answer to the question about a project outside the workspaces: globally
+ * (the default), the conversion into a workspace (`udmmamcq`) — offered only
+ * when `convertible` — or cancel.
  */
-export type OutsideProjectAnswer = 'global' | 'cancel';
+export type OutsideProjectAnswer = 'global' | 'convert' | 'cancel';
+
+/** What the question about a project outside the workspaces knows of the project. */
+export interface OutsideProjectContext {
+  /** Its repository was created in this very start. */
+  freshRepository: boolean;
+  /**
+   * The conversion into a workspace may be offered: not for a project of type
+   * `codebase`, nor for one whose repository was created in this start (its
+   * files are untracked), nor for one below the repository root (the
+   * conversion moves only a project in the root).
+   */
+  convertible: boolean;
+}
 
 /**
  * The start's questions (M31 `sgthrajg`). This module asks them and acts on
@@ -62,10 +78,16 @@ export interface StartQuestions {
   foundingPlace(root: string, here: string): Promise<FoundingPlaceAnswer>;
   /**
    * A project directory without a record in any registry workspace: globally
-   * (default — registered in `default`) or cancel. `freshRepository` — its
-   * repository was created in this very start.
+   * (default — registered in `default`), the conversion into a workspace (only
+   * when `ctx.convertible`) or cancel.
    */
-  outsideProject(projectDir: string, ctx: { freshRepository: boolean }): Promise<OutsideProjectAnswer>;
+  outsideProject(projectDir: string, ctx: OutsideProjectContext): Promise<OutsideProjectAnswer>;
+  /**
+   * The second confirmation of the conversion, where the target directory can
+   * be changed: the target relative to the repository root (`defaultTarget` —
+   * the project's id — when kept), or `null` to cancel.
+   */
+  convertTarget(projectDir: string, defaultTarget: string): Promise<string | null>;
   /** The project is in several registry workspaces: one of `candidates`, or `null` when no choice can be made. No default. */
   chooseWorkspace(projectDir: string, candidates: readonly string[]): Promise<string | null>;
 }
@@ -87,12 +109,16 @@ export interface StartPlan {
    * into the selected workspace (`default`) once it is opened.
    */
   registerProject?: string;
+  /** The conversion answer (`udmmamcq`): what it did; the selection opens the new home. */
+  converted?: Awaited<ReturnType<typeof convertToWorkspace>>;
 }
 
 export interface StartRuleDeps {
   questions: StartQuestions;
   /** The git operations without a project context (M28); `projectlessGit` by default. */
   git?: Pick<GitServiceProjectless, 'repoRoot' | 'findFiles' | 'initRepo'>;
+  /** The conversion into a workspace (`convertToWorkspace` on this registry by default). */
+  convert?: (opts: Pick<ConvertToWorkspaceOptions, 'cwd' | 'to' | 'userHome'>) => ReturnType<typeof convertToWorkspace>;
 }
 
 const WORKSPACE_FILE_PATTERN = '**/.claude4spec/workspace.json';
@@ -159,7 +185,21 @@ export async function resolveStartSelection(
       if (!candidates.includes(chosen)) throw new StartCancelledError();
       return { selection: { ...sel, name: chosen } };
     }
-    const answer = await questions.outsideProject(projectDir, { freshRepository });
+    const convertible =
+      !freshRepository && root !== undefined && sameDirectory(root, projectDir) && readFileProjectType(projectDir) !== 'codebase';
+    const answer = await questions.outsideProject(projectDir, { freshRepository, convertible });
+    if (answer === 'convert' && convertible) {
+      // The second confirmation, with the target directory to change (`sgthrajg`).
+      const target = await questions.convertTarget(projectDir, unregisteredConversionId(projectDir));
+      if (target === null) throw new StartCancelledError();
+      const convert = deps.convert ?? ((opts) => convertToWorkspace(registry, opts));
+      const converted = await convert({
+        cwd: projectDir,
+        to: target,
+        ...(sel.userHome !== undefined ? { userHome: sel.userHome } : {}),
+      });
+      return { selection: { ...sel, home: converted.home }, converted };
+    }
     if (answer !== 'global') throw new StartCancelledError();
     return { selection: { ...sel, global: true }, registerProject: projectDir };
   }
@@ -299,6 +339,10 @@ export function questionsWithoutTerminal(opts: { yes: boolean; initRepo: boolean
     async outsideProject(projectDir) {
       if (opts.yes) return 'global';
       return ttyRequired(`${projectDir} is in no workspace — open it globally?`, '--yes or --global');
+    },
+    async convertTarget(projectDir) {
+      // Never reached: without a terminal the conversion is never the answer.
+      return ttyRequired(`convert ${projectDir} into a workspace?`, '`c4s convert-to-workspace --yes`');
     },
     async chooseWorkspace() {
       return null;

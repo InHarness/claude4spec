@@ -127,8 +127,62 @@ describe('claude4spec start questions in a terminal (M01 r7ozfsa9)', () => {
     expect(io.asked).toHaveLength(1);
     expect(prepared.workspace.name).toBe('default');
     expect(prepared.workspace.projects.map((p) => path.resolve(p.cwd))).toEqual([project]);
-    // The convert option is not offered yet: two choices only.
-    expect(io.said.filter((l) => /^\s+\d\)/.test(l))).toHaveLength(2);
+    // Three choices: globally (the default), convert into a workspace, cancel.
+    const choices = io.said.filter((l) => /^\s+\d\)/.test(l));
+    expect(choices).toHaveLength(3);
+    expect(choices[0]).toContain('(default)');
+    expect(choices[1]).toMatch(/convert it into a workspace/);
+  });
+
+  it('[ac:ac-gola-komenda-w-katalogu-projektu-spoz] [section:sgthrajg] the conversion needs a second confirmation where the target can be changed; "no" there cancels with nothing changed', async () => {
+    const project = projectDir(gitRepo(dir('repo')));
+    const calls: unknown[] = [];
+    const sentinel = new Error('converted');
+    const convert: NonNullable<StartDeps['convert']> = async (opts) => {
+      calls.push(opts);
+      throw sentinel;
+    };
+    // Convert, keep the default target (the project's id), confirm.
+    const keep = scriptedTerminal(['2', '', 'y']);
+    await expect(start([], project, keep, { convert })).rejects.toBe(sentinel);
+    expect(keep.asked[1]).toContain('Enter = repo');
+    expect(calls).toEqual([{ cwd: project, to: 'repo' }]);
+    // Convert into another target.
+    const other = scriptedTerminal(['convert', 'specs/main', 'y']);
+    await expect(start([], project, other, { convert })).rejects.toBe(sentinel);
+    expect(calls[1]).toEqual({ cwd: project, to: 'specs/main' });
+    // The second confirmation answered "no" (Enter): cancelled, the conversion never runs.
+    const no = scriptedTerminal(['2', '', '']);
+    await expect(start([], project, no, { convert })).rejects.toBeInstanceOf(StartCancelledError);
+    expect(calls).toHaveLength(2);
+    expect(names()).toEqual([]);
+  });
+
+  it('[ac:ac-pytanie-o-projekt-spoza-workspace-ow] the question about a project outside the workspaces offers no conversion for a codebase project', async () => {
+    const project = projectDir(gitRepo(dir('code')));
+    fs.writeFileSync(
+      path.join(project, '.claude4spec', 'config.json'),
+      JSON.stringify({ $schemaVersion: 4, name: 'code', projectType: 'codebase' }),
+    );
+    const io = scriptedTerminal(['2']);
+    await expect(start([], project, io)).rejects.toBeInstanceOf(StartCancelledError);
+    const choices = io.said.filter((l) => /^\s+\d\)/.test(l));
+    expect(choices).toHaveLength(2);
+    expect(choices.join('\n')).not.toMatch(/convert/);
+    // "convert" typed by name is no choice either: asked again, then cancelled.
+    const typed = scriptedTerminal(['convert', '2']);
+    await expect(start([], project, typed)).rejects.toBeInstanceOf(StartCancelledError);
+    expect(typed.asked).toHaveLength(2);
+  });
+
+  it('[section:sgthrajg] no conversion is offered for a project whose repository was created in this start', async () => {
+    const project = projectDir(dir('loose'));
+    // Enter at the repository question, then "2" — cancel, the last of two choices.
+    const io = scriptedTerminal(['', '2']);
+    await expect(start([], project, io, { git: fakeGit({ needsIdentity: false }) })).rejects.toBeInstanceOf(StartCancelledError);
+    const choices = io.said.filter((l) => /^\s+\d\)/.test(l));
+    expect(choices).toHaveLength(2);
+    expect(choices.join('\n')).not.toMatch(/convert/);
   });
 
   it('[ac:ac-w-katalogu-projektu-bez-repozytorium] in a project directory without a repository the terminal asks about the repository first, then about the project', async () => {

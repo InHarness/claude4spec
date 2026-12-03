@@ -83,6 +83,14 @@ export type CliErrorCode =
   | 'TTY_REQUIRED'
   | 'GIT_REPO_REQUIRED'
   | 'GIT_IDENTITY_MISSING'
+  // 2.1.112 (M31 `udmmamcq`, `m31cli01`) — `c4s convert-to-workspace` (mode
+  // `home-write`): the conversion's refusals, all before anything is written.
+  // None has an exit status of its own: the generic 1 (`g24dkd8t`).
+  | 'NOT_A_ROOT_PROJECT'
+  | 'PROJECT_IS_CODEBASE'
+  | 'WORKTREE_DIRTY'
+  | 'CONVERT_TARGET_EXISTS'
+  | 'SERVER_RUNNING'
   // M33 phase 3 — `c4s plugins doctor` exits with this when a pool package was
   // built against an incompatible MAJOR Host API (the only non-zero plugins exit).
   | 'HOST_API_INCOMPATIBLE'
