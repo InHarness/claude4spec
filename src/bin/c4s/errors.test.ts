@@ -134,7 +134,8 @@ describe('the CLI error catalogue (2.1.26)', () => {
  * RESUME_CONFIG_LOCKED, the 409 for a changed session config), and from the
  * turn body. 2.1.58 (record `ask`) adds the two `cli`-only local resolver codes
  * WORKSPACE_NOT_REGISTERED and WORKSPACE_FILE_INVALID; 2.1.88 the HTTP-derived
- * PROJECT_WITHOUT_CONSULTATION: eighteen, 9 + 7 + 2. `c4s ask` declares exactly them.
+ * PROJECT_WITHOUT_CONSULTATION; M05 the HTTP-derived WORKFLOW_THREAD_NO_TURN:
+ * nineteen, 9 + 8 + 2. `c4s ask` declares exactly them.
  */
 describe('the agent-turn code catalogue (2.1.26, 2.1.58)', () => {
   const LOCAL = [
@@ -154,16 +155,18 @@ describe('the agent-turn code catalogue (2.1.26, 2.1.58)', () => {
     'PROJECT_WITHOUT_CONSULTATION',
     'NOT_FOUND',
     'STREAM_IN_PROGRESS',
+    // M05 — the peer's ask route refuses a workflow thread (409).
+    'WORKFLOW_THREAD_NO_TURN',
     'RESUME_CONFIG_LOCKED',
     'AGENT_UNAVAILABLE',
     'AGENT_ERROR',
   ] as const satisfies readonly AgentErrorCode[];
   const LIFECYCLE = ['TIMEOUT', 'ABORTED'] as const satisfies readonly AgentErrorCode[];
 
-  it('[section:m11dcore] eighteen codes in three groups (9 + 7 + 2), and `c4s ask` declares exactly them', () => {
+  it('[section:m11dcore] nineteen codes in three groups (9 + 8 + 2), and `c4s ask` declares exactly them', () => {
     const all = [...LOCAL, ...HTTP, ...LIFECYCLE];
-    expect([LOCAL.length, HTTP.length, LIFECYCLE.length]).toEqual([9, 7, 2]);
-    expect(new Set(all).size).toBe(18);
+    expect([LOCAL.length, HTTP.length, LIFECYCLE.length]).toEqual([9, 8, 2]);
+    expect(new Set(all).size).toBe(19);
     const declared = new Set([...SHARED_RESOLVER_CODES, ...askCommand.errorCodes]);
     expect([...declared].sort()).toEqual([...all].sort());
   });

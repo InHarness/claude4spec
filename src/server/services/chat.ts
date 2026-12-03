@@ -8,6 +8,7 @@ import type {
   ChatContextType,
   ChatMessage,
   ChatMessageStatus,
+  ChatPlanPosture,
   ChatRole,
   ChatSubagentTask,
   ChatThread,
@@ -28,6 +29,7 @@ import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs
 import {
   rowOfValue,
   assertPlanModeAvailable,
+  PLAN_MODE_UNAVAILABLE,
   defaultContextType,
   planPostureOf,
 } from './context-types/registry.js';
@@ -47,6 +49,8 @@ interface ChatThreadRow {
   has_system_prompt: number;
   /** M05 (`2wvhusb1`): NULL if and only if `thread_kind = 'workflow'`. */
   context_type: string | null;
+  /** M05 (`2wvhusb1`): `agent` | `workflow`; the column defaults to `agent`. */
+  thread_kind: string | null;
   brief_path: string | null;
   patch_path: string | null;
   parent_thread_id: string | null;
@@ -132,10 +136,27 @@ export type ArtifactThreadColumn = (typeof ARTIFACT_THREAD_COLUMNS)[number];
  * prompt is fetched on demand elsewhere. Mirrors exactly the fields
  * `hydrateThread()` reads, so the `as ChatThreadRow` cast stays sound.
  */
+/**
+ * M05 (`vxt6l2bs`, "Wątki-dzieci poza listami"): the ONE home of the condition
+ * that keeps child threads of both kinds — a transagent banka and a workflow
+ * sub-thread — off every list and counter of threads. A workflow thread is
+ * top-level (`parent_thread_id` is NULL by its kind invariant), so it passes and
+ * stands on the lists next to the conversations. Every query that lists or
+ * counts threads — (a) `GET /api/threads`, (b) a brief's "Threads" panel,
+ * (c) a brief's `threadCount`, (d) "last thread of a plan", (e) a patch's
+ * threads, and any added later — filters through this helper rather than
+ * repeating the condition, so the call-sites cannot drift apart.
+ *
+ * @param alias the table alias of `chat_thread` in the query, if any.
+ */
+export function topLevelThreads(alias?: string): string {
+  return `${alias ? `${alias}.` : ''}parent_thread_id IS NULL`;
+}
+
 const THREAD_META_COLUMNS = `t.id, t.title, t.last_session_id,
         t.initial_architecture_config_json, t.current_todo_items, t.plan_mode,
         t.last_usage_json, t.last_context_size, t.plan_path,
-        t.context_type, t.brief_path, t.patch_path, t.parent_thread_id,
+        t.context_type, t.thread_kind, t.brief_path, t.patch_path, t.parent_thread_id,
         t.spawned_by_tool_use_id, t.created_at, t.updated_at,
         (t.initial_system_prompt IS NOT NULL) AS has_system_prompt`;
 
@@ -365,7 +386,7 @@ export class ChatService {
                 (t.initial_system_prompt IS NOT NULL) AS has_system_prompt,
                 (SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = t.id) AS message_count
            FROM chat_thread t
-          WHERE t.${threadColumn} = ? AND t.parent_thread_id IS NULL
+          WHERE t.${threadColumn} = ? AND ${topLevelThreads('t')}
           ORDER BY t.updated_at DESC, t.id DESC
           LIMIT ? OFFSET ?`,
       )
@@ -396,7 +417,7 @@ export class ChatService {
   threadCountForPatch(patchPath: string): number {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS n FROM chat_thread WHERE patch_path = ? AND context_type = 'patch' AND parent_thread_id IS NULL`,
+        `SELECT COUNT(*) AS n FROM chat_thread WHERE patch_path = ? AND context_type = 'patch' AND ${topLevelThreads()}`,
       )
       .get(patchPath) as { n: number };
     return row.n;
@@ -406,7 +427,7 @@ export class ChatService {
   threadCountForBrief(briefPath: string): number {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS n FROM chat_thread WHERE brief_path = ? AND context_type = 'brief' AND parent_thread_id IS NULL`,
+        `SELECT COUNT(*) AS n FROM chat_thread WHERE brief_path = ? AND context_type = 'brief' AND ${topLevelThreads()}`,
       )
       .get(briefPath) as { n: number };
     return row.n;
@@ -430,17 +451,22 @@ export class ChatService {
   threadCountForPlan(planPath: string): number {
     const row = this.db
       .prepare(
-        `SELECT COUNT(*) AS n FROM chat_thread WHERE plan_path = ? AND parent_thread_id IS NULL`,
+        `SELECT COUNT(*) AS n FROM chat_thread WHERE plan_path = ? AND ${topLevelThreads()}`,
       )
       .get(planPath) as { n: number };
     return row.n;
   }
 
+  /**
+   * `GET /api/plans/:planId/last-thread` and `PlanListItem.lastThreadId` — call-site
+   * (d) of M05 `vxt6l2bs`: a banka of the plan and a workflow sub-thread executing
+   * it carry `plan_path` too, but neither is "the last thread of the plan".
+   */
   findLastThreadIdForPlan(planPath: string): string | null {
     const row = this.db
       .prepare(
         `SELECT id FROM chat_thread
-          WHERE plan_path = ? AND parent_thread_id IS NULL
+          WHERE plan_path = ? AND ${topLevelThreads()}
           ORDER BY updated_at DESC
           LIMIT 1`,
       )
@@ -461,7 +487,7 @@ export class ChatService {
     const row = this.db
       .prepare(
         `SELECT id FROM chat_thread
-          WHERE plan_path = ? AND parent_thread_id IS NULL
+          WHERE plan_path = ? AND ${topLevelThreads()}
           ORDER BY created_at ASC
           LIMIT 1`,
       )
@@ -660,13 +686,18 @@ export class ChatService {
     }));
   }
 
+  /**
+   * `GET /api/threads` (operation `list_threads`) — call-site (a) of M05
+   * `vxt6l2bs`: the top-level threads of both kinds, `agent` and `workflow`, side
+   * by side (told apart by `kind`); child threads of both kinds never.
+   */
   listThreads(limit = 20, offset = 0): ChatThreadMeta[] {
     const rows = this.db
       .prepare(
         `SELECT ${THREAD_META_COLUMNS},
                 (SELECT COUNT(*) FROM chat_message m WHERE m.thread_id = t.id) AS message_count
            FROM chat_thread t
-          WHERE t.parent_thread_id IS NULL
+          WHERE ${topLevelThreads('t')}
           ORDER BY t.updated_at DESC
           LIMIT ? OFFSET ?`
       )
@@ -699,6 +730,13 @@ export class ChatService {
     return this.findThread(id);
   }
 
+  /**
+   * `DELETE /api/threads/:id` — a thread of either kind. The database cascade
+   * (`parent_thread_id … ON DELETE CASCADE`, `chat_message.thread_id … CASCADE`)
+   * removes its messages and its child threads of both kinds, so deleting a
+   * `workflow` thread sweeps its sub-threads. No file is touched: plans, briefs
+   * and patches named by path and files named by a pin stay on disk.
+   */
   deleteThread(id: string): { deleted: true } {
     const info = this.db.prepare(`DELETE FROM chat_thread WHERE id = ?`).run(id);
     if (info.changes === 0) throw new DomainError('NOT_FOUND', `thread '${id}' not found`);
@@ -1135,6 +1173,15 @@ export class ChatService {
       // 2.1.89 (M05 `yazwev1g`): `planMode: true` on a thread whose value has posture
       // `niedostępna` is refused and the flag stays `0` (PATCH /api/threads/:id, POST /api/chat).
       const current = this.findThread(threadId);
+      // M05 (`hnlgssmw`) / M44 (`3f5ej79s`): a `workflow` thread has no registry
+      // value — the kind is checked before the registry is read, and plan mode
+      // does not exist in such a thread at all (either value is refused).
+      if (current?.kind === 'workflow') {
+        throw new DomainError(
+          PLAN_MODE_UNAVAILABLE,
+          `thread '${threadId}' is a workflow thread: plan mode is unavailable in it`,
+        );
+      }
       if (current) assertPlanModeAvailable(current.contextType, patch.planMode);
       const info = this.db
         .prepare(
@@ -1258,16 +1305,21 @@ export class ChatService {
     // server zapisze realny contextSize i fallback przestanie być potrzebny.
     const contextSize =
       row.last_context_size ?? (usage ? usage.inputTokens + usage.outputTokens : null);
+    // M05 (`hnlgssmw`, dto `chat-thread`): a `workflow` thread has no turns and no
+    // context-type value — `isLive` and `planMode` are always false, `planPosture` null.
+    const kind: ThreadKind = row.thread_kind === 'workflow' ? 'workflow' : 'agent';
+    const workflow = kind === 'workflow';
     return {
       id: row.id,
       title: row.title,
+      kind,
       lastSessionId: row.last_session_id,
       // Nie-persystowane: liczone per-request z rejestru aktywnych adapterow.
-      isLive: this.isThreadLive(row.id),
+      isLive: workflow ? false : this.isThreadLive(row.id),
       initialArchitectureConfig: parseInitialArchitectureConfig(row.initial_architecture_config_json),
       currentTodoItems: parseTodoItems(row.current_todo_items),
-      planMode: row.plan_mode === 1,
-      planPosture: planPostureOfValue(row.context_type),
+      planMode: workflow ? false : row.plan_mode === 1,
+      planPosture: workflow ? null : planPostureOfValue(row.context_type),
       usage,
       contextSize,
       planPath: row.plan_path ?? null,
@@ -1500,9 +1552,10 @@ function parseWorkflowRunPin(raw: string | null): WorkflowRunPin | null {
 
 /**
  * 2.1.89 (dto `chat-thread`): the posture of the value's row; a value outside the code map follows the flag.
- * M05: a `workflow` thread has no value (NULL) and reads as `tracks` — it has no turns.
+ * M05: a `workflow` thread never reaches here — `hydrateThread()` gives it `null`;
+ * a NULL value on any other row reads as `tracks`.
  */
-function planPostureOfValue(raw: string | null): ChatThread['planPosture'] {
+function planPostureOfValue(raw: string | null): ChatPlanPosture {
   if (raw === null) return 'tracks';
   const row = rowOfValue(raw);
   return row ? planPostureOf(row) : 'tracks';
@@ -1583,7 +1636,8 @@ function parseWorkflowStepPin(raw: string | null): WorkflowStepPin | null {
 
 /**
  * M05 (`2wvhusb1`): a `workflow` thread's NULL passes through as is — the cast
- * is wider than the declared type until the thread DTO carries the kind.
+ * is wider than the declared type; a consumer branches on `ChatThread.kind`
+ * before it reads the context type (M44 `3f5ej79s`).
  */
 function hydrateContextType(raw: string | null): ChatContextType {
   return raw as ChatContextType;

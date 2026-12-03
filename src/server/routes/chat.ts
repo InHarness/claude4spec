@@ -161,6 +161,9 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       // asked-for, else the turn-1 model on a resuming turn, else `DEFAULT_MODEL` on the
       // first turn. Validated against the selectable list below, before dispatch.
       const existingThread = threadId ? deps.chatService.getThreadMeta(threadId) : undefined;
+      // M05 (`hnlgssmw`): a `workflow` thread has no turns — refused before a
+      // stream opens, a flag is written or anything else is resolved.
+      if (existingThread?.kind === 'workflow') return refuseWorkflowThread(res, existingThread.id);
       const snapshotJson = existingThread
         ? deps.chatService.getInitialArchitectureConfig(existingThread.id)
         : null;
@@ -479,9 +482,14 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       // Nothing running. Now the two outcomes that used to be one: a thread that
       // exists and is simply idle (idempotent no-op) versus one that never did
       // (a caller bug, which reporting as success made invisible).
-      if (!deps.chatService.getThreadMeta(threadId)) {
+      const meta = deps.chatService.getThreadMeta(threadId);
+      if (!meta) {
         throw new DomainError('THREAD_NOT_FOUND', `thread '${threadId}' not found`);
       }
+      // M05 (`hnlgssmw`, operation `abort_turn`): a `workflow` thread has no turns,
+      // so aborting one is a refusal, not an idempotent no-op. Stopping the work of
+      // its sub-threads is not a turn abort and does not go through this route.
+      if (meta.kind === 'workflow') return refuseWorkflowThread(res, threadId);
       res.json({ data: { aborted: false }, clearedTexts: [] });
     } catch (err) {
       next(err);
@@ -507,6 +515,11 @@ export function chatRouter(deps: AgentTurnDeps): Router {
 
     const active = activeAdapters.get(threadId);
     if (!active) {
+      // M05 (`hnlgssmw`): a `workflow` thread never has a turn to queue into —
+      // its own refusal, not NO_ACTIVE_STREAM, and no queue row is written.
+      if (deps.chatService.getThreadMeta(threadId)?.kind === 'workflow') {
+        return refuseWorkflowThread(res, threadId);
+      }
       // Klient użyje wtedy zwykłego POST /api/chat.
       return res.status(409).json({ error: { code: 'NO_ACTIVE_STREAM', message: 'no active stream for thread' } });
     }
@@ -637,12 +650,17 @@ export function chatRouter(deps: AgentTurnDeps): Router {
     if (!inputRequestId || !response || typeof response.action !== 'string') {
       return res.status(400).json({ error: { code: 'VALIDATION', message: 'requestId and response required' } });
     }
+    const threadId = typeof req.body?.threadId === 'string' ? req.body.threadId : null;
+    // M05 (`hnlgssmw`): a `workflow` thread has no turn asking anything — refused
+    // before a pending question is consumed or an answer is written.
+    if (threadId && deps.chatService.getThreadMeta(threadId)?.kind === 'workflow') {
+      return refuseWorkflowThread(res, threadId);
+    }
     const pending = pendingInputs.get(inputRequestId);
     if (!pending) {
       return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'no pending input for that requestId' } });
     }
     pendingInputs.delete(inputRequestId);
-    const threadId = typeof req.body?.threadId === 'string' ? req.body.threadId : null;
     if (threadId) {
       try {
         deps.chatService.addMessage(
@@ -665,6 +683,22 @@ export function chatRouter(deps: AgentTurnDeps): Router {
   });
 
   return router;
+}
+
+/**
+ * M05 (`hnlgssmw`): the one refusal of every turn route on a `workflow` thread —
+ * `409 WORKFLOW_THREAD_NO_TURN`, answered before a stream opens.
+ */
+export function refuseWorkflowThread(res: Response, threadId: string): Response {
+  return res
+    .status(httpStatusForCode('WORKFLOW_THREAD_NO_TURN'))
+    .json(
+      restError(
+        'WORKFLOW_THREAD_NO_TURN',
+        `thread '${threadId}' is a workflow thread and has no turns`,
+        'a workflow thread shows the progress of a workflow run; talk to the agent in an agent thread',
+      ),
+    );
 }
 
 function setupSse(res: Response): void {

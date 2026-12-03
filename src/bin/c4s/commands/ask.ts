@@ -92,13 +92,20 @@ export { runAsk_cli as runAsk };
  * (2.1.58: with WORKSPACE_NOT_REGISTERED and WORKSPACE_FILE_INVALID, which come
  * with the shared resolver set): the shared resolver/server set plus
  * `INVALID_ARGS` and `RESUME_CONFIG_LOCKED` — 2.1.88: and the peer's
- * `PROJECT_WITHOUT_CONSULTATION`, eighteen.
+ * `PROJECT_WITHOUT_CONSULTATION`, eighteen; M05: and the peer's
+ * `WORKFLOW_THREAD_NO_TURN` (a `--thread` naming a workflow thread), nineteen.
  */
 export const askCommand: CliCommandContribution = {
   name: 'ask',
   operation: 'ask',
   executionMode: 'server-delegating',
   flags: ['ct', 'brief', 'plan', 'patch', 'thread', 'effort', 'model'],
-  errorCodes: [...SERVER_DELEGATING_CODES, 'INVALID_ARGS', 'RESUME_CONFIG_LOCKED', 'PROJECT_WITHOUT_CONSULTATION'],
+  errorCodes: [
+    ...SERVER_DELEGATING_CODES,
+    'INVALID_ARGS',
+    'RESUME_CONFIG_LOCKED',
+    'PROJECT_WITHOUT_CONSULTATION',
+    'WORKFLOW_THREAD_NO_TURN',
+  ],
   handler: runAsk_cli,
 };

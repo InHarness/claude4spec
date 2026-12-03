@@ -997,7 +997,7 @@ export function ChatOverlay() {
               sessionLocked={sessionLocked}
               resumeConstraints={resumeConstraints}
               planModeEnforceable={planModeEnforceable}
-              planPosture={activeThread ? activeThread.planPosture : chatConfig?.defaultPlanPosture}
+              planPosture={activeThread ? (activeThread.planPosture ?? 'unavailable') : chatConfig?.defaultPlanPosture}
               onClose={() => setSettingsOpen(false)}
             />
           )}

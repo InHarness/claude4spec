@@ -70,6 +70,7 @@ function detail(over: Partial<ChatThreadDetail> = {}): ChatThreadDetail {
   return {
     id: 't1',
     title: 'Thread',
+    kind: 'agent',
     lastSessionId: 'sess-1',
     isLive: false,
     initialArchitectureConfig: null,

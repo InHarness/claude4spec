@@ -206,6 +206,14 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    */
   STREAM_IN_PROGRESS: 409,
   /**
+   * M05 (`hnlgssmw`) — a `workflow` thread has no turns: starting, queueing,
+   * answering, aborting or asking in one is refused with 409 (`POST /api/chat`,
+   * `POST /api/chat/queue/:threadId`, `POST /api/chat/user-input`,
+   * `POST /api/chat/abort/:threadId`, `POST /api/threads/:id/ask`), before a
+   * stream opens and before anything is written.
+   */
+  WORKFLOW_THREAD_NO_TURN: 409,
+  /**
    * 2.1.88 (M05 `6vum1iqz`) — `POST /api/threads` with `entry: "consultation"`
    * on a project whose context-type registry has no value with `Wejście:
    * konsultacja`: the project refuses the consultation and no thread is founded.

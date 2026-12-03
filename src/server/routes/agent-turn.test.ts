@@ -4966,6 +4966,8 @@ describe('runAgentTurn — the turn stream (2.1.56)', () => {
       cs.enqueueQueued = real.enqueueQueued.bind(real);
       cs.listQueued = real.listQueued.bind(real);
       cs.removeQueued = real.removeQueued.bind(real);
+      // M05: with no turn running the route reads the thread's kind first.
+      cs.getThreadMeta = real.getThreadMeta.bind(real);
       // One process: the queue route and the turn share the registry of active turns.
       const app = express().use(express.json()).use('/api/chat', chatRouter(deps));
       const enqueue = (prompt: string) => request(app).post(`/api/chat/queue/${threadId}`).send({ prompt });

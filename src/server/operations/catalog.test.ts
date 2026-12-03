@@ -1526,7 +1526,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
   const optional = (name: string, key: string): boolean =>
     (CATALOG.require(name).inputSchema[key] as unknown as { isOptional(): boolean }).isOptional();
 
-  it('[entity:ask] ask: workspace, agent-mediated, all four channels direct, file/db, not idempotent, no content input, the eighteen codes with RESUME_CONFIG_LOCKED, WORKSPACE_NOT_REGISTERED, WORKSPACE_FILE_INVALID and PROJECT_WITHOUT_CONSULTATION, rendered by c4s-tools-ask in internal and mcp, effort a closed choice', () => {
+  it('[entity:ask] ask: workspace, agent-mediated, all four channels direct, file/db, not idempotent, no content input, the nineteen codes with RESUME_CONFIG_LOCKED, WORKSPACE_NOT_REGISTERED, WORKSPACE_FILE_INVALID, PROJECT_WITHOUT_CONSULTATION and WORKFLOW_THREAD_NO_TURN, rendered by c4s-tools-ask in internal and mcp, effort a closed choice', () => {
     const op = expectOperationMatchesRecord(
       {
         nazwa: 'ask',
@@ -1550,6 +1550,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
           'INVALID_ARGS',
           'NOT_FOUND',
           'STREAM_IN_PROGRESS',
+          'WORKFLOW_THREAD_NO_TURN',
           'AGENT_UNAVAILABLE',
           'AGENT_ERROR',
           'TIMEOUT',
@@ -1560,7 +1561,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
       },
       TOOLS,
     );
-    expect(op.errorCodes).toHaveLength(18);
+    expect(op.errorCodes).toHaveLength(19);
     expect(op.opClass).toBe('peer');
     // The peer's context is fixed, not a parameter: no contextType / brief input.
     expect(Object.keys(op.inputSchema).sort()).toEqual(
@@ -1574,7 +1575,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     expect(shape.safeParse({ message: 'q', project: 'p', effort: 'extreme' }).success).toBe(false);
   });
 
-  it('[entity:abort-turn] abort_turn: project, direct, internal/cli/mcp n/a (rest is the only rendering), rest direct, db/ui-notify, idempotent, no content input, codes THREAD_NOT_FOUND and VALIDATION, addressed by threadId or the request id, no rendering', () => {
+  it('[entity:abort-turn] abort_turn: project, direct, internal/cli/mcp n/a (rest is the only rendering), rest direct, db/ui-notify, idempotent, no content input, codes THREAD_NOT_FOUND, VALIDATION and WORKFLOW_THREAD_NO_TURN, addressed by threadId or the request id, no rendering', () => {
     // Not through the shared matcher: the record's `opisTresci` is `n/d` on a row
     // with no `file` effect, which the row leaves undeclared. Every other field is
     // asserted the way the matcher asserts it.
@@ -1588,7 +1589,7 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     expect(op.idempotent).toBe(true);
     expect(op.contentInput).toBeUndefined();
     expect(new Set(op.errorCodes).size).toBe(op.errorCodes.length);
-    expect([...op.errorCodes].sort()).toEqual(['THREAD_NOT_FOUND', 'VALIDATION']);
+    expect([...op.errorCodes].sort()).toEqual(['THREAD_NOT_FOUND', 'VALIDATION', 'WORKFLOW_THREAD_NO_TURN']);
     expect(op.renderings ?? {}).toEqual({});
     expect(op.opClass).toBe('turn');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['requestId', 'threadId']);
@@ -1655,6 +1656,9 @@ describe('the turn and thread rows as their 2.1.26 records declare them', () => 
     );
     expect(Object.keys(op.inputSchema).sort()).toEqual(['limit', 'offset']);
     expect(op.summary).toMatch(/20 rows/);
+    // M05 (`vxt6l2bs`): top-level threads of both kinds, never a child thread.
+    expect(op.summary).toMatch(/top-level threads of both kinds/);
+    expect(op.summary).toMatch(/child threads .* never/);
   });
 
   it('[entity:run-turn] run_turn: project, direct, internal via spawn_child_turn, cli/mcp/rest n/a, file/db/ui-notify, not idempotent, no content input, codes AGENT_ERROR, STREAM_IN_PROGRESS, RESUME_CONFIG_LOCKED, NOT_FOUND, no renderings', () => {

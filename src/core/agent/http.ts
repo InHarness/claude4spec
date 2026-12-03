@@ -54,6 +54,9 @@ export type AgentErrorCode =
   // continuation with a changed session config (model, reasoning level, file
   // scope). Propagated verbatim from the server's envelope by `readJson`.
   | 'RESUME_CONFIG_LOCKED'
+  // M05 (`hnlgssmw`, operation `ask`) — HTTP 409 from the peer's ask route: the
+  // named peer thread is a workflow thread, which has no turns.
+  | 'WORKFLOW_THREAD_NO_TURN'
   | 'AGENT_UNAVAILABLE'
   | 'AGENT_ERROR'
   // 2.1.89 (M05 `lr7b5blv`) — HTTP 400 from the peer's turn endpoint: the turn's

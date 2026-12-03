@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from './chat.js';
-import { openThreadAndRunTurn, type ServerTurnRunner } from './server-turn.js';
+import { createWorkflowThread, openThreadAndRunTurn, type ServerTurnRunner } from './server-turn.js';
 import { AgentTurnError, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from '../routes/agent-turn.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { ImplementationPin } from '../../shared/implementations.js';
@@ -243,5 +243,153 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     );
     expect(result.outcome).toEqual({ status: 'error', code: 'TIMEOUT', message: 'turn timed out' });
     expect(chat.getThreadMeta(result.threadId)).not.toBeNull();
+  });
+
+  const runPin = { runPath: '.claude4spec/workflow-runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
+  const count = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+
+  it('[section:nue74ncb] [ac:ac-rodzicem-podwatku-workflow-wiersza-z] with a workflow thread as parent it founds a workflow sub-thread: the parent and the step pin on the row, background tasks off', async () => {
+    const parent = createWorkflowThread(chat, { title: 'run r1', workflowRunPin: runPin });
+    const stepPin = { runPath: runPin.runPath, role: 'builder', stepId: 's1' };
+    const result = await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'code_reader', workflowStepPin: stepPin, parentThreadId: parent }, prompt: 'the step instruction' },
+      ok,
+    );
+    const sub = chat.getThreadMeta(result.threadId)!;
+    expect(sub.parentThreadId).toBe(parent);
+    expect(sub.kind).toBe('agent');
+    expect(chat.getChildThreadKind(sub.id)).toBe('workflow-subthread');
+    expect(chat.getWorkflowStepPin(sub.id)).toEqual(stepPin);
+    expect(calls[0]!.thread.id).toBe(sub.id);
+    expect(calls[0]!.disableBackgroundTasks).toBe(true);
+    // Continued with background tasks explicitly allowed — still off: the row is a child.
+    await openThreadAndRunTurn(deps(), { thread: { threadId: sub.id }, prompt: 'nudge', disableBackgroundTasks: false }, ok);
+    expect(calls[1]!.disableBackgroundTasks).toBe(true);
+    // The parent's deletion sweeps the sub-thread by cascade.
+    chat.deleteThread(parent);
+    expect(chat.getThreadMeta(sub.id)).toBeNull();
+  });
+
+  it('[section:nue74ncb] [ac:ac-rodzicem-podwatku-workflow-wiersza-z] a parent that is not a workflow thread, a missing parent or a parent without a step pin is refused and founds no row', async () => {
+    const parent = createWorkflowThread(chat, { workflowRunPin: runPin });
+    const agent = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
+    const before = count();
+    const stepPin = { runPath: runPin.runPath, role: 'builder' };
+    await expect(
+      openThreadAndRunTurn(
+        deps(),
+        { thread: { contextType: 'code_reader', workflowStepPin: stepPin, parentThreadId: agent.threadId }, prompt: 'go' },
+        ok,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader', parentThreadId: parent }, prompt: 'go' }, ok),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+    await expect(
+      openThreadAndRunTurn(
+        deps(),
+        { thread: { contextType: 'code_reader', workflowStepPin: stepPin, parentThreadId: 'nope' }, prompt: 'go' },
+        ok,
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(count()).toBe(before);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('[section:hnlgssmw] a workflow thread is never continued with a turn: WORKFLOW_THREAD_NO_TURN, nothing written', async () => {
+    const wf = createWorkflowThread(chat, { workflowRunPin: runPin });
+    await expect(openThreadAndRunTurn(deps(), { thread: { threadId: wf }, prompt: 'go' }, ok)).rejects.toMatchObject({
+      code: 'WORKFLOW_THREAD_NO_TURN',
+    });
+    expect(calls).toHaveLength(0);
+    expect(chat.getMessages(wf)).toHaveLength(0);
+  });
+});
+
+/**
+ * M05 `c11y42w7` — the server function "found a workflow thread without a turn",
+ * and the kind and parent the thread projections (dto `chat-thread`,
+ * `chat-thread-meta`) carry.
+ */
+describe('createWorkflowThread (M05 c11y42w7)', () => {
+  let db: Database.Database;
+  let chat: ChatService;
+  let live: Set<string>;
+  const runPin = { runPath: '.claude4spec/workflow-runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    live = new Set();
+    chat = new ChatService(db, (id) => live.has(id));
+  });
+  afterEach(() => db.close());
+
+  it('[section:c11y42w7] founds a workflow row with its title and run pin — no context type, parent or artifact path — and returns its id', () => {
+    const id = createWorkflowThread(chat, { title: 'plan-execution — p.md', workflowRunPin: runPin });
+    expect(typeof id).toBe('string');
+    const row = db
+      .prepare(
+        `SELECT title, thread_kind, context_type, parent_thread_id, plan_path, brief_path, patch_path, plan_mode, workflow_run_pin
+           FROM chat_thread WHERE id = ?`,
+      )
+      .get(id);
+    expect(row).toEqual({
+      title: 'plan-execution — p.md',
+      thread_kind: 'workflow',
+      context_type: null,
+      parent_thread_id: null,
+      plan_path: null,
+      brief_path: null,
+      patch_path: null,
+      plan_mode: 0,
+      workflow_run_pin: JSON.stringify(runPin),
+    });
+    expect(chat.getWorkflowRunPin(id)).toEqual(runPin);
+  });
+
+  it('[section:c11y42w7] starts no turn: writes no message', () => {
+    const id = createWorkflowThread(chat, { workflowRunPin: runPin });
+    expect(chat.getMessages(id)).toHaveLength(0);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM chat_message').get() as { n: number }).n).toBe(0);
+  });
+
+  it('[section:c11y42w7] a broken pin and a second thread of the same run are refused, with no row written', () => {
+    expect(() => createWorkflowThread(chat, { workflowRunPin: { ...runPin, runPath: '' } })).toThrow(/workflow_run_pin/);
+    createWorkflowThread(chat, { workflowRunPin: runPin });
+    expect(() => createWorkflowThread(chat, { workflowRunPin: { ...runPin, workflow: 'other' } })).toThrow(/UNIQUE/);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(1);
+  });
+
+  it('[entity:chat-thread] [ac:ac-get-api-threads-id-watku-rodzaju-work] the projection of a workflow thread: kind workflow, no parent, isLive false, planMode false, planPosture null', () => {
+    const id = createWorkflowThread(chat, { workflowRunPin: runPin });
+    // Even a (stray) registry entry under its id does not make it live: it has no turns.
+    live.add(id);
+    expect(chat.getThreadMeta(id)).toMatchObject({
+      id,
+      kind: 'workflow',
+      parentThreadId: null,
+      isLive: false,
+      planMode: false,
+      planPosture: null,
+    });
+  });
+
+  it('[entity:chat-thread-meta] the list carries both kinds side by side with kind and parentThreadId; a workflow thread has messageCount 0 and its sub-threads are not listed', () => {
+    const wf = createWorkflowThread(chat, { workflowRunPin: runPin });
+    const agent = chat.createThread('talk', { contextType: 'chat' });
+    const sub = chat.createThread('step', {
+      contextType: 'chat',
+      parentThreadId: wf,
+      workflowStepPin: { runPath: runPin.runPath, role: 'builder' },
+    });
+    const rows = chat.listThreads(50, 0);
+    expect(rows.map((r) => r.id).sort()).toEqual([agent.id, wf].sort());
+    expect(rows.find((r) => r.id === wf)).toMatchObject({ kind: 'workflow', parentThreadId: null, messageCount: 0, planPosture: null });
+    expect(rows.find((r) => r.id === agent.id)).toMatchObject({ kind: 'agent', parentThreadId: null, planPosture: 'tracks' });
+    // The detail of the sub-thread carries its kind and its parent.
+    expect(chat.getThreadMeta(sub.id)).toMatchObject({ kind: 'agent', parentThreadId: wf });
   });
 });

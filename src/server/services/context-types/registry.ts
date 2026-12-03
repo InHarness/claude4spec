@@ -177,8 +177,17 @@ export const PLAN_MODE_UNAVAILABLE = 'PLAN_MODE_UNAVAILABLE';
  * flag is not written. `false`/absent always passes. Values the code map does not
  * know pass here; they are refused by their own guard.
  */
-/** The row of a stored or requested value (an arbitrary string); `undefined` for a value the registry does not know. */
-export function rowOfValue(raw: string): ContextTypeRow | undefined {
+/**
+ * The row of a stored or requested value (an arbitrary string); `undefined` for a value the registry does not know.
+ *
+ * M44 (`3f5ej79s`, "Wątek bez wartości rejestru"): a `workflow` thread stores
+ * `context_type` NULL and has no row — NULL is not a key of the registry, so it
+ * reads `undefined` here, and the registry gains neither a row nor a column for
+ * it. A consumer that branches on the discriminator outside a turn checks the
+ * thread's kind first (`ChatThread.kind`) and only then reaches for the row.
+ */
+export function rowOfValue(raw: string | null): ContextTypeRow | undefined {
+  if (raw === null) return undefined;
   return Object.prototype.hasOwnProperty.call(CONTEXT_TYPE_REGISTRY, raw)
     ? (CONTEXT_TYPE_REGISTRY as Record<string, ContextTypeRow>)[raw]
     : undefined;

@@ -2374,7 +2374,8 @@ export function registerCoreOperations(): void {
       // 2.1.108 — the full set of reasoning levels; absent = the peer decides.
       effort: z.enum(REASONING_LEVELS).optional(),
     },
-    // The record's eighteen codes (M11 `m11dcore`; 2.1.88 adds PROJECT_WITHOUT_CONSULTATION), in three groups by the
+    // The record's nineteen codes (M11 `m11dcore`; 2.1.88 adds PROJECT_WITHOUT_CONSULTATION,
+    // M05 WORKFLOW_THREAD_NO_TURN), in three groups by the
     // moment the error arises: local validation, the peer endpoint's HTTP status
     // (2.1.26 adds RESUME_CONFIG_LOCKED, its 409), and the turn body. 2.1.58
     // adds the two `cli`-only resolver codes of a workspace with a home:
@@ -2395,6 +2396,9 @@ export function registerCoreOperations(): void {
       'PROJECT_WITHOUT_CONSULTATION',
       'NOT_FOUND',
       'STREAM_IN_PROGRESS',
+      // M05 (`hnlgssmw`) — 409 of the peer's ask route: the named peer thread is
+      // a workflow thread, which has no turns.
+      'WORKFLOW_THREAD_NO_TURN',
       'AGENT_UNAVAILABLE',
       'AGENT_ERROR',
       'TIMEOUT',
@@ -2677,6 +2681,10 @@ export function registerCoreOperations(): void {
    * cascades to child turns and clears the thread's queue, and the answer is a
    * confirmation — `aborted` plus `clearedTexts` — not the thread's state.
    *
+   * M05 (`hnlgssmw`) — aborting a workflow thread is `WORKFLOW_THREAD_NO_TURN`,
+   * not a no-op success: it has no turns, and stopping its sub-threads' work is
+   * not a turn abort. A request-id abort never reaches one.
+   *
    * 2.1.43 — the record resolves the gap the earlier `direct` cells left (an
    * agentic `direct` with no rendering): only `rest` renders the operation
    * (`POST /api/chat/abort`, `POST /api/chat/abort/:threadId`); the three other
@@ -2685,7 +2693,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'abort_turn',
     summary:
-      'Abort the running turn of a thread, addressed by threadId or by the running turn\'s request id. Answers a CONFIRMATION — { aborted, clearedTexts } — not the thread\'s state. Idempotent: nothing running is a no-op, not an error; an unknown thread is THREAD_NOT_FOUND, a request-id abort without the id VALIDATION. Cascades to child turns and clears the queue.',
+      'Abort the running turn of a thread, addressed by threadId or by the running turn\'s request id. Answers a CONFIRMATION — { aborted, clearedTexts } — not the thread\'s state. Idempotent: nothing running is a no-op, not an error; an unknown thread is THREAD_NOT_FOUND, a workflow thread (it has no turns) WORKFLOW_THREAD_NO_TURN, a request-id abort without the id VALIDATION. Cascades to child turns and clears the queue.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'turn',
@@ -2693,7 +2701,7 @@ export function registerCoreOperations(): void {
       threadId: z.string().optional().describe('The thread whose running turn to abort.'),
       requestId: z.string().optional().describe('The request id of the running turn, instead of the thread.'),
     },
-    errorCodes: ['THREAD_NOT_FOUND', 'VALIDATION'],
+    errorCodes: ['THREAD_NOT_FOUND', 'VALIDATION', 'WORKFLOW_THREAD_NO_TURN'],
     sideEffects: ['db', 'ui-notify'],
     idempotent: true,
     channels: {
@@ -2727,7 +2735,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'create_thread',
     summary:
-      'Found a new conversation thread with the agent, at the user\'s request in the UI. A context other than chat or ask is refused with VALIDATION: a brief or patch thread needs an existing artifact file, so the artifact kind\'s owner or the bubble dispatcher founds it, not this operation.',
+      'Found a new conversation thread with the agent, at the user\'s request in the UI. It founds an agent thread only: a workflow thread is founded solely by the server process running a workflow run, and no request asks for one. A context other than chat or ask is refused with VALIDATION: a brief or patch thread needs an existing artifact file, so the artifact kind\'s owner or the bubble dispatcher founds it, not this operation.',
     scope: 'project',
     mediation: 'human-mediated',
     opClass: 'turn',
@@ -2760,7 +2768,8 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'list_threads',
     summary:
-      'The project\'s threads for the user in the UI, most recently changed first. Without a window the list has 20 rows, so it never returns every thread at once.',
+      'The project\'s threads for the user in the UI, most recently changed first. Without a window the list has 20 rows, so it never returns every thread at once. ' +
+      'It carries the top-level threads of both kinds, conversations and workflow threads, side by side; child threads (a transagent banka, a workflow sub-thread) never.',
     scope: 'project',
     mediation: 'human-mediated',
     opClass: 'turn',

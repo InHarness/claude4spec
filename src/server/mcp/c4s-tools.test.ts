@@ -384,7 +384,9 @@ describe('c4s-tools · ask — error codes of the mcp channel (2.1.88)', () => {
     registerCoreOperations();
     const codes = CATALOG.require('ask').errorCodes.filter((c) => !CLI_ONLY.has(c));
     expect(codes).toContain('PROJECT_WITHOUT_CONSULTATION');
-    expect(codes).toHaveLength(13);
+    // M05: the peer's ask route refuses a workflow thread.
+    expect(codes).toContain('WORKFLOW_THREAD_NO_TURN');
+    expect(codes).toHaveLength(14);
 
     const client = await connectClient('ws-caller');
     for (const [i, code] of codes.entries()) {

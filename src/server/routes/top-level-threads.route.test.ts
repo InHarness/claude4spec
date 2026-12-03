@@ -1,0 +1,105 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import Database from 'better-sqlite3';
+import { threadsRouter } from './threads.js';
+import { plansRouter } from './plans.js';
+import { errorHandler } from './errors.js';
+import type { AgentTurnDeps } from './agent-turn.js';
+import { ChatService } from '../services/chat.js';
+import type { PlanService } from '../services/plan.js';
+import { runMigrations } from '../db/migrate.js';
+
+/**
+ * M05 (`vxt6l2bs`) over REST — `GET /api/threads` (operation `list_threads`)
+ * and `GET /api/plans/:planId/last-thread` take only top-level threads of both
+ * kinds; `DELETE /api/threads/:id` cascades to the children of both kinds.
+ */
+const RUN_PIN = { runPath: 'runs/r1.json', workflow: 'plan-execution', input: { plan: 'p.md' } };
+const STEP_PIN = { runPath: RUN_PIN.runPath, role: 'builder' };
+
+describe('thread lists and cascade over REST (M05)', () => {
+  let db: Database.Database;
+  let chat: ChatService;
+  let app: express.Express;
+  let agent: string;
+  let wf: string;
+  let banka: string;
+  let sub: string;
+
+  const exists = (id: string) => !!db.prepare('SELECT 1 FROM chat_thread WHERE id = ?').get(id);
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    chat = new ChatService(db);
+    const deps = {
+      chatService: chat,
+      agentCredentialService: { getDecrypted: () => null },
+      activeAdapters: new Map(),
+      pendingInputs: new Map(),
+      cwd: process.cwd(),
+      roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
+      contextTypes: ['chat', 'brief', 'patch', 'ask'],
+    } as unknown as AgentTurnDeps;
+    // `last-thread` is a pass-through to the chat service; the rest of PlanService is not reached.
+    const plan = { findLastThreadIdForPlan: (p: string) => chat.findLastThreadIdForPlan(p) } as unknown as PlanService;
+    app = express()
+      .use(express.json())
+      .use('/api/threads', threadsRouter(deps))
+      .use('/api/plans', plansRouter(plan))
+      .use(errorHandler);
+    agent = chat.createThread('conversation').id;
+    wf = chat.createThread('run', { threadKind: 'workflow', workflowRunPin: RUN_PIN }).id;
+    banka = chat.createThread('banka', { parentThreadId: agent, spawnedByToolUseId: 'tu_1', planPath: 'p.md' }).id;
+    sub = chat.createThread('builder', { contextType: 'chat', parentThreadId: wf, workflowStepPin: STEP_PIN, planPath: 'p.md' }).id;
+  });
+  afterEach(() => db.close());
+
+  it('[ac:ac-watek-rodzaju-workflow-pojawia-sie-w] GET /api/threads carries the workflow thread with kind workflow next to the conversation', async () => {
+    const res = await request(app).get('/api/threads?limit=100');
+    expect(res.status).toBe(200);
+    const rows = res.body.data as Array<{ id: string; kind: string; parentThreadId: string | null }>;
+    expect(rows.map((r) => r.id).sort()).toEqual([agent, wf].sort());
+    expect(rows.find((r) => r.id === wf)).toMatchObject({ kind: 'workflow', parentThreadId: null });
+    expect(rows.find((r) => r.id === agent)).toMatchObject({ kind: 'agent', parentThreadId: null });
+  });
+
+  it('[ac:ac-podwatek-workflow-nie-pojawia-sie-w-g] GET /api/threads carries neither a workflow sub-thread nor a banka', async () => {
+    const res = await request(app).get('/api/threads?limit=100');
+    const listed = (res.body.data as Array<{ id: string }>).map((r) => r.id);
+    expect(listed).not.toContain(sub);
+    expect(listed).not.toContain(banka);
+  });
+
+  it('[ac:ac-watek-dziecko-transagenta-chat-thread-z] GET /api/plans/:planId/last-thread skips children of both kinds that carry the plan', async () => {
+    const none = await request(app).get('/api/plans/p.md/last-thread');
+    expect(none.status).toBe(200);
+    expect(none.body.data).toEqual({ threadId: null });
+    chat.attachPlanToThread(agent, 'p.md');
+    const one = await request(app).get('/api/plans/p.md/last-thread');
+    expect(one.body.data).toEqual({ threadId: agent });
+  });
+
+  it('[entity:delete-api-threads-id] DELETE /api/threads/:id of a workflow thread sweeps its sub-threads', async () => {
+    chat.addMessage(sub, 'user', 'step prompt');
+    const res = await request(app).delete(`/api/threads/${wf}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ deleted: true });
+    expect(exists(wf)).toBe(false);
+    expect(exists(sub)).toBe(false);
+    expect(exists(agent)).toBe(true);
+    expect(exists(banka)).toBe(true);
+  });
+
+  it('[entity:delete-api-threads-id] DELETE /api/threads/:id of an agent thread sweeps its bankas', async () => {
+    const res = await request(app).delete(`/api/threads/${agent}`);
+    expect(res.status).toBe(200);
+    expect(exists(agent)).toBe(false);
+    expect(exists(banka)).toBe(false);
+    expect(exists(wf)).toBe(true);
+    expect(exists(sub)).toBe(true);
+    expect((await request(app).delete(`/api/threads/${agent}`)).status).toBe(404);
+  });
+});

@@ -21,6 +21,9 @@ export type CliErrorCode =
   // 2.1.88 (M11 `m11dcore`) — HTTP 422 from the peer's create-thread route: the
   // peer's registry has no value with `Wejście: konsultacja` (`c4s ask`).
   | 'PROJECT_WITHOUT_CONSULTATION'
+  // M05 (`hnlgssmw`, operation `ask`) — HTTP 409 from the peer's ask route:
+  // `c4s ask --thread` named a workflow thread, which has no turns. The generic exit 1.
+  | 'WORKFLOW_THREAD_NO_TURN'
   | 'AGENT_UNAVAILABLE'
   | 'AGENT_ERROR'
   // 2.1.89 (M05 `lr7b5blv`) — the peer's turn ended with SANDBOX_REQUIRED;

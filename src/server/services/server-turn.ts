@@ -14,11 +14,18 @@
  *     `patch_path`, `plan_path`) has its own founders and is refused here.
  *     At founding it also takes the optional step pin (`workflow_step_pin`,
  *     M66 `666gobpq`), written once and never changed.
+ *   - **Parent.** At founding it takes an optional parent: the workflow thread
+ *     of the run whose step the turn executes. A parent requires the step pin,
+ *     and the founded row is a workflow sub-thread (M05 `6sj17ahs`). A parent
+ *     that is not a `workflow` thread, or a parent without a step pin, ends the
+ *     call with an error and founds no row.
  *   - **First message.** `prompt` is the content of the message the turn starts
  *     with; the workflow loop puts the step's instruction in it.
  *   - **Background tasks.** `disableBackgroundTasks` switches them off for the
- *     turn: it starts none. A workflow sub-thread (a row with a step pin) has
- *     them off regardless of the parameter.
+ *     turn: it starts none. A workflow sub-thread — like every child thread —
+ *     has them off regardless of the parameter (M44 `3f5ej79s`).
+ *   - **No turn in a workflow thread.** A `workflow` thread (M05 `hnlgssmw`)
+ *     has no turns: continuing one is refused with `WORKFLOW_THREAD_NO_TURN`.
  *   - **Turn.** It runs on the runtime of the headless turn (M05 `za3t91al`):
  *     `runAgentTurn` with the same posture, the groups taken away, the clocks,
  *     the active-turn registry and `STREAM_IN_PROGRESS` on a busy thread. A
@@ -29,6 +36,10 @@
  *     (`submit_result`), never from the answer's text.
  *
  * The CLI commands do not call it: the terminal's turn engine stays an HTTP client.
+ *
+ * M05 `c11y42w7` — next to it, the server function "found a workflow thread
+ * without a turn" ({@link createWorkflowThread}): the progress thread of a
+ * workflow run, founded by the process that drives the run, with no HTTP route.
  */
 import { nanoid } from 'nanoid';
 import { readConfig } from '../config.js';
@@ -40,7 +51,8 @@ import { resolveTurnModel, resolveTurnReasoning } from '../routes/reasoning.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { ChatContextType, ChatThread } from '../../shared/entities.js';
 import type { ImplementationPin } from '../../shared/implementations.js';
-import type { WorkflowStepPin } from '../../shared/workflow-runs.js';
+import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
+import type { ChatService } from './chat.js';
 import { assertRegisteredContextType } from './chat-context.js';
 import { opensNewThread, rowsOfRegistry } from './context-types/registry.js';
 import { DomainError } from './tags.js';
@@ -59,6 +71,14 @@ export type ServerTurnThread =
        * never changed. Absent ⇒ the thread is no workflow sub-thread.
        */
       workflowStepPin?: WorkflowStepPin | null;
+      /**
+       * M05 `nue74ncb` ("Rodzic"): the workflow thread of the run whose step this
+       * turn executes. Requires `workflowStepPin`; the founded row is a workflow
+       * sub-thread (`parent_thread_id`), with background tasks off. A parent that
+       * is not a `workflow` thread is refused before any row is written.
+       * Absent ⇒ a top-level thread.
+       */
+      parentThreadId?: string | null;
       /**
        * M63 `2yo19q7x` (`Przypięty artefakt` of a workflow role): the plan the
        * thread is pinned to (`chat_thread.plan_path`, relative to the `plans`
@@ -118,8 +138,24 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
   if ('threadId' in spec) {
     const thread = chat.getThreadMeta(spec.threadId);
     if (!thread) throw new DomainError('NOT_FOUND', `thread ${spec.threadId} not found`);
+    assertNoWorkflowThread(thread);
     assertRegisteredContextType(thread, deps.contextTypes);
     return thread;
+  }
+  // M05 `nue74ncb` ("Rodzic"): checked before anything is written, so a refusal founds no row.
+  const parentThreadId = spec.parentThreadId ?? null;
+  if (parentThreadId !== null) {
+    if (!spec.workflowStepPin) {
+      throw new DomainError('VALIDATION', 'a parent thread requires workflowStepPin — the founded row is a workflow sub-thread');
+    }
+    const parentKind = chat.getThreadKind(parentThreadId);
+    if (parentKind === null) throw new DomainError('NOT_FOUND', `parent thread ${parentThreadId} not found`);
+    if (parentKind !== 'workflow') {
+      throw new DomainError(
+        'VALIDATION',
+        `parent thread ${parentThreadId} is not a workflow thread — a workflow sub-thread is a child of a thread_kind='workflow' thread`,
+      );
+    }
   }
   const rows = rowsOfRegistry(deps.contextTypes);
   const row = rows.find((r) => r.value === spec.contextType);
@@ -145,9 +181,52 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
     contextType: row.value,
     ...(spec.implementationPin ? { implementationPin: spec.implementationPin } : {}),
     ...(spec.workflowStepPin ? { workflowStepPin: spec.workflowStepPin } : {}),
+    ...(parentThreadId !== null ? { parentThreadId } : {}),
     ...(spec.planPath ? { planPath: spec.planPath } : {}),
     ...(spec.planMode !== undefined ? { planMode: spec.planMode } : {}),
   });
+}
+
+/** M05 `hnlgssmw`: a `workflow` thread has no turns — the same refusal code as the turn routes. */
+function assertNoWorkflowThread(thread: ChatThread): void {
+  if (thread.kind === 'workflow') {
+    throw new DomainError('WORKFLOW_THREAD_NO_TURN', `thread ${thread.id} is a workflow thread and has no turns`);
+  }
+}
+
+export interface CreateWorkflowThreadInput {
+  /** The thread's title. Absent ⇒ NULL. */
+  title?: string | null;
+  /**
+   * M66 `666gobpq` (`chat_thread.workflow_run_pin`): the pin of the thread to
+   * its run, written once, here, and never changed. At most one workflow thread
+   * per run (the unique index on the pin's `runPath`).
+   */
+  workflowRunPin: WorkflowRunPin;
+}
+
+/**
+ * M05 `c11y42w7` — the server function "found a workflow thread without a turn".
+ * Called by the process running in the server that drives a workflow run, with
+ * no HTTP route and no client.
+ *
+ *   - **Founding.** A row of kind `workflow` under the kind invariant (M05
+ *     `4paokjdg`): no context type, no parent, no artifact paths; it takes the
+ *     title and the run pin.
+ *   - **No turn.** It starts no turn, writes no message and adds no entry to
+ *     the active-turn registry.
+ *   - **Result.** The thread id.
+ *
+ * Refusals are `DomainError('VALIDATION')` (a broken pin — the store's own
+ * refusal). A second thread for the same run breaks the unique index on the
+ * pin's `runPath` and throws; no row is written.
+ */
+export function createWorkflowThread(chat: ChatService, input: CreateWorkflowThreadInput): string {
+  const thread = chat.createThread(input.title ?? null, {
+    threadKind: 'workflow',
+    workflowRunPin: input.workflowRunPin,
+  });
+  return thread.id;
 }
 
 export async function openThreadAndRunTurn(
@@ -203,8 +282,10 @@ export async function openThreadAndRunTurn(
     );
   }
 
-  // M05 `nue74ncb`: off on the caller's request, and always in a workflow sub-thread.
-  const disableBackgroundTasks = input.disableBackgroundTasks === true || chat.getWorkflowStepPin(thread.id) !== null;
+  // M05 `nue74ncb`, M44 `3f5ej79s`: off on the caller's request, and always in a
+  // workflow sub-thread — like in every child thread.
+  const disableBackgroundTasks =
+    input.disableBackgroundTasks === true || thread.parentThreadId !== null || chat.getWorkflowStepPin(thread.id) !== null;
 
   try {
     await run(deps, {

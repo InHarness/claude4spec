@@ -12,7 +12,10 @@ import { checkResumeConfigLock, isSessionInFlight } from './resume-lock.js';
 import { checkSelectableModel, type Model } from './models.js';
 import { resolveTurnModel, resolveTurnReasoning, stripClientReasoningFields } from './reasoning.js';
 import { assertKnownContextType } from '../services/chat-context.js';
+import { DomainError } from '../services/tags.js';
+import { refuseWorkflowThread } from './chat.js';
 import {
+  PLAN_MODE_UNAVAILABLE,
   assertPlanModeAvailable,
   CONTEXT_TYPE_REGISTRY,
   consultationRowOf,
@@ -177,6 +180,9 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       if (!thread) {
         return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'thread not found' } });
       }
+      // M05 (`hnlgssmw`, operation `ask`): a `workflow` thread has no turns —
+      // `409 WORKFLOW_THREAD_NO_TURN` before any message is written.
+      if (thread.kind === 'workflow') return refuseWorkflowThread(res, thread.id);
       // 0.2.87 (M44): unknown `context_type` is an application error, never a `chat` fall-back.
       assertKnownContextType(thread);
 
@@ -358,6 +364,11 @@ export function threadsRouter(deps: AgentTurnDeps): Router {
       // before ANY write — neither the flag nor a title in the same body is stored.
       if (hasPlanMode) {
         const current = chat.getThreadMeta(req.params.id);
+        // M05 (`hnlgssmw`): plan mode does not exist in a `workflow` thread — the
+        // field itself (either value) is refused, with nothing written.
+        if (current?.kind === 'workflow') {
+          throw new DomainError(PLAN_MODE_UNAVAILABLE, `thread '${current.id}' is a workflow thread: plan mode is unavailable in it`);
+        }
         if (current) assertPlanModeAvailable(current.contextType, planMode);
       }
       if (hasTitle) chat.updateTitle(req.params.id, title);

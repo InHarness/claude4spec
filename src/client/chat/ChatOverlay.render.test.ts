@@ -184,6 +184,7 @@ function thread(over: Partial<ChatThreadMeta> = {}): ChatThreadMeta {
   return {
     id: 't1',
     title: 'First thread',
+    kind: 'agent',
     lastSessionId: null,
     isLive: false,
     initialArchitectureConfig: null,

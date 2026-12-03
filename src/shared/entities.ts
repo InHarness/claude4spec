@@ -866,6 +866,13 @@ export type ChatPlanPosture = 'tracks' | 'pinned' | 'unavailable';
 export interface ChatThread {
   id: string;
   title: string | null;
+  /**
+   * M05 (dto `chat-thread`, `chat_thread.thread_kind`): `agent` — a conversation
+   * with agent turns; `workflow` — the progress thread of a workflow run, without
+   * turns. The client branches its shell on it before the context-type registry.
+   * Built by `hydrateThread()`, so it rides the list projection and the detail.
+   */
+  kind: ThreadKind;
   lastSessionId: string | null;
   /**
    * M05 0.2.47: czy watek ma ZYWA TURE w chwili odczytu — doslownie
@@ -890,9 +897,13 @@ export interface ChatThread {
     disallowedPaths?: string[];
   } | null;
   currentTodoItems: TodoItem[] | null;
+  /** The thread's plan-mode flag; always `false` in a `workflow` thread. */
   planMode: boolean;
-  /** 2.1.89: the posture of the value's row — see {@link ChatPlanPosture}. Built by `hydrateThread()`. */
-  planPosture: ChatPlanPosture;
+  /**
+   * 2.1.89: the posture of the value's row — see {@link ChatPlanPosture}. Built by `hydrateThread()`.
+   * M05: `null` in a `workflow` thread, which has no context type.
+   */
+  planPosture: ChatPlanPosture | null;
   usage: UsageStats | null;
   contextSize: number | null;
   /** 0.1.127: N:1 attach — path relative to the `plans` root, no FK (dangling = graceful-degrade). */
@@ -904,8 +915,9 @@ export interface ChatThread {
   patchPath: string | null;
   /**
    * 0.1.69 Transagents: parent thread id. NULL = top-level thread (appears in
-   * navigation / counters); NOT NULL = child "banka" spawned via runTransagent
-   * (hidden — filtered out of every thread listing and counter).
+   * navigation / counters); NOT NULL = a child thread — a banka spawned via
+   * runTransagent or (M05) a workflow sub-thread — hidden, filtered out of every
+   * thread listing and counter. The client leads the way back to the parent from it.
    */
   parentThreadId: string | null;
   /** 0.1.69 Transagents: the parent's tool_use id that spawned this child (F5
