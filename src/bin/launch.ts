@@ -6,6 +6,13 @@ import { startWarnings } from '../server/workspace/network-flags.js';
 import { effectiveBindHost, type WorkspaceNetwork } from '../core/workspace/network.js';
 import type { StoredWorkspaceRecord, WorkspaceRecord } from '../server/workspace/types.js';
 import type { WorkspaceSelection } from '../server/workspace/start-selection.js';
+import {
+  questionsWithoutTerminal,
+  resolveStartSelection,
+  type StartQuestions,
+  type StartRuleDeps,
+} from '../server/workspace/start-rule.js';
+import { readFileProjectType } from '../server/project-types/resolve.js';
 import { isRemoteApiUrl } from '../server/config.js';
 
 /**
@@ -15,12 +22,22 @@ import { isRemoteApiUrl } from '../server/config.js';
 
 export interface CliArgs {
   /**
-   * 2.1.58 (M31 `m31wsel01`): `--port <n>`. Alone a selector (the entry with
-   * that `defaultPort`, else a new registry entry); with `--workspace` /
-   * `--cwd` it overrides and persists the selected entry's `defaultPort`.
-   * Absent: the entry's own port (a new one gets the first free from 4500).
+   * 2.1.112 (M31 `3l4ge8xa`, `qglsgonq`): `--port <n>` — never a selector. It
+   * overrides and persists the `defaultPort` of the workspace the rule
+   * selected (a new entry starts with it); another entry's `defaultPort` is
+   * refused `PORT_TAKEN_BY_WORKSPACE`. Absent: the entry's own port (a new one
+   * gets the first free from 4500).
    */
   port?: number;
+  /** 2.1.112 (M31 `m31wsel01`): `--global` — the same as `--workspace default`. */
+  global: boolean;
+  /**
+   * 2.1.112 (M01 `r7ozfsa9`): `--yes` — every start question takes its default
+   * answer, except creating a repository.
+   */
+  yes: boolean;
+  /** 2.1.112 (M01 `r7ozfsa9`): `--init-repo` — the consent to create a git repository without asking. */
+  initRepo: boolean;
   /**
    * 2.1.58: `--cwd <path>` — the workspace HOME directory, resolved against the
    * launch directory; never a project directory, never written by itself (only
@@ -56,7 +73,8 @@ export interface CliArgs {
 
 /**
  * The start flags (M01 sheet `flagi-cli-m01`): `--cwd`, `--workspace`,
- * `--port`, `--host`, `--public-url`, `--mode`, `--no-open`, `--remote-url`.
+ * `--global`, `--port`, `--host`, `--public-url`, `--mode`, `--no-open`,
+ * `--remote-url`, `--yes`, `--init-repo`.
  * They concern the workspace and the process, never a project: there is no
  * flag carrying project configuration and no flag registering a directory as a
  * project — any other argument is not read.
@@ -64,6 +82,9 @@ export interface CliArgs {
 export function parseLaunchArgs(argv: string[], launchDir: string = process.cwd()): CliArgs {
   const args: CliArgs = {
     port: undefined,
+    global: false,
+    yes: false,
+    initRepo: false,
     cwd: undefined,
     launchDir,
     mode: undefined,
@@ -120,6 +141,12 @@ export function parseLaunchArgs(argv: string[], launchDir: string = process.cwd(
       args.publicUrl = a.slice('--public-url='.length);
     } else if (a === '--no-open') {
       args.noOpen = true;
+    } else if (a === '--global') {
+      args.global = true;
+    } else if (a === '--yes') {
+      args.yes = true;
+    } else if (a === '--init-repo') {
+      args.initRepo = true;
     }
   }
   return args;
@@ -142,21 +169,34 @@ export function startPath(ws: Pick<WorkspaceRecord, 'projects' | 'lastOpenedProj
 export type NetworkStep = (entry: StoredWorkspaceRecord) => StoredWorkspaceRecord;
 
 /**
- * 2.1.58 (M31 `ssn335r8`, `m31wsel01`): select the start's workspace by the
- * selection rule and open its view — the ONLY read of a home's
- * `workspace.json` before listen. The entry is selected (or created) from the
- * registry alone, the network flags land on that entry, and only then does
- * `openView` ensure `.claude4spec/.gitignore` and read and validate the file
- * strictly (a `WorkspaceFileError` refuses the start). A refusal of the flag
- * combinations (`WorkspaceSelectionError`) comes before anything is written.
+ * 2.1.58 (M31 `ssn335r8`, `m31wsel01`): open the workspace a resolved
+ * selection names — the ONLY read of a home's `workspace.json` before listen.
+ * The entry is selected (or created) from the registry alone, the network
+ * flags land on that entry, and only then does `openView` ensure
+ * `.claude4spec/.gitignore` and read and validate the file strictly (a
+ * `WorkspaceFileError` refuses the start). A refusal of the flag combinations
+ * (`WorkspaceSelectionError`) comes before anything is written. 2.1.112
+ * (`bzgfftsf`): `registerProject` — the "globally" answer — registers that
+ * project directory into the opened (registry) workspace.
  */
 export function openStartWorkspace(
   registry: WorkspaceRegistry,
   select: WorkspaceSelection,
   network: NetworkStep = (entry) => entry,
+  registerProject?: string,
 ): WorkspaceRecord {
   const entry = network(registry.selectOrCreateEntry(select));
+  const view = registry.openView(entry.name);
+  if (registerProject === undefined) return view;
+  registry.registerProject(view, registerProject, readFileProjectType(registerProject));
   return registry.openView(entry.name);
+}
+
+/** What a start asks with, and the git it runs; the launcher's terminal asker comes in here. */
+export interface StartDeps {
+  /** The start's questions; without them the start cannot ask (`--yes`, `--init-repo` or a refusal). */
+  questions?: StartQuestions;
+  git?: StartRuleDeps['git'];
 }
 
 /** Everything a start does before listen, and the options it then listens with. */
@@ -179,16 +219,30 @@ export interface PreparedStart {
  * UI or in the home's `workspace.json`. The server
  * gets this registry and that view — not a second registry of its own.
  */
-export function prepareStart(
+export async function prepareStart(
   registry: WorkspaceRegistry,
   args: CliArgs,
   network: NetworkStep = (entry) => entry,
-): PreparedStart {
-  const workspace = openStartWorkspace(
+  deps: StartDeps = {},
+): Promise<PreparedStart> {
+  // 2.1.112 (M31 `m31wsel01`): the rule's steps that need git and the start's
+  // questions run first; every question is answered before anything is written.
+  const plan = await resolveStartSelection(
     registry,
-    { name: args.workspace, cwd: args.cwd, port: args.port, mode: args.mode, launchDir: args.launchDir },
-    network,
+    {
+      name: args.workspace,
+      global: args.global,
+      cwd: args.cwd,
+      port: args.port,
+      mode: args.mode,
+      launchDir: args.launchDir,
+    },
+    {
+      questions: deps.questions ?? questionsWithoutTerminal({ yes: args.yes, initRepo: args.initRepo }),
+      ...(deps.git !== undefined ? { git: deps.git } : {}),
+    },
   );
+  const workspace = openStartWorkspace(registry, plan.selection, network, plan.registerProject);
   // ASSUMPTION:dev-0505 — `--mode` for an existing entry is ignored entirely:
   // the process runs in the entry's own mode.
   return {

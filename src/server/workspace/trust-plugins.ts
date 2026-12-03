@@ -113,7 +113,17 @@ export function resolveProjectForDirectory(
   // 2.1.69 (M31 `m31cli01`): a registry-write command does not open the
   // workspace — neither `lastOpened` nor `lastOpenedProject` is stamped, so an
   // idempotent repeat changes nothing in the registry.
-  const ws = registry.selectOrCreate({ port, open: false, ...(opts.mode !== undefined ? { mode: opts.mode } : {}) });
+  // 2.1.112: `--port` no longer selects in the start's rule, so the command
+  // names the entry itself — the one with this port, else a new registry entry
+  // (`default`, `ws-<port>` when that name is taken) seeded with the port.
+  const name =
+    owner?.name ?? (views.some((w) => w.name === 'default') ? `ws-${port}` : 'default');
+  const ws = registry.selectOrCreate({
+    name,
+    port,
+    open: false,
+    ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+  });
   // 2.1.77 (M31 `t97gncju`, rev-0001): the new record carries the copy of the
   // type its config.json holds — a missing copy reads as `spec`, so a `skill`
   // directory registered without it would fail every later activation with

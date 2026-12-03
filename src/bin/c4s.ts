@@ -380,6 +380,20 @@ Server required — for every step:
   \`npx @inharness-ai/claude4spec --cwd\` names the workspace home, not a project).
   An unreadable workspace.json of a registered home → WORKSPACE_FILE_INVALID.
 
+The server bin — \`npx @inharness-ai/claude4spec\` (\`claude4spec\`, no subcommands):
+  In a git repository the bare command founds or opens the workspace whose home
+  is that repository (its root, or the workspace.json a walk-up finds); in a
+  directory without git it first asks whether to create a repository. Questions
+  are asked only in an interactive terminal, before the server listens.
+  --global                open the global workspace (= --workspace default)
+  --cwd <dir>             found or open the workspace whose home is <dir> (a home, never a project)
+  --workspace <name>      open the registry workspace <name>
+  --port <n>              the port of the selected workspace, persisted on it (never a selector)
+  --yes                   start without questions — every default answer, except creating a repository
+  --init-repo             consent to create a git repository without asking
+  Refusals: TTY_REQUIRED (a question, no terminal, no --yes), GIT_REPO_REQUIRED
+  (no repository and no consent), GIT_IDENTITY_MISSING (--yes, git has no identity).
+
 Global flags:
   (home-write commands — they write under the home their own flag names — refuse
    --project, --workspace and --server with INVALID_ARGS)

@@ -26,7 +26,12 @@
 npx @inharness-ai/claude4spec
 ```
 
-Launches the editor on `http://localhost:3000` and creates a `.claude4spec/` directory (config + SQLite store) in the current working directory.
+Run it in a git repository: it founds or opens the workspace whose home is the repository root (`.claude4spec/workspace.json`), and in a directory without git it first asks whether to create a repository. Git is not optional: the server needs the `git` binary and every project lives in a repository, local or with a remote.
+
+- `--global` opens the global workspace instead.
+- `--cwd <dir>` founds or opens a workspace whose home is `<dir>`.
+- `--yes` starts without questions (each default answer); consent to create a repository is the separate `--init-repo`.
+- Without an interactive terminal a start that needs an answer stops with `TTY_REQUIRED` — pass `--yes` (and `--init-repo` where there is no repository yet).
 
 Global install:
 
@@ -46,7 +51,7 @@ claude4spec
 
 | Command       | Purpose                                                                        |
 | ------------- | ------------------------------------------------------------------------------ |
-| `claude4spec` | Launch the editor on `http://localhost:3000`.                                  |
+| `claude4spec` | Found or open the workspace of this repository and launch the editor.        |
 | `c4s`         | Read specification entities from the terminal (e.g. `c4s endpoint <slug>`).    |
 | `c4s-mcp`     | MCP server exposing entities to MCP-aware clients (Cursor, Windsurf, others).  |
 

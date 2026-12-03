@@ -14,11 +14,9 @@ import { findSlotIdForCwd, listSlotIds, readSlotMarker, writeSlotMarker } from '
 import { withAdvisoryLock, writeJsonAtomic } from './advisory-lock.js';
 import {
   ensureHomeDescription,
-  findWorkspaceHomeUp,
   firstFreePort,
   homeEntryName,
   isProjectDirectory,
-  repositoryHintFor,
   WorkspaceSelectionError,
   type WorkspaceSelection,
 } from './start-selection.js';
@@ -397,6 +395,15 @@ export class WorkspaceRegistry {
     return stored ? this.compose(stored) : null;
   }
 
+  /**
+   * 2.1.112: the stored entries as the registry file holds them — no view is
+   * composed, so no home's `workspace.json` is read. The start's rule matches
+   * project directories and nested homes against these before it selects.
+   */
+  listStoredEntries(): StoredWorkspaceRecord[] {
+    return this.read().workspaces.map((w) => ({ ...w }));
+  }
+
   findByPort(port: number): WorkspaceRecord | null {
     const stored = this.read().workspaces.find((w) => w.defaultPort === port);
     return stored ? this.compose(stored) : null;
@@ -515,48 +522,54 @@ export class WorkspaceRegistry {
   }
 
   /**
-   * 2.1.58 (M31 `m31wsel01`, flag combinations `qglsgonq`): the start's
-   * workspace selection rule, first match wins —
+   * 2.1.112 (M31 `m31wsel01`, flag combinations `qglsgonq`): the start's
+   * workspace selection rule as it lands in the registry, first match wins —
    *  1. `--workspace <name>` selects (or creates a registry entry of) that name;
-   *     with `--cwd` the combination table decides;
+   *     `--global` is `--workspace default`, refused (`GLOBAL_FLAG_CONFLICT`)
+   *     together with `--workspace` or `--cwd`; `--workspace` with `--cwd`
+   *     goes by the combination table;
    *  2. `--cwd <dir>` names the workspace HOME: `$HOME` → `default`; the `home`
    *     of an entry → that entry; otherwise a new entry with that home (the
    *     directory created when absent), named by `--workspace` or the directory
    *     name (`-2`, `-3`… on a collision); a project directory is refused
-   *     (`CWD_IS_PROJECT`), a directory inside another home too (`CWD_INSIDE_HOME`);
-   *  3. `--port <n>` alone selects the entry with that `defaultPort`, or creates
-   *     a registry entry (`default`, else `ws-<port>`);
-   *  4. the bare command only: the walk-up from the launch directory to the
-   *     first `.claude4spec/workspace.json` selects the entry with that home,
-   *     created as in 2 when there is none;
-   *  5. otherwise the sole entry, else `default`, else the most recently opened
-   *     — homes whose directory is gone are skipped in 4–5; with no candidate
-   *     left, a new registry entry `default` (`ws-<port>` when a skipped entry
-   *     holds that name — the first free port whose `ws-<port>` name is free
-   *     too). No path creates a second entry with a taken name.
+   *     (`CWD_IS_PROJECT`), a directory under another entry's home or under the
+   *     workspace the walk-up to the repository root found too (`CWD_INSIDE_HOME`);
+   *  3–5. a bare command arrives resolved (`start-rule.ts`): either as a name
+   *     (the registry workspace its project is in, `default` for "globally") or
+   *     as `home` — the walk-up's workspace or the place a new one is founded
+   *     in — whose entry is selected, or created with its description.
    *
-   * With `--workspace` or `--cwd`, `--port` overrides and persists the selected
-   * entry's `defaultPort`; a port that is another entry's `defaultPort` is
-   * refused (`PORT_TAKEN_BY_WORKSPACE`). A new entry without `--port` gets the
-   * first free port from 4500 among the entries; `--mode` seeds a new entry
-   * only. Every refusal is raised before anything is written.
+   * `--port` never selects (2.1.112): it overrides and persists the selected
+   * entry's `defaultPort`, or seeds a new entry's; a port that is another
+   * entry's `defaultPort` is refused (`PORT_TAKEN_BY_WORKSPACE`). A new entry
+   * without `--port` gets the first free port from 4500 among the entries;
+   * `--mode` seeds a new entry only. `lastOpened` is never read here — it only
+   * orders `c4s list-workspaces`. A selection with no selector at all is a
+   * caller's error (no silent guess). Every refusal is raised before anything
+   * is written.
    *
    * The stored entry only, so no `workspace.json` is read: the start
    * (`openStartWorkspace` in `src/bin/launch.ts`) leaves the single eager read
    * of the home file to `openView`, after `.gitignore` is ensured.
    */
   selectOrCreateEntry(sel: WorkspaceSelection = {}): StoredWorkspaceRecord {
-    if (sel.name != null) assertValidWorkspaceName(sel.name);
+    if (sel.global === true && (sel.name != null || sel.cwd !== undefined)) {
+      const other = sel.name != null ? `--workspace ${sel.name}` : `--cwd ${sel.cwd}`;
+      throw new WorkspaceSelectionError(
+        'GLOBAL_FLAG_CONFLICT',
+        `--global selects workspace '${DEFAULT_WORKSPACE_NAME}' and cannot be combined with ${other}`,
+        `drop --global, or drop ${sel.name != null ? '--workspace' : '--cwd'}`,
+      );
+    }
+    const name = sel.global === true ? DEFAULT_WORKSPACE_NAME : (sel.name ?? undefined);
+    if (name !== undefined) assertValidWorkspaceName(name);
     const userHome = path.resolve(sel.userHome ?? os.homedir());
-    const bare = sel.name == null && sel.cwd === undefined && sel.port == null;
-    const homeDir =
-      sel.cwd !== undefined
-        ? path.resolve(sel.cwd)
-        : bare && sel.launchDir !== undefined
-          ? (findWorkspaceHomeUp(sel.launchDir) ?? undefined)
-          : undefined;
-    // `--port` is an override only when `--workspace` / `--cwd` select the entry.
-    const override = sel.name != null || sel.cwd !== undefined ? sel.port : undefined;
+    const cwdDir = sel.cwd !== undefined ? path.resolve(sel.cwd) : undefined;
+    const resolvedHome = cwdDir === undefined && sel.home !== undefined ? path.resolve(sel.home) : undefined;
+    if (cwdDir === undefined && resolvedHome === undefined && name === undefined) {
+      throw new Error('no workspace selector: pass --workspace, --global or --cwd, or resolve a bare start first');
+    }
+    const override = sel.port ?? undefined;
     const opens = sel.open !== false;
     return this.withLock((data) => {
       const assertPortFree = (port: number, self: string | null) => assertPortFreeIn(data, port, self);
@@ -581,43 +594,17 @@ export class WorkspaceRegistry {
         return rec;
       };
 
-      let ws: StoredWorkspaceRecord | undefined;
-      if (homeDir !== undefined) {
-        const found = this.entryForHome(data, homeDir, sel.name, userHome);
+      let ws: StoredWorkspaceRecord;
+      if (cwdDir !== undefined) {
+        const found = this.entryForHome(data, cwdDir, name, userHome, sel.enclosingHome);
         ws = 'existing' in found ? found.existing : create(found.name, override, found.home);
-      } else if (sel.name != null) {
-        ws = data.workspaces.find((w) => w.name === sel.name) ?? create(sel.name, override);
-      } else if (sel.port != null) {
-        ws = data.workspaces.find((w) => w.defaultPort === sel.port);
-        if (!ws) {
-          const name = data.workspaces.some((w) => w.name === DEFAULT_WORKSPACE_NAME)
-            ? `ws-${sel.port}`
-            : DEFAULT_WORKSPACE_NAME;
-          ws = create(name, sel.port);
-        }
-      } else {
-        // Step 5: reuse the obvious workspace instead of proliferating; a home
-        // whose directory is gone is no candidate.
-        const candidates = data.workspaces.filter((w) => w.home === undefined || fs.existsSync(w.home));
+      } else if (resolvedHome !== undefined) {
+        // Steps 3 and 5: open the workspace of this home, or found it.
         ws =
-          candidates.length === 1
-            ? candidates[0]
-            : (candidates.find((w) => w.name === DEFAULT_WORKSPACE_NAME) ?? byLastOpenedDesc(candidates)[0]);
-        if (!ws) {
-          // No candidate: a new registry workspace, named `default` — or, when the
-          // skipped entries hold that name, `ws-<port>` as in step 3, on the first
-          // free port whose `ws-<port>` name is free too (an entry may keep such a
-          // name after moving to another port).
-          // ASSUMPTION:dev-0507 — the skipped `default` is never reused or replaced.
-          const nameTaken = (n: string) => data.workspaces.some((w) => w.name === n);
-          let port = firstFreePort(data.workspaces, DEFAULT_WORKSPACE_PORT);
-          if (nameTaken(DEFAULT_WORKSPACE_NAME)) {
-            while (nameTaken(`ws-${port}`)) port = firstFreePort(data.workspaces, port + 1);
-            ws = create(`ws-${port}`, port);
-          } else {
-            ws = create(DEFAULT_WORKSPACE_NAME, port);
-          }
-        }
+          data.workspaces.find((w) => w.home !== undefined && path.resolve(w.home) === resolvedHome) ??
+          create(homeEntryName(resolvedHome, new Set(data.workspaces.map((w) => w.name))), override, resolvedHome);
+      } else {
+        ws = data.workspaces.find((w) => w.name === name) ?? create(name!, override);
       }
       if (override !== undefined && ws.defaultPort !== override) {
         assertPortFree(override, ws.name);
@@ -638,6 +625,7 @@ export class WorkspaceRegistry {
     dir: string,
     name: string | undefined,
     userHome: string,
+    walkedUpHome?: string,
   ): { existing: StoredWorkspaceRecord } | { name: string; home?: string } {
     const byName = (n: string) => data.workspaces.find((w) => w.name === n);
     if (dir === userHome) {
@@ -678,20 +666,26 @@ export class WorkspaceRegistry {
     } else if (owner) {
       return { existing: owner };
     }
-    const enclosing = data.workspaces.find((w) => w.home !== undefined && isPathWithin(w.home, dir));
     if (isProjectDirectory(dir)) {
-      const hint = repositoryHintFor(dir, enclosing?.home);
       throw new WorkspaceSelectionError(
         'CWD_IS_PROJECT',
         `${dir} is a project directory (it has .claude4spec/config.json) — a workspace home is not a project`,
-        `pass the repository directory instead: --cwd ${hint}`,
+        `start claude4spec without flags in ${dir}, or pass --global`,
       );
     }
+    const enclosing = data.workspaces.find((w) => w.home !== undefined && isPathWithin(w.home, dir));
     if (enclosing) {
       throw new WorkspaceSelectionError(
         'CWD_INSIDE_HOME',
         `${dir} lies inside the home of workspace '${enclosing.name}' (${enclosing.home})`,
         `pass --cwd ${enclosing.home}`,
+      );
+    }
+    if (walkedUpHome !== undefined && path.resolve(walkedUpHome) !== dir) {
+      throw new WorkspaceSelectionError(
+        'CWD_INSIDE_HOME',
+        `${dir} lies inside the workspace whose description is ${workspaceFilePath(walkedUpHome)}`,
+        `pass --cwd ${walkedUpHome}`,
       );
     }
     return { name: name ?? homeEntryName(dir, new Set(data.workspaces.map((w) => w.name))), home: dir };

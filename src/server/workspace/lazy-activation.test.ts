@@ -351,7 +351,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
 
       // The start of the workspace listing this very directory is not refused…
       const project = registry.registerProject(view(), cwd);
-      const prepared = prepareStart(registry, parseLaunchArgs(['--workspace', 'default'], tmp));
+      const prepared = await prepareStart(registry, parseLaunchArgs(['--workspace', 'default'], tmp));
       expect(prepared.workspace.projects.some((p) => p.id === project.id), name).toBe(true);
       // …the project's build is: its background build fails with the field's name as the cause…
       const built: string[] = [];
@@ -380,9 +380,9 @@ describe('M01 lazy project activation (2.1.58)', () => {
     const brokenProject = registry.registerProject(ws, broken);
     const fineProject = registry.registerProject(ws, fine);
 
-    // Both starts — by name and the bare one — prepare without touching the project.
-    expect(() => prepareStart(registry, parseLaunchArgs(['--workspace', 'default'], tmp))).not.toThrow();
-    const prepared = prepareStart(registry, parseLaunchArgs([], tmp));
+    // Both starts — by name and by --global — prepare without touching the project.
+    await expect(prepareStart(registry, parseLaunchArgs(['--workspace', 'default'], tmp))).resolves.toBeDefined();
+    const prepared = await prepareStart(registry, parseLaunchArgs(['--global'], tmp));
     expect(prepared.workspace.projects.map((p) => p.id)).toEqual([brokenProject.id, fineProject.id]);
     expect(fs.readFileSync(configPath(broken), 'utf8')).toBe('{ "name": ');
 
@@ -425,13 +425,15 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(fs.readFileSync(configPath(cwd), 'utf8')).toBe(text);
   });
 
-  it('[ac:ac-npx-inharness-ai-claude4spec-gola-ko] the bare command builds no project before listen — no .claude4spec/, config, db slot or pages/ in the CWD, nor for a project of the workspace', () => {
+  it('[ac:ac-npx-inharness-ai-claude4spec-gola-ko] the start builds no project before listen — no .claude4spec/, config, db slot or pages/ in the CWD, nor for a project of the workspace', async () => {
     const cwd = dirOf('bare-cwd');
     const listedDir = dirOf('listed');
     const listed = registry.registerProject(ws, listedDir);
 
-    const args = parseLaunchArgs([], cwd);
-    const prepared = prepareStart(registry, args);
+    // 2.1.112: a bare command founds a workspace in a repository; the global
+    // workspace is opened with --global.
+    const args = parseLaunchArgs(['--global'], cwd);
+    const prepared = await prepareStart(registry, args);
 
     expect(prepared.workspace.name).toBe('default');
     expect(fs.readdirSync(cwd)).toEqual([]);
@@ -472,12 +474,12 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(activateProject.length).toBe(3);
   });
 
-  it('[section:85hp4f2v] the start writes nothing into a project of the workspace; its first activation gives it a config file of defaults, and the index lives in the workspace slot', () => {
+  it('[section:85hp4f2v] the start writes nothing into a project of the workspace; its first activation gives it a config file of defaults, and the index lives in the workspace slot', async () => {
     // 2.1.60 (M01 `dsh8ezbz` step 1): the directory exists — one that does not
     // is refused by the activation, never created.
     const cwd = dirOf('goal');
     const project = registry.registerProject(ws, cwd);
-    const prepared = prepareStart(registry, parseLaunchArgs(['--workspace', 'default'], tmp));
+    const prepared = await prepareStart(registry, parseLaunchArgs(['--workspace', 'default'], tmp));
     expect(fs.readdirSync(cwd)).toEqual([]);
 
     const activation = activateProject(registry, prepared.workspace, project);
@@ -488,14 +490,14 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(filesUnder(cwd).filter((f) => f.includes('sqlite'))).toEqual([]);
   });
 
-  it('[section:7yzhxgmw] a workspace home is not a project, and the bare command does not register the CWD', () => {
+  it('[section:7yzhxgmw] a workspace home is not a project, and the start does not register the CWD', async () => {
     const home = dirOf('home-dir');
     fs.mkdirSync(path.join(home, '.claude4spec'), { recursive: true });
     fs.writeFileSync(workspaceFilePath(home), JSON.stringify({ projects: [], plugins: [] }));
     expect(() => activateProjectDir(registry, ws, home)).toThrow(WorkspaceHomeNotProjectError);
 
     const plain = dirOf('plain');
-    prepareStart(registry, parseLaunchArgs([], plain));
+    await prepareStart(registry, parseLaunchArgs(['--global'], plain));
     expect(view().projects).toEqual([]);
     expect(fs.readdirSync(plain)).toEqual([]);
   });
@@ -524,7 +526,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(activation.config.agent.disableDirectFilesystemAccess).toBe(true);
   });
 
-  it('[section:3ebblo1q] precedence is the file, then the default; no start flag is a project value — --remote-url is a process value never written to a file', () => {
+  it('[section:3ebblo1q] precedence is the file, then the default; no start flag is a project value — --remote-url is a process value never written to a file', async () => {
     // File > default.
     const cwd = dirOf('precedence');
     writeRawConfig(cwd, JSON.stringify({ $schemaVersion: 4, name: 'From File', roots: [BASE_ROOT] }));
@@ -533,14 +535,14 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(fromFile.config.language).toBeNull();
 
     // The command line carries no project value.
-    const args = parseLaunchArgs(['--name', 'Flag Name', '--pages', 'docs', '--remote-url', 'https://staging.example'], tmp);
+    const args = parseLaunchArgs(['--global', '--name', 'Flag Name', '--pages', 'docs', '--remote-url', 'https://staging.example'], tmp);
     expect(Object.keys(args)).not.toContain('name');
     expect(Object.keys(args)).not.toContain('pagesDir');
     expect(Object.values(args)).not.toContain('Flag Name');
     expect(Object.values(args)).not.toContain('docs');
 
     // --remote-url reaches the server for the process (every project), not a file.
-    const prepared = prepareStart(registry, args);
+    const prepared = await prepareStart(registry, args);
     expect(prepared.workspace.projects).toEqual([]);
     expect(prepared.options.remoteApiUrl).toBe('https://staging.example');
     const fresh = dirOf('remote-fresh');

@@ -9,6 +9,7 @@ import {
 import { effectivePublicUrl } from '../core/workspace/network.js';
 import type { StoredWorkspaceRecord } from '../server/workspace/types.js';
 import { WorkspaceSelectionError } from '../server/workspace/start-selection.js';
+import { StartCancelledError } from '../server/workspace/start-rule.js';
 import {
   parseLaunchArgs,
   prepareStart,
@@ -17,6 +18,7 @@ import {
   type CliArgs,
   type PreparedStart,
 } from './launch.js';
+import { hasInteractiveTerminal, startQuestions, terminalPromptIO } from './start-prompts.js';
 
 function openBrowser(url: string): void {
   const { platform } = process;
@@ -80,15 +82,28 @@ function withNetwork(entry: StoredWorkspaceRecord): StoredWorkspaceRecord {
   return next;
 }
 
-// Everything before listen — the workspace selection rule (a refused flag
-// combination exits here, before anything is written) and the single eager
-// read of a home's workspace.json (after its .gitignore). No project is
-// registered, activated or built before listen: each activates on its first
-// request. startServer gets this registry and its view.
+// Everything before listen — the workspace selection rule with its questions
+// (a refused flag combination or a refused / cancelled question exits here,
+// before anything is written), founding a workspace in the repository, and the
+// single eager read of a home's workspace.json (after its .gitignore). No
+// project is activated or built before listen: each builds in the background.
+// startServer gets this registry and its view.
+// 2.1.112 (M01 `r7ozfsa9`): the questions are asked only in an interactive
+// terminal; --yes takes their defaults, --init-repo consents to a repository,
+// and without a terminal a question refuses the start (TTY_REQUIRED).
+const interactive = hasInteractiveTerminal();
+const promptIO = interactive && !args.yes ? terminalPromptIO() : undefined;
 let prepared: PreparedStart;
 try {
-  prepared = prepareStart(registry, args, withNetwork);
+  prepared = await prepareStart(registry, args, withNetwork, {
+    questions: startQuestions({ yes: args.yes, initRepo: args.initRepo, interactive }, promptIO),
+  });
 } catch (err) {
+  promptIO?.close();
+  if (err instanceof StartCancelledError) {
+    console.error(`  ${err.message}`);
+    process.exit(1);
+  }
   // ASSUMPTION:dev-0506 — a refused combination prints `<CODE> — <message>`
   // and `hint: …`, and exits 1.
   if (err instanceof WorkspaceSelectionError) {
@@ -98,6 +113,7 @@ try {
   }
   failToStart(err);
 }
+promptIO?.close();
 const { workspace } = prepared;
 
 startServer(prepared.options)

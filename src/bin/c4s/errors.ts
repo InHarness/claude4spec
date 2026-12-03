@@ -74,6 +74,15 @@ export type CliErrorCode =
   | 'CWD_INSIDE_HOME'
   | 'WORKSPACE_HOME_MISMATCH'
   | 'PORT_TAKEN_BY_WORKSPACE'
+  // 2.1.112 (M31 `m31wsel01`, `qglsgonq`) — the start's selection rule refusals
+  // carried by the same `WorkspaceSelectionError` the registry-write commands map.
+  | 'GLOBAL_FLAG_CONFLICT'
+  | 'HOME_DIR_NOT_ALLOWED'
+  | 'WORKSPACE_NESTED'
+  | 'AMBIGUOUS_WORKSPACE'
+  | 'TTY_REQUIRED'
+  | 'GIT_REPO_REQUIRED'
+  | 'GIT_IDENTITY_MISSING'
   // M33 phase 3 — `c4s plugins doctor` exits with this when a pool package was
   // built against an incompatible MAJOR Host API (the only non-zero plugins exit).
   | 'HOST_API_INCOMPATIBLE'

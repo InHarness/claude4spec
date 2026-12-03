@@ -227,7 +227,7 @@ describe('c4s register-home', () => {
     await run(['register-home', '--cwd', home, '--port', '4650']);
     const registered = entries();
 
-    const prepared = prepareStart(new WorkspaceRegistry(registryHome), parseLaunchArgs(['--cwd', home, '--port', '4650'], tmp));
+    const prepared = await prepareStart(new WorkspaceRegistry(registryHome), parseLaunchArgs(['--cwd', home, '--port', '4650'], tmp));
 
     expect(prepared.workspace.name).toBe('team-repo');
     expect(prepared.workspace.home).toBe(home);
