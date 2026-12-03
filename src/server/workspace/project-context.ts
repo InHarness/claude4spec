@@ -6,7 +6,6 @@ import {
   configMigrationPending,
   migrateConfigToV4,
   normalizeCodeConfig,
-  normalizeImplementationConfig,
   normalizeSkillConfig,
   readConfig,
   validateRootDirs,
@@ -145,19 +144,11 @@ import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/work
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
-import { implementationsRoot, type ImplementationsRoot } from '../implementations/implementation-file.js';
+import { registerBriefImplementationSpec } from '../implementations/brief-spec.js';
+import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
+import { implementationsRoot, type ImplementationsRoot } from '../implementations/implementations-root.js';
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
-import {
-  IMPLEMENTATION_LOOP_LOCKS,
-  finalReport,
-  implementationState,
-  specProjectPort,
-  startImplementation,
-  type ImplementationState,
-  type StartImplementationInput,
-  type StartImplementationResult,
-} from '../implementations/implementation-loop.js';
-import type { ImplementationFile, ImplementationReport, ImplementationRunRow } from '../../shared/implementations.js';
+import type { ImplementationRunRow } from '../../shared/implementations.js';
 import { implementationsRouter } from '../routes/implementations.js';
 import { workflowRunsRouter } from '../routes/workflow-runs.js';
 import { startWorkflowRun } from '../workflows/loop.js';
@@ -451,20 +442,16 @@ export interface ProjectContext {
    */
   openThreadAndRunTurn?: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
   /**
-   * 2.1.103 (M65 `ao0op0lo`) — the brief implementation loop of this Codebase
-   * project: `start` orders a start, a resume or a resume with an answer and
-   * returns before the loop's first step (the refusals are thrown); `state`
-   * is the implementation's state as seen from outside. Present only where M65
-   * is mounted (`code-write`). The API router and `c4s implement` call it.
+   * 2.1.103 (M65) — the module's own surface of this Codebase project, present
+   * only where M65 is mounted (`code-write`). 2.1.115: the brief implementation
+   * is a run of the workflow `brief-implementation` in the M66 engine; the
+   * module's own loop is gone, so this is only what the router
+   * `/api/implementations` reads until that surface is removed.
    */
-  implementationLoop?: {
+  implementationsSurface?: {
     codeRoot: string;
     /** 2.1.107 (M65 `on2dufms`) — the root of the `implementations` kind, resolved from the registry by kind. */
     implementations: ImplementationsRoot;
-    start: (input: StartImplementationInput) => Promise<StartImplementationResult>;
-    state: (file: ImplementationFile) => ImplementationState;
-    /** 2.1.109 (M65 `y5fht61t`) — the final report of an implementation that is not running. */
-    report: (file: ImplementationFile, state: Exclude<ImplementationState, 'running'>, shas: ReadonlyMap<string, string>) => ImplementationReport;
     /**
      * 2.1.109 (M65 `4e4yjrq8`, endpoint `get-api-implementations`) — the Runs
      * implementing briefs of this project, from the Runs registry, each with the
@@ -1978,6 +1965,14 @@ async function buildInner(
         })()
       : undefined;
   /**
+   * 2.1.115 (M65 `kr027fcn`, `5zaq4wxl`): the workflow `brief-implementation`
+   * reaches the brief's specification project (the brief's window, the plan
+   * validator's reads, the deviation patches and the brief's mark) through
+   * this project's consented reads (M64) — registered by the project
+   * directory, where the engine's start context finds it.
+   */
+  if (mounted('M65') && specProjectReads) registerBriefImplementationSpec(cwd, briefImplementationSpec(specProjectReads));
+  /**
    * M66 (`8icfbtzp`): the `workflow-tools` factory — one fresh server per query,
    * built from the workflow sub-thread's `workflow_step_pin`. The run file is
    * read from the root of the `workflow-runs` kind, resolved from the registry
@@ -2136,33 +2131,19 @@ async function buildInner(
     projectId,
   });
   /**
-   * 2.1.103 (M65 `ao0op0lo`): the loop of this Codebase project — only where
-   * M65 is mounted (`code-write`). Built here, before the routes, because the
-   * router `/implementations` (M65 `yll3aauz`) and the context field share it.
+   * 2.1.103 (M65): the module's own surface of this Codebase project — only
+   * where M65 is mounted (`code-write`). 2.1.115: no loop of the module any
+   * more (the workflow `brief-implementation` implements a brief); the router
+   * `/implementations` (M65 `yll3aauz`) only reads, until it is removed.
    */
   // The final states of this project's brief Runs, kept across list reads: a
   // finished Run is never asked about again (M65 `4e4yjrq8`).
   const implementationRunFinalStates = new Map<string, ImplementationRunState>();
-  const implementationLoop: ProjectContext['implementationLoop'] =
+  const implementationsSurface: ProjectContext['implementationsSurface'] =
     implementationTools && specProjectReads
       ? {
           codeRoot: implementationTools.codeRoot,
           implementations: implementationTools.implementations,
-          start: (input: StartImplementationInput) =>
-            startImplementation(
-              {
-                projectId,
-                codeRoot: implementationTools.codeRoot,
-                implementations: implementationTools.implementations,
-                runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
-                spec: specProjectPort(specProjectReads),
-                defaults: () => normalizeImplementationConfig(readConfig(cwd)),
-                log: (message, err) => console.warn(`[implementation] ${message}`, err ?? ''),
-              },
-              input,
-            ),
-          state: (file: ImplementationFile) => implementationState(file, projectId, IMPLEMENTATION_LOOP_LOCKS),
-          report: (file, state, shas) => finalReport(projectId, file, state, shas),
           // 2.1.109 (M65 `4e4yjrq8`): the Runs of this project's briefs, read in
           // process — the registry and `get_run`, never the REST channel.
           ...(runSources && runRemoteDeps
@@ -2309,7 +2290,7 @@ async function buildInner(
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
   // — the module's own router, only where M65 is mounted (`code-write`).
-  if (implementationLoop) router.use('/implementations', implementationsRouter(implementationLoop));
+  if (implementationsSurface) router.use('/implementations', implementationsRouter(implementationsSurface));
   // 2.1.113 (M66 `zr4pu38c`): `/api/workflow-runs` — the module's own router,
   // where the registry holds a root of the `workflow-runs` kind (resolved by kind).
   if (workflowRunsRootOfProject) {
@@ -2888,7 +2869,7 @@ async function buildInner(
     // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
     // 2.1.103 (M65): the loop over the `sources` root, its role turns on this context's server turn.
-    ...(implementationLoop ? { implementationLoop } : {}),
+    ...(implementationsSurface ? { implementationsSurface } : {}),
     runProject: { projectId, git: gitService },
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),

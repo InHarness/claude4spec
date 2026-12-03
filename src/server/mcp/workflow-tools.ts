@@ -241,10 +241,10 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
           .passthrough()
           .describe('Draft result, in the same shape you would pass to submit_result.'),
       },
-      guarded('validate_result', (args) => {
+      guarded('validate_result', async (args) => {
         const reg = registered(ctx);
         if (!reg) throw noLoop();
-        return { problems: validateWorkflowResultDraft(reg.key, args.result, results) };
+        return { problems: await validateWorkflowResultDraft(reg.key, args.result, results) };
       }),
       READ_HINTS,
     ),

@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { unitDiff } from './unit-diff.js';
-import { implementationAbsPath, implementationsRoot, type ImplementationsRoot } from './implementation-file.js';
+import { implementationAbsPath, implementationsRoot, type ImplementationsRoot } from './implementations-root.js';
 import { RootRegistry } from '../roots/registry.js';
 
 /** The `implementations` root of a `code-write` project at `projectDir`, resolved from the registry by kind. */

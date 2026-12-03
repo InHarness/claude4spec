@@ -27,10 +27,8 @@ import {
   implementationRelPath,
   implementationsRoot,
   readImplementationFile,
-  serializeImplementationFile,
-  writeImplementationFile,
   type ImplementationsRoot,
-} from '../implementations/implementation-file.js';
+} from '../implementations/implementations-root.js';
 import { RootRegistry } from '../roots/registry.js';
 import {
   SpecProjectReadError,
@@ -52,6 +50,22 @@ vi.mock('../code-spec-projects/spec-project-reads.js', async (importOriginal) =>
 });
 
 const READ_HINTS = { readOnlyHint: true, destructiveHint: null, idempotentHint: true, openWorldHint: null };
+
+/**
+ * 2.1.115: the module no longer writes implementation files (the workflow
+ * `brief-implementation` keeps the engine's run file); the tests lay the
+ * fixture file down themselves.
+ */
+function serializeImplementationFile(file: ImplementationFile): string {
+  return `${JSON.stringify(file, null, 2)}\n`;
+}
+
+function writeImplementationFile(root: ImplementationsRoot, file: ImplementationFile): string {
+  const abs = implementationAbsPath(root, file.id);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, serializeImplementationFile(file), 'utf8');
+  return abs;
+}
 
 /** mcp-tool `implementation-tools-*`, verbatim from the records at 2.1.103 (2.1.106 where the record changed). */
 const RECORDS: Record<string, WriteToolRecord> = {

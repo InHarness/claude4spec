@@ -22,7 +22,8 @@ import type { GitService } from '../services/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { RawDelta, SpecSnapshot } from '../../shared/entities.js';
 import { SpecProjectReadError, type SpecProjectReadSource, type SpecProjectReadsDeps } from './spec-project-reads.js';
-import { PATCH_CREATED_BY, specProjectPort } from '../implementations/implementation-loop.js';
+import { BRIEF_PATCH_CREATED_BY as PATCH_CREATED_BY } from '../implementations/brief-spec.js';
+import { briefImplementationSpec as specProjectPort } from '../implementations/brief-spec-reads.js';
 
 /**
  * 2.1.95 — M64 `ygpbjnpf`, `2okosg8t`, `nom564wa`, `x55i1srr`: the three reads
@@ -626,7 +627,7 @@ describe('M64 — the reads of the code project\'s agent have no effects (2.1.95
   });
 });
 
-describe('M65 — the loop reads and writes the brief project through the M64 gate (2.1.103, m65-requires-m21, m65-requires-m23)', () => {
+describe('M65 — the workflow brief-implementation reads and writes the brief project through the M64 gate (2.1.115, m65-requires-m21, m65-requires-m23)', () => {
   const ref = { projectId: 'spec-a', path: 'v1-to-v2.md', fromRelease: 'v1', toRelease: 'v2' };
 
   it('[section:q1eqh2kp] create-patch and mark-brief-implemented are called in the brief project, confirmed on this machine; unconfirmed, nothing is written', async () => {

@@ -15,6 +15,12 @@
  *    (at the brief's `toRelease`, through a {@link PlanReadResolver});
  *  - at least one portion per unit;
  *  - the reading of a portion within the `packetKB` threshold ({@link PACKET_KB}).
+ *
+ * 2.1.115 (M65 `yh3s05bw`): the validator is the `Walidator planu` of the
+ * workflow `brief-implementation` (`./workflow.ts`). It is split in two: the
+ * synchronous {@link checkPlanDraftShape} (the planner's `Schemat wyniku`) and
+ * the asynchronous {@link checkPlanReads} (the reads of the brief's project),
+ * which the engine runs over the planner's result in the same turn.
  */
 import type { ImplementationRead } from '../../shared/implementations.js';
 
@@ -25,6 +31,20 @@ import type { ImplementationRead } from '../../shared/implementations.js';
  * but not its value; 64 KB is the value used here.
  */
 export const PACKET_KB = 64;
+
+/**
+ * 2.1.115 (M65 `yh3s05bw`) — `Walidator planu` of the workflow
+ * `brief-implementation`, one sentence per rule, as the declaration lists them.
+ */
+export const PLAN_VALIDATOR_RULES: readonly string[] = [
+  'wynik planera pasuje do jego schematu wyniku',
+  'identyfikatory fal, unitów i porcji są unikalne',
+  'zależności `dependsOn` nie tworzą cyklu',
+  'unit zależy wyłącznie od unitów wcześniejszych w kolejności fal',
+  'każda strona, sekcja i encja z `read` istnieje w projekcie briefu',
+  'każdy unit ma co najmniej jedną porcję',
+  'lektura każdej porcji mieści się w progu `packetKB`, stałej paczki',
+];
 
 /** One problem of a draft: where in the draft (`waves[0].units[1].portions`) and what. */
 export interface PlanProblem {
@@ -85,6 +105,25 @@ function bareAnchor(s: string): string {
  * problem of the draft.
  */
 export async function validatePlanDraft(draft: unknown, resolver: PlanReadResolver): Promise<PlanValidation> {
+  const shape = checkPlanDraftShape(draft);
+  if (!shape.waves) return { problems: shape.problems };
+  const problems = [...shape.problems, ...(await checkPlanReads(shape.waves, resolver))];
+  return problems.length === 0 ? { problems, waves: shape.waves } : { problems };
+}
+
+/** The draft path of a typed unit (`waves[0].units[1]`), so problems name the draft's own indexes. */
+const UNIT_DRAFT_PATHS = new WeakMap<PlanDraftUnit, string>();
+
+/**
+ * 2.1.115 (M65 `yh3s05bw`) — the part of the plan validator that needs no
+ * read: the schema of the planner's result, unique ids of waves, units and the
+ * portions of a unit, `dependsOn` known, acyclic and pointing only backward in
+ * wave order, and at least one portion per unit. Synchronous, so the planner
+ * role's `Schemat wyniku` check of the engine can run it. `waves` is present
+ * whenever the draft is typed enough to check its reads (it is the draft's
+ * typed form even when `problems` is not empty).
+ */
+export function checkPlanDraftShape(draft: unknown): { problems: PlanProblem[]; waves?: PlanDraftWave[] } {
   const problems: PlanProblem[] = [];
   const add = (path: string, message: string) => problems.push({ path, message });
 
@@ -122,6 +161,7 @@ export async function validatePlanDraft(draft: unknown, resolver: PlanReadResolv
         if (!u) return;
         if (unitAt.has(u.id)) add(`${wp}.units[${ui}].id`, `duplicate unit id '${u.id}'`);
         else unitAt.set(u.id, { wave: wi, path: `${wp}.units[${ui}]` });
+        UNIT_DRAFT_PATHS.set(u, `${wp}.units[${ui}]`);
         units.push(u);
       });
     }
@@ -148,12 +188,27 @@ export async function validatePlanDraft(draft: unknown, resolver: PlanReadResolv
     const at = unitAt.get(cycle[0]!);
     add(`${at?.path ?? 'waves'}.dependsOn`, `dependency cycle: ${[...cycle, cycle[0]].join(' → ')}`);
   }
+  return { problems, waves };
+}
 
-  // read: existence in the brief's project, and the size of a portion's reading.
-  for (const w of waves) {
-    for (const u of w.units) {
-      const at = unitAt.get(u.id);
-      if (!at) continue;
+/**
+ * 2.1.115 (M65 `yh3s05bw`) — the part of the plan validator that reads the
+ * brief's project: every page, section and entity of a unit's `read` exists
+ * there, and the reading of every portion fits the `packetKB` threshold.
+ * A refusal of the resolver itself propagates.
+ */
+export async function checkPlanReads(waves: readonly PlanDraftWave[], resolver: PlanReadResolver): Promise<PlanProblem[]> {
+  const problems: PlanProblem[] = [];
+  const add = (path: string, message: string) => problems.push({ path, message });
+  const seen = new Set<string>();
+  for (let wi = 0; wi < waves.length; wi++) {
+    const w = waves[wi]!;
+    for (let ui = 0; ui < w.units.length; ui++) {
+      const u = w.units[ui]!;
+      // A duplicate unit id is already a problem of the shape; its reads are checked once.
+      if (seen.has(u.id)) continue;
+      seen.add(u.id);
+      const at = { path: UNIT_DRAFT_PATHS.get(u) ?? `waves[${wi}].units[${ui}]` };
       let size = 0;
       for (let ri = 0; ri < u.read.length; ri++) {
         size += await checkRead(u.read[ri]!, `${at.path}.read[${ri}]`, resolver, add);
@@ -172,8 +227,7 @@ export async function validatePlanDraft(draft: unknown, resolver: PlanReadResolv
       }
     }
   }
-
-  return problems.length === 0 ? { problems, waves } : { problems };
+  return problems;
 }
 
 async function checkRead(

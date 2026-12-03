@@ -137,7 +137,7 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(renderRoleTemplate('a\n{{#x}}\nX={{x}}\n{{/x}}\nb', { x: '' })).toBe('a\nb');
   });
 
-  it('[section:uhnmlduz] a valid division passes the stage validator', () => {
+  it('[section:uhnmlduz] a valid division passes the stage validator', async () => {
     const result = {
       stages: [
         { id: 's1', title: 'M10', goal: 'M10 changed', sections: ['cccccccc'] },
@@ -145,7 +145,7 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
       ],
       context: ['bbbbbbbb'],
     };
-    const v = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), result, ctx);
+    const v = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), result, ctx);
     expect(v).toMatchObject({ ok: true });
     if (v.ok) expect(v.accepted.steps?.map((s) => ('fields' in s ? s.fields : null))).toEqual([
       { goal: 'M10 changed', sections: ['cccccccc'] },
@@ -153,8 +153,8 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     ]);
   });
 
-  it('[ac:ac-walidator-etapow-odrzuca-kotwice-spoz] an anchor outside the input plan is refused', () => {
-    const v = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
+  it('[ac:ac-walidator-etapow-odrzuca-kotwice-spoz] an anchor outside the input plan is refused', async () => {
+    const v = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
       stages: [{ id: 's1', title: 'All', goal: 'g', sections: ['cccccccc', 'ffffffff', 'zzzzzzzz'] }],
       context: ['bbbbbbbb'],
     }, ctx);
@@ -162,8 +162,8 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     if (!v.ok) expect(v.problems.some((p) => p.path === 'result.stages[0].sections[2]' && p.message.includes('zzzzzzzz'))).toBe(true);
   });
 
-  it('[ac:ac-walidator-etapow-odrzuca-sekcje-przyp] a section in two stages is refused', () => {
-    const v = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
+  it('[ac:ac-walidator-etapow-odrzuca-sekcje-przyp] a section in two stages is refused', async () => {
+    const v = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
       stages: [
         { id: 's1', title: 'A', goal: 'g', sections: ['cccccccc'] },
         { id: 's2', title: 'B', goal: 'g', sections: ['dddddddd', 'ffffffff'] },
@@ -174,14 +174,14 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     if (!v.ok) expect(v.problems.some((p) => p.message.includes('subtrees of different stages must be disjoint'))).toBe(true);
   });
 
-  it('[ac:ac-walidator-etapow-odrzuca-wynik-planer] a planner result without a stage is refused', () => {
-    const v = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), { stages: [], context: ['aaaaaaaa'] }, ctx);
+  it('[ac:ac-walidator-etapow-odrzuca-wynik-planer] a planner result without a stage is refused', async () => {
+    const v = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), { stages: [], context: ['aaaaaaaa'] }, ctx);
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.problems.some((p) => p.path === 'result.stages')).toBe(true);
   });
 
-  it('a section in no stage and not in context[] is refused', () => {
-    const v = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
+  it('a section in no stage and not in context[] is refused', async () => {
+    const v = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
       stages: [{ id: 's1', title: 'A', goal: 'g', sections: ['dddddddd'] }],
       context: ['bbbbbbbb'],
     }, ctx);
@@ -194,17 +194,17 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(unplacedSections([], new Set())).toEqual([]);
   });
 
-  it('the executor and reviewer results are checked against their schemas', () => {
-    expect(validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('executor'), { status: 'finished', decisions: [], outOfScope: [] }, ctx).ok).toBe(true);
-    const bad = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('executor'), { status: 'finished', decisions: [{ at: 'x' }] }, ctx);
+  it('the executor and reviewer results are checked against their schemas', async () => {
+    expect((await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('executor'), { status: 'finished', decisions: [], outOfScope: [] }, ctx)).ok).toBe(true);
+    const bad = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('executor'), { status: 'finished', decisions: [{ at: 'x' }] }, ctx);
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.problems.map((p) => p.path)).toEqual(expect.arrayContaining(['result.decisions[0].decision', 'result.outOfScope']));
-    expect(validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('reviewer'), { verdict: 'approve', findings: [] }, ctx).ok).toBe(true);
-    expect(validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('reviewer'), { verdict: 'changes', findings: [] }, ctx).ok).toBe(false);
+    expect((await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('reviewer'), { verdict: 'approve', findings: [] }, ctx)).ok).toBe(true);
+    expect((await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('reviewer'), { verdict: 'changes', findings: [] }, ctx)).ok).toBe(false);
   });
 
-  it('a reviewer finding { axis, at, text } reaches the fix step with its place and axis', () => {
-    const v = validateWorkflowResult(
+  it('a reviewer finding { axis, at, text } reaches the fix step with its place and axis', async () => {
+    const v = await validateWorkflowResult(
       PLAN_EXECUTION_WORKFLOW,
       role('reviewer'),
       { verdict: 'changes', findings: [{ axis: 'coverage', at: 'pages/modules/m10-plans.md#cccccccc', text: 'the section is not covered' }] },
@@ -253,19 +253,19 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(await reason.holdsBeforeStep!(ctx, runFile(), stage('s2', ['gggggggg']))).toBe(true);
   });
 
-  it('[ac:ac-odpowiedz-na-plan-changed-uruchamia-p] the answer to plan-changed re-runs the planner over the stages not committed', () => {
+  it('[ac:ac-odpowiedz-na-plan-changed-uruchamia-p] the answer to plan-changed re-runs the planner over the stages not committed', async () => {
     const reason = PLAN_EXECUTION_WORKFLOW.waitingReasons.find((r) => r.reason === PLAN_CHANGED)!;
     expect(reason.answerEffect).toBe('replan');
     const committed = [stage('s1', ['cccccccc'], { status: 'committed' })];
     const replanCtx = { ...ctx, replan: { committed } };
     // The committed stage's sections count as placed: only the rest is divided again.
-    const ok = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
+    const ok = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
       stages: [{ title: 'Verify', goal: 'verified', sections: ['ffffffff'] }],
       context: ['bbbbbbbb'],
     }, replanCtx);
     expect(ok.ok).toBe(true);
     // A new stage may not take a section of a committed one.
-    const bad = validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
+    const bad = await validateWorkflowResult(PLAN_EXECUTION_WORKFLOW, role('planner'), {
       stages: [{ title: 'Again', goal: 'g', sections: ['dddddddd', 'ffffffff'] }],
       context: ['bbbbbbbb'],
     }, replanCtx);

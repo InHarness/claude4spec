@@ -177,8 +177,17 @@ export interface WorkflowStepModel {
    * engine adds its envelope to. Absent — the result's own `steps`.
    */
   skeletonOf?(result: Record<string, unknown>): unknown;
-  /** `result` is the planning role's whole result (fields beyond the skeleton included). */
-  validatePlan(steps: WorkflowStepNode[], ctx: WorkflowStartContext, result: Record<string, unknown>): WorkflowResultProblem[];
+  /**
+   * `result` is the planning role's whole result (fields beyond the skeleton included).
+   * 2.1.115 — may answer asynchronously: a validator that checks the plan
+   * against another project (M65: the `read` of every unit against the brief's
+   * specification project) reads it here.
+   */
+  validatePlan(
+    steps: WorkflowStepNode[],
+    ctx: WorkflowStartContext,
+    result: Record<string, unknown>,
+  ): WorkflowResultProblem[] | Promise<WorkflowResultProblem[]>;
 }
 
 /** A role reference with the L17 key that switches it off. */
@@ -200,6 +209,13 @@ export interface WorkflowStepRun {
   maxRoundsKey: string;
   /** `Bramki`: `null` for `brak`, otherwise the settings key with the levels. */
   gatesKey: string | null;
+  /**
+   * 2.1.115 — the levels a value of the `Bramki` key names, when the key's
+   * values are the workflow's own words (M65: `wave` → `grupa`, `unit` →
+   * `krok`, `none` → no gate). Absent — the value names the levels itself
+   * (`grupa`, `krok`, a list or a comma-separated string of them).
+   */
+  gateLevels?(value: unknown): readonly WorkflowLevel[];
 }
 
 /** `Ścieżki` of `Zakres commitu`. */

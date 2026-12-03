@@ -19,6 +19,7 @@ import type { TreeFingerprint } from './code-git.js';
 import { DomainError } from '../services/tags.js';
 import {
   asObject,
+  checkPlanDraftShape,
   nonEmptyString,
   unknownKeys,
   validatePlanDraft,
@@ -74,52 +75,125 @@ export async function validateRoleResult(
     for (const p of plan.problems) add(`result.${p.path}`, p.message);
     return problems.length === 0 && plan.waves ? { result: { role, waves: plan.waves }, problems: [] } : { problems };
   }
+  const result = nonPlannerResult(role, r, add, ['status', 'deviations']);
+  return problems.length === 0 && result ? { result, problems: [] } : { problems };
+}
 
+/**
+ * The builder's, verifier's or reviewer's result out of `r`, reporting every
+ * problem through `add`; `null` when it does not fit. `builderKeys` are the
+ * keys a builder's result may carry.
+ */
+function nonPlannerResult(
+  role: Exclude<ImplementationRole, 'planner'>,
+  r: Record<string, unknown>,
+  add: (path: string, message: string) => void,
+  builderKeys: readonly string[],
+): RoleResult | null {
+  let problems = 0;
+  const count = (path: string, message: string) => {
+    problems++;
+    add(path, message);
+  };
   if (role === 'builder') {
-    unknownKeys(r, ['status', 'deviations'], 'result', add);
-    const status = oneOf(r.status, BUILDER_STATUSES, 'result.status', add);
+    unknownKeys(r, builderKeys, 'result', count);
+    if (r.confirmNoChanges !== undefined && typeof r.confirmNoChanges !== 'boolean') {
+      count('result.confirmNoChanges', 'expected a boolean');
+    }
+    const status = oneOf(r.status, BUILDER_STATUSES, 'result.status', count);
     const deviations: RoleDeviation[] = [];
     // ASSUMPTION:implementation-result-empty-lists — `deviations` (builder) and
     // `findings` (verifier, reviewer) may be omitted, meaning none.
     if (r.deviations !== undefined) {
-      if (!Array.isArray(r.deviations)) add('result.deviations', 'expected an array of deviations');
+      if (!Array.isArray(r.deviations)) count('result.deviations', 'expected an array of deviations');
       else r.deviations.forEach((x, i) => {
         const p = `result.deviations[${i}]`;
-        const d = asObject(x, p, add);
+        const d = asObject(x, p, count);
         if (!d) return;
-        unknownKeys(d, ['kind', 'description'], p, add);
-        const kind = oneOf(d.kind, IMPLEMENTATION_DEVIATION_KINDS, `${p}.kind`, add);
-        const description = nonEmptyString(d.description, `${p}.description`, add);
+        unknownKeys(d, ['kind', 'description'], p, count);
+        const kind = oneOf(d.kind, IMPLEMENTATION_DEVIATION_KINDS, `${p}.kind`, count);
+        const description = nonEmptyString(d.description, `${p}.description`, count);
         if (kind && description !== null) deviations.push({ kind, description });
       });
     }
-    return problems.length === 0 && status ? { result: { role, status, deviations }, problems: [] } : { problems };
+    return problems === 0 && status ? { role, status, deviations } : null;
   }
 
-  unknownKeys(r, ['verdict', 'findings'], 'result', add);
+  unknownKeys(r, ['verdict', 'findings'], 'result', count);
   const verdicts = role === 'verifier' ? VERIFIER_VERDICTS : REVIEWER_VERDICTS;
-  const verdict = oneOf(r.verdict, verdicts, 'result.verdict', add);
+  const verdict = oneOf(r.verdict, verdicts, 'result.verdict', count);
   const findings: RoleFinding[] = [];
   if (r.findings !== undefined) {
-    if (!Array.isArray(r.findings)) add('result.findings', 'expected an array of findings');
+    if (!Array.isArray(r.findings)) count('result.findings', 'expected an array of findings');
     else r.findings.forEach((x, i) => {
       const p = `result.findings[${i}]`;
-      const f = asObject(x, p, add);
+      const f = asObject(x, p, count);
       if (!f) return;
-      unknownKeys(f, ['file', 'line', 'text'], p, add);
-      const file = nonEmptyString(f.file, `${p}.file`, add);
+      unknownKeys(f, ['file', 'line', 'text'], p, count);
+      const file = nonEmptyString(f.file, `${p}.file`, count);
       const line = f.line;
-      if (!Number.isInteger(line) || (line as number) < 0) add(`${p}.line`, 'expected a non-negative integer');
-      const text = nonEmptyString(f.text, `${p}.text`, add);
+      if (!Number.isInteger(line) || (line as number) < 0) count(`${p}.line`, 'expected a non-negative integer');
+      const text = nonEmptyString(f.text, `${p}.text`, count);
       if (file !== null && text !== null && Number.isInteger(line) && (line as number) >= 0) {
         findings.push({ file, line: line as number, text });
       }
     });
   }
-  if (problems.length > 0 || !verdict) return { problems };
+  if (problems > 0 || !verdict) return null;
   return role === 'verifier'
-    ? { result: { role, verdict: verdict as (typeof VERIFIER_VERDICTS)[number], findings }, problems: [] }
-    : { result: { role: 'reviewer', verdict: verdict as (typeof REVIEWER_VERDICTS)[number], findings }, problems: [] };
+    ? { role, verdict: verdict as (typeof VERIFIER_VERDICTS)[number], findings }
+    : { role: 'reviewer', verdict: verdict as (typeof REVIEWER_VERDICTS)[number], findings };
+}
+
+// ── 2.1.115: the role result schemas of the workflow `brief-implementation` ────
+
+/**
+ * The code-snippet slugs of the four `Schemat wyniku` columns (M65 `y25ecgwj`).
+ */
+export const ROLE_RESULT_SNIPPETS: Readonly<Record<ImplementationRole, string>> = {
+  planner: 'wynik-roli-brief-implementation-planner',
+  builder: 'wynik-roli-brief-implementation-builder',
+  verifier: 'wynik-roli-brief-implementation-verifier',
+  reviewer: 'wynik-roli-brief-implementation-reviewer',
+};
+
+/**
+ * The `Schemat wyniku` check of a role of the workflow `brief-implementation`
+ * (M65 `y25ecgwj`), as the engine calls it: synchronous, every problem at
+ * once, paths from `result`. The planner's `{ waves[] }` goes through the
+ * read-free part of the plan validator ({@link checkPlanDraftShape}); the reads
+ * of the brief's project are the declaration's `validatePlan`. The builder's
+ * `{ status, confirmNoChanges?, deviations[] }`; the verifier's
+ * `{ verdict: covered|gaps, findings[] }`; the reviewer's
+ * `{ verdict: approve|changes, findings[] }`, each finding `{ file, line, text }`.
+ */
+export function roleResultSchemaProblems(role: ImplementationRole, raw: unknown): PlanProblem[] {
+  const problems: PlanProblem[] = [];
+  const add = (path: string, message: string) => problems.push({ path, message });
+  const r = asObject(raw, 'result', add);
+  if (!r) return problems;
+  if (role === 'planner') {
+    unknownKeys(r, ['waves'], 'result', add);
+    for (const p of checkPlanDraftShape(r.waves).problems) add(`result.${p.path}`, p.message);
+    return problems;
+  }
+  nonPlannerResult(role, r, add, ['status', 'confirmNoChanges', 'deviations']);
+  return problems;
+}
+
+/** The builder's deviations out of an accepted result (the engine's `step.result`); `[]` when none. */
+export function builderDeviationsOf(result: Record<string, unknown> | null | undefined): RoleDeviation[] {
+  if (!result || !Array.isArray(result.deviations)) return [];
+  return result.deviations.flatMap((d): RoleDeviation[] => {
+    if (!d || typeof d !== 'object') return [];
+    const o = d as Record<string, unknown>;
+    return typeof o.kind === 'string' &&
+      (IMPLEMENTATION_DEVIATION_KINDS as readonly string[]).includes(o.kind) &&
+      typeof o.description === 'string' &&
+      o.description.trim() !== ''
+      ? [{ kind: o.kind as ImplementationDeviationKind, description: o.description }]
+      : [];
+  });
 }
 
 function oneOf<T extends string>(

@@ -24,6 +24,14 @@
  * directory of its root — that directory is the registry entry's of the
  * `implementations` kind, not a literal of this package.
  *
+ * 2.1.115 (M65 `y25ecgwj`, `5zaq4wxl`): the roles are the roles of the
+ * workflow `brief-implementation` run by the M66 engine (`./workflow.ts`). A
+ * role thread is a sub-thread pinned to a step of the run; the files name the
+ * engine's tools of the role (`get_my_step`, `validate_result`,
+ * `submit_result`, `get_run_overview`, `get_run_diff`) next to the role
+ * server's own (`get_brief`, `get_dependencies`, the code-write tools), and
+ * no implementation file: the run file is the engine's.
+ *
  * ASSUMPTION:brief-implementation-skill-wording — the specification fixes the
  * package's shape (slug, mode files per role, `contextTypes`) and each role's
  * duties (M65 `mn0svltc`), not the wording of the files; the text below is
@@ -43,7 +51,7 @@ export function roleModeFile(role: ImplementationRole): string {
 
 const SKILL_BODY = `# Brief implementation — role instructions
 
-You are one role thread of a brief implementation run by c4s. The implementation loop opens one thread per step, pins it to an implementation file and a role, and reads your result from submit_result. You never see the loop's other threads.
+You are one role thread of a run of the workflow brief-implementation, executed by the c4s workflow engine. The engine opens one thread per step of the run (a wave is a group, a unit a step, a portion a part of the step), pins it to the run, your role and your step, and reads your result from submit_result. You never see the run's other threads.
 
 Open the mode file of your role and follow it:
 
@@ -54,9 +62,9 @@ Open the mode file of your role and follow it:
 
 Common to every role:
 
-- The pin of your thread decides the implementation, the unit and the portion; the implementation-tools take no paths or ids.
-- Your result reaches the loop only through submit_result, once, validated against your role's schema. A refused result is fixed and submitted again in the same turn.
-- You never commit and never touch the implementation file: only the loop writes it. Only the builder changes files.
+- The pin of your thread decides the run, the unit and the portion; the tools take no paths or ids.
+- Your result reaches the engine only through submit_result, once, validated against your role's schema; validate_result checks a draft without handing it over. A refused result is fixed and submitted again in the same turn.
+- You never commit and never touch the run file: only the engine writes it. Only the builder changes files.
 `;
 
 const MODES: Record<ImplementationRole, string> = {
@@ -64,10 +72,10 @@ const MODES: Record<ImplementationRole, string> = {
 
 Turn the brief into the plan of this implementation.
 
-1. Read the brief with get_brief, and the current plan with get_implementation_overview.
-2. Split the brief into waves, units and portions. A unit is one goal with its dependencies; a portion is the part of a unit a builder reads and changes in one turn, so the reading of every portion fits the packet threshold (packetKB).
-3. For every unit name what its roles read in the specification (\`read\`): the pages with their sections, the entity types with their slugs.
-4. Check the draft with validate_plan until it returns no problems.
+1. Read the brief with get_brief.
+2. Split the brief into waves, units and portions. A unit is one goal with its dependencies on units of earlier waves; a portion is the part of a unit a builder reads and changes in one turn, so the reading of every portion fits the packet threshold (packetKB). Every unit has at least one portion; the ids of waves, units and the portions of a unit are unique.
+3. For every unit name what its roles read in the specification (\`read\`): the pages with their sections, the entity types with their slugs — all of them in the brief's project. The unit's title is the subject of its commit.
+4. Check the draft with validate_result until it returns no problems.
 5. Submit \`{ waves }\` with submit_result.
 
 You write nothing: no file, no code, no git state.
@@ -76,22 +84,22 @@ You write nothing: no file, no code, no git state.
 
 Change the code of your portion so that the unit's goal and criteria hold.
 
-1. Take your unit from get_my_unit: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
+1. Take your unit from get_my_step: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
 2. Learn what the units you depend on delivered from get_dependencies (a committed unit carries the SHA of its commit), and look into the specification only where \`read\` points.
 3. Look at the code with the code reads of code-tools (get_code_file, search_code and the others listed in <tooling>).
 4. Change the code inside the code root only with smart_replace, write_code_file, move_code_file and delete_code_file. Prefer smart_replace over rewriting a whole file. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit. A finding \`from: check\` is the output of a check command the loop ran after the last build: fix what it reports, also when the error was already there at the base.
 5. Check a refusal before retrying: it says what to do next and carries the data you need (the current hash, where a match diverged, the nearest paths).
-6. Check what you changed with get_unit_diff — \`stat: true\` first for the list of files.
-7. You run nothing: the implementation is static — no tests, no builds, no installs. The check commands of the project's configuration are run by the loop after your step, not by you. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
-8. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
+6. Check what you changed with get_run_diff — \`stat: true\` first for the list of files.
+7. You run nothing: the implementation is static — no tests, no builds, no installs. The check commands of the project's configuration are run by the engine after your step, not by you. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
+8. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description; it becomes a patch at the brief when the unit is committed. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
 
-Leave the working tree as it is: no commit, nothing under .claude4spec/ and no change to the implementation file.
+Leave the working tree as it is: no commit, nothing under .claude4spec/ and no change to the run file.
 `,
   verifier: `# Mode: verifier
 
 Judge whether the unit covers its goal and criteria.
 
-1. Read your unit with get_my_unit and its changes with get_unit_diff.
+1. Read your unit with get_my_step and its changes with get_run_diff (where the run stands: get_run_overview).
 2. Read the specification where \`read\` points, and the code with the code reads.
 3. Submit \`{ verdict, findings }\` with submit_result: \`covered\` when the unit's goal and every criterion hold in the code, \`gaps\` otherwise, each finding with its file, line and text.
 
@@ -103,7 +111,7 @@ You write nothing: no file, no code, no git state.
 
 Judge the quality of the unit's changes.
 
-1. Read your unit with get_my_unit and its changes with get_unit_diff.
+1. Read your unit with get_my_step and its changes with get_run_diff (where the run stands: get_run_overview).
 2. Read the surrounding code with the code reads where the diff needs it.
 3. Submit \`{ verdict, findings }\` with submit_result: \`approve\` when the diff can be committed as it is, \`changes\` otherwise, each finding with its file, line and text.
 

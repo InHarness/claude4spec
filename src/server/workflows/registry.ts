@@ -23,6 +23,7 @@ import {
   type WorkflowRole,
 } from './declaration.js';
 import { PLAN_EXECUTION_WORKFLOW } from '../plan-execution/workflow.js';
+import { BRIEF_IMPLEMENTATION_WORKFLOW } from '../implementations/workflow.js';
 
 /** The workflow name rule of L22: kebab-case. */
 const WORKFLOW_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -168,9 +169,10 @@ export function buildWorkflowRegistry(
 /**
  * The declared workflows. Each workflow module adds its declaration here; the
  * engine itself brings none (M66 `3azq033q`).
- *  - `plan-execution` — M63 `## Workflow (L22)` (`9kptocpv`).
+ *  - `plan-execution` — M63 `## Workflow (L22)` (`9kptocpv`);
+ *  - `brief-implementation` — M65 `## Workflow (L22)` (`kr027fcn`), 2.1.115.
  */
-export const WORKFLOW_DECLARATIONS: readonly WorkflowDeclaration[] = [PLAN_EXECUTION_WORKFLOW];
+export const WORKFLOW_DECLARATIONS: readonly WorkflowDeclaration[] = [PLAN_EXECUTION_WORKFLOW, BRIEF_IMPLEMENTATION_WORKFLOW];
 
 /** The process-wide registry: name → declaration, checked at import. */
 export const WORKFLOW_REGISTRY: ReadonlyMap<string, WorkflowDeclaration> = buildWorkflowRegistry(WORKFLOW_DECLARATIONS);

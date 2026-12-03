@@ -29,7 +29,9 @@ import { smartReplaceText, type MatchMode, type SmartEditReport, type SmartTextE
  *   sha256 of the raw bytes, as `get_code_file` computes it).
  * - **File fidelity.** A write keeps the line endings, BOM and final newline of
  *   the existing file.
- * - Nothing is committed and the git index is never touched.
+ * - Nothing is committed and the git index is never touched. 2.1.115 (M62
+ *   `k5oiyjgd`, M66 `g7e2ozoz`): the commits of a brief implementation are the
+ *   workflow engine's, in the step commit of the run `brief-implementation`.
  */
 
 export type CodeWriteErrorCode =

@@ -1,7 +1,17 @@
 import type { FieldDeclaration } from '../settings/field-registry.js';
 import { MODULE_REQUIREMENTS } from '../project-types/module-requirements.js';
 import { IMPLEMENTATION_GATES, implementationChecksError } from '../../shared/implementations.js';
-import { DEFAULT_IMPLEMENTATION_SETTINGS, MAX_ROUNDS_MAX, MAX_ROUNDS_MIN } from './implementation-file.js';
+
+/** 2.1.115 — the defaults of `implementation.*` (M65 `8chskqxk`), the module's own: the implementation file is gone. */
+export const IMPLEMENTATION_SETTINGS_DEFAULTS = Object.freeze({
+  gates: 'none' as const,
+  review: true,
+  maxRounds: 3,
+});
+
+/** The bounds of `implementation.maxRounds`. */
+export const IMPLEMENTATION_MAX_ROUNDS_MIN = 1;
+export const IMPLEMENTATION_MAX_ROUNDS_MAX = 10;
 
 /**
  * 2.1.103 — M65 `Project Settings (L17) > Plik konfiguracyjny` (`8chskqxk`):
@@ -16,8 +26,13 @@ import { DEFAULT_IMPLEMENTATION_SETTINGS, MAX_ROUNDS_MAX, MAX_ROUNDS_MIN } from 
  * 2.1.109: `implementation.checks` is hand-edited only (`Zapis przez API: nie`):
  * PATCH drops it silently, and its rule is applied when the file is read
  * (`config.ts`); the `validate` below is the same rule, for the registry row.
- * The values are read only when a NEW implementation is founded and are copied
- * into its file (`settings`); a change never touches an existing implementation.
+ * 2.1.115: the keys are the `Przebieg kroku` keys of the workflow
+ * `brief-implementation` (`./workflow.ts`, M65 `q3lmevyu`): `checks` → `Checki`,
+ * `review` → switches the step assessment `reviewer` off, `maxRounds` →
+ * `Rundy poprawek`, `gates` → `Bramki` (`wave` = `grupa`, `unit` = `krok`).
+ * The values are read only when a NEW run is founded and are copied into its
+ * run file (`settings`, by the M66 engine); a change never touches an existing run.
+ * An empty `implementation.checks` is no check: the engine behaves as without checks.
  * The empty `Wymaga możliwości` cells inherit the module's `Moduł wymaga`
  * (`code-write`, M65 `kku0ujzx`), so a project without `code-write` does not
  * have the keys (M26 `hozcm4w5`).
@@ -30,7 +45,7 @@ export const IMPLEMENTATION_SETTINGS_FIELDS: FieldDeclaration[] = [
     owner: 'brief-implementation',
     requires: requires(),
     type: { enum: IMPLEMENTATION_GATES },
-    default: DEFAULT_IMPLEMENTATION_SETTINGS.gates,
+    default: IMPLEMENTATION_SETTINGS_DEFAULTS.gates,
     effect: 'per-operation',
     resumeLock: false,
     apiWritable: true,
@@ -40,7 +55,7 @@ export const IMPLEMENTATION_SETTINGS_FIELDS: FieldDeclaration[] = [
     owner: 'brief-implementation',
     requires: requires(),
     type: 'boolean',
-    default: DEFAULT_IMPLEMENTATION_SETTINGS.review,
+    default: IMPLEMENTATION_SETTINGS_DEFAULTS.review,
     effect: 'per-operation',
     resumeLock: false,
     apiWritable: true,
@@ -50,11 +65,11 @@ export const IMPLEMENTATION_SETTINGS_FIELDS: FieldDeclaration[] = [
     owner: 'brief-implementation',
     requires: requires(),
     type: 'integer',
-    default: DEFAULT_IMPLEMENTATION_SETTINGS.maxRounds,
+    default: IMPLEMENTATION_SETTINGS_DEFAULTS.maxRounds,
     validate: (value) =>
-      (value as number) >= MAX_ROUNDS_MIN && (value as number) <= MAX_ROUNDS_MAX
+      (value as number) >= IMPLEMENTATION_MAX_ROUNDS_MIN && (value as number) <= IMPLEMENTATION_MAX_ROUNDS_MAX
         ? { ok: true }
-        : { ok: false, error: `implementation.maxRounds must be from ${MAX_ROUNDS_MIN} to ${MAX_ROUNDS_MAX}` },
+        : { ok: false, error: `implementation.maxRounds must be from ${IMPLEMENTATION_MAX_ROUNDS_MIN} to ${IMPLEMENTATION_MAX_ROUNDS_MAX}` },
     effect: 'per-operation',
     resumeLock: false,
     apiWritable: true,

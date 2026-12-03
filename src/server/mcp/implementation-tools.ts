@@ -48,17 +48,12 @@ import {
   isValidImplementationId,
   readImplementationFile,
   type ImplementationsRoot,
-} from '../implementations/implementation-file.js';
+} from '../implementations/implementations-root.js';
 import { validatePlanDraft, type PlanReadResolver } from '../implementations/plan-validator.js';
 import { PENDING_ROLE_RESULTS, roleThreadKey, validateRoleResult, type PendingRoleResults } from '../implementations/role-results.js';
 import { unitDiff } from '../implementations/unit-diff.js';
-import {
-  getSpecProjectBrief,
-  specProjectReleaseDiff,
-  SpecProjectReadError,
-  type SpecProjectReadsDeps,
-} from '../code-spec-projects/spec-project-reads.js';
-import type { MCPEntityDelta, MCPPageDeltaLight } from './release-tools/types.js';
+import { getSpecProjectBrief, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import { briefPlanReads } from '../implementations/brief-spec-reads.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 import { treeUnchangedSince, unitCommitShas } from '../implementations/code-git.js';
@@ -162,27 +157,6 @@ export interface ImplementationSpecSources {
   planReads(ref: ImplementationBriefRef): PlanReadResolver;
 }
 
-/** Entity reads are paged by this many slugs (the release diff's window). */
-const ENTITY_READ_CHUNK = 50;
-
-/**
- * The release delta's answer that a read names nothing of the brief's project:
- * a page key whose root is no page root of the project (`INVALID_PATHS_FILTER`
- * — a well-formed key that is absent is an empty delta, not an error), and an
- * entity type the delta refuses as a filter. Only these become "does not
- * exist"; every other refusal — the spec project's own (`SpecProjectReadError`:
- * not declared, not confirmed, unavailable), an unresolvable `toRelease`
- * (`RELEASE_NOT_FOUND`, `VALIDATION`, `INVALID_DIFF_RANGE`) — propagates as the
- * tool's error, so the planner sees the real refusal instead of every read
- * reported missing.
- */
-const UNKNOWN_PAGE_CODES: ReadonlySet<string> = new Set(['INVALID_PATHS_FILTER']);
-const UNKNOWN_ENTITY_TYPE_CODES: ReadonlySet<string> = new Set(['INVALID_ENTITY_TYPES_FILTER']);
-
-function isUnknownRead(err: unknown, codes: ReadonlySet<string>): boolean {
-  return !(err instanceof SpecProjectReadError) && err instanceof DomainError && codes.has(err.code);
-}
-
 /**
  * M65 requires of M64 (`m65-requires-m64`): the brief and the release deltas are
  * read from the specification project confirmed on this machine, the same way
@@ -198,51 +172,8 @@ export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSp
         ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
       };
     },
-    planReads: (ref) => ({
-      page: async (key) => {
-        try {
-          const diff = await specProjectReleaseDiff(deps, {
-            specProject: ref.projectId,
-            fromReleaseName: null,
-            toReleaseName: ref.toRelease,
-            include: ['pages'],
-            paths: [key],
-            summaryOnly: true,
-          });
-          const page = (diff.pages as MCPPageDeltaLight[] | undefined)?.[0];
-          if (!page || page.op === 'delete') return null;
-          return { sections: (page.sectionMap ?? []).map((s) => ({ anchor: s.anchor, size: s.size })) };
-        } catch (err) {
-          if (isUnknownRead(err, UNKNOWN_PAGE_CODES)) return null; // a key outside the project's page roots
-          throw err;
-        }
-      },
-      entities: async (type, slugs) => {
-        const out = new Map<string, number>();
-        for (let i = 0; i < slugs.length; i += ENTITY_READ_CHUNK) {
-          const chunk = slugs.slice(i, i + ENTITY_READ_CHUNK);
-          try {
-            const diff = await specProjectReleaseDiff(deps, {
-              specProject: ref.projectId,
-              fromReleaseName: null,
-              toReleaseName: ref.toRelease,
-              include: ['entities'],
-              entityTypes: [type],
-              slugs: chunk,
-              limit: chunk.length,
-            });
-            for (const e of (diff.entities ?? []) as MCPEntityDelta[]) {
-              if (e.op === 'delete') continue;
-              out.set(e.slug, e.after ? JSON.stringify(e.after).length : 0);
-            }
-          } catch (err) {
-            if (isUnknownRead(err, UNKNOWN_ENTITY_TYPE_CODES)) return out; // a type the delta refuses: none of its slugs exist
-            throw err;
-          }
-        }
-        return out;
-      },
-    }),
+    // 2.1.115: the one read of the plan validator, shared with the workflow `brief-implementation`.
+    planReads: (ref) => briefPlanReads(deps, ref),
   };
 }
 

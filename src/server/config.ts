@@ -18,7 +18,11 @@ import {
   type ImplementationGates,
   type ImplementationSettings,
 } from '../shared/implementations.js';
-import { DEFAULT_IMPLEMENTATION_SETTINGS, MAX_ROUNDS_MAX, MAX_ROUNDS_MIN } from './implementations/implementation-file.js';
+import {
+  IMPLEMENTATION_MAX_ROUNDS_MAX as MAX_ROUNDS_MAX,
+  IMPLEMENTATION_MAX_ROUNDS_MIN as MAX_ROUNDS_MIN,
+  IMPLEMENTATION_SETTINGS_DEFAULTS as DEFAULT_IMPLEMENTATION_SETTINGS,
+} from './implementations/implementation-settings-fields.js';
 
 export interface Config {
   $schemaVersion: number;

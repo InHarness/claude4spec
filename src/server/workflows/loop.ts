@@ -115,7 +115,7 @@ import {
   runCheck as defaultRunCheck,
   type CheckRunResult,
   type RunCheckOptions,
-} from '../implementations/check-runner.js';
+} from './check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
 import type {
   CreateWorkflowThreadInput,
@@ -1498,7 +1498,11 @@ function gateAfter(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Work
   const key = ctx.decl.stepRun.gatesKey;
   if (!key) return null;
   const raw = file.settings[key];
-  const levels = (Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : typeof raw === 'string' ? raw.split(',') : []).map(gateLevel);
+  // 2.1.115: a workflow whose key holds its own words maps them to the levels itself (M65: `wave`, `unit`).
+  const own = ctx.decl.stepRun.gateLevels;
+  const levels: string[] = own
+    ? [...own(raw)]
+    : (Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : typeof raw === 'string' ? raw.split(',') : []).map(gateLevel);
   const steps = workflowStepsInOrder(file.steps);
   const isLast = steps[steps.length - 1]?.id === step.id;
   let hit = levels.includes('step') && !isLast;

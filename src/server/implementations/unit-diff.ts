@@ -36,7 +36,7 @@ import { promisify } from 'node:util';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { DomainError } from '../services/tags.js';
 import { implementationsDirInRepo } from './code-git.js';
-import type { ImplementationsRoot } from './implementation-file.js';
+import type { ImplementationsRoot } from './implementations-root.js';
 
 const execFileP = promisify(execFile);
 

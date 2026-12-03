@@ -3,8 +3,10 @@ import type { ImplementationCheck } from '../../shared/implementations.js';
 
 /**
  * 2.1.109 — M65 `Domain > Pętla` (`ao0op0lo`): the runner of ONE check.
+ * 2.1.115 — the M66 engine's (`wkck84tf`): moved here from the brief
+ * implementation module, whose own loop is gone.
  *
- * The loop runs from the tree only the commands of `settings.checks`, in the
+ * The loop runs from the tree only the commands of the workflow's checks, in the
  * code root, one after another. Each runs with its `timeoutSeconds`; past the
  * limit the WHOLE process tree of the command is killed. The command's output
  * (stdout and stderr, interleaved as they arrive) is cut to a fixed limit —

@@ -128,14 +128,17 @@ function isAssessing(role: WorkflowRole): boolean {
  * the workflow's plan validator over it), the `status` of a writing role, the
  * `verdict` (one of `Werdykty → przejście`) and `findings[]` of an assessing
  * role. Every problem is reported at once.
+ *
+ * 2.1.115: asynchronous, because a workflow's plan validator may read another
+ * project (M65 checks every unit's `read` against the brief's project).
  */
-export function validateWorkflowResult(
+export async function validateWorkflowResult(
   decl: WorkflowDeclaration,
   role: WorkflowRole,
   raw: unknown,
   ctx: WorkflowStartContext,
   opts: { confirmNoChanges?: boolean } = {},
-): WorkflowResultValidation {
+): Promise<WorkflowResultValidation> {
   const problems: WorkflowResultProblem[] = [];
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, problems: [{ path: 'result', message: 'expected an object' }] };
@@ -152,7 +155,7 @@ export function validateWorkflowResult(
     if ('problems' in sk) problems.push(...sk.problems);
     else {
       problems.push(...skeletonLevelProblems(decl.stepModel.levels, sk.steps));
-      for (const p of decl.stepModel.validatePlan(sk.steps, ctx, result)) {
+      for (const p of await decl.stepModel.validatePlan(sk.steps, ctx, result)) {
         problems.push({ path: p.path.startsWith('result') ? p.path : `result.${p.path}`, message: p.message });
       }
       accepted.steps = sk.steps;
@@ -370,7 +373,7 @@ export async function submitWorkflowResult(
   if (store.has(threadId)) {
     throw new DomainError(RESULT_ALREADY_SUBMITTED, 'a valid result was already submitted in this turn', 'your result is recorded — end your turn');
   }
-  const v = validateWorkflowResult(thread.decl, thread.role, raw, thread.ctx, opts);
+  const v = await validateWorkflowResult(thread.decl, thread.role, raw, thread.ctx, opts);
   if (!v.ok) return { accepted: false, problems: v.problems };
   if (thread.role.kind === 'writing' && v.accepted.status === 'finished' && opts.confirmNoChanges !== true) {
     if (thread.snapshot && thread.takeSnapshot) {
@@ -390,13 +393,13 @@ export async function submitWorkflowResult(
 }
 
 /** `validate_result`: the same validation as `submit_result`, without handing the result over and without `NO_CHANGES`. */
-export function validateWorkflowResultDraft(
+export async function validateWorkflowResultDraft(
   key: string,
   raw: unknown,
   store: PendingWorkflowResults = PENDING_WORKFLOW_RESULTS,
-): WorkflowResultProblem[] {
+): Promise<WorkflowResultProblem[]> {
   const thread = store.threadOf(key);
   if (!thread) throw new DomainError('NOT_FOUND', 'no workflow step waits for a result of this thread');
-  const v = validateWorkflowResult(thread.decl, thread.role, raw, thread.ctx);
+  const v = await validateWorkflowResult(thread.decl, thread.role, raw, thread.ctx);
   return v.ok ? [] : v.problems;
 }

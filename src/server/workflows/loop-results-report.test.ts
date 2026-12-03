@@ -66,18 +66,18 @@ function step(over: Partial<WorkflowStep> = {}): WorkflowStep {
 }
 
 describe('role results (M66 4wjznbrz, rj12047l)', () => {
-  it('the planning result carries the skeleton with the engine envelope, checked by the plan validator', () => {
-    const ok = validateWorkflowResult(declaration(), planner, { steps: [{ id: 'a', goal: 'x' }] }, ctx);
+  it('the planning result carries the skeleton with the engine envelope, checked by the plan validator', async () => {
+    const ok = await validateWorkflowResult(declaration(), planner, { steps: [{ id: 'a', goal: 'x' }] }, ctx);
     expect(ok.ok).toBe(true);
     if (ok.ok) expect(ok.accepted.steps?.[0]).toMatchObject({ id: 'a', status: 'pending', round: 0, baseSha: null, findings: [] });
-    const bad = validateWorkflowResult(declaration(), planner, { steps: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }, ctx);
+    const bad = await validateWorkflowResult(declaration(), planner, { steps: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }, ctx);
     expect(bad).toMatchObject({ ok: false, problems: [{ message: 'at most two steps' }] });
   });
 
-  it('a writing result needs a status, an assessing result a declared verdict', () => {
-    expect(validateWorkflowResult(declaration(), executor, {}, ctx).ok).toBe(false);
-    expect(validateWorkflowResult(declaration(), reviewer, { verdict: 'maybe' }, ctx).ok).toBe(false);
-    const v = validateWorkflowResult(declaration(), reviewer, { verdict: 'changes', findings: ['fix it'] }, ctx);
+  it('a writing result needs a status, an assessing result a declared verdict', async () => {
+    expect((await validateWorkflowResult(declaration(), executor, {}, ctx)).ok).toBe(false);
+    expect((await validateWorkflowResult(declaration(), reviewer, { verdict: 'maybe' }, ctx)).ok).toBe(false);
+    const v = await validateWorkflowResult(declaration(), reviewer, { verdict: 'changes', findings: ['fix it'] }, ctx);
     expect(v).toMatchObject({ ok: true, accepted: { verdict: 'changes', findings: ['fix it'] } });
   });
 
@@ -86,7 +86,7 @@ describe('role results (M66 4wjznbrz, rj12047l)', () => {
     const pin = { runPath: 'r1.json', role: 'reviewer' };
     const key = workflowPinKey('/tmp/p', pin);
     store.register(key, { decl: declaration(), role: reviewer, ctx, pin, snapshot: null, takeSnapshot: null });
-    expect(validateWorkflowResultDraft(key, { verdict: 'approve' }, store)).toEqual([]);
+    expect(await validateWorkflowResultDraft(key, { verdict: 'approve' }, store)).toEqual([]);
     expect(store.has('t1')).toBe(false);
     await expect(submitWorkflowResult('t1', key, { verdict: 'approve' }, {}, store)).resolves.toEqual({ accepted: true });
     await expect(submitWorkflowResult('t1', key, { verdict: 'approve' }, {}, store)).rejects.toMatchObject({ code: RESULT_ALREADY_SUBMITTED });

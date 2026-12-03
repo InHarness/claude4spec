@@ -1,29 +1,18 @@
 /**
- * 2.1.103 — M65 (Brief Implementation) — the implementation file `<id>.json`
- * (code-snippet `plik-implementacji-briefu`, M65 `spivppxm`, `qrtk4std`): its
- * parser, its canonical serializer, the projection onto its durable layer, its
- * id rule and its place.
+ * 2.1.115 — M65 (Brief Implementation): what is left of the module's own
+ * implementation file once the brief implementation became a run of the
+ * workflow `brief-implementation` in the M66 engine (`./workflow.ts`). The
+ * engine keeps its own run file; the module no longer writes `<id>.json`, has
+ * no durable and working layer of it, no serializer and no id of a new
+ * implementation (code-snippet `plik-implementacji-briefu` is gone, release
+ * 2.1.114 → 2.1.115).
  *
- * 2.1.107 (M65 `7hayx8ii`, `on2dufms`) — its place is the single root of the
- * `implementations` kind, resolved from the root registry BY KIND
- * ({@link implementationsRoot}); never from a directory literal, never from the
- * root's id, and never by joining a directory onto the code root: every read
- * and write takes the resolved {@link ImplementationsRoot}.
- *
- * The file is the only state the module keeps in the repository. Two layers
- * of it exist (`qrtk4std`):
- *
- *  - the DURABLE layer — the file as it entered the last implementation commit:
- *    the skeleton, units `pending` / `committed`, the deviations of committed
- *    units, `decisions`, `waiting` of reason `gate`, and `done`. Only it moves
- *    between machines: a resume elsewhere starts from the first unit that is
- *    not `committed`, from scratch ({@link durableLayer});
- *  - the WORKING layer — the same file in the working tree between commits:
- *    `building` / `verifying` / `reviewing`, `round`, `findings`, portion
- *    statuses, the deviations of the unit in progress and `waiting` of any
- *    other reason. A resume on the same machine reads it and goes on.
- *
- * Neither layer ever carries a thread id or a run log.
+ * What stays, until the module's own surface is removed (the router
+ * `/api/implementations`, the views, `c4s implement` and the root of the
+ * `implementations` kind): the root resolved from the registry BY KIND
+ * ({@link implementationsRoot}) and the READ of the files an earlier version
+ * left in it ({@link readImplementationFile}), so the old implementations stay
+ * readable. Nothing here writes.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,11 +35,12 @@ import {
   type ImplementationPortion,
   type ImplementationPosition,
   type ImplementationRead,
-  type ImplementationSettings,
+  type ImplementationStateValue,
   type ImplementationUnit,
   type ImplementationWaiting,
   type ImplementationWave,
 } from '../../shared/implementations.js';
+import { IMPLEMENTATION_MAX_ROUNDS_MAX, IMPLEMENTATION_MAX_ROUNDS_MIN } from './implementation-settings-fields.js';
 
 /** The refusal of a file that does not have the implementation file's shape. */
 export const IMPLEMENTATION_FILE_INVALID = 'IMPLEMENTATION_FILE_INVALID';
@@ -66,24 +56,12 @@ export class ImplementationFileError extends Error {
   }
 }
 
-/** M65 L17 (`8chskqxk`) — the defaults of `implementation.*`, copied into `settings` at start. */
-export const DEFAULT_IMPLEMENTATION_SETTINGS: Readonly<ImplementationSettings> = Object.freeze({
-  gates: 'none',
-  review: true,
-  maxRounds: 3,
-});
-
-/** The bounds of `settings.maxRounds` (and of the key `implementation.maxRounds`). */
-export const MAX_ROUNDS_MIN = 1;
-export const MAX_ROUNDS_MAX = 10;
-
 // ── place and id ──────────────────────────────────────────────────────────────
 
 /**
  * 2.1.107 — the root of the `implementations` kind as the module consumes it
- * (M65 `on2dufms`): its registry id (the `rootId` of its `file:changed`) and
- * its directory, absolute, resolved from the registry entry. The module's one
- * handle on where implementation files live.
+ * (M65 `on2dufms`): its registry id and its directory, absolute, resolved from
+ * the registry entry.
  */
 export interface ImplementationsRoot {
   readonly rootId: string;
@@ -94,8 +72,7 @@ export interface ImplementationsRoot {
 /**
  * The {@link ImplementationsRoot} of a project: the registry's root of kind
  * `implementations` (one root — iteration is resolution), its `dir` resolved
- * against the project directory. `null` when the registry holds no such root
- * (a project without `code-write`, M65 `x2soqpwu`).
+ * against the project directory. `null` when the registry holds no such root.
  */
 export function implementationsRoot(projectDir: string, roots: Pick<RootRegistry, 'byKind'>): ImplementationsRoot | null {
   const root = roots.byKind(IMPLEMENTATIONS_KIND)[0];
@@ -123,57 +100,21 @@ export function isValidImplementationId(id: string): boolean {
   return typeof id === 'string' && IMPLEMENTATION_ID_RE.test(id) && !id.includes('..');
 }
 
-function assertImplementationId(id: string): void {
-  if (!isValidImplementationId(id)) throw new ImplementationIdError(id);
-}
-
-/**
- * `<id>.json` — the file's path relative to the implementations root (the
- * `path` of its `(rootId, path)` key and the pin's `implementationPath`, M65
- * `on2dufms`, `u8q0d4zj`). Throws {@link ImplementationIdError} on a bad id.
- */
+/** `<id>.json` — the file's path relative to the implementations root. Throws {@link ImplementationIdError} on a bad id. */
 export function implementationRelPath(id: string): string {
-  assertImplementationId(id);
+  if (!isValidImplementationId(id)) throw new ImplementationIdError(id);
   return `${id}.json`;
 }
 
-/**
- * The absolute path of the file `<id>` in the implementations root — the
- * single path builder every read and write goes through, so it is where the id
- * is checked. Throws {@link ImplementationIdError} on a bad id.
- */
+/** The absolute path of the file `<id>` in the implementations root. Throws {@link ImplementationIdError} on a bad id. */
 export function implementationAbsPath(root: ImplementationsRoot, id: string): string {
   return path.join(root.dir, implementationRelPath(id));
 }
 
-/** `<id>` of a brief: its file name without the extension (`2-1-99-to-2-1-100.md` → `2-1-99-to-2-1-100`). */
-export function implementationBaseId(briefPath: string): string {
-  const base = path.posix.basename(briefPath.replace(/\\/g, '/'));
-  const ext = path.posix.extname(base);
-  return ext ? base.slice(0, -ext.length) : base;
-}
-
-/**
- * The id of a NEW implementation of the brief (M65 `spivppxm`): the base id
- * when no file carries it, otherwise the first free `<base>-2`, `<base>-3`, ….
- * Whether a start is a new implementation, a resume or a refusal
- * (`IMPLEMENTATION_DONE`) is the start's decision, not this function's.
- */
-export function nextImplementationId(briefPath: string, existingIds: Iterable<string>): string {
-  const taken = new Set(existingIds);
-  const base = implementationBaseId(briefPath);
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) {
-    const candidate = `${base}-${n}`;
-    if (!taken.has(candidate)) return candidate;
-  }
-}
-
 /**
  * The ids of the implementation files in the implementations root, sorted;
- * `[]` when the directory is absent. A `*.json` name that is not a valid id (a stray
- * `notes v2.json`) names no implementation, so it is not listed: no read of
- * the list stops on it.
+ * `[]` when the directory is absent. A `*.json` name that is not a valid id
+ * names no implementation, so it is not listed.
  */
 export function listImplementationIds(root: ImplementationsRoot): string[] {
   let names: string[];
@@ -203,92 +144,16 @@ export function readImplementationFile(root: ImplementationsRoot, id: string): I
 }
 
 /**
- * Writes the file in its canonical form, atomically (tmp + rename). Returns
- * the absolute path. The loop's own write — the file's single writer — goes
- * here, outside every facade (the kind is `hidden`, `zapis: nie`); the root's
- * watcher announces it with the base `file:changed { rootId }` (L13).
+ * The state of a file an earlier version left behind, as seen from outside.
+ * No loop of the module runs any more, so nothing is `running`: a file
+ * stopped on a question is `waiting`, a finished one `done`, the rest
+ * `interrupted` (it is not resumed by the module: a new run of the workflow
+ * `brief-implementation` implements the brief).
  */
-export function writeImplementationFile(root: ImplementationsRoot, file: ImplementationFile): string {
-  const abs = implementationAbsPath(root, file.id);
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
-  const tmp = `${abs}.tmp`;
-  fs.writeFileSync(tmp, serializeImplementationFile(file), 'utf8');
-  fs.renameSync(tmp, abs);
-  return abs;
-}
-
-// ── serializer ────────────────────────────────────────────────────────────────
-
-/**
- * The canonical text of the file: the snippet's key order, two-space JSON, a
- * trailing newline. Keys outside the shape are not written. Serializing a
- * parsed file gives the same text, so a commit shows only what changed.
- */
-export function serializeImplementationFile(file: ImplementationFile): string {
-  return `${JSON.stringify(canonical(file), null, 2)}\n`;
-}
-
-function canonical(f: ImplementationFile): ImplementationFile {
-  return {
-    $schemaVersion: f.$schemaVersion,
-    id: f.id,
-    brief: {
-      projectId: f.brief.projectId,
-      path: f.brief.path,
-      fromRelease: f.brief.fromRelease,
-      toRelease: f.brief.toRelease,
-    },
-    createdAt: f.createdAt,
-    createdBy: f.createdBy,
-    baseSha: f.baseSha,
-    settings: {
-      gates: f.settings.gates,
-      review: f.settings.review,
-      maxRounds: f.settings.maxRounds,
-      checks: (f.settings.checks ?? []).map((c) => ({ name: c.name, run: c.run, timeoutSeconds: c.timeoutSeconds })),
-    },
-    done: f.done,
-    waves: f.waves.map((w) => ({
-      id: w.id,
-      title: w.title,
-      units: w.units.map(canonicalUnit),
-    })),
-    waiting: f.waiting
-      ? { at: canonicalAt(f.waiting.at), since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question }
-      : null,
-    decisions: f.decisions.map((d) => ({
-      at: canonicalAt(d.at),
-      reason: d.reason,
-      question: d.question,
-      answer: d.answer,
-      answeredAt: d.answeredAt,
-      answeredBy: d.answeredBy,
-    })),
-  };
-}
-
-function canonicalUnit(u: ImplementationUnit): ImplementationUnit {
-  return {
-    id: u.id,
-    title: u.title,
-    goal: u.goal,
-    dependsOn: [...u.dependsOn],
-    read: u.read.map((r) =>
-      r.kind === 'page'
-        ? { kind: 'page', path: r.path, sections: [...r.sections] }
-        : { kind: 'entity', type: r.type, slugs: [...r.slugs] },
-    ),
-    portions: u.portions.map((p) => ({ id: p.id, scope: p.scope, status: p.status })),
-    status: u.status,
-    round: u.round,
-    baseSha: u.baseSha,
-    findings: u.findings.map((x) => ({ from: x.from, file: x.file, line: x.line, text: x.text })),
-    deviations: u.deviations.map((d) => ({ projectId: d.projectId, kind: d.kind, patchPath: d.patchPath })),
-  };
-}
-
-function canonicalAt(at: ImplementationPosition): ImplementationPosition {
-  return at.unit === undefined ? { wave: at.wave } : { wave: at.wave, unit: at.unit };
+export function implementationFileState(file: ImplementationFile): Exclude<ImplementationStateValue, 'running'> {
+  if (file.waiting) return 'waiting';
+  if (file.done) return 'done';
+  return 'interrupted';
 }
 
 // ── parser ────────────────────────────────────────────────────────────────────
@@ -313,8 +178,15 @@ export function toImplementationFile(raw: unknown): ImplementationFile {
   const brief = obj(r.brief, 'brief');
   const settings = obj(r.settings, 'settings');
   const maxRounds = settings.maxRounds;
-  if (!Number.isInteger(maxRounds) || (maxRounds as number) < MAX_ROUNDS_MIN || (maxRounds as number) > MAX_ROUNDS_MAX) {
-    throw new ImplementationFileError('settings.maxRounds', `expected an integer from ${MAX_ROUNDS_MIN} to ${MAX_ROUNDS_MAX}`);
+  if (
+    !Number.isInteger(maxRounds) ||
+    (maxRounds as number) < IMPLEMENTATION_MAX_ROUNDS_MIN ||
+    (maxRounds as number) > IMPLEMENTATION_MAX_ROUNDS_MAX
+  ) {
+    throw new ImplementationFileError(
+      'settings.maxRounds',
+      `expected an integer from ${IMPLEMENTATION_MAX_ROUNDS_MIN} to ${IMPLEMENTATION_MAX_ROUNDS_MAX}`,
+    );
   }
   const waves = arr(r.waves, 'waves').map((w, i) => wave(w, `waves[${i}]`));
   return {
@@ -342,10 +214,7 @@ export function toImplementationFile(raw: unknown): ImplementationFile {
   };
 }
 
-/**
- * 2.1.109 — `settings.checks`: absent (a file from before 2.1.109) is `[]`;
- * present, it holds the rule of `implementation.checks` (M65 `8chskqxk`).
- */
+/** `settings.checks`: absent (a file from before 2.1.109) is `[]`; present, it holds the rule of `implementation.checks`. */
 function checks(raw: unknown): ImplementationCheck[] {
   if (raw === undefined || raw === null) return [];
   const error = implementationChecksError(raw);
@@ -479,48 +348,4 @@ function oneOf<T extends string>(v: unknown, values: readonly T[], at: string): 
     throw new ImplementationFileError(at, `expected one of ${values.join(' | ')}, got ${JSON.stringify(v)}`);
   }
   return v as T;
-}
-
-// ── the two layers ────────────────────────────────────────────────────────────
-
-/**
- * The file reduced to its DURABLE layer (M65 `qrtk4std`): what a resume on
- * another machine starts from. Committed units stay as they were committed;
- * every other unit is back to `pending`, from scratch — round `0`, no base
- * sha, no findings, no deviations, every portion `pending`. A `waiting` of a
- * reason other than `gate` is dropped. The skeleton, `settings`, `decisions`
- * and `done` are untouched. Pure: the argument is not modified.
- */
-export function durableLayer(file: ImplementationFile): ImplementationFile {
-  const copy = canonical(file);
-  for (const w of copy.waves) {
-    w.units = w.units.map((u) =>
-      u.status === 'committed'
-        ? u
-        : {
-            ...u,
-            status: 'pending',
-            round: 0,
-            baseSha: null,
-            findings: [],
-            deviations: [],
-            portions: u.portions.map((p) => ({ ...p, status: 'pending' })),
-          },
-    );
-  }
-  if (copy.waiting && copy.waiting.reason !== 'gate') copy.waiting = null;
-  return copy;
-}
-
-/** `true` when the file carries nothing but durable-layer state ({@link durableLayer} leaves it unchanged). */
-export function isDurableLayer(file: ImplementationFile): boolean {
-  return serializeImplementationFile(durableLayer(file)) === serializeImplementationFile(file);
-}
-
-/** The first unit, in plan order, that is not `committed` — where a resume starts; `null` when every unit is. */
-export function firstUncommittedUnit(file: ImplementationFile): { wave: string; unit: string } | null {
-  for (const w of file.waves) {
-    for (const u of w.units) if (u.status !== 'committed') return { wave: w.id, unit: u.id };
-  }
-  return null;
 }
