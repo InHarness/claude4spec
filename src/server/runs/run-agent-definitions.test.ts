@@ -10,6 +10,7 @@ import {
   type RunAgentDefinition,
 } from './run-agent-definitions.js';
 import { PLAN_EXECUTION_AGENT } from './plan-execution-agent.js';
+import { PROMPT_EXECUTION_AGENT } from './prompt-execution-agent.js';
 import {
   BRIEF_IMPLEMENTATION_AGENT,
   BRIEF_IMPLEMENTATION_MIN_C4S_VERSION,
@@ -32,8 +33,9 @@ describe('Run agent definitions (M55)', () => {
     for (const [key, definition] of Object.entries(RUN_AGENT_DEFINITIONS)) expect(definition.name).toBe(key);
   });
 
-  it('2.1.109 (`c6n15wxj`): the built-in definitions are the ones the L21 sections declare — plan-execution (M63) and brief-implementation (M65)', () => {
-    expect(Object.keys(RUN_AGENT_DEFINITIONS)).toEqual(['plan-execution', 'brief-implementation']);
+  it('2.1.109 (`c6n15wxj`), 2.1.113: the built-in definitions are the ones the L21 sections declare — plan-execution (M63), prompt-execution (M67) and brief-implementation (M65)', () => {
+    expect(Object.keys(RUN_AGENT_DEFINITIONS)).toEqual(['plan-execution', 'prompt-execution', 'brief-implementation']);
+    expect(findRunAgentDefinition('prompt-execution')).toBe(PROMPT_EXECUTION_AGENT);
     expect(findRunAgentDefinition('brief-implementation')).toBe(BRIEF_IMPLEMENTATION_AGENT);
   });
 

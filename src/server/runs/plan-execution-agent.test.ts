@@ -96,7 +96,7 @@ describe('agent definition "plan-execution" v10 (M63 Wersja bieżąca)', () => {
 
   // 2.1.101 — the v6 criterion that forbade release_create AND mark_plan_applied is
   // deprecated; the two criteria below split it, with mark_plan_applied inverted.
-  it('[ac:ac-tresc-definicji-plan-execution-wymien-2] the content names release_create as an operation the c4s turn does not perform', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-wymien-2) the content names release_create as an operation the c4s turn does not perform', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(forbiddenIn(rule)).toContain('release_create');
     // The instruction the c4s turn receives forbids it by name, in both forms of the call.
@@ -135,7 +135,7 @@ describe('agent definition "plan-execution" v10 (M63 Wersja bieżąca)', () => {
     expect(promptCommand).not.toMatch(/mark_plan_applied/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-v3-kaz] the v10 content ends the Run with an entry in `conflicts` when the turn asks about a human-decision operation', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-v3-kaz) the v10 content ends the Run with an entry in `conflicts` when the turn asks about a human-decision operation', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     const question = lines.find((l) => l.includes('ends with a question about an operation of the list above'))!;
     expect(question).toBeDefined();
@@ -146,7 +146,7 @@ describe('agent definition "plan-execution" v10 (M63 Wersja bieżąca)', () => {
     expect(question).not.toMatch(/--thread/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-wymien] the content names every operation tagged decyzja-czlowieka at the release of its version', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-wymien) the content names every operation tagged decyzja-czlowieka at the release of its version', () => {
     const tagged = CATALOG.listTagged(HUMAN_DECISION_TAG).map((op) => op.name).sort();
     expect(tagged.length).toBeGreaterThan(0);
     // The snapshot in the content is the catalog at this version — a membership change must raise `version`.
@@ -183,7 +183,7 @@ describe('agent definition "plan-execution" v10 (M63 Wersja bieżąca)', () => {
     }
   });
 
-  it('[ac:ac-minimalna-wersja-c4s-definicji-plan-e] the minimal c4s version of v10 is a release containing `c4s register-home`', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-minimalna-wersja-c4s-definicji-plan-e) the minimal c4s version of v10 is a release containing `c4s register-home`', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
     // `register-home` (and `confirm-skill-uses`) are registered commands of this c4s.
@@ -246,7 +246,7 @@ describe('agent definition "plan-execution" v10 — plan file, brief files and t
     expect(flagCondition).toMatch(/do not commit it with a non-empty `conflicts`/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-zabran-3] the content forbids committing a change of a brief file', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-zabran-3) the content forbids committing a change of a brief file', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     const brief = boundaries.find((l) => l.includes('brief file'))!;
     expect(brief).toMatch(/^- Do not commit any change of a brief file/);
@@ -277,7 +277,7 @@ describe('agent definition "plan-execution" v10 — continuation Run (M63)', () 
   const end = lines.findIndex((l, i) => i > start && l === '');
   const section = lines.slice(start, end);
 
-  it('[ac:ac-tresc-definicji-plan-execution-v4-kaz-2] the v10 content, under `continuation`, reads the parent\'s history as `git log <continuation.parentBaseSha>..HEAD`', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-v4-kaz-2) the v10 content, under `continuation`, reads the parent\'s history as `git log <continuation.parentBaseSha>..HEAD`', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(start).toBeGreaterThan(-1);
     expect(section[0]).toMatch(/when the Run context carries `continuation`/);
@@ -291,7 +291,7 @@ describe('agent definition "plan-execution" v10 — continuation Run (M63)', () 
     expect(noHandoff).toMatch(/only from `git log <continuation\.parentBaseSha>\.\.HEAD`/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-v4-kaz] the v10 content, under `continuation`, does not repeat the points the parent already did', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-v4-kaz) the v10 content, under `continuation`, does not repeat the points the parent already did', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(start).toBeGreaterThan(-1);
     const next = section.find((l) => l.includes('Carry out the rest of the plan'))!;
@@ -335,7 +335,7 @@ describe('agent definition "plan-execution" v10 — the Run\'s write scope with 
     expect(content).not.toMatch(/specification of the whole workspace/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-zabran-12] the content forbids committing a file outside the spec roots of the Run\'s project and outside the `plans` roots in the Run\'s repository, except the own Run record directory', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-zabran-12) the content forbids committing a file outside the spec roots of the Run\'s project and outside the `plans` roots in the Run\'s repository, except the own Run record directory', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(scope).toMatch(/^- Commit only:\n {2}- changes in the specification roots of the Run's project, outside its plans root \(the next item covers it\) and outside its briefs root/);
     expect(scope).toMatch(/\n {2}- plan files the accept admits: added or changed in the roots of kind `plans` of the Run's project and of the projects of the workspace whose directory lies in the Run's repository;/);
@@ -346,7 +346,7 @@ describe('agent definition "plan-execution" v10 — the Run\'s write scope with 
     expect(content).not.toMatch(/without the plans root/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-kaze-c] the content tells the Run Agent to commit a plan file the turn added in another project whose plans directory lies in the Run\'s repository', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-kaze-c) the content tells the Run Agent to commit a plan file the turn added in another project whose plans directory lies in the Run\'s repository', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(turnPlans).toMatch(/\n {2}- Commit a plan file the c4s turn added or changed, also through ask at a peer, within the scope above — in another project of the workspace too, when its plans directory lies in the Run's repository\./);
     // The v9 ban on plan files the turn left in the checkout is gone (ac-tresc-definicji-plan-execution-zabran-9, deprecated).
@@ -354,13 +354,13 @@ describe('agent definition "plan-execution" v10 — the Run\'s write scope with 
     expect(content).not.toMatch(/Do not create, change or commit any other plan file/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-zabran-11] the content forbids committing the deletion of a plan file', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-zabran-11) the content forbids committing the deletion of a plan file', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(turnPlans).toMatch(/\n {2}- Do not commit the deletion or the move of a plan file\./);
     expect(turnPlans).toMatch(/The accept of the shadow would refuse each of these left-out changes anyway\./);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-zabran-7] the content forbids committing the flag `applied` of a plan other than the input plan', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-zabran-7) the content forbids committing the flag `applied` of a plan other than the input plan', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(turnPlans).toMatch(/\n {2}- Do not commit the change of the flag `applied` of a plan other than the input plan\./);
     expect(turnPlans).toMatch(/\n {2}- From the input plan file, commit only its flag/);
@@ -382,7 +382,7 @@ describe('agent definition "plan-execution" v10 — the Run\'s write scope with 
     expect(promptLine).toMatch(/does not get the instruction about plans and other projects: its scope is enforced only by the accept of the shadow/);
   });
 
-  it('[ac:ac-tresc-definicji-plan-execution-kaze-w-3] the content tells the Run Agent to write the turn\'s question about writing pages or entities of another project into `conflicts` of the handoff', () => {
+  it('(v10; criterion moved to M67 prompt-execution: ac-tresc-definicji-plan-execution-kaze-w-3) the content tells the Run Agent to write the turn\'s question about writing pages or entities of another project into `conflicts` of the handoff', () => {
     expect(PLAN_EXECUTION_AGENT.version).toBe('10');
     expect(otherProjectQuestion).toBeDefined();
     expect(otherProjectQuestion).toMatch(/do not continue the thread: hold that point of the plan/);

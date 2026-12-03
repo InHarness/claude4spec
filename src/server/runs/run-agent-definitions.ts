@@ -1,4 +1,5 @@
 import { PLAN_EXECUTION_AGENT } from './plan-execution-agent.js';
+import { PROMPT_EXECUTION_AGENT } from './prompt-execution-agent.js';
 import { BRIEF_IMPLEMENTATION_AGENT } from './brief-implementation-agent.js';
 
 /**
@@ -6,7 +7,8 @@ import { BRIEF_IMPLEMENTATION_AGENT } from './brief-implementation-agent.js';
  * `nosqcr6z`, `c6n15wxj`, `0e8792bl`) — the mechanics of a Run agent definition: its shape, its
  * selection by `run_remote` and the rules of its version. The definitions themselves belong to the
  * modules of the processes they run, declared in each module's L21 section (L21 `vw55icri`): today
- * M63 "Plan Execution Agent" (`plan-execution-agent.ts`, the wrapper `plan-execution`) and M65 "Brief
+ * M63 "Plan Execution Agent" (`plan-execution-agent.ts`, the wrapper `plan-execution`), M67 "Prompt
+ * Run Agent" (`prompt-execution-agent.ts`, the wrapper `prompt-execution`, 2.1.113) and M65 "Brief
  * Implementation" (`brief-implementation-agent.ts`, the command `brief-implementation`). M55 only
  * reads them; it keeps no resource of its own that outlives a call.
  *
@@ -122,6 +124,7 @@ export function runAgentDefinitionsOf(definitions: readonly RunAgentDefinition[]
 /** The agent definitions of the master's package, by name. */
 export const RUN_AGENT_DEFINITIONS: Readonly<Record<string, RunAgentDefinition>> = runAgentDefinitionsOf([
   PLAN_EXECUTION_AGENT,
+  PROMPT_EXECUTION_AGENT,
   BRIEF_IMPLEMENTATION_AGENT,
 ]);
 
