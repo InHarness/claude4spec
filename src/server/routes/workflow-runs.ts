@@ -1,0 +1,254 @@
+import { Router, type Response } from 'express';
+import { httpStatusForCode } from '../operations/error-codes.js';
+import { errorHandler } from './errors.js';
+import {
+  isWorkflowGroup,
+  workflowStepsInOrder,
+  WORKFLOW_REFUSALS,
+  type WorkflowRunDetail,
+  type WorkflowRunDetailStep,
+  type WorkflowRunFile,
+  type WorkflowRunInput,
+  type WorkflowRunListRow,
+  type WorkflowRunState,
+  type WorkflowRunsListResponse,
+  type WorkflowRunStartResponse,
+  type WorkflowStep,
+} from '../../shared/workflow-runs.js';
+import type { WorkflowDeclaration } from '../workflows/declaration.js';
+import { findWorkflow, WORKFLOW_REGISTRY } from '../workflows/registry.js';
+import {
+  isValidWorkflowRunId,
+  listWorkflowRunIds,
+  readWorkflowRunFile,
+  WorkflowRunFileError,
+  WorkflowRunIdError,
+  type WorkflowRunsRoot,
+} from '../workflows/run-file.js';
+import { runCommits } from '../workflows/run-git.js';
+import { workflowRunState } from '../workflows/run-state.js';
+import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
+import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from '../workflows/start.js';
+
+/**
+ * 2.1.113 — M66 (Workflow Runs), API (L4 `zr4pu38c`): the module's own router,
+ * `własny router: /api/workflow-runs` (behind the project prefix). It is
+ * mounted where the project's registry holds a root of the `workflow-runs`
+ * kind. The module brings no entity type.
+ *
+ *  - `GET /` (`get-api-workflow-runs`) — the run files of the root, read from
+ *    the working tree, each with its derived `state` (file + loop lock) and its
+ *    step counts. No database. The layer's window (`limit`/`offset`, 50, max 200).
+ *    The Runs ordered with a workflow input are not listed here yet.
+ *  - `GET /:id` (`get-api-workflow-runs-id`) — the file, its `state`, for every
+ *    `committed` step the SHA of its commit found by the trailers
+ *    `C4s-Workflow-Run` + `C4s-Step` (the file holds no SHA), and, when the run
+ *    is not `running`, its report.
+ *  - `POST /` (`post-api-workflow-runs`) — `{ workflow, input, new? }` starts a
+ *    run, `{ id }` resumes one, `{ id, answer }` resumes it with the answer to
+ *    its `waiting`; `202` with the id before the loop's first step (the
+ *    deviation of `Kody`, M66 `zr4pu38c`).
+ *
+ * The router decides nothing about a run: every refusal is the engine's
+ * (`admitWorkflowStart`, M66 `1rjdg8u6`), thrown before the loop begins, with
+ * its status — `409`, `422`, `404`, or a workflow's own status. The router
+ * never writes the run file: the loop is its only writer.
+ */
+export interface WorkflowRunsRouterDeps {
+  /** The root of the `workflow-runs` kind: where the run files are read. */
+  runsRoot: WorkflowRunsRoot;
+  /** The project as the engine sees it: capabilities and the commit repositories. */
+  project: Pick<WorkflowStartProject, 'capabilities' | 'repoRootFor'>;
+  /** `startWorkflowRun` bound to this project: returns before the loop's first step. */
+  start: (request: WorkflowStartRequest) => Promise<StartedWorkflowRun>;
+  /** The workflow registry; the engine's by default. */
+  registry?: ReadonlyMap<string, WorkflowDeclaration>;
+  /** The loop's process memory (the error an interrupted run stopped on); the engine's by default. */
+  memory?: WorkflowLoopMemory;
+}
+
+/** The engine's refusals that are not a start's: an unreadable file or id is a failure of the server. */
+const STATUS_FOR_CODE: Readonly<Record<string, number>> = Object.freeze({ ...WORKFLOW_REFUSALS });
+
+/** The layer's window (L4 `Paginacja`). */
+const DEFAULT_LIMIT = 50;
+const MAX_LIMIT = 200;
+
+export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
+  const router = Router();
+  const registry = deps.registry ?? WORKFLOW_REGISTRY;
+
+  const declOf = (file: WorkflowRunFile): WorkflowDeclaration | null =>
+    findWorkflow(file.workflow, deps.project.capabilities, registry);
+  const repoRootOf = (decl: WorkflowDeclaration | null): string | null =>
+    decl ? deps.project.repoRootFor(decl.workflow.commitRepository) : null;
+  /** The derived state; a run of a workflow the project does not have can hold no loop lock. */
+  const stateOf = (file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState => {
+    if (repoRoot) return workflowRunState(file, repoRoot);
+    if (file.done) return 'done';
+    if (file.waiting) return 'waiting';
+    return 'interrupted';
+  };
+
+  router.get('/', async (req, res, next) => {
+    try {
+      const q = req.query as Record<string, unknown>;
+      const limit = windowParam(q.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+      const offset = windowParam(q.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+      if (limit === null) return refuse(res, 'VALIDATION', `\`limit\` must be an integer 1..${MAX_LIMIT}`);
+      if (offset === null) return refuse(res, 'VALIDATION', '`offset` must be an integer ≥ 0');
+      // A collection read never fails on one file: a file without the run
+      // file's shape is left out, so the good ones stay visible; its own
+      // `GET /:id` still answers `500 WORKFLOW_RUN_FILE_INVALID`.
+      const rows: WorkflowRunListRow[] = [];
+      for (const id of listWorkflowRunIds(deps.runsRoot)) {
+        let file: WorkflowRunFile | null;
+        try {
+          file = readWorkflowRunFile(deps.runsRoot, id);
+        } catch (err) {
+          if (err instanceof WorkflowRunFileError || err instanceof SyntaxError) continue;
+          throw err;
+        }
+        if (!file) continue;
+        const steps = workflowStepsInOrder(file.steps);
+        rows.push({
+          id: file.id,
+          workflow: file.workflow,
+          input: { ...file.input },
+          state: stateOf(file, repoRootOf(declOf(file))),
+          committedSteps: steps.filter((s) => s.status === 'committed').length,
+          totalSteps: steps.length,
+        });
+      }
+      const body: WorkflowRunsListResponse = { data: rows.slice(offset, offset + limit), total: rows.length };
+      res.json(body);
+    } catch (err) {
+      handle(err, res, next);
+    }
+  });
+
+  router.get('/:id', async (req, res, next) => {
+    try {
+      const id = req.params.id!;
+      if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const file = readWorkflowRunFile(deps.runsRoot, id);
+      if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const decl = declOf(file);
+      const repoRoot = repoRootOf(decl);
+      const state = stateOf(file, repoRoot);
+      // `C4s-Step` → the SHA of the newest commit of that step.
+      const shas = new Map<string, string>();
+      if (repoRoot) {
+        for (const c of await runCommits(repoRoot, file.id)) {
+          if (c.step && !shas.has(c.step)) shas.set(c.step, c.sha);
+        }
+      }
+      const withSha = (s: WorkflowStep): WorkflowRunDetailStep => ({
+        ...s,
+        commitSha: s.status === 'committed' ? (shas.get(s.id) ?? null) : null,
+      });
+      const detail: WorkflowRunDetail = {
+        ...file,
+        steps: file.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(withSha) } : withSha(n))),
+        state,
+      };
+      if (state !== 'running') {
+        detail.report = repoRoot
+          ? await workflowRunReportOf(decl, file, state, repoRoot, deps.memory)
+          : {
+              // No commit repository to read: a workflow this project does not have.
+              outcome: 'failed',
+              summary: `Workflow ${JSON.stringify(file.workflow)} of run ${file.id} is not in the workflow registry.`,
+              commits: [],
+              decisions: [],
+              conflicts: [],
+            };
+      }
+      res.json({ data: detail });
+    } catch (err) {
+      handle(err, res, next);
+    }
+  });
+
+  router.post('/', async (req, res, next) => {
+    try {
+      const request = startRequest(req.body);
+      if (typeof request === 'string') return refuse(res, 'VALIDATION', request);
+      const started = await deps.start(request);
+      // The state at the moment of the order: the loop already holds the lock.
+      let state: WorkflowRunState = 'running';
+      try {
+        const file = readWorkflowRunFile(deps.runsRoot, started.id);
+        if (file) state = stateOf(file, repoRootOf(declOf(file)));
+      } catch {
+        // The loop writes the file; a read racing its write says nothing about the order.
+      }
+      const body: WorkflowRunStartResponse = { id: started.id, state };
+      res.status(202).json({ data: body });
+    } catch (err) {
+      handle(err, res, next);
+    }
+  });
+
+  router.use(errorHandler);
+  return router;
+}
+
+/** The body of `POST /`, or the reason it is malformed (`400 VALIDATION`). */
+function startRequest(raw: unknown): WorkflowStartRequest | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'the body must be an object: `{ workflow, input, new? }`, `{ id }` or `{ id, answer }`';
+  }
+  const body = raw as Record<string, unknown>;
+  const hasWorkflow = body.workflow !== undefined;
+  const hasId = body.id !== undefined;
+  if (hasWorkflow === hasId) return 'give exactly one of `workflow` (a new run) and `id` (a resume)';
+  if (hasWorkflow) {
+    if (body.answer !== undefined) return '`answer` goes with `id` (a resume), not with `workflow`';
+    if (typeof body.workflow !== 'string' || body.workflow === '') return '`workflow` must be a non-empty string';
+    const input = inputOf(body.input);
+    if (typeof input === 'string') return input;
+    if (body.new !== undefined && typeof body.new !== 'boolean') return '`new` must be a boolean';
+    return { kind: 'new', workflow: body.workflow, input, ...(body.new === true ? { forceNew: true } : {}) };
+  }
+  if (typeof body.id !== 'string' || body.id === '') return '`id` must be a non-empty string';
+  if (body.new !== undefined) return '`new` goes with `workflow` (a new run), not with `id`';
+  if (body.input !== undefined) return '`input` goes with `workflow` (a new run), not with `id`';
+  if (body.answer !== undefined && (typeof body.answer !== 'string' || body.answer.trim() === '')) {
+    return '`answer` must be a non-empty string';
+  }
+  return { kind: 'resume', id: body.id, ...(typeof body.answer === 'string' ? { answer: body.answer } : {}) };
+}
+
+function inputOf(raw: unknown): WorkflowRunInput | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '`input` must be `{ kind, projectId, path }`';
+  const input = raw as Record<string, unknown>;
+  for (const key of ['kind', 'projectId', 'path'] as const) {
+    if (typeof input[key] !== 'string' || input[key] === '') return `\`input.${key}\` must be a non-empty string`;
+  }
+  return { kind: input.kind as string, projectId: input.projectId as string, path: input.path as string };
+}
+
+/** `undefined`/`''` → the default; a value outside `[min, max]` or not an integer → `null`. */
+function windowParam(raw: unknown, fallback: number, min: number, max: number): number | null {
+  if (raw === undefined || raw === '') return fallback;
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return n >= min && n <= max ? n : null;
+}
+
+function refuse(res: Response, code: string, message: string, status?: number) {
+  return res
+    .status(status ?? STATUS_FOR_CODE[code] ?? httpStatusForCode(code))
+    .json({ error: { code, message } });
+}
+
+function handle(err: unknown, res: Response, next: (err: unknown) => void) {
+  // The engine's refusals — and a workflow's own, with the status its declaration gives.
+  if (err instanceof WorkflowStartRefusalError) return refuse(res, err.code, err.message, err.status);
+  // A run file without the shape, or an id that reached here unchecked: a failure of the server.
+  if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunIdError) {
+    return res.status(500).json({ error: { code: err.code, message: err.message } });
+  }
+  next(err);
+}

@@ -51,8 +51,11 @@ export interface HostToolLocation {
  * spec project) would be classed by M21's `get_brief` row (`brief`) merely by
  * sharing its name, and the `read`-only `brief_implementation` profile would cut
  * it. ASSUMPTION:catalog-free-host-servers (dev-0011).
+ *
+ * M66 (`vk0kul02`): the tools of `workflow-tools` are outside the catalog too and
+ * pass the turn's profile gate as tools without a record.
  */
-export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools']);
+export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools', 'workflow-tools']);
 
 export function resolveHostToolRecord(
   tool: string | { readonly name: string },

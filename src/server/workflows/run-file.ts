@@ -1,0 +1,425 @@
+/**
+ * 2.1.113 — M66 (Workflow Runs) — the run file `<id>.json` (code-snippet
+ * `plik-przebiegu-workflow`, M66 `vhzwphy5`, `1pt9rpzs`): its place, its id
+ * rule, its parser, its canonical serializer and its durable layer.
+ *
+ * Its place is the single root of the `workflow-runs` kind, resolved from the
+ * root registry BY KIND ({@link workflowRunsRoot}) — never from a directory
+ * literal or the root's id (M66 `0funew1v`, no-hardcode assert).
+ *
+ * The loop is the file's only writer (`zapis: nie`): it writes it here,
+ * outside every facade. The file never carries a thread id or a commit SHA
+ * beside `baseSha` (M66 `h1ln6guh`): the parser drops any key outside the
+ * shape, and the serializer writes only the shape.
+ *
+ * Two layers (M66 `1pt9rpzs`):
+ *  - DURABLE — the file as it entered the last run commit: the skeleton,
+ *    statuses `pending` and `committed`, `decisions`, `waiting` of reason
+ *    `gate`, `done` ({@link durableLayer});
+ *  - WORKING — the same file in the tree between commits: rounds, findings,
+ *    statuses in progress and any other `waiting`.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
+import {
+  WORKFLOW_PART_STATUSES,
+  WORKFLOW_RUNS_KIND,
+  WORKFLOW_RUN_SCHEMA_VERSION,
+  WORKFLOW_STEP_STATUSES,
+  isWorkflowGroup,
+  workflowStepsInOrder,
+  type WorkflowDecision,
+  type WorkflowFinding,
+  type WorkflowGroup,
+  type WorkflowPart,
+  type WorkflowPosition,
+  type WorkflowRunFile,
+  type WorkflowStep,
+  type WorkflowStepNode,
+  type WorkflowWaiting,
+} from '../../shared/workflow-runs.js';
+
+/** The refusal of a file that does not have the run file's shape. */
+export const WORKFLOW_RUN_FILE_INVALID = 'WORKFLOW_RUN_FILE_INVALID';
+
+export class WorkflowRunFileError extends Error {
+  readonly code = WORKFLOW_RUN_FILE_INVALID;
+  /** The dotted path of the offending field (`steps[0].steps[1].status`). */
+  readonly field: string;
+  constructor(field: string, message: string) {
+    super(`${WORKFLOW_RUN_FILE_INVALID}: ${field} — ${message}`);
+    this.name = 'WorkflowRunFileError';
+    this.field = field;
+  }
+}
+
+// ── place and id ──────────────────────────────────────────────────────────────
+
+/** The root of the `workflow-runs` kind as the engine consumes it: its registry id and its absolute directory. */
+export interface WorkflowRunsRoot {
+  readonly rootId: string;
+  readonly dir: string;
+}
+
+/**
+ * The {@link WorkflowRunsRoot} of a project: the registry's single root of the
+ * `workflow-runs` kind, its `dir` resolved against the project directory;
+ * `null` when the registry holds none.
+ */
+export function workflowRunsRoot(projectDir: string, roots: Pick<RootRegistry, 'byKind'>): WorkflowRunsRoot | null {
+  const root = roots.byKind(WORKFLOW_RUNS_KIND)[0];
+  return root ? { rootId: root.id, dir: rootDirAbs(projectDir, root) } : null;
+}
+
+/** The refusal of a run id that is not a plain file name. */
+export const WORKFLOW_RUN_ID_INVALID = 'WORKFLOW_RUN_ID_INVALID';
+
+export class WorkflowRunIdError extends Error {
+  readonly code = WORKFLOW_RUN_ID_INVALID;
+  constructor(readonly id: string) {
+    super(`${WORKFLOW_RUN_ID_INVALID}: ${JSON.stringify(id)} is not a valid workflow run id`);
+    this.name = 'WorkflowRunIdError';
+  }
+}
+
+const RUN_ID_RE = /^[A-Za-z0-9._-]+$/;
+
+/** `true` when `id` is one path segment of letters, digits, `.`, `_`, `-` that stays in the runs root. */
+export function isValidWorkflowRunId(id: string): boolean {
+  return typeof id === 'string' && RUN_ID_RE.test(id) && !id.includes('..');
+}
+
+/** `<id>.json` — the `path` of the `(rootId, path)` key and the pin's `runPath`. Throws on a bad id. */
+export function workflowRunRelPath(id: string): string {
+  if (!isValidWorkflowRunId(id)) throw new WorkflowRunIdError(id);
+  return `${id}.json`;
+}
+
+/** The run id of a `runPath` (`<id>.json`); `null` when it is not one. */
+export function workflowRunIdOfPath(runPath: string): string | null {
+  if (!runPath.endsWith('.json')) return null;
+  const id = runPath.slice(0, -'.json'.length);
+  return isValidWorkflowRunId(id) ? id : null;
+}
+
+/** The absolute path of run `<id>` in the runs root — the one path builder every read and write uses. */
+export function workflowRunAbsPath(root: WorkflowRunsRoot, id: string): string {
+  return path.join(root.dir, workflowRunRelPath(id));
+}
+
+/** The ids of the run files in the root, sorted; `[]` when the directory is absent. */
+export function listWorkflowRunIds(root: WorkflowRunsRoot): string[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(root.dir);
+  } catch {
+    return [];
+  }
+  return names
+    .map(workflowRunIdOfPath)
+    .filter((id): id is string => id !== null)
+    .sort();
+}
+
+/** Reads and parses run `<id>`; `null` when the file does not exist. Throws {@link WorkflowRunFileError} on a bad shape. */
+export function readWorkflowRunFile(root: WorkflowRunsRoot, id: string): WorkflowRunFile | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(workflowRunAbsPath(root, id), 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw err;
+  }
+  return parseWorkflowRunFile(text);
+}
+
+/** Writes the file in its canonical form, atomically (tmp + rename); returns the absolute path. The loop's write only. */
+export function writeWorkflowRunFile(root: WorkflowRunsRoot, file: WorkflowRunFile): string {
+  const abs = workflowRunAbsPath(root, file.id);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const tmp = `${abs}.tmp`;
+  fs.writeFileSync(tmp, serializeWorkflowRunFile(file), 'utf8');
+  fs.renameSync(tmp, abs);
+  return abs;
+}
+
+// ── serializer ────────────────────────────────────────────────────────────────
+
+/** The canonical text: the snippet's key order, two-space JSON, a trailing newline. */
+export function serializeWorkflowRunFile(file: WorkflowRunFile): string {
+  return `${JSON.stringify(toJson(file), null, 2)}\n`;
+}
+
+function toJson(f: WorkflowRunFile): Record<string, unknown> {
+  return {
+    $schemaVersion: f.$schemaVersion,
+    id: f.id,
+    workflow: f.workflow,
+    input: { kind: f.input.kind, projectId: f.input.projectId, path: f.input.path },
+    createdAt: f.createdAt,
+    createdBy: f.createdBy,
+    baseSha: f.baseSha,
+    settings: { ...f.settings },
+    done: f.done,
+    reviewRound: f.reviewRound,
+    steps: f.steps.map(nodeJson),
+    waiting: f.waiting
+      ? { at: atJson(f.waiting.at), since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question }
+      : null,
+    decisions: f.decisions.map((d) => ({
+      at: atJson(d.at),
+      ...(d.reason !== undefined ? { reason: d.reason } : {}),
+      question: d.question,
+      answer: d.answer,
+      answeredAt: d.answeredAt,
+      answeredBy: d.answeredBy,
+    })),
+  };
+}
+
+function nodeJson(n: WorkflowStepNode): Record<string, unknown> {
+  if (isWorkflowGroup(n)) {
+    return { id: n.id, ...(n.title !== undefined ? { title: n.title } : {}), ...n.fields, steps: n.steps.map(stepJson) };
+  }
+  return stepJson(n);
+}
+
+function stepJson(s: WorkflowStep): Record<string, unknown> {
+  return {
+    id: s.id,
+    ...(s.title !== undefined ? { title: s.title } : {}),
+    ...s.fields,
+    ...(s.parts ? { parts: s.parts.map((p) => ({ id: p.id, ...p.fields, status: p.status })) } : {}),
+    status: s.status,
+    round: s.round,
+    baseSha: s.baseSha,
+    result: s.result,
+    findings: s.findings.map((x) => ({ from: x.from, text: x.text })),
+  };
+}
+
+function atJson(at: WorkflowPosition): WorkflowPosition {
+  return at.part === undefined ? { step: at.step } : { step: at.step, part: at.part };
+}
+
+// ── parser ────────────────────────────────────────────────────────────────────
+
+/** Parses the file's text. Throws {@link WorkflowRunFileError} naming the first offending field. */
+export function parseWorkflowRunFile(text: string): WorkflowRunFile {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    throw new WorkflowRunFileError('$', `not JSON: ${(err as Error).message}`);
+  }
+  return toWorkflowRunFile(raw);
+}
+
+/** Envelope keys of a step and keys a run file never carries; everything else of a step is the workflow's own field. */
+const STEP_ENVELOPE = new Set(['id', 'title', 'parts', 'status', 'round', 'baseSha', 'result', 'findings', 'steps']);
+/** Keys that would carry a thread id — never read into the file (M66 `h1ln6guh`). */
+const FORBIDDEN_KEYS = new Set(['threadId', 'threadIds', 'thread', 'threads']);
+
+/** Validates an already-parsed value as a run file. */
+export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
+  const r = obj(raw, '$');
+  if (r.$schemaVersion !== WORKFLOW_RUN_SCHEMA_VERSION) {
+    throw new WorkflowRunFileError('$schemaVersion', `expected ${WORKFLOW_RUN_SCHEMA_VERSION}, got ${JSON.stringify(r.$schemaVersion)}`);
+  }
+  const input = obj(r.input, 'input');
+  const reviewRound = r.reviewRound === undefined ? 0 : r.reviewRound;
+  if (!Number.isInteger(reviewRound) || (reviewRound as number) < 0) {
+    throw new WorkflowRunFileError('reviewRound', 'expected a non-negative integer');
+  }
+  const steps = arr(r.steps, 'steps').map((n, i) => node(n, `steps[${i}]`));
+  const ids = new Set<string>();
+  for (const s of workflowStepsInOrder(steps)) {
+    if (ids.has(s.id)) throw new WorkflowRunFileError('steps', `the step id ${JSON.stringify(s.id)} is not unique`);
+    ids.add(s.id);
+  }
+  return {
+    $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
+    id: str(r.id, 'id'),
+    workflow: str(r.workflow, 'workflow'),
+    input: { kind: str(input.kind, 'input.kind'), projectId: str(input.projectId, 'input.projectId'), path: str(input.path, 'input.path') },
+    createdAt: str(r.createdAt, 'createdAt'),
+    createdBy: str(r.createdBy, 'createdBy'),
+    baseSha: str(r.baseSha, 'baseSha'),
+    settings: r.settings === undefined ? {} : { ...obj(r.settings, 'settings') },
+    done: bool(r.done, 'done'),
+    reviewRound: reviewRound as number,
+    steps,
+    waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
+    decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),
+  };
+}
+
+function ownFields(o: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) if (!STEP_ENVELOPE.has(k) && !FORBIDDEN_KEYS.has(k)) out[k] = v;
+  return out;
+}
+
+function node(raw: unknown, at: string): WorkflowStepNode {
+  const o = obj(raw, at);
+  if (Array.isArray(o.steps) && o.status === undefined) {
+    const group: WorkflowGroup = {
+      id: str(o.id, `${at}.id`),
+      ...(o.title !== undefined ? { title: str(o.title, `${at}.title`) } : {}),
+      fields: ownFields(o),
+      steps: (o.steps as unknown[]).map((s, i) => step(s, `${at}.steps[${i}]`)),
+    };
+    return group;
+  }
+  return step(o, at);
+}
+
+function step(raw: unknown, at: string): WorkflowStep {
+  const s = obj(raw, at);
+  const round = s.round === undefined ? 0 : s.round;
+  if (!Number.isInteger(round) || (round as number) < 0) throw new WorkflowRunFileError(`${at}.round`, 'expected a non-negative integer');
+  return {
+    id: str(s.id, `${at}.id`),
+    ...(s.title !== undefined ? { title: str(s.title, `${at}.title`) } : {}),
+    fields: ownFields(s),
+    ...(s.parts !== undefined ? { parts: arr(s.parts, `${at}.parts`).map((p, i) => part(p, `${at}.parts[${i}]`)) } : {}),
+    status: oneOf(s.status, WORKFLOW_STEP_STATUSES, `${at}.status`),
+    round: round as number,
+    baseSha: s.baseSha === null || s.baseSha === undefined ? null : str(s.baseSha, `${at}.baseSha`),
+    result: s.result === null || s.result === undefined ? null : { ...obj(s.result, `${at}.result`) },
+    findings: (s.findings === undefined ? [] : arr(s.findings, `${at}.findings`)).map((f, i) => finding(f, `${at}.findings[${i}]`)),
+  };
+}
+
+function part(raw: unknown, at: string): WorkflowPart {
+  const p = obj(raw, at);
+  const fields: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(p)) if (k !== 'id' && k !== 'status' && !FORBIDDEN_KEYS.has(k)) fields[k] = v;
+  return { id: str(p.id, `${at}.id`), status: oneOf(p.status, WORKFLOW_PART_STATUSES, `${at}.status`), fields };
+}
+
+function finding(raw: unknown, at: string): WorkflowFinding {
+  const f = obj(raw, at);
+  return { from: str(f.from, `${at}.from`), text: str(f.text, `${at}.text`) };
+}
+
+function position(raw: unknown, at: string): WorkflowPosition {
+  const p = obj(raw, at);
+  const out: WorkflowPosition = { step: str(p.step, `${at}.step`) };
+  if (p.part !== undefined && p.part !== null) out.part = str(p.part, `${at}.part`);
+  return out;
+}
+
+function waiting(raw: unknown, at: string): WorkflowWaiting {
+  const w = obj(raw, at);
+  return {
+    at: position(w.at, `${at}.at`),
+    since: str(w.since, `${at}.since`),
+    reason: str(w.reason, `${at}.reason`),
+    question: str(w.question, `${at}.question`),
+  };
+}
+
+function decision(raw: unknown, at: string): WorkflowDecision {
+  const d = obj(raw, at);
+  return {
+    at: position(d.at, `${at}.at`),
+    ...(d.reason !== undefined && d.reason !== null ? { reason: str(d.reason, `${at}.reason`) } : {}),
+    question: str(d.question, `${at}.question`),
+    answer: str(d.answer, `${at}.answer`),
+    answeredAt: str(d.answeredAt, `${at}.answeredAt`),
+    answeredBy: str(d.answeredBy, `${at}.answeredBy`),
+  };
+}
+
+function obj(v: unknown, at: string): Record<string, unknown> {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new WorkflowRunFileError(at, 'expected an object');
+  return v as Record<string, unknown>;
+}
+function arr(v: unknown, at: string): unknown[] {
+  if (!Array.isArray(v)) throw new WorkflowRunFileError(at, 'expected an array');
+  return v;
+}
+function str(v: unknown, at: string): string {
+  if (typeof v !== 'string') throw new WorkflowRunFileError(at, 'expected a string');
+  return v;
+}
+function bool(v: unknown, at: string): boolean {
+  if (typeof v !== 'boolean') throw new WorkflowRunFileError(at, 'expected a boolean');
+  return v;
+}
+function oneOf<T extends string>(v: unknown, values: readonly T[], at: string): T {
+  if (typeof v !== 'string' || !(values as readonly string[]).includes(v)) {
+    throw new WorkflowRunFileError(at, `expected one of ${values.join(' | ')}, got ${JSON.stringify(v)}`);
+  }
+  return v as T;
+}
+
+// ── a new file ────────────────────────────────────────────────────────────────
+
+/**
+ * The file of a NEW run, before the planning role: empty skeleton, no
+ * `waiting`, no decisions, `done: false`, `reviewRound: 0`, `settings` the
+ * values copied at start (M66 `vhzwphy5`).
+ */
+export function newWorkflowRunFile(args: {
+  id: string;
+  workflow: string;
+  input: WorkflowRunFile['input'];
+  createdBy: string;
+  baseSha: string;
+  settings: Record<string, unknown>;
+  now?: Date;
+}): WorkflowRunFile {
+  workflowRunRelPath(args.id);
+  return {
+    $schemaVersion: WORKFLOW_RUN_SCHEMA_VERSION,
+    id: args.id,
+    workflow: args.workflow,
+    input: { ...args.input },
+    createdAt: (args.now ?? new Date()).toISOString(),
+    createdBy: args.createdBy,
+    baseSha: args.baseSha,
+    settings: { ...args.settings },
+    done: false,
+    reviewRound: 0,
+    steps: [],
+    waiting: null,
+    decisions: [],
+  };
+}
+
+// ── the two layers ────────────────────────────────────────────────────────────
+
+/**
+ * The file reduced to its DURABLE layer (M66 `1pt9rpzs`): committed steps stay
+ * as they were; every other step is back to `pending`, from scratch — round 0,
+ * no base sha, no result, no findings, every part `pending`. A `waiting` of a
+ * reason other than `gate` is dropped; `reviewRound` is a round, so it is back
+ * to 0. The skeleton, `settings`, `decisions` and `done` are untouched. Pure.
+ */
+export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
+  const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
+  const reset = (s: WorkflowStep): WorkflowStep =>
+    s.status === 'committed'
+      ? s
+      : {
+          ...s,
+          status: 'pending',
+          round: 0,
+          baseSha: null,
+          result: null,
+          findings: [],
+          ...(s.parts ? { parts: s.parts.map((p) => ({ ...p, status: 'pending' as const })) } : {}),
+        };
+  copy.steps = copy.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(reset) } : reset(n)));
+  if (copy.waiting && copy.waiting.reason !== 'gate') copy.waiting = null;
+  copy.reviewRound = 0;
+  return copy;
+}
+
+/** The first step, in plan order, that is not `committed` — where a resume starts; `null` when every step is. */
+export function firstUncommittedStep(file: WorkflowRunFile): WorkflowStep | null {
+  return workflowStepsInOrder(file.steps).find((s) => s.status !== 'committed') ?? null;
+}

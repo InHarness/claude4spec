@@ -38,6 +38,7 @@ import { SPEC_SKILL_TOOLS_SERVER, type SpecSkillTools } from '../mcp/spec-skill-
 import { RUN_TOOLS_SERVER, type RunToolsFactory } from '../mcp/run-tools.js';
 import { CODE_TOOLS_SERVER, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { IMPLEMENTATION_TOOLS_SERVER, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
+import { WORKFLOW_TOOLS_SERVER, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { interactionRulesForTurn } from '../services/interaction-rules.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
 import { overlayServerNamesFor, pluginServerNamesFor } from '../operations/profile-gate.js';
@@ -221,6 +222,13 @@ export interface AgentTurnDeps {
    * directory of it.
    */
   implementationTools?: ImplementationToolsFactory & { codeRoot: string };
+  /**
+   * M66 (`8icfbtzp`): the `workflow-tools` server of a workflow sub-thread,
+   * built per query from the thread's `workflow_step_pin`, with the tools of
+   * the pin's role. Mounted for a value whose row names it, and only on a
+   * thread that has the pin (its owner's condition). Absent ⇒ not mounted.
+   */
+  workflowTools?: WorkflowToolsFactory;
   /**
    * 2.1.70 (M55): the runner-host records (M54) of the workspace — every record,
    * whatever its connection status. Read per turn and COUNTED (never filtered) for
@@ -660,6 +668,12 @@ export async function runAgentTurn(
   // Read only for the pinned value: pin ⇔ `brief_implementation` (the store's invariant).
   const implementationPin =
     thread.contextType === BRIEF_IMPLEMENTATION_CONTEXT_TYPE ? deps.chatService.getImplementationPin(thread.id) : null;
+  /**
+   * M66 (`666gobpq`, `8icfbtzp`): the step pin of a workflow sub-thread, read
+   * once per turn — immutable from the thread's founding. It decides whether
+   * `workflow-tools` is mounted at all and which of its tools the role gets.
+   */
+  const workflowStepPin = deps.chatService.getWorkflowStepPin?.(thread.id) ?? null;
 
   const adapter = createAdapter(TURN_ARCHITECTURE);
   const emitter = new EventEmitter();
@@ -1734,6 +1748,12 @@ export async function runAgentTurn(
           deps.implementationTools && implementationPin
             ? deps.implementationTools.build({ threadId: thread.id, pin: implementationPin })
             : null,
+        // M66 (`8icfbtzp`) workflow-tools: only on a thread with `workflow_step_pin` (its
+        // owner's condition), with the tools of the pin's role.
+        [WORKFLOW_TOOLS_SERVER]: () =>
+          deps.workflowTools && workflowStepPin
+            ? deps.workflowTools.build({ threadId: thread.id, pin: workflowStepPin })
+            : null,
         // 0.2.13 workspace-tools — base set. Absent only in hand-rolled rigs without a workspace.
         'workspace-tools': () =>
           deps.listWorkspaceProjects ? buildWorkspaceToolsServer(deps.listWorkspaceProjects) : null,
@@ -1749,7 +1769,7 @@ export async function runAgentTurn(
        */
       return assembleTurnMcpServers({
         row: ctx,
-        turn: { parentThreadId: thread.parentThreadId ?? null, capabilities: deps.capabilities, peerTurn },
+        turn: { parentThreadId: thread.parentThreadId ?? null, capabilities: deps.capabilities, peerTurn, workflowStep: workflowStepPin !== null },
         buildPool: (include) => deps.pluginHost.buildMcpServers({ strict: true, include }),
         handlerServers,
         pluginServerNames,

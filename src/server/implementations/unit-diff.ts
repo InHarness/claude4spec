@@ -71,6 +71,12 @@ export interface UnitDiffOptions {
   fromPath?: string;
   /** Response budget in characters of serialized JSON (default: the discovery core's). */
   budgetChars?: number;
+  /**
+   * M66 (`workflow-tools-get-run-diff`): limit the diff to these paths,
+   * relative to `codeRoot` (`.` for the whole tree) — a workflow's commit
+   * scope. Absent = the whole tree. An empty list is an empty diff.
+   */
+  include?: readonly string[];
 }
 
 /** A `path` that is not relative to the repository root (absolute, a drive letter, `..`). */
@@ -145,7 +151,9 @@ export async function unitDiff(
 
     // The implementations root's directory, repository-top-relative: excluded wherever it lies.
     const implDir = await implementationsDirInRepo(codeRoot, implementations);
-    const pathspec = implDir === null ? ['.'] : ['.', `:(top,exclude,literal)${implDir}`];
+    const included = opts.include === undefined ? ['.'] : opts.include.map((p) => (p === '.' ? '.' : `:(literal)${p}`));
+    if (included.length === 0) return cut([], opts.stat === true, opts.budgetChars ?? DEFAULT_BUDGET_CHARS);
+    const pathspec = implDir === null ? included : [...included, `:(top,exclude,literal)${implDir}`];
 
     // Files outside the base tree that `.gitignore` does not exclude enter the throw-away index as intent-to-add.
     const top = (await git(['rev-parse', '--show-toplevel'])).trim();

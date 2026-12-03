@@ -67,6 +67,30 @@ export function isInsideWorktreeSync(dir: string): boolean {
 }
 
 /**
+ * 2.1.113 (M66) — the root of the git work tree `dir` lies in (`git rev-parse
+ * --show-toplevel`, symlink-resolved); `null` outside any work tree. Never
+ * throws: a missing directory, a failing command or a missing `git` binary
+ * read as `null`.
+ */
+export function gitToplevelSync(dir: string): string | null {
+  let real: string;
+  try {
+    real = fs.realpathSync(dir);
+  } catch {
+    return null;
+  }
+  const res = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+    cwd: real,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+  if (res.error !== undefined || res.status !== 0) return null;
+  const top = (res.stdout ?? '').trim();
+  return top.length > 0 ? top : null;
+}
+
+/**
  * Throws {@link ProjectNotInRepoError} when `dir` lies in no git work tree.
  *
  * ASSUMPTION — a directory that does not exist on this machine is not judged:

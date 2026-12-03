@@ -30,6 +30,7 @@ import { TRANSAGENT_TOOLS_SERVER, transagentToolsMountCondition } from '../mcp/t
 import { PLAN_TOOLS_SERVER, planToolsMountCondition } from '../mcp/plan-tools.js';
 import { CODE_TOOLS_SERVER, codeToolsMountCondition } from '../mcp/code-tools.js';
 import { IMPLEMENTATION_TOOLS_SERVER, implementationToolsMountCondition } from '../mcp/implementation-tools.js';
+import { WORKFLOW_TOOLS_SERVER, workflowToolsMountCondition } from '../mcp/workflow-tools.js';
 import { turnOperationClasses } from './context-types/registry.js';
 import { BASE_SERVER_SET, POOL, rowTakesPool, type ContextTypeRow } from './context-types/row.js';
 
@@ -52,6 +53,11 @@ export interface TurnMountContext {
    * their intersection with {`read`, `plan`}. Absent = not a peer turn.
    */
   peerTurn?: boolean;
+  /**
+   * M66 (`8icfbtzp`): the turn's thread has `workflow_step_pin` — a workflow
+   * sub-thread. `workflow-tools` is mounted only then. Absent = no pin.
+   */
+  workflowStep?: boolean;
 }
 
 /**
@@ -67,6 +73,8 @@ export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountCo
   [CODE_TOOLS_SERVER]: codeToolsMountCondition,
   // 2.1.103 (M65 `pj3hrslu`): only with `code-write`.
   [IMPLEMENTATION_TOOLS_SERVER]: implementationToolsMountCondition,
+  // M66 (`8icfbtzp`): only in a thread with `workflow_step_pin`.
+  [WORKFLOW_TOOLS_SERVER]: workflowToolsMountCondition,
 };
 
 /**

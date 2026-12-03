@@ -141,6 +141,7 @@ import { SkillRegistry, SkillResolver, findSkillsRoots } from '../services/skill
 import { registerProjectRootedSkills, SKILLS_ROOT_KIND } from '../services/project-rooted-skills.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
+import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
@@ -158,6 +159,12 @@ import {
 } from '../implementations/implementation-loop.js';
 import type { ImplementationFile, ImplementationReport, ImplementationRunRow } from '../../shared/implementations.js';
 import { implementationsRouter } from '../routes/implementations.js';
+import { workflowRunsRouter } from '../routes/workflow-runs.js';
+import { startWorkflowRun } from '../workflows/loop.js';
+import { workflowRunsRoot } from '../workflows/run-file.js';
+import type { WorkflowStartProject } from '../workflows/start.js';
+import { getPath } from '../settings/field-registry.js';
+import { gitToplevelSync } from './project-repo.js';
 import {
   openThreadAndRunTurn,
   type OpenThreadAndRunTurnInput,
@@ -1968,6 +1975,15 @@ async function buildInner(
           };
         })()
       : undefined;
+  /**
+   * M66 (`8icfbtzp`): the `workflow-tools` factory — one fresh server per query,
+   * built from the workflow sub-thread's `workflow_step_pin`. The run file is
+   * read from the root of the `workflow-runs` kind, resolved from the registry
+   * by kind inside the server; the turn mounts it only on a pinned thread.
+   */
+  const workflowTools: WorkflowToolsFactory = {
+    build: ({ threadId, pin }) => buildWorkflowToolsServer({ threadId, pin, projectId, projectDir: cwd, roots: rootRegistry }),
+  };
   const liveWorkspaceRecord = () => registry.getWorkspace(workspace.name) ?? workspace;
   /**
    * 2.1.64 (M55 `7bo43wak`, M44 `3f5ej79s`) — `run-tools`: a fresh server per
@@ -2080,6 +2096,7 @@ async function buildInner(
     runTools,
     codeTools,
     implementationTools,
+    workflowTools,
     // 2.1.70 (M55): every runner-host record the supervisor tracks, connected or not.
     runnerHosts: runSources ? () => runSources.hosts() : undefined,
   };
@@ -2284,6 +2301,39 @@ async function buildInner(
   // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
   // — the module's own router, only where M65 is mounted (`code-write`).
   if (implementationLoop) router.use('/implementations', implementationsRouter(implementationLoop));
+  // 2.1.113 (M66 `zr4pu38c`): `/api/workflow-runs` — the module's own router,
+  // where the registry holds a root of the `workflow-runs` kind (resolved by kind).
+  const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry);
+  if (workflowRunsRootOfProject) {
+    const workflowProject: WorkflowStartProject = {
+      projectId,
+      projectDir: cwd,
+      roots: rootRegistry,
+      capabilities,
+      // `spec`: the repository of the project directory; `code`: the one of the
+      // `sources` root. The loop lock is keyed by that repository's root.
+      repoRootFor: (repository) =>
+        repository === 'code'
+          ? sourcesRoot
+            ? gitToplevelSync(path.resolve(cwd, sourcesRoot.dir))
+            : null
+          : gitToplevelSync(cwd),
+      // L17 runtime: the key's value in the project's config, read at start.
+      readSetting: (key) => getPath(readConfig(cwd), key),
+    };
+    router.use(
+      '/workflow-runs',
+      workflowRunsRouter({
+        runsRoot: workflowRunsRootOfProject,
+        project: workflowProject,
+        start: (request) =>
+          startWorkflowRun(workflowProject, request, {
+            runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
+            log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+          }),
+      }),
+    );
+  }
   // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
   if (mounted('M36')) router.use(
     '/artifacts',

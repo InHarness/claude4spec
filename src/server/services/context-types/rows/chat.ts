@@ -14,7 +14,9 @@ export const CHAT_ROW: ContextTypeRow = {
   // the `domyślny` value comes from another capability's module (M62 `code_reader`).
   requiresCapabilities: ['pages'],
   entry: ['default'],
-  servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'transagent-tools', 'run-tools'],
+  // M66 (`8icfbtzp`): `workflow-tools` — its mount condition (only a thread with
+  // `workflow_step_pin`) is held by the server's owner.
+  servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'transagent-tools', 'run-tools', 'workflow-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
   builtinGroups: 'none',
