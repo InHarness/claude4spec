@@ -337,19 +337,336 @@ export async function isValidGitRefName(name: string): Promise<boolean> {
  * this predicate's.
  */
 export async function isInsideWorktree(dir: string): Promise<boolean> {
+  // 2.1.112 (M28 a43bhnvu): the projection of `repoRoot` — true only for `root`.
+  return (await projectlessGit.repoRoot(dir)).status === 'root';
+}
+
+/* ------------------------------------------------------------------------ */
+/* 2.1.112 (M28 52pqopcf, code-snippet `git-service-projectless-contract`):   */
+/* the operations without a project context.                                 */
+/* ------------------------------------------------------------------------ */
+
+/** An author identity given to `initRepo` — written to that repository's config only. */
+export type GitIdentity = { name: string; email: string };
+
+/** One move of `movePaths`, both paths relative to the repository root given. */
+export type GitMove = { from: string; to: string };
+
+export type GitRepoRootResult =
+  | { status: 'root'; root: string }
+  | { status: 'not-a-repo' }
+  | { status: 'error'; message: string };
+
+export type GitFindFilesResult = { status: 'ok'; paths: string[] } | { status: 'error'; message: string };
+
+export type GitPathsCleanResult =
+  | { status: 'clean' }
+  | { status: 'dirty'; paths: string[] }
+  | { status: 'error'; message: string };
+
+export type GitMovePathsResult =
+  | { status: 'moved'; moves: GitMove[] }
+  | { status: 'error'; message: string; moved: GitMove[] };
+
+export type GitInitRepoResult =
+  | { status: 'initialized'; root: string; sha: string; branch: 'main' }
+  | { status: 'identity-missing' }
+  | { status: 'error'; message: string };
+
+/**
+ * 2.1.112 (M28 52pqopcf): the second part of the `gitService` contract. Every
+ * operation takes a directory or a repository root as a parameter, reads no
+ * project `cwd`, has no `detect()` gate and never throws — a git failure is an
+ * `error` result carrying git's message.
+ */
+export interface GitServiceProjectless {
+  repoRoot(dir: string): Promise<GitRepoRootResult>;
+  findFiles(root: string, pattern: string): Promise<GitFindFilesResult>;
+  pathsClean(root: string, paths: string[]): Promise<GitPathsCleanResult>;
+  movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult>;
+  initRepo(dir: string, identity?: GitIdentity): Promise<GitInitRepoResult>;
+}
+
+/** The branch `initRepo` creates and the subject of its single empty commit. */
+const INIT_BRANCH = 'main' as const;
+const INIT_COMMIT_SUBJECT = 'Initial commit';
+
+/**
+ * git's answer that a directory lies in no repository at all — `fatal: not a
+ * git repository (or any of the parent directories): .git`, or `(or any parent
+ * up to mount point …)` at a filesystem boundary. A `.git` pointing nowhere
+ * (`fatal: not a git repository: /x`), "dubious ownership" and the like do not
+ * match: those are errors, not "no repository".
+ */
+const NOT_A_REPO_MESSAGE = /not a git repository \(or any (?:of the )?parent/i;
+
+/** git's messages untranslated, so `NOT_A_REPO_MESSAGE` reads them under any locale. */
+function untranslatedGitEnv(): NodeJS.ProcessEnv {
+  return { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' };
+}
+
+function runGitIn(dir: string, args: string[], env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
+  return pexec('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
+}
+
+/** A pathspec matching `p` literally (no glob, no magic). */
+function literalPathspec(p: string): string {
+  return `:(literal)${p}`;
+}
+
+/** A non-empty value of `key` from the git config seen in `dir` (repository, global, system); `''` when unset. */
+async function gitConfigValue(dir: string, key: string): Promise<string> {
+  try {
+    const { stdout } = await runGitIn(dir, ['config', '--get', key]);
+    return stdout.trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 2.1.112 (M28 a43bhnvu): the absolute worktree root for `dir` —
+ * `git rev-parse --show-toplevel` run in it. `not-a-repo` only when git says
+ * the directory lies in no repository; every other failure (dubious
+ * ownership, a missing binary, a broken `.git`, a missing directory) is
+ * `error`.
+ */
+async function repoRootOf(dir: string): Promise<GitRepoRootResult> {
+  const where = await worktreeTopOf(dir);
+  return where.status === 'root' ? { status: 'root', root: path.resolve(where.root) } : where;
+}
+
+/**
+ * `repoRootOf` without the normalisation: `root` is git's own `--show-toplevel`
+ * output, trimmed — the exact form `probeRoot()` returns and the project
+ * operations key `repoLocks` with (on Windows git prints `C:/x/repo`, which
+ * `path.resolve` would turn into `C:\x\repo`, a different key).
+ */
+async function worktreeTopOf(dir: string): Promise<GitRepoRootResult> {
   let real: string;
   try {
     real = fs.realpathSync(dir);
-  } catch {
-    return false;
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
   }
   try {
-    const { stdout } = await pexec('git', ['rev-parse', '--show-toplevel'], { cwd: real });
-    return stdout.trim().length > 0;
-  } catch {
-    return false;
+    const { stdout } = await runGitIn(real, ['rev-parse', '--show-toplevel'], untranslatedGitEnv());
+    const top = stdout.trim();
+    if (!top) return { status: 'error', message: `git printed no worktree root for ${real}` };
+    return { status: 'root', root: top };
+  } catch (err) {
+    const message = errMessage(err);
+    if (NOT_A_REPO_MESSAGE.test(message)) return { status: 'not-a-repo' };
+    return { status: 'error', message };
   }
 }
+
+/**
+ * 2.1.112 (M28 iaghoyxl): the paths, relative to `root`, of the files matching
+ * `pattern` — tracked ones and untracked ones that are not ignored
+ * (`git ls-files --cached --others --exclude-standard`). An ignored file is
+ * never listed. `pattern` is a git glob pathspec relative to `root`
+ * (`**\/workspace.json` matches at any depth); a pattern starting with `:`
+ * is passed as it is (own pathspec magic). Reads only, no lock.
+ */
+async function findFilesIn(root: string, pattern: string): Promise<GitFindFilesResult> {
+  if (!pattern) return { status: 'error', message: 'findFiles: empty pattern' };
+  const pathspec = pattern.startsWith(':') ? pattern : `:(glob)${pattern}`;
+  try {
+    const { stdout } = await runGitIn(root, [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '--',
+      pathspec,
+    ]);
+    return { status: 'ok', paths: [...new Set(splitNul(stdout))].sort() };
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
+  }
+}
+
+/**
+ * 2.1.112 (M28 aetxfdew): can `paths` be moved without losing anyone's work?
+ * `clean` — no change in tracked files (working tree or index) and no
+ * untracked, not ignored file under any of them; otherwise `dirty` with the
+ * paths that break it (as `git status` names them). Ignored files never make
+ * a path dirty. No paths → `clean`. Reads only, no lock.
+ */
+async function pathsCleanIn(root: string, paths: string[]): Promise<GitPathsCleanResult> {
+  if (paths.length === 0) return { status: 'clean' };
+  try {
+    const { stdout } = await runGitIn(root, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--',
+      ...paths.map(literalPathspec),
+    ]);
+    const dirty: string[] = [];
+    const entries = splitNul(stdout);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const xy = entry.slice(0, 2);
+      dirty.push(entry.slice(3));
+      // A rename/copy carries its source path as the next entry.
+      if ((xy.includes('R') || xy.includes('C')) && i + 1 < entries.length) dirty.push(entries[++i]!);
+    }
+    const unique = [...new Set(dirty.filter((p) => p.length > 0))];
+    return unique.length === 0 ? { status: 'clean' } : { status: 'dirty', paths: unique };
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
+  }
+}
+
+/**
+ * Remove `dir` and its ancestors up to and including `top` while each is an
+ * empty directory — undoing a `mkdirSync(recursive)` whose first created
+ * directory was `top`. Best effort: a failure stops quietly.
+ */
+function removeEmptyDirsUpTo(dir: string, top: string): void {
+  const stop = path.resolve(top);
+  let current = path.resolve(dir);
+  for (;;) {
+    const rel = path.relative(stop, current);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) return;
+    try {
+      if (fs.readdirSync(current).length > 0) return;
+      fs.rmdirSync(current);
+    } catch {
+      return;
+    }
+    if (current === stop) return;
+    current = path.dirname(current);
+  }
+}
+
+/**
+ * 2.1.112 (M28 l4jdpvxu, q7kn7w0w): move each pair with `git mv`, under the
+ * repository lock keyed by the repository root of `root` (the same
+ * `repoLocks` key the project operations use), WAITING for it like the
+ * release-driven operations. Nothing is committed. On the first failing pair:
+ * `error` with the pairs moved before it — rolling them back is the caller's.
+ * A missing parent directory of `to` is created first; when that pair's
+ * `git mv` fails, the directories created for it are removed again (only if
+ * still empty), so a failure leaves no trace of its own on disk.
+ */
+async function movePathsIn(root: string, moves: GitMove[]): Promise<GitMovePathsResult> {
+  // The raw show-toplevel output — the same lock key probeRoot() yields.
+  const where = await worktreeTopOf(root);
+  if (where.status !== 'root') {
+    return {
+      status: 'error',
+      message: where.status === 'error' ? where.message : `${root} does not lie in a git repository`,
+      moved: [],
+    };
+  }
+  let real: string;
+  try {
+    real = fs.realpathSync(root);
+  } catch (err) {
+    return { status: 'error', message: errMessage(err), moved: [] };
+  }
+  try {
+    return await lockForKey(where.root).run(async (): Promise<GitMovePathsResult> => {
+      const moved: GitMove[] = [];
+      for (const move of moves) {
+        let createdTop: string | undefined;
+        try {
+          const parent = path.dirname(path.resolve(real, move.to));
+          if (!fs.existsSync(parent)) createdTop = fs.mkdirSync(parent, { recursive: true });
+          await runGitIn(real, ['mv', '--', move.from, move.to]);
+          moved.push({ from: move.from, to: move.to });
+        } catch (err) {
+          if (createdTop) removeEmptyDirsUpTo(path.dirname(path.resolve(real, move.to)), createdTop);
+          return { status: 'error', message: errMessage(err), moved };
+        }
+      }
+      return { status: 'moved', moves: moved };
+    });
+  } catch (err) {
+    return { status: 'error', message: errMessage(err), moved: [] };
+  }
+}
+
+/**
+ * 2.1.112 (M28 wkbql4d1): create a repository in `dir` — branch `main`,
+ * exactly one initial commit with an empty tree (no user file is staged, they
+ * stay untracked), no remote. A given identity goes to THIS repository's
+ * config only, never the global one; with none given and none in the git
+ * config, `identity-missing` before anything is created. A `dir` already in a
+ * repository (or one git cannot read) is `error` with no change on disk. Runs
+ * outside any lock — there is no repository root to key it by yet. A failure
+ * after `git init` removes the `.git` it created, so no repository without a
+ * commit is left behind.
+ */
+async function initRepoIn(dir: string, identity?: GitIdentity): Promise<GitInitRepoResult> {
+  let real: string;
+  try {
+    real = fs.realpathSync(dir);
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
+  }
+  if (!isDirectoryOnDisk(real)) return { status: 'error', message: `${real} is not a directory` };
+
+  const where = await repoRootOf(real);
+  if (where.status === 'root') {
+    return { status: 'error', message: `${real} already lies in the git repository at ${where.root}` };
+  }
+  if (where.status === 'error') return { status: 'error', message: where.message };
+
+  if (identity) {
+    if (!identity.name.trim() || !identity.email.trim()) {
+      return { status: 'error', message: 'initRepo: the identity needs a non-empty name and email' };
+    }
+  } else {
+    const [name, email] = await Promise.all([gitConfigValue(real, 'user.name'), gitConfigValue(real, 'user.email')]);
+    if (!name || !email) return { status: 'identity-missing' };
+  }
+
+  const gitDir = path.join(real, '.git');
+  const gitDirExisted = fs.existsSync(gitDir);
+  try {
+    await runGitIn(real, ['init', '--quiet']);
+    // Independent of `init.defaultBranch` and of git's age (`init -b` needs 2.28).
+    await runGitIn(real, ['symbolic-ref', 'HEAD', `refs/heads/${INIT_BRANCH}`]);
+    if (identity) {
+      await runGitIn(real, ['config', '--local', 'user.name', identity.name.trim()]);
+      await runGitIn(real, ['config', '--local', 'user.email', identity.email.trim()]);
+    }
+    // The index is empty — the commit's tree is the empty tree.
+    await runGitIn(real, ['commit', '--allow-empty', '--no-verify', '--quiet', '-m', INIT_COMMIT_SUBJECT]);
+    const sha = (await runGitIn(real, ['rev-parse', 'HEAD'])).stdout.trim();
+    const top = (await runGitIn(real, ['rev-parse', '--show-toplevel'])).stdout.trim();
+    return { status: 'initialized', root: top ? path.resolve(top) : real, sha, branch: INIT_BRANCH };
+  } catch (err) {
+    if (!gitDirExisted) {
+      try {
+        fs.rmSync(gitDir, { recursive: true, force: true });
+      } catch {
+        // best-effort: the error below is what the caller acts on
+      }
+    }
+    return { status: 'error', message: errMessage(err) };
+  }
+}
+
+/**
+ * 2.1.112 (M28 52pqopcf): the operations without a project context, usable
+ * before any project context exists (the process start, turning a project
+ * into a workspace). `GitService` exposes the same methods.
+ */
+export const projectlessGit: GitServiceProjectless = {
+  repoRoot: repoRootOf,
+  findFiles: findFilesIn,
+  pathsClean: pathsCleanIn,
+  movePaths: movePathsIn,
+  initRepo: initRepoIn,
+};
 
 /**
  * 2.1.46: the part of a `detect()` result the read-only primitives below
@@ -682,6 +999,31 @@ export class GitService {
    */
   isInsideWorktree(dir: string): Promise<boolean> {
     return isInsideWorktree(dir);
+  }
+
+  /** 2.1.112 (M28 a43bhnvu): see `projectlessGit.repoRoot` — no project context, no `detect()` gate. */
+  repoRoot(dir: string): Promise<GitRepoRootResult> {
+    return projectlessGit.repoRoot(dir);
+  }
+
+  /** 2.1.112 (M28 iaghoyxl): see `projectlessGit.findFiles`. */
+  findFiles(root: string, pattern: string): Promise<GitFindFilesResult> {
+    return projectlessGit.findFiles(root, pattern);
+  }
+
+  /** 2.1.112 (M28 aetxfdew): see `projectlessGit.pathsClean`. */
+  pathsClean(root: string, paths: string[]): Promise<GitPathsCleanResult> {
+    return projectlessGit.pathsClean(root, paths);
+  }
+
+  /** 2.1.112 (M28 l4jdpvxu): see `projectlessGit.movePaths` — waits for the lock of `root`'s repository. */
+  movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult> {
+    return projectlessGit.movePaths(root, moves);
+  }
+
+  /** 2.1.112 (M28 wkbql4d1): see `projectlessGit.initRepo`. */
+  initRepo(dir: string, identity?: GitIdentity): Promise<GitInitRepoResult> {
+    return projectlessGit.initRepo(dir, identity);
   }
 
   /**
