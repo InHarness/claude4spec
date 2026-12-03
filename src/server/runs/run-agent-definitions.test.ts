@@ -131,9 +131,10 @@ describe('the order from the definition (M55)', () => {
     });
   });
 
-  it('[ac:ac-definicja-plan-execution-ma-wersje-11] a plan-execution order carries `name` and `version` 11 and no `content`', () => {
+  // 2.1.114: ac-definicja-plan-execution-ma-wersje-11 is deprecated — the command is `c4s run-workflow` (v12).
+  it('[ac:ac-definicja-plan-execution-ma-wersje-12] a plan-execution order carries `name` and `version` 12 and no `content`', () => {
     const agent = runRequestAgentOf(PLAN_EXECUTION_AGENT);
-    expect(agent).toEqual({ name: 'plan-execution', version: '11' });
+    expect(agent).toEqual({ name: 'plan-execution', version: '12' });
     expect(Object.hasOwn(agent, 'content')).toBe(false);
   });
 

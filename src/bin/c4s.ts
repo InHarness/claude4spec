@@ -44,7 +44,6 @@ import { listPatchesCommand } from './c4s/commands/list-patches.js';
 import { markBriefImplementedCommand } from './c4s/commands/mark-brief-implemented.js';
 import { implementCommand } from './c4s/commands/implement.js';
 import { createPlanCommand } from './c4s/commands/create-plan.js';
-import { applyPlanCommand } from './c4s/commands/apply-plan.js';
 import { runWorkflowCommand } from './c4s/commands/run-workflow.js';
 import { stopWorkflowCommand } from './c4s/commands/stop-workflow.js';
 import { listSkillsCommand } from './c4s/commands/list-skills.js';
@@ -111,8 +110,6 @@ const COMMANDS: CliCommandContribution[] = [
   // 2.1.103 (M65 `w10lobd7`) — orders the code project's server to start or resume a brief implementation.
   implementCommand,
   createPlanCommand,
-  // 2.1.113 (M63 `l5broakv`) — orders the server to start or resume a run of the workflow `plan-execution`.
-  applyPlanCommand,
   // 2.1.114 (M66 `n0f2z4dn`) — the generic start/resume and stop of a run of any
   // workflow of the registry; the `cli` channel of `run_workflow` / `stop_workflow`.
   runWorkflowCommand,
@@ -368,29 +365,15 @@ Plans (M10 — server-delegating; the one plan command, the rest are agent/UI op
                                     suffixed. Prints { planPath, hash, threads: [<carrier threadId>] }
                                     — continue with agent --thread <threads[0]> or --plan <planPath>
 
-Plan execution (M63 — server-delegating; the workflow plan-execution on the M66 engine; needs pages):
-  apply-plan <plan> [--new] [--wait [--handoff <file>]]
-                                    orders a run executing the plan in stages (planner, executors,
-                                    reviewer); <plan> relative to the plans root. --new: another run
-                                    of the plan, suffixed -2, -3. A plan already applied is
-                                    PLAN_ALREADY_APPLIED, an unknown one PLAN_NOT_FOUND
-  apply-plan --resume <id> [--answer <text>] [--wait [--handoff <file>]]
-                                    resumes the run; --answer answers its current waiting. Without
-                                    --wait it prints { id, state } (POST /api/workflow-runs answers
-                                    202 before the loop's first step); --wait polls
-                                    GET /api/workflow-runs/:id until the state is not running and
-                                    prints the final report { outcome, summary, decisions,
-                                    conflicts, commits }; --handoff writes it to <file> in the
-                                    runner's handoff format. A plan with --resume, neither,
-                                    --answer without --resume, or --handoff without --wait
-                                    → APPLY_PLAN_ARGS_CONFLICT
-
 Workflow runs (M66 — server-delegating; the engine's start and stop, shared by every workflow):
   run-workflow <nazwa> <artefakt> [--input-project <id>] [--new] [--wait [--handoff <file>]]
                                     orders a new run of the registry's workflow <nazwa> over the
                                     input artifact <artefakt> (its project: --input-project, by
                                     default the current one; its kind: the workflow's declaration).
-                                    --new: another run of the same input, suffixed -2, -3
+                                    --new: another run of the same input, suffixed -2, -3.
+                                    Plan execution (M63; needs pages): run-workflow plan-execution
+                                    <plan>, <plan> relative to the plans root; a plan already
+                                    applied is PLAN_ALREADY_APPLIED, an unknown one PLAN_NOT_FOUND
   run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
                                     resumes the run; --answer answers its current waiting. Without
                                     --wait it prints { id, state, threadId } (POST /api/workflow-runs

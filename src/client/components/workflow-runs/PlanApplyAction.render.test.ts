@@ -3,7 +3,8 @@
  * 2.1.113 (M63 L5 `sfwtdmhw` „Wkład w cudze ekrany”) — M63's fragment on the
  * plan page: `Apply plan` starts the `plan-execution` workflow (locally with no
  * window when the workspace has no `connected` runner host, else through the
- * engine's `workflow-run-place` window), and the badge of the plan's last run.
+ * engine's `workflow-run-place` window), and the badge of the plan's last run,
+ * which opens the run's workflow thread in the agent panel.
  *
  * The real `PlanApplyAction` runs in a TanStack router (memory history); the
  * fetch stub answers the workflow runs list, `POST /workflow-runs` and the
@@ -219,6 +220,27 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     const badge = host.querySelector('[data-plan-workflow-run-badge]');
     expect(badge?.getAttribute('data-plan-workflow-run-badge')).toBe('waiting');
     expect(badge?.getAttribute('data-plan-workflow-run-id')).toBe('rollout-2');
+  });
+
+  it('[ac:ac-akcja-apply-plan-na-ekranie-planu-sta] the badge of the last run opens the run\'s workflow thread in the agent panel', async () => {
+    list = { ...list, data: [row('rollout', 'done'), { ...row('rollout-2', 'waiting'), threadId: 'wf-2' }], total: 2 };
+    await render(true);
+    const badge = host.querySelector<HTMLElement>('[data-plan-workflow-run-badge]');
+    expect(badge?.getAttribute('data-plan-workflow-run-thread')).toBe('wf-2');
+    await click(badge);
+    expect(useChatStore.getState().chatThreadId).toBe('wf-2');
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(router.state.location.pathname).toBe('/plans/rollout');
+  });
+
+  it('a last run with no workflow thread on this machine: the badge opens the run\'s report page', async () => {
+    list = { ...list, data: [row('rollout', 'done')], total: 1 };
+    await render(true);
+    const badge = host.querySelector<HTMLElement>('[data-plan-workflow-run-badge]');
+    expect(badge?.hasAttribute('data-plan-workflow-run-thread')).toBe(false);
+    await click(badge);
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(router.state.location.pathname).toBe('/workflow-runs/rollout');
   });
 
   it('no run and an applied plan: the fragment renders nothing', async () => {

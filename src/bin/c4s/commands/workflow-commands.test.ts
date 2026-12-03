@@ -235,6 +235,39 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(written.outcome).toBe('failed');
       expect(String(written.summary)).toContain('WORKFLOW_RUNNING');
     });
+
+    it('[entity:run-workflow] `run-workflow plan-execution`: the workflow\'s own refusals (404 PLAN_NOT_FOUND, 409 PLAN_ALREADY_APPLIED) pass through under their own code; with --wait --handoff they write a `failed` report', async () => {
+      for (const [code, httpStatus] of [
+        ['PLAN_NOT_FOUND', 404],
+        ['PLAN_ALREADY_APPLIED', 409],
+      ] as const) {
+        expect(runWorkflowCommand.errorCodes, code).toContain(code);
+        status = httpStatus;
+        reply = { error: { code, message: `refused: ${code}` } };
+        seen = [];
+        stdout = '';
+
+        const err = await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md')).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(err, code).toBeInstanceOf(CliError);
+        expect((err as CliError).code, code).toBe(code);
+        expect(stdout, code).toBe('');
+
+        const handoff = path.join(projectDir, `handoff-${code}.json`);
+        const waited = await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--handoff', handoff), { pollMs: 1 }).then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect((waited as CliError).code, code).toBe(code);
+        const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+        expect(written.outcome, code).toBe('failed');
+        expect(String(written.summary), code).toContain(code);
+        // A refused start is never waited for.
+        expect(seen.filter((r) => r.method === 'GET'), code).toEqual([]);
+      }
+    });
   });
 
   describe('[entity:stop-workflow] c4s stop-workflow', () => {

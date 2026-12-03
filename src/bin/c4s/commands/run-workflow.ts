@@ -245,6 +245,9 @@ export const runWorkflowCommand: CliCommandContribution = {
     'WORKFLOW_RUN_NOT_FOUND',
     'ANSWER_NOT_EXPECTED',
     'ANSWER_REQUIRED',
+    // `run-workflow plan-execution`: the plan-execution workflow's own refusals.
+    'PLAN_NOT_FOUND',
+    'PLAN_ALREADY_APPLIED',
   ],
   handler: (args) => runRunWorkflow(args),
 };

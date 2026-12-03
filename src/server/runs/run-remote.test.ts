@@ -327,12 +327,13 @@ describe('run_remote (M55)', () => {
       expect(put().body.timeoutMinutes).toBe(240);
     });
 
-    it('[ac:ac-definicja-plan-execution-ma-wersje-11] a plan-execution order carries `version` 11 and no `content` in `agent`', async () => {
+    // 2.1.114: ac-definicja-plan-execution-ma-wersje-11 is deprecated — the command is `c4s run-workflow` (v12).
+    it('[ac:ac-definicja-plan-execution-ma-wersje-12] a plan-execution order carries `version` 12 and no `content` in `agent`', async () => {
       await run(fx.deps(), { agent: 'plan-execution' });
       const agent = put().body.agent as Record<string, unknown>;
-      expect(agent).toEqual({ name: 'plan-execution', version: '11' });
+      expect(agent).toEqual({ name: 'plan-execution', version: '12' });
       expect(Object.hasOwn(agent, 'content')).toBe(false);
-      expect(PLAN_EXECUTION_AGENT.version).toBe('11');
+      expect(PLAN_EXECUTION_AGENT.version).toBe('12');
     });
 
     it('[ac:ac-zlecenie-runu-z-agentem-brief-impleme] a brief-implementation order without the timeout parameter carries `timeoutMinutes: 480`', async () => {

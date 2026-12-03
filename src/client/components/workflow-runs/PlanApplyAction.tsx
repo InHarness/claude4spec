@@ -18,7 +18,11 @@
  * one or refuses with its own words.
  *
  * The badge (visible when a run of the plan exists) shows the derived state of
- * the plan's last run and opens its page.
+ * the plan's last run and (M63 `sfwtdmhw`) opens the run's workflow thread in
+ * the agent panel — the row's `threadId`. A run with no workflow thread on
+ * this machine (a run from another machine, a Run after its result was
+ * accepted, a deleted thread) has no thread to open; its badge opens the
+ * run's report page instead.
  */
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -146,8 +150,16 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
           type="button"
           data-plan-workflow-run-badge={last.state}
           data-plan-workflow-run-id={last.id}
-          title={`Workflow run ${last.id}: ${last.committedSteps}/${last.totalSteps} steps`}
-          onClick={() => void navigate({ to: '/workflow-runs/$id', params: { id: last.id } } as never)}
+          data-plan-workflow-run-thread={last.threadId ?? undefined}
+          title={
+            last.threadId
+              ? `Workflow run ${last.id}: ${last.committedSteps}/${last.totalSteps} steps — open its workflow thread`
+              : `Workflow run ${last.id}: ${last.committedSteps}/${last.totalSteps} steps`
+          }
+          onClick={() => {
+            if (last.threadId) openThread(last.threadId, { refreshList: true });
+            else void navigate({ to: '/workflow-runs/$id', params: { id: last.id } } as never);
+          }}
           className="inline-flex items-center rounded-full font-mono font-semibold tracking-wide"
           style={{
             padding: '1px 7px',

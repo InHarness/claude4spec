@@ -211,12 +211,11 @@ export interface CliCommandContribution {
  * catalog operation (the loop is a server process, not an operation on
  * specification content), so there is nothing to name.
  *
- * `apply-plan` (2.1.113, M63) is the fifth, for the same reason: it orders a
- * run of the workflow `plan-execution` (`POST /api/workflow-runs`), a server
- * process, and renders no catalog operation (its name deliberately avoids
- * `execute-plan`).
+ * (2.1.114: `apply-plan` of 2.1.113 left the list together with the command —
+ * a workflow run is now ordered by `run-workflow`, which renders the catalog
+ * operation `run_workflow`.)
  */
-const NON_CATALOG_DELEGATING = new Set(['agent', 'resolve', 'plugins', 'implement', 'apply-plan']);
+const NON_CATALOG_DELEGATING = new Set(['agent', 'resolve', 'plugins', 'implement']);
 
 /**
  * Item 26 — the contribution invariant, in both directions.
