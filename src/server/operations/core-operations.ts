@@ -3110,7 +3110,9 @@ export function registerCoreOperations(): void {
    * answer's `gitPush`, and its failure is not a failure of the operation.
    * 2.1.106 (record `zachowanie`, M56 `88o6tt2w`): a Run's shadow may also
    * carry the flag of execution of its entry plan without a refusal — the
-   * merge commit brings it in.
+   * merge commit brings it in. 2.1.113: also its entry plan changed in its
+   * body (injected anchors included) or its `title`; `applied: false`, another
+   * header key, a deletion and a move of the entry plan are refused.
    * 2.1.110 (record `zachowanie`, M56 `qiujabss`, `spu71m1a`): a Run's shadow
    * may also carry, without a refusal, added or modified plan files in the
    * `plans` roots of the Run's project and of the workspace projects lying in
@@ -3124,7 +3126,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'accept_shadow',
     summary:
-      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back. The push of the merge commit follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance. A Run\'s shadow may carry, without a refusal, the record directories of its Run and of its ancestors, the flag of execution of its entry plan, and added or modified plan files in the plans roots of the Run\'s project and of the workspace projects lying in the Run\'s repository; the merge commit brings them in.',
+      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back. The push of the merge commit follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance. A Run\'s shadow may carry, without a refusal, the record directories of its Run and of its ancestors, its entry plan changed in its body, its title or the flag of execution of its entry plan set to applied, and added or modified plan files in the plans roots of the Run\'s project and of the workspace projects lying in the Run\'s repository; the merge commit brings them in.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'write',

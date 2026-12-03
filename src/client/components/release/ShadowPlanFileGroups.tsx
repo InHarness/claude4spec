@@ -8,8 +8,23 @@ import { FilePreviewBody } from './ShadowFileDiffEntry.js';
 
 type PlanFile = ShadowDiffResponse['planFiles'][number];
 
-/** The dopisek of the entry plan's flag card (`entryPlanFlag`). */
+/** 2.1.113 (M56 L5 mom65nly): the dopisek of the entry plan's card (`entryPlan`). */
+export const ENTRY_PLAN_NOTE = 'entry plan';
+
+/** The completion of the entry plan's dopisek when `applied` goes to `true` (`entryPlanFlag`). */
 export const ENTRY_PLAN_FLAG_NOTE = 'applied: false → true';
+
+/**
+ * 2.1.113 (M56 L5 mom65nly, `zafy2bde`): the dopisek of a plan card —
+ * „entry plan” for the entry plan's item (`entryPlan`, also changed in its
+ * body or `title`), completed with „applied: false → true” at
+ * `entryPlanFlag`; `null` for any other item. An item carrying only
+ * `entryPlanFlag` (a response of an older server) is still the entry plan.
+ */
+export function entryPlanNote(item: Pick<PlanFile, 'entryPlan' | 'entryPlanFlag'>): string | null {
+  if (!item.entryPlan && !item.entryPlanFlag) return null;
+  return item.entryPlanFlag ? `${ENTRY_PLAN_NOTE} · ${ENTRY_PLAN_FLAG_NOTE}` : ENTRY_PLAN_NOTE;
+}
 
 export interface PlanFileGroup {
   projectId: string;
@@ -57,8 +72,9 @@ export function planGroupLabel(group: PlanFileGroup, projectName: string): strin
  * render of the delta (and also in the `shadow-no-changes` state). Each
  * group has the form of a Compare section — a heading with the name and the
  * counter, a card per item. A card carries the plan's title, its path and the
- * label `added` / `modified`; the entry plan's flag (`entryPlanFlag`) is a
- * `modified` card with „applied: false → true”. A card expands into the file
+ * label `added` / `modified`; the entry plan's item (`entryPlan`, 2.1.113 also
+ * changed in its body or `title`) is a `modified` card with „entry plan”,
+ * completed with „applied: false → true” at `entryPlanFlag`. A card expands into the file
  * preview (`GET /api/shadow-file-diff`), loaded on the first expansion, with
  * the spinner and the error message of an outside-spec banner entry.
  */
@@ -111,11 +127,13 @@ function ShadowPlanFileCard({ diff, item }: { diff: ShadowDiffResponse; item: Pl
   }
 
   const added = item.status === 'added';
+  const note = entryPlanNote(item);
   return (
     <div
       className="rounded-md px-3 py-2"
       style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)' }}
       data-shadow-plan-file={item.path}
+      data-shadow-plan-entry={note !== null ? '' : undefined}
       data-shadow-plan-entry-flag={item.entryPlanFlag ? '' : undefined}
       data-expanded={expanded ? '' : undefined}
     >
@@ -135,9 +153,9 @@ function ShadowPlanFileCard({ diff, item }: { diff: ShadowDiffResponse; item: Pl
             {item.path}
           </span>
         </span>
-        {item.entryPlanFlag && (
-          <span className="text-[11.5px] font-mono" style={{ color: 'var(--c-muted)' }} data-shadow-plan-flag-note>
-            {ENTRY_PLAN_FLAG_NOTE}
+        {note !== null && (
+          <span className="text-[11.5px] font-mono" style={{ color: 'var(--c-muted)' }} data-shadow-plan-entry-note>
+            {note}
           </span>
         )}
         <span

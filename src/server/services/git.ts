@@ -879,8 +879,8 @@ export class GitService {
    * list — does `shadow` (a ref whose diff `merge-base..tip` does not touch
    * the release-flag roots) still go on the list, because it is a Run shadow
    * of THIS project with an input of kind `plan` or `prompt` whose diff
-   * touches a plan file the acceptance admits (the entry plan's flag, M56
-   * `88o6tt2w`, or a plan of the set E, M56 `qiujabss` / `vtilrlp4`)? The
+   * touches a plan file the acceptance admits (the entry plan — 2.1.113: its
+   * body, `title` or flag, M56 `88o6tt2w` — or a plan of the set E, M56 `qiujabss` / `vtilrlp4`)? The
    * rule and the roots of kind `plans` (read in the registries of the
    * workspace's projects) live with the shadow comparison (M56), so the
    * project context wires it in (`ReleaseService.shadowListAdmitsByPlans`).

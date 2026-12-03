@@ -440,7 +440,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(keys.indexOf('planFiles')).toBe(keys.indexOf('head') - 1);
     });
 
-    it('[section:qiujabss] [section:zafy2bde] [entity:shadow-diff-response] a plan added or changed in the Run\'s project without a change of `applied`, and the entry plan\'s flag, are `planFiles` items sorted by path — the flag one with `entryPlanFlag: true`; outsideSpecFiles stays empty', async () => {
+    it('[section:qiujabss] [section:zafy2bde] [entity:shadow-diff-response] a plan added or changed in the Run\'s project without a change of `applied`, and the entry plan\'s flag, are `planFiles` items sorted by path — the entry plan one with `entryPlan: true` and `entryPlanFlag: true`; outsideSpecFiles stays empty', async () => {
       await planShadow(rec(), () => {
         write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan.\n');
         write('.claude4spec/plans/q.md', '---\ntitle: Q\n---\n# Q\n\nThe new body.\n');
@@ -454,25 +454,25 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(body.outsideSpecFiles).toEqual([]);
       expect(body.planFiles).toEqual([
         { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/new.md', title: 'New', status: 'added' },
-        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/p.md', title: 'P', status: 'modified', entryPlanFlag: true },
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/p.md', title: 'P', status: 'modified', entryPlan: true, entryPlanFlag: true },
         { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/q.md', title: 'Q', status: 'modified' },
         // ASSUMPTION:dev-1103 — a plan without a header `title` is titled by its file name.
         { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/untitled.md', title: 'untitled', status: 'added' },
       ]);
-      expect(Object.keys(body.planFiles[1]!)).toEqual(['projectId', 'rootId', 'path', 'title', 'status', 'entryPlanFlag']);
+      expect(Object.keys(body.planFiles[1]!)).toEqual(['projectId', 'rootId', 'path', 'title', 'status', 'entryPlan', 'entryPlanFlag']);
       for (const item of body.planFiles) {
         for (const k of ['projectId', 'rootId', 'path', 'title'] as const) expect(typeof item[k]).toBe('string');
         expect(['added', 'modified']).toContain(item.status);
       }
     });
 
-    it('[section:qiujabss] [section:88o6tt2w] a deletion, a change of `applied` of a plan other than the entry plan (an added plan with `applied: true` included) and a change of the entry plan beyond its flag stay in outsideSpecFiles and out of `planFiles`', async () => {
+    it('[section:qiujabss] [section:88o6tt2w] a deletion, a change of `applied` of a plan other than the entry plan (an added plan with `applied: true` included) and a change of the entry plan beyond the exemption (another header key) stay in outsideSpecFiles and out of `planFiles`', async () => {
       await planShadow(rec(), () => {
         write('pages/a.md', 'A shadow');
         rmFile('.claude4spec/plans/q.md');
         write('.claude4spec/plans/flagged.md', '---\ntitle: Flagged\napplied: true\n---\n# F\n');
         write('other/.claude4spec/plans/o.md', '---\ntitle: O\napplied: true\n---\n# O (other project)\n');
-        write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan, rewritten.\n');
+        write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\nowner: someone\n---\n# P\n\nThe entry plan, rewritten.\n');
       });
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
@@ -492,6 +492,41 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(res.status).toBe(200);
       expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/p.md']);
       expect(res.body.planFiles.some((p: { entryPlanFlag?: boolean }) => p.entryPlanFlag)).toBe(false);
+    });
+
+    it('[ac:ac-pozycja-planu-wejscia-w-planfiles-ma] [section:88o6tt2w] [section:zafy2bde] [entity:shadow-diff-response] the entry plan changed in its body (an injected anchor included) and its `title`, `applied` kept, is a `planFiles` item with `entryPlan: true` and no `entryPlanFlag`; outsideSpecFiles stays empty', async () => {
+      await planShadow(rec(), () =>
+        write('.claude4spec/plans/p.md', '---\ntitle: P renamed\napplied: false\n---\n<!-- anchor: abcd1234 -->\n# P\n\nThe entry plan, rewritten.\n'),
+      );
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.outsideSpecFiles).toEqual([]);
+      expect(res.body.planFiles).toEqual([
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/p.md', title: 'P renamed', status: 'modified', entryPlan: true },
+      ]);
+    });
+
+    it('[ac:ac-cien-ustawiajacy-applied-true-i-wstrz] [section:88o6tt2w] the entry plan with `applied: true` and an anchor injected into its body is exempted, marked with `entryPlan` and `entryPlanFlag`', async () => {
+      await planShadow(rec(), () =>
+        write('.claude4spec/plans/p.md', '---\ntitle: P\napplied: true\n---\n<!-- anchor: abcd1234 -->\n# P\n\nThe entry plan.\n'),
+      );
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.outsideSpecFiles).toEqual([]);
+      expect(res.body.planFiles).toEqual([
+        { projectId: 'app-spec', rootId: 'plans', path: '.claude4spec/plans/p.md', title: 'P', status: 'modified', entryPlan: true, entryPlanFlag: true },
+      ]);
+    });
+
+    it('[section:88o6tt2w] the entry plan deleted stays in outsideSpecFiles and out of `planFiles`', async () => {
+      await planShadow(rec(), () => {
+        write('pages/a.md', 'A shadow');
+        rmFile('.claude4spec/plans/p.md');
+      });
+      const res = await get(`${RUN}/work`);
+      expect(res.status).toBe(200);
+      expect(res.body.outsideSpecFiles).toEqual(['.claude4spec/plans/p.md']);
+      expect(res.body.planFiles).toEqual([]);
     });
 
     it('[section:vtilrlp4] the set E holds the plans roots of the Run\'s project and of every workspace project whose plans root lies in the Run\'s repository — no git.enabled qualifier; not of a project outside the repository, nor of a Codebase project', async () => {

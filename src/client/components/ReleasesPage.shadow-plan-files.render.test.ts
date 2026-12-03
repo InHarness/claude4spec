@@ -5,7 +5,9 @@
  * per root of the set E touched by `planFiles` — „Plans (N)” for the Run's
  * (the current) project, „Plans · {project name} (N)” for another project. A
  * card carries the plan's title, its path and `added` / `modified`; the entry
- * plan's flag is a `modified` card with „applied: false → true”. Every card
+ * plan (2.1.113 `entryPlan`, also changed in its body or `title`) is a
+ * `modified` card with „entry plan”, completed with „applied: false → true”
+ * at `entryPlanFlag`. Every card
  * expands into the file preview from `GET /api/shadow-file-diff`, loaded on
  * the first expansion, with a spinner and an error message. The groups stand
  * also in the `shadow-no-changes` state.
@@ -65,7 +67,7 @@ vi.mock('../entities/index.js', () => ({
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 
 import { ReleasesPage } from './ReleasesPage.js';
-import { groupPlanFiles } from './release/ShadowPlanFileGroups.js';
+import { entryPlanNote, groupPlanFiles } from './release/ShadowPlanFileGroups.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -77,7 +79,7 @@ const ENTRY = '.claude4spec/plans/entry.md';
 const OTHER_PLAN = 'other/.claude4spec/plans/foreign.md';
 
 const PLAN_FILES = [
-  { projectId: 'app', rootId: 'plans', path: ENTRY, title: 'Entry plan', status: 'modified', entryPlanFlag: true },
+  { projectId: 'app', rootId: 'plans', path: ENTRY, title: 'Entry plan', status: 'modified', entryPlan: true, entryPlanFlag: true },
   { projectId: 'app', rootId: 'plans', path: OWN_NEW, title: 'New plan', status: 'added' },
   { projectId: 'other', rootId: 'plans', path: OTHER_PLAN, title: 'Foreign plan', status: 'modified' },
 ];
@@ -241,12 +243,32 @@ describe('/releases Shadows tab — the plan groups of `planFiles` (M56 mom65nly
     expect(flag).not.toBeNull();
     expect(flag.hasAttribute('data-shadow-plan-entry-flag')).toBe(true);
     expect(flag.querySelector('[data-shadow-plan-status]')!.textContent).toBe('modified');
-    expect(flag.querySelector('[data-shadow-plan-flag-note]')!.textContent).toBe('applied: false → true');
-    // A separate item: the other plan of the same group carries no flag note.
+    expect(flag.hasAttribute('data-shadow-plan-entry')).toBe(true);
+    expect(flag.querySelector('[data-shadow-plan-entry-note]')!.textContent).toBe('entry plan · applied: false → true');
+    // A separate item: the other plan of the same group carries no entry plan note.
     const added = own.querySelector<HTMLElement>(`[data-shadow-plan-file="${OWN_NEW}"]`)!;
     expect(added.hasAttribute('data-shadow-plan-entry-flag')).toBe(false);
-    expect(added.querySelector('[data-shadow-plan-flag-note]')).toBeNull();
+    expect(added.hasAttribute('data-shadow-plan-entry')).toBe(false);
+    expect(added.querySelector('[data-shadow-plan-entry-note]')).toBeNull();
     expect(added.querySelector('[data-shadow-plan-status]')!.textContent).toBe('added');
+  });
+
+  it('[section:mom65nly] [section:zafy2bde] 2.1.113: the entry plan changed in its body or `title` (`entryPlan` without `entryPlanFlag`) is a `modified` card with „entry plan” and no „applied: false → true”', async () => {
+    diff = shadowDiff({
+      planFiles: [{ projectId: 'app', rootId: 'plans', path: ENTRY, title: 'Entry plan renamed', status: 'modified', entryPlan: true }],
+    });
+    await mount();
+    const own = groups()[0]!;
+    expect(heading(own)).toBe('Plans (1)');
+    const entry = own.querySelector<HTMLElement>(`[data-shadow-plan-file="${ENTRY}"]`)!;
+    expect(entry.hasAttribute('data-shadow-plan-entry')).toBe(true);
+    expect(entry.hasAttribute('data-shadow-plan-entry-flag')).toBe(false);
+    expect(entry.querySelector('[data-shadow-plan-title]')!.textContent).toBe('Entry plan renamed');
+    expect(entry.querySelector('[data-shadow-plan-status]')!.textContent).toBe('modified');
+    expect(entry.querySelector('[data-shadow-plan-entry-note]')!.textContent).toBe('entry plan');
+    // No outside-spec banner and Accept stays active.
+    expect(host.querySelector('[data-shadow-banner="outside-spec"]')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('[data-shadow-accept]')!.disabled).toBe(false);
   });
 
   it('[section:mom65nly] the groups stand after the render of the delta, also in the `shadow-no-changes` state', async () => {
@@ -309,6 +331,14 @@ describe('/releases Shadows tab — the plan groups of `planFiles` (M56 mom65nly
     expect(card(ENTRY)!.querySelector('[data-shadow-file-hunk]')).toBeNull();
     // The tab is not in its error state.
     expect(host.querySelector('[data-shadow-state="error"]')).toBeNull();
+  });
+});
+
+describe('entryPlanNote', () => {
+  it('[section:mom65nly] „entry plan” for `entryPlan`, completed at `entryPlanFlag`; none for another plan', () => {
+    expect(entryPlanNote({ entryPlan: true })).toBe('entry plan');
+    expect(entryPlanNote({ entryPlan: true, entryPlanFlag: true })).toBe('entry plan · applied: false → true');
+    expect(entryPlanNote({})).toBeNull();
   });
 });
 

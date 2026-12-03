@@ -609,8 +609,9 @@ export interface ShadowDiffResponse {
   plan?: { projectId: string; path: string };
   /**
    * 2.1.110 (dto `shadow-diff-response`, M56 `zafy2bde`): the plan files the
-   * plan exemptions cover — the entry plan's flag of execution
-   * (`entryPlanFlag: true`, `88o6tt2w`) and the plans of a Run shadow in the
+   * plan exemptions cover — the entry plan (2.1.113: `entryPlan: true`, also
+   * when changed in its body or `title`, and `entryPlanFlag: true` when its
+   * change sets `applied` to `true`, `88o6tt2w`) and the plans of a Run shadow in the
    * set E (`qiujabss`). `projectId` / `rootId` — the project and the root of
    * kind `plans` holding the file; `path` — repository-relative, the form of
    * `outsideSpecFiles` (it also addresses the file preview); `title` — the
@@ -625,6 +626,7 @@ export interface ShadowDiffResponse {
     path: string;
     title: string;
     status: 'added' | 'modified';
+    entryPlan?: boolean;
     entryPlanFlag?: boolean;
   }>;
   /** The HEAD SHA the result was computed on. */

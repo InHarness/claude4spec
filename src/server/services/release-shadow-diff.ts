@@ -75,8 +75,8 @@ export interface ShadowDiffScope {
   workspaceProjectIds: ReadonlySet<string>;
   /**
    * 2.1.106 (M56 `88o6tt2w`): the id of the CURRENT project, `null` when
-   * unwired — the entry plan's flag is exempted only for a plan of this
-   * project (`entryPlanFlagPaths`).
+   * unwired — the entry plan is exempted only for a plan of this project
+   * (`entryPlanPaths`).
    */
   projectId: string | null;
   /**
@@ -330,46 +330,64 @@ function splitHeader(text: string): { header: Record<string, unknown>; body: str
 }
 
 /**
- * 2.1.106 (M56 `88o6tt2w`): is the change `before → after` of a plan file
- * limited to its flag of execution? Both versions exist; the parsed headers
- * are equal by meaning (key order and quoting do not matter) except for
- * `applied`, which goes to `true` from `false` or from no key; the bodies are
- * equal byte for byte.
+ * 2.1.113 (M56 `88o6tt2w`, `n8q4uesw` (6)): is the change `before → after` of
+ * the entry plan's file one the acceptance admits? Both versions exist (the
+ * change is `modified` — an addition, a deletion and a move have a missing
+ * side); in the parsed headers (compared by meaning: key order and quoting do
+ * not matter) `applied` keeps its value — both sides without the key
+ * included — or goes to `true` from `false` or from no key, and every other
+ * key except `title` is equal. The body — injected anchors included — and
+ * `title` may change. `null` when the change is not admitted (`applied:
+ * false`, another header key changed, an unreadable header); otherwise
+ * `appliedToTrue` — does the change carry the transition of `applied` to
+ * `true` (the `entryPlanFlag` of `planFiles`)?
  */
-export function isAppliedFlagOnlyChange(before: string | null, after: string | null): boolean {
-  if (before === null || after === null) return false;
+export function entryPlanChange(before: string | null, after: string | null): { appliedToTrue: boolean } | null {
+  if (before === null || after === null) return null;
   const a = splitHeader(before);
   const b = splitHeader(after);
-  if (!a || !b || a.body !== b.body) return false;
-  if (b.header.applied !== true) return false;
-  if ('applied' in a.header && a.header.applied !== false) return false;
-  const { applied: _a, ...restBefore } = a.header;
-  const { applied: _b, ...restAfter } = b.header;
-  return isDeepStrictEqual(restBefore, restAfter);
+  if (!a || !b) return null;
+  const hadKey = 'applied' in a.header;
+  const hasKey = 'applied' in b.header;
+  const kept = hadKey === hasKey && isDeepStrictEqual(a.header.applied, b.header.applied);
+  const appliedToTrue = b.header.applied === true && (!hadKey || a.header.applied === false);
+  if (!kept && !appliedToTrue) return null;
+  const { applied: _a, title: _ta, ...restBefore } = a.header;
+  const { applied: _b, title: _tb, ...restAfter } = b.header;
+  if (!isDeepStrictEqual(restBefore, restAfter)) return null;
+  return { appliedToTrue };
+}
+
+/** 2.1.113 (M56 `88o6tt2w`): the entry plan's file the acceptance admits — its ABSOLUTE path and whether `applied` goes to `true`. */
+export interface EntryPlanPath {
+  abs: string;
+  appliedToTrue: boolean;
 }
 
 /**
- * 2.1.106 (M56 `88o6tt2w`, `n8q4uesw` (6)): the ABSOLUTE plan paths a Run
- * shadow may change without them counting as `outsideSpecFiles` — at most
- * the entry plan's file, and only when every condition holds at once: the
- * chain carries an entry plan (`chainEntryPlan`); its `projectId` is the
- * current project; the path is its `path` in a root of kind `plans` (by the
- * KIND, never by an id or a dir); between merge-base and tip the change is
- * limited to `applied` going to `true` (`isAppliedFlagOnlyChange`). Any other
- * change of the file (its body, an injected anchor, `title`, `applied: false`,
- * a deletion, a move) stays in `outsideSpecFiles`; another plan file is
- * exempted only by the set E (2.1.110, `runPlanFiles`). `knownPlan` — the
- * chain's entry plan when the caller has already read it (`undefined`: read
- * here).
+ * 2.1.106 (M56 `88o6tt2w`, `n8q4uesw` (6)): the plan paths a Run shadow may
+ * change without them counting as `outsideSpecFiles` — at most the entry
+ * plan's file, and only when every condition holds at once: the chain carries
+ * an entry plan (`chainEntryPlan`); its `projectId` is the current project;
+ * the path is its `path` in a root of kind `plans` (by the KIND, never by an
+ * id or a dir); between merge-base and tip the change is admitted
+ * (`entryPlanChange`). 2.1.113: the body (injected anchors included) and
+ * `title` may change, `applied` stays or goes to `true`; `applied: false`, a
+ * change of another header key, a deletion and a move stay in
+ * `outsideSpecFiles` — the exemption covers the plan's content, not its
+ * identity (a Run record and a workflow run file point at the plan by path).
+ * Another plan file is exempted only by the set E (2.1.110, `runPlanFiles`).
+ * `knownPlan` — the chain's entry plan when the caller has already read it
+ * (`undefined`: read here).
  */
-export async function entryPlanFlagPaths(
+export async function entryPlanPaths(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
   shadow: { id: string; tipSha: string; baseSha: string },
   scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>,
   repo: GitRepoRoot & { rootPath: string },
   changedPaths: readonly string[],
   knownPlan?: { projectId: string; path: string } | null,
-): Promise<string[]> {
+): Promise<EntryPlanPath[]> {
   if (scope.projectId === null) return [];
   const plan =
     knownPlan !== undefined
@@ -377,7 +395,7 @@ export async function entryPlanFlagPaths(
       : await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
   if (!plan || plan.projectId !== scope.projectId) return [];
   const changed = new Set(changedPaths);
-  const exempt: string[] = [];
+  const exempt: EntryPlanPath[] = [];
   for (const root of scope.registryRoots) {
     if (root.kind !== 'plans') continue;
     const abs = nodePath.join(root.dir, plan.path);
@@ -386,7 +404,8 @@ export async function entryPlanFlagPaths(
       git.showFile(shadow.baseSha, abs, repo),
       git.showFile(shadow.tipSha, abs, repo),
     ]);
-    if (isAppliedFlagOnlyChange(before, after)) exempt.push(abs);
+    const change = entryPlanChange(before, after);
+    if (change) exempt.push({ abs, appliedToTrue: change.appliedToTrue });
   }
   return exempt;
 }
@@ -560,8 +579,8 @@ export async function runPlanFiles(
  *     record and a Run of another project are no admission, so a shadow whose
  *     only change is a plan lies on the list of the RUN's project, never on
  *     the list of the project holding the plan;
- *   - its diff touches an admitted plan file: the entry plan's flag of
- *     execution (`entryPlanFlagPaths`, M56 `88o6tt2w`) or a plan of the set E
+ *   - its diff touches an admitted plan file: the entry plan (2.1.113: its
+ *     admitted change, `entryPlanPaths`, M56 `88o6tt2w`) or a plan of the set E
  *     (`runPlanFiles`, M56 `qiujabss`) — the roots of kind `plans` from the
  *     registries of the Run's project and of the workspace projects of E
  *     (`scope.planRoots`, M56 `vtilrlp4`).
@@ -582,7 +601,7 @@ export async function shadowAdmittedByPlans(
   if (!shadowFiles || shadowFiles.files.length === 0) return false;
   const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
   const changedPaths = shadowFiles.files.map((f) => f.path);
-  if ((await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths, entryPlan)).length > 0) return true;
+  if ((await entryPlanPaths(git, shadow, scope, repo, changedPaths, entryPlan)).length > 0) return true;
   return (await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan)).length > 0;
 }
 
@@ -615,9 +634,9 @@ export interface ShadowDiffDeps {
  * `exemptDirs` (2.1.64 `ownRunRecordDir`; 2.1.68 `exemptRecordDirs`) — the
  * own Run's record directory and those of its continuation ancestors: a path
  * inside one of them is not `outsideSpecFiles`. `exemptPaths` (2.1.106
- * `entryPlanFlagPaths`) — the entry plan's file when its change is limited to
- * its flag of execution; (2.1.110 `runPlanFiles`) the plan files of a Run
- * shadow in the set E.
+ * `entryPlanPaths`) — the entry plan's file when the acceptance admits its
+ * change (2.1.113: body, `title`, `applied` kept or set to `true`); (2.1.110
+ * `runPlanFiles`) the plan files of a Run shadow in the set E.
  */
 export function acceptanceFlags(
   absPaths: readonly string[],
@@ -643,7 +662,7 @@ export function acceptanceFlags(
  * The content flags of the acceptance (`nemiv2qh`) of the shadow `shadow`,
  * read off its own change `merge-base..tip` over the whole repository, with
  * the exemptions (the Run record directories, `exemptRecordDirs`; 2.1.106 the
- * entry plan's flag of execution, `entryPlanFlagPaths`; 2.1.110 the plans of
+ * entry plan, `entryPlanPaths`; 2.1.110 the plans of
  * a Run shadow in the set E, `runPlanFiles`). Shared by the comparison and
  * (2.1.106, M56 `upfhq49v`) by the preview of a file outside the
  * specification, which refuses a path outside the `outsideSpecFiles` (and,
@@ -651,8 +670,9 @@ export function acceptanceFlags(
  * `git diff` is a server fault (`Error`).
  *
  * 2.1.110 (M56 `zafy2bde`, dto `shadow-diff-response` `planFiles`): also
- * the plan files the plan exemptions cover — the entry plan's flag
- * (`entryPlanFlag: true`) and the plans of the set E — sorted by `path`
+ * the plan files the plan exemptions cover — the entry plan (2.1.113:
+ * `entryPlan: true`, plus `entryPlanFlag: true` when its change sets
+ * `applied` to `true`) and the plans of the set E — sorted by `path`
  * (repository-relative, the form of `outsideSpecFiles`); `[]` for a shadow
  * without such a change. A function of `merge-base..tip`, as the flags.
  */
@@ -669,17 +689,17 @@ export async function shadowContentFlags(
   const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, repo);
   // The chain's entry plan, read once for both plan exemptions.
   const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
-  // 2.1.106 (`88o6tt2w`): the entry plan's flag of execution is exempted too.
-  const flagPaths = await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths, entryPlan);
+  // 2.1.106 (`88o6tt2w`): the entry plan is exempted too (2.1.113: its body and `title` as well).
+  const entryPaths = await entryPlanPaths(git, shadow, scope, repo, changedPaths, entryPlan);
   // 2.1.110 (`qiujabss`): and the plan files of a Run shadow in the set E.
   const runPlans = await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan);
   const flags = acceptanceFlags(changedPaths, scope.registryRoots, rootPath, exemptDirs, [
-    ...flagPaths,
+    ...entryPaths.map((p) => p.abs),
     ...runPlans.map((p) => p.abs),
   ]);
   const rel = (abs: string): string => nodePath.relative(rootPath, abs).split(nodePath.sep).join('/');
   const planFiles: ShadowPlanFile[] = [];
-  for (const abs of flagPaths) {
+  for (const { abs, appliedToTrue } of entryPaths) {
     const root = scope.planRoots.find((r) => r.projectId === scope.projectId && isPathWithin(r.dir, abs));
     planFiles.push({
       projectId: scope.projectId!,
@@ -688,7 +708,9 @@ export async function shadowContentFlags(
       path: rel(abs),
       title: planTitle(await git.showFile(shadow.tipSha, abs, repo), abs),
       status: 'modified',
-      entryPlanFlag: true,
+      // 2.1.113 (`zafy2bde`): every entry plan item is marked; the flag only on `applied` going to `true`.
+      entryPlan: true,
+      ...(appliedToTrue ? { entryPlanFlag: true } : {}),
     });
   }
   for (const p of runPlans) {

@@ -84,7 +84,7 @@ import type { GitHeldRepo, GitLockHandle, GitService } from './git.js';
 import {
   acceptanceFlags,
   chainEntryPlan,
-  entryPlanFlagPaths,
+  entryPlanPaths,
   exemptRecordDirs,
   gitUnavailable,
   runPlanFiles,
@@ -409,10 +409,14 @@ async function sequence<R extends { name: string; description: string }>(
   const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, repo);
   // The chain's entry plan, read once for both plan exemptions.
   const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
-  // 2.1.106 (`88o6tt2w`): nor is the entry plan's file when the shadow only
-  // sets its flag of execution; the merge commit brings the flag in (and the
-  // plan, lying in a `plans` root, goes through the in-band capture of step 6).
-  const flagPaths = await entryPlanFlagPaths(git, shadow, scope, repo, changedPaths, entryPlan);
+  // 2.1.106 (`88o6tt2w`): nor is the entry plan's file when the acceptance
+  // admits its change — 2.1.113: its body (injected anchors included) and
+  // `title` may change, `applied` stays or goes to `true`; `applied: false`,
+  // another header key, a deletion and a move stay `ACCEPT_OUTSIDE_SPEC`. The
+  // merge commit brings the plan in, and the plan, lying in a `plans` root of
+  // this project, goes through the in-band capture of step 6 — its reaction
+  // chain adds a version for a body change, none for `title` or `applied` alone.
+  const flagPaths = (await entryPlanPaths(git, shadow, scope, repo, changedPaths, entryPlan)).map((p) => p.abs);
   // 2.1.110 (`qiujabss`): nor are the added and modified plan files of a Run
   // shadow in the set E, other than the entry plan, `applied` kept — read as
   // the comparison reads them (`shadowContentFlags`), off `merge-base..tip`.

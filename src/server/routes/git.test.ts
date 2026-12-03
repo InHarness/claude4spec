@@ -676,21 +676,27 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-plan-0001/work']);
   });
 
-  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest-2] [entity:get-api-git-shadows] a Run shadow (input `plan`) whose only change is the entry plan\'s flag of execution is on the shadow list of the Run\'s project; a change of the plan\'s body is no flag', async () => {
+  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest-2] [entity:get-api-git-shadows] a Run shadow (input `plan`) whose only change is the entry plan (its flag of execution, 2.1.113 also its body and `title`) is on the shadow list of the Run\'s project; `applied: false` is not admitted', async () => {
     const base = await commit({ '.claude4spec/plans/p.md': '---\ntitle: P\napplied: false\n---\n# P\n\nThe entry plan.\n' }, 'the entry plan');
     const PLAN_APP = { kind: 'plan', projectId: 'app-spec', path: 'p.md' };
     await shadow('run-flag-0001/work', base, {
       [recordPath('run-flag-0001')]: runRecord('run-flag-0001', PLAN_APP),
       '.claude4spec/plans/p.md': '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan.\n',
     });
-    // The entry plan's body changed — neither the flag exemption nor the set E (the entry plan is excluded from it).
+    // 2.1.113 (M56 88o6tt2w): the entry plan's body and `title` changed, `applied` kept — admitted too.
     await shadow('run-flag-0002/work', base, {
       [recordPath('run-flag-0002')]: runRecord('run-flag-0002', PLAN_APP),
-      '.claude4spec/plans/p.md': '---\ntitle: P\napplied: true\n---\n# P\n\nA new body.\n',
+      '.claude4spec/plans/p.md': '---\ntitle: P renamed\napplied: false\n---\n# P\n\nA new body.\n',
+    });
+    // `applied` stays `true` → `false` is not admitted (the plan starts from `applied: true` on its own base).
+    const appliedBase = await commit({ '.claude4spec/plans/q.md': '---\ntitle: Q\napplied: true\n---\n# Q\n' }, 'an applied plan');
+    await shadow('run-flag-0003/work', appliedBase, {
+      [recordPath('run-flag-0003')]: runRecord('run-flag-0003', { kind: 'plan', projectId: 'app-spec', path: 'q.md' }),
+      '.claude4spec/plans/q.md': '---\ntitle: Q\napplied: false\n---\n# Q\n',
     });
     const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
     expect(res.status).toBe(200);
-    expect(ids(res.body)).toEqual(['run-flag-0001/work']);
+    expect(ids(res.body)).toEqual(['run-flag-0001/work', 'run-flag-0002/work']);
     // Another project's list does not show it.
     expect(ids((await request(appFor(serviceFor('other-spec'))).get('/api/git/shadows')).body)).toEqual([]);
   });
