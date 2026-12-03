@@ -348,9 +348,12 @@ export function PlanPage({ planPath }: Props) {
           )}
           {/* 2.1.40: a read-only value — the catalog `Badge` (`v1` for a fresh plan). */}
           <Badge label={`Plan v${currentVersion}`} mono small foreground="var(--c-muted)" />
-          {/* 0.2.14: the plan's execution flag. The agent that ran the plan sets
-              it through `mark_plan_applied`; this toggle is the ONLY way back to
-              `pending`, which is why it lives here and not in the tiptap. */}
+          {/* 0.2.14: the plan's execution flag. Three actors set it: the agent that
+              ran the plan (through `mark_plan_applied`), the user here, and
+              (2.1.113, M10 `m10appl0`) the loop of the workflow `plan-execution`
+              by its closing action, on its input plan only. This toggle is the
+              ONLY way back to `pending`, which is why it lives here and not in
+              the tiptap. */}
           <button
             onClick={() => void handleToggleApplied()}
             disabled={setApplied.isPending}
@@ -359,7 +362,7 @@ export function PlanPage({ planPath }: Props) {
             title={
               applied
                 ? 'Applied to the specification — click to mark pending again.'
-                : 'Not applied yet — click to declare it applied. Nothing verifies this against the spec.'
+                : 'Not applied yet — click to declare it applied (the agent that executes it, or the plan-execution workflow after a clean review, sets it too). Nothing verifies this against the spec.'
             }
           >
             <AppliedBadge applied={applied} />

@@ -260,8 +260,9 @@ export function useUpdatePlanTitle() {
 
 /**
  * 0.2.14 — the plan's `applied` flag from the UI side. The agent sets it to
- * `true` through `mark_plan_applied`; THIS is the only path that can set it
- * back to `false`, which is why the toggle lives in the plan header.
+ * `true` through `mark_plan_applied`, and (2.1.113) so does the loop of the
+ * workflow `plan-execution` on its input plan; THIS is the only path that can
+ * set it back to `false`, which is why the toggle lives in the plan header.
  *
  * Deliberately does not invalidate `keys.versions`: a frontmatter-only write on
  * a plan records no `file_version` row, so history and `currentVersion` are

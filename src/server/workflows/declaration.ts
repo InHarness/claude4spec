@@ -21,7 +21,7 @@
  */
 import type { FieldDeclaration } from '../settings/field-registry.js';
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
-import type { WorkflowRunFile, WorkflowRunInput, WorkflowStepNode } from '../../shared/workflow-runs.js';
+import type { WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
 
 /** `Repozytorium commitów`. */
 export type WorkflowCommitRepository = 'spec' | 'code';
@@ -47,6 +47,13 @@ export interface WorkflowStartContext {
   /** Absolute root of the commit repository. */
   repoRoot: string;
   input: WorkflowRunInput;
+  /**
+   * Set only while the planning role re-divides a run after an answer to a
+   * reason whose effect is {@link WorkflowWaitingReason.answerEffect} `replan`:
+   * the steps already `committed`, which the new division keeps as they are.
+   * Absent — the first division of the run.
+   */
+  replan?: { committed: readonly WorkflowStep[] };
 }
 
 /** `Workflow` — name, input, commit repository and the run id rule. */
@@ -73,10 +80,51 @@ export interface WorkflowStartRefusal {
   check(ctx: WorkflowStartContext & { resume: boolean }): Promise<string | null> | string | null;
 }
 
+/**
+ * What a role's message template is filled from: the run, the step the thread
+ * works on (`null` for the planning role and a whole assessment), the part,
+ * and the person's answer handed to this thread (`null` when there is none).
+ */
+export interface WorkflowRoleMessageContext {
+  ctx: WorkflowStartContext;
+  file: WorkflowRunFile;
+  step: WorkflowStep | null;
+  partId?: string;
+  instruction: string | null;
+}
+
 /** `Źródło instrukcji` of a role. */
 export type WorkflowInstructionSource =
-  | { kind: 'template'; snippet: string; template: string }
+  | {
+      kind: 'template';
+      snippet: string;
+      template: string;
+      /**
+       * Fills the template for one thread; absent — the template goes as it is.
+       * The workflow names its own variables: the engine knows none of them.
+       */
+      render?(message: WorkflowRoleMessageContext): string;
+      /**
+       * `true` when {@link render} puts the person's answer into the message
+       * itself; the engine then does not append it again.
+       */
+      rendersInstruction?: boolean;
+    }
   | { kind: 'skill'; slug: string; mode: string };
+
+/**
+ * `Przypięty artefakt` of a role: the artifact pin of the `Wątek` column of
+ * its `Typ kontekstu` value, filled at founding. The engine knows one pin
+ * today — `plan_path` = the run's input plan (the input must be of kind
+ * `plan`), with the thread's `plan_mode` set at founding.
+ */
+export interface WorkflowPinnedArtifact {
+  pin: 'plan_path';
+  /** What the pin carries: the run's input. */
+  value: 'input';
+  /** `plan_mode` of the founded thread. */
+  planMode: boolean;
+}
 
 /** A problem of a role's result, returned to the role in the same turn. */
 export interface WorkflowResultProblem {
@@ -93,7 +141,7 @@ export interface WorkflowRole {
   /** `Typ kontekstu`: a value of the L15 registry. */
   contextType: string;
   /** `Przypięty artefakt`: the pin from the `Wątek` column of that value, or `null` for `—`. */
-  pinnedArtifact: string | null;
+  pinnedArtifact: WorkflowPinnedArtifact | null;
   /** `Źródło instrukcji`. */
   instructions: WorkflowInstructionSource;
   /** `Narzędzia roli`: engine-server tools beyond the role kind's set; `[]` for `—`. */
@@ -112,12 +160,19 @@ export interface WorkflowStepModel {
   stepFields: readonly string[];
   /** `Walidator planu`: one sentence per rule; the check returns the broken rules' messages. */
   planRules: readonly string[];
-  validatePlan(steps: WorkflowStepNode[], ctx: WorkflowStartContext): WorkflowResultProblem[];
+  /**
+   * The skeleton the planning role's result carries, as raw step nodes the
+   * engine adds its envelope to. Absent — the result's own `steps`.
+   */
+  skeletonOf?(result: Record<string, unknown>): unknown;
+  /** `result` is the planning role's whole result (fields beyond the skeleton included). */
+  validatePlan(steps: WorkflowStepNode[], ctx: WorkflowStartContext, result: Record<string, unknown>): WorkflowResultProblem[];
 }
 
 /** A role reference with the L17 key that switches it off. */
 export interface WorkflowAssessmentRef {
   role: string;
+  /** The boolean L17 key that switches the assessment: `false` turns it off. */
   disabledBy?: string;
 }
 
@@ -179,6 +234,19 @@ export interface WorkflowWaitingReason {
   question: string;
   /** The effect of the answer, in one sentence (its execution belongs to the loop). */
   effect: string;
+  /**
+   * When the reason holds before a step enters `writing`: the loop then writes
+   * `waiting` with this reason and {@link question} instead of starting it.
+   * Absent — the loop never raises the reason by itself.
+   */
+  holdsBeforeStep?(ctx: WorkflowStartContext, file: WorkflowRunFile, step: WorkflowStep): Promise<boolean> | boolean;
+  /**
+   * How the loop executes the answer's effect:
+   *  - `instruction` (default) — the answer goes to the next role thread of the step;
+   *  - `replan` — the planning role runs again with the answer as its instruction and
+   *    re-divides the steps that are not `committed`; the committed ones stay as they are.
+   */
+  answerEffect?: 'instruction' | 'replan';
 }
 
 /** One action of `Akcje zamknięcia`. */
@@ -234,6 +302,13 @@ export interface WorkflowDeclaration {
    * keys the `Przebieg kroku` fields name must be among them (M66 `j50xaclv`).
    */
   settingsFields: readonly FieldDeclaration[];
+  /**
+   * 2.1.113 — the workflow module's `Moduł wymaga` (L19): the capabilities a
+   * project must have for the workflow to exist there. A project without one of
+   * them does not have the workflow (its start is `422 WORKFLOW_NOT_FOUND`).
+   * Absent or `[]`: the workflow exists in every type.
+   */
+  requires?: readonly string[];
 }
 
 /** The settings keys the `Przebieg kroku` fields name, in field order, without duplicates. */

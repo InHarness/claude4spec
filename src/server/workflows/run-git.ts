@@ -48,6 +48,16 @@ export async function headSha(repoRoot: string): Promise<string | null> {
 }
 
 /**
+ * The text of the repository-relative `relPath` as HEAD has it; `null` when
+ * HEAD is unborn or does not carry the path.
+ */
+export async function fileAtHead(repoRoot: string, relPath: string): Promise<string | null> {
+  if ((await headSha(repoRoot)) === null) return null;
+  const out = await git(repoRoot, ['show', `HEAD:${relPath}`], [128]);
+  return out.code === 0 ? out.stdout : null;
+}
+
+/**
  * The real path of `abs`, also when it does not exist yet: the real path of its
  * nearest existing ancestor with the rest appended (macOS `/var` → `/private/var`).
  */

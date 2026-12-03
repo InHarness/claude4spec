@@ -6,10 +6,11 @@ import { hostProjectTypeRegistry } from './registry.js';
 import { projectCapabilitySet } from './capabilities.js';
 
 describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
-  it('the modules whose `Moduł wymaga` lists `pages` (M06, M08, M10, M12, M14, M15, M19, M36, M46, M56) require exactly it, and it is a declared capability owned by M02', () => {
+  it('the modules whose `Moduł wymaga` lists `pages` (M06, M08, M10, M12, M14, M15, M19, M36, M46, M56, M63) require exactly it, and it is a declared capability owned by M02', () => {
     const pagesModules = Object.keys(MODULE_REQUIREMENTS).filter((m) => MODULE_REQUIREMENTS[m]!.includes('pages'));
+    // 2.1.113 (M63 `gwwpggbk`): Plan Execution joins.
     expect(pagesModules.sort()).toEqual(
-      ['M06', 'M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M36', 'M46', 'M56'].sort(),
+      ['M06', 'M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M36', 'M46', 'M56', 'M63'].sort(),
     );
     // 2.1.99 (M22 `me0mgrms` removed): External Skills requires nothing — mounted in every type.
     expect(MODULE_REQUIREMENTS).not.toHaveProperty('M22');

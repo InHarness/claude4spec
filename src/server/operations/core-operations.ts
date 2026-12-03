@@ -1875,6 +1875,10 @@ export function registerCoreOperations(): void {
    * Run (`c4s agent --plan` opens a thread pinned to the plan, whose
    * `plan-tools` mount carries this tool); the flag then reaches the master
    * with the Run's shadow, and the user unsets it in the UI as always.
+   * 2.1.113 (M10 `m10opappl`, M63 `hx4nlv5i`) — the third actor: the loop of
+   * the workflow `plan-execution` sets the flag, on its input plan only, by its
+   * closing action `mark-plan-applied` (`plan-execution/workflow.ts`), locally
+   * and in a Run (where it travels with the shadow).
    * The record's channels are structured (`internalTools`, `mcpTools`,
    * `cliCommands`, `restEndpoints`, no `*Via`): `renderings` below is its
    * `internalTools` / `mcpTools`, `cli` is `n/a` because `cliCommands` is
@@ -1915,10 +1919,10 @@ export function registerCoreOperations(): void {
     idempotent: true,
     channels: {
       internal: direct(),
-      // Deliberately no `c4s` command — the flag is declared by the agent that
-      // ran the plan, which is never the terminal.
-      // 2.1.26 — the record's `powody.cli`, verbatim.
-      cli: na('jedyny realny wołający kończy wykonanie planu w wątku, nie w terminalu'),
+      // Deliberately no `c4s` command — the flag is declared by the thread that
+      // executed the plan or by the `plan-execution` loop, never the terminal.
+      // 2.1.26 — the record's `powody.cli`, verbatim (2.1.113: the loop joins).
+      cli: na('wołającymi są wątek wykonujący plan i pętla workflow wykonania planu, a nie człowiek w terminalu'),
       mcp: direct(),
       // 2.1.13 — the row says `direct`: the rendering (2.1.101: the record's
       // `restEndpoints` → `patch-api-artifacts-kind-path-frontmatter`) is

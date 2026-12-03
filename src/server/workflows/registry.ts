@@ -22,6 +22,7 @@ import {
   type WorkflowDeclaration,
   type WorkflowRole,
 } from './declaration.js';
+import { PLAN_EXECUTION_WORKFLOW } from '../plan-execution/workflow.js';
 
 /** The workflow name rule of L22: kebab-case. */
 const WORKFLOW_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -70,12 +71,21 @@ export function workflowDeclarationProblems(
       problems.push(`Role: ${role.name} names Typ kontekstu ${JSON.stringify(role.contextType)}, which is not in the context-type registry`);
     }
     // `Przypięty artefakt` (M66 `4wjznbrz`): the engine founds a role thread through the server turn
-    // with the step pin only; it has no artifact value to pin (no plan/brief/patch path, no
-    // implementation pin), so a role that needs one cannot be opened and the declaration is refused.
-    if (role.pinnedArtifact !== null && role.pinnedArtifact !== undefined) {
-      problems.push(
-        `Role: ${role.name} names Przypięty artefakt ${JSON.stringify(role.pinnedArtifact)}, which the engine cannot pin to a role thread; it must be —`,
-      );
+    // with the step pin and, for `plan_path`, the run's input plan (M63 `2yo19q7x`). The pin must be
+    // the one the value's `Wątek` column names, and the input must be a plan; any other artifact
+    // (brief/patch path, implementation pin) has no value the engine could pin, so it is refused.
+    const pinned = role.pinnedArtifact;
+    if (pinned !== null && pinned !== undefined) {
+      const row = (CONTEXT_TYPE_REGISTRY as unknown as Record<string, { threadArtifact?: string } | undefined>)[role.contextType];
+      if (pinned.pin !== 'plan_path' || pinned.value !== 'input') {
+        problems.push(
+          `Role: ${role.name} names Przypięty artefakt ${JSON.stringify(pinned)}, which the engine cannot pin to a role thread; it must be — or plan_path = the input plan`,
+        );
+      } else if (decl.workflow?.input?.kind !== 'plan') {
+        problems.push(`Role: ${role.name} pins plan_path to the input, but the workflow's Wejście is not a plan`);
+      } else if (row && row.threadArtifact !== 'plan_path') {
+        problems.push(`Role: ${role.name} pins plan_path, but the thread of Typ kontekstu ${JSON.stringify(role.contextType)} carries no plan_path`);
+      }
     }
     if (!role.instructions) problems.push(`Role: ${role.name} has no Źródło instrukcji`);
     if (!role.resultSchema || typeof role.resultSchema.validate !== 'function') {
@@ -158,8 +168,9 @@ export function buildWorkflowRegistry(
 /**
  * The declared workflows. Each workflow module adds its declaration here; the
  * engine itself brings none (M66 `3azq033q`).
+ *  - `plan-execution` — M63 `## Workflow (L22)` (`9kptocpv`).
  */
-export const WORKFLOW_DECLARATIONS: readonly WorkflowDeclaration[] = [];
+export const WORKFLOW_DECLARATIONS: readonly WorkflowDeclaration[] = [PLAN_EXECUTION_WORKFLOW];
 
 /** The process-wide registry: name → declaration, checked at import. */
 export const WORKFLOW_REGISTRY: ReadonlyMap<string, WorkflowDeclaration> = buildWorkflowRegistry(WORKFLOW_DECLARATIONS);
@@ -169,7 +180,8 @@ type CapabilitySet = { has(name: string): boolean };
 /**
  * The workflow `name` as one project sees it: the registry's declaration when
  * every `Typ kontekstu` of its roles is a row of the project's context-type
- * registry; `null` otherwise — the start then answers `422 WORKFLOW_NOT_FOUND`.
+ * registry and the project has every capability of the declaration's
+ * `requires`; `null` otherwise — the start then answers `422 WORKFLOW_NOT_FOUND`.
  */
 export function findWorkflow(
   name: string,
@@ -178,6 +190,8 @@ export function findWorkflow(
 ): WorkflowDeclaration | null {
   const decl = registry.get(name);
   if (!decl) return null;
+  // 2.1.113 — the module's `Moduł wymaga` (L19): a project without one of its capabilities does not have it.
+  if ((decl.requires ?? []).some((c) => !capabilities.has(c))) return null;
   const projectValues = new Set<string>(projectContextTypeRows(capabilities).map((r) => r.value));
   return decl.roles.every((r) => projectValues.has(r.contextType)) ? decl : null;
 }

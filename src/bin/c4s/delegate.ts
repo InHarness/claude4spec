@@ -131,6 +131,17 @@ function asCliError(err: unknown): never {
   throw err;
 }
 
+/**
+ * 2.1.113 — the id of the project the command resolved (the same target every
+ * call goes to), with the transport failures re-framed like every call's. For
+ * a command whose request names the current project in its body
+ * (`c4s apply-plan`: the run's input is a plan of the current project).
+ */
+export async function delegateProjectId(args: ParsedArgs): Promise<string> {
+  const { projectId } = await resolveTarget(args).catch(asCliError);
+  return projectId;
+}
+
 /** GET one of the operation's routes under `/api/projects/:id`. */
 export async function delegateGet(
   args: ParsedArgs,

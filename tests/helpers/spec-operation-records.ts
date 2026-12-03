@@ -941,7 +941,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     cli: 'n/a',
     mcp: 'direct',
     rest: 'direct',
-    powody: { cli: 'jedyny realny wołający kończy wykonanie planu w wątku, nie w terminalu' },
+    powody: { cli: 'wołającymi są wątek wykonujący plan i pętla workflow wykonania planu, a nie człowiek w terminalu' },
     efekty: ['plik', 'ui-notify'],
     idempotencja: 'tak',
     opisTresci: 'n/d',

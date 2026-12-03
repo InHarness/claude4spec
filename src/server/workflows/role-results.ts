@@ -145,10 +145,11 @@ export function validateWorkflowResult(
   if (opts.confirmNoChanges === true) accepted.confirmNoChanges = true;
 
   if (role.kind === 'planning') {
-    const sk = skeletonOfPlanResult(result.steps);
+    const rawSteps = decl.stepModel.skeletonOf ? decl.stepModel.skeletonOf(result) : result.steps;
+    const sk = skeletonOfPlanResult(rawSteps);
     if ('problems' in sk) problems.push(...sk.problems);
     else {
-      for (const p of decl.stepModel.validatePlan(sk.steps, ctx)) {
+      for (const p of decl.stepModel.validatePlan(sk.steps, ctx, result)) {
         problems.push({ path: p.path.startsWith('result') ? p.path : `result.${p.path}`, message: p.message });
       }
       accepted.steps = sk.steps;
@@ -184,14 +185,22 @@ export function validateWorkflowResult(
   return problems.length > 0 ? { ok: false, problems: dedupe(problems) } : { ok: true, accepted };
 }
 
-/** The text of one finding an assessing role sent: a string, or an object whose `text` is one (its other fields prefixed). */
+/**
+ * The text of one finding an assessing role sent: a string, or an object whose
+ * `text` is one. Its place — `file`/`line`/`path`/`part`, or the `at` of a
+ * plan-execution reviewer — is prefixed, and an `axis` leads in brackets, so
+ * the fix step keeps where the finding points.
+ */
 function findingText(f: unknown): string | null {
   if (typeof f === 'string') return f.trim() ? f : null;
   if (f && typeof f === 'object' && !Array.isArray(f)) {
     const o = f as Record<string, unknown>;
     if (typeof o.text !== 'string' || !o.text.trim()) return null;
-    const where = [o.file, o.line, o.path, o.part].filter((x) => typeof x === 'string' || typeof x === 'number').join(':');
-    return where ? `${where} — ${o.text}` : o.text;
+    const where = [o.file, o.line, o.path, o.part, o.at]
+      .filter((x) => (typeof x === 'string' && x.trim() !== '') || typeof x === 'number')
+      .join(':');
+    const axis = typeof o.axis === 'string' && o.axis.trim() ? `[${o.axis}] ` : '';
+    return `${axis}${where ? `${where} — ` : ''}${o.text}`;
   }
   return null;
 }

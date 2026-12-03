@@ -239,7 +239,13 @@ export async function admitWorkflowStart(
     }
 
     const settings: Record<string, unknown> = {};
-    for (const key of stepRunSettingKeys(decl)) settings[key] = project.readSetting(key);
+    for (const key of stepRunSettingKeys(decl)) {
+      // 2.1.113 — a key absent from the config takes the default the module's L17
+      // section declares, so the run's file always carries the value the run is
+      // bound to (`planExecution.maxRounds` defaults to 2, not the engine's fallback).
+      const value = project.readSetting(key);
+      settings[key] = value !== undefined ? value : decl.settingsFields.find((f) => f.key === key)?.default;
+    }
     const file = newWorkflowRunFile({
       id: runId,
       workflow: decl.workflow.name,

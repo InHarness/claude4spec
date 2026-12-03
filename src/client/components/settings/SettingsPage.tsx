@@ -16,6 +16,7 @@ import { PLUGIN_HOST_SETTINGS } from '../../core/plugin-host/pluginSettings.js';
 import { RUNNER_HOSTS_SETTINGS } from '../runner-hosts/runnerHostsSettings.js';
 import { CODE_SPEC_PROJECTS_SETTINGS } from '../code-spec-projects/codeSpecProjectsSettings.js';
 import { IMPLEMENTATION_SETTINGS } from '../implementations/implementationSettings.js';
+import { PLAN_EXECUTION_SETTINGS } from '../plan-execution/planExecutionSettings.js';
 
 /**
  * 0.2.113 — every module that declares something on a settings page. The order
@@ -52,6 +53,8 @@ export function staticSettingsContributions(): SettingsContribution[] {
     CODE_SPEC_PROJECTS_SETTINGS,
     // 2.1.103 (M65 L17 `9zd3z8sa`): `#implementation`, only with `code-write`.
     IMPLEMENTATION_SETTINGS,
+    // 2.1.113 (M63 L17 `njdhxwdm`): `#plan-execution`, only with `pages`.
+    PLAN_EXECUTION_SETTINGS,
   ];
 }
 

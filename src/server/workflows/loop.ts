@@ -53,6 +53,7 @@ import {
   type WorkflowPosition,
   type WorkflowRunFile,
   type WorkflowStep,
+  type WorkflowStepNode,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
 import { runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from '../implementations/check-runner.js';
@@ -261,6 +262,18 @@ interface RunCtx {
   assessIndex: Map<string, number>;
   /** The whole assessment passed in this loop. */
   wholePassed: boolean;
+  /**
+   * Steps whose own `Powody waiting` were already raised in this process: a
+   * resume with the answer starts the step instead of asking again.
+   */
+  ownReasonsChecked: Set<string>;
+  /**
+   * An answer to a reason whose effect is `replan` (`Powody waiting`): the
+   * planning role re-divides the steps that are not `committed` before the loop goes on.
+   */
+  replan: boolean;
+  /** The steps the re-division keeps; set while the planning role re-divides. */
+  replanCommitted: WorkflowStep[] | null;
 }
 
 /**
@@ -287,6 +300,9 @@ function prepare(admitted: AdmittedWorkflowStart, deps: WorkflowLoopDeps, memory
     closeActionsRan: false,
     assessIndex: new Map(),
     wholePassed: false,
+    ownReasonsChecked: new Set(),
+    replan: false,
+    replanCommitted: null,
   };
 
   if (admitted.start === 'new') {
@@ -335,9 +351,17 @@ function prepare(admitted: AdmittedWorkflowStart, deps: WorkflowLoopDeps, memory
         ctx.instruction = answer;
         break;
       default: {
-        // A workflow's own reason: its effect is the one sentence of `Powody waiting`; the answer
-        // goes to the next role thread of the step as its instruction.
+        // A workflow's own reason: its effect is the one sentence of `Powody waiting`.
         ctx.instruction = answer;
+        const own = decl.waitingReasons.find((r) => r.reason === w.reason);
+        if (own?.answerEffect === 'replan') {
+          // The planning role re-divides the steps not `committed`, with the answer as its instruction.
+          ctx.replan = true;
+        } else {
+          // The answer goes to the next role thread of the step as its instruction, and the
+          // reason is not raised again before that step.
+          ctx.ownReasonsChecked.add(w.at.step);
+        }
         break;
       }
     }
@@ -379,11 +403,15 @@ function maxRounds(ctx: RunCtx, file: WorkflowRunFile): number {
   return settingNumber(file, ctx.decl.stepRun.maxRoundsKey, DEFAULT_MAX_ROUNDS);
 }
 
-/** An assessment runs unless the run's `settings` switch it off with its key. */
+/**
+ * An assessment runs unless the run's `settings` switch it off with its key:
+ * the key is the assessment's switch (`planExecution.review`), so `false`
+ * turns it off and `true` or no value leaves it on.
+ */
 function assessmentActive(file: WorkflowRunFile, ref: WorkflowAssessmentRef): boolean {
   if (!ref.disabledBy) return true;
   const v = file.settings[ref.disabledBy];
-  return !(v === true || v === 'true');
+  return !(v === false || v === 'false');
 }
 
 function roleNamed(ctx: RunCtx, name: string): WorkflowRole {
@@ -477,6 +505,11 @@ async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
     await planCommit(ctx, file);
     return null;
   }
+  if (ctx.replan) {
+    await expectHeadUnlessAccepted(ctx, commits, file, { step: STEP_PLAN });
+    await replanStep(ctx, file);
+    return null;
+  }
 
   // A step `committed` in the working file but absent from history: its commit failed or was cut off.
   const steps = workflowStepsInOrder(file.steps);
@@ -495,6 +528,15 @@ async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
 
   const at: WorkflowPosition = { step: current.id };
   if (current.status === 'pending') {
+    // The workflow's own reasons that hold before a step (`Powody waiting`): the step does not start.
+    if (!ctx.ownReasonsChecked.has(current.id)) {
+      for (const reason of ctx.decl.waitingReasons) {
+        if (reason.holdsBeforeStep && (await reason.holdsBeforeStep(ctx.wctx, file, current))) {
+          ctx.ownReasonsChecked.add(current.id);
+          throw new StepWaiting(reason.reason, at, reason.question);
+        }
+      }
+    }
     if (ctx.acceptState) ctx.acceptState = false;
     else await precondition(ctx, file, at);
     current.status = 'writing';
@@ -564,8 +606,39 @@ function pinOf(ctx: RunCtx, role: WorkflowRole, stepId?: string, partId?: string
   };
 }
 
-function rolePrompt(ctx: RunCtx, role: WorkflowRole, file: WorkflowRunFile, step: WorkflowStep | null, partId?: string): string {
-  const instructions = (ctx.deps.instructionsOf ?? defaultRoleInstructions)(role, ctx.wctx);
+/**
+ * The role's instruction for one thread: the deps' override, else the
+ * declaration's template filled by its own `render` (M63 `2yo19q7x`), else the
+ * default of `Źródło instrukcji`. `instructionUsed` — the template put the
+ * person's answer in itself.
+ */
+function roleInstructions(
+  ctx: RunCtx,
+  role: WorkflowRole,
+  file: WorkflowRunFile,
+  step: WorkflowStep | null,
+  partId: string | undefined,
+  instruction: string | null,
+): { text: string; instructionUsed: boolean } {
+  if (ctx.deps.instructionsOf) return { text: ctx.deps.instructionsOf(role, ctx.wctx), instructionUsed: false };
+  const src = role.instructions;
+  if (src.kind === 'template' && src.render) {
+    return {
+      text: src.render({ ctx: ctx.wctx, file, step, ...(partId !== undefined ? { partId } : {}), instruction }),
+      instructionUsed: src.rendersInstruction === true && instruction !== null,
+    };
+  }
+  return { text: defaultRoleInstructions(role), instructionUsed: false };
+}
+
+function rolePrompt(
+  ctx: RunCtx,
+  role: WorkflowRole,
+  file: WorkflowRunFile,
+  step: WorkflowStep | null,
+  partId?: string,
+  instructions: string = defaultRoleInstructions(role),
+): string {
   const lines: string[] = [instructions, ''];
   lines.push(
     `You are the role \`${role.name}\` of workflow run \`${file.id}\` (workflow \`${file.workflow}\`), on the input ${file.input.kind} \`${file.input.path}\` of project \`${file.input.projectId}\`.`,
@@ -604,7 +677,8 @@ async function runRole(
   for (;;) {
     const instruction = ctx.instruction;
     ctx.instruction = null;
-    const prompt = WITH_INSTRUCTION(rolePrompt(ctx, role, file, step, partId), instruction);
+    const own = roleInstructions(ctx, role, file, step, partId, instruction);
+    const prompt = WITH_INSTRUCTION(rolePrompt(ctx, role, file, step, partId, own.text), own.instructionUsed ? null : instruction);
     const outcome = await oneThread(ctx, file, role, pinOf(ctx, role, step?.id, partId), prompt, at);
     if ('waiting' in outcome) throw outcome.waiting;
     const result = outcome.result;
@@ -640,7 +714,7 @@ async function oneThread(
   ctx.results.register(key, {
     decl: ctx.decl,
     role,
-    ctx: ctx.wctx,
+    ctx: role.kind === 'planning' && ctx.replanCommitted ? { ...ctx.wctx, replan: { committed: ctx.replanCommitted } } : ctx.wctx,
     pin,
     snapshot: role.kind === 'writing' ? before : null,
     takeSnapshot: role.kind === 'writing' ? takeSnapshot : null,
@@ -664,8 +738,15 @@ async function runThread(
   const title = `${role.name} — ${ctx.id}${pin.stepId ? ` / ${pin.stepId}` : ''}${pin.partId ? ` / ${pin.partId}` : ''}`;
   const turn = await ctx.deps.runTurn({
     // The value comes from the declaration, checked against the context-type registry at import (M66 `j50xaclv`).
-    // `Przypięty artefakt` is `—` for every registered role: the registry refuses any other (M66 `4wjznbrz`).
-    thread: { contextType: role.contextType as ChatContextType, title, workflowStepPin: pin },
+    // `Przypięty artefakt` is `—` or `plan_path` = the input plan; the registry refuses any other (M66 `4wjznbrz`).
+    thread: {
+      contextType: role.contextType as ChatContextType,
+      title,
+      workflowStepPin: pin,
+      ...(role.pinnedArtifact?.pin === 'plan_path'
+        ? { planPath: ctx.wctx.input.path, planMode: role.pinnedArtifact.planMode }
+        : {}),
+    },
     prompt,
     disableBackgroundTasks: true,
   });
@@ -701,6 +782,69 @@ async function planStep(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
   fresh.steps = result.steps ?? [];
   write(ctx, fresh);
   await planCommit(ctx, fresh);
+}
+
+/** The nodes of `steps` with only their `committed` steps; a group left empty is dropped. */
+function committedNodes(steps: readonly WorkflowStepNode[]): WorkflowStepNode[] {
+  return steps.flatMap((n): WorkflowStepNode[] => {
+    if (isWorkflowGroup(n)) {
+      const kept = n.steps.filter((s) => s.status === 'committed');
+      return kept.length > 0 ? [{ ...n, steps: kept }] : [];
+    }
+    return n.status === 'committed' ? [n] : [];
+  });
+}
+
+/** `id`, or `id-2`, `id-3`… — the first one `taken` does not hold. */
+function freeId(id: string, taken: Set<string>): string {
+  let candidate = id;
+  for (let n = 2; taken.has(candidate); n++) candidate = `${id}-${n}`;
+  taken.add(candidate);
+  return candidate;
+}
+
+/**
+ * The re-division after an answer to a reason whose effect is `replan`: the
+ * planning role runs with the answer as its instruction; the steps already
+ * `committed` stay as they are and the new division replaces every other one.
+ * A new step whose id a kept step (or a group) holds gets `-2`, `-3`…; the
+ * re-division enters the history as one more commit `plan`.
+ */
+async function replanStep(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
+  const planner = ctx.decl.roles.find((r) => r.kind === 'planning')!;
+  const at: WorkflowPosition = { step: STEP_PLAN };
+  const committed = workflowStepsInOrder(file.steps).filter((s) => s.status === 'committed');
+  ctx.replanCommitted = committed;
+  let result: WorkflowRoleResult;
+  try {
+    result = await runRole(ctx, file, planner, null, at);
+  } finally {
+    ctx.replanCommitted = null;
+  }
+  ctx.replan = false;
+  const fresh = read(ctx);
+  const kept = committedNodes(fresh.steps);
+  const taken = new Set<string>();
+  for (const n of kept) {
+    taken.add(n.id);
+    if (isWorkflowGroup(n)) for (const s of n.steps) taken.add(s.id);
+  }
+  const added = (result.steps ?? []).map((n): WorkflowStepNode => {
+    if (isWorkflowGroup(n)) return { ...n, id: freeId(n.id, taken), steps: n.steps.map((s) => ({ ...s, id: freeId(s.id, taken) })) };
+    return { ...n, id: freeId(n.id, taken) };
+  });
+  fresh.steps = [...kept, ...added];
+  write(ctx, fresh);
+  const steps = workflowStepsInOrder(fresh.steps);
+  await loopCommit(ctx, at, {
+    paths: [commitScopePaths(ctx.decl, ctx.wctx, ctx.id).runFile],
+    subject: `Re-plan of workflow run ${ctx.id}`,
+    body: `Workflow ${ctx.decl.workflow.name}: ${committed.length} committed step(s) kept, ${steps.length - committed.length} step(s) divided again — ${steps
+      .filter((s) => s.status !== 'committed')
+      .map((s) => s.id)
+      .join(', ')}.`,
+    trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_PLAN },
+  });
 }
 
 async function planCommit(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {

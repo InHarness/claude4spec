@@ -1259,7 +1259,7 @@ describe('plan-tools — M10 thread isolation, the plan tools and the plan opera
       nazwa: 'mark_plan_applied',
       channels: {
         internal: D,
-        cli: { kind: 'na', reason: 'jedyny realny wołający kończy wykonanie planu w wątku, nie w terminalu' },
+        cli: { kind: 'na', reason: 'wołającymi są wątek wykonujący plan i pętla workflow wykonania planu, a nie człowiek w terminalu' },
         mcp: D,
         rest: D,
       },

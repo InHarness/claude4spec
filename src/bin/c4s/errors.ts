@@ -194,7 +194,22 @@ export type CliErrorCode =
   // 2.1.109 M65 — `c4s implement --wait --handoff <file>`: the final report
   // could not be written to `<file>` (a missing permission, a directory in the
   // way, ENOSPC). The command's own; the generic exit 1.
-  | 'HANDOFF_WRITE_FAILED';
+  | 'HANDOFF_WRITE_FAILED'
+  // 2.1.113 M63 — `c4s apply-plan`. `APPLY_PLAN_ARGS_CONFLICT` is the command's
+  // own (argv: a plan with `--resume`, neither, `--answer` without `--resume`,
+  // `--handoff` without `--wait`), raised before the server is addressed; the
+  // generic exit 1. The rest are the refusals of `POST /api/workflow-runs` — the
+  // M66 engine's and the `plan-execution` workflow's own — passed through 1:1.
+  | 'APPLY_PLAN_ARGS_CONFLICT'
+  | 'PLAN_NOT_FOUND'
+  | 'PLAN_ALREADY_APPLIED'
+  | 'WORKFLOW_RUNNING'
+  | 'WORKFLOW_DONE'
+  | 'WORKFLOW_DIR_IGNORED'
+  | 'WORKFLOW_DIRTY_TREE'
+  | 'WORKFLOW_HEAD_MOVED'
+  | 'WORKFLOW_NOT_FOUND'
+  | 'WORKFLOW_RUN_NOT_FOUND';
 
 export class CliError extends Error {
   /**

@@ -111,6 +111,19 @@ export interface Config {
    * {@link normalizeImplementationConfig}.
    */
   implementation?: ImplementationConfig;
+  /**
+   * 2.1.113 (M63 `ks6yu53l`): the defaults of a NEW run of the workflow
+   * `plan-execution` — `planExecution.review`, `.maxRounds`. Read only when a
+   * run is founded and copied into its file; active only with the `pages`
+   * capability. Additive — no `$schemaVersion` bump.
+   */
+  planExecution?: PlanExecutionConfig;
+}
+
+/** 2.1.113 (M63) — `planExecution.*` as the file holds it; every key optional. */
+export interface PlanExecutionConfig {
+  review?: boolean;
+  maxRounds?: number;
 }
 
 /** 2.1.103 (M65) — `implementation.*` as the file holds it; every key optional. */
@@ -1118,6 +1131,23 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.implementation = implementation;
   }
+  // 2.1.113 (M63 `ks6yu53l`): `planExecution.*` — the type of each key; the
+  // `maxRounds` range is the field rule, applied on save.
+  if ('planExecution' in r) {
+    const k = r.planExecution;
+    if (k === null || typeof k !== 'object' || Array.isArray(k)) throw typeError('planExecution', 'object', k);
+    const kr = k as Record<string, unknown>;
+    const planExecution: PlanExecutionConfig = {};
+    if ('review' in kr) {
+      if (typeof kr.review !== 'boolean') throw typeError('planExecution.review', 'boolean', kr.review);
+      planExecution.review = kr.review;
+    }
+    if ('maxRounds' in kr) {
+      if (!Number.isInteger(kr.maxRounds)) throw typeError('planExecution.maxRounds', 'integer', kr.maxRounds);
+      planExecution.maxRounds = kr.maxRounds as number;
+    }
+    out.planExecution = planExecution;
+  }
   return out;
 }
 
@@ -1614,6 +1644,10 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
   // 2.1.103 (M65): the same deep-merge for `implementation`.
   if (validated.implementation) {
     merged.implementation = { ...current.implementation, ...validated.implementation };
+  }
+  // 2.1.113 (M63): the same deep-merge for `planExecution`.
+  if (validated.planExecution) {
+    merged.planExecution = { ...current.planExecution, ...validated.planExecution };
   }
   for (const key of remove) delete merged[key];
   // 2.1.77 (M26 `hozcm4w5`): a key of a capability the project lacks stays in

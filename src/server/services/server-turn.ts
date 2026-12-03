@@ -59,6 +59,15 @@ export type ServerTurnThread =
        * never changed. Absent ⇒ the thread is no workflow sub-thread.
        */
       workflowStepPin?: WorkflowStepPin | null;
+      /**
+       * M63 `2yo19q7x` (`Przypięty artefakt` of a workflow role): the plan the
+       * thread is pinned to (`chat_thread.plan_path`, relative to the `plans`
+       * root), bound at founding. Only for a value whose `Wątek` column is
+       * `plan_path`. Absent ⇒ no plan is pinned.
+       */
+      planPath?: string | null;
+      /** `chat_thread.plan_mode` at founding. Absent ⇒ false. */
+      planMode?: boolean;
     };
 
 export interface OpenThreadAndRunTurnInput {
@@ -129,10 +138,15 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
       `context_type '${spec.contextType}' requires an existing artifact file — its thread is founded by the artifact kind's owner, not here`,
     );
   }
+  if (spec.planPath && row.threadArtifact !== 'plan_path') {
+    throw new DomainError('VALIDATION', `context_type '${spec.contextType}' carries no plan_path`);
+  }
   return chat.createThread(spec.title ?? null, {
     contextType: row.value,
     ...(spec.implementationPin ? { implementationPin: spec.implementationPin } : {}),
     ...(spec.workflowStepPin ? { workflowStepPin: spec.workflowStepPin } : {}),
+    ...(spec.planPath ? { planPath: spec.planPath } : {}),
+    ...(spec.planMode !== undefined ? { planMode: spec.planMode } : {}),
   });
 }
 
