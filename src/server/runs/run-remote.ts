@@ -761,11 +761,12 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
       fail('INVALID_ARGS', `a brief input runs with agent '${BRIEF_IMPLEMENTATION_AGENT.name}', not '${input.agent}'`);
     }
   } else if (input.agent === BRIEF_IMPLEMENTATION_AGENT.name && input.fromRunId === undefined) {
-    // `7afo6tc0`: a new brief-implementation Run starts only from a brief (the `Implement` window, REST);
+    // `7afo6tc0`: a new brief-implementation Run starts only from a brief (2.1.115: the window where the
+    // workflow engine starts, opened by the `Implement` action at a brief — REST);
     // here — the agent's channel — it is a continuation of a parent or nothing.
     fail(
       'INVALID_ARGS',
-      `agent '${BRIEF_IMPLEMENTATION_AGENT.name}' takes a brief — a new Run with it is ordered from the Implement window of the Codebase project; here pass \`fromRunId\` to continue one`,
+      `agent '${BRIEF_IMPLEMENTATION_AGENT.name}' takes a brief — a new Run with it is ordered from the window where the workflow engine starts, opened by \`Implement\` at a brief; here pass \`fromRunId\` to continue one`,
     );
   }
   // Step 1 (2.1.92): the definition — for a continuation too, never the parent's — before any registry row.

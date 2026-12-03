@@ -516,7 +516,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
       READ_ROW(
         'get_run',
         'run-tools-get-run',
-        'stan Runu briefu okno Codebase bierze z listy implementacji projektu, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
+        'stan Runu briefu badge przy briefie bierze z listy przebiegów workflow razem z Runami, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
       ),
       RUN_TOOL_RECORDS,
     );
@@ -548,11 +548,11 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           internal: { kind: 'direct' },
           cli: {
             kind: 'na',
-            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
+            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
           },
           mcp: {
             kind: 'na',
-            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
+            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
           },
           rest: { kind: 'direct' },
         },

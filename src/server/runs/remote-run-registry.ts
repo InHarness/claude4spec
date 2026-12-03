@@ -63,7 +63,9 @@ export interface RemoteRunRegistry {
   /**
    * 2.1.109 (M65 `4e4yjrq8`, endpoint `get-api-implementations`): the rows of
    * the Runs implementing a brief (the brief pair set) whose project is
-   * `projectId`, newest first.
+   * `projectId`, newest first. 2.1.115 (M55 `x3t8r0bg`): also read by the
+   * workflow-runs list (`get-api-workflow-runs` `runs`), where the badge at a
+   * brief takes the state of its Run.
    */
   listBriefRuns(projectId: string): RemoteRunRow[];
   /**

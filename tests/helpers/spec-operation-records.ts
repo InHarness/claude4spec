@@ -1485,11 +1485,11 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     internal: 'direct',
     cli: 'n/a',
     mcp: 'n/a',
-    // 2.1.109 (M55 `7afo6tc0`): rest is direct — `POST /api/runs`, the brief input from the Implement window.
+    // 2.1.109 (M55 `7afo6tc0`): rest is direct — `POST /api/runs`; 2.1.115: both inputs from the workflow-run-place window.
     rest: 'direct',
     powody: {
-      mcp: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
-      cli: 'Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
+      mcp: 'Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
+      cli: 'Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
     },
     efekty: ['db'],
     idempotencja: 'nie',
@@ -1543,8 +1543,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     powody: {
       mcp: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
       cli: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
-      // 2.1.111: the record's new `powody.rest`.
-      rest: 'stan Runu briefu okno Codebase bierze z listy implementacji projektu, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
+      // 2.1.111: the record's new `powody.rest`; 2.1.115: the badge reads the workflow-runs list.
+      rest: 'stan Runu briefu badge przy briefie bierze z listy przebiegów workflow razem z Runami, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
     },
     efekty: ['brak'], // 2.1.82 — was ['db']: restoring the registry row rebuilds a derived index
     idempotencja: 'tak',

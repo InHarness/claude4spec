@@ -148,7 +148,11 @@ export function parseRunPlanRequest(body: unknown): RunPlanRequest {
   };
 }
 
-/** The inputs a mount of the route takes (2.1.113): `brief` in a Codebase project, `plan` where the workflow engine starts. */
+/**
+ * The inputs a mount of the route takes (2.1.113). 2.1.115 (M55 `7afo6tc0`): both come from the window
+ * where the workflow engine starts — `brief` in a Codebase project (the window opened by `Implement` at a
+ * brief), `plan` from the plan's screen.
+ */
 export interface RunOrderInputs {
   brief: boolean;
   plan: boolean;
@@ -229,6 +233,12 @@ function isProjectBriefRun(projectId: string, read: RunReadDeps, runId: string):
  * project and the plan's path is relative to its plans directory. `inputs`
  * says which of the two shapes the mount takes; a prompt, a continuation and a
  * body with `briefPath` and `planPath` together stay `INVALID_ARGS`.
+ *
+ * 2.1.115 (M55 `7afo6tc0`, dto `run-brief-request`): both shapes come from the
+ * window where the workflow engine starts (`workflow-run-place`) — the brief
+ * when the `Implement` action at a brief opens it. The order does not change;
+ * the state of a brief Run is read from the workflow-runs list with its Runs
+ * (`get-api-workflow-runs`), not from the implementation list.
  *
  * 2.1.111 (endpoint `post-api-runs-run-id-cancel`, given `readDeps`) —
  * `POST /:runId/cancel`, the REST channel of `cancel_run`: only a Run whose

@@ -3244,7 +3244,9 @@ export function registerCoreOperations(): void {
    * by `run-tools.run_remote` and, 2.1.109 (M55 `7afo6tc0`), on `rest` by
    * `POST /api/runs` — the brief input from the `Implement` window of a
    * Codebase project; the rule that Run operations have only the internal
-   * channel is gone. Workspace scope (the Run's subject is the whole
+   * channel is gone. 2.1.115 (M55 `7afo6tc0`): both REST shapes come from the
+   * window where the workflow engine starts (`workflow-run-place`) — the brief
+   * when the `Implement` action at a brief opens it. Workspace scope (the Run's subject is the whole
    * workspace), agent-mediated (it costs a remote agent turn), effect `db` (the
    * Runs registry row), not idempotent (every call mints a new runId). The
    * `n/a` reasons are the record's `powody`, verbatim.
@@ -3261,8 +3263,8 @@ export function registerCoreOperations(): void {
     idempotent: false,
     channels: {
       internal: direct(),
-      cli: na('Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; wiersz poleceń nie ma wątku ani planu przypiętego do wątku'),
-      mcp: na('Run zleca agent wątku czatu najwyższego poziomu albo okno `Implement` projektu Codebase; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
+      cli: na('Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma wątku ani planu przypiętego do wątku'),
+      mcp: na('Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
       rest: direct(),
     },
     renderings: { internal: ['run-tools.run_remote'] },
@@ -3293,8 +3295,8 @@ export function registerCoreOperations(): void {
       internal: direct(),
       cli: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
       mcp: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
-      // 2.1.111: the reason is the record's new `powody.rest`.
-      rest: na('stan Runu briefu okno Codebase bierze z listy implementacji projektu, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent'),
+      // 2.1.111: the reason is the record's new `powody.rest`; 2.1.115: the badge reads the workflow-runs list.
+      rest: na('stan Runu briefu badge przy briefie bierze z listy przebiegów workflow razem z Runami, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent'),
     },
     renderings: { internal: ['run-tools.get_run'] },
   });

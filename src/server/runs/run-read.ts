@@ -645,6 +645,11 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
  * no longer knows the Run, the record is read from the LOCAL result ref, else
  * from HEAD — no fetch; without a record (or without git) it throws, and the
  * list gives that Run the unknown state.
+ *
+ * 2.1.115 (M55 `x3t8r0bg`, `92k7635u`): the badge at a brief reads the state
+ * of its Run from the workflow-runs list with its Runs
+ * (`get-api-workflow-runs`, `listWorkflowInputRuns`), which reads it here —
+ * `get_run` still has no REST channel.
  */
 export async function getRunState(deps: RunReadDeps, input: { runId: string }): Promise<{ state: string; outcome?: string }> {
   const { runId } = input;

@@ -1,6 +1,10 @@
-import type { RemoteRunPlanRow, RemoteRunRegistry } from './remote-run-registry.js';
+import type { RemoteRunRegistry } from './remote-run-registry.js';
 import type { RunRemoteHost } from './run-remote.js';
-import { WORKFLOW_INPUT_RUN_STATE_UNKNOWN, type WorkflowInputRunRow } from '../../shared/workflow-runs.js';
+import {
+  WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
+  type WorkflowInputRunRow,
+  type WorkflowRunInput,
+} from '../../shared/workflow-runs.js';
 
 /** The state of one Run as the list carries it. */
 export interface WorkflowInputRunState {
@@ -13,10 +17,14 @@ const FINAL_STATES: readonly string[] = ['finished'];
 
 /**
  * 2.1.113 — endpoint `get-api-workflow-runs`: the Runs whose input is a
- * workflow input of this project, as `runs` next to the run files. Today the
- * workflow input of a Run is a `plan` (the workflow `plan-execution`, M63), so
- * the rows are the registry's rows with a plan path whose project is this one
- * (M55 `gsw1z1h3`), read in process. The state of each Run comes from the
+ * workflow input of this project, as `runs` next to the run files. The
+ * workflow input of a Run is a `plan` (the workflow `plan-execution`, M63) or,
+ * 2.1.115 (M55 `x3t8r0bg`, `92k7635u`), a `brief` (the workflow
+ * `brief-implementation`, M65), so the rows are the registry's rows with a plan
+ * path or with a brief whose Run's project is this one (M55 `gsw1z1h3`), read
+ * in process, newest first. A brief row carries the input as the workflow takes
+ * it: the brief's specification project and its path. The badge at a brief
+ * reads the state of its Run from here — not from the implementation list. The state of each Run comes from the
  * in-process read of the Run (`getRunState` of run-read.ts — the host, never
  * the REST channel); a Run whose host does not answer is listed with the state
  * {@link WORKFLOW_INPUT_RUN_STATE_UNKNOWN}, never a refusal of the list.
@@ -40,9 +48,31 @@ export interface WorkflowInputRunsDeps {
 
 export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promise<WorkflowInputRunRow[]> {
   if (deps.workspace().home === undefined) return [];
-  let rows: RemoteRunPlanRow[];
+  let rows: Array<{ runId: string; hostId: string; input: WorkflowRunInput; createdAt: string }>;
   try {
-    rows = deps.registry().listPlanRuns(deps.projectId);
+    const registry = deps.registry();
+    rows = [
+      ...registry.listPlanRuns(deps.projectId).map((row) => ({
+        runId: row.runId,
+        hostId: row.hostId,
+        input: { kind: 'plan', projectId: row.projectId, path: row.planPath },
+        createdAt: row.createdAt,
+      })),
+      ...registry.listBriefRuns(deps.projectId).flatMap((row) =>
+        row.briefProjectId !== null && row.briefPath !== null
+          ? [
+              {
+                runId: row.runId,
+                hostId: row.hostId,
+                input: { kind: 'brief', projectId: row.briefProjectId, path: row.briefPath },
+                createdAt: row.createdAt,
+              },
+            ]
+          : [],
+      ),
+    ];
+    // Newest first across both inputs; the sort is stable, so a tie keeps the registry's own order.
+    rows.sort((a, b) => (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? 1 : -1));
   } catch (err) {
     // The registry cannot be opened: the run files are still listed.
     deps.log?.('the Runs registry cannot be read — the list carries no Runs', err);
@@ -56,7 +86,7 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
       const host = hosts.find((h) => h.hostId === row.hostId);
       const out: WorkflowInputRunRow = {
         runId: row.runId,
-        input: { kind: 'plan', projectId: row.projectId, path: row.planPath },
+        input: { ...row.input },
         host: { hostId: row.hostId, id: host?.id ?? null, name: host?.name ?? null },
         state: WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
         createdAt: row.createdAt,

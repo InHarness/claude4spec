@@ -9,13 +9,16 @@ import {
   runTimeoutMinutesOf,
   type RunAgentDefinition,
 } from './run-agent-definitions.js';
-import { PLAN_EXECUTION_AGENT } from './plan-execution-agent.js';
+import { PLAN_EXECUTION_AGENT, PLAN_EXECUTION_MIN_C4S_VERSION } from './plan-execution-agent.js';
 import { PROMPT_EXECUTION_AGENT } from './prompt-execution-agent.js';
 import {
   BRIEF_IMPLEMENTATION_AGENT,
   BRIEF_IMPLEMENTATION_MIN_C4S_VERSION,
   BRIEF_IMPLEMENTATION_PROCESS,
+  BRIEF_IMPLEMENTATION_RUN_WORKFLOW_NAME,
 } from './brief-implementation-agent.js';
+import { BRIEF_IMPLEMENTATION_WORKFLOW_NAME } from '../implementations/workflow.js';
+import { runWorkflowCommand } from '../../bin/c4s/commands/run-workflow.js';
 import { CATALOG, HUMAN_DECISION_TAG } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import { compareVersions } from './run-remote.js';
@@ -79,9 +82,9 @@ describe('Run agent definitions (M55)', () => {
 
 /** M65 L21 "Definicja agenta Runu" (`kyrtqntb`) and its fields (`b8n37nlo`, `dbbkm6tj`, `y5fht61t`). */
 describe('brief-implementation (M65 L21)', () => {
-  it('is a command, version 1, with a 480-minute time limit', () => {
+  it('[section:kyrtqntb] is a command, version 2, with a 480-minute time limit', () => {
     expect(BRIEF_IMPLEMENTATION_AGENT.name).toBe('brief-implementation');
-    expect(BRIEF_IMPLEMENTATION_AGENT.version).toBe('1');
+    expect(BRIEF_IMPLEMENTATION_AGENT.version).toBe('2');
     expect(BRIEF_IMPLEMENTATION_AGENT.inputKind).toBe('komenda');
     expect(BRIEF_IMPLEMENTATION_AGENT.timeoutMinutes).toBe(480);
     expect(BRIEF_IMPLEMENTATION_AGENT.process).toBe(BRIEF_IMPLEMENTATION_PROCESS);
@@ -89,30 +92,45 @@ describe('brief-implementation (M65 L21)', () => {
     expect(Object.keys(BRIEF_IMPLEMENTATION_AGENT).sort()).toEqual(['inputKind', 'minC4sVersion', 'name', 'process', 'timeoutMinutes', 'version']);
   });
 
-  it('needs a c4s newer than the prompt-execution wrapper (checks and `--handoff` came later)', () => {
+  it('[section:kyrtqntb] its minimal c4s version is the first release with the declaration `brief-implementation` in the workflow engine', () => {
     expect(BRIEF_IMPLEMENTATION_AGENT.minC4sVersion).toBe(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION);
+    expect(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION).toBe('2.1.115');
     expect(compareVersions(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION, PROMPT_EXECUTION_AGENT.minC4sVersion)).toBeGreaterThan(0);
+    expect(compareVersions(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION, PLAN_EXECUTION_MIN_C4S_VERSION)).toBeGreaterThan(0);
   });
 
-  it('`Wejście`: the same command as locally — `c4s implement <brief> --spec-project <id> --wait --handoff <plik>`', () => {
+  it('[section:b8n37nlo] `Wejście`: the same command as locally — `c4s run-workflow brief-implementation <brief> --input-project <id> --wait --handoff <plik>`', () => {
     expect(processArgvOf(BRIEF_IMPLEMENTATION_PROCESS.input, { brief: '2-1-108-to-2-1-109.md', specProject: 'app-spec', handoff: '/tmp/h.json' })).toEqual([
-      'c4s', 'implement', '2-1-108-to-2-1-109.md', '--spec-project', 'app-spec', '--wait', '--handoff', '/tmp/h.json',
+      'c4s', 'run-workflow', 'brief-implementation', '2-1-108-to-2-1-109.md', '--input-project', 'app-spec', '--wait', '--handoff', '/tmp/h.json',
     ]);
     expect([...BRIEF_IMPLEMENTATION_PROCESS.taskValues]).toEqual(['brief', 'specProject']);
     expect(BRIEF_IMPLEMENTATION_PROCESS.handoffArgument).toBe('--handoff');
+    // The workflow named to the command is the engine registry's declaration.
+    expect(BRIEF_IMPLEMENTATION_RUN_WORKFLOW_NAME).toBe(BRIEF_IMPLEMENTATION_WORKFLOW_NAME);
+    // No own implementation command: every literal flag is one `c4s run-workflow` accepts.
+    expect(JSON.stringify(BRIEF_IMPLEMENTATION_PROCESS)).not.toMatch(/"implement"|--spec-project/);
+    for (const arg of [...BRIEF_IMPLEMENTATION_PROCESS.input, ...BRIEF_IMPLEMENTATION_PROCESS.resume]) {
+      if (typeof arg === 'string' && arg.startsWith('--')) expect(runWorkflowCommand.flags).toContain(arg.slice(2));
+    }
   });
 
-  it('`Czekanie i odpowiedź`: the answer returns by `--answer` of `c4s implement --resume <id>`', () => {
+  it('[section:dbbkm6tj] `Czekanie i odpowiedź`: the answer — also to a role\'s question — returns by `--answer` of `c4s run-workflow --resume <id> --answer <tekst> --wait --handoff <plik>`', () => {
     expect(BRIEF_IMPLEMENTATION_PROCESS.answerArgument).toBe('--answer');
-    const argv = processArgvOf(BRIEF_IMPLEMENTATION_PROCESS.resume, { resumeId: 'impl-1', answer: 'Tak', handoff: 'h.json' });
-    expect(argv.slice(0, 4)).toEqual(['c4s', 'implement', '--resume', 'impl-1']);
-    expect(argv[argv.indexOf('--answer') + 1]).toBe('Tak');
-    expect(argv[argv.indexOf('--handoff') + 1]).toBe('h.json');
+    const argv = processArgvOf(BRIEF_IMPLEMENTATION_PROCESS.resume, { resumeId: '2-1-114-to-2-1-115', answer: 'Tak', handoff: 'h.json' });
+    expect(argv).toEqual(['c4s', 'run-workflow', '--resume', '2-1-114-to-2-1-115', '--answer', 'Tak', '--wait', '--handoff', 'h.json']);
+    expect(BRIEF_IMPLEMENTATION_PROCESS.result.summary).toMatch(/role-question/);
   });
 
-  it('`Wynik`: committed → done, waiting/interrupted → partial, error → failed; conflicts empty', () => {
-    expect(BRIEF_IMPLEMENTATION_PROCESS.result.outcomes.map((o) => o.outcome)).toEqual(['done', 'partial', 'failed']);
-    expect(BRIEF_IMPLEMENTATION_PROCESS.result.conflicts).toBe('empty');
+  it('[section:y5fht61t] `Wynik`: the engine\'s run report — run done → done, waiting/interrupted → partial, error → failed; commits by the trailer C4s-Workflow-Run; conflicts empty', () => {
+    const { result } = BRIEF_IMPLEMENTATION_PROCESS;
+    expect(result.outcomes.map((o) => o.outcome)).toEqual(['done', 'partial', 'failed']);
+    expect(result.outcomes[0]!.state).toBe('run done');
+    expect(result.commits).toMatch(/C4s-Workflow-Run/);
+    expect(result.commits).not.toMatch(/C4s-Implementation/);
+    expect(result.decisions).toMatch(/deviations accepted by the verifier/);
+    expect(result.decisions).toMatch(/not the human answers/);
+    expect(result.conflicts).toMatch(/^empty/);
+    expect(result.conflicts).toMatch(/not the human answers/);
   });
 
   it('a placeholder without a value throws', () => {

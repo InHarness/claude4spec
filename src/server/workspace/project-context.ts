@@ -2281,8 +2281,10 @@ async function buildInner(
   // 2.1.113 (M55 `7afo6tc0`, dto `run-plan-request`): also the plan input, from the window where the
   // workflow engine is started (M66 `k4f5501k`) — a project whose registry holds a root of the
   // `workflow-runs` kind; the Run's project is this project.
+  // 2.1.115 (M55 `7afo6tc0`): the brief input too comes from that window (opened by `Implement` at a
+  // brief), so it is taken where the engine starts AND the project is a Codebase project.
   const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry);
-  const runOrderInputs = { brief: mounted('M64'), plan: workflowRunsRootOfProject !== null };
+  const runOrderInputs = { brief: mounted('M64') && workflowRunsRootOfProject !== null, plan: workflowRunsRootOfProject !== null };
   if ((runOrderInputs.brief || runOrderInputs.plan) && runRemoteDeps) {
     router.use('/runs', runsRouter(runRemoteDeps, runOrderInputs.brief ? runReadDeps : undefined, runOrderInputs));
   }
@@ -2311,6 +2313,8 @@ async function buildInner(
     };
     // 2.1.113 (`get-api-workflow-runs`): the Runs with a workflow input of this project, read in
     // process — the registry and the host's state, never the REST channel; finished ones kept.
+    // 2.1.115 (M55 `x3t8r0bg`): with the Runs implementing a brief of this Codebase project, whose
+    // state the badge at a brief reads here.
     const workflowInputRunFinalStates = new Map<string, WorkflowInputRunState>();
     router.use(
       '/workflow-runs',
