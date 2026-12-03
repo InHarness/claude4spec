@@ -35,6 +35,12 @@ export interface CheckRunResult {
   exitCode: number | null;
   /** `true` when `timeoutSeconds` passed and the runner killed the tree. */
   timedOut: boolean;
+  /**
+   * 2.1.115 (M66 `wkck84tf`): `true` when the caller's {@link RunCheckOptions.signal}
+   * aborted the check and the runner killed the tree; `exitCode` is `null` then.
+   * Absent — the check was not aborted.
+   */
+  aborted?: boolean;
   /** Output cut to {@link CHECK_OUTPUT_LIMIT} (head and tail). */
   output: string;
   /** `true` when {@link output} is cut. */
@@ -49,6 +55,12 @@ export interface RunCheckOptions {
   outputLimit?: number;
   /** Environment of the command. Default `process.env`. */
   env?: NodeJS.ProcessEnv;
+  /**
+   * 2.1.115 (M66 `wkck84tf`): aborting it kills the command's whole process
+   * tree at once, as the time limit does — a stop of the run, or its workflow
+   * thread gone, in the middle of a check.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -138,17 +150,21 @@ export function runCheck(check: ImplementationCheck, opts: RunCheckOptions): Pro
   return new Promise<CheckRunResult>((resolve) => {
     let settled = false;
     let timedOut = false;
+    let aborted = false;
     let timer: NodeJS.Timeout | undefined;
     let grace: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
     const finish = (exitCode: number | null) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       if (grace) clearTimeout(grace);
+      if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
       resolve({
         name: check.name,
-        exitCode: timedOut ? null : exitCode,
+        exitCode: timedOut || aborted ? null : exitCode,
         timedOut,
+        ...(aborted ? { aborted: true } : {}),
         output: clip.text(),
         truncated: clip.truncated,
         durationMs: Date.now() - started,
@@ -188,8 +204,7 @@ export function runCheck(check: ImplementationCheck, opts: RunCheckOptions): Pro
       finish(signal ? 128 + (SIGNAL_NUMBERS[signal] ?? 0) : 1);
     });
 
-    timer = setTimeout(() => {
-      timedOut = true;
+    const killAndFinish = () => {
       killTree(child);
       // A process that escaped the group may hold the pipes open: do not wait for it forever.
       grace = setTimeout(() => {
@@ -197,6 +212,23 @@ export function runCheck(check: ImplementationCheck, opts: RunCheckOptions): Pro
         child.stderr?.destroy();
         finish(null);
       }, KILL_GRACE_MS);
+    };
+
+    timer = setTimeout(() => {
+      if (aborted) return;
+      timedOut = true;
+      killAndFinish();
     }, check.timeoutSeconds * 1000);
+
+    if (opts.signal) {
+      onAbort = () => {
+        if (settled || timedOut || aborted) return;
+        aborted = true;
+        if (timer) clearTimeout(timer);
+        killAndFinish();
+      };
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
 }

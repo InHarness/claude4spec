@@ -79,6 +79,11 @@ export interface LoopRunHandle {
   stopRequested: boolean;
   /** Aborts the turn of the run's sub-thread in progress; set by the loop. */
   abortTurn: (() => void) | null;
+  /**
+   * 2.1.115 (M66 `wkck84tf`): kills the process tree of the run's check in
+   * progress; set by the loop for the time of one check, `null` otherwise.
+   */
+  abortCheck?: (() => void) | null;
 }
 
 /** Repository root (real path) → the run of the loop that holds its lock. */
@@ -113,6 +118,11 @@ export function requestLoopRunStop(repoRoot: string, runId: string): boolean {
     handle.abortTurn?.();
   } catch {
     // An abort that fails leaves the turn to end on its own; the loop stops at its next checkpoint.
+  }
+  try {
+    handle.abortCheck?.();
+  } catch {
+    // The check then ends on its own (or at its time limit); the loop stops at the checkpoint after it.
   }
   return true;
 }

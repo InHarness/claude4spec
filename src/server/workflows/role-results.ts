@@ -23,6 +23,8 @@ import path from 'node:path';
 import { DomainError } from '../services/tags.js';
 import {
   WORKFLOW_RUN_SCHEMA_VERSION,
+  isWorkflowGroup,
+  type WorkflowStep,
   type WorkflowStepNode,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
@@ -149,6 +151,7 @@ export function validateWorkflowResult(
     const sk = skeletonOfPlanResult(rawSteps);
     if ('problems' in sk) problems.push(...sk.problems);
     else {
+      problems.push(...skeletonLevelProblems(decl.stepModel.levels, sk.steps));
       for (const p of decl.stepModel.validatePlan(sk.steps, ctx, result)) {
         problems.push({ path: p.path.startsWith('result') ? p.path : `result.${p.path}`, message: p.message });
       }
@@ -183,6 +186,34 @@ export function validateWorkflowResult(
     accepted.findings = findings;
   }
   return problems.length > 0 ? { ok: false, problems: dedupe(problems) } : { ok: true, accepted };
+}
+
+/**
+ * 2.1.115 (M66 `vhzwphy5`, `rj12047l`): the skeleton uses only the levels of
+ * `Poziomy` — a group needs `grupa`, a step's `parts[]` needs `część`, and a
+ * step at the level `część` that carries `parts[]` has at least one part.
+ */
+export function skeletonLevelProblems(levels: readonly string[], steps: readonly WorkflowStepNode[]): WorkflowResultProblem[] {
+  const problems: WorkflowResultProblem[] = [];
+  const checkStep = (s: WorkflowStep, at: string) => {
+    if (s.parts === undefined) return;
+    if (!levels.includes('part')) {
+      problems.push({ path: `${at}.parts`, message: 'the workflow has no level `część`: a step carries no parts' });
+    } else if (s.parts.length === 0) {
+      problems.push({ path: `${at}.parts`, message: 'expected at least one part, or no `parts` at all' });
+    }
+  };
+  steps.forEach((n, i) => {
+    if (isWorkflowGroup(n)) {
+      if (!levels.includes('group')) {
+        problems.push({ path: `result.steps[${i}]`, message: 'the workflow has no level `grupa`: the plan carries no groups' });
+      }
+      n.steps.forEach((s, j) => checkStep(s, `result.steps[${i}].steps[${j}]`));
+    } else {
+      checkStep(n, `result.steps[${i}]`);
+    }
+  });
+  return problems;
 }
 
 /**

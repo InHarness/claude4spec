@@ -279,11 +279,21 @@ function step(raw: unknown, at: string): WorkflowStep {
   const s = obj(raw, at);
   const round = s.round === undefined ? 0 : s.round;
   if (!Number.isInteger(round) || (round as number) < 0) throw new WorkflowRunFileError(`${at}.round`, 'expected a non-negative integer');
+  // 2.1.115 (M66 `vhzwphy5`): at the level `część` a step carries `parts[]`; each part has
+  // an `id` unique in its step — the `partId` of its sub-thread's `workflow_step_pin`.
+  const parts = s.parts !== undefined ? arr(s.parts, `${at}.parts`).map((p, i) => part(p, `${at}.parts[${i}]`)) : undefined;
+  if (parts) {
+    const partIds = new Set<string>();
+    parts.forEach((p, i) => {
+      if (partIds.has(p.id)) throw new WorkflowRunFileError(`${at}.parts[${i}].id`, `the part id ${JSON.stringify(p.id)} is not unique in its step`);
+      partIds.add(p.id);
+    });
+  }
   return {
     id: str(s.id, `${at}.id`),
     ...(s.title !== undefined ? { title: str(s.title, `${at}.title`) } : {}),
     fields: ownFields(s),
-    ...(s.parts !== undefined ? { parts: arr(s.parts, `${at}.parts`).map((p, i) => part(p, `${at}.parts[${i}]`)) } : {}),
+    ...(parts ? { parts } : {}),
     status: oneOf(s.status, WORKFLOW_STEP_STATUSES, `${at}.status`),
     round: round as number,
     baseSha: s.baseSha === null || s.baseSha === undefined ? null : str(s.baseSha, `${at}.baseSha`),
@@ -296,7 +306,9 @@ function part(raw: unknown, at: string): WorkflowPart {
   const p = obj(raw, at);
   const fields: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(p)) if (k !== 'id' && k !== 'status' && !FORBIDDEN_KEYS.has(k)) fields[k] = v;
-  return { id: str(p.id, `${at}.id`), status: oneOf(p.status, WORKFLOW_PART_STATUSES, `${at}.status`), fields };
+  const id = str(p.id, `${at}.id`);
+  if (id.trim() === '') throw new WorkflowRunFileError(`${at}.id`, 'expected a non-empty string');
+  return { id, status: oneOf(p.status, WORKFLOW_PART_STATUSES, `${at}.status`), fields };
 }
 
 function finding(raw: unknown, at: string): WorkflowFinding {

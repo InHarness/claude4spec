@@ -11,7 +11,10 @@
  *
  * The base posture:
  *  - precondition of a step: the scope is clean outside the run file
- *    (`pathsClean`) and HEAD equals the run's last commit;
+ *    (`pathsClean`) and HEAD equals the run's last commit; it holds also at the
+ *    resume of an `interrupted` run on the same machine (2.1.115): a dirty
+ *    scope there — changes the interrupted role left — is `waiting:
+ *    unclear-state`, a clean one starts the step anew (`loop.ts`);
  *  - after a role: a change in the scope after a NON-writing role, or a new
  *    commit after ANY role, is `waiting: unclear-state`;
  *  - the workflow adds conditions and exceptions in its `Postura` field;

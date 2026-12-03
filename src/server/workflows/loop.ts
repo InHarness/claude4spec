@@ -25,6 +25,28 @@
  *    and HEAD is the run's last commit; after a role: a change in the scope
  *    after a non-writing role, or a new commit after any role, is
  *    `waiting: unclear-state`. The engine undoes nothing.
+ *  - **Parts** (2.1.115, M66 `rj12047l`). At the level `część` the parts divide
+ *    only the first pass of the writing role: one sub-thread per part, with
+ *    `partId` in its pin; `stopped-early` repeats the same part. Checks, step
+ *    assessments, rounds of fixes (one sub-thread without `partId`) and the
+ *    one step commit — whose body carries every turn's result — are the step's.
+ *  - **Checks** (2.1.115, M66 `rj12047l`). The commands of the `Checki` key run
+ *    after the last part of the first pass and after every round of fixes,
+ *    one after another in the commit repository's root, each with its
+ *    `timeoutSeconds`. All `0` — the step assessments; the first red one — a
+ *    finding `from: check` and a round of the writing role; `127` —
+ *    `waiting: unclear-state`. A stop or the workflow thread gone kills the
+ *    running check's process tree, and the checkpoint after it drops its result.
+ *  - **Gates** (2.1.115, M66 `cokrnwf0`). At the levels of the `Bramki` key the
+ *    loop stops `waiting: gate` after the commit — `krok`: after every step but
+ *    the last; `grupa`: after the last step of every group but the last. The
+ *    `waiting` is in the run file of that step's commit.
+ *  - **Resume of an `interrupted` run** (2.1.115, M66 `surkms5e`). The step
+ *    the run stopped in starts anew in a fresh sub-thread, from its first part,
+ *    when the commit scope is clean; a dirty scope — changes the interrupted
+ *    role left — is `waiting: unclear-state`, and the step repeats on them only
+ *    after the answer. A resume without the workflow thread on this machine
+ *    founds a new one ({@link ensureWorkflowThread}).
  *  - **Commits.** `plan`, every step, `close` — each through the git service's
  *    commit of the given paths (M28 `xa4mrhx3`), under the repository lock,
  *    with the trailers `C4s-Workflow-Run` and `C4s-Step` (the close commit
@@ -88,7 +110,12 @@ import {
   type WorkflowStepNode,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
-import { runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from '../implementations/check-runner.js';
+import {
+  CHECK_COMMAND_NOT_FOUND,
+  runCheck as defaultRunCheck,
+  type CheckRunResult,
+  type RunCheckOptions,
+} from '../implementations/check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
 import type {
   CreateWorkflowThreadInput,
@@ -224,8 +251,20 @@ export interface StartedWorkflowRun {
 export class WorkflowLoopMemory {
   readonly failures = new Map<string, string>();
   readonly stepLog = new Map<string, string[]>();
+  /**
+   * 2.1.115 (M66 `rj12047l`): per step, the round whose writing role already
+   * ended before its checks ran. A check with code `127` leaves the step
+   * `writing` and the run `waiting: unclear-state`; the answer then runs the
+   * checks again without repeating the writing role. Any other start forgets it.
+   */
+  readonly writtenRound = new Map<string, number>();
   key(repoRoot: string, runId: string, stepId = ''): string {
     return `${repoRoot}\0${runId}\0${stepId}`;
+  }
+  /** Forgets the written rounds of every step of one run. */
+  forgetWrittenRounds(repoRoot: string, runId: string): void {
+    const prefix = this.key(repoRoot, runId, '');
+    for (const k of [...this.writtenRound.keys()]) if (k.startsWith(prefix)) this.writtenRound.delete(k);
   }
 }
 
@@ -432,6 +471,21 @@ interface RunCtx {
   replan: boolean;
   /** The steps the re-division keeps; set while the planning role re-divides. */
   replanCommitted: WorkflowStep[] | null;
+  /**
+   * 2.1.115 (M66 `surkms5e`): the start resumes an `interrupted` run. The
+   * first step of the loop that finds a step in progress does not go on with
+   * it on its changes: on a clean scope the step starts anew in a fresh
+   * sub-thread, from its first part; on a dirty one the run waits with
+   * `unclear-state`. Consumed by the first step of the loop.
+   */
+  resumeInterrupted: boolean;
+  /**
+   * 2.1.115 (M66 `surkms5e`, `2cfcivj6`): the step whose `unclear-state` came from a
+   * resume of an `interrupted` run on a dirty scope, now answered. The step then
+   * starts anew on the changes in the tree — as on a clean scope — instead of
+   * going on with its interrupted phase. Consumed by the step that sees it.
+   */
+  restartAnsweredStep: string | null;
 }
 
 /**
@@ -469,7 +523,15 @@ function prepare(
     ownReasonsChecked: new Set(),
     replan: false,
     replanCommitted: null,
+    resumeInterrupted: admitted.start === 'resume',
+    restartAnsweredStep: null,
   };
+
+  // 2.1.115: only the answer to `unclear-state` (a check that ended with `127`) runs the
+  // checks again without the writing role; every other start writes the step anew.
+  if (!(admitted.start === 'answer' && file.waiting?.reason === 'unclear-state')) {
+    memory.forgetWrittenRounds(ctx.repoRoot, ctx.id);
+  }
 
   if (admitted.start === 'new') {
     writeWorkflowRunFile(runsRoot, file);
@@ -512,6 +574,8 @@ function prepare(
         ctx.acceptState = true;
         ctx.instruction = answer;
         if (w.at.step === STEP_CLOSE) ctx.closeActionsRan = true;
+        // The question of an interrupted step on a dirty scope: the step repeats anew after the answer.
+        if (w.question.startsWith(INTERRUPTED_STEP_QUESTION)) ctx.restartAnsweredStep = w.at.step;
         break;
       case 'no-valid-result':
         ctx.instruction = answer;
@@ -673,6 +737,9 @@ async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
     await runCloseActions(ctx, file, (a) => a.mode === 'retried');
     return { state: 'done' };
   }
+  // 2.1.115: only the first step of a resumed loop sees the interrupted step.
+  const resuming = ctx.resumeInterrupted;
+  ctx.resumeInterrupted = false;
   const commits = await runCommits(ctx.repoRoot, ctx.id);
 
   // `done` written but the close commit is missing (it failed, or the process stopped in between).
@@ -737,6 +804,26 @@ async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
     return null;
   }
 
+  // 2.1.115 (M66 `surkms5e`, `2cfcivj6`): the answer to the `unclear-state` of an interrupted
+  // step on a dirty scope takes the tree and HEAD as expected, and the step starts anew on
+  // those changes.
+  if (ctx.restartAnsweredStep !== null) {
+    const answered = ctx.restartAnsweredStep;
+    ctx.restartAnsweredStep = null;
+    if (answered === current.id) {
+      ctx.acceptState = false;
+      await restartStep(ctx, file, current);
+      return null;
+    }
+  }
+
+  // 2.1.115 (M66 `surkms5e`): a resume of an `interrupted` run on this machine does not go on
+  // with the interrupted step on its changes in the tree.
+  if (resuming && !ctx.acceptState) {
+    await restartInterruptedStep(ctx, file, current, at);
+    return null;
+  }
+
   // A step in progress: HEAD must still be its base.
   if (ctx.acceptState) {
     ctx.acceptState = false;
@@ -778,6 +865,56 @@ async function expectHeadUnlessAccepted(
     return;
   }
   await expectHead(ctx, lastSha(commits, file), at);
+}
+
+/** The opening of the `unclear-state` question of an interrupted step on a dirty scope; its answer restarts the step. */
+const INTERRUPTED_STEP_QUESTION = 'The run was interrupted in step';
+
+/**
+ * 2.1.115 (M66 `surkms5e`, `wkck84tf`): the step an `interrupted` run stopped
+ * in, at the resume on the same machine. The precondition of a step holds
+ * here too: a dirty commit scope — the changes the interrupted role left —
+ * is `waiting: unclear-state` with the step's status unchanged, and the step
+ * repeats on those changes only after the person's answer takes the tree as
+ * expected (M66 `2cfcivj6`; {@link RunCtx.restartAnsweredStep}). On a clean
+ * scope the step starts anew at once ({@link restartStep}). The engine undoes
+ * nothing in the tree.
+ */
+async function restartInterruptedStep(ctx: RunCtx, file: WorkflowRunFile, current: WorkflowStep, at: WorkflowPosition): Promise<void> {
+  const verdict = await stepPrecondition(ctx.decl, ctx.wctx, file, ctx.git);
+  if (!verdict.ok) {
+    throw new StepWaiting(
+      'unclear-state',
+      at,
+      `${INTERRUPTED_STEP_QUESTION} ${current.id}. ${verdict.question} Repeat the step on the current tree, taking it and HEAD as expected?`,
+    );
+  }
+  await restartStep(ctx, file, current);
+}
+
+/**
+ * The interrupted step starts anew: status `writing`, round 1, every part
+ * `pending` again, no result, its base the current HEAD — the writing role
+ * then runs in a fresh sub-thread, from the first part. What the process
+ * remembers of the interrupted attempt goes too: the lines of its turns and
+ * checks for the step commit's body, and the findings of its rounds (the
+ * person's own findings, and the findings a fix step was made with, stay).
+ */
+async function restartStep(ctx: RunCtx, file: WorkflowRunFile, current: WorkflowStep): Promise<void> {
+  log(ctx, `resumed after an interruption: step ${current.id} starts anew in a fresh sub-thread`);
+  current.status = 'writing';
+  current.round = 1;
+  current.result = null;
+  if (current.parts) for (const p of current.parts) p.status = 'pending';
+  if (!current.id.startsWith(FIX_STEP_PREFIX)) {
+    current.findings = current.findings.filter((f) => f.from === ANSWERED_BY_USER);
+  }
+  current.baseSha = await headSha(ctx.repoRoot);
+  ctx.assessIndex.delete(current.id);
+  const key = ctx.memory.key(ctx.repoRoot, ctx.id, current.id);
+  ctx.memory.writtenRound.delete(key);
+  ctx.memory.stepLog.delete(key);
+  write(ctx, file);
 }
 
 /** The precondition of a step (M66 `surkms5e`), or `waiting: unclear-state`. */
@@ -876,7 +1013,9 @@ async function runRole(
     if (result && !(role.kind === 'writing' && result.status === 'stopped-early')) return result;
     if (result) {
       stoppedEarly++;
-      log(ctx, `${role.name} stopped early on ${at.step} (${stoppedEarly}); the same step in a fresh thread`);
+      // Every turn's result goes to the step commit's body, a `stopped-early` included.
+      if (step) stepLog(ctx, step.id).push(writingTurnLine(role, step.round, partId, result));
+      log(ctx, `${role.name} stopped early on ${at.step}${partId ? ` / ${partId}` : ''} (${stoppedEarly}); the same ${partId ? 'part' : 'step'} in a fresh thread`);
       if (stoppedEarly > limit) {
         throw new StepWaiting('no-valid-result', at, `The ${role.name} stopped early ${stoppedEarly} times on step ${at.step}. How should the step go on?`);
       }
@@ -1088,30 +1227,100 @@ async function planCommit(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
 
 // ── writing ───────────────────────────────────────────────────────────────────
 
+/**
+ * The writing role of a step (M66 `rj12047l`, level `część`). The parts divide
+ * the FIRST pass only: in round 1 every part not yet `done` gets its own
+ * sub-thread, with `partId` in the `workflow_step_pin`, one after another — a
+ * `finished` in a part that is not the last starts the next part, and a
+ * `stopped-early` repeats the same part in a fresh sub-thread ({@link runRole}).
+ * Checks and step assessments run only after the last part. A round of fixes
+ * (round 2 and on) — and a round 1 whose parts are all `done` already, e.g.
+ * after an answer to `max-rounds` — takes the whole step in one sub-thread
+ * without `partId`. Rounds, assessments and the commit stay on the step: a
+ * step with parts ends with one step commit.
+ */
 async function writingPhase(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep, at: WorkflowPosition): Promise<void> {
   const role = writingRoleOf(ctx, step);
-  // In the first round every pending part is written on its own; later rounds take the step as a whole.
-  const parts = step.round <= 1 && step.parts && step.parts.length > 0 ? step.parts.filter((p) => p.status !== 'done') : null;
-  const targets: Array<string | undefined> = parts && parts.length > 0 ? parts.map((p) => p.id) : parts ? [] : [undefined];
+  const writtenKey = ctx.memory.key(ctx.repoRoot, ctx.id, step.id);
+  // The answer to a check's `127`: the writing role of this round already ended, only the checks run again.
+  const alreadyWritten = ctx.memory.writtenRound.get(writtenKey) === step.round;
+  ctx.memory.writtenRound.delete(writtenKey);
+  const pendingParts = !alreadyWritten && step.round <= 1 && step.parts ? step.parts.filter((p) => p.status !== 'done') : [];
+  const firstPassOfParts = pendingParts.length > 0;
+  const targets: Array<string | undefined> = alreadyWritten ? [] : firstPassOfParts ? pendingParts.map((p) => p.id) : [undefined];
   for (const partId of targets) {
     const result = await runRole(ctx, file, role, step, partId ? { step: step.id, part: partId } : at, partId);
     const fresh = read(ctx);
     const s = findStep(fresh, step.id);
     if (!s) throw new Error(`workflow run ${ctx.id}: step ${step.id} disappeared from the run file`);
-    s.result = result.result;
+    // The parts of the first pass add up to the step's result; a whole-step turn replaces it.
+    s.result = partId ? mergePartResult(s.result, result.result) : result.result;
     if (partId) {
       const p = s.parts?.find((x) => x.id === partId);
       if (p) p.status = 'done';
     }
+    stepLog(ctx, step.id).push(writingTurnLine(role, s.round, partId, result));
     write(ctx, fresh);
     Object.assign(step, s);
   }
+  // 2.1.115 (M66 `rj12047l`): the checks run only here — after the last part of the first
+  // pass, or after a whole-step round — never after a part that is not the last. The step
+  // stays `writing` while they run.
   const fresh = read(ctx);
   const s = findStep(fresh, step.id)!;
-  await runChecks(ctx, fresh, s);
+  ctx.memory.writtenRound.set(writtenKey, s.round);
+  let outcome: ChecksOutcome;
+  try {
+    outcome = await runChecks(ctx, fresh, s, at);
+  } catch (err) {
+    // Only a check's `127` (`waiting: unclear-state`) keeps the written round for the answer.
+    if (!(err instanceof StepWaiting && err.reason === 'unclear-state')) ctx.memory.writtenRound.delete(writtenKey);
+    throw err;
+  }
+  ctx.memory.writtenRound.delete(writtenKey);
+  if (!outcome.ok) {
+    // A red check: its finding and one more round of the writing role (the whole step); the status stays `writing`.
+    s.findings.push(outcome.finding);
+    ctx.assessIndex.delete(s.id);
+    const limit = maxRounds(ctx, fresh);
+    if (s.round + 1 > limit) {
+      write(ctx, fresh);
+      throw new StepWaiting(
+        'max-rounds',
+        at,
+        `Step ${s.id} reached the limit of ${limit} rounds and its check ${outcome.check} is still red. How should the step go on?`,
+      );
+    }
+    s.round += 1;
+    write(ctx, fresh);
+    Object.assign(step, s);
+    return;
+  }
+  // All checks `0`, or no checks at all: the step assessments (without them, the commit).
   s.status = 'assessing';
   ctx.assessIndex.set(s.id, 0);
   write(ctx, fresh);
+}
+
+/**
+ * The step's result after one more part of the first pass: the part's keys
+ * over the earlier parts' ones, save arrays, which add up (e.g. the
+ * deviations of every part). Pure.
+ */
+export function mergePartResult(previous: Record<string, unknown> | null, next: Record<string, unknown>): Record<string, unknown> {
+  if (!previous) return { ...next };
+  const out: Record<string, unknown> = { ...previous };
+  for (const [k, v] of Object.entries(next)) {
+    const before = out[k];
+    out[k] = Array.isArray(before) && Array.isArray(v) ? [...before, ...v] : v;
+  }
+  return out;
+}
+
+/** The line of one writing turn in the step commit's body. */
+function writingTurnLine(role: WorkflowRole, round: number, partId: string | undefined, result: Pick<WorkflowRoleResult, 'status' | 'confirmNoChanges'>): string {
+  const where = `round ${round}${partId !== undefined ? `, part ${partId}` : ''}`;
+  return `${role.name}, ${where}: ${result.status ?? 'finished'}${result.confirmNoChanges ? ' (no changes confirmed)' : ''}`;
 }
 
 function stepLog(ctx: RunCtx, stepId: string): string[] {
@@ -1140,26 +1349,98 @@ function checksOf(ctx: RunCtx, file: WorkflowRunFile): ImplementationCheck[] {
   });
 }
 
-/** Runs the checks after the writing role; their results go to the step commit's body, failures to the findings. */
-async function runChecks(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Promise<void> {
+/** How often a running check looks whether the run's workflow thread still exists. */
+const CHECK_THREAD_POLL_MS = 1_000;
+
+/** The checks of a step: all `0` (or none), or the first red one with its finding. */
+type ChecksOutcome = { ok: true } | { ok: false; check: string; finding: WorkflowFinding };
+
+/**
+ * 2.1.115 (M66 `rj12047l`, `wkck84tf`): the checks of the `Checki` key after
+ * the writing role — one after another, in the root of the commit repository,
+ * each with its `timeoutSeconds` (past it the runner kills the command's whole
+ * process tree) and its output cut, head and tail. Every result goes to the
+ * step commit's body. The first check that does not end with `0` decides:
+ *  - `127` (the shell did not find the command) — `waiting: unclear-state`,
+ *    the step's status unchanged;
+ *  - any other code, or the time limit — the checks after it do not run, and
+ *    the step gets a finding `from: check` (name, exit code or „limit czasu”,
+ *    cut output) and a round of the writing role.
+ * There is no check at the base: a check red already at the base's HEAD shows
+ * up here, in the step's first check, after the writing role.
+ *
+ * A stop of the run, or its workflow thread gone, during a check kills the
+ * check's process tree; the checkpoint after the check drops its result and
+ * the loop leaves, so the run reads `interrupted`.
+ */
+async function runChecks(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep, at: WorkflowPosition): Promise<ChecksOutcome> {
   const checks = checksOf(ctx, file);
-  if (checks.length === 0) return;
-  const run = ctx.deps.runCheck ?? defaultRunCheck;
+  if (checks.length === 0) return { ok: true };
   const lines = stepLog(ctx, step.id);
   for (const check of checks) {
-    let result: CheckRunResult;
-    try {
-      result = await run(check, { cwd: ctx.repoRoot });
-    } catch (err) {
-      result = { name: check.name, exitCode: null, timedOut: false, output: err instanceof Error ? err.message : String(err), truncated: false, durationMs: 0 };
+    checkpoint(ctx);
+    const result = await runOneCheck(ctx, check);
+    // 2.1.115 (M66 `wkck84tf`): the checkpoint after every check — the result of an aborted check is dropped.
+    checkpoint(ctx);
+    if (!result.timedOut && result.exitCode === 0) {
+      lines.push(`Check ${check.name} (round ${step.round}): passed`);
+      continue;
     }
-    const ok = result.exitCode === 0 && !result.timedOut;
-    const status = result.timedOut ? 'timed out' : `exit ${result.exitCode ?? '?'}`;
-    lines.push(`Check ${check.name} (round ${step.round}): ${ok ? 'passed' : `failed, ${status}`}`);
-    if (!ok) {
-      step.findings.push({ from: 'check', text: `${check.name} ${status} in round ${step.round}:\n${result.output}` });
+    if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) {
+      lines.push(`Check ${check.name} (round ${step.round}): exit code 127, command not found`);
+      throw new StepWaiting(
+        'unclear-state',
+        at,
+        `The check ${check.name} of step ${step.id} ended with exit code 127: the shell did not find its command (\`${check.run}\`). Install the command or fix the setting, then answer to run the checks again?`,
+      );
     }
+    lines.push(`Check ${check.name} (round ${step.round}): failed, ${result.timedOut ? `time limit (limit czasu) of ${check.timeoutSeconds} s` : `exit code ${result.exitCode ?? 'none'}`}`);
+    return { ok: false, check: check.name, finding: { from: 'check', text: workflowCheckFindingText(step.round, check, result) } };
   }
+  return { ok: true };
+}
+
+/**
+ * One check, killable: a stop of the run aborts it through the handle's
+ * `abortCheck`, and the workflow thread gone aborts it at the next look. A
+ * runner that throws gives a red result, never the run's error.
+ */
+async function runOneCheck(ctx: RunCtx, check: ImplementationCheck): Promise<CheckRunResult> {
+  const run = ctx.deps.runCheck ?? defaultRunCheck;
+  const controller = new AbortController();
+  const abort = () => {
+    if (!controller.signal.aborted) controller.abort();
+  };
+  ctx.handle.abortCheck = abort;
+  const threads = ctx.deps.workflowThreads;
+  const watch = threads.exists
+    ? setInterval(() => {
+        try {
+          if (!threads.exists!(ctx.threadId)) abort();
+        } catch {
+          // The next look tries again.
+        }
+      }, CHECK_THREAD_POLL_MS)
+    : null;
+  watch?.unref?.();
+  try {
+    if (ctx.handle.stopRequested) abort();
+    return await run(check, { cwd: ctx.repoRoot, signal: controller.signal });
+  } catch (err) {
+    return { name: check.name, exitCode: null, timedOut: false, output: err instanceof Error ? err.message : String(err), truncated: false, durationMs: 0 };
+  } finally {
+    if (watch) clearInterval(watch);
+    if (ctx.handle.abortCheck === abort) ctx.handle.abortCheck = null;
+  }
+}
+
+/** The text of a red check's finding: its name, exit code (or „limit czasu”) and cut output. Pure. */
+export function workflowCheckFindingText(round: number, check: ImplementationCheck, result: Pick<CheckRunResult, 'exitCode' | 'timedOut' | 'output'>): string {
+  const head = result.timedOut
+    ? `Check '${check.name}' (\`${check.run}\`), round ${round}: time limit (limit czasu) — killed after ${check.timeoutSeconds} s, no exit code.`
+    : `Check '${check.name}' (\`${check.run}\`), round ${round}: exit code ${result.exitCode ?? 'none'}.`;
+  const output = result.output.trim() === '' ? '(no output)' : result.output;
+  return `${head}\n\n${output}`;
 }
 
 // ── assessing ─────────────────────────────────────────────────────────────────
@@ -1200,12 +1481,24 @@ async function assessingPhase(ctx: RunCtx, file: WorkflowRunFile, step: Workflow
   return commitStepNow(ctx, fresh, s, at);
 }
 
-/** The gate after a step's commit: `waiting: gate` when the step's level is in the run's `Bramki`. */
+/** A gate level of the settings, in the engine's names (`krok` → `step`, `grupa` → `group`). */
+function gateLevel(level: string): string {
+  const l = level.trim().toLowerCase();
+  return l === 'krok' ? 'step' : l === 'grupa' ? 'group' : l;
+}
+
+/**
+ * The gate after a step's commit (M66 `cokrnwf0`): `waiting: gate` when the
+ * step's level is in the run's `Bramki` — at the level `krok` after every step
+ * but the last, at the level `grupa` after the last step of every group but
+ * the last. The caller writes it into the run file before the step commit, so
+ * `waiting: gate` enters the commit of the step the gate stands after.
+ */
 function gateAfter(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): WorkflowRunFile['waiting'] {
   const key = ctx.decl.stepRun.gatesKey;
   if (!key) return null;
   const raw = file.settings[key];
-  const levels = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : typeof raw === 'string' ? [raw] : [];
+  const levels = (Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : typeof raw === 'string' ? raw.split(',') : []).map(gateLevel);
   const steps = workflowStepsInOrder(file.steps);
   const isLast = steps[steps.length - 1]?.id === step.id;
   let hit = levels.includes('step') && !isLast;
@@ -1339,7 +1632,7 @@ function stepBody(ctx: RunCtx, step: WorkflowStep): string {
   const log = ctx.memory.stepLog.get(ctx.memory.key(ctx.repoRoot, ctx.id, step.id)) ?? [];
   const verdicts = log.filter((l) => !l.startsWith('Check '));
   const checks = log.filter((l) => l.startsWith('Check '));
-  if (verdicts.length > 0) parts.push(['Verdicts:', ...verdicts.map((l) => `- ${l}`)].join('\n'));
+  if (verdicts.length > 0) parts.push(['Turns:', ...verdicts.map((l) => `- ${l}`)].join('\n'));
   if (step.findings.length > 0) {
     parts.push(['Findings:', ...step.findings.map((f) => `- (${f.from}) ${f.text.split('\n')[0]}`)].join('\n'));
   }

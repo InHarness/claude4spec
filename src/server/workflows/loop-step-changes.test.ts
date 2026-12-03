@@ -7,8 +7,11 @@
  * real change in its scope is committed.
  *
  * The loop runs for real over a temporary code repository with real git; the
- * run is resumed at a step in `assessing` with no step assessment, so it goes
- * straight to the step's commit and no role turn runs.
+ * run is resumed with the answer to `unclear-state` at a step in `assessing`
+ * with no step assessment, so it goes straight to the step's commit and no
+ * role turn runs. A plain resume of the interrupted run (M66 `surkms5e`)
+ * starts the step anew on a clean scope and waits `unclear-state` on a dirty
+ * one; the answer to that question starts the step anew on those changes.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -108,7 +111,7 @@ function deps(): WorkflowLoopDeps {
  * (no step assessment, so the loop goes to its commit), `s2` pending — so a
  * gate after `s1` is set together with `committed`.
  */
-function plannedRun(round: number): void {
+function plannedRun(round: number, waitingUnclear = true): void {
   const initial = gitIn('rev-parse', 'HEAD').trim();
   const file = newWorkflowRunFile({
     id: RUN_ID,
@@ -128,8 +131,14 @@ function plannedRun(round: number): void {
   // The step's base is the plan commit; the run file changes in the working tree only, as in a run.
   const planned = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
   (planned.steps[0] as { baseSha: string | null }).baseSha = gitIn('rev-parse', 'HEAD').trim();
+  // 2.1.115 (M66 `surkms5e`): a plain resume of an interrupted run starts a step in progress
+  // anew (or asks on a dirty scope); the answer to `unclear-state` takes the tree as expected
+  // and lets `s1` go on to its commit.
+  if (waitingUnclear) planned.waiting = { at: { step: 's1' }, since: new Date().toISOString(), reason: 'unclear-state', question: 'Take the tree as expected?' };
   writeWorkflowRunFile(runsRootAbs(), planned);
 }
+
+const ANSWER = 'Take the tree as it is.';
 
 function commitCount(): number {
   return Number(gitIn('rev-list', '--count', 'HEAD').trim());
@@ -164,7 +173,7 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
     plannedRun(1);
     const head = gitIn('rev-parse', 'HEAD').trim();
     const count = commitCount();
-    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
     // No commit was made.
     expect(gitIn('rev-parse', 'HEAD').trim()).toBe(head);
@@ -182,7 +191,7 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
   it('past the round limit the same step waits with `max-rounds`, back to `writing` without a new round', async () => {
     plannedRun(MAX_ROUNDS);
     const count = commitCount();
-    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'max-rounds' });
     expect(commitCount()).toBe(count);
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
@@ -196,7 +205,7 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
     plannedRun(1);
     const count = commitCount();
     fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
-    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
     expect(commitCount()).toBe(count + 1);
     const message = gitIn('log', '-1', '--format=%B');
@@ -208,5 +217,49 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
     expect((file.steps[0] as { status: string }).status).toBe('committed');
     expect(file.waiting?.reason).toBe('gate');
     expect(turns).toBe(0);
+  });
+});
+
+describe('a resume of an interrupted run on the same machine (M66 surkms5e)', () => {
+  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t-2] on a clean scope the interrupted step starts anew in a fresh sub-thread', async () => {
+    plannedRun(2, false);
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    // The writing role's turn is ordered (and fails here): the step did not go on to its commit.
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(turns).toBe(1);
+    const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    const s1 = file.steps[0] as { status: string; round: number; result: unknown };
+    expect(s1.status).toBe('writing');
+    expect(s1.round).toBe(1);
+    expect(s1.result).toBeNull();
+    expect(file.waiting).toBeNull();
+  });
+
+  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t] [ac:ac-krok-przerwanego-przebiegu-powtarza-s] on a dirty scope the run waits `unclear-state`, the step unchanged; after the answer the step starts anew on those changes', async () => {
+    plannedRun(1, false);
+    const count = commitCount();
+    fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(turns).toBe(0);
+    expect(commitCount()).toBe(count);
+    let file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(file.waiting).toMatchObject({ reason: 'unclear-state', at: { step: 's1' } });
+    expect((file.steps[0] as { status: string }).status).toBe('assessing');
+    // The answer takes the tree as expected and the step repeats: the writing role's turn is
+    // ordered (and fails here) instead of the interrupted phase going on to the commit.
+    const answered = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(answered.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(turns).toBe(1);
+    expect(commitCount()).toBe(count);
+    file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    const s1 = file.steps[0] as { status: string; round: number; result: unknown; baseSha: string | null };
+    expect(s1.status).toBe('writing');
+    expect(s1.round).toBe(1);
+    expect(s1.result).toBeNull();
+    expect(s1.baseSha).toBe(gitIn('rev-parse', 'HEAD').trim());
+    expect(file.waiting).toBeNull();
+    // The engine undid nothing in the tree.
+    expect(fs.existsSync(path.join(codeRepo, 'src.ts'))).toBe(true);
   });
 });
