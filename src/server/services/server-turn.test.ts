@@ -5,10 +5,11 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from './chat.js';
-import { createWorkflowThread, openThreadAndRunTurn, type ServerTurnRunner } from './server-turn.js';
+import { createWorkflowThread, openThreadAndRunTurn, userInputQuestionText, type ServerTurnRunner } from './server-turn.js';
 import { AgentTurnError, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from '../routes/agent-turn.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { ImplementationPin } from '../../shared/implementations.js';
+import type { UserInputRequest, UserInputResponse } from '@inharness-ai/agent-adapters';
 
 /**
  * 2.1.103 — unit `role-context`: the server function "open thread and run turn"
@@ -391,5 +392,103 @@ describe('createWorkflowThread (M05 c11y42w7)', () => {
     expect(rows.find((r) => r.id === agent.id)).toMatchObject({ kind: 'agent', parentThreadId: null, planPosture: 'tracks' });
     // The detail of the sub-thread carries its kind and its parent.
     expect(chat.getThreadMeta(sub.id)).toMatchObject({ kind: 'agent', parentThreadId: wf });
+  });
+});
+
+/**
+ * 2.1.114 — M66 `4wjznbrz`: a role's question in its turn does not wait for a
+ * person — with `endTurnOnQuestion` the server turn declines it, aborts the
+ * turn and hands the question's text back.
+ */
+describe('openThreadAndRunTurn with endTurnOnQuestion (M66 4wjznbrz)', () => {
+  let dir: string;
+  let db: Database.Database;
+  let chat: ChatService;
+  let activeAdapters: Map<string, ActiveAdapter>;
+  let aborts: number;
+  let responses: UserInputResponse[];
+
+  const QUESTION = {
+    requestId: 'q-1',
+    source: 'model-tool',
+    origin: 'AskUserQuestion',
+    questions: [{ question: 'Which module first?', header: 'Module', options: [{ label: 'M05' }] }],
+  } as unknown as UserInputRequest;
+
+  const deps = (): AgentTurnDeps =>
+    ({
+      chatService: chat,
+      agentCredentialService: { getDecrypted: async () => null },
+      activeAdapters,
+      pendingInputs: new Map(),
+      cwd: dir,
+      roots: [],
+      capabilities: new Set(['code-root', 'code-write']),
+      contextTypes: ['code_reader'],
+    }) as unknown as AgentTurnDeps;
+
+  /** A turn that asks once; an abort of its adapter ends it with `ABORTED`. */
+  const asking: ServerTurnRunner = async (_deps, input) => {
+    let aborted = false;
+    activeAdapters.set(input.thread.id, {
+      adapter: {
+        abort: () => {
+          aborts++;
+          aborted = true;
+        },
+      },
+    } as unknown as ActiveAdapter);
+    try {
+      responses.push(await input.onUserInput!(QUESTION));
+    } finally {
+      activeAdapters.delete(input.thread.id);
+    }
+    if (aborted) throw new AgentTurnError('ABORTED', 'Aborted by user');
+    return { threadId: input.thread.id, answer: 'carried on', messages: [] };
+  };
+
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-server-turn-q-')));
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    chat = new ChatService(db);
+    activeAdapters = new Map();
+    aborts = 0;
+    responses = [];
+  });
+  afterEach(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('declines the question, aborts the turn and returns the question text', async () => {
+    const result = await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'code_reader' }, prompt: 'go', endTurnOnQuestion: true },
+      asking,
+    );
+    expect(aborts).toBe(1);
+    expect(responses).toEqual([expect.objectContaining({ action: 'decline' })]);
+    expect(result.question).toBe('Which module first?');
+    expect(result.outcome).toMatchObject({ status: 'error', code: 'ABORTED' });
+  });
+
+  it('without the flag the question is declined and the turn goes on', async () => {
+    const result = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, asking);
+    expect(aborts).toBe(0);
+    expect(responses).toEqual([expect.objectContaining({ action: 'decline' })]);
+    expect(result).not.toHaveProperty('question');
+    expect(result.outcome).toEqual({ status: 'completed' });
+  });
+
+  it('userInputQuestionText joins the questions, else takes the message, else names the origin', () => {
+    expect(userInputQuestionText(QUESTION)).toBe('Which module first?');
+    const two = { ...QUESTION, questions: [{ question: 'A?' }, { question: ' B? ' }] } as unknown as UserInputRequest;
+    expect(userInputQuestionText(two)).toBe('A?\nB?');
+    const elicitation = { requestId: 'e', source: 'mcp-elicitation', origin: 'srv', questions: [], message: 'Pick a file' } as unknown as UserInputRequest;
+    expect(userInputQuestionText(elicitation)).toBe('Pick a file');
+    const bare = { requestId: 'b', source: 'mcp-elicitation', origin: 'srv', questions: [] } as unknown as UserInputRequest;
+    expect(userInputQuestionText(bare)).toContain('srv');
   });
 });

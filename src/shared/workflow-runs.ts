@@ -67,7 +67,12 @@ export interface WorkflowRunPin {
 export const WORKFLOW_RUN_SCHEMA_VERSION = 1 as const;
 
 /** The engine's own reasons of `waiting` (M66 `2cfcivj6`); a workflow adds its own in `Powody waiting`. */
-export const WORKFLOW_ENGINE_WAITING_REASONS = ['gate', 'max-rounds', 'unclear-state', 'no-valid-result'] as const;
+/**
+ * 2.1.114: `role-question` — a role asked a question in its turn (the built-in
+ * question tool or an MCP elicitation); the loop aborted the turn and waits
+ * with the question's text (M66 `4wjznbrz`).
+ */
+export const WORKFLOW_ENGINE_WAITING_REASONS = ['gate', 'max-rounds', 'unclear-state', 'no-valid-result', 'role-question'] as const;
 export type WorkflowEngineWaitingReason = (typeof WORKFLOW_ENGINE_WAITING_REASONS)[number];
 
 /** The statuses of a step's envelope. */
@@ -231,6 +236,13 @@ export interface WorkflowRunListRow {
   state: WorkflowRunState;
   committedSteps: number;
   totalSteps: number;
+  /**
+   * 2.1.114 (`get-api-workflow-runs`): the run's workflow thread on this
+   * machine, found by `workflow_run_pin.runPath`; absent when there is none
+   * (a run from another machine, from a Run after its result was accepted, or
+   * with its thread deleted).
+   */
+  threadId?: string;
 }
 
 /** 2.1.113: the state of a Run whose host did not answer (`get-api-workflow-runs`) — not a refusal of the list. */
@@ -310,14 +322,48 @@ export interface WorkflowRunRoleThread {
 export interface WorkflowRunDetail extends Omit<WorkflowRunFile, 'steps'> {
   steps: Array<WorkflowRunDetailGroup | WorkflowRunDetailStep>;
   state: WorkflowRunState;
-  /** The run's role threads, oldest first; empty where the server has no thread store. */
+  /**
+   * 2.1.114 (`get-api-workflow-runs-id`): the run's workflow thread on this
+   * machine, found by `workflow_run_pin.runPath` as in the list row; absent
+   * when there is none.
+   */
+  threadId?: string;
+  /**
+   * The run's workflow sub-threads on this machine (found by
+   * `workflow_step_pin.runPath`), oldest first; empty where the server has no
+   * thread store.
+   */
   threads: WorkflowRunRoleThread[];
   /** Present when `state` is not `running`. */
   report?: WorkflowRunReportView;
 }
 
-/** The body's `data` of the `202` of `POST /api/workflow-runs`. */
+/**
+ * The body's `data` of the `202` of `POST /api/workflow-runs` (dto
+ * `workflow-run-started-response`): it comes back before the loop's first
+ * step, with the run's workflow thread already made sure of by the start.
+ */
 export interface WorkflowRunStartResponse {
+  /** The run's id: the run file's name without `.json`. */
   id: string;
+  /**
+   * 2.1.114: the run's workflow thread on this machine — founded at a new run,
+   * at a resume found by the run pin or founded anew.
+   */
+  threadId: string;
+  /** The state at the moment of the order (the loop already holds the lock). */
+  state: WorkflowRunState;
+}
+
+/**
+ * 2.1.114: the body's `data` of the `200` of `POST /api/workflow-runs/:id/stop`
+ * (dto `workflow-run-stop-response`): the run's state derived at the moment of
+ * the answer, as in the list. A run without a loop in process comes back
+ * unchanged, so a repeated call gives the same result.
+ */
+export interface WorkflowRunStopResponse {
+  /** The run's id. */
+  id: string;
+  /** The run's state at the moment of the answer. */
   state: WorkflowRunState;
 }

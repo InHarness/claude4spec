@@ -97,6 +97,9 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   run_remote: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
   get_run: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
   cancel_run: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
+  // 2.1.114 (M66 `vk0kul02`) — the start and the stop of a workflow run.
+  run_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
+  stop_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
   run_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   search_entities: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   search_link_targets: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],

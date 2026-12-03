@@ -42,6 +42,7 @@
  * workflow run, founded by the process that drives the run, with no HTTP route.
  */
 import { nanoid } from 'nanoid';
+import type { UserInputRequest } from '@inharness-ai/agent-adapters';
 import { readConfig } from '../config.js';
 import { AgentTurnError, runAgentTurn, type AgentTurnDeps, type AgentTurnInput, type AgentTurnResult } from '../routes/agent-turn.js';
 import { checkResumeConfigLock, isSessionInFlight } from '../routes/resume-lock.js';
@@ -115,6 +116,15 @@ export interface OpenThreadAndRunTurnInput {
   effort?: ReasoningLevel;
   /** Absent = the headless turn's bound (`ASK_TURN_TIMEOUT_MS`). */
   timeoutMs?: number;
+  /**
+   * 2.1.114 (M66 `4wjznbrz`): a question of the agent in the turn — the
+   * built-in question tool or an MCP elicitation — ends the turn. The question
+   * is declined and written to the thread as in every headless turn, then the
+   * turn is aborted and the answer carries the question's text in
+   * {@link OpenThreadAndRunTurnResult.question}. Absent = the agent is told to
+   * act on its own recommendation and the turn goes on.
+   */
+  endTurnOnQuestion?: boolean;
 }
 
 /** How the turn ended: completed, or the turn family's error code (`AGENT_ERROR`, `TIMEOUT`, `ABORTED`, …). */
@@ -123,6 +133,30 @@ export type ServerTurnOutcome = { status: 'completed' } | { status: 'error'; cod
 export interface OpenThreadAndRunTurnResult {
   threadId: string;
   outcome: ServerTurnOutcome;
+  /**
+   * 2.1.114: with `endTurnOnQuestion`, the text of the question that ended the
+   * turn (the turn's own outcome is then that of the abort). Absent = no question.
+   */
+  question?: string;
+}
+
+/**
+ * The text of an agent's question: the `question` of each entry of
+ * `questions[]`, one per line; without any, the request's `message`, then a
+ * placeholder naming its origin.
+ */
+export function userInputQuestionText(request: UserInputRequest): string {
+  const r = request as unknown as {
+    questions?: Array<{ question?: unknown; header?: unknown }>;
+    message?: unknown;
+    origin?: unknown;
+  };
+  const lines = (Array.isArray(r.questions) ? r.questions : [])
+    .map((q) => (typeof q?.question === 'string' ? q.question.trim() : ''))
+    .filter((q) => q !== '');
+  if (lines.length > 0) return lines.join('\n');
+  if (typeof r.message === 'string' && r.message.trim() !== '') return r.message.trim();
+  return `The agent asked a question (${typeof r.origin === 'string' ? r.origin : 'no text'}).`;
 }
 
 /** The one turn runner — `runAgentTurn`, replaceable only so the function can be exercised without a model. */
@@ -287,6 +321,28 @@ export async function openThreadAndRunTurn(
   const disableBackgroundTasks =
     input.disableBackgroundTasks === true || thread.parentThreadId !== null || chat.getWorkflowStepPin(thread.id) !== null;
 
+  // No human on the other end: every question is declined at the moment it is written.
+  const decline = createHeadlessUserInputHandler({ chat, threadId: thread.id, activeAdapters: deps.activeAdapters });
+  // 2.1.114 (M66 `4wjznbrz`): with `endTurnOnQuestion` the first question also ends the turn.
+  let question: string | undefined;
+  const onUserInput: typeof decline = input.endTurnOnQuestion
+    ? async (request) => {
+        const response = await decline(request);
+        if (question === undefined) {
+          question = userInputQuestionText(request);
+          const entry = deps.activeAdapters.get(thread.id);
+          try {
+            entry?.adapter.abort();
+          } catch {
+            // An abort that fails leaves the turn to end on its own; the question is still reported.
+          }
+        }
+        return response;
+      }
+    : decline;
+  const withQuestion = (result: OpenThreadAndRunTurnResult): OpenThreadAndRunTurnResult =>
+    question !== undefined ? { ...result, question } : result;
+
   try {
     await run(deps, {
       thread,
@@ -296,17 +352,16 @@ export async function openThreadAndRunTurn(
       requestId: nanoid(12),
       consoleObserver: null,
       onEvent: () => {},
-      // No human on the other end: every question is declined at the moment it is written.
-      onUserInput: createHeadlessUserInputHandler({ chat, threadId: thread.id, activeAdapters: deps.activeAdapters }),
+      onUserInput,
       headless: true,
       agentPromptNote: HEADLESS_TURN_PROMPT_NOTE,
       timeoutMs: input.timeoutMs ?? ASK_TURN_TIMEOUT_MS,
       ...(disableBackgroundTasks ? { disableBackgroundTasks: true } : {}),
     });
-    return { threadId: thread.id, outcome: { status: 'completed' } };
+    return withQuestion({ threadId: thread.id, outcome: { status: 'completed' } });
   } catch (err) {
     if (err instanceof AgentTurnError) {
-      return { threadId: thread.id, outcome: { status: 'error', code: err.code, message: err.message } };
+      return withQuestion({ threadId: thread.id, outcome: { status: 'error', code: err.code, message: err.message } });
     }
     throw err;
   }

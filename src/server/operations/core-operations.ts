@@ -66,6 +66,14 @@ import { RUN_REMOTE_INPUT_SCHEMA, RUN_REMOTE_SUMMARY } from '../runs/run-remote-
 import { RUN_READ_ERROR_CODES } from '../runs/run-read.js';
 import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../runs/run-read-schema.js';
 import * as CODE from '../code-root/code-tools-schema.js';
+import {
+  RUN_WORKFLOW_ERROR_CODES,
+  RUN_WORKFLOW_INPUT_SCHEMA,
+  RUN_WORKFLOW_SUMMARY,
+  STOP_WORKFLOW_ERROR_CODES,
+  STOP_WORKFLOW_INPUT_SCHEMA,
+  STOP_WORKFLOW_SUMMARY,
+} from '../workflows/operation-schema.js';
 
 /**
  * 2.1.26 — every row is registered with its record's `reguly` (`rules`), from
@@ -3318,6 +3326,60 @@ export function registerCoreOperations(): void {
       rest: direct(),
     },
     renderings: { internal: ['run-tools.cancel_run'] },
+  });
+
+  /**
+   * 2.1.114 — `run_workflow` (record `run-workflow`, M66 `vk0kul02`, M43
+   * `l3admit0`: the fourth form of a turn ordered as an operation — a workflow
+   * run). Owning core: `startWorkflowRun` (`src/server/workflows/loop.ts`).
+   * Project scope, agent-mediated (it costs the turns of the run's roles),
+   * effects file (the run file) · db (the workflow thread) · ui-notify, not
+   * idempotent. Rendered on `rest` (`POST /api/workflow-runs`) and `cli`
+   * (`c4s run-workflow`); `internal` and `mcp` are `n/a` with the record's
+   * reasons, verbatim.
+   */
+  registerRow({
+    name: 'run_workflow',
+    summary: RUN_WORKFLOW_SUMMARY,
+    scope: 'project',
+    mediation: 'agent-mediated',
+    opClass: 'turn',
+    inputSchema: RUN_WORKFLOW_INPUT_SCHEMA,
+    errorCodes: [...RUN_WORKFLOW_ERROR_CODES],
+    sideEffects: ['file', 'db', 'ui-notify'],
+    idempotent: false,
+    contentInput: 'n/a',
+    channels: {
+      internal: na('agent w wątku nie startuje ani nie wznawia przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą'),
+      cli: direct(),
+      mcp: na('konsument zewnętrzny nie startuje przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą'),
+      rest: direct(),
+    },
+  });
+  /**
+   * 2.1.114 — `stop_workflow` (record `stop-workflow`, M66 `wkck84tf`): sets
+   * the stop marker of the run's loop and aborts the turn of its sub-thread in
+   * progress; a run without a loop in process comes back unchanged. Owning
+   * core: `requestLoopRunStop` (`src/server/workflows/run-state.ts`). Project
+   * scope, direct, effect db, idempotent. Rendered on `rest`
+   * (`POST /api/workflow-runs/:id/stop`) and `cli` (`c4s stop-workflow`).
+   */
+  registerRow({
+    name: 'stop_workflow',
+    summary: STOP_WORKFLOW_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'turn',
+    inputSchema: STOP_WORKFLOW_INPUT_SCHEMA,
+    errorCodes: [...STOP_WORKFLOW_ERROR_CODES],
+    sideEffects: ['db'],
+    idempotent: true,
+    channels: {
+      internal: na('agent w wątku nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala'),
+      cli: direct(),
+      mcp: na('konsument zewnętrzny nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala'),
+      rest: direct(),
+    },
   });
 
   registerCodeRootOperations();

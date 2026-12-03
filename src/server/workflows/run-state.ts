@@ -49,15 +49,72 @@ export function tryTakeLoopLock(repoRoot: string, runId: string): boolean {
   return true;
 }
 
-/** Releases the repository's loop lock when `runId` holds it; a no-op otherwise. */
+/**
+ * Releases the repository's loop lock when `runId` holds it; a no-op otherwise.
+ * The loop's run in process, with its stop marker, goes with it.
+ */
 export function releaseLoopLock(repoRoot: string, runId: string): void {
   const key = lockKey(repoRoot);
   if (loopLocks.get(key) === runId) loopLocks.delete(key);
+  if (loopRuns.get(key)?.runId === runId) loopRuns.delete(key);
 }
 
 /** Test seam: forget every lock (a process restart). */
 export function resetLoopLocksForTests(): void {
   loopLocks.clear();
+  loopRuns.clear();
+}
+
+// ── the loop's run in process and its stop marker ────────────────────────────
+
+/**
+ * 2.1.114 (M66 `stke4n4t`, `wkck84tf`): the loop's run in process, with its
+ * stop marker. Lifetime `proces`: it lives while the loop holds the lock and
+ * goes with the lock's release — a restart does not rebuild it, so the marker
+ * does not survive a restart.
+ */
+export interface LoopRunHandle {
+  readonly runId: string;
+  /** Set by `stop_workflow`; the loop exits at its next checkpoint. */
+  stopRequested: boolean;
+  /** Aborts the turn of the run's sub-thread in progress; set by the loop. */
+  abortTurn: (() => void) | null;
+}
+
+/** Repository root (real path) → the run of the loop that holds its lock. */
+const loopRuns = new Map<string, LoopRunHandle>();
+
+/**
+ * The run in process of the loop of `runId`, made when first asked for while
+ * the loop holds the repository's lock; `null` when it does not hold it.
+ */
+export function loopRunOf(repoRoot: string, runId: string): LoopRunHandle | null {
+  const key = lockKey(repoRoot);
+  if (loopLocks.get(key) !== runId) return null;
+  let handle = loopRuns.get(key);
+  if (!handle || handle.runId !== runId) {
+    handle = { runId, stopRequested: false, abortTurn: null };
+    loopRuns.set(key, handle);
+  }
+  return handle;
+}
+
+/**
+ * 2.1.114 (`stop_workflow`, M66 `wkck84tf`): with the loop of `runId` running
+ * in this process, sets its stop marker and aborts the turn of its sub-thread
+ * in progress; `true` then. A run without a loop in process (`waiting`,
+ * `interrupted`, `done`) is left as it is: `false`. Idempotent.
+ */
+export function requestLoopRunStop(repoRoot: string, runId: string): boolean {
+  const handle = loopRunOf(repoRoot, runId);
+  if (!handle) return false;
+  handle.stopRequested = true;
+  try {
+    handle.abortTurn?.();
+  } catch {
+    // An abort that fails leaves the turn to end on its own; the loop stops at its next checkpoint.
+  }
+  return true;
 }
 
 /** The derived state of a run (M66 `wkck84tf`). */

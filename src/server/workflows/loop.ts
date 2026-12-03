@@ -38,6 +38,33 @@
  *
  * The run file carries no thread id and no commit SHA (M66 `h1ln6guh`).
  * After a server restart every step starts in a fresh thread.
+ *
+ * 2.1.114 (M66 `wkck84tf`, `4wjznbrz`) — the workflow thread. Every start,
+ * new or resumed, makes sure the run has its workflow thread before the first
+ * step ({@link ensureWorkflowThread}): a resume finds it by the `runPath` of
+ * its run pin, and where this machine has none (the run came from another
+ * machine, or the thread was deleted) — and at every new run — it founds one
+ * through the server function "found a workflow thread without a turn" (M05
+ * `c11y42w7`). The thread id goes back in the start's answer, never into the
+ * run file. Every role step runs in a workflow sub-thread of it: the parent is
+ * the workflow thread, with the step pin and background tasks off.
+ *
+ * 2.1.114 (M66 `4wjznbrz`, `2cfcivj6`) — a role's question in its turn (the
+ * built-in question tool or an MCP elicitation) does not wait for a person in
+ * the sub-thread: the server turn aborts on it (`endTurnOnQuestion`), and the
+ * loop, with no nudge, writes `waiting: role-question` with the question's
+ * text. The answer runs the step again in a fresh sub-thread, with the
+ * question and the answer as its instruction.
+ *
+ * 2.1.114 (M66 `wkck84tf`, `stke4n4t`) — the stop and the checkpoint.
+ * `stop_workflow` sets the stop marker of the loop's run in process
+ * (`requestLoopRunStop` of `./run-state.ts`) and aborts the turn of the run's
+ * sub-thread in progress ({@link WorkflowLoopDeps.abortSubThreadTurns}).
+ * Before every step and before and after every turn the loop checks the
+ * marker and whether its workflow thread exists; with the marker, or without
+ * the thread, it leaves with no nudge, no new sub-thread and no `waiting`
+ * written, drops the result of the interrupted turn and releases the lock as
+ * at an interruption — the run reads `interrupted` and can be resumed.
  */
 import type { ChatContextType } from '../../shared/entities.js';
 import type { ImplementationCheck } from '../../shared/implementations.js';
@@ -58,7 +85,11 @@ import {
 } from '../../shared/workflow-runs.js';
 import { runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from '../implementations/check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
-import type { OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
+import type {
+  CreateWorkflowThreadInput,
+  OpenThreadAndRunTurnInput,
+  OpenThreadAndRunTurnResult,
+} from '../services/server-turn.js';
 import type { WorkflowAssessmentRef, WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
 import { commitScopePaths, postureAfterRole, scopeSnapshot, stepPrecondition, type ScopeSnapshot } from './posture.js';
 import {
@@ -75,7 +106,7 @@ import {
 } from './role-results.js';
 import { readWorkflowRunFile, workflowRunRelPath, writeWorkflowRunFile, type WorkflowRunsRoot } from './run-file.js';
 import { headSha, runCommits, type WorkflowRunCommit } from './run-git.js';
-import { releaseLoopLock } from './run-state.js';
+import { loopRunOf, releaseLoopLock, type LoopRunHandle } from './run-state.js';
 import {
   admitWorkflowStart,
   pendingRetriedActions,
@@ -102,9 +133,37 @@ const NUDGE =
 
 // ── deps and results ──────────────────────────────────────────────────────────
 
+/**
+ * 2.1.114 (M66 `wkck84tf`): the thread store as the loop sees it — the lookup
+ * of a run's workflow thread by its run pin and the founding of one.
+ */
+export interface WorkflowThreadPort {
+  /**
+   * The id of the workflow thread whose `workflow_run_pin.runPath` is `runPath`
+   * on this machine, or `null` when there is none (the unique index on the
+   * pin's `runPath` keeps at most one).
+   */
+  findByRunPath(runPath: string): string | null;
+  /** M05 `c11y42w7`: founds a workflow thread without a turn; returns its id. */
+  create(input: CreateWorkflowThreadInput): string;
+  /**
+   * 2.1.114 (M66 `wkck84tf`, the checkpoint): whether the thread `threadId`
+   * still exists. Absent — the loop takes its workflow thread as existing.
+   */
+  exists?(threadId: string): boolean;
+}
+
 export interface WorkflowLoopDeps extends WorkflowStartDeps {
   /** M05 "open thread and run turn" — the server function of a turn ordered by a server process. */
   runTurn: (input: OpenThreadAndRunTurnInput) => Promise<OpenThreadAndRunTurnResult>;
+  /** 2.1.114 (M66 `wkck84tf`): where the run's workflow thread is found or founded. */
+  workflowThreads: WorkflowThreadPort;
+  /**
+   * 2.1.114 (`stop_workflow`, M66 `wkck84tf`): aborts the turn in progress of
+   * every sub-thread of the workflow thread `workflowThreadId`. Absent — a stop
+   * waits for the turn to end on its own and the loop exits after it.
+   */
+  abortSubThreadTurns?: (workflowThreadId: string) => void;
   git?: Pick<GitServiceProjectless, 'pathsClean' | 'commitPaths'>;
   results?: PendingWorkflowResults;
   /** Runs one check command of the `Checki` key in the commit repository. Default: the M65 check runner. */
@@ -120,13 +179,31 @@ export interface WorkflowLoopDeps extends WorkflowStartDeps {
 export type WorkflowRunEnd =
   | { state: 'done' }
   | { state: 'waiting'; reason: string }
-  | { state: 'interrupted'; error: string };
+  | {
+      state: 'interrupted';
+      error: string;
+      /**
+       * 2.1.114 (M66 `wkck84tf`): the loop left at a checkpoint — `stop` after
+       * `stop_workflow`, `thread-gone` when its workflow thread no longer exists.
+       * Absent — the run stopped on an error.
+       */
+      stopped?: LoopStopReason;
+    };
+
+/** 2.1.114: why the loop left at a checkpoint (M66 `wkck84tf`). */
+export type LoopStopReason = 'stop' | 'thread-gone';
 
 export interface StartedWorkflowRun {
   id: string;
   /** `<id>.json` — the `path` of the run in the runs root. */
   path: string;
   rootId: string;
+  /**
+   * 2.1.114 (dto `workflow-run-started-response`): the run's workflow thread on
+   * this machine — founded at a new run, found by the run pin at a resume or
+   * founded anew there.
+   */
+  threadId: string;
   /** The run, already going; resolves once the loop lock is released. Never rejects. */
   run: Promise<WorkflowRunEnd>;
   /** The report of the run's exit; resolves before {@link run}. Never rejects. */
@@ -176,18 +253,58 @@ export async function startWorkflowRun(
   const memory = deps.memory ?? WORKFLOW_LOOP_MEMORY;
   let handedOver = false;
   try {
-    const ctx = prepare(admitted, deps, memory);
+    // Before the first step and before a new run's file is written: a failure here
+    // ends the start with nothing written and the lock released.
+    const threadId = ensureWorkflowThread(deps.workflowThreads, admitted);
+    // 2.1.114 (M66 `stke4n4t`): the loop's run in process, with its stop marker; it goes with the lock.
+    const handle = loopRunOf(repoRoot, id) ?? { runId: id, stopRequested: false, abortTurn: null };
+    handle.abortTurn = deps.abortSubThreadTurns ? () => deps.abortSubThreadTurns!(threadId) : null;
+    const ctx = prepare(admitted, deps, memory, threadId, handle);
     memory.failures.delete(memory.key(repoRoot, id));
     const ended = runLoop(ctx).then(async (end) => {
-      if (end.state === 'interrupted') memory.failures.set(memory.key(repoRoot, id), end.error);
+      // A stop at a checkpoint is no error: the run reads `interrupted`, not `failed`.
+      if (end.state === 'interrupted' && !end.stopped) memory.failures.set(memory.key(repoRoot, id), end.error);
       return { end, report: await exitReport(ctx, end) };
     });
     const run = ended.then((x) => x.end).finally(() => releaseLoopLock(repoRoot, id));
     handedOver = true;
-    return { id, path: workflowRunRelPath(id), rootId: admitted.runsRoot.rootId, run, report: ended.then((x) => x.report) };
+    return {
+      id,
+      path: workflowRunRelPath(id),
+      rootId: admitted.runsRoot.rootId,
+      threadId,
+      run,
+      report: ended.then((x) => x.report),
+    };
   } finally {
     if (!handedOver) releaseLoopLock(repoRoot, id);
   }
+}
+
+/**
+ * 2.1.114 (M66 `wkck84tf`): the run's workflow thread, made sure of before the
+ * first step. A resume finds it by the `runPath` of its run pin; without one on
+ * this machine — and at a new run — a thread is founded with the run pin
+ * `{ runPath, workflow, input }`. A new run whose `runPath` already has a
+ * thread (a run file removed by hand and started again) takes that thread: the
+ * unique index on the pin's `runPath` allows no second one.
+ */
+export function ensureWorkflowThread(
+  threads: WorkflowThreadPort,
+  admitted: Pick<AdmittedWorkflowStart, 'file' | 'decl'>,
+): string {
+  const runPath = workflowRunRelPath(admitted.file.id);
+  const found = threads.findByRunPath(runPath);
+  if (found) return found;
+  return threads.create({
+    title: workflowThreadTitle(admitted.decl.workflow.name, admitted.file.id),
+    workflowRunPin: { runPath, workflow: admitted.file.workflow, input: admitted.file.input },
+  });
+}
+
+/** The title of a run's workflow thread. */
+export function workflowThreadTitle(workflow: string, runId: string): string {
+  return `${workflow} — ${runId}`;
 }
 
 /** The report of a refused start: `failed`, with the refusal. */
@@ -217,7 +334,12 @@ async function exitReport(ctx: RunCtx, end: WorkflowRunEnd): Promise<WorkflowRun
   try {
     const file = readWorkflowRunFile(ctx.runsRoot, ctx.id);
     if (!file) return failedWorkflowReport(`Workflow run ${ctx.id} failed: its run file is gone from the working tree.`);
-    const reportEnd: WorkflowReportEnd = end.state === 'interrupted' ? { state: 'failed', error: end.error } : { state: end.state };
+    const reportEnd: WorkflowReportEnd =
+      end.state === 'interrupted'
+        ? end.stopped
+          ? { state: 'interrupted' }
+          : { state: 'failed', error: end.error }
+        : { state: end.state };
     return await workflowRunReportFromRepo(ctx.decl, file, reportEnd, ctx.repoRoot);
   } catch (err) {
     ctx.deps.log?.(`workflow run ${ctx.id}: the report could not be composed`, err);
@@ -226,6 +348,28 @@ async function exitReport(ctx: RunCtx, end: WorkflowRunEnd): Promise<WorkflowRun
 }
 
 // ── the run's context ─────────────────────────────────────────────────────────
+
+/**
+ * 2.1.114 (M66 `wkck84tf`): the loop leaves at a checkpoint — a stop, or its
+ * workflow thread is gone. No nudge, no new sub-thread, no `waiting` written.
+ */
+class LoopStopped extends Error {
+  constructor(readonly reason: LoopStopReason) {
+    super(reason === 'stop' ? 'the run was stopped' : 'the run\'s workflow thread no longer exists');
+    this.name = 'LoopStopped';
+  }
+}
+
+/**
+ * 2.1.114 (M66 `wkck84tf`): the checkpoint — before every step, before every
+ * turn and after every turn the loop checks the stop marker and whether its
+ * workflow thread exists, and leaves with {@link LoopStopped} otherwise.
+ */
+function checkpoint(ctx: RunCtx): void {
+  if (ctx.handle.stopRequested) throw new LoopStopped('stop');
+  const threads = ctx.deps.workflowThreads;
+  if (threads.exists && !threads.exists(ctx.threadId)) throw new LoopStopped('thread-gone');
+}
 
 /** A stop of the loop on a question to the person. */
 class StepWaiting extends Error {
@@ -247,6 +391,10 @@ interface RunCtx {
   repoRoot: string;
   id: string;
   runPath: string;
+  /** 2.1.114: the run's workflow thread — the parent of every role sub-thread. */
+  threadId: string;
+  /** 2.1.114: the loop's run in process, with its stop marker (M66 `stke4n4t`). */
+  handle: LoopRunHandle;
   git: Pick<GitServiceProjectless, 'pathsClean' | 'commitPaths'>;
   results: PendingWorkflowResults;
   memory: WorkflowLoopMemory;
@@ -281,7 +429,13 @@ interface RunCtx {
  * in `decisions[]`, clears `waiting` and applies the reason's effect (M66 `2cfcivj6`).
  * A new run's file is written here, before the planning role.
  */
-function prepare(admitted: AdmittedWorkflowStart, deps: WorkflowLoopDeps, memory: WorkflowLoopMemory): RunCtx {
+function prepare(
+  admitted: AdmittedWorkflowStart,
+  deps: WorkflowLoopDeps,
+  memory: WorkflowLoopMemory,
+  threadId: string,
+  handle: LoopRunHandle,
+): RunCtx {
   const { decl, ctx: wctx, runsRoot, file } = admitted;
   const ctx: RunCtx = {
     deps,
@@ -291,6 +445,8 @@ function prepare(admitted: AdmittedWorkflowStart, deps: WorkflowLoopDeps, memory
     repoRoot: wctx.repoRoot,
     id: file.id,
     runPath: workflowRunRelPath(file.id),
+    threadId,
+    handle,
     git: deps.git ?? projectlessGit,
     results: deps.results ?? PENDING_WORKFLOW_RESULTS,
     memory,
@@ -350,6 +506,11 @@ function prepare(admitted: AdmittedWorkflowStart, deps: WorkflowLoopDeps, memory
       case 'no-valid-result':
         ctx.instruction = answer;
         break;
+      case 'role-question':
+        // 2.1.114 (M66 `2cfcivj6`): the step runs again in a fresh sub-thread, with the
+        // role's question and the answer as its instruction.
+        ctx.instruction = roleQuestionInstruction(w.question, answer);
+        break;
       default: {
         // A workflow's own reason: its effect is the one sentence of `Powody waiting`.
         ctx.instruction = answer;
@@ -368,6 +529,11 @@ function prepare(admitted: AdmittedWorkflowStart, deps: WorkflowLoopDeps, memory
     writeWorkflowRunFile(runsRoot, file);
   }
   return ctx;
+}
+
+/** 2.1.114: the instruction of a step repeated after `waiting: role-question` — the role's question and the answer. */
+export function roleQuestionInstruction(question: string, answer: string): string {
+  return `In an earlier attempt of this step the role asked: ${question}\nThe answer: ${answer}`;
 }
 
 function now(deps: WorkflowLoopDeps): Date {
@@ -452,10 +618,15 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
   await Promise.resolve();
   try {
     for (;;) {
+      // 2.1.114 (M66 `wkck84tf`): the checkpoint before every step.
+      checkpoint(ctx);
       const end = await step(ctx);
       if (end) return end;
     }
   } catch (err) {
+    if (err instanceof LoopStopped) return stopped(ctx, err.reason);
+    // A stop that came while the loop was on its way to a `waiting`: no `waiting` is written.
+    if (err instanceof StepWaiting && ctx.handle.stopRequested) return stopped(ctx, 'stop');
     if (err instanceof StepWaiting) {
       try {
         const file = read(ctx);
@@ -468,6 +639,16 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
     }
     return interrupted(ctx, err);
   }
+}
+
+/** 2.1.114: the exit at a checkpoint — the lock is released as at an interruption, so the run reads `interrupted`. */
+function stopped(ctx: RunCtx, reason: LoopStopReason): WorkflowRunEnd {
+  const error =
+    reason === 'stop'
+      ? `Workflow run ${ctx.id} was stopped.`
+      : `Workflow run ${ctx.id} stopped: its workflow thread no longer exists.`;
+  log(ctx, error);
+  return { state: 'interrupted', error, stopped: reason };
 }
 
 function interrupted(ctx: RunCtx, err: unknown): WorkflowRunEnd {
@@ -736,26 +917,39 @@ async function runThread(
   before: ScopeSnapshot,
 ): Promise<{ result: WorkflowRoleResult | null } | { waiting: StepWaiting }> {
   const title = `${role.name} — ${ctx.id}${pin.stepId ? ` / ${pin.stepId}` : ''}${pin.partId ? ` / ${pin.partId}` : ''}`;
-  const turn = await ctx.deps.runTurn({
+  // 2.1.114 (M66 `wkck84tf`): no new sub-thread after a stop or with the workflow thread gone.
+  checkpoint(ctx);
+  const turn = await afterTurn(ctx, ctx.deps.runTurn({
     // The value comes from the declaration, checked against the context-type registry at import (M66 `j50xaclv`).
     // `Przypięty artefakt` is `—` or `plan_path` = the input plan; the registry refuses any other (M66 `4wjznbrz`).
     thread: {
       contextType: role.contextType as ChatContextType,
       title,
       workflowStepPin: pin,
+      // 2.1.114 (M66 `4wjznbrz`): a workflow sub-thread of the run's workflow thread.
+      parentThreadId: ctx.threadId,
       ...(role.pinnedArtifact?.pin === 'plan_path'
         ? { planPath: ctx.wctx.input.path, planMode: role.pinnedArtifact.planMode }
         : {}),
     },
     prompt,
     disableBackgroundTasks: true,
-  });
+    // 2.1.114 (M66 `4wjznbrz`): a role's question does not wait for a person in the sub-thread.
+    endTurnOnQuestion: true,
+  }));
   const threadId = turn.threadId;
   let outcome = turn.outcome;
+  let question = turn.question;
   try {
     for (let nudges = 0; ; nudges++) {
+      // 2.1.114 (M66 `wkck84tf`): the checkpoint after every turn — the result of the
+      // interrupted turn is dropped (the `finally` discards it), with no nudge.
+      checkpoint(ctx);
       const posture = await postureAfterRole(ctx.decl, ctx.wctx, file, role.kind, before, ctx.git);
       if (!posture.ok) return { waiting: new StepWaiting('unclear-state', at, `${posture.question} The loop undid nothing — take the current tree and HEAD as expected?`) };
+      // 2.1.114 (M66 `4wjznbrz`): the turn was aborted on the role's question — no nudge, the
+      // result of the aborted turn is dropped, and the run waits with the question.
+      if (question !== undefined) return { waiting: new StepWaiting('role-question', at, question) };
       const result = ctx.results.take(threadId);
       if (result && result.role === role.name) return { result };
       if (outcome.status !== 'completed') {
@@ -764,10 +958,34 @@ async function runThread(
         return { result: null };
       }
       if (nudges >= MAX_NUDGES) return { result: null };
-      outcome = (await ctx.deps.runTurn({ thread: { threadId }, prompt: NUDGE, disableBackgroundTasks: true })).outcome;
+      const nudged = await afterTurn(
+        ctx,
+        ctx.deps.runTurn({
+          thread: { threadId },
+          prompt: NUDGE,
+          disableBackgroundTasks: true,
+          endTurnOnQuestion: true,
+        }),
+      );
+      outcome = nudged.outcome;
+      question = nudged.question;
     }
   } finally {
     ctx.results.discard(threadId);
+  }
+}
+
+/**
+ * 2.1.114 (M66 `wkck84tf`): a turn that failed because the run was stopped or
+ * its workflow thread was deleted under it (the turn of a deleted thread ends
+ * as in every deleted thread) is the checkpoint's exit, not the run's error.
+ */
+async function afterTurn<T>(ctx: RunCtx, turn: Promise<T>): Promise<T> {
+  try {
+    return await turn;
+  } catch (err) {
+    checkpoint(ctx);
+    throw err;
   }
 }
 

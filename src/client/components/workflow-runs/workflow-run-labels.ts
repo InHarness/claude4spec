@@ -31,6 +31,7 @@ const WAITING_REASON_LABEL: Record<string, string> = {
   'max-rounds': 'The step reached its round limit',
   'unclear-state': 'The working tree or HEAD is not what the loop expected',
   'no-valid-result': 'A role gave no valid result',
+  'role-question': 'A role asked a question',
   'plan-changed': 'The input plan changed during the run',
 };
 

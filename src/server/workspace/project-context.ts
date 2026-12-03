@@ -166,6 +166,7 @@ import type { WorkflowStartProject } from '../workflows/start.js';
 import { getPath } from '../settings/field-registry.js';
 import { gitToplevelSync } from './project-repo.js';
 import {
+  createWorkflowThread,
   openThreadAndRunTurn,
   type OpenThreadAndRunTurnInput,
   type OpenThreadAndRunTurnResult,
@@ -220,7 +221,7 @@ import { projectPluginsFrontendRouter } from '../routes/plugins-project.js';
 import type { FrontendBaseTier } from '../core/plugin-host/frontend-assets.js';
 import type { PluginLoadRecord } from '../core/plugin-host/loader.js';
 import type { ActiveAdapter, PendingInput } from '../routes/agent-turn.js';
-import { abortAllTurns } from '../routes/agent-turn.js';
+import { abortAllTurns, abortChildTurns } from '../routes/agent-turn.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import { writeStarterContent, ProjectNeedsActivationError, settleProjectType } from './bootstrap.js';
 import { BRIEFS, ENTITIES, PAGES, multiRootViolation, userRootsFor } from '../project-types/resolve.js';
@@ -2338,6 +2339,8 @@ async function buildInner(
         project: workflowProject,
         // ui-view `workflow-run-page`: the role threads, found by their step pin.
         threadsOfRun: (runPath) => chatService.listWorkflowStepThreads(runPath),
+        // 2.1.114: the run's workflow thread, found by its run pin.
+        workflowThreadOf: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
         ...(runSources && runRemoteDeps
           ? {
               runs: () =>
@@ -2365,6 +2368,15 @@ async function buildInner(
         start: (request) =>
           startWorkflowRun(workflowProject, request, {
             runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),
+            // 2.1.114 (M66 `wkck84tf`): the run's workflow thread, found by its run pin or founded.
+            workflowThreads: {
+              findByRunPath: (runPath) => chatService.findWorkflowThreadByRunPath(runPath),
+              create: (input) => createWorkflowThread(chatService, input),
+              // The checkpoint: a deleted workflow thread ends the loop.
+              exists: (threadId) => chatService.getThreadMeta(threadId) !== null,
+            },
+            // `stop_workflow`: the turn in progress of the run's sub-thread is aborted.
+            abortSubThreadTurns: (workflowThreadId) => abortChildTurns(activeAdapters, pendingInputs, workflowThreadId),
             log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
           }),
       }),

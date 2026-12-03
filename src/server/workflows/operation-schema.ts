@@ -1,0 +1,68 @@
+/**
+ * 2.1.114 — M66 (Workflow Runs), Spec Operations (L3 `vk0kul02`): the module is
+ * the owning core of the start and the stop of a workflow run — a series of
+ * agent turns over specification or code-root content, ordered as an
+ * operation (M43 `l3admit0`). Both operations are shared by every workflow: a
+ * workflow brings no start or stop operation of its own.
+ *
+ *  - `run_workflow` (record `run-workflow`) — a new run over an input, the
+ *    next run of the same input (`new`), a resume by the run's id, or a resume
+ *    with the answer to its `waiting`; returns before the loop's first step.
+ *    Rendered on `rest` (`POST /api/workflow-runs`) and `cli` (`c4s
+ *    run-workflow`).
+ *  - `stop_workflow` (record `stop-workflow`) — sets the stop marker of the
+ *    run's loop and aborts the turn of its sub-thread in progress; a run
+ *    without a loop in process comes back unchanged. Rendered on `rest`
+ *    (`POST /api/workflow-runs/:id/stop`) and `cli` (`c4s stop-workflow`).
+ *
+ * The declarations of both live here so that every rendering takes the same
+ * summary, input shape and codes.
+ */
+import { z } from 'zod';
+
+export const RUN_WORKFLOW_SUMMARY =
+  'Starts a new workflow run over an input or resumes an existing one, also with the answer to its `waiting`, and returns before the loop runs its first step.';
+
+export const STOP_WORKFLOW_SUMMARY =
+  'Stops a running workflow run at the next checkpoint of its loop; a run without a loop in process comes back unchanged.';
+
+/**
+ * `run_workflow`: the workflow's name with its input (a new run, `new` for the
+ * next run of the same input), or the run's id (a resume), with `answer` for
+ * the answer to its `waiting`. Exactly one of `workflow` and `id`.
+ */
+export const RUN_WORKFLOW_INPUT_SCHEMA = {
+  workflow: z.string().min(1).optional().describe('The workflow\'s name — a new run over `input`. Not together with `id`.'),
+  input: z
+    .object({
+      kind: z.string().min(1).describe('The kind of the input artifact (e.g. `plan`).'),
+      projectId: z.string().min(1).describe('The project of the input artifact.'),
+      path: z.string().min(1).describe('The input artifact\'s path in its root.'),
+    })
+    .optional()
+    .describe('The run\'s input; required with `workflow`.'),
+  new: z.boolean().optional().describe('With `workflow`: start the next run of the same input, with a suffixed id.'),
+  id: z.string().min(1).optional().describe('The run\'s id — resumes it. Not together with `workflow`.'),
+  answer: z.string().min(1).optional().describe('With `id`: the answer to the run\'s current `waiting`.'),
+};
+
+/** `stop_workflow`: the run's id. */
+export const STOP_WORKFLOW_INPUT_SCHEMA = {
+  id: z.string().min(1).describe('The workflow run\'s id.'),
+};
+
+/** The codes of `run_workflow`, as its record lists them. */
+export const RUN_WORKFLOW_ERROR_CODES = [
+  'WORKFLOW_RUNNING',
+  'WORKFLOW_DONE',
+  'WORKFLOW_DIR_IGNORED',
+  'WORKFLOW_DIRTY_TREE',
+  'WORKFLOW_HEAD_MOVED',
+  'WORKFLOW_NOT_FOUND',
+  'ANSWER_REQUIRED',
+  'ANSWER_NOT_EXPECTED',
+  'WORKFLOW_RUN_NOT_FOUND',
+] as const;
+
+/** The codes of `stop_workflow`, as its record lists them. */
+export const STOP_WORKFLOW_ERROR_CODES = ['WORKFLOW_RUN_NOT_FOUND'] as const;

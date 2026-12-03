@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1591,6 +1591,57 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'GIT_UNAVAILABLE',
     ],
     narzedzia: { internal: ['run-tools-cancel-run'] },
+  },
+  // 2.1.114 (M66 `vk0kul02`) — the start and the stop of a workflow run.
+  {
+    slug: 'run-workflow',
+    nazwa: 'run_workflow',
+    zasieg: 'project',
+    mediacja: 'agent-mediated',
+    internal: 'n/a',
+    cli: 'direct',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'agent w wątku nie startuje ani nie wznawia przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą',
+      mcp: 'konsument zewnętrzny nie startuje przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą',
+    },
+    efekty: ['plik', 'db', 'ui-notify'],
+    idempotencja: 'nie',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
+    kodyBledow: [
+      'WORKFLOW_RUNNING',
+      'WORKFLOW_DONE',
+      'WORKFLOW_DIR_IGNORED',
+      'WORKFLOW_DIRTY_TREE',
+      'WORKFLOW_HEAD_MOVED',
+      'WORKFLOW_NOT_FOUND',
+      'ANSWER_REQUIRED',
+      'ANSWER_NOT_EXPECTED',
+      'WORKFLOW_RUN_NOT_FOUND',
+    ],
+    narzedzia: {},
+  },
+  {
+    slug: 'stop-workflow',
+    nazwa: 'stop_workflow',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'n/a',
+    cli: 'direct',
+    mcp: 'n/a',
+    rest: 'direct',
+    powody: {
+      internal: 'agent w wątku nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala',
+      mcp: 'konsument zewnętrzny nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala',
+    },
+    efekty: ['db'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
+    kodyBledow: ['WORKFLOW_RUN_NOT_FOUND'],
+    narzedzia: {},
   },  // 2.1.89 (M62 `m62l3ops`)
   {
     slug: 'list-code-tree',

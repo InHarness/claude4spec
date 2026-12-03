@@ -1890,9 +1890,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 96 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(96);
-    expect(byName.size).toBe(96);
+  it('every one of the 98 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(98);
+    expect(byName.size).toBe(98);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2486,6 +2486,63 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     for (const name of ['run_remote', 'get_run', 'cancel_run']) {
       expect(toolAdmittedByProfile('chat', name)).toBe(true);
     }
+  });
+});
+
+/**
+ * 2.1.114 (M43 `l3admit0`, M66 `vk0kul02`) — a workflow run is the fourth form
+ * of an agent turn ordered as an operation: its start and its stop are catalog
+ * rows of class `turn`, shared by every workflow.
+ */
+describe('workflow run — the fourth form of a turn (2.1.114)', () => {
+  registerCoreOperations();
+  const kinds = (name: string) => {
+    const c = CATALOG.require(name).channels;
+    return [c.internal.kind, c.cli.kind, c.mcp.kind, c.rest.kind].map((k) => ({ direct: 'D', via: 'V', na: 'N' })[k]).join('/');
+  };
+
+  it('[section:l3admit0] [entity:run-workflow] run_workflow: project, agent-mediated, class turn, cli and rest direct, internal and mcp n/a with the record\'s reasons, effects file·db·ui-notify, not idempotent, the record\'s nine codes', () => {
+    const op = CATALOG.require('run_workflow');
+    expect(op.opClass).toBe('turn');
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('agent-mediated');
+    expect(kinds('run_workflow')).toBe('N/D/N/D');
+    expect(op.channels.internal).toEqual(
+      na('agent w wątku nie startuje ani nie wznawia przebiegu workflow; robi to człowiek z aplikacji albo z terminala, a w Runie proces komendą'),
+    );
+    expect([...op.sideEffects].sort()).toEqual(['db', 'file', 'ui-notify']);
+    expect(op.contentInput).toBe('n/a');
+    expect(op.idempotent).toBe(false);
+    expect([...op.errorCodes].sort()).toEqual(
+      [
+        'ANSWER_NOT_EXPECTED',
+        'ANSWER_REQUIRED',
+        'WORKFLOW_DIR_IGNORED',
+        'WORKFLOW_DIRTY_TREE',
+        'WORKFLOW_DONE',
+        'WORKFLOW_HEAD_MOVED',
+        'WORKFLOW_NOT_FOUND',
+        'WORKFLOW_RUNNING',
+        'WORKFLOW_RUN_NOT_FOUND',
+      ].sort(),
+    );
+    expect(op.renderings).toBeUndefined();
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
+  });
+
+  it('[section:l3admit0] [entity:stop-workflow] stop_workflow: project, direct, class turn, cli and rest direct, internal and mcp n/a, effect db, idempotent, the one code WORKFLOW_RUN_NOT_FOUND', () => {
+    const op = CATALOG.require('stop_workflow');
+    expect(op.opClass).toBe('turn');
+    expect(op.scope).toBe('project');
+    expect(op.mediation).toBe('direct');
+    expect(kinds('stop_workflow')).toBe('N/D/N/D');
+    expect(op.channels.mcp).toEqual(
+      na('konsument zewnętrzny nie zatrzymuje przebiegu workflow; robi to człowiek z wątku workflow albo z terminala'),
+    );
+    expect(op.sideEffects).toEqual(['db']);
+    expect(op.idempotent).toBe(true);
+    expect(op.errorCodes).toEqual(['WORKFLOW_RUN_NOT_FOUND']);
+    expect(op.renderings).toBeUndefined();
   });
 });
 

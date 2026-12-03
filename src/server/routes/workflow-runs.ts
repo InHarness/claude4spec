@@ -16,6 +16,7 @@ import {
   type WorkflowRunState,
   type WorkflowRunsListResponse,
   type WorkflowRunStartResponse,
+  type WorkflowRunStopResponse,
   type WorkflowStep,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
@@ -31,7 +32,7 @@ import {
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
 import { runCommits, runsDirIgnored } from '../workflows/run-git.js';
-import { workflowRunState } from '../workflows/run-state.js';
+import { requestLoopRunStop, workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from '../workflows/start.js';
 
@@ -47,15 +48,28 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
  *    2.1.113: next to the rows, `runs` — the Runs whose input is a workflow
  *    input of this project, from the Runs registry with their state from the
  *    host (`deps.runs`); a host that does not answer gives a Run with the
- *    unknown state, never a refusal of the list.
+ *    unknown state, never a refusal of the list. 2.1.114: each row with
+ *    `threadId?`, the run's workflow thread on this machine (`deps.workflowThreadOf`).
  *  - `GET /:id` (`get-api-workflow-runs-id`) — the file, its `state`, for every
  *    `committed` step the SHA of its commit found by the trailers
  *    `C4s-Workflow-Run` + `C4s-Step` (the file holds no SHA), and, when the run
- *    is not `running`, its report.
+ *    is not `running`, its report. 2.1.114: with `threadId?` — the run's
+ *    workflow thread found by its run pin, as in a row of the list — and
+ *    `threads[]`, its workflow sub-threads found by their step pin.
  *  - `POST /` (`post-api-workflow-runs`) — `{ workflow, input, new? }` starts a
  *    run, `{ id }` resumes one, `{ id, answer }` resumes it with the answer to
  *    its `waiting`; `202` with the id before the loop's first step (the
- *    deviation of `Kody`, M66 `zr4pu38c`).
+ *    deviation of `Kody`, M66 `zr4pu38c`). 2.1.114: with the `threadId` of the
+ *    run's workflow thread, which the start made sure of before the first step.
+ *  - 2.1.114 `POST /:id/stop` (`post-api-workflow-runs-id-stop`, the REST
+ *    channel of `stop_workflow`) — no body. With the run's loop running in this
+ *    process: sets its stop marker and aborts the turn of its sub-thread in
+ *    progress; the loop leaves at its next checkpoint and the run then reads
+ *    `interrupted`. A run without a loop in process (`waiting`, `interrupted`,
+ *    `done`) is left as it is. `200` with the state derived at the moment of
+ *    the answer (`workflow-run-stop-response`); idempotent. `404
+ *    WORKFLOW_RUN_NOT_FOUND` for an unknown run. The last segment is a verb —
+ *    the deviation of `Ścieżki` (M66 `zr4pu38c`).
  *
  * The router decides nothing about a run: every refusal is the engine's
  * (`admitWorkflowStart`, M66 `1rjdg8u6`), thrown before the loop begins, with
@@ -84,6 +98,13 @@ export interface WorkflowRunsRouterDeps {
    * root). Absent — no thread store — the detail lists none.
    */
   threadsOfRun?: (runPath: string) => Array<{ id: string; title: string | null; createdAt: string; pin: WorkflowStepPin }>;
+  /**
+   * 2.1.114 (`get-api-workflow-runs`, `get-api-workflow-runs-id`): the run's
+   * workflow thread on this machine — the one whose `workflow_run_pin.runPath`
+   * is the run's file path — or `null` when there is none. The only database
+   * read of the list. Absent — no thread store — no row carries `threadId`.
+   */
+  workflowThreadOf?: (runPath: string) => string | null;
 }
 
 /** The engine's refusals that are not a start's: an unreadable file or id is a failure of the server. */
@@ -102,6 +123,11 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
   const repoRootOf = (decl: WorkflowDeclaration | null): string | null =>
     decl ? deps.project.repoRootFor(decl.workflow.commitRepository) : null;
   /** The derived state; a run of a workflow the project does not have can hold no loop lock. */
+  /** `{ threadId }` when the run has a workflow thread on this machine, `{}` otherwise. */
+  const threadIdOf = (runId: string): { threadId?: string } => {
+    const threadId = deps.workflowThreadOf?.(workflowRunRelPath(runId)) ?? null;
+    return threadId ? { threadId } : {};
+  };
   const stateOf = (file: WorkflowRunFile, repoRoot: string | null): WorkflowRunState => {
     if (repoRoot) return workflowRunState(file, repoRoot);
     if (file.done) return 'done';
@@ -137,6 +163,7 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
           state: stateOf(file, repoRootOf(declOf(file))),
           committedSteps: steps.filter((s) => s.status === 'committed').length,
           totalSteps: steps.length,
+          ...threadIdOf(file.id),
         });
       }
       const runs = deps.runs ? await deps.runs() : [];
@@ -190,6 +217,7 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         ...file,
         steps: file.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(withSha) } : withSha(n))),
         state,
+        ...threadIdOf(file.id),
         threads,
       };
       if (state !== 'running') {
@@ -210,6 +238,22 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
     }
   });
 
+  router.post('/:id/stop', (req, res, next) => {
+    try {
+      const id = req.params.id!;
+      if (!isValidWorkflowRunId(id)) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const file = readWorkflowRunFile(deps.runsRoot, id);
+      if (!file) return refuse(res, 'WORKFLOW_RUN_NOT_FOUND', `Workflow run ${id} not found.`);
+      const repoRoot = repoRootOf(declOf(file));
+      // Only a loop running in this process holds the lock; without it nothing changes.
+      if (repoRoot) requestLoopRunStop(repoRoot, file.id);
+      const body: WorkflowRunStopResponse = { id: file.id, state: stateOf(file, repoRoot) };
+      res.json({ data: body });
+    } catch (err) {
+      handle(err, res, next);
+    }
+  });
+
   router.post('/', async (req, res, next) => {
     try {
       const request = startRequest(req.body);
@@ -223,7 +267,8 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       } catch {
         // The loop writes the file; a read racing its write says nothing about the order.
       }
-      const body: WorkflowRunStartResponse = { id: started.id, state };
+      // 2.1.114 (dto `workflow-run-started-response`): the workflow thread the start made sure of.
+      const body: WorkflowRunStartResponse = { id: started.id, threadId: started.threadId, state };
       res.status(202).json({ data: body });
     } catch (err) {
       handle(err, res, next);

@@ -562,6 +562,22 @@ export class ChatService {
   }
 
   /**
+   * M66 (`wkck84tf`, `666gobpq`): the workflow thread of a run on this machine —
+   * the row whose `workflow_run_pin.runPath` is `runPath`, found through the
+   * unique index on that expression — or `null` when there is none. The run file
+   * holds no thread id (`h1ln6guh`); this is how a resume finds its thread.
+   */
+  findWorkflowThreadByRunPath(runPath: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM chat_thread
+          WHERE thread_kind = 'workflow' AND json_extract(workflow_run_pin, '$.runPath') = ?`,
+      )
+      .get(runPath) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  /**
    * M05 (`2wvhusb1`): which of the two kinds of child thread a row is, told
    * apart by its marker — `banka` (`spawned_by_tool_use_id`) or
    * `workflow-subthread` (`workflow_step_pin`); `null` for a top-level thread
