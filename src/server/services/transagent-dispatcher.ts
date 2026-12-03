@@ -435,6 +435,8 @@ export class TransagentDispatcher {
    *      the user's conversation out of every list. Whose child it is does NOT
    *      matter — a banka born in another top-level thread of this spec can be
    *      continued; the new row gets the caller as its parent regardless.
+   *      2.1.114 (M05 `2wvhusb1`): the child row must be a banka by its marker —
+   *      a workflow sub-thread is refused the same way (`VALIDATION`).
    *   2. `contextType` equals the banka's (`VALIDATION`) — a continuation cannot
    *      switch the binding.
    *   3. the banka's brief / patch file still exists (`NOT_FOUND`). A dangling
@@ -458,6 +460,19 @@ export class TransagentDispatcher {
       throw new DomainError(
         'VALIDATION',
         `thread '${threadId}' is a top-level thread, not a banka — only a child thread can be continued`,
+      );
+    }
+    // M46 / M05 (`2wvhusb1`): a child row is a banka only by its marker
+    // (`spawned_by_tool_use_id`). A workflow sub-thread (`workflow_step_pin`) —
+    // or a row carrying neither or both markers — is no banka: its session
+    // belongs to a workflow step, not to a transagent call.
+    const childKind = this.deps.chatService.getChildThreadKind(threadId);
+    if (childKind !== 'banka') {
+      throw new DomainError(
+        'VALIDATION',
+        childKind === 'workflow-subthread'
+          ? `thread '${threadId}' is a workflow sub-thread, not a banka — only a banka can be continued`
+          : `thread '${threadId}' is not a banka — only a banka can be continued`,
       );
     }
 

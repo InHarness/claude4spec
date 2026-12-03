@@ -831,6 +831,12 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
     expect(threadCount()).toBe(before + 1);
     expect(threadId).not.toBe(banka);
     expect(turnInputs[0]?.thread.id).toBe(threadId);
+    // M05 (`2wvhusb1`): the banka continued is a banka by its marker, and so is
+    // the new row — a chain of continuations keeps passing the check.
+    expect(chat.getChildThreadKind(banka)).toBe('banka');
+    expect(chat.getChildThreadKind(threadId)).toBe('banka');
+    const { threadId: next } = await cont(caller, threadId);
+    expect(chat.getChildThreadKind(next)).toBe('banka');
   });
 
   it('[ac:ac-threadid-zwrocony-przez-kontynuacje-j] returns the id of the new row, never the input id', async () => {
@@ -1056,6 +1062,28 @@ describe('TransagentDispatcher — continuation founds a new row (0.2.111)', () 
       const topLevel = seedCaller();
       chat.setLastSessionId(topLevel, 'sess-user');
       await expectRefusal(() => cont(caller, topLevel), 'VALIDATION');
+    });
+
+    it('[ac:ac-wywolanie-runtransagent-z-threadid-po] INVALID_ARGS (VALIDATION) for a workflow sub-thread — refused before any row is written', async () => {
+      const caller = seedCaller();
+      const wf = chat.createThread('run', {
+        threadKind: 'workflow',
+        workflowRunPin: { runPath: 'runs/r1.json', workflow: 'plan-execution', input: {} },
+      });
+      const sub = chat.createThread('builder', {
+        contextType: 'chat',
+        parentThreadId: wf.id,
+        workflowStepPin: { runPath: 'runs/r1.json', role: 'builder' },
+      });
+      chat.setLastSessionId(sub.id, 'sess-step');
+      chat.setInitialArchitectureConfig(sub.id, SNAPSHOT as never);
+      expect(chat.getChildThreadKind(sub.id)).toBe('workflow-subthread');
+
+      await expectRefusal(() => cont(caller, sub.id), 'VALIDATION');
+      await expect(cont(caller, sub.id)).rejects.toThrow(/workflow sub-thread/);
+      // Not by a mismatched binding: the right contextType is refused all the same.
+      await expectRefusal(() => cont(caller, sub.id, { contextType: 'chat' }), 'VALIDATION');
+      expect(emitted.filter((e) => String(e.type).startsWith('transagent_'))).toEqual([]);
     });
 
     it('[ac:ac-contexttype-niezgodny-z-typem-konteks] INVALID_ARGS (VALIDATION) when contextType differs from the banka\'s', async () => {
