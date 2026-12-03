@@ -298,10 +298,10 @@ describe('run_remote (M55)', () => {
     expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
   });
 
-  it('ac-bez-parametru-timeout-zlecenie-nie-ni: without the timeout parameter the order carries no `timeoutMinutes`; a given value passes unchanged', async () => {
+  it('2.1.113: without the timeout parameter a plan-execution order carries the definition\'s `Limit czasu` (240); a given value passes unchanged', async () => {
     await run(fx.deps(), {});
-    expect(put().body).not.toHaveProperty('timeoutMinutes');
-    expect(Object.keys(put().body).sort()).toEqual(['agent', 'baseSha', 'home', 'input', 'repo']);
+    expect(put().body.timeoutMinutes).toBe(240);
+    expect(Object.keys(put().body).sort()).toEqual(['agent', 'baseSha', 'home', 'input', 'repo', 'timeoutMinutes']);
 
     stub.requests.length = 0;
     await run(fx.deps(), { timeoutMinutes: 45, notes: 'n', model: 'm' });
@@ -320,15 +320,19 @@ describe('run_remote (M55)', () => {
       await fx.pushAll('add specification project spec with brief b1.md');
     });
 
-    it('[ac:ac-zlecenie-runu-z-agentem-plan-executio-2] [ac:ac-bez-parametru-timeout-zlecenie-nie-ni] a plan-execution order without the timeout parameter carries no `timeoutMinutes` (an empty `Limit czasu`)', async () => {
+    // 2.1.113: ac-zlecenie-runu-z-agentem-plan-executio and -2 are deprecated — plan-execution is a command (v11, 240).
+    it('[section:qmdm7jz1] a plan-execution order without the timeout parameter carries `timeoutMinutes: 240`', async () => {
       await run(fx.deps(), { agent: 'plan-execution' });
       expect(put().body.agent).toMatchObject({ name: 'plan-execution' });
-      expect(put().body).not.toHaveProperty('timeoutMinutes');
+      expect(put().body.timeoutMinutes).toBe(240);
     });
 
-    it('[ac:ac-zlecenie-runu-z-agentem-plan-executio] a plan-execution order carries the definition\'s `content` in `agent`', async () => {
+    it('[ac:ac-definicja-plan-execution-ma-wersje-11] a plan-execution order carries `version` 11 and no `content` in `agent`', async () => {
       await run(fx.deps(), { agent: 'plan-execution' });
-      expect(put().body.agent).toEqual({ name: 'plan-execution', version: '10', content: PLAN_EXECUTION_AGENT.content });
+      const agent = put().body.agent as Record<string, unknown>;
+      expect(agent).toEqual({ name: 'plan-execution', version: '11' });
+      expect(Object.hasOwn(agent, 'content')).toBe(false);
+      expect(PLAN_EXECUTION_AGENT.version).toBe('11');
     });
 
     it('[ac:ac-zlecenie-runu-z-agentem-brief-impleme] a brief-implementation order without the timeout parameter carries `timeoutMinutes: 480`', async () => {
@@ -350,8 +354,8 @@ describe('run_remote (M55)', () => {
     });
 
     it('a command definition\'s own minimal c4s version is checked against the recipe', async () => {
-      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION }));
-      await fx.pushAll('recipe at the plan-execution minimum');
+      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: '2.1.108' }));
+      await fx.pushAll('recipe below the brief-implementation minimum');
       const err = await refusal(run(fx.deps(), { agent: 'brief-implementation', ...BRIEF }));
       expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
       expect(err.message).toMatch(/agent 'brief-implementation'/);
@@ -837,6 +841,12 @@ describe('run_remote (M55)', () => {
       version: PLAN_EXECUTION_AGENT.version,
       content: PLAN_EXECUTION_AGENT.content,
     });
+  });
+
+  it('[ac:ac-run-remote-z-wejsciem-prompt-bez-para] run_remote with a prompt and without the `agent` parameter orders the Run with the "prompt-execution" definition', async () => {
+    await run(fx.deps(), { prompt: 'Tidy the glossary.' });
+    expect(put().body.agent).toMatchObject({ name: 'prompt-execution' });
+    expect(put().body.input).toMatchObject({ kind: 'prompt' });
   });
 
   it('"plan-execution" replaces "shadow": an order naming the agent "shadow" is RUN_AGENT_NOT_FOUND, with no PUT', async () => {
@@ -1727,18 +1737,28 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('a continuation of a brief Run without `agent` (the default definition) ends with INVALID_ARGS before the push and the registry row', async () => {
+  it('2.1.113 (`c6n15wxj`): a continuation of a brief Run without `agent` takes the default of the inherited input kind, brief-implementation', async () => {
     await briefParent();
-    const publishBranch = vi.spyOn(fx.git, 'publishBranch');
-    const before = fx.rowsWithParent();
 
-    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' }));
+    await run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' });
 
-    expect(err.code).toBe('INVALID_ARGS');
-    expect(err.message).toMatch(/brief-implementation/);
-    expect(publishBranch).not.toHaveBeenCalled();
-    expect(fx.rowsWithParent()).toEqual(before);
-    expect(stub.requests).toHaveLength(0);
+    const { body } = put();
+    expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
+    expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
+    expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: 'yes' });
+  });
+
+  it('[ac:ac-kontynuacja-runu-z-wejsciem-plan-prze] a continuation of a plan Run without `agent` runs plan-execution, inherits the plan input and carries the answer as the instruction', async () => {
+    await parentWithResult();
+    const answer = 'Keep the old endpoint.';
+
+    await run(fx.deps(), { fromRunId: PARENT, instruction: answer });
+
+    const { body } = put();
+    expect(body.agent).toEqual({ name: 'plan-execution', version: PLAN_EXECUTION_AGENT.version });
+    expect(body.input).toMatchObject({ kind: 'plan' });
+    // The runner hands a non-empty answer to `--resume <id> --answer`; the master passes it unchanged.
+    expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: answer });
   });
 
   it('a continuation of a plan Run with `agent: brief-implementation` ends with INVALID_ARGS before the push and the registry row', async () => {

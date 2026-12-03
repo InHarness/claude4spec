@@ -5,6 +5,7 @@ import { runsRouter, RUN_CANCEL_REST_STATUS, RUN_REMOTE_REST_STATUS } from './ru
 import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
 import { RUN_READ_ERROR_CODES, RUN_UNKNOWN_MESSAGE } from '../runs/run-read.js';
 import { BRIEF_IMPLEMENTATION_AGENT } from '../runs/brief-implementation-agent.js';
+import { PLAN_EXECUTION_AGENT } from '../runs/plan-execution-agent.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { deadUrl, git, host, makeRunRemoteFixture, RunsApiStub, write, type RunRemoteFixture } from '../../../tests/helpers/run-remote-fixture.js';
 
@@ -78,6 +79,40 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
     expect(await fx.upstreamTip()).toBe(before);
+  });
+
+  it('[ac:ac-post-api-runs-z-planem-zleca-run-z-ag] [entity:run-plan-request] a plan orders a Run with agent plan-execution whose project is the project of the route', async () => {
+    const res = await post({ planPath: 'p1.md', host: 'a' });
+    expect(res.status).toBe(201);
+    const data = (res.body as { data: Record<string, unknown> }).data;
+    expect(data.runId).toMatch(RUN_ID_PATTERN);
+    expect(stub.requests).toHaveLength(1);
+    const { body } = stub.requests[0]!;
+    expect(body.agent).toEqual({ name: 'plan-execution', version: PLAN_EXECUTION_AGENT.version });
+    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(body.timeoutMinutes).toBe(PLAN_EXECUTION_AGENT.timeoutMinutes);
+    expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, project_id: 'app', plan_path: 'p1.md' });
+  });
+
+  it('[ac:ac-post-api-runs-z-briefpath-i-planpath] [entity:run-plan-request] briefPath and planPath together, and a field outside RunPlanRequest, end with 400 INVALID_ARGS', async () => {
+    const both = await post({ ...BRIEF, planPath: 'p1.md' });
+    expect(both.status).toBe(400);
+    expect(both.body.error.code).toBe('INVALID_ARGS');
+    for (const extra of [{ prompt: 'x' }, { fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w' }, { agent: 'plan-execution' }, { projectId: 'app' }]) {
+      const res = await post({ planPath: 'p1.md', host: 'a', ...extra });
+      expect(res.status, JSON.stringify(extra)).toBe(400);
+      expect(res.body.error.code).toBe('INVALID_ARGS');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[entity:post-api-runs] a mount without the plan input refuses a plan with 400 INVALID_ARGS', async () => {
+    const briefOnly = express().use('/api/runs', runsRouter(fx.deps(), undefined, { brief: true, plan: false }));
+    const res = await request(briefOnly).post('/api/runs').send({ planPath: 'p1.md', host: 'a' });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_ARGS');
+    expect(stub.requests).toHaveLength(0);
   });
 
   it('[ac:ac-post-api-runs-z-polem-fromrunid-koncz] [entity:post-api-runs] a body with `fromRunId` (a continuation of a brief Run) ends with 400 INVALID_ARGS — the route takes only a first order', async () => {

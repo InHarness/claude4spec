@@ -1,5 +1,5 @@
 import { apiFetch, unwrap } from './api-core.js';
-import type { RunBriefRequest, RunCancelResponse, RunStartedResponse } from '../../shared/runs.js';
+import type { RunBriefRequest, RunCancelResponse, RunPlanRequest, RunStartedResponse } from '../../shared/runs.js';
 
 /**
  * 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`; M65 L5 `4e4yjrq8` „Okna”) —
@@ -15,6 +15,21 @@ export const runsApi = {
    * operation's code and its English message.
    */
   async startBrief(body: RunBriefRequest): Promise<RunStartedResponse> {
+    return unwrap<RunStartedResponse>(
+      await apiFetch('/api/runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+  },
+
+  /**
+   * 2.1.113 (dto `run-plan-request`) — the order of a Run executing a plan of the
+   * current project, from the window where the workflow engine starts; the agent
+   * is `plan-execution`. Same answer and refusals as {@link startBrief}.
+   */
+  async startPlan(body: RunPlanRequest): Promise<RunStartedResponse> {
     return unwrap<RunStartedResponse>(
       await apiFetch('/api/runs', {
         method: 'POST',

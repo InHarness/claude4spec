@@ -185,6 +185,7 @@ import { runLocalConsentOf, runPlansFromService, type RunRemoteDeps, type RunRem
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
 import { getRunState, type RunReadDeps, type RunReadProject } from '../runs/run-read.js';
 import { listImplementationRuns, type ImplementationRunState } from '../runs/implementation-runs.js';
+import { listWorkflowInputRuns, type WorkflowInputRunState } from '../runs/workflow-input-runs.js';
 import { remoteRunRegistry } from '../runs/remote-run-registry.js';
 import { openWorkspaceDb } from '../db/workspace-db.js';
 import {
@@ -2296,14 +2297,20 @@ async function buildInner(
   // `run_remote`, the brief input from the `Implement` window of a Codebase project (`code-root`).
   // 2.1.111 (endpoint `post-api-runs-run-id-cancel`): `/api/runs/:runId/cancel` — the REST channel
   // of `cancel_run` for a Run implementing a brief of this Codebase project.
-  if (mounted('M64') && runRemoteDeps) router.use('/runs', runsRouter(runRemoteDeps, runReadDeps));
+  // 2.1.113 (M55 `7afo6tc0`, dto `run-plan-request`): also the plan input, from the window where the
+  // workflow engine is started (M66 `k4f5501k`) — a project whose registry holds a root of the
+  // `workflow-runs` kind; the Run's project is this project.
+  const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry);
+  const runOrderInputs = { brief: mounted('M64'), plan: workflowRunsRootOfProject !== null };
+  if ((runOrderInputs.brief || runOrderInputs.plan) && runRemoteDeps) {
+    router.use('/runs', runsRouter(runRemoteDeps, runOrderInputs.brief ? runReadDeps : undefined, runOrderInputs));
+  }
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.103 (M65 `yll3aauz`, completes `implementation-data`): `/api/implementations`
   // — the module's own router, only where M65 is mounted (`code-write`).
   if (implementationLoop) router.use('/implementations', implementationsRouter(implementationLoop));
   // 2.1.113 (M66 `zr4pu38c`): `/api/workflow-runs` — the module's own router,
   // where the registry holds a root of the `workflow-runs` kind (resolved by kind).
-  const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry);
   if (workflowRunsRootOfProject) {
     const workflowProject: WorkflowStartProject = {
       projectId,
@@ -2321,11 +2328,38 @@ async function buildInner(
       // L17 runtime: the key's value in the project's config, read at start.
       readSetting: (key) => getPath(readConfig(cwd), key),
     };
+    // 2.1.113 (`get-api-workflow-runs`): the Runs with a workflow input of this project, read in
+    // process — the registry and the host's state, never the REST channel; finished ones kept.
+    const workflowInputRunFinalStates = new Map<string, WorkflowInputRunState>();
     router.use(
       '/workflow-runs',
       workflowRunsRouter({
         runsRoot: workflowRunsRootOfProject,
         project: workflowProject,
+        ...(runSources && runRemoteDeps
+          ? {
+              runs: () =>
+                listWorkflowInputRuns({
+                  projectId,
+                  workspace: liveWorkspaceRecord,
+                  registry: runRemoteDeps.registry,
+                  hosts: () => runSources.hosts(),
+                  read: (runId) =>
+                    getRunState(
+                      {
+                        workspace: liveWorkspaceRecord,
+                        git: gitService,
+                        projects: () => runSources.projects(),
+                        hosts: () => runSources.hosts(),
+                        registry: runRemoteDeps.registry,
+                      },
+                      { runId },
+                    ),
+                  finalStates: workflowInputRunFinalStates,
+                  log: (message, err) => console.warn(`[workflow] ${message}`, err ?? ''),
+                }),
+            }
+          : {}),
         start: (request) =>
           startWorkflowRun(workflowProject, request, {
             runTurn: (turn) => openThreadAndRunTurn(agentDeps, turn),

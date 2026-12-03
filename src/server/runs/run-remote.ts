@@ -13,7 +13,7 @@ import type { HomeProjectTrust } from '../workspace/types.js';
 import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-client.js';
 import { BRIEF_IMPLEMENTATION_AGENT } from './brief-implementation-agent.js';
 import {
-  DEFAULT_RUN_AGENT_NAME,
+  defaultRunAgentNameFor,
   RUN_AGENT_DEFINITIONS,
   findRunAgentDefinition,
   runRequestAgentOf,
@@ -26,8 +26,10 @@ import {
  * host and return before it finishes. The steps are `55a63udm`'s:
  *
  *  1. the selection of the agent definition (2.1.92): `agent` by its `name`,
- *     else the built-in default `plan-execution`; a name outside the
- *     package's definitions is `RUN_AGENT_NOT_FOUND`;
+ *     else (2.1.113, `c6n15wxj`) the default of the input kind — `plan` →
+ *     `plan-execution`, `prompt` → `prompt-execution`, `brief` →
+ *     `brief-implementation`; a name outside the package's definitions is
+ *     `RUN_AGENT_NOT_FOUND`;
  *  2. host selection (`hcdxxeja`);
  *  3. 2.1.109: the push of the current branch, for every input — 2.1.111: for a
  *     plan and a brief by M28 `publishFile` (a commit of the plan or brief
@@ -720,6 +722,8 @@ function selectContinuationHost(hosts: RunRemoteHost[], requested: string | unde
 
 /** What both orders share once their own steps are done: the host, the base, the input. */
 interface PreparedOrder {
+  /** 2.1.113: the definition a continuation selected by its parent's input kind (absent for a fresh order). */
+  agent?: RunAgentDefinition;
   host: RunRemoteHost;
   repoUrl: string;
   baseSha: string;
@@ -765,10 +769,18 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     );
   }
   // Step 1 (2.1.92): the definition — for a continuation too, never the parent's — before any registry row.
-  const agentName = input.agent ?? (briefInput ? BRIEF_IMPLEMENTATION_AGENT.name : DEFAULT_RUN_AGENT_NAME);
+  // 2.1.113 (`c6n15wxj`): without `agent` the default depends on the input kind — `plan` →
+  // `plan-execution`, `prompt` → `prompt-execution`, `brief` → `brief-implementation`; a
+  // continuation takes the default for the kind of its parent's input, so it is resolved once the
+  // parent is recognized (`prepareContinuation`). An explicit name is checked here, first.
   const agents = deps.agents ?? RUN_AGENT_DEFINITIONS;
-  const agent = findRunAgentDefinition(agentName, agents);
-  if (!agent) fail('RUN_AGENT_NOT_FOUND', `no agent definition named '${agentName}'`, `known: ${Object.keys(agents).join(', ')}`);
+  const resolveAgent = (agentName: string): RunAgentDefinition =>
+    findRunAgentDefinition(agentName, agents) ??
+    fail('RUN_AGENT_NOT_FOUND', `no agent definition named '${agentName}'`, `known: ${Object.keys(agents).join(', ')}`);
+  let agent: RunAgentDefinition | null = input.agent !== undefined ? resolveAgent(input.agent) : null;
+  if (agent === null && input.fromRunId === undefined) {
+    agent = resolveAgent(defaultRunAgentNameFor(briefInput ? 'brief' : input.prompt !== undefined ? 'prompt' : 'plan'));
+  }
 
   // Conditions (`e9ce6072`).
   const repo = await deps.git.probeRepo();
@@ -787,8 +799,9 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 
   const order =
     input.fromRunId !== undefined
-      ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId, agent!.name)
+      ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId, agent, resolveAgent)
       : await prepareOrder(deps, input, home!, rootPath, workspace.name);
+  agent = order.agent ?? agent;
 
   // The definition's version against the recipe at the base sha (`kcxoa7qg`).
   const recipeAbs = path.join(homeAbs, ENVIRONMENT_RECIPE_PATH);
@@ -1030,7 +1043,8 @@ async function prepareContinuation(
   repo: GitRepoRoot,
   homeAbs: string,
   parentRunId: string,
-  agentName: string,
+  requested: RunAgentDefinition | null,
+  resolveAgent: (agentName: string) => RunAgentDefinition,
 ): Promise<PreparedOrder> {
   // 1. A fetch that fails (busy, network, no upstream) is no refusal (2.1.69):
   // the parent is recognized from the local refs, as `get_run` reads them.
@@ -1042,17 +1056,20 @@ async function prepareContinuation(
   }
   // 2–3. The parent and the base sha.
   const parent = await recognizeParent(deps, repo, homeAbs, parentRunId);
+  // 2.1.113 (`c6n15wxj`, `1ebjftvg`): without `agent`, the default for the input kind inherited from
+  // the parent (`plan` → `plan-execution`, `brief` → `brief-implementation`); the definition's name
+  // itself is never inherited nor read from the parent's record.
+  const agent = requested ?? resolveAgent(defaultRunAgentNameFor(parent.input.kind));
+  const agentName = agent.name;
   // The selected definition against the parent's input kind, before the push and the registry row:
   // a brief is run by `brief-implementation` alone (`ffb3rhrs`), a plan by any other definition.
-  // The definition is never inherited from the parent (2.1.92), so a brief parent without an
-  // explicit `agent` is refused with the hint to pass it.
   const briefParent = parent.input.kind === 'brief';
   const briefAgent = agentName === BRIEF_IMPLEMENTATION_AGENT.name;
   if (briefParent && !briefAgent) {
     fail(
       'INVALID_ARGS',
       `Run '${parentRunId}' executed a brief — its continuation runs with agent '${BRIEF_IMPLEMENTATION_AGENT.name}', not '${agentName}'`,
-      `pass \`agent: '${BRIEF_IMPLEMENTATION_AGENT.name}'\``,
+      `omit \`agent\` or pass \`agent: '${BRIEF_IMPLEMENTATION_AGENT.name}'\``,
     );
   }
   if (!briefParent && briefAgent) {
@@ -1080,11 +1097,18 @@ async function prepareContinuation(
   if (!project) {
     fail('RUN_PROJECT_NOT_FOUND', `project '${projectId}' of the parent Run '${parentRunId}' is not in this workspace`);
   }
+  // 2.1.113 (`1ebjftvg`): for a parent of a command definition (a `brief` or a `plan` input) a
+  // non-empty instruction is the human's answer, which the process gets by the answer argument of its
+  // L21 section (`--resume <id> --answer`; the id from the parent's report); an empty one is a mere
+  // resume. The master passes it unchanged: whether the parent waits is the process's to judge — a
+  // parent without `waiting` and a non-empty instruction ends in the child with the process's refusal
+  // `ANSWER_NOT_EXPECTED`, i.e. the outcome `failed`, not with a refusal of this operation.
   const continuation: RunContinuation = { parentRunId, ...(input.instruction !== undefined ? { instruction: input.instruction } : {}) };
   if (parent.input.kind === 'brief') {
     // 2.1.109 (`1ebjftvg`): the kind, the specification project and the brief's path from the parent's
     // record; the instruction carries the human's answer (the process's answer argument). No plan read.
     return {
+      agent,
       host,
       repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
       baseSha: parent.tipSha,
@@ -1093,16 +1117,17 @@ async function prepareContinuation(
       continuation,
     };
   }
-  // 5. No publication: the plan is the parent's plan at the base sha. 2.1.101 (`fdu51xri`): the Run
-  // Agent commits from the plan file at most its field `applied` (M63 `6nyj9gs2`), so the content is
-  // the parent's and the plan may carry `applied: true` — no refusal: only its presence is checked.
-  // M55 itself never marks a plan (`1la4achf`): the flag arrives with the Run's shadow (M63 `41d3hcq3`).
+  // 5. No publication: the plan is read at the base sha (`0105vx9s`, 2.1.113) — with the changes of the
+  // plan the parent brought in (M56 `88o6tt2w`); it may carry `applied: true` — no refusal: only its
+  // presence is checked. M55 itself never marks a plan (`1la4achf`): the flag is set by the closing of
+  // the workflow `plan-execution` (M63 `hx4nlv5i`).
   const planAbs = path.join(project!.plansRoot, planPath);
   const inside = relativeInside(project!.plansRoot, planAbs) !== null;
   if (!inside || (await deps.git.showFile(parent.tipSha, planAbs, repo)) === null) {
     fail('PLAN_NOT_FOUND', `plan '${planPath}' of project '${projectId}' is not in the parent's result (${parent.tipSha})`);
   }
   return {
+    agent,
     host,
     repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
     baseSha: parent.tipSha,

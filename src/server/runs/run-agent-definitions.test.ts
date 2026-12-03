@@ -89,9 +89,9 @@ describe('brief-implementation (M65 L21)', () => {
     expect(Object.keys(BRIEF_IMPLEMENTATION_AGENT).sort()).toEqual(['inputKind', 'minC4sVersion', 'name', 'process', 'timeoutMinutes', 'version']);
   });
 
-  it('needs a c4s at least as new as the plan-execution wrapper (checks and `--handoff` came later)', () => {
+  it('needs a c4s newer than the prompt-execution wrapper (checks and `--handoff` came later)', () => {
     expect(BRIEF_IMPLEMENTATION_AGENT.minC4sVersion).toBe(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION);
-    expect(compareVersions(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION, PLAN_EXECUTION_AGENT.minC4sVersion)).toBeGreaterThan(0);
+    expect(compareVersions(BRIEF_IMPLEMENTATION_MIN_C4S_VERSION, PROMPT_EXECUTION_AGENT.minC4sVersion)).toBeGreaterThan(0);
   });
 
   it('`Wejście`: the same command as locally — `c4s implement <brief> --spec-project <id> --wait --handoff <plik>`', () => {
@@ -122,8 +122,19 @@ describe('brief-implementation (M65 L21)', () => {
 
 /** M55 `c6n15wxj` and `arzrwkiq` (2.1.109) — the order's `agent` and `timeoutMinutes` from the definition. */
 describe('the order from the definition (M55)', () => {
-  it('[ac:ac-zlecenie-runu-z-agentem-plan-executio] a plan-execution order carries the definition\'s `content` in `agent`', () => {
-    expect(runRequestAgentOf(PLAN_EXECUTION_AGENT)).toEqual({ name: 'plan-execution', version: '10', content: PLAN_EXECUTION_AGENT.content });
+  // 2.1.113: ac-zlecenie-runu-z-agentem-plan-executio is deprecated — plan-execution is a command (v11).
+  it('a wrapper\'s order (prompt-execution) carries the definition\'s `content` in `agent`', () => {
+    expect(runRequestAgentOf(PROMPT_EXECUTION_AGENT)).toEqual({
+      name: 'prompt-execution',
+      version: PROMPT_EXECUTION_AGENT.version,
+      content: PROMPT_EXECUTION_AGENT.content,
+    });
+  });
+
+  it('[ac:ac-definicja-plan-execution-ma-wersje-11] a plan-execution order carries `name` and `version` 11 and no `content`', () => {
+    const agent = runRequestAgentOf(PLAN_EXECUTION_AGENT);
+    expect(agent).toEqual({ name: 'plan-execution', version: '11' });
+    expect(Object.hasOwn(agent, 'content')).toBe(false);
   });
 
   it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] a command\'s order carries no `content` in `agent`', () => {
@@ -136,9 +147,14 @@ describe('the order from the definition (M55)', () => {
     expect(runTimeoutMinutesOf(BRIEF_IMPLEMENTATION_AGENT, undefined)).toBe(480);
   });
 
-  it('[ac:ac-zlecenie-runu-z-agentem-plan-executio-2] [ac:ac-bez-parametru-timeout-zlecenie-nie-ni] without a timeout a definition with an empty cell gives none', () => {
-    expect(PLAN_EXECUTION_AGENT.timeoutMinutes).toBeUndefined();
-    expect(runTimeoutMinutesOf(PLAN_EXECUTION_AGENT, undefined)).toBeUndefined();
+  // 2.1.113: ac-zlecenie-runu-z-agentem-plan-executio-2 is deprecated — plan-execution has a 240-minute limit.
+  it('[ac:ac-bez-parametru-timeout-zlecenie-nie-ni] without a timeout a definition with an empty cell (prompt-execution) gives none', () => {
+    expect(PROMPT_EXECUTION_AGENT.timeoutMinutes).toBeUndefined();
+    expect(runTimeoutMinutesOf(PROMPT_EXECUTION_AGENT, undefined)).toBeUndefined();
+  });
+
+  it('[section:qmdm7jz1] without a timeout a plan-execution order carries `timeoutMinutes: 240`', () => {
+    expect(runTimeoutMinutesOf(PLAN_EXECUTION_AGENT, undefined)).toBe(240);
   });
 
   it('a given timeout passes unchanged, whatever the definition\'s limit', () => {

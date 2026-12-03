@@ -7,9 +7,10 @@ import { BRIEF_IMPLEMENTATION_AGENT } from './brief-implementation-agent.js';
  * `nosqcr6z`, `c6n15wxj`, `0e8792bl`) — the mechanics of a Run agent definition: its shape, its
  * selection by `run_remote` and the rules of its version. The definitions themselves belong to the
  * modules of the processes they run, declared in each module's L21 section (L21 `vw55icri`): today
- * M63 "Plan Execution Agent" (`plan-execution-agent.ts`, the wrapper `plan-execution`), M67 "Prompt
- * Run Agent" (`prompt-execution-agent.ts`, the wrapper `prompt-execution`, 2.1.113) and M65 "Brief
- * Implementation" (`brief-implementation-agent.ts`, the command `brief-implementation`). M55 only
+ * M63 "Plan Execution" (`plan-execution-agent.ts`, the command `plan-execution`, 2.1.113 — a wrapper
+ * until version `10`), M67 "Prompt Run Agent" (`prompt-execution-agent.ts`, the wrapper
+ * `prompt-execution`, 2.1.113) and M65 "Brief Implementation" (`brief-implementation-agent.ts`, the
+ * command `brief-implementation`). M55 only
  * reads them; it keeps no resource of its own that outlives a call.
  *
  * A definition says what a Run starts: a model wrapper (`owijka`) or a c4s process command
@@ -106,8 +107,27 @@ export interface RunAgentCommandDefinition extends RunAgentDefinitionBase {
 
 export type RunAgentDefinition = RunAgentWrapperDefinition | RunAgentCommandDefinition;
 
-/** Name of the built-in default definition (`run_remote` without `agent`). */
+/** Name of the built-in default definition of the `plan` input (`run_remote` without `agent`). */
 export const DEFAULT_RUN_AGENT_NAME = 'plan-execution';
+
+/** The kinds of a Run's input (`c4s-runner` dto `run-request`, field `input.kind`). */
+export type RunInputKind = 'plan' | 'prompt' | 'brief';
+
+/**
+ * 2.1.113 (M55 `c6n15wxj`): the default definition by the kind of the Run's input — `plan` →
+ * `plan-execution` (M63), `prompt` → `prompt-execution` (M67), `brief` → `brief-implementation`
+ * (M65). A continuation takes the default for the input kind inherited from its parent.
+ */
+export const DEFAULT_RUN_AGENT_BY_INPUT: Readonly<Record<RunInputKind, string>> = Object.freeze({
+  plan: PLAN_EXECUTION_AGENT.name,
+  prompt: PROMPT_EXECUTION_AGENT.name,
+  brief: BRIEF_IMPLEMENTATION_AGENT.name,
+});
+
+/** The name of the default definition for an input of `kind`. */
+export function defaultRunAgentNameFor(kind: RunInputKind): string {
+  return DEFAULT_RUN_AGENT_BY_INPUT[kind];
+}
 
 /** The definitions by name; a duplicate name is a package error, thrown at import. */
 export function runAgentDefinitionsOf(definitions: readonly RunAgentDefinition[]): Readonly<Record<string, RunAgentDefinition>> {

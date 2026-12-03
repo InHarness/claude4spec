@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { DEFAULT_RUN_AGENT_NAME } from './run-agent-definitions.js';
 
 /**
  * mcp-tool `run-tools-run-remote` — the wire contract of `run_remote`: its
@@ -9,7 +8,9 @@ import { DEFAULT_RUN_AGENT_NAME } from './run-agent-definitions.js';
  * continuation of an earlier Run (M55 `fdu51xri`). Shared by the catalog row (`core-operations.ts`) and the
  * `run-tools` server. 2.1.109 (`7afo6tc0`): the agent's channel takes no `brief` input — a new Run
  * with a brief comes only over REST (`RunBriefRequest`) — and `agent: brief-implementation` without
- * `fromRunId` is refused by the operation with `INVALID_ARGS`.
+ * `fromRunId` is refused by the operation with `INVALID_ARGS`. 2.1.113 (M55 `c6n15wxj`): `agent` has no
+ * fixed default any more — omitted, the operation takes the default of the input kind (`plan` →
+ * `plan-execution`, `prompt` → `prompt-execution`; for a continuation, the kind of the parent's input).
  */
 export const RUN_REMOTE_INPUT_SCHEMA = {
   planPath: z
@@ -35,7 +36,7 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
     .string()
     .optional()
     .describe("What the continuation should do beyond the parent's plan. Only with `fromRunId`."),
-  agent: z.string().default(DEFAULT_RUN_AGENT_NAME).describe('Name of a built-in agent definition the Run executes.'),
+  agent: z.string().optional().describe('Name of a built-in agent definition the Run executes.'),
   host: z
     .string()
     .optional()

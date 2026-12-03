@@ -1,0 +1,83 @@
+import type { RemoteRunPlanRow, RemoteRunRegistry } from './remote-run-registry.js';
+import type { RunRemoteHost } from './run-remote.js';
+import { WORKFLOW_INPUT_RUN_STATE_UNKNOWN, type WorkflowInputRunRow } from '../../shared/workflow-runs.js';
+
+/** The state of one Run as the list carries it. */
+export interface WorkflowInputRunState {
+  state: string;
+  outcome?: string;
+}
+
+/** A Run in this state never moves again, so its state is not read again. */
+const FINAL_STATES: readonly string[] = ['finished'];
+
+/**
+ * 2.1.113 — endpoint `get-api-workflow-runs`: the Runs whose input is a
+ * workflow input of this project, as `runs` next to the run files. Today the
+ * workflow input of a Run is a `plan` (the workflow `plan-execution`, M63), so
+ * the rows are the registry's rows with a plan path whose project is this one
+ * (M55 `gsw1z1h3`), read in process. The state of each Run comes from the
+ * in-process read of the Run (`getRunState` of run-read.ts — the host, never
+ * the REST channel); a Run whose host does not answer is listed with the state
+ * {@link WORKFLOW_INPUT_RUN_STATE_UNKNOWN}, never a refusal of the list.
+ */
+export interface WorkflowInputRunsDeps {
+  /** The project whose Runs are listed (the registry's `project_id`). */
+  projectId: string;
+  /** The workspace of this process; without a home there is no workspace DB, so no Runs. */
+  workspace(): { home?: string };
+  /** The Runs registry (workspace DB). */
+  registry(): RemoteRunRegistry;
+  /** Every runner host of the workspace (M54 `43dazlrg`), read per call. */
+  hosts(): Pick<RunRemoteHost, 'id' | 'name' | 'hostId'>[];
+  /** The in-process read of one Run's state; it throws when the Run cannot be read. */
+  read(runId: string): Promise<WorkflowInputRunState>;
+  /** The states of Runs already seen finished, kept across list reads. */
+  finalStates?: Map<string, WorkflowInputRunState>;
+  /** Where a failed read is reported; the list goes on. */
+  log?: (message: string, err?: unknown) => void;
+}
+
+export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promise<WorkflowInputRunRow[]> {
+  if (deps.workspace().home === undefined) return [];
+  let rows: RemoteRunPlanRow[];
+  try {
+    rows = deps.registry().listPlanRuns(deps.projectId);
+  } catch (err) {
+    // The registry cannot be opened: the run files are still listed.
+    deps.log?.('the Runs registry cannot be read — the list carries no Runs', err);
+    return [];
+  }
+  if (rows.length === 0) return [];
+  const hosts = deps.hosts();
+  const finalStates = deps.finalStates;
+  return Promise.all(
+    rows.map(async (row): Promise<WorkflowInputRunRow> => {
+      const host = hosts.find((h) => h.hostId === row.hostId);
+      const out: WorkflowInputRunRow = {
+        runId: row.runId,
+        input: { kind: 'plan', projectId: row.projectId, path: row.planPath },
+        host: { hostId: row.hostId, id: host?.id ?? null, name: host?.name ?? null },
+        state: WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
+        createdAt: row.createdAt,
+      };
+      const known = finalStates?.get(row.runId);
+      if (known) {
+        out.state = known.state;
+        if (typeof known.outcome === 'string') out.outcome = known.outcome;
+        return out;
+      }
+      try {
+        const view = await deps.read(row.runId);
+        out.state = view.state;
+        if (typeof view.outcome === 'string') out.outcome = view.outcome;
+        if (finalStates && FINAL_STATES.includes(view.state)) {
+          finalStates.set(row.runId, typeof view.outcome === 'string' ? { state: view.state, outcome: view.outcome } : { state: view.state });
+        }
+      } catch (err) {
+        deps.log?.(`Run ${row.runId} cannot be read — listed with the state '${WORKFLOW_INPUT_RUN_STATE_UNKNOWN}'`, err);
+      }
+      return out;
+    }),
+  );
+}

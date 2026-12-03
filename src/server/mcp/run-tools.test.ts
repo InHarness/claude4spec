@@ -113,7 +113,7 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     fx.dispose();
   });
 
-  it('[entity:run-tools-run-remote] lists run_remote with the record\'s name, description, parameters (all optional, `agent` defaulting to "plan-execution") and openWorldHint alone; master-computed fields are not parameters', async () => {
+  it('[entity:run-tools-run-remote] lists run_remote with the record\'s name, description, parameters (all optional; 2.1.113: `agent` without a fixed default — the operation takes the default of the input kind) and openWorldHint alone; master-computed fields are not parameters', async () => {
     const { client, server } = await connectTo(fx.deps(), fx.readDeps())();
     expect(server.tools.map((t) => t.name)).toEqual(['run_remote', 'get_run', 'cancel_run']);
     expectToolMatchesToolRecord(server.tools[0], RUN_TOOL_RECORDS['run-tools-run-remote']!);
@@ -121,7 +121,7 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     expect(listed.map((t) => t.name)).toEqual(['run_remote', 'get_run', 'cancel_run']);
     expect(listed[0]!.annotations).toEqual({ openWorldHint: true });
     const props = listed[0]!.inputSchema.properties as Record<string, { default?: unknown }>;
-    expect(props.agent?.default).toBe('plan-execution');
+    expect(props.agent?.default).toBeUndefined();
     for (const computed of ['repo', 'home', 'baseSha']) expect(props).not.toHaveProperty(computed);
     // `projectId` is a parameter, but optional: the master computes it when it is not given.
     expect(props).toHaveProperty('projectId');

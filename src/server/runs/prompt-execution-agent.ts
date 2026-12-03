@@ -35,7 +35,7 @@ import type { RunAgentWrapperDefinition } from './run-agent-definitions.js';
  * implements.
  *
  * ASSUMPTION:dev-6707 — the first c4s release carrying the registry commands is numbered 2.1.67
- * (the same assumption as `PLAN_EXECUTION_MIN_C4S_VERSION`).
+ * (the assumption the wrapper `plan-execution` carried until its version `10`).
  */
 export const PROMPT_EXECUTION_MIN_C4S_VERSION = '2.1.67';
 

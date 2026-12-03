@@ -7,8 +7,10 @@
 /**
  * dto `run-brief-request`. The Run's project is the Codebase project of the
  * route's prefix and the agent is fixed (`brief-implementation`), so neither is
- * a field. A field outside this list — another input's field (`planPath`,
- * `prompt`, `fromRunId`, `agent`) included — is refused with `INVALID_ARGS`.
+ * a field. 2.1.113: a body with `planPath` is an order of a plan
+ * (`RunPlanRequest`); `briefPath` and `planPath` together, and a field outside
+ * this list (`prompt`, `fromRunId`, `agent` included), are refused with
+ * `INVALID_ARGS`.
  */
 export interface RunBriefRequest {
   /** `id` of the specification project of `workspace.json` holding the brief. */
@@ -23,6 +25,26 @@ export interface RunBriefRequest {
 
 /** The fields `RunBriefRequest` admits — anything else is `INVALID_ARGS`. */
 export const RUN_BRIEF_REQUEST_FIELDS = ['specProjectId', 'briefPath', 'host', 'timeoutMinutes'] as const;
+
+/**
+ * 2.1.113 — dto `run-plan-request`: an order of a Run executing a plan, from the
+ * window where the workflow engine is started (M66 `k4f5501k`). The Run's project
+ * is the project of the route's prefix and the agent follows from the input kind
+ * (`plan-execution`), so neither is a field. A field outside this list —
+ * `briefPath`, `prompt`, `fromRunId`, `agent` included — is refused with
+ * `INVALID_ARGS`; a body with `briefPath` and `planPath` together as well.
+ */
+export interface RunPlanRequest {
+  /** The plan's path, relative to the plans directory of the route's project. */
+  planPath: string;
+  /** Local id of the runner host chosen in the window; the window always names it. */
+  host: string;
+  /** The Run's time limit in minutes; omitted, the agent definition's limit. */
+  timeoutMinutes?: number;
+}
+
+/** The fields `RunPlanRequest` admits — anything else is `INVALID_ARGS`. */
+export const RUN_PLAN_REQUEST_FIELDS = ['planPath', 'host', 'timeoutMinutes'] as const;
 
 /**
  * dto `run-started-response` — back when the host accepted the order, or when a

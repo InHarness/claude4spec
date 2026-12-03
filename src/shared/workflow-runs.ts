@@ -217,10 +217,34 @@ export interface WorkflowRunListRow {
   totalSteps: number;
 }
 
+/** 2.1.113: the state of a Run whose host did not answer (`get-api-workflow-runs`) — not a refusal of the list. */
+export const WORKFLOW_INPUT_RUN_STATE_UNKNOWN = 'unknown';
+
+/**
+ * 2.1.113 (endpoint `get-api-workflow-runs`): a Run whose input is a workflow
+ * input of this project, from the Runs registry read in process; its state from
+ * the in-process read of the Run (`get_run`, no REST channel).
+ * ASSUMPTION:workflow-input-run-row — the record names the content (`runId`,
+ * the input, the host, the state), not the field names; they follow the Runs
+ * of the implementation list.
+ */
+export interface WorkflowInputRunRow {
+  runId: string;
+  input: WorkflowRunInput;
+  /** The registry's `hostId` and, when a host record has it, its local id and name. */
+  host: { hostId: string; id: string | null; name: string | null };
+  /** The runner's state, verbatim; {@link WORKFLOW_INPUT_RUN_STATE_UNKNOWN} when the host did not answer. */
+  state: string;
+  outcome?: string;
+  createdAt: string;
+}
+
 /** The body of `GET /api/workflow-runs`. */
 export interface WorkflowRunsListResponse {
   data: WorkflowRunListRow[];
   total: number;
+  /** 2.1.113: the Runs ordered with a workflow input of this project, newest first; empty without a Runs registry. */
+  runs: WorkflowInputRunRow[];
 }
 
 /** The report of a run that is not running, in the runner's handoff shape plus its outcome (M66 `6eai970x`). */

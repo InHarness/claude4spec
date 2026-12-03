@@ -28,8 +28,8 @@
  *
  * Who reads it: the author of a Run agent definition, who copies it into the
  * content of EVERY definition BY NAME (M55, `run-agent-definitions.ts`; today
- * the wrappers M63 `plan-execution-agent.ts` and M67 `prompt-execution-agent.ts`); a change of its membership raises every
- * definition's `version`. The agent in the container does not read the catalog.
+ * the wrapper M67 `prompt-execution-agent.ts`; since 2.1.113 M63 `plan-execution` is a command with
+ * no content); a change of its membership raises every wrapper's `version`. The agent in the container does not read the catalog.
  */
 
 /** The premises of M43 `rp99fpc1`, one of which a tagged row meets. */

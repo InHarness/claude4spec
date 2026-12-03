@@ -7,6 +7,7 @@ import {
   WORKFLOW_REFUSALS,
   type WorkflowRunDetail,
   type WorkflowRunDetailStep,
+  type WorkflowInputRunRow,
   type WorkflowRunFile,
   type WorkflowRunInput,
   type WorkflowRunListRow,
@@ -39,7 +40,10 @@ import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStar
  *  - `GET /` (`get-api-workflow-runs`) — the run files of the root, read from
  *    the working tree, each with its derived `state` (file + loop lock) and its
  *    step counts. No database. The layer's window (`limit`/`offset`, 50, max 200).
- *    The Runs ordered with a workflow input are not listed here yet.
+ *    2.1.113: next to the rows, `runs` — the Runs whose input is a workflow
+ *    input of this project, from the Runs registry with their state from the
+ *    host (`deps.runs`); a host that does not answer gives a Run with the
+ *    unknown state, never a refusal of the list.
  *  - `GET /:id` (`get-api-workflow-runs-id`) — the file, its `state`, for every
  *    `committed` step the SHA of its commit found by the trailers
  *    `C4s-Workflow-Run` + `C4s-Step` (the file holds no SHA), and, when the run
@@ -65,6 +69,11 @@ export interface WorkflowRunsRouterDeps {
   registry?: ReadonlyMap<string, WorkflowDeclaration>;
   /** The loop's process memory (the error an interrupted run stopped on); the engine's by default. */
   memory?: WorkflowLoopMemory;
+  /**
+   * 2.1.113 (`get-api-workflow-runs`): the Runs ordered with a workflow input of this project, read
+   * in process (registry + the host's state). Absent — no Runs on this machine — the list has none.
+   */
+  runs?: () => Promise<WorkflowInputRunRow[]>;
 }
 
 /** The engine's refusals that are not a start's: an unreadable file or id is a failure of the server. */
@@ -120,7 +129,8 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
           totalSteps: steps.length,
         });
       }
-      const body: WorkflowRunsListResponse = { data: rows.slice(offset, offset + limit), total: rows.length };
+      const runs = deps.runs ? await deps.runs() : [];
+      const body: WorkflowRunsListResponse = { data: rows.slice(offset, offset + limit), total: rows.length, runs };
       res.json(body);
     } catch (err) {
       handle(err, res, next);

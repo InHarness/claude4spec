@@ -66,6 +66,24 @@ export interface RemoteRunRegistry {
    * `projectId`, newest first.
    */
   listBriefRuns(projectId: string): RemoteRunRow[];
+  /**
+   * 2.1.113 (endpoint `get-api-workflow-runs`): the rows of the Runs ordered
+   * with a `plan` input (`plan_path` set) whose project is `projectId` — the
+   * Runs whose input is a workflow input of that project — newest first.
+   */
+  listPlanRuns(projectId: string): RemoteRunPlanRow[];
+}
+
+/** 2.1.113: a registry row of a Run with a `plan` input. */
+export interface RemoteRunPlanRow {
+  runId: string;
+  hostId: string;
+  parentRunId: string | null;
+  /** The Run's project (`workspace.json` `id`). */
+  projectId: string;
+  /** The input plan's path, relative to the plans directory of `projectId`. */
+  planPath: string;
+  createdAt: string;
 }
 
 /** NULL for absent and for `''` — the registry never stores an empty string. */
@@ -156,6 +174,30 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
         parentRunId: row.parent_run_id,
         briefProjectId: row.brief_project_id,
         briefPath: row.brief_path,
+        createdAt: row.created_at,
+      }));
+    },
+    listPlanRuns(projectId) {
+      const rows = db()
+        .prepare(
+          `SELECT run_id, host_id, parent_run_id, project_id, plan_path, created_at FROM remote_run
+           WHERE project_id = ? AND plan_path IS NOT NULL
+           ORDER BY created_at DESC, run_id DESC`,
+        )
+        .all(projectId) as {
+        run_id: string;
+        host_id: string;
+        parent_run_id: string | null;
+        project_id: string;
+        plan_path: string;
+        created_at: string;
+      }[];
+      return rows.map((row) => ({
+        runId: row.run_id,
+        hostId: row.host_id,
+        parentRunId: row.parent_run_id,
+        projectId: row.project_id,
+        planPath: row.plan_path,
         createdAt: row.created_at,
       }));
     },

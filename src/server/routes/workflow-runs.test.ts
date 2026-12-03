@@ -129,6 +129,32 @@ describe('GET /api/workflow-runs', () => {
     expect(res.body.data[0]).toMatchObject({ workflow: 'demo-flow', committedSteps: 0, totalSteps: 0 });
   });
 
+  it('[entity:get-api-workflow-runs] carries `runs`: empty without a Runs source, else the Runs with a workflow input of the project', async () => {
+    expect((await request(app()).get('/api/workflow-runs')).body.runs).toEqual([]);
+    const row = {
+      runId: '01jb3k9x7q2m4n5p6r8s0t1v2w',
+      input: { kind: 'plan', projectId: 'spec', path: 'p.md' },
+      host: { hostId: 'h_a', id: 'a', name: 'name-a' },
+      state: 'unknown',
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const withRuns = express().use(
+      '/api/workflow-runs',
+      workflowRunsRouter({
+        runsRoot,
+        project: { capabilities: { has: () => true }, repoRootFor: () => null },
+        registry: new Map(),
+        start: async () => {
+          throw new Error('not used');
+        },
+        runs: async () => [row],
+      }),
+    );
+    const res = await request(withRuns).get('/api/workflow-runs');
+    expect(res.status).toBe(200);
+    expect(res.body.runs).toEqual([row]);
+  });
+
   it('refuses a bad window with 400', async () => {
     expect((await request(app()).get('/api/workflow-runs').query({ limit: '0' })).status).toBe(400);
   });
