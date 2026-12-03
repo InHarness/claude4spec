@@ -318,18 +318,9 @@ export type ModalMap = {
     result: true;
   };
   /**
-   * 2.1.103 (M65 L5 `4e4yjrq8` „Okna”) — the answer to an implementation's
-   * `waiting`, opened from the implementation page. Payload `{ id, reason,
-   * question }`; the result is the answer the person wrote. The page sends
-   * the resume `{ id, answer }` itself.
-   */
-  'implementation-answer': {
-    props: { id: string; reason: string; question: string };
-    result: { answer: string };
-  };
-  /**
    * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — where a workflow run starts, opened by
-   * a workflow module's action at the screen of its input (M63 `Apply plan`)
+   * a workflow module's action at the screen of its input (M63 `Apply plan`;
+   * 2.1.115: M65 `Implement` at a brief, workflow `brief-implementation`)
    * when the workspace has a runner host whose status is `connected`. Payload
    * `{ workflow, input }`. The result is `Locally` (the action then starts the
    * run itself through `POST /api/workflow-runs`) or the Run the window already
@@ -337,17 +328,6 @@ export type ModalMap = {
    */
   'workflow-run-place': {
     props: { workflow: string; input: WorkflowRunInput };
-    result: { place: 'local' } | { place: 'run'; run: RunStartedResponse };
-  };
-  /**
-   * 2.1.109 (M65 L5 `4e4yjrq8` „Okna”) — where a brief is implemented, opened
-   * by `Implement` in `spec-briefs-list` when the workspace has a runner host
-   * whose status is `connected`. Payload `{ specProjectId, briefPath }`. The
-   * result is `Locally` (the action then starts the implementation itself) or
-   * the Run the window already ordered on the chosen host (`POST /api/runs`).
-   */
-  'implementation-place': {
-    props: { specProjectId: string; briefPath: string };
     result: { place: 'local' } | { place: 'run'; run: RunStartedResponse };
   };
   /**

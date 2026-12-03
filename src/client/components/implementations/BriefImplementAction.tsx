@@ -4,91 +4,144 @@
  * state of its implementation. Visible only where the project has M65's
  * capability (`code-write`); the host screen decides nothing about it.
  *
- * `Implement` sends `{ brief: { projectId, path } }` to `POST
- * /api/implementations`. A `202` opens the implementation page; a refusal is a
- * toast with the route's own (English) message. While git ignores the
- * implementations directory the action is blocked and names the line to add.
- * The badge shows the state of the brief's implementation and opens its page.
+ * 2.1.115 (M65 `4e4yjrq8`): the implementation of a brief is a run of the
+ * workflow `brief-implementation` in the workflow engine (M66). `Implement`
+ * starts it through the engine's place window (`workflow-run-place`, M66
+ * `k4f5501k`) with `{ workflow: "brief-implementation", input }`, the input
+ * being `{ kind: "brief", projectId: <spec project>, path: <brief> }`: with at
+ * least one runner host whose status is `connected` it opens the window
+ * (`Locally` selected first; a host orders a Run with the brief as its input
+ * through `POST /api/runs`), without one — or when the hosts cannot be read —
+ * it starts locally with no window. A local start sends `{ workflow, input }`
+ * to `POST /api/workflow-runs` and opens the run's workflow thread (`threadId`
+ * of the answer) in the agent panel; a refusal is a toast with the route's own
+ * (English) message. When the brief's last run is `done`, the start asks for a
+ * new run (`new: true`). While git ignores the runs directory the action is
+ * blocked and names the line to add.
  *
- * 2.1.109 (M65 `4e4yjrq8`, `m737nwsx`): the implementation is the same process
- * on this machine and in a Run — the Run is a place, not a mode. `Implement`
- * reads the workspace's runner hosts (`['runner-hosts']`): with at least one
- * host whose status is `connected` it opens the `implementation-place` window
- * (`Locally` selected first; a host orders a Run through `POST /api/runs`);
- * without one — or when the hosts cannot be read — it starts locally with no
- * window. A second badge shows the state of the brief's newest implementation
- * Run, taken from the implementations list (`runs`), before the Run's result
- * comes back to the code.
- *
- * 2.1.111 (M65 `4e4yjrq8`, endpoint `post-api-runs-run-id-cancel`): beside the
- * badge of a Run in a state that is not final, a `Cancel` action cancels the
- * Run through `POST /api/runs/:runId/cancel` and invalidates the
- * implementations list; a refusal is a toast with the route's own message. The
- * unknown state (a host that does not answer) is not a runner state and has no
- * `Cancel`.
+ * The badges read only the workflow runs list (`GET /api/workflow-runs`): the
+ * first shows the state of the brief's last `brief-implementation` run (a
+ * `done` run keeps its badge) and, on a click, opens the run's workflow thread
+ * in the agent panel when the row carries `threadId` — a run with no workflow
+ * thread on this machine opens nothing. The second shows the state of the
+ * brief's newest Run among the list's `runs` (a Run whose input is this brief),
+ * before its result comes back; beside a Run in a state that is not final, a
+ * `Cancel` action cancels it through `POST /api/runs/:runId/cancel`, a refusal
+ * being a toast with the route's own message. The unknown state (a host that
+ * does not answer) is not a runner state and has no `Cancel`.
  */
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
 import {
-  IMPLEMENTATIONS_DIR,
-  IMPLEMENTATION_RUN_STATE_UNKNOWN,
-  implementationStartBody,
-  type ImplementationListRow,
-  type ImplementationRunRow,
-} from '../../../shared/implementations.js';
-import { IMPLEMENTATIONS_LIST_PREFIX, implementationsApi } from '../../lib/implementations-api.js';
+  WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
+  WORKFLOW_RUNS_DIR,
+  type WorkflowInputRunRow,
+  type WorkflowRunInput,
+  type WorkflowRunListRow,
+} from '../../../shared/workflow-runs.js';
+import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, workflowRunsApi } from '../../lib/workflow-runs-api.js';
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { runsApi } from '../../lib/runs-api.js';
 import { openModal, toast } from '../../ui/events.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
-import { IMPLEMENTATION_STATE_COLOR, IMPLEMENTATION_STATE_LABEL } from './implementation-labels.js';
-import { startRefusalMessage } from './ImplementationPage.js';
-import { implementationRunPending } from './ImplementationsList.js';
+import { useOpenThreadInAgentPanel } from '../workflow-runs/WorkflowThreadPanel.js';
+import { workflowStartRefusalMessage } from '../workflow-runs/WorkflowRunPage.js';
+import { workflowInputRunPending } from '../workflow-runs/WorkflowRunsList.js';
+import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from '../workflow-runs/workflow-run-labels.js';
+
+/** The workflow M65 declares in the engine (M65 `zz8f1kjj`). */
+export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
+/** The input kind of that workflow: a brief of a specification project. */
+export const BRIEF_INPUT_KIND = 'brief';
+
+/** The input of a `brief-implementation` run on a brief of the spec project `projectId`. */
+export function briefWorkflowInput(projectId: string, briefPath: string): WorkflowRunInput {
+  return { kind: BRIEF_INPUT_KIND, projectId, path: briefPath };
+}
+
+function isBriefInput(input: WorkflowRunInput | undefined, brief: { projectId: string; path: string }): boolean {
+  return !!input && input.kind === BRIEF_INPUT_KIND && input.projectId === brief.projectId && input.path === brief.path;
+}
+
+/**
+ * The brief's last `brief-implementation` run among the workflow runs list's
+ * rows, or `null`. A new run of an input whose run exists takes the next
+ * suffix of the same base id, so the last one is the longest id, then the
+ * greatest among ids of that length.
+ */
+export function lastBriefImplementationRun(
+  rows: readonly WorkflowRunListRow[] | undefined,
+  brief: { projectId: string; path: string },
+): WorkflowRunListRow | null {
+  const mine = (rows ?? []).filter((r) => r.workflow === BRIEF_IMPLEMENTATION_WORKFLOW_NAME && isBriefInput(r.input, brief));
+  if (mine.length === 0) return null;
+  return [...mine].sort((a, b) => a.id.length - b.id.length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[mine.length - 1]!;
+}
+
+/**
+ * The brief's newest Run among the workflow runs list's `runs` (Runs whose
+ * input is a workflow input of this project), or `null`. The list gives them
+ * newest first; `createdAt` decides should it not.
+ */
+export function briefInputRun(
+  runs: readonly WorkflowInputRunRow[] | undefined,
+  brief: { projectId: string; path: string },
+): WorkflowInputRunRow | null {
+  const mine = (runs ?? []).filter((r) => isBriefInput(r.input, brief));
+  if (mine.length === 0) return null;
+  return mine.reduce((newest, r) => (r.createdAt > newest.createdAt ? r : newest), mine[0]!);
+}
 
 /** The colour of a Run badge: a Run still moving, a finished one, or one whose host did not answer. */
-function runBadgeColor(run: ImplementationRunRow): string {
-  if (run.state === IMPLEMENTATION_RUN_STATE_UNKNOWN) return 'var(--c-muted)';
-  if (implementationRunPending(run)) return 'var(--c-accent)';
+function runBadgeColor(run: WorkflowInputRunRow): string {
+  if (run.state === WORKFLOW_INPUT_RUN_STATE_UNKNOWN) return 'var(--c-muted)';
+  if (workflowInputRunPending(run)) return 'var(--c-accent)';
   if (run.outcome === 'failed') return 'var(--c-red, #c45a3b)';
   if (run.outcome === 'partial') return 'var(--c-yellow-ink)';
   return 'var(--c-green)';
 }
 
 /** The Run badge's words: `Run <state>`, and the outcome of a finished Run. */
-export function runBadgeLabel(run: Pick<ImplementationRunRow, 'state' | 'outcome'>): string {
+export function runBadgeLabel(run: Pick<WorkflowInputRunRow, 'state' | 'outcome'>): string {
   return run.outcome ? `Run ${run.state} · ${run.outcome}` : `Run ${run.state}`;
 }
 
 export function BriefImplementAction({
   projectId,
   briefPath,
-  implementation,
+  lastRun = null,
   run = null,
   dirIgnored,
   unignoreLine,
 }: {
   projectId: string;
   briefPath: string;
-  /** The brief's implementation (`implementationOfBrief`), or `null`. */
-  implementation: ImplementationListRow | null;
-  /** The brief's newest implementation Run (`implementationRunOfBrief`), or `null`. */
-  run?: ImplementationRunRow | null;
+  /** The brief's last `brief-implementation` run of the workflow runs list (`lastBriefImplementationRun`), or `null`. */
+  lastRun?: WorkflowRunListRow | null;
+  /** The brief's newest Run of the workflow runs list's `runs` (`briefInputRun`), or `null`. */
+  run?: WorkflowInputRunRow | null;
+  /** Git ignores the workflow runs directory (`GET /api/workflow-runs` `dirIgnored`). */
   dirIgnored: boolean;
   unignoreLine: string;
 }) {
-  const navigate = useNavigate();
   const qc = useQueryClient();
+  const openThread = useOpenThreadInAgentPanel();
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const input = briefWorkflowInput(projectId, briefPath);
+
+  function invalidate() {
+    void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
+    void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
+  }
 
   async function cancelRun(runId: string) {
     setCancelling(true);
     try {
       await runsApi.cancel(runId);
-      void qc.invalidateQueries({ queryKey: [...IMPLEMENTATIONS_LIST_PREFIX] });
+      invalidate();
     } catch (err) {
-      toast.error(startRefusalMessage(err));
+      toast.error(workflowStartRefusalMessage(err));
     } finally {
       setCancelling(false);
     }
@@ -96,11 +149,15 @@ export function BriefImplementAction({
 
   async function startLocally() {
     try {
-      const started = await implementationsApi.start(implementationStartBody({ projectId, path: briefPath }));
-      void qc.invalidateQueries({ queryKey: [...IMPLEMENTATIONS_LIST_PREFIX] });
-      void navigate({ to: '/implementations/$id', params: { id: started.id } });
+      const started = await workflowRunsApi.start({
+        workflow: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
+        input,
+        ...(lastRun?.state === 'done' ? { new: true } : {}),
+      });
+      invalidate();
+      openThread(started.threadId, { refreshList: true });
     } catch (err) {
-      toast.error(startRefusalMessage(err));
+      toast.error(workflowStartRefusalMessage(err));
     }
   }
 
@@ -115,20 +172,21 @@ export function BriefImplementAction({
   }
 
   async function implement() {
+    if (starting) return;
     setStarting(true);
     try {
       if (!(await hasConnectedHost())) {
         await startLocally();
         return;
       }
-      const result = await openModal('implementation-place', { specProjectId: projectId, briefPath });
+      const result = await openModal('workflow-run-place', { workflow: BRIEF_IMPLEMENTATION_WORKFLOW_NAME, input });
       if (!result) return;
       if (result.place === 'local') {
         await startLocally();
         return;
       }
-      // The window ordered the Run; its badge follows from the list's `runs`.
-      void qc.invalidateQueries({ queryKey: [...IMPLEMENTATIONS_LIST_PREFIX] });
+      // The window ordered the Run; the list's `runs` carry its state.
+      invalidate();
       const on = result.run.host.name ?? result.run.host.id;
       toast.success(
         result.run.unconfirmed
@@ -142,22 +200,32 @@ export function BriefImplementAction({
 
   return (
     <span data-brief-implement={briefPath} className="flex items-center gap-2 shrink-0">
-      {implementation && (
+      {lastRun && (
         <button
           type="button"
-          data-brief-implementation-badge={implementation.state}
-          title={`Implementation ${implementation.id}: ${implementation.committedUnits}/${implementation.totalUnits} units`}
-          onClick={() => void navigate({ to: '/implementations/$id', params: { id: implementation.id } })}
+          data-brief-implementation-badge={lastRun.state}
+          data-brief-workflow-run-id={lastRun.id}
+          data-brief-workflow-run-thread={lastRun.threadId ?? undefined}
+          title={
+            lastRun.threadId
+              ? `Workflow run ${lastRun.id}: ${lastRun.committedSteps}/${lastRun.totalSteps} steps — open its workflow thread`
+              : `Workflow run ${lastRun.id}: ${lastRun.committedSteps}/${lastRun.totalSteps} steps — no workflow thread on this machine`
+          }
+          onClick={() => {
+            // A run with no workflow thread on this machine opens nothing.
+            if (lastRun.threadId) openThread(lastRun.threadId, { refreshList: true });
+          }}
           className="inline-flex items-center rounded-full font-mono font-semibold tracking-wide"
           style={{
             padding: '1px 7px',
             fontSize: 10.5,
             background: 'var(--c-panel)',
-            color: IMPLEMENTATION_STATE_COLOR[implementation.state],
+            color: WORKFLOW_RUN_STATE_COLOR[lastRun.state],
             border: '1px solid var(--c-hair)',
+            cursor: lastRun.threadId ? 'pointer' : 'default',
           }}
         >
-          {IMPLEMENTATION_STATE_LABEL[implementation.state]} {implementation.committedUnits}/{implementation.totalUnits}
+          {WORKFLOW_RUN_STATE_LABEL[lastRun.state]} {lastRun.committedSteps}/{lastRun.totalSteps}
         </button>
       )}
       {run && (
@@ -177,7 +245,7 @@ export function BriefImplementAction({
           {runBadgeLabel(run)}
         </span>
       )}
-      {run && implementationRunPending(run) && (
+      {run && workflowInputRunPending(run) && (
         <span data-brief-run-cancel={run.runId}>
           <ActionButton
             label={cancelling ? 'Cancelling…' : 'Cancel'}
@@ -191,7 +259,11 @@ export function BriefImplementAction({
         <ActionButton
           label={starting ? 'Starting…' : 'Implement'}
           disabled={starting || dirIgnored}
-          title={dirIgnored ? `Git ignores ${IMPLEMENTATIONS_DIR}/ — add ${unignoreLine} to .gitignore` : undefined}
+          title={
+            dirIgnored
+              ? `Git ignores ${WORKFLOW_RUNS_DIR}/ — add ${unignoreLine} to .gitignore`
+              : 'Start the brief-implementation workflow on this brief'
+          }
           onClick={() => void implement()}
         />
       </span>

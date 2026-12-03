@@ -24,8 +24,16 @@
  *
  * 2.1.109 (M65 `4e4yjrq8`): the same list carries the Runs implementing this
  * project's briefs (`runs`); a brief's newest Run is shown beside its
- * implementation badge. `Implement` opens the `implementation-place` window
- * when the workspace has a connected runner host, else starts locally.
+ * implementation badge.
+ *
+ * 2.1.115 (M65 `4e4yjrq8`): `Implement` stands at every brief wherever the
+ * project has `code-write` — it no longer waits for the implementations list.
+ * It starts the workflow `brief-implementation` through the engine's place
+ * window (`workflow-run-place`) and, after a local start, opens the run's
+ * workflow thread in the agent panel. The workflow runs list (`GET
+ * /api/workflow-runs`) is read once for the whole view and is the only source
+ * of the badges: the brief's last `brief-implementation` run and the brief's
+ * newest Run (the list's `runs`). The implementations list is no longer read.
  *
  * The "Spec briefs" entry of the sidebar's OTHERS list is M50's (unit
  * `m50-others-spec-briefs`); this file brings only the route's screen.
@@ -60,10 +68,19 @@ import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { ImplementedBadge } from '../BriefsList.js';
 import { useConfig } from '../../hooks/useConfig.js';
-import { hasCodeWriteCapability, implementationOfBrief, implementationRunOfBrief } from '../../lib/implementations-api.js';
-import { useImplementationsList } from '../implementations/ImplementationsList.js';
-import { BriefImplementAction } from '../implementations/BriefImplementAction.js';
-import type { ImplementationsListResponse } from '../../../shared/implementations.js';
+import { hasCodeWriteCapability } from '../../lib/implementations-api.js';
+import { BriefImplementAction, briefInputRun, lastBriefImplementationRun } from '../implementations/BriefImplementAction.js';
+import { useWorkflowRunsList } from '../workflow-runs/WorkflowRunsList.js';
+import type { WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
+
+/**
+ * M65's fragment of the view: present only where the project has `code-write`.
+ * `workflowRuns` is `null` until read (or when the read fails); the
+ * `Implement` action stands regardless.
+ */
+export interface BriefImplementContext {
+  workflowRuns: WorkflowRunsListResponse | null;
+}
 
 export type SpecBriefsFilter = 'all' | 'done' | 'pending';
 
@@ -110,8 +127,8 @@ export function SpecBriefsList() {
   const navigate = useNavigate();
   const { data: config } = useConfig();
   const canImplement = hasCodeWriteCapability(config?.capabilities);
-  const implementations = useImplementationsList(canImplement);
-  const impl = canImplement ? (implementations.data ?? null) : null;
+  const workflowRuns = useWorkflowRunsList(canImplement);
+  const impl: BriefImplementContext | null = canImplement ? { workflowRuns: workflowRuns.data ?? null } : null;
 
   const list = useQuery({
     queryKey: CODE_SPEC_PROJECTS_QUERY_KEY,
@@ -210,8 +227,8 @@ function SpecProjectSection({
 }: {
   project: CodeSpecProjectRow;
   implemented: boolean | null;
-  /** M65's fragment: the implementations list where the project has `code-write`, else `null`. */
-  implementations: ImplementationsListResponse | null;
+  /** M65's fragment where the project has `code-write`, else `null`. */
+  implementations: BriefImplementContext | null;
 }) {
   const wrap = (state: string, children: ReactNode) => (
     <div data-spec-section={project.id} data-status={project.status} data-section-state={state}>
@@ -266,7 +283,7 @@ function ReadySectionBriefs({
 }: {
   projectId: string;
   implemented: boolean | null;
-  implementations: ImplementationsListResponse | null;
+  implementations: BriefImplementContext | null;
 }) {
   const briefs = useInfiniteQuery({
     queryKey: specProjectBriefsQueryKey(projectId, implemented),
@@ -320,7 +337,7 @@ function SpecBriefRow({
 }: {
   projectId: string;
   brief: BriefListItemView;
-  implementations: ImplementationsListResponse | null;
+  implementations: BriefImplementContext | null;
 }) {
   const row = (
     <EntityListRow icon={FileText} tagLookup={NO_TAGS} onClick={() => openSpecBrief(projectId, brief.path)}>
@@ -336,6 +353,8 @@ function SpecBriefRow({
     </EntityListRow>
   );
   if (!implementations) return row;
+  const ref = { projectId, path: brief.path };
+  const runs = implementations.workflowRuns;
   // M65's fragment sits beside the row, not inside it: the row is a button.
   return (
     <div className="flex items-center gap-2">
@@ -343,10 +362,10 @@ function SpecBriefRow({
       <BriefImplementAction
         projectId={projectId}
         briefPath={brief.path}
-        implementation={implementationOfBrief(implementations.data, { projectId, path: brief.path })}
-        run={implementationRunOfBrief(implementations.runs, { projectId, path: brief.path })}
-        dirIgnored={implementations.dirIgnored}
-        unignoreLine={implementations.unignoreLine}
+        lastRun={lastBriefImplementationRun(runs?.data, ref)}
+        run={briefInputRun(runs?.runs, ref)}
+        dirIgnored={runs?.dirIgnored === true}
+        unignoreLine={runs?.unignoreLine ?? ''}
       />
     </div>
   );

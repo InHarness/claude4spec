@@ -5,9 +5,18 @@
  * the badge of its implementation's state, only where the project has
  * `code-write`. A refused start is a toast with the route's English message.
  *
+ * 2.1.115: `Implement` starts the workflow `brief-implementation` through the
+ * engine's place window (`workflow-run-place`); a local start goes to `POST
+ * /api/workflow-runs` and opens the run's workflow thread in the agent panel.
+ * The badges read only the workflow runs list: the brief's last
+ * `brief-implementation` run (a click opens its workflow thread when it exists
+ * on this machine) and the brief's newest Run of the list's `runs`, with
+ * `Cancel` while that Run is not final. The implementations list is not read.
+ *
  * The real `SpecBriefsList` runs in a TanStack router (memory history); the
  * fetch stub answers the project config, the spec projects, one spec project's
- * briefs, the implementations list and `POST /implementations`.
+ * briefs, the workflow runs list and `POST /workflow-runs`, and counts any read
+ * of the implementations list.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -21,27 +30,35 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { SpecBriefsList } from '../code-spec-projects/SpecBriefsList.js';
 import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } from '../../ui/events.js';
-import type { ImplementationListRow, ImplementationRunRow, ImplementationsListResponse } from '../../../shared/implementations.js';
 import type { RunnerHostResponse, RunnerHostStatus } from '../../../shared/runner-hosts.js';
-import { IMPLEMENTATIONS_RUNNING_POLL_MS, runningPollInterval } from './ImplementationsList.js';
+import type { WorkflowInputRunRow, WorkflowRunListRow, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
+import { useChatStore } from '../../state/chat.js';
+import { WORKFLOW_RUNS_POLL_MS, workflowRunsPollInterval } from '../workflow-runs/WorkflowRunsList.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const UNIGNORE = '!.claude4spec/implementations/';
+const WF_UNIGNORE = '!.claude4spec/workflow-runs/';
+const BRIEF_INPUT = (path: string) => ({ kind: 'brief', projectId: 'spec-a', path });
+const startBody = (path: string, extra: Record<string, unknown> = {}) => ({
+  workflow: 'brief-implementation',
+  input: BRIEF_INPUT(path),
+  ...extra,
+});
 
 let host: HTMLDivElement;
 let root: Root;
 let capabilities: string[];
-let implementations: ImplementationsListResponse;
 let posts: unknown[];
 let postAnswer: { status: number; body: unknown };
 let implementationReads: number;
+let workflowRuns: WorkflowRunsListResponse;
+let workflowRunsReads: number;
 let toasts: ToastRequest[];
 let router: ReturnType<typeof makeRouter>;
 let runnerHosts: RunnerHostResponse[] | null;
 let hostReads: number;
 let modals: ModalRequest[];
-let modalAnswer: ModalResult<'implementation-place'> | null;
+let modalAnswer: ModalResult<'workflow-run-place'> | null;
 let cancels: { url: string; method: string | undefined; body: unknown }[];
 let cancelAnswer: { status: number; body: unknown };
 
@@ -70,29 +87,37 @@ const runnerHost = (id: string, status: RunnerHostStatus): RunnerHostResponse =>
   restartedAt: null,
 });
 
-const runRow = (runId: string, path: string, state: string, createdAt: string, outcome?: string): ImplementationRunRow => ({
+const runRow = (runId: string, path: string, state: string, createdAt: string, outcome?: string): WorkflowInputRunRow => ({
   runId,
-  brief: { projectId: 'spec-a', path },
+  input: BRIEF_INPUT(path),
   host: { hostId: 'h_a', id: 'a', name: 'name-a' },
   state,
   ...(outcome ? { outcome } : {}),
   createdAt,
 });
 
-const implRow = (id: string, path: string, state: ImplementationListRow['state']): ImplementationListRow => ({
+const wfRow = (id: string, path: string, state: WorkflowRunListRow['state'], threadId?: string): WorkflowRunListRow => ({
   id,
-  brief: { projectId: 'spec-a', path },
+  workflow: 'brief-implementation',
+  input: BRIEF_INPUT(path),
   state,
-  committedUnits: 1,
-  totalUnits: 3,
+  committedSteps: 1,
+  totalSteps: 3,
+  ...(threadId ? { threadId } : {}),
 });
+
+const withRuns = (runs: WorkflowInputRunRow[]) => {
+  workflowRuns = { ...workflowRuns, runs };
+};
 
 beforeEach(() => {
   capabilities = ['code-root', 'code-write'];
-  implementations = { data: [], total: 0, dirIgnored: false, unignoreLine: UNIGNORE, runs: [] };
   posts = [];
-  postAnswer = { status: 202, body: { data: { id: 'b-00', state: 'running' } } };
+  postAnswer = { status: 202, body: { data: { id: 'b-00', threadId: 'wf-1', state: 'running' } } };
   implementationReads = 0;
+  workflowRuns = { data: [], total: 0, runs: [], dirIgnored: false, unignoreLine: WF_UNIGNORE };
+  workflowRunsReads = 0;
+  useChatStore.setState({ chatThreadId: null, chatOpen: false });
   toasts = [];
   runnerHosts = null;
   hostReads = 0;
@@ -132,13 +157,17 @@ beforeEach(() => {
         cancels.push({ url: u.pathname, method: init?.method, body: init?.body });
         return json(cancelAnswer.status, cancelAnswer.body);
       }
-      if (u.pathname === '/api/projects/code-app/implementations') {
+      if (u.pathname === '/api/projects/code-app/workflow-runs') {
         if (init?.method === 'POST') {
           posts.push(JSON.parse(String(init.body)));
           return json(postAnswer.status, postAnswer.body);
         }
+        workflowRunsReads += 1;
+        return json(200, workflowRuns);
+      }
+      if (u.pathname === '/api/projects/code-app/implementations') {
         implementationReads += 1;
-        return json(200, implementations);
+        return json(500, { error: { code: 'INTERNAL', message: 'not read any more' } });
       }
       return json(200, {});
     }),
@@ -160,13 +189,8 @@ afterEach(() => {
 function makeRouter() {
   const rootRoute = createRootRoute({ component: () => createElement(Outlet) });
   const view = createRoute({ getParentRoute: () => rootRoute, path: '/spec-briefs', component: SpecBriefsList });
-  const page = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/implementations/$id',
-    component: () => createElement('div', { 'data-implementation-page': true }),
-  });
   return createRouter({
-    routeTree: rootRoute.addChildren([view, page]),
+    routeTree: rootRoute.addChildren([view]),
     history: createMemoryHistory({ initialEntries: ['/spec-briefs'] }),
   });
 }
@@ -188,6 +212,12 @@ async function renderView(): Promise<void> {
   await flush();
 }
 
+async function rerenderView(): Promise<void> {
+  act(() => root.unmount());
+  root = createRoot(host);
+  await renderView();
+}
+
 const fragment = (path: string) => host.querySelector(`[data-brief-implement="${path}"]`) as HTMLElement | null;
 const cancelButton = (path: string) =>
   fragment(path)?.querySelector('[data-brief-run-cancel] button') as HTMLButtonElement | null | undefined;
@@ -205,7 +235,7 @@ async function click(el: HTMLElement | undefined | null): Promise<void> {
 }
 
 describe('Spec briefs view — M65 `Implement` and the implementation badge (4e4yjrq8)', () => {
-  it('[section:4e4yjrq8] with code-write each brief has `Implement`; it sends `{ brief: { projectId, path } }` and the 202 opens the implementation page', async () => {
+  it('[ac:ac-lista-briefow-projektu-z-mozliwoscia] with code-write each brief has `Implement`; it starts `brief-implementation` on the brief', async () => {
     await renderView();
     expect(implementButton('b-00.md')).toBeTruthy();
     expect(implementButton('b-01.md')).toBeTruthy();
@@ -213,72 +243,122 @@ describe('Spec briefs view — M65 `Implement` and the implementation badge (4e4
     expect(implementButton('b-00.md')!.parentElement!.closest('[data-spec-brief]')).toBeNull();
 
     await click(implementButton('b-00.md'));
-    expect(posts).toEqual([{ brief: { projectId: 'spec-a', path: 'b-00.md' } }]);
-    expect(router.state.location.pathname).toBe('/implementations/b-00');
+    expect(posts).toEqual([startBody('b-00.md')]);
+    expect(router.state.location.pathname).toBe('/spec-briefs');
     expect(toasts).toEqual([]);
   });
 
-  it('[section:4e4yjrq8] the badge shows the state of the brief\'s implementation and opens its page', async () => {
-    implementations = {
-      data: [implRow('b-01', 'b-01.md', 'done'), implRow('b-01-2', 'b-01.md', 'waiting')],
-      total: 2,
-      dirIgnored: false,
-      unignoreLine: UNIGNORE,
-      runs: [],
+  it('[ac:ac-po-starcie-lokalnym-z-akcji-implement] after a local start the agent panel opens the run\'s workflow thread', async () => {
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(useChatStore.getState().chatThreadId).toBe('wf-1');
+    expect(useChatStore.getState().chatOpen).toBe(true);
+  });
+
+  it('[section:4e4yjrq8] when the brief\'s last run is `done`, `Implement` asks for a new run', async () => {
+    workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done')], total: 1 };
+    await renderView();
+    await click(implementButton('b-01.md'));
+    expect(posts).toEqual([startBody('b-01.md', { new: true })]);
+  });
+
+  it('[section:4e4yjrq8] the implementations list is never read', async () => {
+    await renderView();
+    expect(implementButton('b-00.md')).toBeTruthy();
+    expect(implementationReads).toBe(0);
+  });
+
+  it('[ac:ac-badge-briefu-pokazuje-stan-przebiegu] the badge shows the state of the brief\'s last `brief-implementation` run', async () => {
+    workflowRuns = {
+      ...workflowRuns,
+      data: [
+        wfRow('b-01', 'b-01.md', 'done', 'wf-old'),
+        wfRow('b-01-2', 'b-01.md', 'waiting', 'wf-new'),
+        { ...wfRow('b-00', 'b-00.md', 'running'), workflow: 'plan-execution' },
+      ],
+      total: 3,
     };
     await renderView();
+    // a run of another workflow is not this brief's implementation
     expect(fragment('b-00.md')!.querySelector('[data-brief-implementation-badge]')).toBeNull();
     const badge = fragment('b-01.md')!.querySelector('[data-brief-implementation-badge]') as HTMLButtonElement;
-    // the one still in progress wins over the done one
     expect(badge.getAttribute('data-brief-implementation-badge')).toBe('waiting');
-    expect(badge.textContent).toBe('waiting 1/3');
-    await click(badge);
-    expect(router.state.location.pathname).toBe('/implementations/b-01-2');
+    expect(badge.getAttribute('data-brief-workflow-run-id')).toBe('b-01-2');
+    expect(badge.textContent).toContain('1/3');
+    expect(implementationReads).toBe(0);
+  });
+
+  it('[ac:ac-badge-briefu-ktorego-przebieg-impleme] the badge of a brief whose run is `done` stays with the state `done`', async () => {
+    workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done', 'wf-1')], total: 1 };
+    await renderView();
+    const badge = fragment('b-01.md')!.querySelector('[data-brief-implementation-badge]') as HTMLButtonElement;
+    expect(badge.getAttribute('data-brief-implementation-badge')).toBe('done');
+  });
+
+  it('[ac:ac-klikniecie-badge-a-briefu-otwiera-wat] a click on the badge opens the run\'s workflow thread in the agent panel', async () => {
+    workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'running', 'wf-7')], total: 1 };
+    await renderView();
+    await click(fragment('b-01.md')!.querySelector('[data-brief-implementation-badge]') as HTMLButtonElement);
+    expect(useChatStore.getState().chatThreadId).toBe('wf-7');
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(router.state.location.pathname).toBe('/spec-briefs');
+    expect(posts).toEqual([]);
+  });
+
+  it('[ac:ac-klikniecie-badge-a-briefu-ktorego-prz] a click on the badge of a run with no workflow thread on this machine opens no thread', async () => {
+    workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done')], total: 1 };
+    await renderView();
+    await click(fragment('b-01.md')!.querySelector('[data-brief-implementation-badge]') as HTMLButtonElement);
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(useChatStore.getState().chatOpen).toBe(false);
+    expect(router.state.location.pathname).toBe('/spec-briefs');
     expect(posts).toEqual([]);
   });
 
   it('[section:4e4yjrq8] a refused start is a toast with the route\'s English message, and the view stays', async () => {
     postAnswer = {
       status: 409,
-      body: { error: { code: 'IMPLEMENTATION_RUNNING', message: 'an implementation loop is already running on this working tree' } },
+      body: { error: { code: 'WORKFLOW_RUNNING', message: 'a workflow loop is already running on this working tree' } },
     };
     await renderView();
     await click(implementButton('b-00.md'));
     expect(posts).toHaveLength(1);
     expect(toasts).toEqual([
-      expect.objectContaining({ variant: 'error', message: 'an implementation loop is already running on this working tree' }),
+      expect.objectContaining({ variant: 'error', message: 'a workflow loop is already running on this working tree' }),
     ]);
     expect(router.state.location.pathname).toBe('/spec-briefs');
+    expect(useChatStore.getState().chatThreadId).toBeNull();
   });
 
-  it('[section:4e4yjrq8] while git ignores the implementations directory `Implement` is blocked and names the line to add', async () => {
-    implementations = { data: [], total: 0, dirIgnored: true, unignoreLine: UNIGNORE, runs: [] };
+  it('[section:4e4yjrq8] while git ignores the workflow runs directory `Implement` is blocked and names the line to add', async () => {
+    workflowRuns = { ...workflowRuns, dirIgnored: true };
     await renderView();
     const button = implementButton('b-00.md')!;
     expect(button.disabled).toBe(true);
-    expect(button.title).toContain(UNIGNORE);
+    expect(button.title).toContain(WF_UNIGNORE);
     await click(button);
     expect(posts).toEqual([]);
   });
 
-  it('[section:4e4yjrq8] without code-write there is no `Implement`, no badge and no read of the implementations', async () => {
+  it('[ac:ac-lista-briefow-projektu-bez-mozliwosci] without code-write there is no `Implement`, no badge and no read of the lists', async () => {
     capabilities = ['code-root'];
     await renderView();
     expect(host.querySelector('[data-spec-brief="b-00.md"]')).not.toBeNull();
     expect(fragment('b-00.md')).toBeNull();
     expect(implementationReads).toBe(0);
+    expect(workflowRunsReads).toBe(0);
   });
 });
 
-describe('Spec briefs view — M65 place of the implementation and the Run badge (2.1.109, 4e4yjrq8)', () => {
-  it('[ac:ac-bez-hosta-runnera-o-statusie-connecte] without a runner host whose status is `connected`, `Implement` starts locally with no `implementation-place` window', async () => {
+describe('Spec briefs view — M65 place of the implementation and the Run badge (4e4yjrq8)', () => {
+  it('[ac:ac-bez-hosta-runnera-o-statusie-connecte] without a runner host whose status is `connected`, `Implement` starts locally with no `workflow-run-place` window', async () => {
     runnerHosts = [runnerHost('a', 'unreachable'), runnerHost('b', 'token-rejected')];
     await renderView();
     await click(implementButton('b-00.md'));
     expect(hostReads).toBeGreaterThan(0);
     expect(modals).toEqual([]);
-    expect(posts).toEqual([{ brief: { projectId: 'spec-a', path: 'b-00.md' } }]);
-    expect(router.state.location.pathname).toBe('/implementations/b-00');
+    expect(posts).toEqual([startBody('b-00.md')]);
+    expect(useChatStore.getState().chatThreadId).toBe('wf-1');
   });
 
   it('[ac:ac-bez-hosta-runnera-o-statusie-connecte] an empty host list, or one that cannot be read, starts locally as well', async () => {
@@ -289,50 +369,47 @@ describe('Spec briefs view — M65 place of the implementation and the Run badge
     expect(posts).toHaveLength(1);
   });
 
-  it('[ac:ac-przy-co-najmniej-jednym-hoscie-runner] with at least one connected host, `Implement` opens `implementation-place` with `{ specProjectId, briefPath }` and starts nothing by itself', async () => {
+  it('[ac:ac-przy-co-najmniej-jednym-hoscie-runner] with at least one connected host, `Implement` opens `workflow-run-place` with `{ workflow, input }` and starts nothing by itself', async () => {
     runnerHosts = [runnerHost('a', 'connected'), runnerHost('b', 'unreachable')];
     await renderView();
     await click(implementButton('b-01.md'));
-    expect(modals.map((m) => [m.kind, m.props])).toEqual([['implementation-place', { specProjectId: 'spec-a', briefPath: 'b-01.md' }]]);
+    expect(modals.map((m) => [m.kind, m.props])).toEqual([
+      ['workflow-run-place', { workflow: 'brief-implementation', input: BRIEF_INPUT('b-01.md') }],
+    ]);
     // cancelled: no start, no Run
     expect(posts).toEqual([]);
     expect(router.state.location.pathname).toBe('/spec-briefs');
   });
 
-  it('[section:4e4yjrq8] `Locally` chosen in the window starts the implementation as before', async () => {
+  it('[ac:ac-po-starcie-lokalnym-z-akcji-implement] `Locally` chosen in the window starts the run and opens its workflow thread', async () => {
     runnerHosts = [runnerHost('a', 'connected')];
     modalAnswer = { place: 'local' };
     await renderView();
     await click(implementButton('b-00.md'));
     expect(modals).toHaveLength(1);
-    expect(posts).toEqual([{ brief: { projectId: 'spec-a', path: 'b-00.md' } }]);
-    expect(router.state.location.pathname).toBe('/implementations/b-00');
+    expect(posts).toEqual([startBody('b-00.md')]);
+    expect(useChatStore.getState().chatThreadId).toBe('wf-1');
   });
 
-  it('[section:4e4yjrq8] a Run ordered by the window starts no local implementation; the view stays and re-reads the list', async () => {
+  it('[section:4e4yjrq8] a Run ordered by the window starts no local run; the view stays and re-reads the list', async () => {
     runnerHosts = [runnerHost('a', 'connected')];
     modalAnswer = { place: 'run', run: { runId: '01jrun0000000000000000000a', host: { id: 'a', name: 'name-a' } } };
     await renderView();
-    const readsBefore = implementationReads;
+    const readsBefore = workflowRunsReads;
     await click(implementButton('b-00.md'));
     expect(posts).toEqual([]);
     expect(router.state.location.pathname).toBe('/spec-briefs');
-    expect(implementationReads).toBeGreaterThan(readsBefore);
+    expect(workflowRunsReads).toBeGreaterThan(readsBefore);
+    expect(useChatStore.getState().chatThreadId).toBeNull();
     expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: 'Run 01jrun0000000000000000000a ordered on name-a.' })]);
   });
 
-  it('[ac:ac-badge-briefu-z-runem-implementacji-po] the badge of a brief with an implementation Run shows the state of its newest Run, from the list\'s `runs`', async () => {
-    implementations = {
-      data: [],
-      total: 0,
-      dirIgnored: false,
-      unignoreLine: UNIGNORE,
-      runs: [
-        runRow('01jrunold', 'b-01.md', 'finished', '2026-11-30T09:00:00Z', 'failed'),
-        runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
-        runRow('01jrunother', 'b-99.md', 'queued', '2026-11-30T11:00:00Z'),
-      ],
-    };
+  it('[ac:ac-badge-briefu-pokazuje-stan-przebiegu] the Run badge shows the state of the brief\'s newest Run, from the workflow runs list\'s `runs`', async () => {
+    withRuns([
+      runRow('01jrunold', 'b-01.md', 'finished', '2026-11-30T09:00:00Z', 'failed'),
+      runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
+      runRow('01jrunother', 'b-99.md', 'queued', '2026-11-30T11:00:00Z'),
+    ]);
     await renderView();
     expect(fragment('b-00.md')!.querySelector('[data-brief-run-badge]')).toBeNull();
     const badge = fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement;
@@ -340,35 +417,24 @@ describe('Spec briefs view — M65 place of the implementation and the Run badge
     expect(badge.getAttribute('data-brief-run-id')).toBe('01jrunnew');
     expect(badge.textContent).toBe('Run running');
     expect(badge.title).toContain('name-a');
+    expect(implementationReads).toBe(0);
   });
 
-  it('[ac:ac-badge-briefu-z-runem-implementacji-po] a finished Run shows its outcome; a Run whose host does not answer shows the unknown state', async () => {
-    implementations = {
-      data: [],
-      total: 0,
-      dirIgnored: false,
-      unignoreLine: UNIGNORE,
-      runs: [
-        runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
-        runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z'),
-      ],
-    };
+  it('[section:4e4yjrq8] a finished Run shows its outcome; a Run whose host does not answer shows the unknown state', async () => {
+    withRuns([
+      runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
+      runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z'),
+    ]);
     await renderView();
     expect(fragment('b-00.md')!.querySelector('[data-brief-run-badge]')!.textContent).toBe('Run finished · done');
     expect(fragment('b-01.md')!.querySelector('[data-brief-run-badge]')!.getAttribute('data-brief-run-badge')).toBe('unknown');
   });
 
-  it('[ac:ac-badge-runu-briefu-w-stanie-niekoncowy] the badge of a Run in a state that is not final shows `Cancel`; a finished Run and a Run in the unknown state do not', async () => {
-    implementations = {
-      data: [],
-      total: 0,
-      dirIgnored: false,
-      unignoreLine: UNIGNORE,
-      runs: [
-        runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
-        runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
-      ],
-    };
+  it('[ac:ac-badge-runu-briefu-w-stanie-niekoncowy] [ac:ac-badge-runu-briefu-w-stanie-koncowym-n] the badge of a Run in a state that is not final shows `Cancel`; a finished Run and a Run in the unknown state do not', async () => {
+    withRuns([
+      runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),
+      runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z'),
+    ]);
     await renderView();
     expect(cancelButton('b-00.md')).toBeFalsy();
     const button = cancelButton('b-01.md')!;
@@ -376,46 +442,30 @@ describe('Spec briefs view — M65 place of the implementation and the Run badge
     expect(button.textContent?.trim()).toBe('Cancel');
     expect(button.closest('[data-brief-run-cancel]')!.getAttribute('data-brief-run-cancel')).toBe('01jrunnew');
 
-    implementations = { ...implementations, runs: [runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z')] };
-    act(() => root.unmount());
-    root = createRoot(host);
-    await renderView();
+    withRuns([runRow('01jrunb1', 'b-01.md', 'unknown', '2026-11-30T10:00:00Z')]);
+    await rerenderView();
     expect(cancelButton('b-01.md')).toBeFalsy();
     for (const state of ['queued', 'preparing']) {
-      implementations = { ...implementations, runs: [runRow('01jrunq', 'b-00.md', state, '2026-11-30T10:00:00Z')] };
-      act(() => root.unmount());
-      root = createRoot(host);
-      await renderView();
+      withRuns([runRow('01jrunq', 'b-00.md', state, '2026-11-30T10:00:00Z')]);
+      await rerenderView();
       expect(cancelButton('b-00.md'), state).toBeTruthy();
     }
   });
 
-  it('[ac:ac-badge-runu-briefu-w-stanie-niekoncowy] `Cancel` posts to `POST /api/runs/:runId/cancel` with no body and re-reads the implementations list', async () => {
-    implementations = {
-      data: [],
-      total: 0,
-      dirIgnored: false,
-      unignoreLine: UNIGNORE,
-      runs: [runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')],
-    };
+  it('[ac:ac-akcja-cancel-przy-runie-briefu-w-stan] `Cancel` posts to `POST /api/runs/:runId/cancel` with no body and re-reads the workflow runs list', async () => {
+    withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
     await renderView();
-    const readsBefore = implementationReads;
+    const readsBefore = workflowRunsReads;
     await click(cancelButton('b-01.md'));
     expect(cancels).toEqual([{ url: '/api/projects/code-app/runs/01jrunnew/cancel', method: 'POST', body: undefined }]);
-    expect(implementationReads).toBeGreaterThan(readsBefore);
+    expect(workflowRunsReads).toBeGreaterThan(readsBefore);
     expect(toasts).toEqual([]);
     expect(posts).toEqual([]);
     expect(router.state.location.pathname).toBe('/spec-briefs');
   });
 
-  it('[section:4e4yjrq8] a refused `Cancel` is a toast with the route\'s English message', async () => {
-    implementations = {
-      data: [],
-      total: 0,
-      dirIgnored: false,
-      unignoreLine: UNIGNORE,
-      runs: [runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')],
-    };
+  it('[ac:ac-odmowa-anulowania-runu-z-listy-briefo] a refused `Cancel` is a toast with the route\'s English message', async () => {
+    withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
     cancelAnswer = { status: 500, body: { error: { code: 'RUN_HOST_UNREACHABLE', message: 'the runner host does not answer' } } };
     await renderView();
     await click(cancelButton('b-01.md'));
@@ -424,12 +474,12 @@ describe('Spec briefs view — M65 place of the implementation and the Run badge
   });
 
   it('[section:4e4yjrq8] while the list carries a Run in a state that is not final, the list is re-read at an interval', () => {
-    const list = (runs: ImplementationRunRow[]) => ({ data: [], runs });
-    expect(runningPollInterval(list([runRow('r', 'b.md', 'queued', 't')]))).toBe(IMPLEMENTATIONS_RUNNING_POLL_MS);
-    expect(runningPollInterval(list([runRow('r', 'b.md', 'preparing', 't')]))).toBe(IMPLEMENTATIONS_RUNNING_POLL_MS);
-    expect(runningPollInterval(list([runRow('r', 'b.md', 'running', 't')]))).toBe(IMPLEMENTATIONS_RUNNING_POLL_MS);
-    expect(runningPollInterval(list([runRow('r', 'b.md', 'finished', 't', 'done')]))).toBe(false);
-    expect(runningPollInterval(list([runRow('r', 'b.md', 'unknown', 't')]))).toBe(false);
-    expect(runningPollInterval(list([]))).toBe(false);
+    const list = (runs: WorkflowInputRunRow[]) => ({ data: [], runs });
+    expect(workflowRunsPollInterval(list([runRow('r', 'b.md', 'queued', 't')]))).toBe(WORKFLOW_RUNS_POLL_MS);
+    expect(workflowRunsPollInterval(list([runRow('r', 'b.md', 'preparing', 't')]))).toBe(WORKFLOW_RUNS_POLL_MS);
+    expect(workflowRunsPollInterval(list([runRow('r', 'b.md', 'running', 't')]))).toBe(WORKFLOW_RUNS_POLL_MS);
+    expect(workflowRunsPollInterval(list([runRow('r', 'b.md', 'finished', 't', 'done')]))).toBe(false);
+    expect(workflowRunsPollInterval(list([runRow('r', 'b.md', 'unknown', 't')]))).toBe(false);
+    expect(workflowRunsPollInterval(list([]))).toBe(false);
   });
 });

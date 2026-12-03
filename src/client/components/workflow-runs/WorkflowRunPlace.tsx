@@ -14,18 +14,22 @@ export const WORKFLOW_RUN_PLACE_LOCAL = 'local';
 /**
  * The order of a Run with the workflow's input on a chosen host (`POST
  * /api/runs`). A Run carries the input, not the workflow: the agent follows
- * from the input kind. Only the `plan` input has a Run order today (dto
- * `run-plan-request`); another kind is refused in the window.
+ * from the input kind. A `plan` input orders `plan-execution` (dto
+ * `run-plan-request`); 2.1.115: a `brief` input, whose project is the spec
+ * project holding the brief, orders `brief-implementation` (dto
+ * `run-brief-request`). Another kind is refused in the window.
  */
 export async function orderWorkflowInputRun(input: WorkflowRunInput, host: string): Promise<RunStartedResponse> {
   if (input.kind === 'plan') return runsApi.startPlan({ planPath: input.path, host });
+  if (input.kind === 'brief') return runsApi.startBrief({ specProjectId: input.projectId, briefPath: input.path, host });
   throw new Error(`A Run cannot be ordered for an input of kind ${JSON.stringify(input.kind)}.`);
 }
 
 /**
  * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — the `workflow-run-place` window: where a
  * workflow run starts. Payload `{ workflow, input }`; opened by a workflow
- * module's action at the screen of its input (M63: `Apply plan` on a plan).
+ * module's action at the screen of its input (M63: `Apply plan` on a plan;
+ * M65: `Implement` at a brief in `spec-briefs-list`).
  *
  * - `Locally` stands first and is selected; confirming it closes the window
  *   with `{ place: 'local' }` and the action starts the run through `POST

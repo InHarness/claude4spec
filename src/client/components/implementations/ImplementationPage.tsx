@@ -12,8 +12,8 @@
  *  - `running` — the loop holds the lock on this tree; the view refreshes the
  *    statuses (the `file:changed` of the implementations root, and an interval while running) and
  *    the start buttons are inactive;
- *  - `waiting` — the reason and the question, and the answer field (window
- *    `implementation-answer`); sending it resumes the loop (`{ id, answer }`);
+ *  - `waiting` — the reason and the question (2.1.115: the `implementation-answer`
+ *    window is gone; the answer goes through the run's workflow thread);
  *  - `interrupted` — not done, no `waiting`, no loop: "Resume" (`{ id }`);
  *  - `done` — the commit range of the implementation.
  *
@@ -24,7 +24,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Hammer } from 'lucide-react';
 import {
-  implementationAnswerBody,
   implementationResumeBody,
   type ImplementationDetail,
   type ImplementationDetailUnit,
@@ -40,7 +39,7 @@ import {
   implementationsApi,
   specPatchUrl,
 } from '../../lib/implementations-api.js';
-import { openModal, toast } from '../../ui/events.js';
+import { toast } from '../../ui/events.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
@@ -87,16 +86,6 @@ export function ImplementationPage({ id }: { id: string }) {
     }
   }
 
-  async function answer(d: ImplementationDetail) {
-    if (!d.waiting) return;
-    const result = await openModal('implementation-answer', {
-      id: d.id,
-      reason: d.waiting.reason,
-      question: d.waiting.question,
-    });
-    if (result) await send(implementationAnswerBody(d.id, result.answer));
-  }
-
   let body;
   if (detail.isPending) {
     body = (
@@ -119,7 +108,7 @@ export function ImplementationPage({ id }: { id: string }) {
     const d = detail.data;
     body = (
       <div data-implementation-page-state={d.state}>
-        <Controls detail={d} sending={sending} onResume={() => void send(implementationResumeBody(d.id))} onAnswer={() => void answer(d)} />
+        <Controls detail={d} sending={sending} onResume={() => void send(implementationResumeBody(d.id))} />
         <DecisionLog detail={d} />
         <div data-implementation-tree className="mt-6 flex flex-col gap-4">
           {d.waves.length === 0 ? (
@@ -180,12 +169,10 @@ function Controls({
   detail,
   sending,
   onResume,
-  onAnswer,
 }: {
   detail: ImplementationDetail;
   sending: boolean;
   onResume: () => void;
-  onAnswer: () => void;
 }) {
   switch (detail.state) {
     case 'running':
@@ -222,8 +209,8 @@ function Controls({
           <div data-implementation-waiting-question className="mt-2" style={{ whiteSpace: 'pre-wrap' }}>
             {w.question}
           </div>
-          <div className="mt-3" data-implementation-answer>
-            <ActionButton label={sending ? 'Sending…' : 'Answer…'} variant="primary" disabled={sending} onClick={onAnswer} />
+          <div className="mt-3 text-[12px]" style={{ color: 'var(--c-muted)' }}>
+            The answer goes through the run&apos;s workflow thread (2.1.115: the implementation&apos;s own answer window is gone).
           </div>
         </div>
       );

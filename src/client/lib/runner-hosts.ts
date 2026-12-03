@@ -69,8 +69,9 @@ export function runnerHostName(host: RunnerHostResponse): string {
 }
 
 /**
- * 2.1.109 (M65 L5 `4e4yjrq8`) — the hosts the `implementation-place` window
- * offers and the `Implement` action's condition: the records whose status is
+ * 2.1.109 (M65 L5 `4e4yjrq8`; 2.1.115: M66 `k4f5501k`) — the hosts the
+ * `workflow-run-place` window offers and the condition of the actions that
+ * open it (`Implement`, `Apply plan`): the records whose status is
  * `connected`. Nothing else of the host (its capabilities) is read here.
  */
 export function connectedRunnerHosts(hosts: readonly RunnerHostResponse[] | null | undefined): RunnerHostResponse[] {

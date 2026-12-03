@@ -4,8 +4,8 @@ import type { RunBriefRequest, RunCancelResponse, RunPlanRequest, RunStartedResp
 /**
  * 2.1.109 (M55 `7afo6tc0`, endpoint `post-api-runs`; M65 L5 `4e4yjrq8` „Okna”) —
  * the client of `POST /api/runs`, the REST channel of `run_remote`: the order of
- * a Run implementing a brief, sent by the `implementation-place` window when a
- * runner host is chosen. Project-scoped (through the current project's prefix):
+ * a Run implementing a brief, sent by the `workflow-run-place` window (opened by
+ * `Implement` at a brief) when a runner host is chosen. Project-scoped (through the current project's prefix):
  * the Run's project is the Codebase project of the route.
  */
 export const runsApi = {

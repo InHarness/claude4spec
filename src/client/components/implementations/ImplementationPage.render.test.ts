@@ -7,9 +7,9 @@
  * fixture detail, and `POST /api/projects/code-app/implementations` records the
  * body and answers `202` (or the refusal the test sets).
  *
- * The shell's windows and toasts are the facade's window events: a test answers
- * the `implementation-answer` window through its `onSubmit`, and reads a toast
- * from `c4s:toast`.
+ * Toasts are the facade's window events: a test reads a toast from
+ * `c4s:toast`. 2.1.115: the `implementation-answer` window is gone — the page
+ * opens no window.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,7 +22,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { ImplementationPage, implementationCommitRange } from './ImplementationPage.js';
-import { ImplementationAnswer } from './ImplementationAnswer.js';
 import { UI_EVENTS, type ModalRequest, type ToastRequest } from '../../ui/events.js';
 import type { ImplementationDetail, ImplementationDetailUnit } from '../../../shared/implementations.js';
 import { IMPLEMENTATIONS_ROOT_ID } from '../../lib/implementations-api.js';
@@ -274,7 +273,7 @@ describe('Implementation page (M65 implementation-page, 2.1.103)', () => {
     expect(q('[data-implementation-answer]')).toBeNull();
   });
 
-  it('[entity:implementation-page] state `waiting`: the reason, the question and the answer field (window `implementation-answer` with `{ id, reason, question }`); sending it resumes with `{ id, answer }`', async () => {
+  it('[entity:implementation-page] state `waiting`: the reason and the question; no answer window (2.1.115)', async () => {
     current = detail({
       state: 'waiting',
       waiting: { at: { wave: 'w1', unit: 'u1' }, since: '2026-11-25T10:04:00Z', reason: 'gate', question: 'Unit u1 is committed. Go on?' },
@@ -285,16 +284,10 @@ describe('Implementation page (M65 implementation-page, 2.1.103)', () => {
     expect(q('[data-implementation-waiting-reason]')!.textContent).toContain('Gate');
     expect(q('[data-implementation-waiting-question]')!.textContent).toBe('Unit u1 is committed. Go on?');
 
-    // cancelled window: nothing is sent
-    await click(button(q('[data-implementation-answer]'), 'Answer…'));
-    expect(modals.map((m) => [m.kind, m.props])).toEqual([
-      ['implementation-answer', { id: ID, reason: 'gate', question: 'Unit u1 is committed. Go on?' }],
-    ]);
+    expect(q('[data-implementation-answer]')).toBeNull();
+    expect(button(host, 'Answer…')).toBeUndefined();
+    expect(modals).toEqual([]);
     expect(posts).toEqual([]);
-
-    modalAnswer = { answer: 'Go on with u2' };
-    await click(button(q('[data-implementation-answer]'), 'Answer…'));
-    expect(posts).toEqual([{ id: ID, answer: 'Go on with u2' }]);
   });
 
   it('[entity:implementation-page] state `done`: the commit range of the implementation', async () => {
@@ -328,33 +321,3 @@ describe('Implementation page (M65 implementation-page, 2.1.103)', () => {
   });
 });
 
-describe('implementation-answer window (M65 4e4yjrq8 „Okna”)', () => {
-  it('[section:4e4yjrq8] shows the reason and the question; "Send answer" is inactive until an answer is typed, then closes with it', async () => {
-    const closed: unknown[] = [];
-    const request = {
-      kind: 'implementation-answer',
-      props: { id: ID, reason: 'max-rounds', question: 'u2 reached 3 rounds. What now?' },
-      onSubmit: () => {},
-      onCancel: () => {},
-    } as ModalRequest<'implementation-answer'>;
-    await act(async () => {
-      root.render(createElement(ImplementationAnswer, { request, onClose: (r: unknown) => closed.push(r) }));
-    });
-    expect(host.textContent).toContain(ID);
-    expect(q('[data-implementation-answer-reason]')!.getAttribute('data-implementation-answer-reason')).toBe('max-rounds');
-    expect(q('[data-implementation-answer-question]')!.textContent).toBe('u2 reached 3 rounds. What now?');
-    const submit = q('[data-implementation-answer-submit]') as HTMLButtonElement;
-    expect(submit.disabled).toBe(true);
-
-    const field = q('[data-implementation-answer-field]') as HTMLTextAreaElement;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '  Raise the limit  ');
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    expect(submit.disabled).toBe(false);
-    await act(async () => {
-      submit.click();
-    });
-    expect(closed).toEqual([{ answer: 'Raise the limit' }]);
-  });
-});
