@@ -152,6 +152,46 @@ describe('POST /api/workflow-runs', () => {
     expect(res.status).toBe(412);
     expect(res.body.error.code).toBe('PLAN_NOT_READY');
   });
+
+  /**
+   * 2.1.114 (`c4s run-workflow`): the terminal names the workflow and the
+   * artifact, not its kind — an input without `kind` takes the kind of the
+   * declaration's `Wejście`; a workflow outside the registry is the engine's
+   * `422 WORKFLOW_NOT_FOUND`, before any start.
+   */
+  it('[entity:post-api-workflow-runs] [entity:run-workflow] an input without `kind` takes the kind of the declaration\'s `Wejście`; for a workflow outside the registry it is 422 WORKFLOW_NOT_FOUND', async () => {
+    const DECL = {
+      workflow: { name: 'demo-flow', input: { kind: 'plan', project: 'current' }, commitRepository: 'spec' },
+      roles: [],
+    } as unknown as WorkflowDeclaration;
+    const withRegistry = express();
+    withRegistry.use(express.json());
+    withRegistry.use(
+      '/api/workflow-runs',
+      workflowRunsRouter({
+        runsRoot,
+        project: { capabilities: { has: () => true }, repoRootFor: () => null },
+        registry: new Map([['demo-flow', DECL]]),
+        start: async (req) => {
+          requests.push(req);
+          const never = new Promise<never>(() => {});
+          return { id: 'r-new', path: 'r-new.json', rootId: runsRoot.rootId, threadId: 't', run: never, report: never } as StartedWorkflowRun;
+        },
+      }),
+    );
+    const res = await request(withRegistry)
+      .post('/api/workflow-runs')
+      .send({ workflow: 'demo-flow', input: { projectId: 'spec', path: 'p.md' } });
+    expect(res.status).toBe(202);
+    expect(requests).toEqual([{ kind: 'new', workflow: 'demo-flow', input: { kind: 'plan', projectId: 'spec', path: 'p.md' } }]);
+
+    const unknown = await request(withRegistry)
+      .post('/api/workflow-runs')
+      .send({ workflow: 'nope', input: { projectId: 'spec', path: 'p.md' } });
+    expect(unknown.status).toBe(WORKFLOW_REFUSALS.WORKFLOW_NOT_FOUND);
+    expect(unknown.body.error.code).toBe('WORKFLOW_NOT_FOUND');
+    expect(requests).toHaveLength(1);
+  });
 });
 
 describe('GET /api/workflow-runs', () => {

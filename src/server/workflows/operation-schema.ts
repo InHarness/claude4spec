@@ -35,7 +35,11 @@ export const RUN_WORKFLOW_INPUT_SCHEMA = {
   workflow: z.string().min(1).optional().describe('The workflow\'s name — a new run over `input`. Not together with `id`.'),
   input: z
     .object({
-      kind: z.string().min(1).describe('The kind of the input artifact (e.g. `plan`).'),
+      kind: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('The kind of the input artifact (e.g. `plan`); omitted, the kind of the workflow declaration\'s `Wejście`.'),
       projectId: z.string().min(1).describe('The project of the input artifact.'),
       path: z.string().min(1).describe('The input artifact\'s path in its root.'),
     })

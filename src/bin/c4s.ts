@@ -45,6 +45,8 @@ import { markBriefImplementedCommand } from './c4s/commands/mark-brief-implement
 import { implementCommand } from './c4s/commands/implement.js';
 import { createPlanCommand } from './c4s/commands/create-plan.js';
 import { applyPlanCommand } from './c4s/commands/apply-plan.js';
+import { runWorkflowCommand } from './c4s/commands/run-workflow.js';
+import { stopWorkflowCommand } from './c4s/commands/stop-workflow.js';
 import { listSkillsCommand } from './c4s/commands/list-skills.js';
 import { loadSkillFileCommand } from './c4s/commands/load-skill-file.js';
 import { installSkillsCommand } from './c4s/commands/install-skills.js';
@@ -111,6 +113,10 @@ const COMMANDS: CliCommandContribution[] = [
   createPlanCommand,
   // 2.1.113 (M63 `l5broakv`) — orders the server to start or resume a run of the workflow `plan-execution`.
   applyPlanCommand,
+  // 2.1.114 (M66 `n0f2z4dn`) — the generic start/resume and stop of a run of any
+  // workflow of the registry; the `cli` channel of `run_workflow` / `stop_workflow`.
+  runWorkflowCommand,
+  stopWorkflowCommand,
   listSkillsCommand,
   loadSkillFileCommand,
   installSkillsCommand,
@@ -378,6 +384,28 @@ Plan execution (M63 — server-delegating; the workflow plan-execution on the M6
                                     runner's handoff format. A plan with --resume, neither,
                                     --answer without --resume, or --handoff without --wait
                                     → APPLY_PLAN_ARGS_CONFLICT
+
+Workflow runs (M66 — server-delegating; the engine's start and stop, shared by every workflow):
+  run-workflow <nazwa> <artefakt> [--input-project <id>] [--new] [--wait [--handoff <file>]]
+                                    orders a new run of the registry's workflow <nazwa> over the
+                                    input artifact <artefakt> (its project: --input-project, by
+                                    default the current one; its kind: the workflow's declaration).
+                                    --new: another run of the same input, suffixed -2, -3
+  run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
+                                    resumes the run; --answer answers its current waiting. Without
+                                    --wait it prints { id, state, threadId } (POST /api/workflow-runs
+                                    answers 202 before the loop's first step). --wait polls
+                                    GET /api/workflow-runs/:id until the state is not running and
+                                    prints the final report { outcome, summary, decisions, conflicts,
+                                    commits }; no turn wait limit bounds it. --handoff writes the
+                                    report to <file> in the runner's handoff format. No name without
+                                    --resume; a name without its artifact; a name, artifact, --input-project or --new with --resume;
+                                    --answer without --resume; --handoff without --wait
+                                    → RUN_WORKFLOW_ARGS_CONFLICT
+  stop-workflow <id>                stops the running run at the next checkpoint of its loop (it then
+                                    reads interrupted; resume with run-workflow --resume). A run
+                                    without a loop in process comes back unchanged. Prints
+                                    { id, state } — the state at the moment of the answer
 
 Skills registry (M37 — server-delegating; the project's skills, served from memory, never a disk path):
   list-skills [--context-type chat|brief|patch|ask]

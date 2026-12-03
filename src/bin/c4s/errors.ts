@@ -212,7 +212,13 @@ export type CliErrorCode =
   | 'WORKFLOW_DIRTY_TREE'
   | 'WORKFLOW_HEAD_MOVED'
   | 'WORKFLOW_NOT_FOUND'
-  | 'WORKFLOW_RUN_NOT_FOUND';
+  | 'WORKFLOW_RUN_NOT_FOUND'
+  // 2.1.114 M66 — `c4s run-workflow`. The command's own (argv: no workflow name
+  // without `--resume`; a name, an artifact, `--input-project` or `--new` with
+  // `--resume`; `--answer` without `--resume`; `--handoff` without `--wait`),
+  // raised before the server is addressed; the generic exit 1. The engine's
+  // refusals above pass through 1:1, as for `apply-plan`.
+  | 'RUN_WORKFLOW_ARGS_CONFLICT';
 
 export class CliError extends Error {
   /**

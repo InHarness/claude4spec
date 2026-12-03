@@ -256,8 +256,16 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
 
   router.post('/', async (req, res, next) => {
     try {
-      const request = startRequest(req.body);
+      // 2.1.114 (`c4s run-workflow`): an input without `kind` takes the kind of
+      // the declaration's `Wejście` — the terminal names the workflow and the
+      // artifact, and the registry knows what kind of artifact that is.
+      const inputKindOf = (workflow: string): string | null =>
+        findWorkflow(workflow, deps.project.capabilities, registry)?.workflow.input.kind ?? null;
+      const request = startRequest(req.body, inputKindOf);
       if (typeof request === 'string') return refuse(res, 'VALIDATION', request);
+      if (request.kind === 'new' && request.input.kind === '') {
+        return refuse(res, 'WORKFLOW_NOT_FOUND', `Workflow ${JSON.stringify(request.workflow)} is not in the workflow registry.`);
+      }
       const started = await deps.start(request);
       // The state at the moment of the order: the loop already holds the lock.
       let state: WorkflowRunState = 'running';
@@ -279,8 +287,13 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
   return router;
 }
 
-/** The body of `POST /`, or the reason it is malformed (`400 VALIDATION`). */
-function startRequest(raw: unknown): WorkflowStartRequest | string {
+/**
+ * The body of `POST /`, or the reason it is malformed (`400 VALIDATION`).
+ * `inputKindOf` gives the input kind of a workflow's declaration for an input
+ * without `kind`; a workflow outside the registry gives `kind: ''`, which the
+ * caller refuses as `WORKFLOW_NOT_FOUND`.
+ */
+function startRequest(raw: unknown, inputKindOf: (workflow: string) => string | null): WorkflowStartRequest | string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return 'the body must be an object: `{ workflow, input, new? }`, `{ id }` or `{ id, answer }`';
   }
@@ -291,7 +304,7 @@ function startRequest(raw: unknown): WorkflowStartRequest | string {
   if (hasWorkflow) {
     if (body.answer !== undefined) return '`answer` goes with `id` (a resume), not with `workflow`';
     if (typeof body.workflow !== 'string' || body.workflow === '') return '`workflow` must be a non-empty string';
-    const input = inputOf(body.input);
+    const input = inputOf(body.input, () => inputKindOf(body.workflow as string) ?? '');
     if (typeof input === 'string') return input;
     if (body.new !== undefined && typeof body.new !== 'boolean') return '`new` must be a boolean';
     return { kind: 'new', workflow: body.workflow, input, ...(body.new === true ? { forceNew: true } : {}) };
@@ -305,13 +318,18 @@ function startRequest(raw: unknown): WorkflowStartRequest | string {
   return { kind: 'resume', id: body.id, ...(typeof body.answer === 'string' ? { answer: body.answer } : {}) };
 }
 
-function inputOf(raw: unknown): WorkflowRunInput | string {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '`input` must be `{ kind, projectId, path }`';
+/** `input`; without `kind` it takes `defaultKind()` (the declaration's `Wejście`). */
+function inputOf(raw: unknown, defaultKind: () => string): WorkflowRunInput | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '`input` must be `{ kind?, projectId, path }`';
   const input = raw as Record<string, unknown>;
-  for (const key of ['kind', 'projectId', 'path'] as const) {
+  if (input.kind !== undefined && (typeof input.kind !== 'string' || input.kind === '')) {
+    return '`input.kind` must be a non-empty string';
+  }
+  for (const key of ['projectId', 'path'] as const) {
     if (typeof input[key] !== 'string' || input[key] === '') return `\`input.${key}\` must be a non-empty string`;
   }
-  return { kind: input.kind as string, projectId: input.projectId as string, path: input.path as string };
+  const kind = input.kind === undefined ? defaultKind() : (input.kind as string);
+  return { kind, projectId: input.projectId as string, path: input.path as string };
 }
 
 /** `undefined`/`''` → the default; a value outside `[min, max]` or not an integer → `null`. */
