@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { ApiError, apiFetch } from '../lib/api-core.js';
 import { useMatches, useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
-import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2 } from 'lucide-react';
+import { Send, Square, X, Plus, MessageSquare, ChevronDown, FileText, FileWarning, Cpu, Trash2, ClipboardList, Clock, Loader2, CornerUpLeft } from 'lucide-react';
 import { batchToolBlocks } from '@inharness-ai/agent-chat';
 import { CHAT_MIN_WIDTH, useChatStore, configToThinking, type ChatModel, type ChatThinking } from '../state/chat.js';
 import { usePersistedState, projectKey } from '../state/persisted.js';
@@ -30,6 +30,7 @@ import { encodeBriefPath } from '../lib/briefs-api.js';
 import { encodePatchPath } from '../lib/patches-api.js';
 import { StreamingBubble, streamingBubbleVisible } from './StreamingBubble.js';
 import { chatConfigApi, type ChatModelInfo, type SessionResumeConstraint } from '../lib/api.js';
+import { threadKindContribution } from './threadKindContributions.js';
 
 const NEW_THREAD_DRAFT_KEY = '__new__';
 
@@ -209,6 +210,23 @@ export function ChatOverlay() {
   const activeThread =
     threadList.threads.find((t) => t.id === chatThreadId) ??
     (activeThreadMeta?.id === chatThreadId ? activeThreadMeta : null);
+  // M53 (`9fg6yjcp`): the shell branches on the thread's KIND before it reaches for
+  // the context-type registry row. `agent` gets the conversation composition; any
+  // other kind (today `workflow`, a thread without turns) gets the header and the
+  // panel body its module contributes — no message list, annotations, bars or
+  // composer, so no turn is sent from it or interrupted in it. A thread not
+  // resolved yet (list/meta loading) and the new-thread state compose as `agent`.
+  const threadKind = activeThread?.kind ?? 'agent';
+  const isAgentThread = threadKind === 'agent';
+  const kindContribution = activeThread && !isAgentThread ? threadKindContribution(threadKind) : null;
+  const KindPanelBody = kindContribution?.PanelBody ?? null;
+  // M53 (`9fg6yjcp`): a child thread (non-empty `parentThreadId` — a banka or a
+  // workflow sub-thread) opens as a conversation READ-ONLY: the message list renders
+  // its history and live turn, but there is no composer and no bar above it — so no
+  // input field and no Stop. The header gets „Back to parent” instead. The rule does
+  // not depend on the child's kind nor on where it was opened from.
+  const parentThreadId = activeThread?.parentThreadId ?? null;
+  const isChildThread = parentThreadId != null;
   const resumeConstraints = chatConfig?.sessionResumeConstraints ?? [];
   /**
    * `undefined` while the config is still loading — the toggle reads that as
@@ -226,9 +244,11 @@ export function ChatOverlay() {
   // composer shows the artifact the row's `Wątek` column names, when the thread
   // carries it, labelled by that artifact's kind; the panel takes the row's
   // `Powłoka`. A value with no row (or `Wątek: —`) gets no bar.
+  // M53 (`64xb1u7b`): a thread of a kind other than `agent` has no registry value
+  // and does not pass this branch — no artifact bar, no row variant.
   const { data: projectConfig } = useConfig();
-  const activeRow = rowOfThread(activeThread, projectConfig?.contextTypeRows);
-  const contextLink = contextLinkOf(activeThread, projectConfig?.contextTypeRows);
+  const activeRow = isAgentThread ? rowOfThread(activeThread, projectConfig?.contextTypeRows) : null;
+  const contextLink = isAgentThread ? contextLinkOf(activeThread, projectConfig?.contextTypeRows) : null;
   // The artifact's title for the label — read through its kind's detail route.
   const { data: activePlan, error: activePlanError } = usePlan(contextLink?.kind === 'plan' ? contextLink.path : null);
   const { data: activeBrief, error: activeBriefError } = useBrief(contextLink?.kind === 'brief' ? contextLink.path : null);
@@ -597,6 +617,7 @@ export function ChatOverlay() {
         // 2.1.88 (M53 `64xb1u7b`): the panel's chrome variant is the row's `Powłoka`;
         // `overlay` (M53 `9fg6yjcp`) for a value the shell does not know.
         data-shell={activeRow?.shell ?? 'overlay'}
+        data-thread-kind={threadKind}
         className="flex-1 flex flex-col min-w-0 min-h-0 relative"
         style={{ background: 'var(--c-bg)' }}
       >
@@ -608,6 +629,16 @@ export function ChatOverlay() {
           className="flex items-center gap-1 px-2.5 py-2 relative"
           style={{ borderBottom: '1px solid var(--c-hair)' }}
         >
+          {parentThreadId != null && (
+            <IconBtn
+              icon={CornerUpLeft}
+              title="Back to parent"
+              onClick={() => {
+                setThreadsOpen(false);
+                setChatThreadId(parentThreadId);
+              }}
+            />
+          )}
           <button
             onClick={() => setThreadsOpen((o) => !o)}
             className="flex-1 flex items-center gap-1.5 px-2 py-1 rounded-md text-left min-w-0 btn-ghost"
@@ -673,6 +704,17 @@ export function ChatOverlay() {
           )}
         </div>
 
+        {/* M53 (`9fg6yjcp`): the composition below the header is the `agent` kind's;
+            any other kind gets the panel body its module contributes. */}
+        {!isAgentThread ? (
+          <div
+            data-thread-kind-body={threadKind}
+            className="flex-1 flex flex-col min-h-0 overflow-auto nice-scroll"
+          >
+            {KindPanelBody && activeThread ? <KindPanelBody thread={activeThread} /> : null}
+          </div>
+        ) : (
+        <>
         {/* Message list — swap z <SystemPromptView /> gdy toggle aktywny */}
         <div
           ref={listRef}
@@ -803,7 +845,8 @@ export function ChatOverlay() {
         {/* Input — hidden while a user_input_request is pending (answer via the card instead).
             The system-prompt preview swaps only the message list, so the composer stays:
             sending from it closes the preview and returns to the stream. */}
-        {pendingUserInputs.length === 0 && (
+        {/* M53 (`9fg6yjcp`): a child thread is read-only — no composer, no bars. */}
+        {pendingUserInputs.length === 0 && !isChildThread && (
         <div className="p-2.5 relative" style={{ borderTop: '1px solid var(--c-hair)' }}>
           {/* 2.1.88 (M53 `64xb1u7b`): one bar, from the row's `Wątek` column — none for
               `Wątek: —` (e.g. `ask`), for a value the shell does not know, or a thread
@@ -1003,6 +1046,8 @@ export function ChatOverlay() {
           )}
         </div>
         )}
+        </>
+        )}
         </ChatEditorBridgeProvider>
       </aside>
     </div>
@@ -1064,6 +1109,10 @@ function ThreadDropdown({ threads, activeId, hasMore, loadingMore, onSelect, onC
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) onLoadMore();
   };
 
+  // M53 (`wraq0g4h`): the list holds top-level threads of every kind — the list
+  // route does not return child threads; a stray one is not shown either.
+  const rows = threads.filter((t) => t.parentThreadId == null);
+
   return (
     <div
       ref={ref}
@@ -1089,7 +1138,7 @@ function ThreadDropdown({ threads, activeId, hasMore, loadingMore, onSelect, onC
         </button>
       </div>
       <div className="max-h-80 overflow-auto nice-scroll py-1" onScroll={onScroll}>
-        {threads.length === 0 && (
+        {rows.length === 0 && (
           <div className="px-3 py-3 text-[12px] flex items-center gap-2" style={{ color: 'var(--c-muted)' }}>
             <span className="flex-1">No previous conversations</span>
             <button onClick={onCreate} className="hover:underline" style={{ color: 'var(--c-accent)' }}>
@@ -1097,21 +1146,28 @@ function ThreadDropdown({ threads, activeId, hasMore, loadingMore, onSelect, onC
             </button>
           </div>
         )}
-        {threads.map((t) => {
+        {rows.map((t) => {
           const active = t.id === activeId;
+          // A row of a kind other than `agent` gets the decoration its kind's module
+          // contributes next to the title; without one it looks like a conversation row.
+          const RowDecoration = threadKindContribution(t.kind ?? 'agent')?.RowDecoration ?? null;
           return (
             <div
               key={t.id}
+              data-thread-kind={t.kind ?? 'agent'}
               className="w-full text-left px-3 py-2 flex items-start gap-2 transition"
               style={{ background: active ? 'var(--c-accent-soft)' : 'transparent' }}
             >
               <MessageSquare size={12} style={{ color: 'var(--c-muted)', marginTop: 2 }} />
               <button onClick={() => onSelect(t.id)} className="flex-1 min-w-0 text-left">
-                <div
-                  className="text-[12.5px] truncate"
-                  style={{ fontWeight: active ? 600 : 500, color: 'var(--c-ink)' }}
-                >
-                  {t.title ?? '(untitled)'}
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <div
+                    className="text-[12.5px] truncate"
+                    style={{ fontWeight: active ? 600 : 500, color: 'var(--c-ink)' }}
+                  >
+                    {t.title ?? '(untitled)'}
+                  </div>
+                  {RowDecoration && <RowDecoration thread={t} />}
                 </div>
                 <div
                   className="text-[10.5px] font-mono flex items-center gap-2"

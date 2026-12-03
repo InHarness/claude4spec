@@ -144,6 +144,17 @@ vi.mock('../hooks/usePatches.js', () => ({
     return { data: p ? { title: 'Drift fix' } : undefined };
   },
 }));
+// M53 `9fg6yjcp`: the contribution rows of the `Overlay czatu` slot, keyed by thread kind —
+// each test sets what the module of a kind contributes (none by default).
+const kinds = vi.hoisted(() => ({ rows: [] as Array<Record<string, unknown>> }));
+vi.mock('./threadKindContributions.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./threadKindContributions.js')>();
+  return {
+    ...actual,
+    threadKindContribution: (kind: Parameters<typeof actual.threadKindContribution>[0]) =>
+      actual.threadKindContribution(kind, kinds.rows as unknown as Parameters<typeof actual.threadKindContribution>[1]),
+  };
+});
 vi.mock('../ui/events.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../ui/events.js')>()),
   confirmDestructive: () => Promise.resolve(true),
@@ -272,6 +283,7 @@ beforeEach(() => {
   cfg.chatConfig = CONFIG;
   cfg.projectConfig = undefined;
   artifacts.asked = [];
+  kinds.rows = [];
   route.matches = [];
   api.calls = [];
   useChatStore.setState({
@@ -952,5 +964,194 @@ describe('composer — the SANDBOX_REQUIRED message (2.1.89)', () => {
   it('[ac:ac-tura-zakonczona-bledem-sandbox-requir] without such an ending the composer shows no message', () => {
     render();
     expect(host.querySelector('[data-composer-notice]')).toBeNull();
+  });
+});
+
+/**
+ * M53 `9fg6yjcp` / `wraq0g4h` / `64xb1u7b` — the shell branches on the thread's
+ * kind before the context-type registry: `agent` keeps the conversation, any
+ * other kind gets the header and the two contribution points of its module.
+ */
+describe('ChatOverlay — branching on the thread kind', () => {
+  const ROWS = contextTypeShellRowsFor({ has: () => true });
+  const workflowThread = (over: Partial<ChatThreadMeta> = {}) =>
+    thread({
+      id: 'w1',
+      title: 'Run brief-implementation',
+      kind: 'workflow',
+      planPosture: null,
+      hasSystemPrompt: false,
+      messageCount: 0,
+      ...over,
+    });
+  const contributeWorkflow = () => {
+    kinds.rows = [
+      {
+        kind: 'workflow',
+        PanelBody: ({ thread: t }: { thread: ChatThreadMeta }) => createElement('div', { 'data-workflow-panel': t.id }, `Run panel of ${t.id}`),
+        RowDecoration: ({ thread: t }: { thread: ChatThreadMeta }) => createElement('span', { 'data-workflow-badge': t.id }, 'running'),
+      },
+    ];
+  };
+  const openWorkflow = (over: Partial<ChatThreadMeta> = {}) => {
+    cfg.projectConfig = { contextTypeRows: ROWS };
+    useChatStore.setState({ chatThreadId: 'w1' });
+    threads.value = threadList([workflowThread(over), thread({ id: 't1' })]);
+    render();
+  };
+
+  it('[ac:ac-otwarty-w-overlayu-watek-rodzaju-work] a workflow thread shows no composer of the shell — the header and the panel body its module contributes', () => {
+    contributeWorkflow();
+    openWorkflow();
+    expect(host.querySelector('aside')?.getAttribute('data-thread-kind')).toBe('workflow');
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(byTitle('Send (↵)')).toBeNull();
+    expect(byTitle('Queue (↵)')).toBeNull();
+    expect(byTitle('Stop')).toBeNull();
+    expect(host.querySelector('[data-chat-message-list]')).toBeNull();
+    // The header stays.
+    expect(byTitle('Switch thread')?.textContent).toContain('Run brief-implementation');
+    expect(byTitle('New conversation')).not.toBeNull();
+    expect(byTitle('Close chat')).not.toBeNull();
+    // Under it: the module's panel body, given the thread.
+    const body = host.querySelector('[data-thread-kind-body="workflow"]');
+    expect(body).not.toBeNull();
+    expect(body!.querySelector('[data-workflow-panel="w1"]')?.textContent).toBe('Run panel of w1');
+  });
+
+  it('[ac:ac-otwarty-w-overlayu-watek-rodzaju-work] a workflow thread of a kind no module fills gets an empty body, still without the composer, even while a turn reads as busy', () => {
+    chat.value = chatValue({ isStreaming: true });
+    openWorkflow();
+    expect(host.querySelector('[data-thread-kind-body="workflow"]')?.childElementCount).toBe(0);
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(byTitle('Stop')).toBeNull();
+  });
+
+  it('[ac:ac-otwarty-w-overlayu-watek-rodzaju-work-2] a workflow thread has no bar of a linked artifact, whatever paths and registry rows say', () => {
+    contributeWorkflow();
+    openWorkflow({ contextType: 'chat', planPath: 'cleanup.md', briefPath: 'v1-to-v2.md' });
+    expect(host.querySelector('[data-testid="context-link-bar"]')).toBeNull();
+    expect(artifacts.asked).toEqual([]);
+    // The same paths in an agent thread do give the bar — the branch, not the row, removed it.
+    act(() => root.unmount());
+    root = createRoot(host);
+    useChatStore.setState({ chatThreadId: 't1' });
+    threads.value = threadList([thread({ id: 't1', contextType: 'chat', planPath: 'cleanup.md' })]);
+    render();
+    expect(host.querySelector('[data-testid="context-link-bar"]')).not.toBeNull();
+  });
+
+  it('[ac:ac-w-otwartym-w-overlayu-watku-rodzaju-w] a workflow thread has no plan-mode toggle — no model-settings popover to hold it', () => {
+    contributeWorkflow();
+    openWorkflow();
+    expect(byTitle('Model, thinking level, plan mode, context settings')).toBeNull();
+    expect(byText('Plan mode OFF')).toBeNull();
+    expect(byText('Plan mode ON')).toBeNull();
+    expect(host.textContent).not.toContain('Plan mode');
+  });
+
+  it('an agent thread keeps the conversation composition', () => {
+    contributeWorkflow();
+    render();
+    expect(host.querySelector('aside')?.getAttribute('data-thread-kind')).toBe('agent');
+    expect(host.querySelector('[data-composer]')).not.toBeNull();
+    expect(host.querySelector('[data-chat-message-list]')).not.toBeNull();
+    expect(host.querySelector('[data-thread-kind-body]')).toBeNull();
+    expect(host.querySelector('[data-workflow-panel]')).toBeNull();
+  });
+
+  it('[ac:ac-watek-rodzaju-workflow-stoi-na-liscie] a workflow thread stands on the thread list next to conversations, decorated by its kind\'s module', async () => {
+    contributeWorkflow();
+    threads.value = threadList([workflowThread(), thread({ id: 't1', title: 'First thread' })]);
+    render();
+    await click(byTitle('Switch thread'));
+    const rows = [...host.querySelectorAll('[data-thread-kind]')].filter((el) => el.tagName !== 'ASIDE');
+    expect(rows.map((r) => r.getAttribute('data-thread-kind'))).toEqual(['workflow', 'agent']);
+    expect(rows[0]!.textContent).toContain('Run brief-implementation');
+    expect(rows[0]!.querySelector('[data-workflow-badge="w1"]')?.textContent).toBe('running');
+    expect(rows[1]!.textContent).toContain('First thread');
+    expect(rows[1]!.querySelector('[data-workflow-badge]')).toBeNull();
+    // Selecting it opens it in the overlay.
+    await click(rows[0]!.querySelector('button'));
+    expect(useChatStore.getState().chatThreadId).toBe('w1');
+  });
+
+  it('[ac:ac-watek-rodzaju-workflow-stoi-na-liscie] without a filled decoration the workflow row looks like a conversation row; child threads are not listed', async () => {
+    threads.value = threadList([
+      workflowThread(),
+      thread({ id: 't1', title: 'First thread' }),
+      thread({ id: 'c1', title: 'Builder sub-thread', parentThreadId: 'w1' }),
+    ]);
+    render();
+    await click(byTitle('Switch thread'));
+    const rows = [...host.querySelectorAll('[data-thread-kind]')].filter((el) => el.tagName !== 'ASIDE');
+    expect(rows.map((r) => r.getAttribute('data-thread-kind'))).toEqual(['workflow', 'agent']);
+    expect(rows[0]!.textContent).toContain('Run brief-implementation');
+    expect(host.textContent).not.toContain('Builder sub-thread');
+  });
+});
+
+/**
+ * M53 `9fg6yjcp` — a child thread (non-empty `parentThreadId`) opened as a
+ * conversation is read-only: the message list renders its history and live turn,
+ * there is no composer and no bar above it, and the header leads back to the parent.
+ */
+describe('ChatOverlay — a child thread opened as a conversation', () => {
+  const childThread = (over: Partial<ChatThreadMeta> = {}) =>
+    thread({
+      id: 'c1',
+      title: 'Builder sub-thread',
+      parentThreadId: 't1',
+      spawnedByToolUseId: 'toolu_1',
+      ...over,
+    });
+  /** A child is never on the list: the overlay resolves it from the thread detail. */
+  const openChild = (over: Partial<ChatThreadMeta> = {}, chatOver: Record<string, unknown> = {}) => {
+    useChatStore.setState({ chatThreadId: 'c1' });
+    threads.value = threadList([thread({ id: 't1', title: 'Parent conversation' })]);
+    chat.value = chatValue({
+      activeThreadMeta: childThread(over),
+      messages: [
+        { id: 'm1', role: 'user', blocks: [{ type: 'text', text: 'build unit u6', isStreaming: false }], timestamp: '', isStreaming: false },
+      ],
+      ...chatOver,
+    });
+    render();
+  };
+
+  it('[ac:ac-watek-dziecko-otwarty-w-overlayu-jako] a child thread has no input field, but its history renders in the message list', () => {
+    openChild();
+    expect(host.querySelector('[data-chat-message-list]')).not.toBeNull();
+    expect(rendered.blocks.some((b) => b.text === 'build unit u6')).toBe(true);
+    expect(host.querySelector('[data-composer]')).toBeNull();
+    expect(byTitle('Send (↵)')).toBeNull();
+    expect(byTitle('Queue (↵)')).toBeNull();
+    expect(byTitle('Model, thinking level, plan mode, context settings')).toBeNull();
+  });
+
+  it('[ac:ac-watek-dziecko-otwarty-w-overlayu-jako-2] a child thread with a live turn has no Stop button', () => {
+    openChild({ isLive: true }, { isStreaming: true });
+    expect(host.querySelector('[data-chat-message-list]')).not.toBeNull();
+    expect(byTitle('Stop')).toBeNull();
+    expect(host.querySelector('[data-composer]')).toBeNull();
+  });
+
+  it('[ac:ac-watek-dziecko-otwarty-w-overlayu-jako] a child thread has no bar of a linked artifact either', () => {
+    cfg.projectConfig = { contextTypeRows: contextTypeShellRowsFor({ has: () => true }) };
+    openChild({ contextType: 'chat', planPath: 'cleanup.md' });
+    expect(host.querySelector('[data-testid="context-link-bar"]')).toBeNull();
+  });
+
+  it('[ac:ac-akcja-back-to-parent-w-naglowku-watku] "Back to parent" in the header opens the thread named by parentThreadId', async () => {
+    openChild();
+    expect(byTitle('Switch thread')?.textContent).toContain('Builder sub-thread');
+    await click(byTitle('Back to parent'));
+    expect(useChatStore.getState().chatThreadId).toBe('t1');
+  });
+
+  it('a top-level thread has no "Back to parent" and keeps its composer', () => {
+    render();
+    expect(byTitle('Back to parent')).toBeNull();
+    expect(host.querySelector('[data-composer]')).not.toBeNull();
   });
 });
