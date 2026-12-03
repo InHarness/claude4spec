@@ -25,6 +25,7 @@ import { EntityStore } from './entity-store.js';
 import { FileSerializer } from './file-serializer.js';
 import type { FileVersionService } from './file-version.js';
 import { GitService } from './git.js';
+import { recordBlobReads } from '../../../tests/helpers/record-blob-reads.js';
 import { computeTwoStateDelta, type DeltaDeps, type DeltaRoots } from './git-two-state-delta.js';
 import type { PagesService } from './pages.js';
 import { ReleaseService } from './release.js';
@@ -178,15 +179,18 @@ describe('M17 two-state delta core (2.1.46)', () => {
 
     const diffRefs = vi.spyOn(gitService, 'diffRefs');
     const showFile = vi.spyOn(gitService, 'showFile');
+    const { reads } = recordBlobReads(gitService);
     const { host } = makeHost();
     const delta = await computeTwoStateDelta({ git: gitService, pageSerializer, host }, c1, c2, roots());
 
     // The file list: one M28 call, at the two states, over the given pathspecs.
     expect(diffRefs).toHaveBeenCalledTimes(1);
     expect(diffRefs).toHaveBeenCalledWith(c1, c2, [pagesDir, entitiesDir, releasesDir], { detected: true, rootPath: dir });
-    // Every content read is a file-in-a-state read at one of the two states.
-    expect(showFile.mock.calls.length).toBeGreaterThan(0);
-    for (const [state] of showFile.mock.calls) expect([c1, c2]).toContain(state);
+    // Every content read is a file-in-a-state read at one of the two states —
+    // through the batch reader, never a process per file.
+    expect(reads.length).toBeGreaterThan(0);
+    for (const [state] of reads) expect([c1, c2]).toContain(state);
+    expect(showFile).not.toHaveBeenCalled();
 
     // Nothing of the working tree or the index reaches the delta.
     const pagePaths = delta!.pages.map((p) => p.path);
@@ -210,6 +214,7 @@ describe('M17 two-state delta core (2.1.46)', () => {
     const detect = vi.spyOn(gitService, 'detect');
     const diffRefs = vi.spyOn(gitService, 'diffRefs');
     const showFile = vi.spyOn(gitService, 'showFile');
+    const { openBlobReader, reads } = recordBlobReads(gitService);
     const spawns = vi.spyOn(gitService as unknown as { git: (args: string[], cwd: string) => Promise<unknown> }, 'git');
 
     const delta = await computeTwoStateDelta({ git: gitService, pageSerializer, host }, c1, c2, roots());
@@ -223,13 +228,17 @@ describe('M17 two-state delta core (2.1.46)', () => {
     // The very same probe reaches the file list and every file read.
     expect(diffRefs).toHaveBeenCalledTimes(1);
     expect(diffRefs.mock.calls[0]![3]).toBe(probe);
-    expect(showFile.mock.calls.length).toBeGreaterThan(0);
-    for (const call of showFile.mock.calls) expect(call[2]).toBe(probe);
-    // Git subprocesses: one `rev-parse --show-toplevel`, one `diff`, and only `show`s besides.
+    // Every file read goes through ONE batch reader opened on that probe — no `show` per file.
+    expect(openBlobReader).toHaveBeenCalledTimes(1);
+    expect(openBlobReader.mock.calls[0]![0]).toBe(probe);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(showFile).not.toHaveBeenCalled();
+    // Git subprocesses through the service: one `rev-parse --show-toplevel`, one `diff`, nothing else
+    // (the batch reader's single `cat-file --batch` is its own process).
     const verbs = spawns.mock.calls.map(([args]) => args.find((a) => !a.startsWith('-') && !a.includes('=')));
     expect(verbs.filter((v) => v === 'rev-parse')).toHaveLength(1);
     expect(verbs.filter((v) => v === 'diff')).toHaveLength(1);
-    expect(verbs.filter((v) => v !== 'rev-parse' && v !== 'diff').every((v) => v === 'show')).toBe(true);
+    expect(verbs.filter((v) => v !== 'rev-parse' && v !== 'diff')).toEqual([]);
     expect(verbs.filter((v) => v === 'show')).toHaveLength(showFile.mock.calls.length);
 
     // No repository (2.1.111: the gate is the repository, not git.enabled): the

@@ -1102,6 +1102,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       const probeRepo = vi.spyOn(gitService, 'probeRepo');
       const diffRefToWorkingTree = vi.spyOn(gitService, 'diffRefToWorkingTree');
       const showFile = vi.spyOn(gitService, 'showFile');
+      const openBlobReader = vi.spyOn(gitService, 'openBlobReader');
 
       const delta = await releaseService.getUnreleasedDiff(v1Id);
       expect(delta.pages.find((p) => p.path === 'a.md')?.op).toBe('modified');
@@ -1111,8 +1112,10 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       expect(probe).toMatchObject({ detected: true });
       expect(diffRefToWorkingTree).toHaveBeenCalledTimes(1);
       expect(diffRefToWorkingTree.mock.calls[0]![2]).toBe(probe);
-      expect(showFile.mock.calls.length).toBeGreaterThan(0);
-      for (const call of showFile.mock.calls) expect(call[2]).toBe(probe);
+      // Every old-side read goes through ONE batch reader on that probe — no `show` per file.
+      expect(openBlobReader).toHaveBeenCalledTimes(1);
+      expect(openBlobReader.mock.calls[0]![0]).toBe(probe);
+      expect(showFile).not.toHaveBeenCalled();
     });
   });
 

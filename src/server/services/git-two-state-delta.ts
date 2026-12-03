@@ -90,7 +90,7 @@ export interface DeltaRoots {
 }
 
 export interface DeltaDeps {
-  git: Pick<GitService, 'probeRepo' | 'diffRefs' | 'showFile'>;
+  git: Pick<GitService, 'probeRepo' | 'diffRefs' | 'showFile'> & Partial<Pick<GitService, 'openBlobReader'>>;
   pageSerializer: Pick<FileSerializer, 'snapshotFromContent' | 'diff'>;
   host: Pick<PluginHost, 'diff' | 'getEntity'>;
 }
@@ -305,11 +305,23 @@ export async function computeTwoStateDelta(
   if (!changed) return null;
 
   const { entities, pages } = classifyChangedFiles(changed.files, roots);
-  const readA: SideReader = (absPath) => deps.git.showFile(stateA, absPath, repo);
-  const readB: SideReader = (absPath) => deps.git.showFile(stateB, absPath, repo);
-  // One after the other, not side by side: each is bounded on its own, and in
-  // parallel the two bounds would add up.
-  const entityChanges = await diffChangedEntities(entities, readA, readB, deps.host, opts.deletedBefore);
-  const pageChanges = await diffChangedPages(pages, readA, readB, deps.pageSerializer, 'two-state delta');
-  return { entities: entityChanges, pages: pageChanges };
+  // Both sides through ONE `git cat-file --batch` process when the service
+  // offers it — a delta can touch thousands of files, and a process per file
+  // kept the server busy for minutes. `showFile` per file otherwise.
+  const reader = deps.git.openBlobReader?.(repo) ?? null;
+  const readA: SideReader = reader
+    ? (absPath) => reader.read(stateA, absPath)
+    : (absPath) => deps.git.showFile(stateA, absPath, repo);
+  const readB: SideReader = reader
+    ? (absPath) => reader.read(stateB, absPath)
+    : (absPath) => deps.git.showFile(stateB, absPath, repo);
+  try {
+    // One after the other, not side by side: each is bounded on its own, and in
+    // parallel the two bounds would add up.
+    const entityChanges = await diffChangedEntities(entities, readA, readB, deps.host, opts.deletedBefore);
+    const pageChanges = await diffChangedPages(pages, readA, readB, deps.pageSerializer, 'two-state delta');
+    return { entities: entityChanges, pages: pageChanges };
+  } finally {
+    reader?.close();
+  }
 }

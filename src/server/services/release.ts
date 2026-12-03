@@ -233,6 +233,35 @@ interface EntityVersionRow {
 export interface PageScopeOpts {
   roots?: string[];
   paths?: string[];
+  /**
+   * `false` leaves the entity root out of the delta altogether (a pages-only
+   * `release_diff`): no entity file is listed or read. Absent = included.
+   */
+  includeEntities?: boolean;
+}
+
+/**
+ * Which rows a snapshot must carry. A diff's projection reads the snapshot rows
+ * of the delta's own entities and pages only, so it asks for exactly those —
+ * not every file of the specification (thousands of entity files).
+ */
+export interface SnapshotScope {
+  /** `<type>|<slug>` keys; an empty set reads no entity file. */
+  entities: ReadonlySet<string>;
+  /** Page `relPath`s (the key the projection looks pages up by); an empty set reads no page. */
+  pages: ReadonlySet<string>;
+}
+
+/** Full release snapshots kept in memory (each can hold thousands of rows). */
+const SNAPSHOT_CACHE_MAX = 3;
+
+function scopeSnapshot(snap: SpecSnapshot, scope: SnapshotScope | undefined): SpecSnapshot {
+  if (!scope) return snap;
+  return {
+    ...snap,
+    entities: snap.entities.filter((e) => scope.entities.has(`${e.type}|${e.slug}`)),
+    pages: snap.pages.filter((p) => scope.pages.has(p.path)),
+  };
 }
 
 /**
@@ -1026,11 +1055,63 @@ export class ReleaseService {
    * No marker for this release, or for the successor the reign needs
    * (`resolveReleaseCommit` → `null`) ⇒ `RELEASE_CONTENT_UNAVAILABLE` (409).
    */
-  async getReleaseSnapshot(releaseId: number): Promise<SpecSnapshot> {
+  async getReleaseSnapshot(releaseId: number, scope?: SnapshotScope): Promise<SpecSnapshot> {
     const row = this.findReleaseRowById(releaseId);
     if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);
     const ref = await this.resolveReignRef(row);
-    return this.readSnapshot(this.toRelease(row), ref);
+    const release = this.toRelease(row);
+    // The content at a commit never changes, so a FULL snapshot is cached under
+    // the commit's SHA (plus what shapes the rows: the active types' payload
+    // versions and the pathspecs). The cache holds the promise, so concurrent
+    // requests for the same state share one computation. A scoped request reads
+    // only its rows — unless the full snapshot is already at hand.
+    const { git } = this.requireGitTrack();
+    const repo = await git.probeRepo();
+    const sha = repo ? await git.resolveCommitSha(ref, repo) : null;
+    if (!sha) return this.readSnapshot(release, ref, scope);
+    const key = this.snapshotCacheKey(sha);
+    const cached = this.snapshotCache.get(key);
+    if (cached) {
+      // Refresh the entry's place in the LRU order.
+      this.snapshotCache.delete(key);
+      this.snapshotCache.set(key, cached);
+      return { ...scopeSnapshot(await cached, scope), release };
+    }
+    if (scope) return this.readSnapshot(release, sha, scope);
+    const pending = this.readSnapshot(release, sha).catch((err: unknown) => {
+      this.snapshotCache.delete(key);
+      throw err;
+    });
+    this.snapshotCache.set(key, pending);
+    while (this.snapshotCache.size > SNAPSHOT_CACHE_MAX) {
+      this.snapshotCache.delete(this.snapshotCache.keys().next().value!);
+    }
+    // The cached rows are shared — the release meta is always the current row's.
+    return { ...(await pending), release };
+  }
+
+  /** Full snapshots by `snapshotCacheKey`, least recently used first. */
+  private readonly snapshotCache = new Map<string, Promise<SpecSnapshot>>();
+
+  private snapshotCacheKey(sha: string): string {
+    return [
+      sha,
+      JSON.stringify(this.snapshotSerializerVersions()),
+      String(this.hasEntities),
+      ...this.resolveGitDiffScope().pathspecs,
+    ].join('\0');
+  }
+
+  /** Each active entity type's integer `payloadVersion` (stringified), plus the page serializer's semver. */
+  private snapshotSerializerVersions(): Record<string, string> {
+    const versions: Record<string, string> = {};
+    for (const module of this.host.listEntities()) {
+      // The type's integer `payloadVersion`, stringified — `page` below stays a
+      // semver because a page is a file, not an entity type.
+      versions[module.type] = String(module.payloadVersion);
+    }
+    versions.page = this.pageSerializer.version;
+    return versions;
   }
 
   /**
@@ -1041,10 +1122,11 @@ export class ReleaseService {
    * from the version tables, which are a local log of writes, not the carrier
    * of `current`.
    */
-  async getWorkingTreeSnapshot(): Promise<SpecSnapshot> {
+  async getWorkingTreeSnapshot(scope?: SnapshotScope): Promise<SpecSnapshot> {
     return this.readSnapshot(
       { id: 0, name: CURRENT_RELEASE_NAME, description: '', createdBy: 'user', createdAt: '' },
       null,
+      scope,
     );
   }
 
@@ -1061,61 +1143,83 @@ export class ReleaseService {
    * `payloadVersion` marker dropped, the system fields kept); a file that cannot
    * be read or parsed is left out and logged rather than failing the snapshot.
    */
-  private async readSnapshot(release: Release, state: string | null): Promise<SpecSnapshot> {
+  private async readSnapshot(release: Release, state: string | null, scope?: SnapshotScope): Promise<SpecSnapshot> {
     const { git } = this.requireGitTrack();
-    const roots = this.resolveGitDiffScope();
+    const serializerVersions = this.snapshotSerializerVersions();
+    const activeTypes = new Set(this.hasEntities ? this.host.listEntities().map((m) => m.type) : []);
+    // Nothing asked for — no git at all.
+    if (scope && scope.entities.size === 0 && scope.pages.size === 0) {
+      return { release, serializer_versions: serializerVersions, entities: [], pages: [] };
+    }
+    // A scope with no entity leaves the entity root out of the listing too.
+    const roots = this.resolveGitDiffScope(scope && scope.entities.size === 0 ? { includeEntities: false } : undefined);
     const repo = await git.probeRepo();
     if (!repo) throw new Error('[release] no git repository was detected for the project — its release state cannot be read');
     const listed = state === null
       ? await git.diffRefToWorkingTree(EMPTY_TREE, roots.pathspecs, repo)
       : await git.diffRefs(EMPTY_TREE, state, roots.pathspecs, repo);
     if (!listed) throw new Error(`[release] listing the files of '${state ?? 'the working tree'}' from git failed`);
-    const { entities, pages } = classifyChangedFiles(listed.files, roots);
+    const classified = classifyChangedFiles(listed.files, roots);
+    const entities = classified.entities.filter(
+      (c) => activeTypes.has(c.type) && (!scope || scope.entities.has(`${c.type}|${c.slug}`)),
+    );
+    const pages = scope ? classified.pages.filter((c) => scope.pages.has(c.relPath)) : classified.pages;
+    // A state from git is read through ONE `git cat-file --batch` process, not a
+    // process per file (a full snapshot is thousands of files).
+    const reader = state === null ? null : git.openBlobReader(repo);
     const read = (absPath: string): Promise<string | null> =>
-      state === null ? readWorkingTreeFile(absPath) : git.showFile(state, absPath, repo);
+      state === null ? readWorkingTreeFile(absPath) : reader!.read(state, absPath);
+    // Upgrade warnings are summarised per type at the end — one line each, not
+    // one per entity on every snapshot.
+    const upgradeWarnings = new Map<string, string[]>();
 
-    const serializerVersions: Record<string, string> = {};
-    for (const module of this.host.listEntities()) {
-      // The type's integer `payloadVersion`, stringified — `page` below stays a
-      // semver because a page is a file, not an entity type.
-      serializerVersions[module.type] = String(module.payloadVersion);
-    }
-    const activeTypes = new Set(this.hasEntities ? Object.keys(serializerVersions) : []);
-    serializerVersions.page = this.pageSerializer.version;
-
-    const entityRows = await mapBounded(
-      entities.filter((c) => activeTypes.has(c.type)),
-      DELTA_READ_CONCURRENCY,
-      async (c): Promise<SpecSnapshotEntityRow | null> => {
+    let entityRows: Array<SpecSnapshotEntityRow | null>;
+    let pageRows: Array<SpecSnapshotPageRow | null>;
+    try {
+      entityRows = await mapBounded(
+        entities,
+        DELTA_READ_CONCURRENCY,
+        async (c): Promise<SpecSnapshotEntityRow | null> => {
+          const text = await read(c.absPath);
+          if (text === null) {
+            console.warn(`[release] snapshot: could not read entity file ${c.type}/${c.slug} — left out`);
+            return null;
+          }
+          try {
+            const raw = JSON.parse(text) as SnapshotData;
+            const upgraded = upgradeCapture(this.host.getEntity(c.type), stripPayloadVersion(raw), readPayloadVersion(raw));
+            if (upgraded.warnings.length > 0) {
+              const list = upgradeWarnings.get(c.type) ?? [];
+              list.push(...upgraded.warnings);
+              upgradeWarnings.set(c.type, list);
+            }
+            return { type: c.type, slug: c.slug, op: 'create', data: upgraded.data };
+          } catch (err) {
+            console.warn(`[release] snapshot: entity file ${c.type}/${c.slug} does not parse — left out:`, err instanceof Error ? err.message : String(err));
+            return null;
+          }
+        },
+      );
+      pageRows = await mapBounded(pages, DELTA_READ_CONCURRENCY, async (c): Promise<SpecSnapshotPageRow | null> => {
         const text = await read(c.absPath);
         if (text === null) {
-          console.warn(`[release] snapshot: could not read entity file ${c.type}/${c.slug} — left out`);
+          console.warn(`[release] snapshot: could not read page '${c.rootId}/${c.relPath}' — left out`);
           return null;
         }
         try {
-          const raw = JSON.parse(text) as SnapshotData;
-          const upgraded = upgradeCapture(this.host.getEntity(c.type), stripPayloadVersion(raw), readPayloadVersion(raw));
-          for (const warning of upgraded.warnings) console.warn(`[release] ${c.type}: ${warning}`);
-          return { type: c.type, slug: c.slug, op: 'create', data: upgraded.data };
+          return { path: c.relPath, op: 'create', data: this.pageSerializer.snapshotFromContent(c.relPath, text) };
         } catch (err) {
-          console.warn(`[release] snapshot: entity file ${c.type}/${c.slug} does not parse — left out:`, err instanceof Error ? err.message : String(err));
+          console.warn(`[release] snapshot: page '${c.rootId}/${c.relPath}' does not parse — left out:`, err instanceof Error ? err.message : String(err));
           return null;
         }
-      },
-    );
-    const pageRows = await mapBounded(pages, DELTA_READ_CONCURRENCY, async (c): Promise<SpecSnapshotPageRow | null> => {
-      const text = await read(c.absPath);
-      if (text === null) {
-        console.warn(`[release] snapshot: could not read page '${c.rootId}/${c.relPath}' — left out`);
-        return null;
-      }
-      try {
-        return { path: c.relPath, op: 'create', data: this.pageSerializer.snapshotFromContent(c.relPath, text) };
-      } catch (err) {
-        console.warn(`[release] snapshot: page '${c.rootId}/${c.relPath}' does not parse — left out:`, err instanceof Error ? err.message : String(err));
-        return null;
-      }
-    });
+      });
+    } finally {
+      reader?.close();
+    }
+    for (const [type, warnings] of upgradeWarnings) {
+      const more = warnings.length > 1 ? ` (+${warnings.length - 1} more)` : '';
+      console.warn(`[release] snapshot of '${release.name}': ${type}: ${warnings.length} payload upgrade warning(s); first: ${warnings[0]}${more}`);
+    }
 
     return {
       release,
@@ -1210,11 +1314,17 @@ export class ReleaseService {
     if (!gitDiff) throw new Error('[release] listing the working-tree changes from git failed');
 
     const { entities, pages } = classifyChangedFiles(gitDiff.files, roots);
-    const readOld = (absPath: string): Promise<string | null> => git.showFile(refA, absPath, repo);
-    return {
-      entities: await diffChangedEntities(entities, readOld, readWorkingTreeFile, this.host),
-      pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'getUnreleasedDiff'),
-    };
+    // The old side through ONE `git cat-file --batch` process, not one per file.
+    const reader = git.openBlobReader(repo);
+    const readOld = (absPath: string): Promise<string | null> => reader.read(refA, absPath);
+    try {
+      return {
+        entities: await diffChangedEntities(entities, readOld, readWorkingTreeFile, this.host),
+        pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'getUnreleasedDiff'),
+      };
+    } finally {
+      reader.close();
+    }
   }
 
   /**
@@ -1438,9 +1548,11 @@ export class ReleaseService {
     // The release-flag roots that are NOT page roots (the `entities` root): the
     // `roots`/`paths` filters narrow pages only, so these always go in whole.
     const pageDirs = new Set(this.pagesKindRootDirs.map((d) => nodePath.resolve(d)));
-    const otherReleaseDirs = this.releaseFlagRootDirs
-      ? this.releaseFlagRootDirs.filter((d) => !pageDirs.has(nodePath.resolve(d))).map(realpathOrSelf)
-      : [entitiesAbs];
+    const otherReleaseDirs = opts?.includeEntities === false
+      ? []
+      : this.releaseFlagRootDirs
+        ? this.releaseFlagRootDirs.filter((d) => !pageDirs.has(nodePath.resolve(d))).map(realpathOrSelf)
+        : [entitiesAbs];
     const entityStore = this.entityStore;
     const entities: DeltaRoots['entities'] = {
       dir: entitiesAbs,

@@ -29,6 +29,7 @@ import { EntityStore } from '../services/entity-store.js';
 import { FileSerializer } from '../services/file-serializer.js';
 import type { FileVersionService } from '../services/file-version.js';
 import { GitRepoLock, GitService } from '../services/git.js';
+import { recordBlobReads } from '../../../tests/helpers/record-blob-reads.js';
 import type { PagesService } from '../services/pages.js';
 import { ReleaseService } from '../services/release.js';
 import { ReleaseFileStore } from '../services/release-store.js';
@@ -1163,13 +1164,13 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
   it('[section:pu2g4dms] merge mode: the delta is the core on HEAD → result tree — what changes on the master once accepted; master changes after the branch point are no revert; uncommitted changes stay out', async () => {
     const tip = await baseScenario();
     write('pages/b.md', 'B uncommitted');
-    const showFile = vi.spyOn(gitService, 'showFile');
+    const { reads } = recordBlobReads(gitService);
     const res = await get('run-1/spec');
     expect(res.status).toBe(200);
     expect(res.body.mode).toBe('merge');
     const tree = (await git(['merge-tree', '--write-tree', c2, tip], dir)).trim().split('\n')[0]!;
     // Every file read of the delta is at HEAD or at the result tree.
-    expect(new Set(showFile.mock.calls.map((c) => c[0]))).toEqual(new Set([c2, tree]));
+    expect(new Set(reads.map(([state]) => state))).toEqual(new Set([c2, tree]));
     expect(ops(res.body).pages).toEqual(['pages/a.md:modified']);
     // The master's b.md change (C2) is in the result tree, so it never shows as a revert to 'B one'.
     expect(res.body.pages.find((p: { path: string }) => p.path === 'b.md')).toBeUndefined();
@@ -1177,14 +1178,14 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
 
   it('[section:ce8plh8i] shadow-only on a conflict (or an old git): the delta is the core on merge-base..tip plus the conflicted files; the conflicted tree is never read', async () => {
     const tip = await conflictScenario();
-    const showFile = vi.spyOn(gitService, 'showFile');
+    const { reads } = recordBlobReads(gitService);
     const diffRefs = vi.spyOn(gitService, 'diffRefs');
     const res = await get('run-1/spec');
     expect(res.status).toBe(200);
     expect(res.body.mode).toBe('shadow-only');
     expect(res.body.conflicts).toEqual(['pages/a.md']);
     // merge-base..tip only: no read of HEAD, of a tree, or of anything else.
-    expect(new Set(showFile.mock.calls.map((c) => c[0]))).toEqual(new Set([c1, tip]));
+    expect(new Set(reads.map(([state]) => state))).toEqual(new Set([c1, tip]));
     for (const call of diffRefs.mock.calls) expect([call[0], call[1]]).toEqual([c1, tip]);
     // "What the shadow did": a.md as the shadow wrote it, never the conflict markers.
     expect(addedLines(res.body, 'a.md')).toEqual(['A shadow']);

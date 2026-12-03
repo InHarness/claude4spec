@@ -15,7 +15,7 @@
  */
 
 import { DomainError } from './tags.js';
-import { splitPageKey, type ReleaseService } from './release.js';
+import { splitPageKey, type ReleaseService, type SnapshotScope } from './release.js';
 import { CURRENT_RELEASE_NAME, type Release } from '../../shared/entities.js';
 import type { Root } from '../../shared/types.js';
 import {
@@ -138,14 +138,26 @@ export async function releaseDiffOperation(
   const isCurrent = to === CURRENT_RELEASE_NAME;
   const toId = isCurrent ? null : deps.releaseService.resolveReleaseId(to);
   const fromId = from === null ? null : deps.releaseService.resolveReleaseId(from);
+  // A pages-only diff leaves the entity root out of the delta: no entity file
+  // is listed or read.
+  const includeEntities = include.includes('entities');
+  const scopeOpts = { roots, paths, ...(includeEntities ? {} : { includeEntities: false }) };
   const raw = toId === null
-    ? await deps.releaseService.getUnreleasedDiff(fromId, { roots, paths })
-    : await deps.releaseService.getReleaseDiff(fromId, toId, { roots, paths });
+    ? await deps.releaseService.getUnreleasedDiff(fromId, scopeOpts)
+    : await deps.releaseService.getReleaseDiff(fromId, toId, scopeOpts);
   // 2.1.111: both sides' states from git — the working tree for `current`.
+  // The projection reads the snapshot rows of the delta's own entities and
+  // pages only, so only those are read — not every file of the specification.
+  const scope: SnapshotScope = {
+    entities: new Set(
+      includeEntities ? raw.entities.filter((e) => e.op !== 'noop').map((e) => `${e.type}|${e.slug}`) : [],
+    ),
+    pages: new Set(include.includes('pages') ? raw.pages.filter((pg) => pg.op !== 'noop').map((pg) => pg.path) : []),
+  };
   const toSnap = toId === null
-    ? await deps.releaseService.getWorkingTreeSnapshot()
-    : await deps.releaseService.getReleaseSnapshot(toId);
-  const fromSnap = fromId === null ? null : await deps.releaseService.getReleaseSnapshot(fromId);
+    ? await deps.releaseService.getWorkingTreeSnapshot(scope)
+    : await deps.releaseService.getReleaseSnapshot(toId, scope);
+  const fromSnap = fromId === null ? null : await deps.releaseService.getReleaseSnapshot(fromId, scope);
 
   return projectReleaseDiff(raw, fromSnap, toSnap, { include, entityTypes, slugs }, {
     summaryOnly,

@@ -64,6 +64,7 @@ import type {
 } from '../../shared/git.js';
 import { renderCommitTargetTemplate, localDateYYYYMMDD } from '../../shared/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
+import { openBlobReader, type BlobReader } from './git-blob-reader.js';
 
 const pexec = promisify(execFile);
 
@@ -259,6 +260,8 @@ const SHADOW_REF_PREFIX = 'refs/runs/';
  * component (WM_PATHNAME): there, pass `SHADOW_REF_PREFIX` instead.
  */
 const SHADOW_REF_PATTERN = `${SHADOW_REF_PREFIX}*`;
+/** Bound on `resolveReleaseCommit`'s marker cache (cleared whole when reached). */
+const RELEASE_MARKER_CACHE_MAX = 2048;
 /** Forced (`+`) — a shadow is rewritten now and then; `--prune` with it touches only this namespace. */
 const SHADOW_REFSPEC = `+${SHADOW_REF_PATTERN}:${SHADOW_REF_PATTERN}`;
 
@@ -1982,19 +1985,68 @@ export class GitService {
    * SQLite version tables. There is no unrestricted all-refs search any more.
    */
   async resolveReleaseCommit(absPath: string): Promise<string | null> {
-    const status = await this.detect();
-    if (!status.detected || !status.rootPath) return null;
+    // Only the repository root is needed — not `detect()`'s remote, branch and
+    // whole-worktree `status --porcelain`, which made every marker lookup scan
+    // the working tree (a release diff resolves up to four markers).
+    const rootPath = await this.probeRoot();
+    if (!rootPath) return null;
     let real: string;
     try {
       real = fs.realpathSync(absPath);
     } catch {
       return null;
     }
-    const rel = path.relative(status.rootPath, real);
+    const rel = path.relative(rootPath, real);
     if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-    const onHead = await this.findFirstAdd(status.rootPath, real, []);
-    if (onHead) return onHead;
-    return this.findFirstAdd(status.rootPath, real, [`--exclude=${SHADOW_REF_PATTERN}`, '--all']);
+    // The first introduction in HEAD's history is a function of HEAD's commit
+    // alone, so it is cached under HEAD's SHA: a commit, checkout or sync moves
+    // HEAD and so the key. Only a found marker is cached — the widened
+    // all-refs search below depends on every ref and is not.
+    const head = await this.git(['rev-parse', '--verify', '--quiet', 'HEAD'], rootPath)
+      .then((r) => r.stdout.trim())
+      .catch(() => '');
+    const cacheKey = head ? `${head}\0${real}` : null;
+    const cached = cacheKey ? this.releaseMarkerCache.get(cacheKey) : undefined;
+    if (cached) return cached;
+    const onHead = await this.findFirstAdd(rootPath, real, []);
+    if (onHead) {
+      if (cacheKey) {
+        if (this.releaseMarkerCache.size >= RELEASE_MARKER_CACHE_MAX) this.releaseMarkerCache.clear();
+        this.releaseMarkerCache.set(cacheKey, onHead);
+      }
+      return onHead;
+    }
+    return this.findFirstAdd(rootPath, real, [`--exclude=${SHADOW_REF_PATTERN}`, '--all']);
+  }
+
+  /** `resolveReleaseCommit`'s HEAD-history markers, keyed by `<HEAD sha>\0<real path>`. */
+  private readonly releaseMarkerCache = new Map<string, string>();
+
+  /**
+   * A reader of many files at given states through ONE `git cat-file --batch`
+   * process (`git-blob-reader.ts`) — for callers that would otherwise call
+   * `showFile` once per file (release snapshots, two-state deltas). Same
+   * contract as `showFile(state, absPath, repo)`; falls back to it if the batch
+   * process fails. The caller closes it when done.
+   */
+  openBlobReader(repo: GitRepoRoot): BlobReader {
+    const rootPath = repo.rootPath;
+    if (!repo.detected || !rootPath) {
+      return { read: () => Promise.resolve(null), close: () => {} };
+    }
+    return openBlobReader(rootPath, (state, absPath) => this.showFile(state, absPath, repo));
+  }
+
+  /**
+   * The commit SHA a revision expression (`HEAD`, `<sha>~1`, a branch) names
+   * right now, or `null` (no repository, unknown revision, not a commit). One
+   * `rev-parse`; never throws.
+   */
+  async resolveCommitSha(rev: string, repo: GitRepoRoot): Promise<string | null> {
+    if (!repo.detected || !repo.rootPath || rev.startsWith('-')) return null;
+    return this.git(['rev-parse', '--verify', '--quiet', `${rev}^{commit}`], repo.rootPath)
+      .then((r) => r.stdout.trim() || null)
+      .catch(() => null);
   }
 
   /**
