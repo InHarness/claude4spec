@@ -289,6 +289,30 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(after.slice(after.indexOf('<!-- anchor: aaaaaaaa -->'))).toBe(PLAN.slice(PLAN.indexOf('<!-- anchor: aaaaaaaa -->')));
   });
 
+  it('the posture enforces only the two local write boundaries: releases root and the input plan applied', () => {
+    expect(PLAN_EXECUTION_WORKFLOW.posture.map((r) => r.description)).toEqual([
+      'Zmiana w korzeniu rodzaju `releases` po dowolnej roli daje `unclear-state`.',
+      'Zmiana `applied` planu wejścia po dowolnej roli daje `unclear-state`.',
+    ]);
+  });
+
+  it('the plan is marked applied after a finish with no outOfScope point, not on a clean review', () => {
+    const close = PLAN_EXECUTION_WORKFLOW.closing.actions[0]!;
+    // no review step at all (`planExecution.review: false`): done, and the action holds
+    const clean = runFile([stage('s1', ['cccccccc'], { status: 'committed', result: { status: 'finished', decisions: [], outOfScope: [] } })]);
+    expect(PLAN_EXECUTION_WORKFLOW.closing.done(clean)).toBe(true);
+    expect(close.when(clean)).toBe(true);
+    // done with a point out of scope: the action does not hold
+    const withPoint = runFile([
+      stage('s1', ['cccccccc'], {
+        status: 'committed',
+        result: { status: 'finished', decisions: [], outOfScope: [{ at: 'cccccccc', needs: 'release_create', detail: 'cut a release' }] },
+      }),
+    ]);
+    expect(PLAN_EXECUTION_WORKFLOW.closing.done(withPoint)).toBe(true);
+    expect(close.when(withPoint)).toBe(false);
+  });
+
   it('[ac:ac-commit-etapu-zawiera-zmiany-stron-i-e] the commit scope is the zapis roots without releases and briefs, with a base commit at start', () => {
     const mk = (id: string, kind: string) => ({ id, name: id, dir: id, builtin: false, kind });
     const roots = [mk('pages', 'pages'), mk('entities', 'entities'), mk('plans', 'plans'), mk('releases', 'releases'), mk('briefs', 'briefs'), mk('sources', 'sources')];

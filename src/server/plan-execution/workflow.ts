@@ -22,6 +22,15 @@
  *    step of fixes after the review.
  *  - **Posture** (`vzw3zun8`), **waiting** (`fio4nsfk`), **closing**
  *    (`hx4nlv5i`), **report** (`ik7aq89c`).
+ *
+ * 2.1.115 — `Granice zapisu wykonawcy` (`f7y5kxam`): locally the posture
+ * enforces only two of the executor's write boundaries (a write in a root of
+ * the kind `releases`, a change of the input plan's `applied`); the others
+ * (briefs, `.gitignore`, `config.json`, removing or moving the input plan,
+ * pages and entities of other projects) are a commitment of the executor's
+ * template and nothing enforces them locally — in a Run the shadow's
+ * acceptance (M56) guards them. `Cel` (`l4yoyjfp`): the plan is marked applied
+ * after a finish with no `outOfScope` point, not after a clean review.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -219,6 +228,10 @@ function releasesPaths(ctx: WorkflowStartContext): string[] {
     .filter((p): p is string => p !== null && p !== '.');
 }
 
+/**
+ * The only two write boundaries enforced locally (M63 `f7y5kxam`); the rest of
+ * the boundaries stay a commitment of `EXECUTOR_TEMPLATE`, with no posture rule.
+ */
 const POSTURE: WorkflowPostureRule[] = [
   {
     description: 'Zmiana w korzeniu rodzaju `releases` po dowolnej roli daje `unclear-state`.',
@@ -275,7 +288,10 @@ const WAITING_REASONS: WorkflowWaitingReason[] = [
 // ── Zamknięcie ────────────────────────────────────────────────────────────────
 
 /**
- * `mark-plan-applied` on the input plan, by the loop: the header's `applied`
+ * `mark-plan-applied` on the input plan, by the loop, once the run is done with
+ * every stage's `outOfScope` empty (not on the review's verdict alone: a run with
+ * `planExecution.review: false` gets it too, a run with points out of scope does
+ * not, whatever the review said). The header's `applied`
  * goes to `true`, nothing else of the file changes (no new version, like the
  * operation). A plan already applied is left as it is.
  */
