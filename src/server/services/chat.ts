@@ -24,6 +24,7 @@ import {
   IMPLEMENTATION_ROLES,
   type ImplementationPin,
 } from '../../shared/implementations.js';
+import type { WorkflowStepPin } from '../../shared/workflow-runs.js';
 import {
   rowOfValue,
   assertPlanModeAvailable,
@@ -194,6 +195,14 @@ export class ChatService {
        * `context_type = 'brief_implementation'` ⇔ a pin. Absent ⇒ NULL.
        */
       implementationPin?: ImplementationPin | null;
+      /**
+       * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the pin of a workflow
+       * sub-thread to a step of a run, written once, here, by the workflow loop
+       * (through the server function "open thread and run turn", M05
+       * `nue74ncb`), and never changed. No invariant with the context type.
+       * Absent ⇒ NULL.
+       */
+      workflowStepPin?: WorkflowStepPin | null;
     } = {},
   ): ChatThread {
     const id = nanoid(12);
@@ -237,10 +246,12 @@ export class ChatService {
       );
     }
     if (implementationPin) assertImplementationPin(implementationPin);
+    const workflowStepPin = opts.workflowStepPin ?? null;
+    if (workflowStepPin) assertWorkflowStepPin(workflowStepPin);
     this.db
       .prepare(
-        `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, implementation_pin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, implementation_pin, workflow_step_pin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -254,6 +265,7 @@ export class ChatService {
         planPath,
         consultation ? 1 : 0,
         implementationPin ? serializeImplementationPin(implementationPin) : null,
+        workflowStepPin ? serializeWorkflowStepPin(workflowStepPin) : null,
       );
     return this.getThreadRow(id);
   }
@@ -439,6 +451,19 @@ export class ChatService {
       .prepare(`SELECT implementation_pin FROM chat_thread WHERE id = ?`)
       .get(threadId) as { implementation_pin: string | null } | undefined;
     return parseImplementationPin(row?.implementation_pin ?? null);
+  }
+
+  /**
+   * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the step pin of a
+   * workflow sub-thread — `null` for every other thread, for an unknown id and
+   * for a value the column cannot be read back as a pin from. The column has no
+   * writer besides {@link createThread}: it is immutable once written.
+   */
+  getWorkflowStepPin(threadId: string): WorkflowStepPin | null {
+    const row = this.db
+      .prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { workflow_step_pin: string | null } | undefined;
+    return parseWorkflowStepPin(row?.workflow_step_pin ?? null);
   }
 
   getThreadPlanPath(threadId: string): string | null {
@@ -1253,6 +1278,42 @@ function parseImplementationPin(raw: string | null): ImplementationPin | null {
     const pin: ImplementationPin = { implementationPath: v.implementationPath, role: v.role as ImplementationPin['role'] };
     if (typeof v.unitId === 'string') pin.unitId = v.unitId;
     if (typeof v.portionId === 'string') pin.portionId = v.portionId;
+    return pin;
+  } catch {
+    return null;
+  }
+}
+
+/** The column's JSON, keys in the record's order; absent optional keys are not written. */
+function serializeWorkflowStepPin(pin: WorkflowStepPin): string {
+  const out: WorkflowStepPin = { runPath: pin.runPath, role: pin.role };
+  if (pin.stepId !== undefined) out.stepId = pin.stepId;
+  if (pin.partId !== undefined) out.partId = pin.partId;
+  return JSON.stringify(out);
+}
+
+function assertWorkflowStepPin(pin: WorkflowStepPin): void {
+  if (typeof pin.runPath !== 'string' || pin.runPath === '') {
+    throw new DomainError('VALIDATION', 'workflow_step_pin.runPath must be a non-empty path');
+  }
+  if (typeof pin.role !== 'string' || pin.role === '') {
+    throw new DomainError('VALIDATION', 'workflow_step_pin.role must be a non-empty string');
+  }
+  for (const k of ['stepId', 'partId'] as const) {
+    if (pin[k] !== undefined && typeof pin[k] !== 'string') {
+      throw new DomainError('VALIDATION', `workflow_step_pin.${k} must be a string`);
+    }
+  }
+}
+
+function parseWorkflowStepPin(raw: string | null): WorkflowStepPin | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (!v || typeof v !== 'object' || typeof v.runPath !== 'string' || typeof v.role !== 'string') return null;
+    const pin: WorkflowStepPin = { runPath: v.runPath, role: v.role };
+    if (typeof v.stepId === 'string') pin.stepId = v.stepId;
+    if (typeof v.partId === 'string') pin.partId = v.partId;
     return pin;
   } catch {
     return null;

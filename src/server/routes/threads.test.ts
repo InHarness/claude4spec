@@ -387,7 +387,7 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
       writeConfig({ agent: { disallowedPaths: ['secrets'] } });
       // Snapshot holds only the artifact deny-set — the user entry is new.
       initialArchitectureConfigSnapshot = snapshotWith({
-        disallowedPaths: ['plans', 'briefs', 'patches', 'entities', 'releases']
+        disallowedPaths: ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs']
           .map((d) => path.join(dir, '.claude4spec', d))
           .sort(),
       });

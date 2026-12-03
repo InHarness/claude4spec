@@ -367,6 +367,8 @@ describe('2.1.8 — root-registry runtime per ProjectContext (M02 m02multidir, L
       entities: 'entities',
       releases: 'releases',
       skills: 'skills',
+      // M66 `zqxu0hmm` — the `workflow-runs` code root, named after its kind.
+      'workflow-runs': 'workflow-runs',
     });
     // Step 5: a kind whose `sidebar` declares a reducer gets `m02-sidebar-reducer`
     // bound on its roots' sources, after its own reactions and the base one;

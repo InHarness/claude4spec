@@ -35,10 +35,10 @@ describe('resolveAgentExecutionScope', () => {
 
   it('always denies the artifact dirs, even with no config file at all', () => {
     const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
-    for (const dir of ['plans', 'briefs', 'patches', 'entities', 'releases']) {
+    for (const dir of ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs']) {
       expect(scope.disallowedPaths).toContain(path.join(cwd, '.claude4spec', dir));
     }
-    expect(scope.artifactDenyDirs).toHaveLength(5);
+    expect(scope.artifactDenyDirs).toHaveLength(6);
     expect(scope.userAllowedPaths).toEqual([]);
     expect(scope.userDisallowedPaths).toEqual([]);
   });
@@ -67,7 +67,9 @@ describe('resolveAgentExecutionScope', () => {
     writeConfig({ briefsDir: 'docs/briefs', plansDir: 'docs/plans' });
     const scope = resolveAgentExecutionScope({ capabilities: undefined, cwd, roots: [] });
     expect(scope.artifactDenyDirs).toEqual(
-      ['plans', 'briefs', 'patches', 'entities', 'releases'].map((k) => path.join(cwd, '.claude4spec', k)),
+      ['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs'].map((k) =>
+        path.join(cwd, '.claude4spec', k),
+      ),
     );
     expect(scope.disallowedPaths).not.toContain(path.join(cwd, 'docs', 'briefs'));
     expect(scope.disallowedPaths).not.toContain(path.join(cwd, 'docs', 'plans'));

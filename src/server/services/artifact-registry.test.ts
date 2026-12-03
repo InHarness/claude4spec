@@ -63,6 +63,8 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'sources',
       // 2.1.107 — M65 `7hayx8ii`: the ninth kind.
       'implementations',
+      // M66 `zqxu0hmm`: the tenth kind.
+      'workflow-runs',
     ]);
     for (const [key, decl] of Object.entries(KIND_DECLARATIONS)) expect(decl.kind).toBe(key);
 
@@ -76,6 +78,7 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'skills',
       'sources',
       'implementations',
+      'workflow-runs',
     ]);
     expect([...CODE_ROOT_KINDS]).toEqual(
       Object.values(KIND_DECLARATIONS)
@@ -84,7 +87,15 @@ describe('root registry — the kind enumeration includes `sources`', () => {
     );
 
     // System kinds: the code kinds without a capability — not `sources`, not `implementations`.
-    expect([...SYSTEM_ROOT_KINDS]).toEqual(['plans', 'briefs', 'patches', 'entities', 'releases', 'skills']);
+    expect([...SYSTEM_ROOT_KINDS]).toEqual([
+      'plans',
+      'briefs',
+      'patches',
+      'entities',
+      'releases',
+      'skills',
+      'workflow-runs',
+    ]);
     expect(SYSTEM_ROOT_KINDS as readonly string[]).not.toContain('sources');
     expect(SYSTEM_ROOT_KINDS as readonly string[]).not.toContain('implementations');
     expect(SYSTEM_ROOTS.map((r) => r.kind)).toEqual([...SYSTEM_ROOT_KINDS]);
@@ -106,13 +117,17 @@ describe('root registry — the kind enumeration includes `sources`', () => {
     // Its root enters the registry only with the capability, after the system roots.
     expect(codeRootsFor(undefined)).toEqual([...SYSTEM_ROOTS]);
     expect(codeRootsFor(new Set())).toEqual([...SYSTEM_ROOTS]);
+    const workflowRuns = SYSTEM_ROOTS.find((r) => r.kind === 'workflow-runs')!;
+    const beforeGated = SYSTEM_ROOTS.filter((r) => r.kind !== 'workflow-runs');
+    // Registration order: the gated kinds are declared before `workflow-runs` (M66).
     expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME]))).toEqual([
-      ...SYSTEM_ROOTS,
+      ...beforeGated,
       { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
+      workflowRuns,
     ]);
     // 2.1.107 — `implementations` (M65) enters only with `code-write`, after `sources`.
     expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME]))).toEqual([
-      ...SYSTEM_ROOTS,
+      ...beforeGated,
       { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
       {
         id: 'implementations',
@@ -121,6 +136,7 @@ describe('root registry — the kind enumeration includes `sources`', () => {
         kind: 'implementations',
         builtin: false,
       },
+      workflowRuns,
     ]);
   });
 });

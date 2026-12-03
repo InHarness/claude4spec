@@ -29,7 +29,8 @@ import { hasDotSegment } from './page-files.js';
 /**
  * Kinds contributed by the modules: M02 (pages), M10 (plans), M21 (briefs), M23
  * (patches), M29 (entities), M17 (releases), M52 (skills — 2.1.9, `i5frb6it`),
- * M62 (sources — 2.1.89, `fxwttx2v`), M65 (implementations — 2.1.107, `7hayx8ii`).
+ * M62 (sources — 2.1.89, `fxwttx2v`), M65 (implementations — 2.1.107, `7hayx8ii`),
+ * M66 (workflow-runs — `quedwol5`, `zqxu0hmm`).
  */
 export type RootKind =
   | 'pages'
@@ -40,7 +41,8 @@ export type RootKind =
   | 'releases'
   | 'skills'
   | 'sources'
-  | 'implementations';
+  | 'implementations'
+  | 'workflow-runs';
 
 /** The kind every `config.roots[]` entry has. */
 export const PAGES_KIND = 'pages' as const;
@@ -431,6 +433,25 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     flags: { release: false, references: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },
+  // M66 (zqxu0hmm) — one root, reserved id `workflow-runs`, fixed dir
+  // `.claude4spec/workflow-runs` (no config key), in every project (no
+  // capability). Hidden in the sidebar, so no facade. One entry: `*.json` — the
+  // workflow run file (code-snippet `plik-przebiegu-workflow`), track `none`.
+  // Exclusions omitted (the dot rule). Every flag `nie`: `zapis = nie` keeps
+  // every content write off the run file (the loop is its single writer, outside
+  // the facade, and commits it only in the run's commits) and the root out of
+  // the release commit's staging set; `agentDirectFs = nie` puts the dir on the
+  // turn's deny-list (roles touch the file only through `workflow-tools`).
+  // No reactions; the implementor adds the base one.
+  'workflow-runs': {
+    kind: 'workflow-runs',
+    source: 'code',
+    name: 'Workflow runs',
+    sidebar: 'hidden',
+    fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
+    flags: { release: false, references: false, agentDirectFs: false, zapis: false },
+    reactions: [],
+  },
 };
 
 /**
@@ -445,7 +466,8 @@ export const CODE_ROOT_KINDS: readonly SystemRootKind[] = (Object.keys(KIND_DECL
 /**
  * The kinds whose single root is registered in code in EVERY project — the
  * `code` kinds that need no capability (2.1.89: all but `sources`; 2.1.107: and
- * `implementations`, gated by `code-write`). Derived, so
+ * `implementations`, gated by `code-write`; M66's `workflow-runs` is one of
+ * them). Derived, so
  * a module adding such a kind adds its root, its reserved id and its fixed
  * directory in one place.
  */

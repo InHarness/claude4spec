@@ -510,7 +510,9 @@ describe('POST /api/chat and POST /api/threads/:id/ask — one session lock, one
     // stores); Settings now lists the same entries reversed.
     writeConfig({ agent: { allowedPaths: ['b', 'a', 'b'], disallowedPaths: ['y', 'x'] } });
     const deny = [
-      ...['plans', 'briefs', 'patches', 'entities', 'releases'].map((d) => path.join(dir, '.claude4spec', d)),
+      ...['plans', 'briefs', 'patches', 'entities', 'releases', 'workflow-runs'].map((d) =>
+        path.join(dir, '.claude4spec', d),
+      ),
       path.join(dir, 'x'),
       path.join(dir, 'y'),
     ];

@@ -109,6 +109,45 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('[ac:ac-watek-roli-ma-workflow-step-pin-z-run] [section:nue74ncb] founds a thread with the step pin, writes it once and keeps it on a continuation; the prompt is the first message', async () => {
+    const stepPin = { runPath: 'r1.json', role: 'builder', stepId: 's1' };
+    const first = await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'code_reader', workflowStepPin: stepPin }, prompt: 'the step instruction' },
+      ok,
+    );
+    expect(chat.getWorkflowStepPin(first.threadId)).toEqual(stepPin);
+    expect(calls[0]!.prompt).toBe('the step instruction');
+    await openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'nudge' }, ok);
+    expect(chat.getWorkflowStepPin(first.threadId)).toEqual(stepPin);
+    // A thread founded without a step pin has none.
+    const plain = await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
+    expect(chat.getWorkflowStepPin(plain.threadId)).toBeNull();
+  });
+
+  it('[ac:ac-watek-roli-nie-uruchamia-zadan-w-tle] [section:nue74ncb] background tasks: off on request, always off in a workflow sub-thread, untouched otherwise', async () => {
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go', disableBackgroundTasks: true }, ok);
+    expect(calls[0]!.disableBackgroundTasks).toBe(true);
+    const step = await openThreadAndRunTurn(
+      deps(),
+      { thread: { contextType: 'code_reader', workflowStepPin: { runPath: 'r1.json', role: 'verifier' } }, prompt: 'go' },
+      ok,
+    );
+    expect(calls[1]!.disableBackgroundTasks).toBe(true);
+    await openThreadAndRunTurn(deps(), { thread: { threadId: step.threadId }, prompt: 'nudge', disableBackgroundTasks: false }, ok);
+    expect(calls[2]!.disableBackgroundTasks).toBe(true);
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader' }, prompt: 'go' }, ok);
+    expect(calls[3]!.disableBackgroundTasks).toBeUndefined();
+  });
+
+  it('[section:nue74ncb] a broken step pin is refused and founds nothing', async () => {
+    await expect(
+      openThreadAndRunTurn(deps(), { thread: { contextType: 'code_reader', workflowStepPin: { runPath: '', role: 'x' } }, prompt: 'go' }, ok),
+    ).rejects.toThrow(/workflow_step_pin/);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(0);
+    expect(calls).toHaveLength(0);
+  });
+
   it('[ac:ac-pierwsza-tura-watku-bez-podanego-mode] [ac:ac-pierwsza-tura-watku-bez-podanego-pozi] a first turn without model and level runs on the default model at medium', async () => {
     await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go' }, ok);
     expect(calls[0]!.model).toBe('opus-5.5');

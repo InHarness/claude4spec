@@ -13,6 +13,8 @@ const ARTIFACT_ABS = [
   '.claude4spec/patches',
   '.claude4spec/entities',
   '.claude4spec/releases',
+  // M66 `zqxu0hmm`: the `workflow-runs` root (agentDirectFs = nie).
+  '.claude4spec/workflow-runs',
 ].map((d) => path.resolve(process.cwd(), d));
 
 /**

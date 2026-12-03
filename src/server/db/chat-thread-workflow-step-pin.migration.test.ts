@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { runMigrations } from './migrate.js';
+import { ChatService } from '../services/chat.js';
+
+/**
+ * M66 (`666gobpq`, database-table `chat-thread`) — `chat_thread` gains
+ * `workflow_step_pin TEXT` (nullable, no default, no FK, no index): the pin of a
+ * workflow sub-thread to a step of a run, JSON `{ runPath, role, stepId?,
+ * partId? }`, written once at creation and never changed. Added by
+ * `ALTER TABLE ADD COLUMN`.
+ */
+const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
+
+interface ColumnInfo {
+  cid?: number;
+  name: string;
+  type: string;
+  notnull: 0 | 1;
+  dflt_value: string | null;
+  pk: number;
+}
+const columns = (db: Database.Database): ColumnInfo[] => db.prepare('PRAGMA table_info(chat_thread)').all() as ColumnInfo[];
+const column = (db: Database.Database, name: string) => columns(db).find((c) => c.name === name);
+
+/** The schema just before 066, with a ledger saying so — `runMigrations` then applies 066 alone. */
+function dbBefore066(): Database.Database {
+  const db = new Database(':memory:');
+  db.pragma('foreign_keys = OFF');
+  db.exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))`);
+  const record = db.prepare('INSERT INTO schema_migrations (version) VALUES (?)');
+  const chain = fs
+    .readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith('.sql') && f !== '000_baseline.sql' && f < '066')
+    .sort();
+  for (const file of chain) {
+    db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8'));
+    record.run(file.replace(/\.sql$/, ''));
+  }
+  db.pragma('foreign_keys = ON');
+  return db;
+}
+
+describe('chat_thread.workflow_step_pin (M66)', () => {
+  it('[entity:chat-thread] a fresh database has workflow_step_pin as a nullable TEXT without a default, a foreign key or an index', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    expect(column(db, 'workflow_step_pin')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 });
+    const fks = db.prepare('PRAGMA foreign_key_list(chat_thread)').all() as Array<{ from: string }>;
+    expect(fks.map((f) => f.from)).not.toContain('workflow_step_pin');
+    const indexes = db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_thread'`).all() as Array<{
+      sql: string | null;
+    }>;
+    expect(indexes.some((i) => (i.sql ?? '').includes('workflow_step_pin'))).toBe(false);
+  });
+
+  it('[entity:chat-thread] upgrading through 066 adds the column and reads NULL on every existing row; the fresh path carries the same definition', () => {
+    const db = dbBefore066();
+    db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t-old', 'chat')`).run();
+    expect(column(db, 'workflow_step_pin')).toBeUndefined();
+    expect(runMigrations(db)).toEqual(['066_chat_thread_workflow_step_pin']);
+    expect(db.prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = 't-old'`).get()).toEqual({ workflow_step_pin: null });
+    const fresh = new Database(':memory:');
+    runMigrations(fresh);
+    const strip = ({ cid: _cid, ...c }: ColumnInfo) => c;
+    expect(strip(column(fresh, 'workflow_step_pin')!)).toEqual(strip(column(db, 'workflow_step_pin')!));
+  });
+
+  it('[entity:chat-thread] the store writes the pin once at creation as JSON on any value and reads it back; every other thread reads null', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const chat = new ChatService(db);
+    const full = chat.createThread('step', {
+      contextType: 'chat',
+      workflowStepPin: { runPath: 'r1.json', role: 'builder', stepId: 's1', partId: 'p1' },
+    });
+    const bare = chat.createThread('step', { contextType: 'chat', workflowStepPin: { runPath: 'r1.json', role: 'planner' } });
+    const plain = chat.createThread('plain');
+    const raw = (id: string) =>
+      (db.prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = ?`).get(id) as { workflow_step_pin: string | null })
+        .workflow_step_pin;
+    expect(JSON.parse(raw(full.id)!)).toEqual({ runPath: 'r1.json', role: 'builder', stepId: 's1', partId: 'p1' });
+    // Optional keys absent ⇒ not written.
+    expect(JSON.parse(raw(bare.id)!)).toEqual({ runPath: 'r1.json', role: 'planner' });
+    expect(raw(plain.id)).toBeNull();
+    expect(chat.getWorkflowStepPin(full.id)).toEqual({ runPath: 'r1.json', role: 'builder', stepId: 's1', partId: 'p1' });
+    expect(chat.getWorkflowStepPin(plain.id)).toBeNull();
+    expect(chat.getWorkflowStepPin('missing')).toBeNull();
+  });
+
+  it('[entity:chat-thread] a pin without runPath or role is refused and leaves no row', () => {
+    const db = new Database(':memory:');
+    runMigrations(db);
+    const chat = new ChatService(db);
+    const count = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
+    expect(() => chat.createThread(null, { workflowStepPin: { runPath: '', role: 'builder' } })).toThrow(/workflow_step_pin/);
+    expect(() => chat.createThread(null, { workflowStepPin: { runPath: 'r.json', role: '' } })).toThrow(/workflow_step_pin/);
+    expect(count()).toBe(0);
+  });
+});

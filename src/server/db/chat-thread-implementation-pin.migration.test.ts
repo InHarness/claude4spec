@@ -83,7 +83,8 @@ describe('chat_thread.implementation_pin (2.1.103)', () => {
     const db = dbBefore065();
     db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t-old', 'chat')`).run();
     expect(column(db, 'implementation_pin')).toBeUndefined();
-    expect(runMigrations(db)).toEqual(['065_chat_thread_implementation_pin']);
+    // M66: 066 (`workflow_step_pin`) follows 065 in the same batch.
+    expect(runMigrations(db)).toEqual(['065_chat_thread_implementation_pin', '066_chat_thread_workflow_step_pin']);
     expect(column(db, 'implementation_pin')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(db.prepare(`SELECT implementation_pin FROM chat_thread WHERE id = 't-old'`).get()).toEqual({ implementation_pin: null });
     // The fresh path (the baseline) carries the same column, with the same definition.

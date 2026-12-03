@@ -108,7 +108,8 @@ CREATE TABLE chat_thread (
   spawned_by_tool_use_id           TEXT,
   plan_path                        TEXT,
   consultation                     INTEGER NOT NULL DEFAULT 0, -- 064: 1 = consultation thread (origin, set once)
-  implementation_pin               TEXT                        -- 065: role-thread pin (M65), JSON, set once
+  implementation_pin               TEXT,                       -- 065: role-thread pin (M65), JSON, set once
+  workflow_step_pin                TEXT                        -- 066: workflow sub-thread step pin (M66), JSON, set once
 );
 CREATE TABLE entity_tag (
   entity_type TEXT NOT NULL,

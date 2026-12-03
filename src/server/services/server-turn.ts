@@ -12,6 +12,13 @@
  *     store keeps the pin invariant), or takes an existing thread to continue.
  *     A value whose thread is founded on an artifact file (`brief_path`,
  *     `patch_path`, `plan_path`) has its own founders and is refused here.
+ *     At founding it also takes the optional step pin (`workflow_step_pin`,
+ *     M66 `666gobpq`), written once and never changed.
+ *   - **First message.** `prompt` is the content of the message the turn starts
+ *     with; the workflow loop puts the step's instruction in it.
+ *   - **Background tasks.** `disableBackgroundTasks` switches them off for the
+ *     turn: it starts none. A workflow sub-thread (a row with a step pin) has
+ *     them off regardless of the parameter.
  *   - **Turn.** It runs on the runtime of the headless turn (M05 `za3t91al`):
  *     `runAgentTurn` with the same posture, the groups taken away, the clocks,
  *     the active-turn registry and `STREAM_IN_PROGRESS` on a busy thread. A
@@ -33,6 +40,7 @@ import { resolveTurnModel, resolveTurnReasoning } from '../routes/reasoning.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { ChatContextType, ChatThread } from '../../shared/entities.js';
 import type { ImplementationPin } from '../../shared/implementations.js';
+import type { WorkflowStepPin } from '../../shared/workflow-runs.js';
 import { assertRegisteredContextType } from './chat-context.js';
 import { opensNewThread, rowsOfRegistry } from './context-types/registry.js';
 import { DomainError } from './tags.js';
@@ -41,11 +49,31 @@ import { checkSelectableModel, type Model } from '../routes/models.js';
 /** Found a new thread of a value (with its pin), or continue an existing one. */
 export type ServerTurnThread =
   | { threadId: string }
-  | { contextType: ChatContextType; title?: string | null; implementationPin?: ImplementationPin | null };
+  | {
+      contextType: ChatContextType;
+      title?: string | null;
+      implementationPin?: ImplementationPin | null;
+      /**
+       * M05 `nue74ncb`, M66 `666gobpq`: the pin of a workflow sub-thread to a step
+       * of a run (`chat_thread.workflow_step_pin`), written once at founding and
+       * never changed. Absent ⇒ the thread is no workflow sub-thread.
+       */
+      workflowStepPin?: WorkflowStepPin | null;
+    };
 
 export interface OpenThreadAndRunTurnInput {
   thread: ServerTurnThread;
+  /**
+   * M05 `nue74ncb` ("Pierwsza wiadomość"): the content of the message the turn
+   * starts with — the process puts the step's instruction in it.
+   */
   prompt: string;
+  /**
+   * M05 `nue74ncb` ("Zadania w tle"): `true` switches background tasks off for
+   * this turn — it starts none. Absent = the row's own policy. A workflow
+   * sub-thread has them off regardless of this parameter.
+   */
+  disableBackgroundTasks?: boolean;
   /**
    * 2.1.108 (M05 `nue74ncb`): absent = the server's default model on the first turn of
    * the thread, the turn-1 model when continuing an existing thread.
@@ -104,6 +132,7 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
   return chat.createThread(spec.title ?? null, {
     contextType: row.value,
     ...(spec.implementationPin ? { implementationPin: spec.implementationPin } : {}),
+    ...(spec.workflowStepPin ? { workflowStepPin: spec.workflowStepPin } : {}),
   });
 }
 
@@ -160,6 +189,9 @@ export async function openThreadAndRunTurn(
     );
   }
 
+  // M05 `nue74ncb`: off on the caller's request, and always in a workflow sub-thread.
+  const disableBackgroundTasks = input.disableBackgroundTasks === true || chat.getWorkflowStepPin(thread.id) !== null;
+
   try {
     await run(deps, {
       thread,
@@ -174,6 +206,7 @@ export async function openThreadAndRunTurn(
       headless: true,
       agentPromptNote: HEADLESS_TURN_PROMPT_NOTE,
       timeoutMs: input.timeoutMs ?? ASK_TURN_TIMEOUT_MS,
+      ...(disableBackgroundTasks ? { disableBackgroundTasks: true } : {}),
     });
     return { threadId: thread.id, outcome: { status: 'completed' } };
   } catch (err) {

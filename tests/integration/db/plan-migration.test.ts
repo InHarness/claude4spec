@@ -101,6 +101,19 @@ describe('backfillPlansToFilesystem', () => {
     });
   });
 
+  it('[entity:chat-thread] the rebuild keeps workflow_step_pin (066) and its values', async () => {
+    const pin = JSON.stringify({ runPath: 'r1.json', role: 'builder', stepId: 's1' });
+    h.db.prepare(`INSERT INTO chat_thread (id, context_type, workflow_step_pin) VALUES ('t-step', 'chat', ?)`).run(pin);
+
+    await backfillPlansToFilesystem({ db: h.db, plansPages: h.plansPages, backupDb: () => {} });
+
+    const names = (h.db.prepare(`PRAGMA table_info(chat_thread)`).all() as Array<{ name: string }>).map((c) => c.name);
+    expect(names).toContain('workflow_step_pin');
+    expect(h.db.prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = 't-step'`).get()).toEqual({
+      workflow_step_pin: pin,
+    });
+  });
+
   it('is a no-op on a project with no legacy plan table', async () => {
     // createTestDb() always creates `plan` via migration 014 — simulate an
     // already-migrated project by dropping it first, mirroring what a second

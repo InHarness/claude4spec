@@ -41,6 +41,8 @@ describe('RootRegistry', () => {
       ['releases', 'releases', '.claude4spec/releases'],
       // 2.1.9 — M52's `skills` kind (source `code`), registered after the core kinds.
       ['skills', 'skills', '.claude4spec/skills'],
+      // M66 `zqxu0hmm` — the `workflow-runs` kind (source `code`, no capability).
+      ['workflow-runs', 'workflow-runs', '.claude4spec/workflow-runs'],
     ]);
     expect(reg.builtin().id).toBe('pages');
     expect(reg.pages().map((r) => r.id)).toEqual(['pages', 'adr']);
@@ -61,6 +63,7 @@ describe('RootRegistry', () => {
       '.claude4spec/patches',
       '.claude4spec/entities',
       '.claude4spec/releases',
+      '.claude4spec/workflow-runs',
     ]);
     // 2.1.9 — the `skills` system root keeps agentDirectFs = yes (M52): not denied.
     expect(SYSTEM_ROOTS.map((r) => r.dir)).toContain('.claude4spec/skills');
@@ -301,7 +304,7 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     const withCap = new RootRegistry(userRoots, { capabilities: new Set(['code-root']) });
     expect(withCap.system('sources')).toEqual({ id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false });
     expect(withCap.facades().map((r) => r.id)).toContain('sources');
-    expect(withCap.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources']);
+    expect(withCap.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'workflow-runs']);
   });
 });
 
@@ -341,11 +344,58 @@ describe('2.1.107 — M65 7hayx8ii: the `implementations` kind declaration', () 
       builtin: false,
     });
     expect(reg.facades().some((r) => r.kind === 'implementations')).toBe(false);
-    expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'implementations']);
+    expect(reg.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'implementations', 'workflow-runs']);
     expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).toContain('implementations');
     for (const flag of ['release', 'references'] as const) {
       expect(reg.withFlag(flag).some((r) => r.kind === 'implementations')).toBe(false);
     }
     expect(namespacesOverlap('.', '.claude4spec/implementations')).toBe(false);
+  });
+});
+
+describe('M66 zqxu0hmm: the `workflow-runs` kind declaration', () => {
+  const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
+
+  it('one root from code, reserved id `workflow-runs`, fixed .claude4spec/workflow-runs; hidden; *.json on track none; the dot rule; every flag `nie`; no reactions', () => {
+    expect(KIND_DECLARATIONS['workflow-runs']).toEqual({
+      kind: 'workflow-runs',
+      source: 'code',
+      name: 'Workflow runs',
+      sidebar: 'hidden',
+      fileMap: [{ pattern: '*.json', format: 'json', track: 'none' }],
+      flags: { release: false, references: false, agentDirectFs: false, zapis: false },
+      reactions: [],
+    });
+    expect(KIND_DECLARATIONS['workflow-runs'].capability).toBeUndefined();
+    expect(KIND_DECLARATIONS['workflow-runs'].exclusions).toBeUndefined();
+    expect(KIND_DECLARATIONS['workflow-runs'].dir).toBeUndefined();
+    expect(fileMapEntryOf('workflow-runs', 'run-1.json')).toMatchObject({ format: 'json', track: 'none' });
+    expect(fileMapEntryOf('workflow-runs', 'nested/run-1.json')).toBeUndefined();
+    expect(fileMapEntryOf('workflow-runs', 'notes.md')).toBeUndefined();
+    expect(fileMapFilter('workflow-runs', ['json'], ['file_version'])).toBeUndefined();
+  });
+
+  it('the registry holds its root in every project; it has no facade, is read-only, denied to the agent, outside the release and reference sets', () => {
+    expect(SYSTEM_ROOTS.filter((r) => r.kind === 'workflow-runs')).toHaveLength(1);
+    for (const reg of [
+      new RootRegistry(userRoots),
+      new RootRegistry(userRoots, { capabilities: new Set(['code-root', 'code-write']) }),
+    ]) {
+      expect(reg.system('workflow-runs')).toEqual({
+        id: 'workflow-runs',
+        name: 'Workflow runs',
+        dir: '.claude4spec/workflow-runs',
+        kind: 'workflow-runs',
+        builtin: false,
+      });
+      expect(reg.facades().some((r) => r.kind === 'workflow-runs')).toBe(false);
+      expect(reg.withFlag('zapis', false).map((r) => r.id)).toContain('workflow-runs');
+      expect(reg.withFlag('agentDirectFs', false).map((r) => r.id)).toContain('workflow-runs');
+      for (const flag of ['release', 'references'] as const) {
+        expect(reg.withFlag(flag).some((r) => r.kind === 'workflow-runs')).toBe(false);
+      }
+    }
+    expect(agentDeniedDirs(userRoots)).toContain('.claude4spec/workflow-runs');
+    expect(namespacesOverlap('.', '.claude4spec/workflow-runs')).toBe(false);
   });
 });

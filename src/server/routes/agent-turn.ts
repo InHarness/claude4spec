@@ -572,6 +572,12 @@ export interface AgentTurnInput {
    * legitimately pause for a long time on `onUserInput` and must stay unbounded.
    */
   timeoutMs?: number;
+  /**
+   * M05 `nue74ncb` ("Zadania w tle"): the caller switches background tasks OFF
+   * for this turn — the turn starts none. Only the server function "open thread
+   * and run turn" passes it. A workflow sub-thread has them off regardless.
+   */
+  disableBackgroundTasks?: boolean;
 }
 
 export interface AgentTurnResult {
@@ -1796,8 +1802,17 @@ export async function runAgentTurn(
      * covers a PEER turn (`peerTurn`, resolved above from the thread's origin), so
      * the same value in a thread a user opened keeps its row's policy.
      */
+    /**
+     * M05 `nue74ncb`: also off when the caller of the server function "open
+     * thread and run turn" switched them off for this turn (it does so for every
+     * workflow sub-thread, regardless of its own parameter).
+     */
     const backgroundTasksDisallowed =
-      ctx.backgroundTasks === 'disabled' || thread.parentThreadId != null || peerTurn || shellDenied;
+      ctx.backgroundTasks === 'disabled' ||
+      thread.parentThreadId != null ||
+      peerTurn ||
+      shellDenied ||
+      input.disableBackgroundTasks === true;
 
     const clientEnv = input.architectureConfig.custom_env;
     const architectureConfigForExecute = {
