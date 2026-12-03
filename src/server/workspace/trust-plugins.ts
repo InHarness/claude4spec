@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { invalidSkillNames, SkillNameSyntaxError } from '../services/skill-name.js';
 import {
-  DEFAULT_WORKSPACE_PORT,
+  assertValidWorkspaceName,
   findProjectByCwd,
   isPathWithin,
   RegistryMigrationPendingError,
@@ -27,14 +27,31 @@ import { assertProjectInRepoSync } from './project-repo.js';
  *  2. `cwd` lies inside a registered home whose `workspace.json` lists no such
  *     path → PROJECT_NOT_IN_WORKSPACE_FILE (unreadable file:
  *     WORKSPACE_FILE_INVALID), before any mutation.
- *  3. otherwise the registry workspace selected by `port` (default 4500) or
- *     created with it → `registerProject` (mints the id under the registry lock
- *     when the directory has no record yet) → `setProjectTrust`. 2.1.111: a
- *     directory outside any git repository is refused `PROJECT_NOT_IN_REPO`
- *     first — before a workspace is created, a record written or the trust set.
+ *  3. otherwise the registry workspace named by the shared `--workspace`
+ *     selector (selected, or created as a registry entry), and without it the
+ *     workspace of the CLI runtime's resolution → `registerProject` (mints the
+ *     id under the registry lock when the directory has no record yet) →
+ *     `setProjectTrust`. 2.1.111: a directory outside any git repository is
+ *     refused `PROJECT_NOT_IN_REPO` first — before a workspace is created, a
+ *     record written or the trust set.
+ *
+ * 2.1.112 (record `trust-plugins`): `--port` is gone from these commands — a
+ * port selects no workspace any more (M31 `m31wsel01`). The runtime
+ * resolution without `--workspace` is the CLI's 0/1/N rule over the registry
+ * workspaces whose projects hold the directory: one → that one, N > 1 →
+ * `AMBIGUOUS_WORKSPACE` (no guess), none → the global workspace `default`
+ * (ASSUMPTION: the global workspace stands for "no workspace yet", as the
+ * bare start's "open it globally" default does).
  */
 
-export type TrustPluginsErrorCode = 'PROJECT_NOT_IN_WORKSPACE_FILE' | 'WORKSPACE_FILE_INVALID' | 'INVALID_ARGS';
+export type TrustPluginsErrorCode =
+  | 'PROJECT_NOT_IN_WORKSPACE_FILE'
+  | 'WORKSPACE_FILE_INVALID'
+  | 'INVALID_ARGS'
+  | 'AMBIGUOUS_WORKSPACE';
+
+/** The global workspace — the start's `--global`. */
+const GLOBAL_WORKSPACE_NAME = 'default';
 
 export class TrustPluginsError extends Error {
   constructor(
@@ -62,7 +79,7 @@ export interface TrustPluginsResult {
  * Every refusal is raised before anything is written.
  */
 export function resolveProjectForDirectory(
-  opts: { cwd: string; port?: number; mode?: 'dev' | 'prod' },
+  opts: { cwd: string; workspace?: string; mode?: 'dev' | 'prod' },
   registry: WorkspaceRegistry,
 ): { ws: WorkspaceRecord; projectId: string; cwd: string } {
   // 2.1.0: only the server migrates hash ids (it renames the DB slots too). A
@@ -95,32 +112,58 @@ export function resolveProjectForDirectory(
     );
   }
 
-  // 3. A registry workspace by `defaultPort`, created when none has it.
-  // 2.1.111 (M31 `bzgfftsf`): the registration core's repository refusal comes
-  // before any write — not even the workspace is created for such a directory.
+  // 3. A registry workspace: the one `--workspace` names, else the one the
+  // CLI runtime resolves. 2.1.111 (M31 `bzgfftsf`): the registration core's
+  // repository refusal comes before any write — not even the workspace is
+  // created for such a directory.
   assertProjectInRepoSync(cwd);
-  const port = opts.port ?? DEFAULT_WORKSPACE_PORT;
-  const owner = views.find((w) => w.defaultPort === port);
-  if (owner?.home !== undefined) {
-    // ASSUMPTION:dev-0403 — the port names a workspace with a home this
-    // directory is not inside; registering it there would write workspace.json.
+  let name: string;
+  if (opts.workspace !== undefined) {
+    name = opts.workspace;
+    // A name outside the registry's syntax is the caller's argument, refused
+    // before the registry's own check would throw a bare error.
+    try {
+      assertValidWorkspaceName(name);
+    } catch (err) {
+      throw new TrustPluginsError(
+        'INVALID_ARGS',
+        err instanceof Error ? err.message : String(err),
+        'pass --workspace <name> of a registry workspace',
+      );
+    }
+  } else {
+    const owners = registry.resolveWorkspacesForCwd(
+      cwd,
+      views.filter((w) => w.home === undefined),
+    );
+    if (owners.length > 1) {
+      throw new TrustPluginsError(
+        'AMBIGUOUS_WORKSPACE',
+        `${cwd} is registered in ${owners.length} workspaces: ${owners.map((w) => `'${w.name}'`).join(', ')}`,
+        'pass --workspace <name> to pick one',
+      );
+    }
+    name = owners[0]?.name ?? GLOBAL_WORKSPACE_NAME;
+  }
+  // ASSUMPTION:dev-0403 — the chosen name (the selector's, or the global
+  // fallback `default`, which a home in a directory called `default` may hold)
+  // must be a registry workspace: this directory is not inside that home, and
+  // registering it there would write the committed workspace.json.
+  const named = views.find((w) => w.name === name);
+  if (named?.home !== undefined) {
+    const by = opts.workspace !== undefined ? `--workspace ${name} names` : `the global workspace '${name}' is`;
     throw new TrustPluginsError(
       'INVALID_ARGS',
-      `--port ${port} selects workspace '${owner.name}', which has a home directory (${owner.home}); ${cwd} is not one of its projects`,
-      'pass the --port of a registry workspace, or run the command for a project listed in that workspace.json',
+      `${by} a workspace with a home directory (${named.home}); ${cwd} is not one of its projects`,
+      'pass --workspace <name> of a registry workspace, or run the command for a project listed in that workspace.json',
     );
   }
   // 2.1.69 (M31 `m31cli01`): a registry-write command does not open the
   // workspace — neither `lastOpened` nor `lastOpenedProject` is stamped, so an
-  // idempotent repeat changes nothing in the registry.
-  // 2.1.112: `--port` no longer selects in the start's rule, so the command
-  // names the entry itself — the one with this port, else a new registry entry
-  // (`default`, `ws-<port>` when that name is taken) seeded with the port.
-  const name =
-    owner?.name ?? (views.some((w) => w.name === 'default') ? `ws-${port}` : 'default');
+  // idempotent repeat changes nothing in the registry. A new entry gets the
+  // first free port from 4500 (the start's rule for a new entry).
   const ws = registry.selectOrCreate({
     name,
-    port,
     open: false,
     ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
   });
@@ -133,7 +176,7 @@ export function resolveProjectForDirectory(
 }
 
 export function setPluginTrustForDirectory(
-  opts: { cwd: string; value: boolean; port?: number; mode?: 'dev' | 'prod' },
+  opts: { cwd: string; value: boolean; workspace?: string; mode?: 'dev' | 'prod' },
   registry: WorkspaceRegistry = new WorkspaceRegistry(),
 ): TrustPluginsResult {
   const { ws, projectId, cwd } = resolveProjectForDirectory(opts, registry);
@@ -149,7 +192,7 @@ export function setPluginTrustForDirectory(
  * M52) is refused with `INVALID_ARGS` before the registry is even read.
  */
 export function confirmSkillUsesForDirectory(
-  opts: { cwd: string; names: readonly string[]; port?: number },
+  opts: { cwd: string; names: readonly string[]; workspace?: string },
   registry: WorkspaceRegistry = new WorkspaceRegistry(),
 ): SkillUsesConfirmationResult {
   const refuse = (err: SkillNameSyntaxError): TrustPluginsError =>

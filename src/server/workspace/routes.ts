@@ -218,6 +218,10 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       if (err instanceof ProjectPathError || err instanceof ProjectNestedError) {
         return res.status(400).json({ error: { code: err.code, message: err.message } });
       }
+      // 2.1.112 (M31 `p0iwgg4o`): the hint is the interface's — the caller of
+      // this route is the UI (the container creates its repository at start,
+      // so it no longer registers through here); the terminal's hint
+      // (run `claude4spec` there) belongs to the CLI mapping.
       if (err instanceof ProjectNotInRepoError) {
         return res
           .status(httpStatusForCode(err.code))

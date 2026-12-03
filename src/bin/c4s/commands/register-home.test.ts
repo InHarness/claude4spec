@@ -111,6 +111,10 @@ describe('c4s register-home', () => {
     fs.mkdirSync(bare);
     const missing = await expectRefused(['register-home', '--cwd', bare], 'WORKSPACE_FILE_MISSING');
     expect(missing.details?.steps).toBeDefined();
+    // 2.1.112 (record `register-home`): the repair is to run `claude4spec` in that directory.
+    expect(missing.hint).toContain('`claude4spec`');
+    expect(missing.hint).toContain(bare);
+    expect(missing.hint).not.toContain('--cwd');
     // WORKSPACE_FILE_INVALID.
     const broken = path.join(tmp, 'broken');
     fs.mkdirSync(path.join(broken, '.claude4spec'), { recursive: true });
@@ -236,5 +240,17 @@ describe('c4s register-home', () => {
     // No second entry, no refusal: the same entry was selected.
     expect(entries().map((w) => w.name)).toEqual(registered.map((w) => w.name));
     expect(entries()).toHaveLength(1);
+  });
+
+  it('[entity:register-home] (2.1.112) --port is an attribute, not a selector: a later start with --cwd <home> and ANOTHER --port selects the same entry and persists the new defaultPort', async () => {
+    const home = teamRepo();
+    await run(['register-home', '--cwd', home, '--port', '4650']);
+
+    const prepared = await prepareStart(new WorkspaceRegistry(registryHome), parseLaunchArgs(['--cwd', home, '--port', '4651'], tmp));
+
+    expect(prepared.workspace.name).toBe('team-repo');
+    expect(prepared.workspace.defaultPort).toBe(4651);
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0]).toMatchObject({ name: 'team-repo', home, defaultPort: 4651 });
   });
 });

@@ -15,17 +15,31 @@ import { isInsideWorktree } from '../services/git.js';
  * new-project and the existing-directory path, and so the create-project page)
  * and `c4s trust-plugins` / `c4s confirm-skill-uses` (step 3 of their `logic`,
  * the on-demand registration in a registry workspace).
+ *
+ * 2.1.112 (M31 `p0iwgg4o`): the repair the refusal names depends on the
+ * channel. The interface (the registration route, the create-project page, an
+ * activation error state) names `git init && git commit --allow-empty`; the
+ * terminal (the `registry-write` CLI commands) names running `claude4spec` in
+ * that directory — its start creates the repository with the user's consent.
+ * Registration itself never creates a repository.
  */
 export const PROJECT_NOT_IN_REPO_HINT = 'git init && git commit --allow-empty';
 
 export class ProjectNotInRepoError extends Error {
   readonly code = 'PROJECT_NOT_IN_REPO';
+  /** The interface's repair (the default `message` / `hint` carry it). */
   readonly hint = `run \`${PROJECT_NOT_IN_REPO_HINT}\` in the directory (or a parent of it), then try again — git init alone leaves HEAD without a commit`;
+  /** 2.1.112 — the terminal's repair: the start of `claude4spec` there creates the repository. */
+  readonly terminalHint: string;
+  /** 2.1.112 — the refusal as the terminal states it, without the interface's repair. */
+  readonly terminalMessage: string;
   constructor(readonly dir: string) {
     super(
       `${dir} does not lie in a git repository; a project must. Create one: ${PROJECT_NOT_IN_REPO_HINT}`,
     );
     this.name = 'ProjectNotInRepoError';
+    this.terminalMessage = `${dir} does not lie in a git repository; a project must`;
+    this.terminalHint = `run \`claude4spec\` in ${dir} (\`cd ${dir} && npx @inharness-ai/claude4spec\`) — its start offers to create the repository — then re-run`;
   }
 }
 

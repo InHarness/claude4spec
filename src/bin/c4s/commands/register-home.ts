@@ -16,7 +16,10 @@ import type { CliCommandContribution } from '../registry.js';
  *   c4s register-home --cwd <dir> --port 4600 [--workspace <name>]
  *
  * `--workspace` names the NEW entry here (it is not the shared selector: the
- * command resolves no project). Nothing is written into `<dir>` — the committed
+ * command resolves no project). 2.1.112: `--port` is the entry's
+ * `defaultPort` — an attribute, never a selector. A later start in `<dir>`
+ * (bare, or with `--cwd <dir>`) selects the entry by its home, and a start's
+ * own `--port` overrides and persists that `defaultPort`. Nothing is written into `<dir>` — the committed
  * `workspace.json` must already be there. Every rule lives in the M31 core
  * (`registerHomeDirectory` → `WorkspaceRegistry.registerHome`); this file only
  * parses argv and maps the refusals.

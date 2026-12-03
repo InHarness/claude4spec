@@ -308,7 +308,7 @@ describe('resolveWorkspaceProject — workspaces with a home directory (2.1.58)'
     expect(resolved.workspaceName).toBe('team');
   });
 
-  it('[ac:ac-walk-up-ktory-trafia-na-workspace-jso] [section:m11pkg00] a walk-up that meets the workspace.json of an unregistered home ends WORKSPACE_NOT_REGISTERED, the hint naming `--cwd <home>`', () => {
+  it('[ac:ac-walk-up-ktory-trafia-na-workspace-jso] [section:tcs1yuku] a walk-up that meets the workspace.json of an unregistered home ends WORKSPACE_NOT_REGISTERED, the hint: run `claude4spec` in the home directory', () => {
     // A freshly cloned team repo: the description is committed, this machine's
     // registry has never heard of it.
     const home = makeHome('cloned-repo', [{ id: 'app', path: 'specs/app' }]);
@@ -319,9 +319,11 @@ describe('resolveWorkspaceProject — workspaces with a home directory (2.1.58)'
       const err = inDir(where, () => expectResolveError(() => resolveWorkspaceProject()));
       expect(err.code, where).toBe('WORKSPACE_NOT_REGISTERED');
       expect(err.message).toContain(path.join(home, '.claude4spec', 'workspace.json'));
-      // `claude4spec --cwd` names the workspace HOME, not the project.
-      expect(err.hint).toContain(`--cwd ${home}`);
-      expect(err.hint).toContain('npx @inharness-ai/claude4spec');
+      // 2.1.112: run `claude4spec` in the workspace HOME (not the project) —
+      // the bare start registers and opens it; no `--cwd` needed.
+      expect(err.hint).toContain('`claude4spec`');
+      expect(err.hint).toContain(`cd ${home} && npx @inharness-ai/claude4spec`);
+      expect(err.hint).not.toContain('--cwd');
       expect(err.hint).not.toContain(path.join(home, 'specs'));
     }
   });
@@ -400,13 +402,15 @@ describe('resolveWorkspaceProject — workspaces with a home directory (2.1.58)'
     const none = inDir(bare, () => expectResolveError(() => resolveWorkspaceProject()));
     expect(none.code).toBe('PROJECT_NOT_FOUND');
     expect(none.hint).toContain('npx @inharness-ai/claude4spec');
+    // 2.1.112 (M11 `tcs1yuku`): the hint names the conversion too.
+    expect(none.hint).toContain('c4s convert-to-workspace');
 
     // 2. A marker, but no workspace holds the project.
     const stray = path.join(dir, 'stray-spec');
     writeMarker(stray);
     const outside = inDir(stray, () => expectResolveError(() => resolveWorkspaceProject()));
     expect(outside.code).toBe('PROJECT_NOT_FOUND');
-    expect(outside.hint).toBeTruthy();
+    expect(outside.hint).toContain('c4s convert-to-workspace');
 
     // 3. A registered directory WITHOUT the marker is no project for the walk-up.
     const unmarked = path.join(dir, 'unmarked');

@@ -211,6 +211,9 @@ describe('M31 workspace routes — workspace with a home and registry workspace 
         expect(res.status).toBe(400);
         expect(res.body.error.code).toBe('PROJECT_NOT_IN_REPO');
         expect(res.body.error.message).toContain('git init && git commit --allow-empty');
+        // 2.1.112 (M31 `p0iwgg4o`): the interface's hint, not the terminal's.
+        expect(res.body.error.hint).toContain('git init && git commit --allow-empty');
+        expect(res.body.error.hint).not.toContain('claude4spec');
       }
       expect(fs.readFileSync(registryFile(), 'utf8')).toBe(registryBefore);
       expect(registry.getWorkspace('solo')?.projects ?? []).toEqual([]);

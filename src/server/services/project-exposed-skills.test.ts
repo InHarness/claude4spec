@@ -838,7 +838,8 @@ describe('a name confirmed by the CLI before the server starts (M52 uluzymnm, 2.
     try {
       await runRegisterHome(parseArgs(['register-home', '--cwd', home, '--port', '4711']));
       stdout = '';
-      await runConfirmSkillUses(parseArgs(['confirm-skill-uses', 'house-style', '--cwd', consumerDir, '--port', '4711']));
+      // 2.1.112: no --port — the home workspace is found from --cwd itself.
+      await runConfirmSkillUses(parseArgs(['confirm-skill-uses', 'house-style', '--cwd', consumerDir]));
     } finally {
       write.mockRestore();
     }

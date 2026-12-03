@@ -111,7 +111,7 @@ function workspaceFileInvalid(broken: readonly WorkspaceRecord[], workspaceHint:
  * 0/1/N rule on the workspaces whose view holds that directory:
  *   0 → keep walking, past the marker, to the nearest `workspace.json`:
  *       a home this machine has not registered → WORKSPACE_NOT_REGISTERED
- *       (hint: start the server once with `--cwd <home>`); the cwd IS a
+ *       (hint, 2.1.112: run `claude4spec` in the home directory); the cwd IS a
  *       registered home → PROJECT_NOT_FOUND naming that workspace's project ids
  *       (no paths); anything else → PROJECT_NOT_FOUND
  *   1 → auto-resolve
@@ -255,7 +255,9 @@ function projectNotFound(views: WorkspaceRecord[], from: string, cwd: string): W
       return new WorkspaceResolveError(
         'WORKSPACE_NOT_REGISTERED',
         `${path.join(home, WORKSPACE_FILE)} describes a workspace this machine has not registered`,
-        `start the server once with \`--cwd ${home}\` (\`npx @inharness-ai/claude4spec --cwd ${home}\`), then re-run`,
+        // 2.1.112 (M11 `tcs1yuku`): the start's rule opens or registers the
+        // workspace whose home it is run in — no `--cwd` needed.
+        `run \`claude4spec\` in the home directory ${home} (\`cd ${home} && npx @inharness-ai/claude4spec\`), then re-run`,
       );
     }
     if (cwd === home) {
@@ -273,7 +275,9 @@ function projectNotFound(views: WorkspaceRecord[], from: string, cwd: string): W
   return new WorkspaceResolveError(
     'PROJECT_NOT_FOUND',
     'no workspace owns a claude4spec project (.claude4spec/config.json) in the current directory or any parent',
-    'run `npx @inharness-ai/claude4spec` (it registers projects in a workspace), or add the project to a workspace',
+    // 2.1.112 (M11 `tcs1yuku`): a project at a repository root can be turned
+    // into a workspace with `c4s convert-to-workspace`.
+    'run `npx @inharness-ai/claude4spec` (it registers projects in a workspace), or add the project to a workspace; a project at the root of a repository can be turned into a workspace with `c4s convert-to-workspace`',
   );
 }
 

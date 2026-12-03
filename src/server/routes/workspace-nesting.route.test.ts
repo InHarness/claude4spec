@@ -202,7 +202,7 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     const before = fs.readFileSync(registryFile(), 'utf8');
     let caught: unknown;
     try {
-      setPluginTrustForDirectory({ cwd: inner, value: true, port: 4602 }, registry);
+      setPluginTrustForDirectory({ cwd: inner, value: true, workspace: 'solo' }, registry);
     } catch (err) {
       caught = err;
     }
@@ -211,21 +211,25 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
   });
 
-  it('[entity:trust-plugins] [ac:ac-m31-rejestracja-poza-repo-odmowa] [ac:ac-m31-rejestracja-poza-repo-podpowiedz] (2.1.111) `c4s trust-plugins` registers through the same core: a directory outside any git repository is refused PROJECT_NOT_IN_REPO as a CLI error with the hint, no workspace created, no record, no trust', () => {
+  it('[entity:trust-plugins] [ac:ac-m31-rejestracja-poza-repo-odmowa] (2.1.111, 2.1.112 M31 `p0iwgg4o`) `c4s trust-plugins` registers through the same core: a directory outside any git repository is refused PROJECT_NOT_IN_REPO as a CLI error with the terminal\'s hint, no workspace created, no record, no trust', () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-ws-nest-no-repo-'));
     try {
       const before = fs.readFileSync(registryFile(), 'utf8');
       let caught: unknown;
       try {
-        // A port no workspace has: without the refusal a workspace would be created.
-        setPluginTrustForDirectory({ cwd: outside, value: true, port: 4699 }, registry);
+        // A workspace name no entry has: without the refusal a workspace would be created.
+        setPluginTrustForDirectory({ cwd: outside, value: true, workspace: 'fresh' }, registry);
       } catch (err) {
         caught = err;
       }
       expect(caught).toMatchObject({ code: 'PROJECT_NOT_IN_REPO' });
       const cli = registryWriteCliError(caught);
       expect(cli).toMatchObject({ code: 'PROJECT_NOT_IN_REPO' });
-      expect(`${cli!.message} ${cli!.hint ?? ''}`).toContain('git init && git commit --allow-empty');
+      // The core's refusal carries the interface's repair; the terminal names
+      // running `claude4spec` in that directory instead.
+      expect((caught as Error).message).toContain('git init && git commit --allow-empty');
+      expect(cli!.hint).toContain('`claude4spec`');
+      expect(`${cli!.message} ${cli!.hint ?? ''}`).not.toContain('git init');
       expect(fs.readFileSync(registryFile(), 'utf8')).toBe(before);
       expect(fs.readdirSync(outside)).toEqual([]);
     } finally {

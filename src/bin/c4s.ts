@@ -265,22 +265,28 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
   plugins list                     pool packages: tier, version, contributed types (exit 0)
   plugins status                   per-package load state + reason + hostApiVersion + overlay trust (exit 0)
   plugins doctor                   migration path per incompatible package (exit HOST_API_INCOMPATIBLE if any)
-  trust-plugins --cwd <dir> [--port <n>] [--mode dev|prod] <true|false>
+  trust-plugins --cwd <dir> [--workspace <name>] [--mode dev|prod] <true|false>
                                     server-free: sets trustProjectPlugins for a project directly in
                                     workspaces.json, creating the project record if absent — for
                                     non-interactive Docker plugin smoke-testing (see DOCKER.md). A
                                     project of a workspace with a home is trusted in the registry
                                     only; a <dir> inside that home its workspace.json does not list
                                     → PROJECT_NOT_IN_WORKSPACE_FILE (workspace.json is never written).
-                                    Otherwise --port (default 4500) picks the registry workspace
+                                    Otherwise the shared --workspace selector names the registry
+                                    workspace; without it the CLI runtime resolves it (the registry
+                                    workspace already holding <dir>, else the global 'default').
+                                    A <dir> in no git repository → PROJECT_NOT_IN_REPO: run
+                                    claude4spec in <dir> (its start creates the repository)
   register-home --cwd <dir> [--port <n>] [--workspace <name>]
                                     server-free (2.1.67): registers the EXISTING workspace home <dir>
                                     (it must carry .claude4spec/workspace.json — else
                                     WORKSPACE_FILE_MISSING; $HOME → INVALID_ARGS) in workspaces.json;
                                     writes nothing into <dir>. Prints { workspace, home, defaultPort,
                                     created } — created: false when the entry was already there.
-                                    A later server start with --cwd <dir> --port <n> selects it
-  confirm-skill-uses --cwd <dir> (<name>... | --clear) [--port <n>]
+                                    --port is the entry's defaultPort, an attribute, never a
+                                    selector: a later bare start in <dir> (or with --cwd <dir>)
+                                    selects it, and a start's --port overrides and persists it
+  confirm-skill-uses --cwd <dir> (<name>... | --clear) [--workspace <name>]
                                     server-free (2.1.67): stores the machine-local confirmation of the
                                     project's skill attachments (names in skill.name syntax, the list
                                     replaced whole; --clear empties it). <dir> resolves as in
@@ -399,8 +405,10 @@ Server required — for every step:
   administration", not "read vs write": reading the registry skips the server too.
   No server → SERVER_NOT_RUNNING, exit 8. \`c4s\` never starts one for you.
   A walk-up that meets the workspace.json of a home this machine never registered
-  → WORKSPACE_NOT_REGISTERED: start the server once with --cwd <home> (the bare
-  \`npx @inharness-ai/claude4spec --cwd\` names the workspace home, not a project).
+  → WORKSPACE_NOT_REGISTERED: run \`claude4spec\` in the home directory (the bare
+  \`npx @inharness-ai/claude4spec\` there registers and opens that workspace).
+  A project in no workspace → PROJECT_NOT_FOUND; a project at the root of a
+  repository can be turned into a workspace with \`c4s convert-to-workspace\`.
   An unreadable workspace.json of a registered home → WORKSPACE_FILE_INVALID.
 
 The server bin — \`npx @inharness-ai/claude4spec\` (\`claude4spec\`, no subcommands):

@@ -333,7 +333,8 @@ function assertPortFreeIn(data: WorkspacesFile, port: number, self: string | nul
 
 const WORKSPACE_NAME_RE = /^[a-zA-Z0-9._-]{1,40}$/;
 
-function assertValidWorkspaceName(name: string): void {
+/** The registry's workspace-name syntax; throws a plain Error naming the rule. */
+export function assertValidWorkspaceName(name: string): void {
   if (!WORKSPACE_NAME_RE.test(name) || name === '.' || name === '..') {
     throw new Error(
       `workspace name "${name}" invalid — 1-40 chars, allowed [a-zA-Z0-9._-] (it becomes a directory under ~/.claude4spec/)`,
@@ -737,7 +738,9 @@ export class WorkspaceRegistry {
       throw new RegisterHomeError(
         'WORKSPACE_FILE_MISSING',
         `${dir} carries no ${file} — only an existing workspace home can be registered`,
-        `start the server with --cwd ${dir}, or add the workspace description to the repository`,
+        // 2.1.112 (record `register-home`): the start's rule founds the
+        // workspace of the repository it is run in.
+        `run \`claude4spec\` in ${dir} (\`cd ${dir} && npx @inharness-ai/claude4spec\`), or add the workspace description to the repository`,
       );
     }
     try {

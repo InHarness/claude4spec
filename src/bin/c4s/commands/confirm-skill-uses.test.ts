@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { parseArgs } from '../args.js';
+import { assertKnownFlags, parseArgs } from '../args.js';
 import { CliError, codeToExit } from '../errors.js';
 import { confirmSkillUsesCommand, runConfirmSkillUses } from './confirm-skill-uses.js';
 import { runRegisterHome } from './register-home.js';
@@ -84,11 +84,15 @@ describe('c4s confirm-skill-uses', () => {
     return err as CliError;
   };
 
-  it('[entity:confirm-skill-uses] registry-write; names (repeatable) | --clear, --cwd, --port; returns { workspace, projectId, cwd, confirmedSkillUses, notInSkillUses }; every error code before mutation on a generic exit > 0', async () => {
+  it('[entity:confirm-skill-uses] registry-write; names (repeatable) | --clear, --cwd (+ the shared --workspace), no --port; returns { workspace, projectId, cwd, confirmedSkillUses, notInSkillUses }; every error code before mutation on a generic exit > 0', async () => {
     expect(confirmSkillUsesCommand.name).toBe('confirm-skill-uses');
     expect(confirmSkillUsesCommand.executionMode).toBe('registry-write');
     expect(confirmSkillUsesCommand.operation).toBeUndefined();
-    expect(confirmSkillUsesCommand.flags).toEqual(['cwd', 'port', 'clear']);
+    expect(confirmSkillUsesCommand.flags).toEqual(['cwd', 'clear']);
+    // 2.1.112: --port is no flag of this command — refused locally by the dispatcher.
+    expect(() =>
+      assertKnownFlags(parseArgs(['confirm-skill-uses', '--cwd', tmp, '--port', '4500', 'a']), confirmSkillUsesCommand),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_ARGS' }));
     expect(confirmSkillUsesCommand.errorCodes).toEqual([
       'INVALID_ARGS',
       'REGISTRY_MIGRATION_PENDING',
@@ -96,6 +100,7 @@ describe('c4s confirm-skill-uses', () => {
       'WORKSPACE_FILE_INVALID',
       'PROJECT_NOT_IN_REPO',
       'PROJECT_NESTED',
+      'AMBIGUOUS_WORKSPACE',
     ]);
     expect(confirmSkillUsesCommand.output?.fields).toEqual([
       'workspace',
@@ -179,7 +184,8 @@ describe('c4s confirm-skill-uses', () => {
     expect(snapshotDir(home)).toEqual(homeBefore);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // A registry workspace project too (default --port 4500, created on demand).
+    // A registry workspace project too: no workspace holds it and no --workspace
+    // is given, so the runtime resolution takes the global `default`, created on demand.
     const solo = path.join(tmp, 'solo-spec');
     fs.mkdirSync(path.join(solo, '.claude4spec'), { recursive: true });
     fs.writeFileSync(path.join(solo, '.claude4spec', 'config.json'), JSON.stringify({ name: 'solo-spec' }));
@@ -187,7 +193,7 @@ describe('c4s confirm-skill-uses', () => {
       projectId: 'solo-spec',
       confirmedSkillUses: ['spec-style'],
     });
-    expect(new WorkspaceRegistry(registryHome).findByPort(4500)!.projects[0]).toMatchObject({
+    expect(new WorkspaceRegistry(registryHome).getWorkspace('default')!.projects[0]).toMatchObject({
       id: 'solo-spec',
       confirmedSkillUses: ['spec-style'],
     });

@@ -162,12 +162,14 @@ export function encodeArtifactPath(p: string): string {
  *
  * 2.1.0 contract:
  *  - `--project <id>` is the registry id; without it the CLI walks up from cwd.
- *  - `--server <url>` gives ONLY the address (a remote server, or a non-sticky
- *    port) and REQUIRES `--project <id>` — a remote registry cannot be walked
+ *  - `--server <url>` gives ONLY the address (a remote server) and REQUIRES `--project <id>` — a remote registry cannot be walked
  *    locally. `--server` without `--project` → INVALID_ARGS before any request.
  *  - Local discovery: project → workspace (0/1/N) → the workspace's LOCAL address
  *    (loopback `:defaultPort`, or a concrete `bindHost`) — never `config.json`,
  *    never `publicUrl`, so a reverse proxy cannot lock the local CLI out.
+ *    2.1.112 (M11 `euyb84yv`): a server started with `--port <n>` persists
+ *    `n` as the selected entry's `defaultPort`, so that port IS the local
+ *    address discovery reads — no `--server` is needed to reach it.
  * Every URL is prefixed `/api/projects/<id>`, because a server serves N projects.
  *
  * The only files the `c4s` process reads locally: `.claude4spec/config.json`

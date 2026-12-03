@@ -46,7 +46,7 @@ export type CliErrorCode =
   | 'AMBIGUOUS_PROJECT'
   // 2.1.58 (M11 `tcs1yuku`) — resolver codes of a workspace with a home
   // directory: the walk-up met a `workspace.json` this machine never registered
-  // (start the server once with `--cwd <home>`), or a registered home's
+  // (2.1.112: run `claude4spec` in the home directory), or a registered home's
   // `workspace.json` is unreadable or off the shape (fix the file by hand).
   | 'WORKSPACE_NOT_REGISTERED'
   | 'WORKSPACE_FILE_INVALID'

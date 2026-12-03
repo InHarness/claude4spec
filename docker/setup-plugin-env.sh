@@ -93,14 +93,14 @@ fi
 
 # Trust, before any container starts. --cwd is WORKSPACE_DIR as the container
 # sees it (/workspace, the root of the mounted repository — docker/entrypoint.sh
-# starts the process there). --port/--mode match the entrypoint's own
-# `--port "$PORT"` (always 3000 INSIDE the container regardless of PORT_HOST —
-# see docker-compose.yml's port mapping) and `--mode prod`. Done for both
-# modes so `app-local` works too.
+# starts the process there). --mode matches the entrypoint's own `--mode prod`.
+# 2.1.112: trust-plugins takes no --port any more (a port selects no
+# workspace); the entrypoint's `--port "$PORT"` only persists the selected
+# entry's defaultPort. Done for both modes so `app-local` works too.
 for MODE in registry local; do
   DATA_DIR="$ENV_DIR/runtime/$MODE/data"
   mkdir -p "$DATA_DIR"
-  C4S_HOME="$DATA_DIR" node "$CLI" trust-plugins --cwd /workspace --port 3000 --mode prod true
+  C4S_HOME="$DATA_DIR" node "$CLI" trust-plugins --cwd /workspace --mode prod true
 done
 
 echo "Plugin smoke-test env '$ENV_NAME' ready — trusted, entity types: $ENTITY_TYPES"

@@ -39,7 +39,7 @@ export function registryWriteCliError(err: unknown): CliError | null {
       err.code === 'WORKSPACE_FILE_MISSING'
         ? {
             steps: [
-              { action: 'start-server', command: 'npx @inharness-ai/claude4spec --cwd <dir>' },
+              { action: 'start-server', command: 'npx @inharness-ai/claude4spec', cwd: '<dir>' },
               { action: 'or-add-workspace-description', where: '<dir>/.claude4spec/workspace.json' },
             ],
           }
@@ -53,9 +53,14 @@ export function registryWriteCliError(err: unknown): CliError | null {
   }
   // 2.1.111 (M31 `bzgfftsf`): the directory lies in no git repository — the
   // registration core refused before the record and the trust were written.
+  // 2.1.112 (M31 `p0iwgg4o`): the terminal's repair — run `claude4spec` in
+  // that directory, whose start creates the repository with consent.
   if (err instanceof ProjectNotInRepoError) {
-    return new CliError(err.code, err.message, err.hint, {
-      steps: [{ action: 'create-repository', command: 'git init && git commit --allow-empty' }, { action: 'rerun' }],
+    return new CliError(err.code, err.terminalMessage, err.terminalHint, {
+      steps: [
+        { action: 'start-server', command: 'npx @inharness-ai/claude4spec', cwd: err.dir },
+        { action: 'rerun' },
+      ],
     });
   }
   return null;

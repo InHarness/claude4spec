@@ -1,5 +1,5 @@
 import type { ParsedArgs } from '../args.js';
-import { optionalInt, optionalString } from '../args.js';
+import { optionalString } from '../args.js';
 import { CliError } from '../errors.js';
 import { writeOutput } from '../output.js';
 import { confirmSkillUsesForDirectory } from '../../../server/workspace/trust-plugins.js';
@@ -15,7 +15,8 @@ import type { CliCommandContribution } from '../registry.js';
  *   c4s confirm-skill-uses --cwd <dir> --clear
  *
  * The project is resolved from `--cwd` exactly as `trust-plugins` does (steps
- * 1–3 of its `logic`, `--port` for a registry workspace), then
+ * 1–3 of its `logic`; 2.1.112: the shared `--workspace` selector, else the
+ * CLI runtime's resolution, for a registry workspace — no `--port`), then
  * `setSkillUsesConfirmation` stores the list — what a confirmation MEANS is
  * M52's. The names replace the stored list whole; `--clear` stores it empty.
  * All of it lives in the M31 core (`confirmSkillUsesForDirectory`).
@@ -31,11 +32,15 @@ export async function runConfirmSkillUses(args: ParsedArgs): Promise<void> {
   if (!clear && names.length === 0) {
     throw new CliError('INVALID_ARGS', 'pass the names to confirm, or --clear to remove every confirmation');
   }
-  const port = optionalInt(args, 'port');
+  const workspace = args.workspace;
 
   let result;
   try {
-    result = confirmSkillUsesForDirectory({ cwd, names: clear ? [] : names, ...(port !== undefined ? { port } : {}) });
+    result = confirmSkillUsesForDirectory({
+      cwd,
+      names: clear ? [] : names,
+      ...(workspace !== undefined ? { workspace } : {}),
+    });
   } catch (err) {
     throw registryWriteCliError(err) ?? err;
   }
@@ -45,7 +50,8 @@ export async function runConfirmSkillUses(args: ParsedArgs): Promise<void> {
 export const confirmSkillUsesCommand: CliCommandContribution = {
   name: 'confirm-skill-uses',
   executionMode: 'registry-write',
-  flags: ['cwd', 'port', 'clear'],
+  // `--workspace` is the shared selector (GLOBAL_FLAGS), not declared here.
+  flags: ['cwd', 'clear'],
   // 2.1.111: step 3 is the registration core's, so its repository and nesting
   // refusals reach this command too (mapped by `registryWriteCliError`).
   errorCodes: [
@@ -55,6 +61,9 @@ export const confirmSkillUsesCommand: CliCommandContribution = {
     'WORKSPACE_FILE_INVALID',
     'PROJECT_NOT_IN_REPO',
     'PROJECT_NESTED',
+    // 2.1.112: without --workspace, a directory registered in more than one
+    // registry workspace is refused rather than guessed (CLI runtime 0/1/N).
+    'AMBIGUOUS_WORKSPACE',
   ],
   output: { unit: 'one project', fields: ['workspace', 'projectId', 'cwd', 'confirmedSkillUses', 'notInSkillUses'] },
   handler: runConfirmSkillUses,
