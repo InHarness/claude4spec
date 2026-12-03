@@ -373,6 +373,23 @@ export type GitInitRepoResult =
   | { status: 'identity-missing' }
   | { status: 'error'; message: string };
 
+/** 2.1.113 (M28 xa4mrhx3): what `commitPaths` commits and with which message. */
+export type GitCommitPathsOptions = {
+  /** Relative to the root given; only these paths enter the commit. */
+  paths: string[];
+  /** The first line of the message. */
+  subject: string;
+  body?: string;
+  /** E.g. `{ 'C4s-Step': 'plan' }` — written last, one `Key: value` line each. */
+  trailers: Record<string, string>;
+};
+
+/** 2.1.113 (M28 xa4mrhx3): no push and no git hooks, whatever the result. */
+export type GitCommitPathsResult =
+  | { status: 'committed'; sha: string }
+  | { status: 'nothing-to-commit' }
+  | { status: 'error'; message: string };
+
 /**
  * 2.1.112 (M28 52pqopcf): the second part of the `gitService` contract. Every
  * operation takes a directory or a repository root as a parameter, reads no
@@ -384,6 +401,7 @@ export interface GitServiceProjectless {
   findFiles(root: string, pattern: string): Promise<GitFindFilesResult>;
   pathsClean(root: string, paths: string[]): Promise<GitPathsCleanResult>;
   movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult>;
+  commitPaths(root: string, opts: GitCommitPathsOptions): Promise<GitCommitPathsResult>;
   initRepo(dir: string, identity?: GitIdentity): Promise<GitInitRepoResult>;
 }
 
@@ -593,6 +611,137 @@ async function movePathsIn(root: string, moves: GitMove[]): Promise<GitMovePaths
   }
 }
 
+/** A trailer key git reads as one: letters, digits and `-`, starting with a letter or digit. */
+const TRAILER_KEY = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
+
+/** The message of a `commitPaths` commit: subject, optional body, trailers last — or what makes the input invalid. */
+function commitPathsMessage(opts: GitCommitPathsOptions): { message: string } | { error: string } {
+  const subject = opts.subject.trim();
+  if (!subject) return { error: 'commitPaths: empty subject' };
+  if (/[\r\n]/.test(subject)) return { error: 'commitPaths: the subject must be a single line' };
+  const parts = [subject];
+  const body = (opts.body ?? '').replace(/\r\n/g, '\n').trim();
+  if (body) parts.push(body);
+  const trailerLines: string[] = [];
+  for (const [key, value] of Object.entries(opts.trailers ?? {})) {
+    if (!TRAILER_KEY.test(key)) return { error: `commitPaths: invalid trailer key "${key}"` };
+    const v = String(value).trim();
+    if (!v || /[\r\n]/.test(v)) return { error: `commitPaths: the trailer "${key}" needs a non-empty single-line value` };
+    trailerLines.push(`${key}: ${v}`);
+  }
+  if (trailerLines.length > 0) parts.push(trailerLines.join('\n'));
+  return { message: `${parts.join('\n\n')}\n` };
+}
+
+/**
+ * 2.1.113 (M28 xa4mrhx3, q7kn7w0w, dj6r1sam): commit ONLY `opts.paths` of the
+ * repository at `root` — changes in tracked files and untracked files that
+ * are not ignored, as they are in the working tree — with `opts.subject`, the
+ * optional `opts.body` and `opts.trailers`. Every other change in the index
+ * and the working tree stays untouched and out of the commit.
+ *
+ * How: the tree is built in a SCRATCH index (`GIT_INDEX_FILE`) — HEAD's tree
+ * plus the given paths from the working tree — and committed with
+ * `commit-tree` + `update-ref HEAD` (the branch HEAD points at moves; no
+ * branch is switched, nothing is pushed). Afterwards the real index is reset
+ * to the new commit for the committed files only, so they do not read as
+ * staged changes. No git hook runs — neither the repository's nor a global
+ * one: every command gets `core.hooksPath` pointing at an empty directory of
+ * its own (`commit-tree` runs no commit hooks anyway; this also silences
+ * `reference-transaction`).
+ *
+ * Under the repository lock keyed by the repository root of `root` (the same
+ * `repoLocks` key the project operations use), WAITING for it like the
+ * release-driven operations. A commit of this operation is never a release:
+ * it goes through none of the release entry points (`commitOnRelease`,
+ * `commitPull`) and records nothing in the release store — its consumer is
+ * the workflow loop (M66 g7e2ozoz). The cleanliness of the paths beforehand
+ * is the caller's (`pathsClean`). A dir outside any repository is `error`.
+ */
+async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise<GitCommitPathsResult> {
+  const msg = commitPathsMessage(opts);
+  if ('error' in msg) return { status: 'error', message: msg.error };
+  const rels: string[] = [];
+  for (const p of opts.paths ?? []) {
+    const rel = normalizeRepoRelPath(p);
+    if (rel === null) return { status: 'error', message: `commitPaths: ${JSON.stringify(p)} is not a path inside the root` };
+    rels.push(rel);
+  }
+  // The raw show-toplevel output — the same lock key probeRoot() yields.
+  const where = await worktreeTopOf(root);
+  if (where.status !== 'root') {
+    return {
+      status: 'error',
+      message: where.status === 'error' ? where.message : `${root} does not lie in a git repository`,
+    };
+  }
+  if (rels.length === 0) return { status: 'nothing-to-commit' };
+  let real: string;
+  try {
+    real = fs.realpathSync(root);
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
+  }
+  try {
+    return await lockForKey(where.root).run(async (): Promise<GitCommitPathsResult> => {
+      const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-commit-paths-'));
+      try {
+        const hooksDir = path.join(scratch, 'no-hooks');
+        fs.mkdirSync(hooksDir);
+        const noHooks = ['-c', `core.hooksPath=${hooksDir}`];
+        const scratchEnv: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: path.join(scratch, 'index') };
+        const run = (args: string[], env?: NodeJS.ProcessEnv) => runGitIn(real, [...noHooks, ...args], env);
+
+        const parent = await run(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
+          .then((r) => r.stdout.trim())
+          .catch(() => '');
+        if (parent) await run(['read-tree', parent], scratchEnv);
+        else await run(['read-tree', '--empty'], scratchEnv);
+
+        // The files under the given paths: tracked in HEAD (also deleted ones)
+        // and untracked, not ignored. A path matching nothing lists nothing.
+        const listed = await run(
+          ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...rels],
+          scratchEnv,
+        );
+        const files = [...new Set(splitNul(listed.stdout))];
+        if (files.length === 0) return { status: 'nothing-to-commit' };
+
+        await run(['--literal-pathspecs', 'add', '-A', '--', ...files], scratchEnv);
+        const tree = (await run(['write-tree'], scratchEnv)).stdout.trim();
+        if (parent) {
+          const parentTree = (await run(['rev-parse', `${parent}^{tree}`])).stdout.trim();
+          if (tree === parentTree) return { status: 'nothing-to-commit' };
+        }
+
+        const messageFile = path.join(scratch, 'message');
+        fs.writeFileSync(messageFile, msg.message);
+        const sha = (await run(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-F', messageFile])).stdout.trim();
+        // Follows the symbolic HEAD: the current branch moves; old value guards a race.
+        await run(['update-ref', '-m', `commit: ${opts.subject.trim()}`, 'HEAD', sha, parent]);
+
+        // The committed files leave the real index's staged changes.
+        try {
+          await run(['--literal-pathspecs', 'reset', '-q', sha, '--', ...files]);
+        } catch (err) {
+          console.warn('[git] commitPaths: resetting the index of the committed paths failed:', errMessage(err));
+        }
+        return { status: 'committed', sha };
+      } catch (err) {
+        return { status: 'error', message: errMessage(err) };
+      } finally {
+        try {
+          fs.rmSync(scratch, { recursive: true, force: true });
+        } catch {
+          // best-effort
+        }
+      }
+    });
+  } catch (err) {
+    return { status: 'error', message: errMessage(err) };
+  }
+}
+
 /**
  * 2.1.112 (M28 wkbql4d1): create a repository in `dir` — branch `main`,
  * exactly one initial commit with an empty tree (no user file is staged, they
@@ -665,6 +814,7 @@ export const projectlessGit: GitServiceProjectless = {
   findFiles: findFilesIn,
   pathsClean: pathsCleanIn,
   movePaths: movePathsIn,
+  commitPaths: commitPathsIn,
   initRepo: initRepoIn,
 };
 
@@ -1019,6 +1169,11 @@ export class GitService {
   /** 2.1.112 (M28 l4jdpvxu): see `projectlessGit.movePaths` — waits for the lock of `root`'s repository. */
   movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult> {
     return projectlessGit.movePaths(root, moves);
+  }
+
+  /** 2.1.113 (M28 xa4mrhx3): see `projectlessGit.commitPaths` — waits for the lock of `root`'s repository; never a release. */
+  commitPaths(root: string, opts: GitCommitPathsOptions): Promise<GitCommitPathsResult> {
+    return projectlessGit.commitPaths(root, opts);
   }
 
   /** 2.1.112 (M28 wkbql4d1): see `projectlessGit.initRepo`. */

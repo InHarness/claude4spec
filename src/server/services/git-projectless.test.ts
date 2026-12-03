@@ -1,7 +1,8 @@
 /**
  * 2.1.112 (M28 52pqopcf / a43bhnvu / iaghoyxl / aetxfdew / l4jdpvxu / wkbql4d1 /
  * q7kn7w0w) — the operations without a project context (`repoRoot`,
- * `findFiles`, `pathsClean`, `movePaths`, `initRepo`). Against real
+ * `findFiles`, `pathsClean`, `movePaths`, `initRepo`; 2.1.113 `commitPaths`,
+ * M28 xa4mrhx3). Against real
  * repositories, with the global and system git config isolated from the
  * machine's (so identity checks are deterministic and nothing global is written).
  */
@@ -237,6 +238,155 @@ describe('movePaths(root, moves) (M28 l4jdpvxu, q7kn7w0w)', () => {
     release();
     await holding;
     expect((await move).status).toBe('moved');
+  });
+});
+
+describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
+  async function committedRepo(): Promise<{ repo: string; head: string }> {
+    const repo = path.join(base, 'repo');
+    await makeRepo(repo);
+    write(path.join(repo, 'plans', 'plan.md'), 'v1\n');
+    write(path.join(repo, 'other', 'keep.md'), 'v1\n');
+    write(path.join(repo, '.gitignore'), '*.log\n');
+    await git(['add', '.'], repo);
+    await git(['commit', '--quiet', '-m', 'init'], repo);
+    return { repo, head: (await git(['rev-parse', 'HEAD'], repo)).trim() };
+  }
+
+  const opts = (paths: string[]) => ({
+    paths,
+    subject: 'plan: step done',
+    body: 'Why the step changed the plan.',
+    trailers: { 'C4s-Step': 'plan', 'C4s-Run': 'r1' },
+  });
+
+  it('commits the given paths with subject, body and trailers, on the current branch, without a push', async () => {
+    const { repo, head } = await committedRepo();
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+    write(path.join(repo, 'plans', 'new.md'), 'new\n');
+    write(path.join(repo, 'plans', 'debug.log'), 'ignored\n');
+
+    const result = await projectlessGit.commitPaths(repo, opts(['plans']));
+    expect(result.status).toBe('committed');
+    if (result.status !== 'committed') return;
+    expect((await git(['rev-parse', 'HEAD'], repo)).trim()).toBe(result.sha);
+    expect((await git(['rev-parse', 'HEAD~1'], repo)).trim()).toBe(head);
+    expect((await git(['symbolic-ref', 'HEAD'], repo)).trim()).toBe('refs/heads/main');
+    expect((await git(['log', '-1', '--format=%s'], repo)).trim()).toBe('plan: step done');
+    expect((await git(['log', '-1', '--format=%b'], repo))).toContain('Why the step changed the plan.');
+    expect((await git(['log', '-1', '--format=%(trailers:key=C4s-Step,valueonly)'], repo)).trim()).toBe('plan');
+    expect((await git(['log', '-1', '--format=%(trailers:key=C4s-Run,valueonly)'], repo)).trim()).toBe('r1');
+    const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], repo)).trim().split('\n').sort();
+    expect(changed).toEqual(['plans/new.md', 'plans/plan.md']);
+    // The committed paths are clean afterwards; the ignored file stays untracked.
+    expect(await projectlessGit.pathsClean(repo, ['plans'])).toEqual({ status: 'clean' });
+  });
+
+  it('[ac:ac-commit-wskazanych-sciezek-zostawia-po] leaves changes in other paths out of the commit, staged ones included', async () => {
+    const { repo } = await committedRepo();
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+    write(path.join(repo, 'other', 'keep.md'), 'staged\n');
+    await git(['add', 'other/keep.md'], repo);
+    write(path.join(repo, 'other', 'keep.md'), 'staged then edited\n');
+    write(path.join(repo, 'other', 'untracked.md'), 'mine\n');
+
+    const result = await projectlessGit.commitPaths(repo, opts(['plans']));
+    expect(result.status).toBe('committed');
+    const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], repo)).trim().split('\n');
+    expect(changed).toEqual(['plans/plan.md']);
+    expect((await git(['show', 'HEAD:other/keep.md'], repo))).toBe('v1\n');
+    // The other changes are where they were: staged version in the index, the edit in the working tree.
+    expect(await git(['show', ':other/keep.md'], repo)).toBe('staged\n');
+    expect(fs.readFileSync(path.join(repo, 'other', 'keep.md'), 'utf8')).toBe('staged then edited\n');
+    const status = await git(['status', '--porcelain', '--untracked-files=all'], repo);
+    expect(status).toMatch(/^MM other\/keep\.md$/m);
+    expect(status).toMatch(/^\?\? other\/untracked\.md$/m);
+    expect(status).not.toMatch(/plans\//);
+  });
+
+  it('no change in the given paths → nothing-to-commit, HEAD unchanged', async () => {
+    const { repo, head } = await committedRepo();
+    write(path.join(repo, 'other', 'keep.md'), 'changed\n');
+    expect(await projectlessGit.commitPaths(repo, opts(['plans']))).toEqual({ status: 'nothing-to-commit' });
+    expect((await git(['rev-parse', 'HEAD'], repo)).trim()).toBe(head);
+  });
+
+  it('[ac:ac-commit-wskazanych-sciezek-nie-urucham] runs no git hooks — neither the repository\'s nor a global one', async () => {
+    const { repo } = await committedRepo();
+    const marker = path.join(base, 'hook-ran');
+    const hookBody = `#!/bin/sh\necho "$0" >> "${marker}"\nexit 1\n`;
+    const names = ['pre-commit', 'commit-msg', 'prepare-commit-msg', 'post-commit', 'reference-transaction', 'pre-push'];
+    const repoHooks = path.join(repo, '.git', 'hooks');
+    const globalHooks = path.join(base, 'global-hooks');
+    for (const dir of [repoHooks, globalHooks]) {
+      fs.mkdirSync(dir, { recursive: true });
+      for (const name of names) {
+        fs.writeFileSync(path.join(dir, name), hookBody);
+        fs.chmodSync(path.join(dir, name), 0o755);
+      }
+    }
+    // A global core.hooksPath would override the repository's own hooks dir for plain git.
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+    const first = await projectlessGit.commitPaths(repo, opts(['plans']));
+    expect(first.status).toBe('committed');
+
+    fs.writeFileSync(globalConfig, `[core]\n\thooksPath = ${globalHooks}\n`);
+    write(path.join(repo, 'plans', 'plan.md'), 'v3\n');
+    const second = await projectlessGit.commitPaths(repo, opts(['plans']));
+    expect(second.status).toBe('committed');
+
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('[ac:ac-commit-wskazanych-sciezek-w-katalogu] a dir outside any repository is `error`', async () => {
+    const plain = path.join(base, 'plain');
+    write(path.join(plain, 'plans', 'plan.md'));
+    const result = await projectlessGit.commitPaths(plain, opts(['plans']));
+    expect(result.status).toBe('error');
+    if (result.status === 'error') expect(result.message.length).toBeGreaterThan(0);
+    expect(fs.existsSync(path.join(plain, '.git'))).toBe(false);
+  });
+
+  it('[ac:ac-commit-wskazanych-sciezek-przy-zajete] waits for the lock of the given root\'s repository when it is taken', async () => {
+    const { repo } = await committedRepo();
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+
+    const service = new GitService(repo, ['plans']);
+    let release!: () => void;
+    let lockTaken!: () => void;
+    const taken = new Promise<void>((r) => (lockTaken = r));
+    let settled = false;
+    const holding = service.tryWithRepoLock(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+          lockTaken();
+        }),
+    );
+    await taken;
+    const commit = projectlessGit.commitPaths(repo, opts(['plans'])).then((r) => {
+      settled = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(settled).toBe(false);
+    release();
+    await holding;
+    expect((await commit).status).toBe('committed');
+  });
+
+  it('a path climbing out of the root is `error`, nothing committed', async () => {
+    const { repo, head } = await committedRepo();
+    const result = await projectlessGit.commitPaths(repo, opts(['../elsewhere']));
+    expect(result.status).toBe('error');
+    expect((await git(['rev-parse', 'HEAD'], repo)).trim()).toBe(head);
+  });
+
+  it('GitService exposes it without a detect() gate or the project cwd', async () => {
+    const { repo } = await committedRepo();
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+    const service = new GitService(path.join(base, 'not-a-project'), []);
+    expect((await service.commitPaths(repo, opts(['plans']))).status).toBe('committed');
   });
 });
 
