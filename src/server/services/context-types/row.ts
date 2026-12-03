@@ -91,7 +91,7 @@ export interface ContextTypeRow {
   /** `Kompozycja` — `'default'` or the contributor's own recipe. */
   promptComposition: PromptCompositionDecl;
   /** `Wątek` — the thread column carrying the artifact reference, or `null` (`—`). */
-  threadArtifact: 'plan_path' | 'brief_path' | 'patch_path' | 'implementation_pin' | null;
+  threadArtifact: 'plan_path' | 'brief_path' | 'patch_path' | null;
 }
 
 /** Every capability the row needs to exist in a project: the module's plus its own. */

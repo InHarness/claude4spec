@@ -42,7 +42,6 @@ import { getBriefCommand } from './c4s/commands/get-brief.js';
 import { createPatchCommand } from './c4s/commands/create-patch.js';
 import { listPatchesCommand } from './c4s/commands/list-patches.js';
 import { markBriefImplementedCommand } from './c4s/commands/mark-brief-implemented.js';
-import { implementCommand } from './c4s/commands/implement.js';
 import { createPlanCommand } from './c4s/commands/create-plan.js';
 import { runWorkflowCommand } from './c4s/commands/run-workflow.js';
 import { stopWorkflowCommand } from './c4s/commands/stop-workflow.js';
@@ -107,8 +106,6 @@ const COMMANDS: CliCommandContribution[] = [
   createPatchCommand,
   listPatchesCommand,
   markBriefImplementedCommand,
-  // 2.1.103 (M65 `w10lobd7`) — orders the code project's server to start or resume a brief implementation.
-  implementCommand,
   createPlanCommand,
   // 2.1.114 (M66 `n0f2z4dn`) — the generic start/resume and stop of a run of any
   // workflow of the registry; the `cli` channel of `run_workflow` / `stop_workflow`.
@@ -341,22 +338,6 @@ Brief/patch (M11 — server-delegating, like every read above):
                                      wraps PATCH /api/artifacts/brief/:path/frontmatter
                                      ('implemented' is the only mutable frontmatter key)
 
-Brief implementation (M65 — server-delegating, against the CODE project's server; needs code-write):
-  implement <brief> --spec-project <id> [--new] [--wait [--handoff <file>]]
-                                    orders a new implementation of the brief in this code repository
-                                    (--new: another one, suffixed -2, -3, instead of a refusal)
-  implement --resume <implementationId> [--answer <text>] [--wait [--handoff <file>]]
-                                    resumes it; --answer answers its current waiting. Without --wait
-                                    it ends without waiting for any turn: POST /api/implementations
-                                    answers 202 before the loop's first step; prints { id, state }.
-                                    --wait polls GET /api/implementations/:id until the state is not
-                                    running (done, waiting, interrupted, failed) and prints the final
-                                    report { outcome, summary, decisions, conflicts, commits };
-                                    --handoff writes that report to <file> in the runner's handoff
-                                    format (a refused start too, as outcome failed). A brief together
-                                    with --resume, --answer without --resume, or --handoff without
-                                    --wait → IMPLEMENT_ARGS_CONFLICT
-
 Plans (M10 — server-delegating; the one plan command, the rest are agent/UI operations):
   create-plan --title <t> --body-file <f>
                                     founds a plan (slug = slugify(title), immutable) with its
@@ -373,7 +354,10 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     --new: another run of the same input, suffixed -2, -3.
                                     Plan execution (M63; needs pages): run-workflow plan-execution
                                     <plan>, <plan> relative to the plans root; a plan already
-                                    applied is PLAN_ALREADY_APPLIED, an unknown one PLAN_NOT_FOUND
+                                    applied is PLAN_ALREADY_APPLIED, an unknown one PLAN_NOT_FOUND.
+                                    Brief implementation (M65; a Codebase project with code-write):
+                                    run-workflow brief-implementation <brief> --input-project <spec
+                                    project>, <brief> relative to that project's briefs root
   run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
                                     resumes the run; --answer answers its current waiting. Without
                                     --wait it prints { id, state, threadId } (POST /api/workflow-runs

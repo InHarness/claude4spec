@@ -84,15 +84,13 @@ export const CODE_ROOT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
 /**
  * 2.1.103 — M65 (`Wnoszone możliwości`, `x2soqpwu`): brief implementation —
  * the `brief_implementation` value with its blocks, the `implementation-tools`
- * server, the `/api/implementations` routes, the implementation views, the
- * `Implement` action on a brief, the `#implementation` card with the
- * `implementation.*` keys and (2.1.107) the `implementations` root kind with its
- * root. `Zależy od: code-root`. Carried by the Codebase type (M61).
+ * server, the `Implement` action on a brief and the `#implementation` card with
+ * the `implementation.*` keys. `Zależy od: code-root`. Carried by the Codebase
+ * type (M61).
  *
- * The kind's declaration names this capability (`capability` in
- * `shared/root-kinds.ts`), so its root — `agentDirectFs: nie` — enters the
- * registry, and with it the agent turn's deny-list, only in a project whose set
- * holds `code-write`; without it the directory is on no deny-list.
+ * 2.1.115: it no longer brings the `/api/implementations` routes, the
+ * implementation views or the `implementations` root kind — no root kind names
+ * this capability, so it adds nothing to the agent turn's deny-list.
  */
 export const CODE_WRITE_CAPABILITY_DECLARATION: CapabilityDeclaration = {
   name: CODE_WRITE_CAPABILITY_NAME,

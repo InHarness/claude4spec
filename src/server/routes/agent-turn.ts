@@ -215,11 +215,9 @@ export interface AgentTurnDeps {
    * role thread, built per query from the thread's pin. Built by the project
    * context only with the capability `code-write`; mounted for a value whose row
    * names it, and only on a thread that has a pin. `codeRoot` is the absolute
-   * code root the tools work on. Absent ⇒ not mounted. 2.1.107 (M65
-   * `on2dufms`, `u8q0d4zj`): the pin is passed through as stored — its
-   * `implementationPath` is relative to the root of the `implementations` kind,
-   * which the factory resolved from the registry by kind; the turn reads no
-   * directory of it.
+   * code root the tools work on. Absent ⇒ not mounted. 2.1.115: the pin is the
+   * thread's `workflow_step_pin` — the `implementations` root kind and
+   * `chat_thread.implementation_pin` are gone.
    */
   implementationTools?: ImplementationToolsFactory & { codeRoot: string };
   /**

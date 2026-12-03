@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
-import { IMPLEMENTATIONS_DIR } from '../../shared/implementations.js';
 import { registryList, KIND_DECLARATIONS } from '../../shared/root-kinds.js';
 import {
   HOST_CAPABILITY_DECLARATIONS,
@@ -112,13 +111,13 @@ describe('M57 L19 — capability registry (2.1.77)', () => {
 });
 
 /**
- * 2.1.107 — M65 `x2soqpwu` / `on2dufms`: `code-write` brings the `implementations`
- * root kind with its root; the kind's `agentDirectFs: nie` puts the directory on
- * the agent turn's deny-list exactly in a project whose set holds `code-write`.
+ * 2.1.115 — M65 `x2soqpwu`: `code-write` no longer brings the `implementations`
+ * root kind. No root kind names the capability, so the agent turn's deny-list
+ * of a `code-write` project holds no `.claude4spec/implementations` directory.
  */
-describe('M65 — code-write and the agent turn’s deny-list (2.1.107)', () => {
+describe('M65 — code-write brings no root kind (2.1.115)', () => {
   let cwd: string;
-  const implDir = () => path.join(cwd, ...IMPLEMENTATIONS_DIR.split('/'));
+  const implDir = () => path.join(cwd, '.claude4spec', 'implementations');
   beforeEach(() => {
     cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-caps-impl-')));
   });
@@ -126,20 +125,21 @@ describe('M65 — code-write and the agent turn’s deny-list (2.1.107)', () => 
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it('[ac:ac-w-projekcie-z-mozliwoscia-code-write] with code-write the .claude4spec/implementations directory is on the agent turn’s deny-list', () => {
-    expect(IMPLEMENTATIONS_DIR).toBe('.claude4spec/implementations');
-    const caps = projectCapabilitySet(['code-root', 'code-write']);
-    const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
-    expect(scope.disallowedPaths).toContain(implDir());
-    expect(scope.claudeSandbox.filesystem.denyRead).toContain(implDir());
-    // It is there because the registry holds the kind's root and the kind denies direct access.
-    const root = registryList([], caps).find((r) => r.kind === 'implementations');
-    expect(root).toMatchObject({ id: 'implementations', dir: '.claude4spec/implementations' });
-    expect(KIND_DECLARATIONS.implementations.flags.agentDirectFs).toBe(false);
+  it('no root kind is gated by code-write: the registry of a code-write project adds no root beyond code-root’s', () => {
+    expect(Object.values(KIND_DECLARATIONS).some((d) => d.capability === 'code-write')).toBe(false);
+    expect(Object.keys(KIND_DECLARATIONS)).not.toContain('implementations');
+    expect(registryList([], projectCapabilitySet(['code-root', 'code-write'])).map((r) => r.id)).toEqual(
+      registryList([], projectCapabilitySet(['code-root'])).map((r) => r.id),
+    );
   });
 
-  it('[ac:ac-w-projekcie-bez-mozliwosci-code-write] without code-write the deny-list has no .claude4spec/implementations directory', () => {
-    for (const caps of [projectCapabilitySet(['code-root']), projectCapabilitySet(['pages', 'entities', 'briefs']), undefined]) {
+  it('with or without code-write the deny-list has no .claude4spec/implementations directory', () => {
+    for (const caps of [
+      projectCapabilitySet(['code-root', 'code-write']),
+      projectCapabilitySet(['code-root']),
+      projectCapabilitySet(['pages', 'entities', 'briefs']),
+      undefined,
+    ]) {
       const scope = resolveAgentExecutionScope({ cwd, roots: [], capabilities: caps });
       expect(scope.disallowedPaths).not.toContain(implDir());
       expect(scope.claudeSandbox.filesystem.denyRead).not.toContain(implDir());

@@ -51,7 +51,6 @@ import type { ReasoningLevel } from '../../core/agent/models.js';
 import { resolveTurnModel, resolveTurnReasoning } from '../routes/reasoning.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import type { ChatContextType, ChatThread } from '../../shared/entities.js';
-import type { ImplementationPin } from '../../shared/implementations.js';
 import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import type { ChatService } from './chat.js';
 import { assertRegisteredContextType } from './chat-context.js';
@@ -65,7 +64,6 @@ export type ServerTurnThread =
   | {
       contextType: ChatContextType;
       title?: string | null;
-      implementationPin?: ImplementationPin | null;
       /**
        * M05 `nue74ncb`, M66 `666gobpq`: the pin of a workflow sub-thread to a step
        * of a run (`chat_thread.workflow_step_pin`), written once at founding and
@@ -203,7 +201,7 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
   // entry (2.1.115, M65 `pj3hrslu`: `brief_implementation` exists only as such a
   // sub-thread); a value that opens a plain new thread is founded as
   // `POST /api/threads` founds it. A value founded on an artifact file has its own founder.
-  if (!spec.workflowStepPin && row.threadArtifact !== 'implementation_pin' && !opensNewThread(row)) {
+  if (!spec.workflowStepPin && !opensNewThread(row)) {
     throw new DomainError(
       'VALIDATION',
       `context_type '${spec.contextType}' requires an existing artifact file — its thread is founded by the artifact kind's owner, not here`,
@@ -214,7 +212,6 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
   }
   return chat.createThread(spec.title ?? null, {
     contextType: row.value,
-    ...(spec.implementationPin ? { implementationPin: spec.implementationPin } : {}),
     ...(spec.workflowStepPin ? { workflowStepPin: spec.workflowStepPin } : {}),
     ...(parentThreadId !== null ? { parentThreadId } : {}),
     ...(spec.planPath ? { planPath: spec.planPath } : {}),

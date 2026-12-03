@@ -20,11 +20,7 @@ import type {
   UsageStats,
 } from '../../shared/entities.js';
 import { DomainError } from './tags.js';
-import {
-  BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
-  IMPLEMENTATION_ROLES,
-  type ImplementationPin,
-} from '../../shared/implementations.js';
+import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE } from '../../shared/implementations.js';
 import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import {
   rowOfValue,
@@ -234,13 +230,6 @@ export class ChatService {
        */
       consultation?: boolean;
       /**
-       * 2.1.103 (M65 `aj9u2eyh`, `chat_thread.implementation_pin`): the pin of a
-       * brief-implementation role thread, written once, here, by the
-       * implementation loop, and never changed. Invariant:
-       * `context_type = 'brief_implementation'` ⇔ a pin. Absent ⇒ NULL.
-       */
-      implementationPin?: ImplementationPin | null;
-      /**
        * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the pin of a workflow
        * sub-thread to a step of a run, written once, here, by the workflow loop
        * (through the server function "open thread and run turn", M05
@@ -267,7 +256,6 @@ export class ChatService {
     const planMode = opts.planMode ?? false;
     const planPath = opts.planPath ?? null;
     const consultation = opts.consultation === true;
-    const implementationPin = opts.implementationPin ?? null;
     const workflowStepPin = opts.workflowStepPin ?? null;
     const workflowRunPin = opts.workflowRunPin ?? null;
     // M05 (`2wvhusb1`): the kind invariants and the child marker rule, checked
@@ -285,7 +273,6 @@ export class ChatService {
         spawnedByToolUseId,
         workflowStepPin,
         workflowRunPin,
-        implementationPin,
       },
       parentThreadId !== null ? this.getThreadKind(parentThreadId) : null,
     );
@@ -301,29 +288,20 @@ export class ChatService {
     if (contextType === 'patch' && !patchPath) {
       throw new DomainError('VALIDATION', "context_type='patch' requires patch_path");
     }
-    // 2.1.103 (M65 `aj9u2eyh`): implementation_pin requires context_type='brief_implementation'.
     // 2.1.115 (M65 `pj3hrslu`, `u8q0d4zj`): a `brief_implementation` thread is a role
     // sub-thread of a workflow run, pinned by the engine's workflow_step_pin — the module
-    // has no pin of its own; the old implementation_pin stays accepted until its column goes.
-    const isImplementationValue = (contextType as string) === BRIEF_IMPLEMENTATION_CONTEXT_TYPE;
-    if (implementationPin !== null && !isImplementationValue) {
+    // has no pin of its own (`chat_thread.implementation_pin` is dropped, migration 068).
+    if ((contextType as string) === BRIEF_IMPLEMENTATION_CONTEXT_TYPE && workflowStepPin === null) {
       throw new DomainError(
         'VALIDATION',
-        `implementation_pin requires context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}'`,
+        `context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}' requires workflow_step_pin — it is founded only as a role sub-thread of a workflow run`,
       );
     }
-    if (isImplementationValue && implementationPin === null && workflowStepPin === null) {
-      throw new DomainError(
-        'VALIDATION',
-        `context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}' requires workflow_step_pin (or the old implementation_pin) — it is founded only as a role sub-thread of a workflow run`,
-      );
-    }
-    if (implementationPin) assertImplementationPin(implementationPin);
     if (workflowStepPin) assertWorkflowStepPin(workflowStepPin);
     this.db
       .prepare(
-        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, implementation_pin, workflow_step_pin, workflow_run_pin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, workflow_step_pin, workflow_run_pin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -337,7 +315,6 @@ export class ChatService {
         planMode ? 1 : 0,
         planPath,
         consultation ? 1 : 0,
-        implementationPin ? serializeImplementationPin(implementationPin) : null,
         workflowStepPin ? serializeWorkflowStepPin(workflowStepPin) : null,
         workflowRunPin ? serializeWorkflowRunPin(workflowRunPin) : null,
       );
@@ -521,18 +498,6 @@ export class ChatService {
   }
 
   /**
-   * 2.1.103 (M65 `aj9u2eyh`, `chat_thread.implementation_pin`): the pin of a
-   * role thread — `null` for every other thread and for an unknown id (and for
-   * a value the column cannot be read back as a pin from).
-   */
-  getImplementationPin(threadId: string): ImplementationPin | null {
-    const row = this.db
-      .prepare(`SELECT implementation_pin FROM chat_thread WHERE id = ?`)
-      .get(threadId) as { implementation_pin: string | null } | undefined;
-    return parseImplementationPin(row?.implementation_pin ?? null);
-  }
-
-  /**
    * M66 (`666gobpq`, `chat_thread.workflow_step_pin`): the step pin of a
    * workflow sub-thread — `null` for every other thread, for an unknown id and
    * for a value the column cannot be read back as a pin from. The column has no
@@ -659,9 +624,9 @@ export class ChatService {
       .prepare(
         `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, plan_path, plan_mode,
                                   initial_architecture_config_json, last_session_id,
-                                  parent_thread_id, spawned_by_tool_use_id, implementation_pin)
+                                  parent_thread_id, spawned_by_tool_use_id)
          SELECT ?, title, context_type, brief_path, patch_path, plan_path, plan_mode,
-                initial_architecture_config_json, last_session_id, ?, ?, implementation_pin
+                initial_architecture_config_json, last_session_id, ?, ?
            FROM chat_thread WHERE id = ?`,
       )
       .run(id, opts.parentThreadId, opts.spawnedByToolUseId, sourceThreadId);
@@ -1471,7 +1436,6 @@ export interface ThreadKindFields {
   spawnedByToolUseId: string | null;
   workflowStepPin: WorkflowStepPin | null;
   workflowRunPin: WorkflowRunPin | null;
-  implementationPin: ImplementationPin | null;
 }
 
 /**
@@ -1482,7 +1446,7 @@ export interface ThreadKindFields {
  *  - `workflow_run_pin IS NOT NULL` ⇔ `thread_kind = 'workflow'`;
  *  - a `workflow` thread has no parent, no `plan_path`/`brief_path`/`patch_path`,
  *    plan mode off, no consultation, and none of the agent markers
- *    (`spawned_by_tool_use_id`, `workflow_step_pin`, `implementation_pin`);
+ *    (`spawned_by_tool_use_id`, `workflow_step_pin`);
  *  - `spawned_by_tool_use_id` is set only on a child row (`parent_thread_id IS NULL ⇒ NULL`);
  *  - a row with a parent carries exactly one marker: `spawned_by_tool_use_id`
  *    (a banka) or `workflow_step_pin` (a workflow sub-thread);
@@ -1517,11 +1481,8 @@ export function assertThreadKindInvariants(f: ThreadKindFields, parentKind: Thre
     if (f.consultation) {
       throw new DomainError('VALIDATION', "a thread_kind='workflow' thread is not a consultation thread");
     }
-    if (f.spawnedByToolUseId !== null || f.workflowStepPin !== null || f.implementationPin !== null) {
-      throw new DomainError(
-        'VALIDATION',
-        "a thread_kind='workflow' thread has no spawned_by_tool_use_id, workflow_step_pin or implementation_pin",
-      );
+    if (f.spawnedByToolUseId !== null || f.workflowStepPin !== null) {
+      throw new DomainError('VALIDATION', "a thread_kind='workflow' thread has no spawned_by_tool_use_id or workflow_step_pin");
     }
     return;
   }
@@ -1584,43 +1545,6 @@ function planPostureOfValue(raw: string | null): ChatPlanPosture {
   if (raw === null) return 'tracks';
   const row = rowOfValue(raw);
   return row ? planPostureOf(row) : 'tracks';
-}
-
-/** The column's JSON, keys in the record's order; absent optional keys are not written. */
-function serializeImplementationPin(pin: ImplementationPin): string {
-  const out: ImplementationPin = { implementationPath: pin.implementationPath, role: pin.role };
-  if (pin.unitId !== undefined) out.unitId = pin.unitId;
-  if (pin.portionId !== undefined) out.portionId = pin.portionId;
-  return JSON.stringify(out);
-}
-
-function assertImplementationPin(pin: ImplementationPin): void {
-  if (typeof pin.implementationPath !== 'string' || pin.implementationPath === '') {
-    throw new DomainError('VALIDATION', 'implementation_pin.implementationPath must be a non-empty path');
-  }
-  if (!(IMPLEMENTATION_ROLES as readonly string[]).includes(pin.role)) {
-    throw new DomainError('VALIDATION', `implementation_pin.role must be one of ${IMPLEMENTATION_ROLES.join(' | ')}`);
-  }
-  for (const k of ['unitId', 'portionId'] as const) {
-    if (pin[k] !== undefined && typeof pin[k] !== 'string') {
-      throw new DomainError('VALIDATION', `implementation_pin.${k} must be a string`);
-    }
-  }
-}
-
-function parseImplementationPin(raw: string | null): ImplementationPin | null {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw) as Record<string, unknown>;
-    if (!v || typeof v !== 'object' || typeof v.implementationPath !== 'string') return null;
-    if (typeof v.role !== 'string' || !(IMPLEMENTATION_ROLES as readonly string[]).includes(v.role)) return null;
-    const pin: ImplementationPin = { implementationPath: v.implementationPath, role: v.role as ImplementationPin['role'] };
-    if (typeof v.unitId === 'string') pin.unitId = v.unitId;
-    if (typeof v.portionId === 'string') pin.portionId = v.portionId;
-    return pin;
-  } catch {
-    return null;
-  }
 }
 
 /** The column's JSON, keys in the record's order; absent optional keys are not written. */

@@ -6,10 +6,9 @@
  * 2.1.103 — M65 (Brief Implementation): the unit's diff (mcp-tool
  * `implementation-tools-get-unit-diff`) — the working tree against the unit's
  * `baseSha`, tracked files and untracked files that are not ignored alike,
- * without the directory of the `implementations` root. The same set as "the
- * unit's files" the loop commits (M65 `7x7v80zd`), minus the implementation
- * file. 2.1.107 (M65 `on2dufms`): the excluded directory is the registry
- * entry's ({@link ImplementationsRoot}), wherever it lies in the repository.
+ * without the directory of one excluded root ({@link ExcludedRoot}; 2.1.115:
+ * the engine's `workflow-runs` root — the `implementations` root kind is gone),
+ * wherever that directory lies in the repository.
  *
  * 2.1.106 (`implementation-tools-get-unit-diff` at 2.1.106): every file carries
  * its `additions` and `deletions`; a moved file is `renamed` with its old path
@@ -39,10 +38,49 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import { DomainError } from '../services/tags.js';
-import { implementationsDirInRepo } from './code-git.js';
-import type { ImplementationsRoot } from './implementations-root.js';
 
 const execFileP = promisify(execFile);
+
+/**
+ * The root whose directory is left out of the diff: its registry id and its
+ * directory, absolute (the engine passes its `workflow-runs` root).
+ */
+export interface ExcludedRoot {
+  readonly rootId: string;
+  /** Absolute directory of the root. */
+  readonly dir: string;
+}
+
+/**
+ * The real path of `abs`, also when it does not exist yet: the real path of
+ * its nearest existing ancestor with the rest appended (macOS `/var` →
+ * `/private/var`, as `--show-toplevel` answers it).
+ */
+async function realPathOf(abs: string): Promise<string> {
+  const rest: string[] = [];
+  let cur = path.resolve(abs);
+  for (;;) {
+    try {
+      return path.join(await fs.realpath(cur), ...rest.reverse());
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return path.resolve(abs);
+      rest.push(path.basename(cur));
+      cur = parent;
+    }
+  }
+}
+
+/**
+ * The excluded root's directory relative to the repository's top (POSIX, no
+ * trailing slash); `null` when it lies outside the repository.
+ */
+async function rootDirInRepo(top: string, root: ExcludedRoot): Promise<string | null> {
+  const [realTop, real] = await Promise.all([realPathOf(top), realPathOf(root.dir)]);
+  const rel = path.relative(realTop, real);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return rel.split(path.sep).join('/');
+}
 
 export type UnitDiffFileStatus = 'added' | 'modified' | 'deleted' | 'renamed';
 
@@ -109,12 +147,12 @@ const ADD_CHUNK = 200;
 
 /**
  * The diff of the working tree under `codeRoot` against `baseSha`, without
- * the directory of `implementations`. `opts.path` limits it to one file
- * relative to the repository root; a path outside it is `INVALID_ARGUMENT`.
+ * the directory of `excluded`. `opts.path` limits it to one file relative to
+ * the repository root; a path outside it is `INVALID_ARGUMENT`.
  */
 export async function unitDiff(
   codeRoot: string,
-  implementations: ImplementationsRoot,
+  excluded: ExcludedRoot,
   baseSha: string,
   opts: UnitDiffOptions = {},
 ): Promise<UnitDiffResult> {
@@ -153,14 +191,14 @@ export async function unitDiff(
     }
     await readBaseTree(repoIndex, baseSha, indexFile, git);
 
-    // The implementations root's directory, repository-top-relative: excluded wherever it lies.
-    const implDir = await implementationsDirInRepo(codeRoot, implementations);
+    const top = (await git(['rev-parse', '--show-toplevel'])).trim();
+    // The excluded root's directory, repository-top-relative: excluded wherever it lies.
+    const excludedDir = await rootDirInRepo(top, excluded);
     const included = opts.include === undefined ? ['.'] : opts.include.map((p) => (p === '.' ? '.' : `:(literal)${p}`));
     if (included.length === 0) return cut([], opts.stat === true, opts.budgetChars ?? DEFAULT_BUDGET_CHARS);
-    const pathspec = implDir === null ? included : [...included, `:(top,exclude,literal)${implDir}`];
+    const pathspec = excludedDir === null ? included : [...included, `:(top,exclude,literal)${excludedDir}`];
 
     // Files outside the base tree that `.gitignore` does not exclude enter the throw-away index as intent-to-add.
-    const top = (await git(['rev-parse', '--show-toplevel'])).trim();
     const others = (await git(['ls-files', '-z', '--others', '--exclude-standard', '--full-name', '--', ...pathspec]))
       .split('\0')
       .filter((p) => p !== '');

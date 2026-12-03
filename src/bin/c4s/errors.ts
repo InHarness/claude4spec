@@ -178,25 +178,16 @@ export type CliErrorCode =
   | 'SKILL_NOT_FOUND'
   | 'SKILL_FILE_NOT_FOUND'
   | 'NOT_TEXT'
-  // 2.1.103 M65 — `c4s implement`. `IMPLEMENT_ARGS_CONFLICT` is the command's own
-  // (argv: `brief` with `--resume`, `--answer` without `--resume`), raised before
-  // the server is addressed; the generic exit 1. The rest are the refusals of
-  // `POST /api/implementations`, passed through 1:1 from the code project's
-  // server, with no exit status of their own.
-  | 'IMPLEMENT_ARGS_CONFLICT'
-  | 'IMPLEMENTATION_RUNNING'
-  | 'IMPLEMENTATION_DONE'
-  | 'IMPLEMENTATION_NOT_FOUND'
-  | 'IMPLEMENTATIONS_DIR_IGNORED'
-  | 'WORKTREE_NOT_CLEAN'
-  | 'HEAD_MOVED'
+  // Refusals passed through 1:1 from the server, with no exit status of their
+  // own (2.1.115: `c4s implement` and its own codes are removed; a brief is
+  // implemented by `c4s run-workflow brief-implementation`).
   | 'SPEC_PROJECT_NOT_CONFIRMED'
   | 'ANSWER_NOT_EXPECTED'
   | 'ANSWER_REQUIRED'
   | 'BRIEF_FILE_NAME_INVALID'
-  // 2.1.109 M65 — `c4s implement --wait --handoff <file>`: the final report
-  // could not be written to `<file>` (a missing permission, a directory in the
-  // way, ENOSPC). The command's own; the generic exit 1.
+  // `c4s run-workflow --wait --handoff <file>`: the final report could not be
+  // written to `<file>` (a missing permission, a directory in the way,
+  // ENOSPC). The command's own; the generic exit 1.
   | 'HANDOFF_WRITE_FAILED'
   // The refusals of `POST /api/workflow-runs` — the M66 engine's and the
   // `plan-execution` workflow's own — passed through 1:1 by `c4s run-workflow`.

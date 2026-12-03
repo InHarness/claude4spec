@@ -161,10 +161,10 @@ export async function backfillPlansToFilesystem(params: {
       // minus `plan_id`/`last_seen_plan_version` — see migration 042 for the
       // precedent this mirrors. 2.1.88 (064): `context_type` has no default
       // and `consultation` is carried over — the SQL chain has already run.
-      // 2.1.103 (065, M65 `aj9u2eyh`): `implementation_pin` is carried over too —
-      // a fresh database runs this rebuild right after the baseline, so a column
-      // left out here would be gone from every new project.
-      // M66 (066, `666gobpq`): `workflow_step_pin` is carried over for the same reason.
+      // M66 (066, `666gobpq`): `workflow_step_pin` is carried over — a fresh
+      // database runs this rebuild right after the baseline, so a column left out
+      // here would be gone from every new project. 2.1.115 (068): 065's
+      // `implementation_pin` is dropped, so it is no longer carried.
       db.exec(`
         CREATE TABLE chat_thread_new (
           id                               TEXT PRIMARY KEY NOT NULL,
@@ -185,7 +185,6 @@ export async function backfillPlansToFilesystem(params: {
           parent_thread_id                 TEXT REFERENCES chat_thread(id) ON DELETE CASCADE,
           spawned_by_tool_use_id           TEXT,
           consultation                     INTEGER NOT NULL DEFAULT 0,
-          implementation_pin               TEXT,
           workflow_step_pin                TEXT
         );
 
@@ -194,14 +193,14 @@ export async function backfillPlansToFilesystem(params: {
           plan_mode, initial_system_prompt, last_usage_json, last_context_size,
           context_type, brief_path, patch_path, plan_path,
           initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, implementation_pin, workflow_step_pin
+          consultation, workflow_step_pin
         )
         SELECT
           id, title, last_session_id, created_at, updated_at, current_todo_items,
           plan_mode, initial_system_prompt, last_usage_json, last_context_size,
           context_type, brief_path, patch_path, plan_path,
           initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, implementation_pin, workflow_step_pin
+          consultation, workflow_step_pin
         FROM chat_thread;
 
         DROP TABLE chat_thread;

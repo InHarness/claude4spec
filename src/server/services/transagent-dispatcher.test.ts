@@ -237,12 +237,10 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
         expect(() => chat.createThread(`t-${row.value}`, { contextType: row.value, planMode: true }), row.value).toThrow(
           expect.objectContaining({ code: 'PLAN_MODE_UNAVAILABLE' }),
         );
-        // 2.1.103 (M65 `aj9u2eyh`): a `brief_implementation` thread exists only with its pin.
+        // 2.1.115 (M65 `pj3hrslu`): a `brief_implementation` thread exists only with its workflow step pin.
         const off = chat.createThread(`off-${row.value}`, {
           contextType: row.value,
-          ...(row.value === 'brief_implementation'
-            ? { implementationPin: { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'planner' as const } }
-            : {}),
+          ...(row.value === 'brief_implementation' ? { workflowStepPin: { runPath: 'v1-to-v2.json', role: 'planner' } } : {}),
         });
         expect(planModeOf(off.id), row.value).toBe(0);
         continue;

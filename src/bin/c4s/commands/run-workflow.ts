@@ -3,7 +3,7 @@ import { delegateGet, delegatePost, delegateProjectId } from '../delegate.js';
 import { CliError } from '../errors.js';
 import { writeOutput } from '../output.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
-import { writeHandoff } from './implement.js';
+import { writeHandoff } from '../handoff.js';
 import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
 
 /**

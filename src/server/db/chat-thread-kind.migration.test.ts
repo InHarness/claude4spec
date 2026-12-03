@@ -139,9 +139,14 @@ describe('chat_thread thread kinds (067)', () => {
     expect(column(db, 'context_type')).toMatchObject({ notnull: 1, dflt_value: null });
     expect(column(db, 'thread_kind')).toBeUndefined();
 
-    expect(runMigrations(db)).toEqual(['067_chat_thread_kind']);
+    // 2.1.115: 068 (drop of `implementation_pin`) follows 067 in the same batch.
+    expect(runMigrations(db)).toEqual(['067_chat_thread_kind', '068_chat_thread_drop_implementation_pin']);
 
-    expect(columns(db).map((c) => c.name)).toEqual([...before, 'thread_kind', 'workflow_run_pin']);
+    expect(columns(db).map((c) => c.name)).toEqual([
+      ...before.filter((n) => n !== 'implementation_pin'),
+      'thread_kind',
+      'workflow_run_pin',
+    ]);
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(foreignKeys(db)).toEqual(fksBefore);
     expect(foreignKeys(db)).toContain('parent_thread_id->chat_thread.id CASCADE');

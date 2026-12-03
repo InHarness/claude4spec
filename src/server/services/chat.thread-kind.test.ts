@@ -26,7 +26,6 @@ function fields(over: Partial<ThreadKindFields> = {}): ThreadKindFields {
     spawnedByToolUseId: null,
     workflowStepPin: null,
     workflowRunPin: null,
-    implementationPin: null,
     ...over,
   };
 }
@@ -61,12 +60,6 @@ describe('assertThreadKindInvariants (M05)', () => {
     expect(() => assertThreadKindInvariants({ ...WORKFLOW, consultation: true }, null)).toThrow(/consultation/);
     expect(() =>
       assertThreadKindInvariants({ ...WORKFLOW, workflowStepPin: { runPath: 'r.json', role: 'builder' } }, null),
-    ).toThrow(DomainError);
-    expect(() =>
-      assertThreadKindInvariants(
-        { ...WORKFLOW, implementationPin: { implementationPath: 'i.json', role: 'builder' } },
-        null,
-      ),
     ).toThrow(DomainError);
   });
 

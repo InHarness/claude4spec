@@ -14,7 +14,6 @@ import { reloadFrontendPlugins } from '../runtime/boot-plugins.js';
 import { entityChangeKeys, tagChangeKeys } from '../lib/entity-invalidation.js';
 import { releaseDiffInvalidationFor, shadowDiffInvalidationFor } from '../lib/release-diff-invalidation.js';
 import { absorbOwnEcho, absorbOwnReleaseEcho, resetOwnWrites } from '../lib/own-writes.js';
-import { implementationInvalidationFor } from '../lib/implementations-api.js';
 import { workflowRunInvalidationFor } from '../lib/workflow-runs-api.js';
 
 /**
@@ -68,10 +67,6 @@ export function useFileWatcher() {
           // 2.1.46 (M17 m17ui001): the Shadows tab's delta moves with HEAD and the shadow refs.
           const shadowDiff = shadowDiffInvalidationFor(data.kind);
           if (shadowDiff) batcher.queue([...shadowDiff]);
-          // 2.1.103 (M65 L5 `4e4yjrq8` „Stan”): a file of the implementations
-          // directory changed — the list and every open detail refetch. Beside
-          // the per-root branches below (the code root's tree refetches too).
-          for (const key of implementationInvalidationFor(data)) batcher.queue([...key]);
           // 2.1.113 (M66 L5 `k4f5501k` „Stan”): a file of the workflow runs
           // root changed — the list and every open run detail refetch.
           for (const key of workflowRunInvalidationFor(data)) batcher.queue([...key]);

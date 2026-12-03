@@ -3,7 +3,6 @@ import type { Root } from '../../../shared/types.js';
 import type { RootKind } from '../../../shared/root-kinds.js';
 import type { ProjectPluginHost } from '../../core/plugin-host/types.js';
 import type { PatchDetail } from '../patch.js';
-import type { ImplementationPin } from '../../../shared/implementations.js';
 
 /*
  * M48 — System Prompt Composition: the shapes the composer and the contributing
@@ -247,13 +246,6 @@ export interface SystemPromptInput {
   brief?: Brief | null;
   /** M23: snapshot of the patch attached to this thread (only when contextType='patch'). */
   patch?: PatchDetail | null;
-  /**
-   * 2.1.103 (M65 `aj9u2eyh`, `rcs4dsha`, `8042q158`): the thread's implementation
-   * pin (`chat_thread.implementation_pin`), or `null`/absent. Its `role` decides
-   * the `{role}` and the role write rule of the rules body (filled by the caller
-   * into `interactionRules`).
-   */
-  implementationPin?: ImplementationPin | null;
 }
 
 /**

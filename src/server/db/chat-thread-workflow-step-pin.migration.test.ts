@@ -61,8 +61,12 @@ describe('chat_thread.workflow_step_pin (M66)', () => {
     const db = dbBefore066();
     db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t-old', 'chat')`).run();
     expect(column(db, 'workflow_step_pin')).toBeUndefined();
-    // M05: 067 (thread kinds) follows 066 in the same batch.
-    expect(runMigrations(db)).toEqual(['066_chat_thread_workflow_step_pin', '067_chat_thread_kind']);
+    // M05: 067 (thread kinds) follows 066 in the same batch; 2.1.115: 068 follows 067.
+    expect(runMigrations(db)).toEqual([
+      '066_chat_thread_workflow_step_pin',
+      '067_chat_thread_kind',
+      '068_chat_thread_drop_implementation_pin',
+    ]);
     expect(db.prepare(`SELECT workflow_step_pin FROM chat_thread WHERE id = 't-old'`).get()).toEqual({ workflow_step_pin: null });
     const fresh = new Database(':memory:');
     runMigrations(fresh);

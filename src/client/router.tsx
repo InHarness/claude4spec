@@ -33,9 +33,6 @@ import { ReleaseDetail } from './components/ReleaseDetail.js';
 import { BriefsList } from './components/BriefsList.js';
 import { BriefDetail } from './components/BriefDetail.js';
 import { SpecBriefsList } from './components/code-spec-projects/SpecBriefsList.js';
-import { ImplementationsList } from './components/implementations/ImplementationsList.js';
-import { ImplementationPage } from './components/implementations/ImplementationPage.js';
-import { hasCodeWriteCapability } from './lib/implementations-api.js';
 import { WorkflowRunsList } from './components/workflow-runs/WorkflowRunsList.js';
 import { WorkflowRunPage } from './components/workflow-runs/WorkflowRunPage.js';
 import { PatchDetail } from './components/PatchDetail.js';
@@ -261,23 +258,6 @@ const specBriefsRoute = createRoute({
   component: SpecBriefsRoute,
 });
 
-/**
- * 2.1.103 (M65 `4e4yjrq8`, `implementations-list`, `implementation-page`): the
- * implementation views — project routes registered directly. M65 requires
- * `code-write`, so a project without it has no such screens.
- */
-const implementationsIndexRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/implementations',
-  component: ImplementationsRoute,
-});
-
-const implementationDetailRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/implementations/$id',
-  component: ImplementationDetailRoute,
-});
-
 const patchDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/patches/$path',
@@ -330,8 +310,6 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   briefsIndexRoute,
   briefDetailRoute,
   specBriefsRoute,
-  implementationsIndexRoute,
-  implementationDetailRoute,
   patchDetailRoute,
   workflowRunsIndexRoute,
   workflowRunDetailRoute,
@@ -695,30 +673,6 @@ function SpecBriefsRoute() {
   return (
     <RoutePane>
       <SpecBriefsList />
-    </RoutePane>
-  );
-}
-
-function ImplementationsRoute() {
-  const { data: config } = useConfig();
-  // `code-write` is never assumed (no fallback): wait for the config.
-  if (!config) return <RoutePane><LoadingState lines={4} height={14} /></RoutePane>;
-  if (!hasCodeWriteCapability(config.capabilities)) return <RouteNotFound />;
-  return (
-    <RoutePane>
-      <ImplementationsList />
-    </RoutePane>
-  );
-}
-
-function ImplementationDetailRoute() {
-  const { data: config } = useConfig();
-  const { id } = useParams({ from: '/implementations/$id' });
-  if (!config) return <RoutePane><LoadingState lines={4} height={14} /></RoutePane>;
-  if (!hasCodeWriteCapability(config.capabilities)) return <RouteNotFound />;
-  return (
-    <RoutePane>
-      <ImplementationPage key={id} id={id} />
     </RoutePane>
   );
 }

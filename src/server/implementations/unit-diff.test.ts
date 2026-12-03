@@ -9,16 +9,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { unitDiff } from './unit-diff.js';
-import { implementationAbsPath, implementationsRoot, type ImplementationsRoot } from './implementations-root.js';
-import { RootRegistry } from '../roots/registry.js';
+import { unitDiff, type ExcludedRoot } from './unit-diff.js';
 
-/** The `implementations` root of a `code-write` project at `projectDir`, resolved from the registry by kind. */
-function implOf(projectDir: string): ImplementationsRoot {
-  const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
-    capabilities: new Set(['code-root', 'code-write']),
-  });
-  return implementationsRoot(projectDir, registry)!;
+/** The `workflow-runs` root of a project at `projectDir` — the root the engine leaves out of the diff. */
+function implOf(projectDir: string): ExcludedRoot {
+  return { rootId: 'workflow-runs', dir: path.join(projectDir, '.claude4spec', 'workflow-runs') };
 }
 
 const dirs: string[] = [];
@@ -54,33 +49,33 @@ function typeChange(root: string, rel: string, target: string): void {
   fs.symlinkSync(target, path.join(root, rel));
 }
 
-describe('M65 unit diff — without the implementations root (2.1.107, on2dufms)', () => {
-  it('[entity:implementation-tools-get-unit-diff] the directory of the `implementations` root, from its registry entry, is left out of the diff — tracked and untracked files alike', async () => {
-    const { root, base } = makeRepo({ 'src/a.ts': 'a\n', '.claude4spec/implementations/v1.json': '{}\n' });
+describe('unit diff — without the excluded root', () => {
+  it('the directory of the excluded root is left out of the diff — tracked and untracked files alike', async () => {
+    const { root, base } = makeRepo({ 'src/a.ts': 'a\n', '.claude4spec/workflow-runs/v1.json': '{}\n' });
     const impl = implOf(root);
-    fs.writeFileSync(implementationAbsPath(impl, 'v1'), '{ "changed": true }\n');
-    fs.writeFileSync(implementationAbsPath(impl, 'v2'), '{}\n');
+    fs.writeFileSync(path.join(impl.dir, 'v1.json'), '{ "changed": true }\n');
+    fs.writeFileSync(path.join(impl.dir, 'v2.json'), '{}\n');
     fs.writeFileSync(path.join(root, 'src', 'a.ts'), 'A\n');
 
     const r = await unitDiff(root, impl, base);
     expect(r.files.map((f) => f.path)).toEqual(['src/a.ts']);
-    expect(r.diff).not.toContain('implementations');
+    expect(r.diff).not.toContain('workflow-runs');
   });
 
   it('no assumption that the root lies under the code root: a root beside it (code root `app/`) is excluded where it is', async () => {
     const { root: top, base } = makeRepo({ 'app/a.ts': 'a\n', 'app/records/keep.ts': 'k\n' });
     const codeRoot = path.join(top, 'app');
-    // A root whose directory is not `<code root>/.claude4spec/implementations`.
-    const impl: ImplementationsRoot = { rootId: 'implementations', dir: path.join(codeRoot, 'records', 'impl') };
+    // A root whose directory is not `<code root>/.claude4spec/workflow-runs`.
+    const impl: ExcludedRoot = { rootId: 'workflow-runs', dir: path.join(codeRoot, 'records', 'impl') };
     fs.mkdirSync(impl.dir, { recursive: true });
-    fs.writeFileSync(implementationAbsPath(impl, 'v1'), '{}\n');
+    fs.writeFileSync(path.join(impl.dir, 'v1.json'), '{}\n');
     fs.writeFileSync(path.join(codeRoot, 'records', 'keep.ts'), 'K\n');
-    // `.claude4spec/implementations/` under the code root is no longer special: it is the unit's file here.
-    fs.mkdirSync(path.join(codeRoot, '.claude4spec', 'implementations'), { recursive: true });
-    fs.writeFileSync(path.join(codeRoot, '.claude4spec', 'implementations', 'x.json'), '{}\n');
+    // `.claude4spec/workflow-runs/` under the code root is no longer special: it is the unit's file here.
+    fs.mkdirSync(path.join(codeRoot, '.claude4spec', 'workflow-runs'), { recursive: true });
+    fs.writeFileSync(path.join(codeRoot, '.claude4spec', 'workflow-runs', 'x.json'), '{}\n');
 
     const r = await unitDiff(codeRoot, impl, base);
-    expect(r.files.map((f) => f.path)).toEqual(['app/.claude4spec/implementations/x.json', 'app/records/keep.ts']);
+    expect(r.files.map((f) => f.path)).toEqual(['app/.claude4spec/workflow-runs/x.json', 'app/records/keep.ts']);
   });
 });
 

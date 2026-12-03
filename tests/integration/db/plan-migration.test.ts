@@ -86,19 +86,11 @@ describe('backfillPlansToFilesystem', () => {
     expect(names).toContain('plan_path');
   });
 
-  it('[entity:chat-thread] the rebuild keeps implementation_pin (065) and its values', async () => {
-    const pin = JSON.stringify({ implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'planner' });
-    h.db
-      .prepare(`INSERT INTO chat_thread (id, context_type, implementation_pin) VALUES ('t-pin', 'brief_implementation', ?)`)
-      .run(pin);
-
+  it('[entity:chat-thread] the rebuild carries no implementation_pin (dropped by 068)', async () => {
     await backfillPlansToFilesystem({ db: h.db, plansPages: h.plansPages, backupDb: () => {} });
 
     const names = (h.db.prepare(`PRAGMA table_info(chat_thread)`).all() as Array<{ name: string }>).map((c) => c.name);
-    expect(names).toContain('implementation_pin');
-    expect(h.db.prepare(`SELECT implementation_pin FROM chat_thread WHERE id = 't-pin'`).get()).toEqual({
-      implementation_pin: pin,
-    });
+    expect(names).not.toContain('implementation_pin');
   });
 
   it('[entity:chat-thread] the rebuild keeps workflow_step_pin (066) and its values', async () => {

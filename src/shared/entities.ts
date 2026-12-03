@@ -838,8 +838,9 @@ export const isChatRole = (value: unknown): value is ChatRole =>
  * (the 'file-write' + 'shell' deny-groups); answers without ever mutating its own spec. No
  * brief_path/patch_path; created via POST /api/threads with context_type='ask'.
  * 2.1.103 'brief_implementation' = a role thread of a brief implementation (M65
- * `pj3hrslu`): founded only by the implementation loop, pinned through
- * `chat_thread.implementation_pin`; exists only with the capability `code-write`.
+ * `pj3hrslu`): 2.1.115 — a role sub-thread of a run of the workflow
+ * `brief-implementation`, pinned through `chat_thread.workflow_step_pin`;
+ * exists only with the capability `code-write`.
  */
 export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader' | 'brief_implementation';
 

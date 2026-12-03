@@ -206,16 +206,12 @@ export interface CliCommandContribution {
  * exception a decision someone wrote down, rather than the check quietly
  * admitting anything it does not recognise.
  *
- * `implement` (2.1.103, M65) is the fourth: it orders the brief implementation
- * loop of the code project's server (`POST /api/implementations`). M65 owns no
- * catalog operation (the loop is a server process, not an operation on
- * specification content), so there is nothing to name.
- *
  * (2.1.114: `apply-plan` of 2.1.113 left the list together with the command —
  * a workflow run is now ordered by `run-workflow`, which renders the catalog
- * operation `run_workflow`.)
+ * operation `run_workflow`. 2.1.115: `implement` of 2.1.103 left it the same
+ * way — a brief is implemented by `run-workflow brief-implementation`.)
  */
-const NON_CATALOG_DELEGATING = new Set(['agent', 'resolve', 'plugins', 'implement']);
+const NON_CATALOG_DELEGATING = new Set(['agent', 'resolve', 'plugins']);
 
 /**
  * Item 26 — the contribution invariant, in both directions.

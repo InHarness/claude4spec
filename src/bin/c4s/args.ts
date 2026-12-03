@@ -37,9 +37,9 @@ const KNOWN_BOOLEAN_FLAGS = new Set([
   // 2.1.67 (M31) — `c4s confirm-skill-uses --cwd <dir> --clear` must not swallow
   // a following name as its value (the refusal of `--clear` WITH names needs it).
   'clear',
-  // 2.1.103 (M65) — `c4s implement --new <brief>` must not swallow the brief as its value.
+  // `c4s run-workflow --new <nazwa> <artefakt>` must not swallow the name as its value.
   'new',
-  // 2.1.109 (M65) — `c4s implement --wait <brief>` must not swallow the brief as its value.
+  // `c4s run-workflow --wait <nazwa> <artefakt>` must not swallow the name as its value.
   'wait',
   // 2.1.112 (M31) — `c4s convert-to-workspace --yes --cwd <dir>` must not swallow `--cwd`'s neighbour.
   'yes',

@@ -8,7 +8,7 @@ import { ChatService } from './chat.js';
 import { createWorkflowThread, openThreadAndRunTurn, userInputQuestionText, type ServerTurnRunner } from './server-turn.js';
 import { AgentTurnError, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from '../routes/agent-turn.js';
 import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
-import type { ImplementationPin } from '../../shared/implementations.js';
+import type { WorkflowStepPin } from '../../shared/workflow-runs.js';
 import type { UserInputRequest, UserInputResponse } from '@inharness-ai/agent-adapters';
 
 /**
@@ -22,7 +22,8 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   let chat: ChatService;
   let activeAdapters: Map<string, ActiveAdapter>;
   const calls: AgentTurnInput[] = [];
-  const pin: ImplementationPin = { implementationPath: '.claude4spec/implementations/v1-to-v2.json', role: 'builder', unitId: 'u1', portionId: 'p1' };
+  // 2.1.115: a `brief_implementation` role thread is a workflow sub-thread pinned by its step pin.
+  const pin: WorkflowStepPin = { runPath: 'v1-to-v2.json', role: 'builder', stepId: 'u1', partId: 'p1' };
 
   const deps = (): AgentTurnDeps =>
     ({
@@ -58,13 +59,13 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   it('[section:nue74ncb] founds a thread of the value with its pin and runs one headless turn in it; returns the thread id and the end of the turn', async () => {
     const result = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'brief_implementation', title: 'builder u1', implementationPin: pin }, prompt: 'build your portion' },
+      { thread: { contextType: 'brief_implementation', title: 'builder u1', workflowStepPin: pin }, prompt: 'build your portion' },
       ok,
     );
     expect(result.outcome).toEqual({ status: 'completed' });
     const thread = chat.getThreadMeta(result.threadId)!;
     expect(thread.contextType).toBe('brief_implementation');
-    expect(chat.getImplementationPin(result.threadId)).toEqual(pin);
+    expect(chat.getWorkflowStepPin(result.threadId)).toEqual(pin);
     // The headless runtime: one turn, no client, its questions declined, the headless bound.
     expect(calls).toHaveLength(1);
     expect(calls[0]!.thread.id).toBe(result.threadId);
@@ -77,7 +78,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   });
 
   it('[section:nue74ncb] takes an existing thread to continue, without founding another', async () => {
-    const first = await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go' }, ok);
+    const first = await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go' }, ok);
     const again = await openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'your result was refused; submit again' }, ok);
     expect(again.threadId).toBe(first.threadId);
     expect(calls.map((c) => c.thread.id)).toEqual([first.threadId, first.threadId]);
@@ -92,17 +93,17 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     await expect(openThreadAndRunTurn(withBriefs, { thread: { contextType: 'brief' }, prompt: 'x' }, ok)).rejects.toMatchObject({
       code: 'VALIDATION',
     });
-    // The store's invariant: `brief_implementation` without a pin.
+    // The store's invariant: `brief_implementation` without a step pin.
     await expect(
       openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation' }, prompt: 'x' }, ok),
-    ).rejects.toThrow(/implementation_pin/);
+    ).rejects.toThrow(/workflow_step_pin/);
     await expect(openThreadAndRunTurn(deps(), { thread: { threadId: 'nope' }, prompt: 'x' }, ok)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect((db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n).toBe(0);
     expect(calls).toHaveLength(0);
   });
 
   it('[section:nue74ncb] a busy thread is refused with STREAM_IN_PROGRESS, the same guard as the other turn routes', async () => {
-    const first = await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go' }, ok);
+    const first = await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go' }, ok);
     activeAdapters.set(first.threadId, { requestId: 'r-live' } as unknown as ActiveAdapter);
     await expect(openThreadAndRunTurn(deps(), { thread: { threadId: first.threadId }, prompt: 'again' }, ok)).rejects.toMatchObject({
       code: 'STREAM_IN_PROGRESS',
@@ -150,7 +151,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   });
 
   it('[ac:ac-pierwsza-tura-watku-bez-podanego-mode] [ac:ac-pierwsza-tura-watku-bez-podanego-pozi] a first turn without model and level runs on the default model at medium', async () => {
-    await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go' }, ok);
+    await openThreadAndRunTurn(deps(), { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go' }, ok);
     expect(calls[0]!.model).toBe('opus-5.5');
     expect(calls[0]!.architectureConfig).toMatchObject({ claude_thinking: 'adaptive', claude_effort: 'medium' });
     expect(calls[0]!.architectureConfig).not.toHaveProperty('claude_thinking_budget');
@@ -159,13 +160,12 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   it('[ac:ac-tura-roli-petli-implementacji-biegnie] [section:9db3elwt] a role turn of the implementation loop — founded without model and level, as the loop founds it — runs at medium; its nudge keeps the turn-1 level', async () => {
     const roles = ['planner', 'builder', 'verifier', 'reviewer'] as const;
     for (const role of roles) {
-      const rolePin: ImplementationPin =
-        role === 'planner' ? { implementationPath: pin.implementationPath, role } : { ...pin, role };
+      const rolePin: WorkflowStepPin = role === 'planner' ? { runPath: pin.runPath, role } : { ...pin, role };
       const before = calls.length;
       // Exactly the input the loop hands its `runTurn`: no `model`, no `effort`.
       const first = await openThreadAndRunTurn(
         deps(),
-        { thread: { contextType: 'brief_implementation', title: `${role} — u1`, implementationPin: rolePin }, prompt: 'go' },
+        { thread: { contextType: 'brief_implementation', title: `${role} — u1`, workflowStepPin: rolePin }, prompt: 'go' },
         ok,
       );
       expect(calls[before]!.model, role).toBe('opus-5.5');
@@ -184,7 +184,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   it('[section:nue74ncb] a given model and level are mapped by the one recipe', async () => {
     await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'low' },
+      { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'low' },
       ok,
     );
     expect(calls[0]!.model).toBe('haiku-4.5');
@@ -195,7 +195,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     await expect(
       openThreadAndRunTurn(
         deps(),
-        { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'opus-5.5', effort: 'off' },
+        { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go', model: 'opus-5.5', effort: 'off' },
         ok,
       ),
     ).rejects.toMatchObject({ code: 'VALIDATION' });
@@ -206,7 +206,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   it('[ac:ac-tura-wznawiajaca-bez-modelu-i-bez-poz] continuing a thread without model and level runs on the turn-1 model and level', async () => {
     const first = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'high' },
+      { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'high' },
       ok,
     );
     // What the runtime records after turn 1: the session and the turn-1 snapshot.
@@ -222,7 +222,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
   it('[section:nue74ncb] continuing with an explicit level different from turn 1 is RESUME_CONFIG_LOCKED', async () => {
     const first = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'high' },
+      { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go', model: 'haiku-4.5', effort: 'high' },
       ok,
     );
     const { custom_env: _env, ...recorded } = calls[0]!.architectureConfig;
@@ -239,7 +239,7 @@ describe('openThreadAndRunTurn (M05 nue74ncb)', () => {
     };
     const result = await openThreadAndRunTurn(
       deps(),
-      { thread: { contextType: 'brief_implementation', implementationPin: pin }, prompt: 'go' },
+      { thread: { contextType: 'brief_implementation', workflowStepPin: pin }, prompt: 'go' },
       failing,
     );
     expect(result.outcome).toEqual({ status: 'error', code: 'TIMEOUT', message: 'turn timed out' });

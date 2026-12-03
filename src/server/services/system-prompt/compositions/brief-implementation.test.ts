@@ -241,7 +241,7 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
       }
     }
     // The same inputs in a default-composition thread keep the identity and the whole skill listing.
-    const chat = buildSystemPrompt(roleInput('verifier', { contextType: 'chat', interactionRules: '', pages: true, implementationPin: null }));
+    const chat = buildSystemPrompt(roleInput('verifier', { contextType: 'chat', interactionRules: '', pages: true }));
     expect(chat).toContain('<claude4spec_identity>');
     expect(chat).toContain('c4s-spec-reader');
     expect(chat).toContain('<agent_path_scope>');

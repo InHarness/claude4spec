@@ -111,16 +111,8 @@ export function contextTypeShellRowsFor(capabilities: { has(name: string): boole
   }));
 }
 
-/**
- * 2.1.103 (M65 `pj3hrslu`, `aj9u2eyh`): `Wątek` columns that carry no artifact of
- * the M36 registry — the implementation file lives in the code repository, not in
- * an artifact root. The kind they name is the shell's label only.
- */
-const NON_ARTIFACT_THREAD_COLUMNS: Readonly<Record<string, string>> = { implementation_pin: 'implementation' };
-
 /** The artifact kind whose `binding.threadColumn` is this `chat_thread` column. */
 export function artifactKindOfColumn(column: string): string {
-  if (Object.prototype.hasOwnProperty.call(NON_ARTIFACT_THREAD_COLUMNS, column)) return NON_ARTIFACT_THREAD_COLUMNS[column]!;
   const rootKind = (Object.keys(artifactRegistry) as ArtifactRootKind[]).find(
     (k) => artifactRegistry[k].binding.threadColumn === column,
   );

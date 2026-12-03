@@ -61,9 +61,7 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'releases',
       'skills',
       'sources',
-      // 2.1.107 — M65 `7hayx8ii`: the ninth kind.
-      'implementations',
-      // M66 `zqxu0hmm`: the tenth kind.
+      // M66 `zqxu0hmm`. 2.1.115: M65's `implementations` kind is gone.
       'workflow-runs',
     ]);
     for (const [key, decl] of Object.entries(KIND_DECLARATIONS)) expect(decl.kind).toBe(key);
@@ -77,7 +75,6 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       'releases',
       'skills',
       'sources',
-      'implementations',
       'workflow-runs',
     ]);
     expect([...CODE_ROOT_KINDS]).toEqual(
@@ -86,7 +83,7 @@ describe('root registry — the kind enumeration includes `sources`', () => {
         .map((d) => d.kind),
     );
 
-    // System kinds: the code kinds without a capability — not `sources`, not `implementations`.
+    // System kinds: the code kinds without a capability — not `sources`.
     expect([...SYSTEM_ROOT_KINDS]).toEqual([
       'plans',
       'briefs',
@@ -125,17 +122,10 @@ describe('root registry — the kind enumeration includes `sources`', () => {
       { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
       workflowRuns,
     ]);
-    // 2.1.107 — `implementations` (M65) enters only with `code-write`, after `sources`.
+    // 2.1.115 — `code-write` (M65) brings no root: the same roots as `code-root` alone.
     expect(codeRootsFor(new Set([CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME]))).toEqual([
       ...beforeGated,
       { id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false },
-      {
-        id: 'implementations',
-        name: 'Implementations',
-        dir: '.claude4spec/implementations',
-        kind: 'implementations',
-        builtin: false,
-      },
       workflowRuns,
     ]);
   });
