@@ -29,6 +29,11 @@
  *    commit of the given paths (M28 `xa4mrhx3`), under the repository lock,
  *    with the trailers `C4s-Workflow-Run` and `C4s-Step` (the close commit
  *    also `C4s-Done: true`). A failed commit is `waiting: unclear-state`.
+ *    No git hook runs; ignored files never enter a commit. Save `plan` and
+ *    `close`, no commit changes the run file alone: a step with no change in
+ *    its scope goes back to its writing role (`waiting: unclear-state`). With
+ *    the commit repository `kod` the lock and every commit concern the code
+ *    repository of the Codebase project, never the input's project.
  *  - **Waiting and decisions.** One `waiting` per file; every answer enters
  *    `decisions[]` with `answeredBy: user`, and its effect follows the reason.
  *  - **Closing.** With the declaration's `done` condition met: the closing
@@ -91,7 +96,7 @@ import type {
   OpenThreadAndRunTurnResult,
 } from '../services/server-turn.js';
 import type { WorkflowAssessmentRef, WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
-import { commitScopePaths, postureAfterRole, scopeSnapshot, stepPrecondition, type ScopeSnapshot } from './posture.js';
+import { commitScopePaths, dirtyScopePaths, postureAfterRole, scopeSnapshot, stepPrecondition, type ScopeSnapshot } from './posture.js';
 import {
   failedWorkflowReport,
   workflowRunReportFromRepo,
@@ -288,6 +293,11 @@ export async function startWorkflowRun(
  * `{ runPath, workflow, input }`. A new run whose `runPath` already has a
  * thread (a run file removed by hand and started again) takes that thread: the
  * unique index on the pin's `runPath` allows no second one.
+ *
+ * 2.1.115 (M66 `vhzwphy5`): `threads` is the store of the project the run
+ * starts in — with the commit repository `kod` the Codebase project — and so
+ * are the role sub-threads `runTurn` founds under this thread; the input's
+ * project (`input.projectId`) never holds either.
  */
 export function ensureWorkflowThread(
   threads: WorkflowThreadPort,
@@ -1217,6 +1227,8 @@ function gateAfter(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Work
 }
 
 async function commitStepNow(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep, at: WorkflowPosition): Promise<WorkflowRunEnd | null> {
+  // The check for changes in the commit scope runs in stepCommit, after the
+  // action before the commit: that action may itself be what makes the change.
   const before = ctx.decl.commitScope.beforeStepCommit;
   if (before) {
     let outcome: { ok: true } | { ok: false; message: string };
@@ -1240,8 +1252,59 @@ async function commitStepNow(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowS
   return stepCommit(ctx, file, step);
 }
 
+/**
+ * 2.1.115 (M66 `g7e2ozoz`): the loop never makes a commit that changes only
+ * the run file, save the plan commit and the close commit. A step whose
+ * commit scope holds no change outside the run file is not committed: it goes
+ * back to its writing role for one more round and the run waits with
+ * `unclear-state` — the answer becomes the writing role's instruction. Ignored
+ * files are no change (`pathsClean` never names them).
+ *
+ * The round limit holds here too: when one more round would pass `Rundy
+ * poprawek`, the step goes back to `writing` without a new round and the run
+ * waits with `max-rounds`. That is the way out for a step that really changes
+ * nothing (a writing role's `finished` with `confirmNoChanges`): the loop never
+ * commits the run file alone, so such a step cannot end by itself — a person's
+ * answer (to `unclear-state` or `max-rounds`) tells the writing role what to
+ * change, or the person stops the run.
+ */
+async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPosition): Promise<void> {
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  const changed = await dirtyScopePaths(scope, { repoRoot: ctx.repoRoot, git: ctx.git });
+  if (!changed.ok) {
+    throw new StepWaiting('unclear-state', at, `The commit scope could not be read before the commit of step ${stepId}: ${changed.message}. Take the current tree and HEAD as expected and commit again?`);
+  }
+  if (changed.paths.length > 0) return;
+  const fresh = read(ctx);
+  const s = findStep(fresh, stepId);
+  if (s) {
+    s.status = 'writing';
+    ctx.assessIndex.delete(stepId);
+    // A gate set together with `committed` belongs to a commit that is not made.
+    if (fresh.waiting?.reason === 'gate' && fresh.waiting.at.step === stepId) fresh.waiting = null;
+    const limit = maxRounds(ctx, fresh);
+    if (Math.max(1, s.round) + 1 > limit) {
+      write(ctx, fresh);
+      throw new StepWaiting(
+        'max-rounds',
+        at,
+        `Step ${stepId} reached the limit of ${limit} rounds and still left no change in the commit scope outside the run file; the loop makes no commit of the run file alone. How should the step go on?`,
+      );
+    }
+    // A round above the first takes the step as a whole, its parts included.
+    s.round = Math.max(1, s.round) + 1;
+    write(ctx, fresh);
+  }
+  throw new StepWaiting(
+    'unclear-state',
+    at,
+    `Step ${stepId} left no change in the commit scope outside the run file, and the loop makes no commit of the run file alone. The step goes back to its writing role with your answer as its instruction — what should it change?`,
+  );
+}
+
 /** The commit of a step: the commit scope's changes since its base and the run file. */
 async function stepCommit(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Promise<WorkflowRunEnd | null> {
+  await expectStepChanges(ctx, step.id, { step: step.id });
   const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
   await loopCommit(ctx, { step: step.id }, {
     paths: scope.paths,

@@ -31,7 +31,7 @@ import {
   workflowRunRelPath,
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
-import { runCommits, runsDirIgnored } from '../workflows/run-git.js';
+import { repoRelative, runCommits, runsDirIgnored } from '../workflows/run-git.js';
 import { requestLoopRunStop, workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from '../workflows/start.js';
@@ -168,10 +168,16 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
       }
       const runs = deps.runs ? await deps.runs() : [];
       // ui-view `workflow-runs-list`, state `dir-ignored`: git ignores the runs
-      // root's directory in the repository of the project directory — the view
-      // gives the exception line for `.gitignore` (the start refuses the same).
-      const specRepo = deps.project.repoRootFor('spec');
-      const dirIgnored = specRepo ? await runsDirIgnored(specRepo, deps.runsRoot.dir) : false;
+      // root's directory in the repository that holds it — the view gives the
+      // exception line for `.gitignore` (the start refuses the same). 2.1.115
+      // (M66 `vhzwphy5`): in a Codebase project that is the code repository.
+      // With both repositories nested, the deepest root that holds the
+      // directory is the repository that holds it.
+      const runsRepo = (['spec', 'code'] as const)
+        .map((r) => deps.project.repoRootFor(r))
+        .filter((r): r is string => r !== null && repoRelative(r, deps.runsRoot.dir) !== null)
+        .sort((a, b) => b.length - a.length)[0];
+      const dirIgnored = runsRepo ? await runsDirIgnored(runsRepo, deps.runsRoot.dir) : false;
       const body: WorkflowRunsListResponse = {
         data: rows.slice(offset, offset + limit),
         total: rows.length,

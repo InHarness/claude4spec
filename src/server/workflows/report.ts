@@ -11,6 +11,12 @@
  *    first), `decisions` and `conflicts` according to the declaration's
  *    `Raport` field. A person's answers (the file's `decisions[]`) go to
  *    neither `decisions` nor `conflicts`.
+ *
+ * 2.1.115 (M66 `vhzwphy5`): the run's commits are read from its commit
+ * repository — with `kod` the code repository of the Codebase project the run
+ * started in. The report is the one `c4s run-workflow --wait [--handoff]`
+ * prints and writes: a refused start (`failed`), `waiting` and `interrupted`
+ * (`partial`) give it as well as `done`.
  */
 import type { RunHandoff } from '../runs/run-read.js';
 import {

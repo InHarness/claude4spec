@@ -45,7 +45,7 @@ import {
   workflowRunsRoot,
   type WorkflowRunsRoot,
 } from './run-file.js';
-import { headSha, lastRunCommit, runsDirIgnored } from './run-git.js';
+import { headSha, lastRunCommit, repoRelative, runsDirIgnored } from './run-git.js';
 import { releaseLoopLock, resumeTransition, tryTakeLoopLock, workflowRunState, type WorkflowStartKind } from './run-state.js';
 
 /** A refusal of a start: the engine's code with its status, or a workflow's own code with the declared status. */
@@ -70,13 +70,22 @@ export interface WorkflowStartProject {
   projectDir: string;
   roots: Pick<RootRegistry, 'byKind' | 'list'>;
   capabilities: { has(name: string): boolean };
-  /** Absolute root of the commit repository the declaration names (`specyfikacja` | `kod`). */
+  /**
+   * Absolute root of the commit repository the declaration names (`specyfikacja` | `kod`);
+   * `null` when the project has none — the workflow then does not exist there
+   * (`422 WORKFLOW_NOT_FOUND`). `kod` is the code repository of a Codebase project.
+   */
   repoRootFor(repository: WorkflowDeclaration['workflow']['commitRepository']): string | null;
   /** The value of a settings key of the project (L17 runtime), read at start. */
   readSetting(key: string): unknown;
 }
 
-/** The body of a start: a new run `{ workflow, input, new? }`, or a resume `{ id, answer? }`. */
+/**
+ * The body of a start: a new run `{ workflow, input, new? }`, or a resume `{ id, answer? }`.
+ * `input.projectId` names the project of the input artifact, which may be another project
+ * than the one the run starts in (e.g. a brief of a spec project for a run in a Codebase
+ * project, `c4s run-workflow --input-project`); the run file keeps it as given.
+ */
 export type WorkflowStartRequest =
   | { kind: 'new'; workflow: string; input: WorkflowRunInput; forceNew?: boolean; createdBy?: string }
   | { kind: 'resume'; id: string; answer?: string | null };
@@ -149,8 +158,21 @@ export async function admitWorkflowStart(
   const decl = findWorkflow(workflowName, project.capabilities, registry);
   if (!decl) refuse('WORKFLOW_NOT_FOUND', `Workflow ${JSON.stringify(workflowName)} is not in the workflow registry.`);
 
+  // 2.1.115 (M66 `vhzwphy5`, `g7e2ozoz`): the commit repository the declaration names. With
+  // `kod` it is the code repository of the Codebase project the run starts in — the loop lock,
+  // the cleanliness of the scope and every commit of the run concern it, never the repository of
+  // the input's project. The runs root of THIS project must lie in that repository, so a run file
+  // can enter its commits. A project without that repository, or whose runs root lies outside
+  // it, does not have the workflow.
   const repoRoot = project.repoRootFor(decl.workflow.commitRepository);
-  if (!repoRoot) throw new Error(`workflow engine: the project ${project.projectId} has no ${decl.workflow.commitRepository} repository`);
+  if (!repoRoot || repoRelative(repoRoot, runsRoot.dir) === null) {
+    refuse(
+      'WORKFLOW_NOT_FOUND',
+      repoRoot
+        ? `Workflow ${JSON.stringify(workflowName)} commits to the ${decl.workflow.commitRepository} repository of project ${project.projectId}, but its workflow runs directory lies outside that repository.`
+        : `Workflow ${JSON.stringify(workflowName)} commits to a ${decl.workflow.commitRepository} repository, which project ${project.projectId} does not have.`,
+    );
+  }
   const ctx: WorkflowStartContext = {
     projectId: project.projectId,
     projectDir: project.projectDir,

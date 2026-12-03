@@ -202,7 +202,7 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(stdout).toBe('');
     });
 
-    it('[ac:ac-c4s-run-workflow-wait-konczy-sie-dopi] `c4s run-workflow --wait` ends only with the final report, once the run is in a state other than `running`', async () => {
+    it('[ac:ac-c4s-run-workflow-wait-konczy-sie-dopi] [ac:ac-c4s-run-workflow-wait-handoff-plik-za] `c4s run-workflow --wait` ends only with the final report, once the run is in a state other than `running`; `--handoff <file>` writes it there in the runner\'s handoff format', async () => {
       const report = { outcome: 'done', summary: 'Run done.', commits: ['abc'], decisions: ['d1'], conflicts: [] };
       details = [{ state: 'running' }, { state: 'running' }, { state: 'running' }, { state: 'done', report }];
       const handoff = path.join(projectDir, 'out', 'handoff.json');
@@ -222,7 +222,7 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(printed()).toEqual(report);
     });
 
-    it('[entity:run-workflow] a refused start with --wait --handoff writes a `failed` report and ends with the refusal', async () => {
+    it('[entity:run-workflow] [ac:ac-odmowa-startu-przebiegu-daje-raport-z] a refused start with --wait --handoff writes a `failed` report and ends with the refusal', async () => {
       status = 409;
       reply = { error: { code: 'WORKFLOW_RUNNING', message: 'already running' } };
       const handoff = path.join(projectDir, 'handoff.json');

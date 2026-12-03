@@ -338,6 +338,34 @@ describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
+  it('[ac:ac-przy-zakresie-commitu-cale-drzewo-bez] the whole tree (`.`) leaves a file matching .gitignore out of the commit', async () => {
+    const { repo } = await committedRepo();
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+    write(path.join(repo, 'src', 'new.ts'), 'export {};\n');
+    write(path.join(repo, 'debug.log'), 'ignored\n');
+    write(path.join(repo, 'src', 'trace.log'), 'ignored\n');
+
+    const result = await projectlessGit.commitPaths(repo, opts(['.']));
+    expect(result.status).toBe('committed');
+    const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], repo)).trim().split('\n').sort();
+    expect(changed).toEqual(['plans/plan.md', 'src/new.ts']);
+    expect(fs.existsSync(path.join(repo, 'debug.log'))).toBe(true);
+    expect(await projectlessGit.pathsClean(repo, ['.'])).toEqual({ status: 'clean' });
+  });
+
+  it('[ac:ac-commit-kroku-nie-uruchamia-hooka-pre] runs no `pre-commit` hook kept in the working tree (core.hooksPath of the repository)', async () => {
+    const { repo } = await committedRepo();
+    const marker = path.join(base, 'tree-hook-ran');
+    write(path.join(repo, '.githooks', 'pre-commit'), `#!/bin/sh\necho ran >> "${marker}"\nexit 1\n`);
+    fs.chmodSync(path.join(repo, '.githooks', 'pre-commit'), 0o755);
+    await git(['config', 'core.hooksPath', '.githooks'], repo);
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+
+    const result = await projectlessGit.commitPaths(repo, opts(['.']));
+    expect(result.status).toBe('committed');
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
   it('[ac:ac-commit-wskazanych-sciezek-w-katalogu] a dir outside any repository is `error`', async () => {
     const plain = path.join(base, 'plain');
     write(path.join(plain, 'plans', 'plan.md'));

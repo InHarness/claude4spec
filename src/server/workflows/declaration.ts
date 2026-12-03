@@ -23,7 +23,15 @@ import type { FieldDeclaration } from '../settings/field-registry.js';
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
 import type { WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
 
-/** `Repozytorium commitów`. */
+/**
+ * `Repozytorium commitów`. 2.1.115 (M66 `vhzwphy5`, `g7e2ozoz`): with `code`
+ * (`kod`) the run belongs to the Codebase project it starts in — its run file
+ * lies in that project's `workflow-runs` root, its workflow thread and role
+ * sub-threads in that project's database, and the loop lock and every commit
+ * of the run concern the code repository, never the repository of the input's
+ * project. An input from another project carries that project's id in
+ * `input.projectId`.
+ */
 export type WorkflowCommitRepository = 'spec' | 'code';
 
 /** `Rodzaj` of a role. */
@@ -60,7 +68,11 @@ export interface WorkflowStartContext {
 export interface WorkflowIdentity {
   /** `Nazwa`: kebab-case, unique in the engine's registry. */
   name: string;
-  /** `Wejście`: the artifact kind and the project of the artifact. */
+  /**
+   * `Wejście`: the artifact kind and the project of the artifact. The project
+   * may be another one than the run's (e.g. a brief of a spec project for a
+   * run in a Codebase project); a run's input names it in `projectId`.
+   */
   input: { kind: string; project: string };
   /** `Repozytorium commitów`. */
   commitRepository: WorkflowCommitRepository;
