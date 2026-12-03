@@ -140,6 +140,9 @@ vi.mock('../state/outline.js', () => {
 vi.mock('../chat/chatPrefill.js', () => ({ requestChatPrefill: () => {} }));
 vi.mock('../tiptap/unsavedEdits.js', () => ({ useUnsavedEditsSource: () => {} }));
 vi.mock('./OutlineButton.js', () => ({ OutlineButton: () => null }));
+// 2.1.113 (M63 `sfwtdmhw`): the `Apply plan` fragment navigates through the
+// router and reads the workflow runs list — it has its own test; here it stays out.
+vi.mock('./workflow-runs/PlanApplyAction.js', () => ({ PlanApplyAction: () => null }));
 vi.mock('./ArtifactThreadsPanel.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('./ArtifactThreadsPanel.js')>();
   return {

@@ -2336,6 +2336,8 @@ async function buildInner(
       workflowRunsRouter({
         runsRoot: workflowRunsRootOfProject,
         project: workflowProject,
+        // ui-view `workflow-run-page`: the role threads, found by their step pin.
+        threadsOfRun: (runPath) => chatService.listWorkflowStepThreads(runPath),
         ...(runSources && runRemoteDeps
           ? {
               runs: () =>

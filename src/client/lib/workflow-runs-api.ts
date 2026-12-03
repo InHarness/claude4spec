@@ -1,0 +1,83 @@
+import { apiFetch, handle, unwrap } from './api-core.js';
+import {
+  WORKFLOW_RUNS_KIND,
+  type WorkflowRunDetail,
+  type WorkflowRunStartRequest,
+  type WorkflowRunStartResponse,
+  type WorkflowRunsListResponse,
+} from '../../shared/workflow-runs.js';
+import { systemRootId } from '../../shared/root-kinds.js';
+import { rootKindOf } from './root-kind.js';
+
+/**
+ * 2.1.113 — M66 (Workflow Runs), UI (L5 `k4f5501k`): the client of the module's
+ * own router `/api/workflow-runs` (project-scoped, through the current
+ * project's prefix) and its query keys.
+ *
+ * `Stan > Zapytania`: `['workflow-runs', rootId]` — the list together with the
+ * Runs of the same inputs; `['workflow-run', rootId, path]` — the detail,
+ * `path` = `<id>.json`, the file's path in the root of the `workflow-runs`
+ * kind. Event map: a `file:changed` in a root of kind `workflow-runs`
+ * invalidates the prefixes `['workflow-run']` and `['workflow-runs']`.
+ */
+
+/** The id of the single root of the `workflow-runs` kind — looked up BY KIND, never spelled. */
+export const WORKFLOW_RUNS_ROOT_ID: string = systemRootId(WORKFLOW_RUNS_KIND);
+
+/** The prefix of every list query (any root); what the event map invalidates. */
+export const WORKFLOW_RUNS_LIST_PREFIX = ['workflow-runs'] as const;
+/** The prefix of every detail query (any root, any file); what the event map invalidates. */
+export const WORKFLOW_RUN_DETAIL_PREFIX = ['workflow-run'] as const;
+
+export function workflowRunsListQueryKey(rootId: string = WORKFLOW_RUNS_ROOT_ID) {
+  return ['workflow-runs', rootId] as const;
+}
+
+/** The list's query key in the project's workflow runs root. */
+export const WORKFLOW_RUNS_QUERY_KEY = workflowRunsListQueryKey();
+
+/** The path of a run's file in its root: `<id>.json`. */
+export function workflowRunFilePath(id: string): string {
+  return `${id}.json`;
+}
+
+/** The detail's query key: the root's id and the file's path in that root. */
+export function workflowRunQueryKey(rootId: string, path: string) {
+  return ['workflow-run', rootId, path] as const;
+}
+
+export const workflowRunsApi = {
+  /** `GET /api/workflow-runs` (`get-api-workflow-runs`): one page — the layer's max window. */
+  async list(): Promise<WorkflowRunsListResponse> {
+    return handle<WorkflowRunsListResponse>(await apiFetch('/api/workflow-runs?limit=200'));
+  },
+  /** `GET /api/workflow-runs/:id` (`get-api-workflow-runs-id`). */
+  async get(id: string): Promise<WorkflowRunDetail> {
+    return unwrap<WorkflowRunDetail>(await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}`));
+  },
+  /**
+   * `POST /api/workflow-runs` (`post-api-workflow-runs`): a start, a resume or a
+   * resume with an answer. `202` before the loop's first step; a refusal is an
+   * `ApiError` carrying the route's code and English message.
+   */
+  async start(body: WorkflowRunStartRequest): Promise<WorkflowRunStartResponse> {
+    return unwrap<WorkflowRunStartResponse>(
+      await apiFetch('/api/workflow-runs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    );
+  },
+};
+
+/**
+ * M66 L5 `Stan` — the event map's one entry: a `file:changed` whose `rootId`
+ * is, in the project's registry, a root of kind `workflow-runs` → the two broad
+ * prefixes. Matched by the root's KIND, never by its id or a path prefix.
+ */
+export function workflowRunInvalidationFor(event: { kind: string; rootId?: unknown }): ReadonlyArray<readonly string[]> {
+  if (event.kind !== 'file:changed' || typeof event.rootId !== 'string') return [];
+  if (rootKindOf(event.rootId) !== WORKFLOW_RUNS_KIND) return [];
+  return [WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX];
+}

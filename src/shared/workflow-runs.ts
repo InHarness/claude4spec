@@ -245,7 +245,23 @@ export interface WorkflowRunsListResponse {
   total: number;
   /** 2.1.113: the Runs ordered with a workflow input of this project, newest first; empty without a Runs registry. */
   runs: WorkflowInputRunRow[];
+  /**
+   * 2.1.113 (ui-view `workflow-runs-list`, state `dir-ignored`): git ignores the
+   * runs root's directory, so no run can start (`409 WORKFLOW_DIR_IGNORED`).
+   */
+  dirIgnored: boolean;
+  /** The exception line to add to `.gitignore` when {@link dirIgnored}. */
+  unignoreLine: string;
 }
+
+/** The `.gitignore` exception line of the runs root's directory. */
+export const WORKFLOW_RUNS_DIR_UNIGNORE_LINE = `!${WORKFLOW_RUNS_DIR}/`;
+
+/** The body of `POST /api/workflow-runs`: a new run, a resume, or a resume with the answer to `waiting`. */
+export type WorkflowRunStartRequest =
+  | { workflow: string; input: WorkflowRunInput; new?: boolean }
+  | { id: string }
+  | { id: string; answer: string };
 
 /** The report of a run that is not running, in the runner's handoff shape plus its outcome (M66 `6eai970x`). */
 export interface WorkflowRunReportView {
@@ -260,10 +276,26 @@ export interface WorkflowRunReportView {
 export type WorkflowRunDetailStep = WorkflowStep & { commitSha: string | null };
 export type WorkflowRunDetailGroup = Omit<WorkflowGroup, 'steps'> & { steps: WorkflowRunDetailStep[] };
 
+/**
+ * A role thread of a run (ui-view `workflow-run-page`): a chat thread whose
+ * `workflow_step_pin.runPath` is this run's file. The run file carries no
+ * thread id (M66 `h1ln6guh`); the threads are found by their pin.
+ */
+export interface WorkflowRunRoleThread {
+  threadId: string;
+  title: string | null;
+  role: string;
+  stepId?: string;
+  partId?: string;
+  createdAt: string;
+}
+
 /** The body's `data` of `GET /api/workflow-runs/:id`. */
 export interface WorkflowRunDetail extends Omit<WorkflowRunFile, 'steps'> {
   steps: Array<WorkflowRunDetailGroup | WorkflowRunDetailStep>;
   state: WorkflowRunState;
+  /** The run's role threads, oldest first; empty where the server has no thread store. */
+  threads: WorkflowRunRoleThread[];
   /** Present when `state` is not `running`. */
   report?: WorkflowRunReportView;
 }

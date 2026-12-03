@@ -15,6 +15,7 @@ import { entityChangeKeys, tagChangeKeys } from '../lib/entity-invalidation.js';
 import { releaseDiffInvalidationFor, shadowDiffInvalidationFor } from '../lib/release-diff-invalidation.js';
 import { absorbOwnEcho, absorbOwnReleaseEcho, resetOwnWrites } from '../lib/own-writes.js';
 import { implementationInvalidationFor } from '../lib/implementations-api.js';
+import { workflowRunInvalidationFor } from '../lib/workflow-runs-api.js';
 
 /**
  * M33 phase 3: window event dispatched once a plugin reload has re-pinned the
@@ -71,6 +72,9 @@ export function useFileWatcher() {
           // directory changed — the list and every open detail refetch. Beside
           // the per-root branches below (the code root's tree refetches too).
           for (const key of implementationInvalidationFor(data)) batcher.queue([...key]);
+          // 2.1.113 (M66 L5 `k4f5501k` „Stan”): a file of the workflow runs
+          // root changed — the list and every open run detail refetch.
+          for (const key of workflowRunInvalidationFor(data)) batcher.queue([...key]);
           if (data.kind === 'file:changed' && systemKind) {
             // 2.1.8: the base `file:changed` fires for EVERY registry root. A
             // system root is routed by its KIND (asked of the registry), never

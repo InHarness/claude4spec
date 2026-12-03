@@ -466,6 +466,29 @@ export class ChatService {
     return parseWorkflowStepPin(row?.workflow_step_pin ?? null);
   }
 
+  /**
+   * M66 (ui-view `workflow-run-page`): the threads pinned to one run — those
+   * whose `workflow_step_pin.runPath` is `runPath` — oldest first, each with
+   * its pin. The run file holds no thread id (`h1ln6guh`); this is the lookup.
+   */
+  listWorkflowStepThreads(
+    runPath: string,
+  ): Array<{ id: string; title: string | null; createdAt: string; pin: WorkflowStepPin }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, title, created_at, workflow_step_pin FROM chat_thread
+          WHERE workflow_step_pin IS NOT NULL
+          ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all() as Array<{ id: string; title: string | null; created_at: string; workflow_step_pin: string | null }>;
+    const out: Array<{ id: string; title: string | null; createdAt: string; pin: WorkflowStepPin }> = [];
+    for (const r of rows) {
+      const pin = parseWorkflowStepPin(r.workflow_step_pin);
+      if (pin && pin.runPath === runPath) out.push({ id: r.id, title: r.title, createdAt: r.created_at, pin });
+    }
+    return out;
+  }
+
   getThreadPlanPath(threadId: string): string | null {
     const row = this.db
       .prepare(`SELECT plan_path FROM chat_thread WHERE id = ?`)

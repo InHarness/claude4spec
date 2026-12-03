@@ -5,16 +5,19 @@ import {
   isWorkflowGroup,
   workflowStepsInOrder,
   WORKFLOW_REFUSALS,
+  WORKFLOW_RUNS_DIR_UNIGNORE_LINE,
   type WorkflowRunDetail,
   type WorkflowRunDetailStep,
   type WorkflowInputRunRow,
   type WorkflowRunFile,
   type WorkflowRunInput,
   type WorkflowRunListRow,
+  type WorkflowRunRoleThread,
   type WorkflowRunState,
   type WorkflowRunsListResponse,
   type WorkflowRunStartResponse,
   type WorkflowStep,
+  type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration } from '../workflows/declaration.js';
 import { findWorkflow, WORKFLOW_REGISTRY } from '../workflows/registry.js';
@@ -24,9 +27,10 @@ import {
   readWorkflowRunFile,
   WorkflowRunFileError,
   WorkflowRunIdError,
+  workflowRunRelPath,
   type WorkflowRunsRoot,
 } from '../workflows/run-file.js';
-import { runCommits } from '../workflows/run-git.js';
+import { runCommits, runsDirIgnored } from '../workflows/run-git.js';
 import { workflowRunState } from '../workflows/run-state.js';
 import { workflowRunReportOf, type StartedWorkflowRun, type WorkflowLoopMemory } from '../workflows/loop.js';
 import { WorkflowStartRefusalError, type WorkflowStartProject, type WorkflowStartRequest } from '../workflows/start.js';
@@ -74,6 +78,12 @@ export interface WorkflowRunsRouterDeps {
    * in process (registry + the host's state). Absent — no Runs on this machine — the list has none.
    */
   runs?: () => Promise<WorkflowInputRunRow[]>;
+  /**
+   * ui-view `workflow-run-page`: the chat threads pinned to a run — those whose
+   * `workflow_step_pin.runPath` is the run's file path (relative to the runs
+   * root). Absent — no thread store — the detail lists none.
+   */
+  threadsOfRun?: (runPath: string) => Array<{ id: string; title: string | null; createdAt: string; pin: WorkflowStepPin }>;
 }
 
 /** The engine's refusals that are not a start's: an unreadable file or id is a failure of the server. */
@@ -130,7 +140,18 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         });
       }
       const runs = deps.runs ? await deps.runs() : [];
-      const body: WorkflowRunsListResponse = { data: rows.slice(offset, offset + limit), total: rows.length, runs };
+      // ui-view `workflow-runs-list`, state `dir-ignored`: git ignores the runs
+      // root's directory in the repository of the project directory — the view
+      // gives the exception line for `.gitignore` (the start refuses the same).
+      const specRepo = deps.project.repoRootFor('spec');
+      const dirIgnored = specRepo ? await runsDirIgnored(specRepo, deps.runsRoot.dir) : false;
+      const body: WorkflowRunsListResponse = {
+        data: rows.slice(offset, offset + limit),
+        total: rows.length,
+        runs,
+        dirIgnored,
+        unignoreLine: WORKFLOW_RUNS_DIR_UNIGNORE_LINE,
+      };
       res.json(body);
     } catch (err) {
       handle(err, res, next);
@@ -157,10 +178,19 @@ export function workflowRunsRouter(deps: WorkflowRunsRouterDeps): Router {
         ...s,
         commitSha: s.status === 'committed' ? (shas.get(s.id) ?? null) : null,
       });
+      const threads: WorkflowRunRoleThread[] = (deps.threadsOfRun?.(workflowRunRelPath(file.id)) ?? []).map((t) => ({
+        threadId: t.id,
+        title: t.title,
+        role: t.pin.role,
+        ...(t.pin.stepId !== undefined ? { stepId: t.pin.stepId } : {}),
+        ...(t.pin.partId !== undefined ? { partId: t.pin.partId } : {}),
+        createdAt: t.createdAt,
+      }));
       const detail: WorkflowRunDetail = {
         ...file,
         steps: file.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(withSha) } : withSha(n))),
         state,
+        threads,
       };
       if (state !== 'running') {
         detail.report = repoRoot

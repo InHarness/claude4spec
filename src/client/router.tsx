@@ -36,6 +36,8 @@ import { SpecBriefsList } from './components/code-spec-projects/SpecBriefsList.j
 import { ImplementationsList } from './components/implementations/ImplementationsList.js';
 import { ImplementationPage } from './components/implementations/ImplementationPage.js';
 import { hasCodeWriteCapability } from './lib/implementations-api.js';
+import { WorkflowRunsList } from './components/workflow-runs/WorkflowRunsList.js';
+import { WorkflowRunPage } from './components/workflow-runs/WorkflowRunPage.js';
 import { PatchDetail } from './components/PatchDetail.js';
 import { OnboardingPage } from './components/onboarding/OnboardingPage.js';
 import { needsOnboarding } from './components/onboarding/onboardingFlow.js';
@@ -283,6 +285,24 @@ const patchDetailRoute = createRoute({
 });
 
 /**
+ * 2.1.113 (M66 `k4f5501k`, `workflow-runs-list`, `workflow-run-page`): the
+ * workflow run views — project routes registered directly (`trasa
+ * bezpośrednia`). The runs root is a system root of every project, so the
+ * routes need no capability.
+ */
+const workflowRunsIndexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workflow-runs',
+  component: WorkflowRunsRoute,
+});
+
+const workflowRunDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workflow-runs/$id',
+  component: WorkflowRunDetailRoute,
+});
+
+/**
  * M33 phase 3: the host's STATIC routes — every route the host owns directly,
  * minus the de-hardcoded `/database-tables` routes (now a `RouteTreeFragment`).
  * Frozen and treated as immutable: `rebuildRouteTree` always rebuilds the tree
@@ -313,6 +333,8 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   implementationsIndexRoute,
   implementationDetailRoute,
   patchDetailRoute,
+  workflowRunsIndexRoute,
+  workflowRunDetailRoute,
 ]);
 
 /** Whether a route declares itself a workspace route (L5 `tehej2wz`). */
@@ -697,6 +719,23 @@ function ImplementationDetailRoute() {
   return (
     <RoutePane>
       <ImplementationPage key={id} id={id} />
+    </RoutePane>
+  );
+}
+
+function WorkflowRunsRoute() {
+  return (
+    <RoutePane>
+      <WorkflowRunsList />
+    </RoutePane>
+  );
+}
+
+function WorkflowRunDetailRoute() {
+  const { id } = useParams({ from: '/workflow-runs/$id' });
+  return (
+    <RoutePane>
+      <WorkflowRunPage key={id} id={id} />
     </RoutePane>
   );
 }

@@ -24,6 +24,7 @@ import { useOutlineStore } from '../state/outline.js';
 import { stem } from '../lib/artifact-path.js';
 import { withFrontmatterOf } from '../lib/artifact-frontmatter.js';
 import { AppliedBadge } from './AppliedBadge.js';
+import { PlanApplyAction } from './workflow-runs/PlanApplyAction.js';
 import { Badge } from '../host-ui-kit/actions/Badge.js';
 import { useUnsavedEditsSource } from '../tiptap/unsavedEdits.js';
 
@@ -367,6 +368,10 @@ export function PlanPage({ planPath }: Props) {
           >
             <AppliedBadge applied={applied} />
           </button>
+          {/* 2.1.113 (M63 `sfwtdmhw`): `Apply plan` (while `applied: false`) starts
+              the `plan-execution` workflow through the engine's place window;
+              beside it the badge of the plan's last run, when one exists. */}
+          <PlanApplyAction planPath={plan.path} applied={applied} />
         </div>
         <span className="flex-1" />
         <SegmentedControl

@@ -2,6 +2,7 @@ import type { DtoCreateInput, EndpointCreateInput, EntityType, HttpMethod } from
 import type { GitErrorRecovery } from '../../shared/git.js';
 import type { RunnerHostResponse } from '../../shared/runner-hosts.js';
 import type { RunStartedResponse } from '../../shared/runs.js';
+import type { WorkflowRunInput } from '../../shared/workflow-runs.js';
 import type { PageRefSyntax } from '../tiptap/extensions/PageRefNode.js';
 
 // ---------- Toasts ----------
@@ -325,6 +326,28 @@ export type ModalMap = {
   'implementation-answer': {
     props: { id: string; reason: string; question: string };
     result: { answer: string };
+  };
+  /**
+   * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — the answer to a workflow run's
+   * `waiting`, opened from the workflow run page. Payload `{ id, reason,
+   * question }`; the result is the answer the person wrote. The page sends the
+   * resume `{ id, answer }` itself.
+   */
+  'workflow-run-answer': {
+    props: { id: string; reason: string; question: string };
+    result: { answer: string };
+  };
+  /**
+   * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — where a workflow run starts, opened by
+   * a workflow module's action at the screen of its input (M63 `Apply plan`)
+   * when the workspace has a runner host whose status is `connected`. Payload
+   * `{ workflow, input }`. The result is `Locally` (the action then starts the
+   * run itself through `POST /api/workflow-runs`) or the Run the window already
+   * ordered on the chosen host (`POST /api/runs`).
+   */
+  'workflow-run-place': {
+    props: { workflow: string; input: WorkflowRunInput };
+    result: { place: 'local' } | { place: 'run'; run: RunStartedResponse };
   };
   /**
    * 2.1.109 (M65 L5 `4e4yjrq8` „Okna”) — where a brief is implemented, opened
