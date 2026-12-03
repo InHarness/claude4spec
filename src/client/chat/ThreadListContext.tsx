@@ -22,3 +22,8 @@ export function useThreadListContext(): ThreadListValue {
   if (!ctx) throw new Error('useThreadListContext must be used within a ThreadListProvider');
   return ctx;
 }
+
+/** The shared thread list, or `null` outside a {@link ThreadListProvider} (a fragment rendered on its own). */
+export function useOptionalThreadListContext(): ThreadListValue | null {
+  return useContext(ThreadListContext);
+}

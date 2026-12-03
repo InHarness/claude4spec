@@ -3,22 +3,25 @@
  * (`ui-view` `workflow-run-page`, url `/workflow-runs/:id`, a project route
  * registered directly; `id` = the file name without `.json`).
  *
- * The steps in the layout of the workflow's step model (group → step → part);
- * at each step its status, round, open findings and the SHA of its commit.
- * Above the tree: "Resume" for an interrupted run, the decision log, and the
- * run's role threads (found by their step pin `workflow_step_pin.runPath`),
- * each opening the thread in the chat shell.
+ * 2.1.114: the page is the run's report. The steps in the layout of the
+ * workflow's step model (group → step → part); at each step its status, round,
+ * open findings and the SHA of its commit; above the tree the decision log and
+ * the run's report. "Open thread" stands when the detail carries `threadId`
+ * (the run has a workflow thread on this machine) and opens that thread in the
+ * agent panel; "Resume" stands at `interrupted`. No live progress, no list of
+ * sub-threads and no answer field: all of that is in the workflow thread
+ * (`WorkflowThreadPanel`).
  *
  * States (the derived `state` of the detail):
- *  - `running` — the loop holds the lock for this run; the view refreshes the
- *    statuses (the `file:changed` of the runs root, and an interval while
- *    running) and the start buttons are inactive;
- *  - `waiting` — the reason and the question, and the answer field (window
- *    `workflow-run-answer`); sending it resumes the loop (`{ id, answer }`);
- *  - `interrupted` — not done, no `waiting`, no loop: "Resume" (`{ id }`);
+ *  - `running` — the loop holds the lock for this run; the view shows the
+ *    state at the moment of reading and "Resume" is inactive;
+ *  - `waiting` — the reason and the question; the answer goes from the input
+ *    field of the workflow thread;
+ *  - `interrupted` — not done, no `waiting`, no loop (a restart, a stop):
+ *    "Resume" (`{ id }`);
  *  - `done` — the commit range of the run and its report.
  *
- * A refused start is a toast with the route's own (English) message.
+ * A refused resume is a toast with the route's own (English) message.
  */
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -30,10 +33,9 @@ import {
   type WorkflowRunDetailGroup,
   type WorkflowRunDetailStep,
   type WorkflowRunReportView,
-  type WorkflowRunRoleThread,
-  type WorkflowRunStartRequest,
 } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
+import { useOptionalThreadListContext } from '../../chat/ThreadListContext.js';
 import { ApiError } from '../../lib/api-core.js';
 import {
   WORKFLOW_RUN_DETAIL_PREFIX,
@@ -43,12 +45,12 @@ import {
   workflowRunQueryKey,
   workflowRunsApi,
 } from '../../lib/workflow-runs-api.js';
-import { openModal, toast } from '../../ui/events.js';
+import { toast } from '../../ui/events.js';
 import { Badge } from '../../host-ui-kit/actions/Badge.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
-import { WorkflowRunStateBadge, workflowInputLabel, workflowRunsPollInterval } from './WorkflowRunsList.js';
+import { WorkflowRunStateBadge, workflowInputLabel } from './WorkflowRunsList.js';
 import { WORKFLOW_STEP_STATUS_COLOR, workflowWaitingReasonLabel } from './workflow-run-labels.js';
 
 /** The message a refused start shows in its toast: the route's own words. */
@@ -76,39 +78,54 @@ export function workflowRunCommitRange(detail: WorkflowRunDetail): { from: strin
 
 const short = (sha: string) => sha.slice(0, 7);
 
-export function WorkflowRunPage({ id }: { id: string }) {
-  const qc = useQueryClient();
-  const navigate = useNavigate();
-  const [sending, setSending] = useState(false);
-  const detail = useQuery({
-    queryKey: workflowRunQueryKey(WORKFLOW_RUNS_ROOT_ID, workflowRunFilePath(id)),
-    queryFn: () => workflowRunsApi.get(id),
-    refetchInterval: (query) => workflowRunsPollInterval(query.state.data),
-    retry: false,
-  });
+/** Opens a workflow thread in the agent panel: the chat overlay shows it and opens. */
+export function useOpenWorkflowThread(): (threadId: string) => void {
+  const setChatThreadId = useChatStore((s) => s.setChatThreadId);
+  const setChatOpen = useChatStore((s) => s.setChatOpen);
+  return (threadId) => {
+    setChatThreadId(threadId);
+    setChatOpen(true);
+  };
+}
 
-  async function send(body: WorkflowRunStartRequest) {
-    setSending(true);
+/**
+ * "Resume" of an `interrupted` run from the report (`POST /api/workflow-runs`
+ * with `{ id }`): invalidates `['workflow-run']` and `['workflow-runs']` right
+ * after the route answers, and re-reads the agent panel's thread list (a resume
+ * may found the run's workflow thread anew); a refusal is a toast with the
+ * route's (English) message.
+ */
+export function useResumeWorkflowRun(): { resume: (id: string) => Promise<void>; resuming: string | null } {
+  const qc = useQueryClient();
+  const threadList = useOptionalThreadListContext();
+  const [resuming, setResuming] = useState<string | null>(null);
+  async function resume(id: string) {
+    if (resuming) return;
+    setResuming(id);
     try {
-      await workflowRunsApi.start(body);
+      await workflowRunsApi.start({ id });
+      void threadList?.refresh();
     } catch (err) {
       toast.error(workflowStartRefusalMessage(err));
     } finally {
-      setSending(false);
+      setResuming(null);
       void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
       void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUNS_LIST_PREFIX] });
     }
   }
+  return { resume, resuming };
+}
 
-  async function answer(d: WorkflowRunDetail) {
-    if (!d.waiting) return;
-    const result = await openModal('workflow-run-answer', {
-      id: d.id,
-      reason: d.waiting.reason,
-      question: d.waiting.question,
-    });
-    if (result) await send({ id: d.id, answer: result.answer });
-  }
+export function WorkflowRunPage({ id }: { id: string }) {
+  const navigate = useNavigate();
+  const { resume, resuming } = useResumeWorkflowRun();
+  const openThread = useOpenWorkflowThread();
+  const detail = useQuery({
+    queryKey: workflowRunQueryKey(WORKFLOW_RUNS_ROOT_ID, workflowRunFilePath(id)),
+    queryFn: () => workflowRunsApi.get(id),
+    retry: false,
+  });
+  const threadId = detail.data?.threadId ?? null;
 
   let body;
   if (detail.isPending) {
@@ -132,10 +149,9 @@ export function WorkflowRunPage({ id }: { id: string }) {
     const d = detail.data;
     body = (
       <div data-workflow-run-page-state={d.state}>
-        <Controls detail={d} sending={sending} onResume={() => void send({ id: d.id })} onAnswer={() => void answer(d)} />
+        <Controls detail={d} sending={resuming != null} onResume={() => void resume(d.id)} />
         {d.report && <Report report={d.report} />}
         <DecisionLog detail={d} />
-        <RoleThreads threads={d.threads ?? []} />
         <div data-workflow-run-tree className="mt-6 flex flex-col gap-4">
           {d.steps.length === 0 ? (
             <div data-workflow-run-no-steps className="text-[13px]" style={{ color: 'var(--c-muted)' }}>
@@ -184,6 +200,12 @@ export function WorkflowRunPage({ id }: { id: string }) {
             {detail.data.workflow} · {workflowInputLabel(detail.data.input)}
           </span>
         )}
+        <span className="flex-1" />
+        {threadId && (
+          <span data-workflow-run-open-thread={threadId}>
+            <ActionButton label="Open thread" icon={<MessageSquare size={14} />} onClick={() => openThread(threadId)} />
+          </span>
+        )}
       </div>
       <div className="flex-1 overflow-auto nice-scroll">
         <div className="mx-auto" style={{ maxWidth: 1000, padding: '24px 32px 48px' }}>
@@ -199,18 +221,16 @@ function Controls({
   detail,
   sending,
   onResume,
-  onAnswer,
 }: {
   detail: WorkflowRunDetail;
   sending: boolean;
   onResume: () => void;
-  onAnswer: () => void;
 }) {
   switch (detail.state) {
     case 'running':
       return (
         <div data-workflow-run-running className="flex items-center gap-3 text-[13px]" style={{ color: 'var(--c-muted)' }}>
-          <span>The loop is running this workflow run.</span>
+          <span>The loop was running this workflow run when it was read; follow it in the workflow thread.</span>
           <ActionButton label="Resume" disabled title="The loop is already running." />
         </div>
       );
@@ -241,8 +261,8 @@ function Controls({
           <div data-workflow-run-waiting-question className="mt-2" style={{ whiteSpace: 'pre-wrap' }}>
             {w.question}
           </div>
-          <div className="mt-3" data-workflow-run-answer>
-            <ActionButton label={sending ? 'Sending…' : 'Answer…'} variant="primary" disabled={sending} onClick={onAnswer} />
+          <div data-workflow-run-waiting-hint className="mt-2 text-[12px]" style={{ color: 'var(--c-muted)' }}>
+            Answer it in the input field of the workflow thread.
           </div>
         </div>
       );
@@ -326,51 +346,6 @@ function DecisionLog({ detail }: { detail: WorkflowRunDetail }) {
             </li>
           ))}
         </ol>
-      )}
-    </section>
-  );
-}
-
-/** The run's role threads (by their step pin), each a link to the thread in the chat shell. */
-function RoleThreads({ threads }: { threads: WorkflowRunRoleThread[] }) {
-  const setChatThreadId = useChatStore((s) => s.setChatThreadId);
-  const setChatOpen = useChatStore((s) => s.setChatOpen);
-  const open = (threadId: string) => {
-    setChatThreadId(threadId);
-    setChatOpen(true);
-  };
-  return (
-    <section data-workflow-run-threads className="mt-5">
-      <h3 className="text-[13px] font-semibold mb-2" style={{ color: 'var(--c-ink)' }}>
-        Role threads
-      </h3>
-      {threads.length === 0 ? (
-        <div className="text-[12.5px]" style={{ color: 'var(--c-subtle)' }}>
-          No role threads yet.
-        </div>
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {threads.map((t) => (
-            <li key={t.threadId} data-workflow-run-thread={t.threadId} data-role={t.role} className="text-[12.5px]">
-              <button
-                type="button"
-                onClick={() => open(t.threadId)}
-                className="inline-flex items-center gap-1.5 hover:underline"
-                style={{ color: 'var(--c-accent)' }}
-              >
-                <MessageSquare size={13} />
-                <span className="font-mono">{t.role}</span>
-                {t.stepId ? (
-                  <span className="font-mono" style={{ color: 'var(--c-subtle)' }}>
-                    {t.stepId}
-                    {t.partId ? `/${t.partId}` : ''}
-                  </span>
-                ) : null}
-                {t.title ? <span style={{ color: 'var(--c-ink)' }}>{t.title}</span> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
       )}
     </section>
   );

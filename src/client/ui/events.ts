@@ -328,16 +328,6 @@ export type ModalMap = {
     result: { answer: string };
   };
   /**
-   * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — the answer to a workflow run's
-   * `waiting`, opened from the workflow run page. Payload `{ id, reason,
-   * question }`; the result is the answer the person wrote. The page sends the
-   * resume `{ id, answer }` itself.
-   */
-  'workflow-run-answer': {
-    props: { id: string; reason: string; question: string };
-    result: { answer: string };
-  };
-  /**
    * 2.1.113 (M66 L5 `k4f5501k` „Okna”) — where a workflow run starts, opened by
    * a workflow module's action at the screen of its input (M63 `Apply plan`)
    * when the workspace has a runner host whose status is `connected`. Payload

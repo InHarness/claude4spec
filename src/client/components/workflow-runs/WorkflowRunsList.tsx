@@ -5,9 +5,13 @@
  *
  * Each row: the workflow's name, the input, the state (`running`, `waiting`,
  * `interrupted`, `done`) and the progress `committed/all` steps; next to the
- * rows, the Runs of these inputs with their state. A click on a row opens the
- * workflow run page. A new run is started by the workflow's action at the
- * screen of its input (window `workflow-run-place`), never here.
+ * rows, the Runs of these inputs with their state. 2.1.114: the list is the
+ * history of the runs — a click on a row opens the run's report (the workflow
+ * run page); "Open thread" stands at a run that has a workflow thread on this
+ * machine (the row carries `threadId`) and opens it in the agent panel;
+ * "Resume" stands at an `interrupted` run and resumes it (`{ id }`). A new run
+ * is started by the workflow's action at the screen of its input (window
+ * `workflow-run-place`), never here.
  *
  * States: `empty` — no run file yet; `dir-ignored` — git ignores the runs
  * root's directory: the view gives the exception line to add to `.gitignore`.
@@ -18,7 +22,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { Workflow } from 'lucide-react';
+import { MessageSquare, Workflow } from 'lucide-react';
 import {
   WORKFLOW_INPUT_RUN_STATE_UNKNOWN,
   WORKFLOW_RUNS_DIR,
@@ -37,6 +41,7 @@ import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from './workflow-run-labels.js';
+import { useOpenWorkflowThread, useResumeWorkflowRun } from './WorkflowRunPage.js';
 import type { Tag } from '../../../shared/plugin-host/tag.js';
 
 /** The interval at which a list or a detail in motion re-reads. */
@@ -84,6 +89,8 @@ const NO_TAGS: ReadonlyMap<string, Tag> = new Map();
 export function WorkflowRunsList() {
   const list = useWorkflowRunsList();
   const navigate = useNavigate();
+  const openThread = useOpenWorkflowThread();
+  const { resume, resuming } = useResumeWorkflowRun();
 
   let body;
   if (list.isPending) {
@@ -121,9 +128,23 @@ export function WorkflowRunsList() {
                 key={r.id}
                 icon={Workflow}
                 tagLookup={NO_TAGS}
-                onClick={() => void navigate({ to: '/workflow-runs/$id', params: { id: r.id } } as never)}
+                trailing={
+                  <WorkflowRunRowActions
+                    row={r}
+                    resuming={resuming}
+                    onOpenThread={openThread}
+                    onResume={(id) => void resume(id)}
+                  />
+                }
               >
-                <WorkflowRunRowBody row={r} />
+                <button
+                  type="button"
+                  data-workflow-run-open-report={r.id}
+                  className="w-full text-left"
+                  onClick={() => void navigate({ to: '/workflow-runs/$id', params: { id: r.id } } as never)}
+                >
+                  <WorkflowRunRowBody row={r} />
+                </button>
               </EntityListRow>
             ))}
           </div>
@@ -166,6 +187,41 @@ function WorkflowRunRowBody({ row }: { row: WorkflowRunListRow }) {
       <span className="text-[11.5px] font-mono" style={{ color: 'var(--c-subtle)' }}>
         {row.id}
       </span>
+    </span>
+  );
+}
+
+/** The row's actions: "Open thread" when the run has a workflow thread here, "Resume" at `interrupted`. */
+function WorkflowRunRowActions({
+  row,
+  resuming,
+  onOpenThread,
+  onResume,
+}: {
+  row: WorkflowRunListRow;
+  resuming: string | null;
+  onOpenThread: (threadId: string) => void;
+  onResume: (id: string) => void;
+}) {
+  const threadId = row.threadId;
+  if (!threadId && row.state !== 'interrupted') return null;
+  return (
+    <span className="flex items-center gap-2 shrink-0">
+      {threadId && (
+        <span data-workflow-run-row-open-thread={threadId}>
+          <ActionButton label="Open thread" icon={<MessageSquare size={14} />} onClick={() => onOpenThread(threadId)} />
+        </span>
+      )}
+      {row.state === 'interrupted' && (
+        <span data-workflow-run-row-resume={row.id}>
+          <ActionButton
+            label={resuming === row.id ? 'Resuming…' : 'Resume'}
+            variant="primary"
+            disabled={resuming != null}
+            onClick={() => onResume(row.id)}
+          />
+        </span>
+      )}
     </span>
   );
 }

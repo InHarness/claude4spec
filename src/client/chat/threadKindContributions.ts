@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import type { ChatThread, ThreadKind } from '../../shared/entities.js';
+import { WorkflowThreadPanel, WorkflowThreadRowDecoration } from '../components/workflow-runs/WorkflowThreadPanel.js';
 
 /**
  * M53 (`9fg6yjcp`, `m7finw6e`) — the two contribution points of the `Overlay
@@ -18,8 +19,13 @@ import type { ChatThread, ThreadKind } from '../../shared/entities.js';
  *   title. Without it the row looks like a conversation row.
  *
  * A module fills them with one row here, whose `kind` is its visibility
- * condition. No kind other than `agent` contributes yet; a thread of a kind
- * without a row gets an empty panel body under the header.
+ * condition. A thread of a kind without a row gets an empty panel body under
+ * the header.
+ *
+ * 2.1.114 (M66 `k4f5501k` „Sloty”): M66 fills the `workflow` kind — the panel
+ * body of a workflow thread (the run's step tree, its sub-threads, the
+ * `waiting` question with the answer field, „Resume” and „Stop”) and the
+ * decoration of its row (workflow, input, state).
  */
 export interface ThreadKindContributionProps {
   thread: ChatThread;
@@ -33,7 +39,9 @@ export interface ThreadKindContribution {
 }
 
 /** The contribution rows of the `Overlay czatu` slot, one per non-`agent` thread kind. */
-export const THREAD_KIND_CONTRIBUTIONS: readonly ThreadKindContribution[] = [];
+export const THREAD_KIND_CONTRIBUTIONS: readonly ThreadKindContribution[] = [
+  { kind: 'workflow', PanelBody: WorkflowThreadPanel, RowDecoration: WorkflowThreadRowDecoration },
+];
 
 /** The contribution row of a thread kind; `null` for `agent` and for a kind no module fills. */
 export function threadKindContribution(

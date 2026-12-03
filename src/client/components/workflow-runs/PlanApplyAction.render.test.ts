@@ -22,6 +22,7 @@ import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRou
 import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } from '../../ui/events.js';
 import type { RunnerHostResponse } from '../../../shared/runner-hosts.js';
 import type { WorkflowRunListRow, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
+import { useChatStore } from '../../state/chat.js';
 import { PlanApplyAction, lastPlanExecutionRun } from './PlanApplyAction.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -73,7 +74,8 @@ const connectedHost: RunnerHostResponse = {
 beforeEach(() => {
   list = { data: [], total: 0, runs: [], dirIgnored: false, unignoreLine: '!.claude4spec/workflow-runs/' };
   posts = [];
-  postAnswer = { status: 202, body: { data: { id: 'rollout', state: 'running' } } };
+  postAnswer = { status: 202, body: { data: { id: 'rollout', threadId: 'wf-1', state: 'running' } } };
+  useChatStore.setState({ chatThreadId: null, chatOpen: false });
   runnerHosts = [];
   modals = [];
   modalAnswer = null;
@@ -161,12 +163,15 @@ async function click(el: HTMLElement | undefined | null): Promise<void> {
 }
 
 describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
-  it('[ac:ac-akcja-apply-plan-na-ekranie-planu-sta] without a connected runner host, `Apply plan` starts `plan-execution` on the plan locally with no window and opens the run page', async () => {
+  it('[ac:ac-akcja-apply-plan-na-ekranie-planu-sta] without a connected runner host, `Apply plan` starts `plan-execution` on the plan locally with no window and opens the run\'s workflow thread in the agent panel', async () => {
     await render();
     await click(applyButton());
     expect(modals).toEqual([]);
     expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }]);
-    expect(router.state.location.pathname).toBe('/workflow-runs/rollout');
+    // M66 `k4f5501k`: the local start opens the workflow thread of `threadId`, not the run page.
+    expect(useChatStore.getState().chatThreadId).toBe('wf-1');
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(router.state.location.pathname).toBe('/plans/rollout');
   });
 
   it('[ac:ac-akcja-apply-plan-na-ekranie-planu-sta] with a connected host it opens `workflow-run-place` with `{ workflow, input }`; `Locally` starts the run', async () => {
@@ -178,6 +183,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
       ['workflow-run-place', { workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }],
     ]);
     expect(posts).toHaveLength(1);
+    expect(useChatStore.getState().chatThreadId).toBe('wf-1');
   });
 
   it('a Run ordered in the window starts nothing locally and is announced', async () => {
@@ -187,6 +193,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     await click(applyButton());
     expect(posts).toEqual([]);
     expect(toasts.map((t) => t.message)).toEqual(['Run 01jrun ordered on name-a.']);
+    expect(useChatStore.getState().chatThreadId).toBeNull();
   });
 
   it('when the last run of the plan is done, the start asks for a new run', async () => {
@@ -202,6 +209,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     await click(applyButton());
     expect(toasts.map((t) => [t.variant, t.message])).toEqual([['error', 'Plan rollout.md is already applied.']]);
     expect(router.state.location.pathname).toBe('/plans/rollout');
+    expect(useChatStore.getState().chatThreadId).toBeNull();
   });
 
   it('the badge shows the state of the plan\'s last run; an applied plan has no `Apply plan`', async () => {

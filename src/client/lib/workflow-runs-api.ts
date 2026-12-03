@@ -4,6 +4,7 @@ import {
   type WorkflowRunDetail,
   type WorkflowRunStartRequest,
   type WorkflowRunStartResponse,
+  type WorkflowRunStopResponse,
   type WorkflowRunsListResponse,
 } from '../../shared/workflow-runs.js';
 import { systemRootId } from '../../shared/root-kinds.js';
@@ -69,7 +70,25 @@ export const workflowRunsApi = {
       }),
     );
   },
+  /**
+   * 2.1.114 — `POST /api/workflow-runs/:id/stop` (`post-api-workflow-runs-id-stop`):
+   * sets the run's stop marker and aborts the turn in progress; `200` with the
+   * run's state at the moment of the answer. A refusal is an `ApiError`.
+   */
+  async stop(id: string): Promise<WorkflowRunStopResponse> {
+    return unwrap<WorkflowRunStopResponse>(
+      await apiFetch(`/api/workflow-runs/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+    );
+  },
 };
+
+/** The run row of a workflow thread: the list row whose `threadId` is the thread's id. */
+export function workflowRunRowOfThread<T extends { threadId?: string }>(
+  rows: readonly T[] | undefined,
+  threadId: string,
+): T | null {
+  return (rows ?? []).find((r) => r.threadId === threadId) ?? null;
+}
 
 /**
  * M66 L5 `Stan` — the event map's one entry: a `file:changed` whose `rootId`

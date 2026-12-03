@@ -10,7 +10,9 @@
  * opens the window (`Locally` first; a host orders a Run with the plan as its
  * input), without one — or when the hosts cannot be read — it starts locally
  * with no window. A local start sends `{ workflow, input }` to `POST
- * /api/workflow-runs` and opens the run page; a refusal is a toast with the
+ * /api/workflow-runs` and (2.1.114, M66 `k4f5501k`) opens the run's workflow
+ * thread (`threadId` of the answer) in the agent panel, re-reading the panel's
+ * thread list first; a refusal is a toast with the
  * route's own (English) message. When the plan's last run is `done`, the start
  * asks for a new run (`new: true`); otherwise the engine resumes the existing
  * one or refuses with its own words.
@@ -32,6 +34,7 @@ import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '..
 import { openModal, toast } from '../../ui/events.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { useWorkflowRunsList } from './WorkflowRunsList.js';
+import { useOpenThreadInAgentPanel } from './WorkflowThreadPanel.js';
 import { workflowStartRefusalMessage } from './WorkflowRunPage.js';
 import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from './workflow-run-labels.js';
 
@@ -72,6 +75,7 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
   const qc = useQueryClient();
   const list = useWorkflowRunsList();
   const [starting, setStarting] = useState(false);
+  const openThread = useOpenThreadInAgentPanel();
 
   const last = lastPlanExecutionRun(list.data?.data, planPath);
   const dirIgnored = list.data?.dirIgnored === true;
@@ -90,7 +94,7 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
         ...(last?.state === 'done' ? { new: true } : {}),
       });
       invalidate();
-      void navigate({ to: '/workflow-runs/$id', params: { id: started.id } } as never);
+      openThread(started.threadId, { refreshList: true });
     } catch (err) {
       toast.error(workflowStartRefusalMessage(err));
     }

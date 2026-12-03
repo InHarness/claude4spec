@@ -7,7 +7,6 @@ import { ShadowAccept } from './ShadowAccept.js';
 import { ShadowReject } from './ShadowReject.js';
 import { ImplementationAnswer } from '../../components/implementations/ImplementationAnswer.js';
 import { ImplementationPlace } from '../../components/implementations/ImplementationPlace.js';
-import { WorkflowRunAnswer } from '../../components/workflow-runs/WorkflowRunAnswer.js';
 import { WorkflowRunPlace } from '../../components/workflow-runs/WorkflowRunPlace.js';
 import { PageChanged } from './PageChanged.js';
 import { ChoiceModal } from './ChoiceModal.js';
@@ -31,7 +30,6 @@ export const MODAL_RENDERERS: RendererMap = {
   'shadow-reject': ShadowReject,
   'implementation-answer': ImplementationAnswer,
   'implementation-place': ImplementationPlace,
-  'workflow-run-answer': WorkflowRunAnswer,
   'workflow-run-place': WorkflowRunPlace,
   'page-resolve': PageChanged,
   'page-reload': PageChanged,
