@@ -13,6 +13,9 @@ import { ChatService } from '../services/chat.js';
  * Checked on both paths a database can take: fresh (the baseline) and upgraded
  * (064 over rows written before it) — the latter in both shapes an upgraded
  * table can have (with and without the plan cutover's dropped columns).
+ *
+ * M05 (`2wvhusb1`): 067 later makes `context_type` nullable (NULL ⇔
+ * `thread_kind = 'workflow'`, an application invariant) — still without a default.
  */
 const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations');
 
@@ -125,10 +128,10 @@ function seedLegacyRows(db: Database.Database): void {
 }
 
 describe('chat_thread.context_type without default + consultation (2.1.88)', () => {
-  it('[entity:chat-thread] a fresh database has context_type as TEXT NOT NULL without a default, and consultation as INTEGER NOT NULL DEFAULT 0, next to every column of the record', () => {
+  it('[entity:chat-thread] a fresh database has context_type as TEXT without a default (nullable since 067), and consultation as INTEGER NOT NULL DEFAULT 0, next to every column of the record', () => {
     const db = new Database(':memory:');
     runMigrations(db);
-    expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 1, dflt_value: null, pk: 0 });
+    expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null, pk: 0 });
     expect(column(db, 'consultation')).toMatchObject({ type: 'INTEGER', notnull: 1, dflt_value: '0', pk: 0 });
     const names = columns(db).map((c) => c.name);
     for (const name of RECORD_COLUMNS) expect(names).toContain(name);
@@ -137,10 +140,11 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
     expect(ddl).not.toMatch(/CHECK/i);
   });
 
-  it('[entity:chat-thread] a row inserted without context_type is rejected — the column has no default to fall back on', () => {
+  it('[entity:chat-thread] a row inserted without context_type reads NULL — the column has no default to fall back on; the application writes it on every agent thread', () => {
     const db = new Database(':memory:');
     runMigrations(db);
-    expect(() => db.prepare(`INSERT INTO chat_thread (id) VALUES ('t1')`).run()).toThrow(/NOT NULL constraint failed: chat_thread\.context_type/);
+    db.prepare(`INSERT INTO chat_thread (id) VALUES ('t1')`).run();
+    expect(db.prepare(`SELECT context_type FROM chat_thread WHERE id = 't1'`).get()).toEqual({ context_type: null });
     db.prepare(`INSERT INTO chat_thread (id, context_type) VALUES ('t2', 'chat')`).run();
     expect(db.prepare(`SELECT consultation FROM chat_thread WHERE id = 't2'`).get()).toEqual({ consultation: 0 });
   });
@@ -154,16 +158,18 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
 
     // 2.1.103: 065 (`implementation_pin`) follows 064 in the same batch.
     // M66: 066 (`workflow_step_pin`) follows 065.
+    // M05: 067 (`thread_kind`, `workflow_run_pin`, nullable `context_type`) follows 066.
     expect(runMigrations(db)).toEqual([
       '064_chat_thread_context_type_no_default',
       '065_chat_thread_implementation_pin',
       '066_chat_thread_workflow_step_pin',
+      '067_chat_thread_kind',
     ]);
 
-    expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 1, dflt_value: null });
+    expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });
     expect(column(db, 'consultation')).toMatchObject({ type: 'INTEGER', notnull: 1, dflt_value: '0' });
     expect(foreignKeys(db)).toEqual(fksBefore);
-    expect(indexNames(db)).toEqual(indexesBefore);
+    expect(indexNames(db)).toEqual([...indexesBefore, 'idx_chat_thread_workflow_run_path'].sort());
     expect(
       db.prepare(`SELECT id, context_type, brief_path, parent_thread_id, consultation FROM chat_thread ORDER BY id`).all(),
     ).toEqual([
@@ -188,13 +194,22 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
 
     // 2.1.103: 065 appends `implementation_pin` after 064's `consultation`.
     // M66: 066 appends `workflow_step_pin` after it.
-    expect(columns(db).map((c) => c.name)).toEqual([...before, 'consultation', 'implementation_pin', 'workflow_step_pin']);
+    // M05: 067 appends `thread_kind` and `workflow_run_pin`.
+    expect(columns(db).map((c) => c.name)).toEqual([
+      ...before,
+      'consultation',
+      'implementation_pin',
+      'workflow_step_pin',
+      'thread_kind',
+      'workflow_run_pin',
+    ]);
     expect(column(db, 'context_type')?.dflt_value).toBeNull();
     expect(indexNames(db)).toEqual([
       'idx_chat_thread_brief_path',
       'idx_chat_thread_parent_thread_id',
       'idx_chat_thread_patch_path',
       'idx_chat_thread_plan_path',
+      'idx_chat_thread_workflow_run_path',
     ]);
     expect(db.prepare(`SELECT COUNT(*) AS n FROM chat_thread`).get()).toEqual({ n: 3 });
   });

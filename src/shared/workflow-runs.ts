@@ -36,6 +36,22 @@ export interface WorkflowStepPin {
   partId?: string;
 }
 
+/**
+ * M66 (`666gobpq`, database-table `chat-thread`) — the pin of a workflow thread
+ * (`thread_kind = 'workflow'`) to its run: column `chat_thread.workflow_run_pin`,
+ * JSON `{ runPath, workflow, input }`. `runPath` is relative to the root of the
+ * {@link WORKFLOW_RUNS_KIND} kind, `workflow` the name from the workflow
+ * registry, `input` the start input in the shape the workflow declares. Written
+ * once, when the workflow loop founds the thread, and never changed. Invariant
+ * (application): a pin ⇔ `thread_kind = 'workflow'`. A unique index on
+ * `runPath` keeps at most one workflow thread per run.
+ */
+export interface WorkflowRunPin {
+  runPath: string;
+  workflow: string;
+  input: unknown;
+}
+
 /* ------------------------------------------------------------------------ */
 /* 2.1.113 — the run file (code-snippet `plik-przebiegu-workflow`, M66       */
 /* `vhzwphy5`), the derived run state (diagram                               */

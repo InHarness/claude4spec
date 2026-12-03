@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { ThreadPromptConfig } from './session-config.js';
 import { nanoid } from 'nanoid';
-import { isChatRole } from '../../shared/entities.js';
+import { isChatRole, THREAD_KINDS, type ThreadKind } from '../../shared/entities.js';
 import type {
   ArtifactThreadListItem,
   ChatBackgroundTask,
@@ -24,7 +24,7 @@ import {
   IMPLEMENTATION_ROLES,
   type ImplementationPin,
 } from '../../shared/implementations.js';
-import type { WorkflowStepPin } from '../../shared/workflow-runs.js';
+import type { WorkflowRunPin, WorkflowStepPin } from '../../shared/workflow-runs.js';
 import {
   rowOfValue,
   assertPlanModeAvailable,
@@ -45,7 +45,8 @@ interface ChatThreadRow {
   /** 0.1.127: N:1 attach — path relative to the `plans` root, no FK. */
   plan_path: string | null;
   has_system_prompt: number;
-  context_type: string;
+  /** M05 (`2wvhusb1`): NULL if and only if `thread_kind = 'workflow'`. */
+  context_type: string | null;
   brief_path: string | null;
   patch_path: string | null;
   parent_thread_id: string | null;
@@ -155,10 +156,33 @@ export class ChatService {
   createThread(
     title: string | null = null,
     opts: {
-      contextType?: ChatContextType;
+      /**
+       * M05 (`2wvhusb1`, `chat_thread.thread_kind`): the kind of the thread,
+       * written once, here, and never changed. Absent ⇒ `agent`. A `workflow`
+       * thread (the progress thread of a run) carries a `workflowRunPin` and no
+       * context type, parent, artifact path, plan mode or other pin — see
+       * {@link assertThreadKindInvariants}.
+       */
+      threadKind?: ThreadKind;
+      /**
+       * M66 (`666gobpq`, `chat_thread.workflow_run_pin`): the pin of a workflow
+       * thread to its run. Invariant: a pin ⇔ `threadKind = 'workflow'`.
+       * Absent ⇒ NULL.
+       */
+      workflowRunPin?: WorkflowRunPin | null;
+      /**
+       * Absent on an `agent` thread ⇒ the registry's `Wejście: domyślny` value;
+       * a `workflow` thread has none (NULL), and passing one is refused.
+       */
+      contextType?: ChatContextType | null;
       briefPath?: string | null;
       patchPath?: string | null;
-      /** 0.1.69 Transagents: set to mark this thread as a hidden child banka. */
+      /**
+       * 0.1.69 Transagents: set to mark this thread as a hidden child. M05
+       * (`2wvhusb1`): together with exactly one marker — `spawnedByToolUseId`
+       * (a banka, child of an `agent` thread) or `workflowStepPin` (a workflow
+       * sub-thread, child of a `workflow` thread).
+       */
       parentThreadId?: string | null;
       spawnedByToolUseId?: string | null;
       /**
@@ -206,28 +230,48 @@ export class ChatService {
     } = {},
   ): ChatThread {
     const id = nanoid(12);
-    // 2.1.88 (M44 `zvy49ysg`, M21 `gll5xhtr`): the column has no default — a thread
-    // opened without a type gets the registry's `Wejście: domyślny` value.
-    const contextType: ChatContextType = opts.contextType ?? defaultContextType();
+    const threadKind: ThreadKind = opts.threadKind ?? 'agent';
+    if (!(THREAD_KINDS as readonly string[]).includes(threadKind)) {
+      throw new DomainError('VALIDATION', `thread_kind must be one of ${THREAD_KINDS.join(' | ')}`);
+    }
+    // 2.1.88 (M44 `zvy49ysg`, M21 `gll5xhtr`): the column has no default — an
+    // `agent` thread opened without a type gets the registry's `Wejście: domyślny`
+    // value. M05 (`2wvhusb1`): a `workflow` thread has no type at all (NULL).
+    const contextType: ChatContextType | null =
+      threadKind === 'workflow' ? (opts.contextType ?? null) : (opts.contextType ?? defaultContextType());
     const briefPath = opts.briefPath ?? null;
     const patchPath = opts.patchPath ?? null;
     const parentThreadId = opts.parentThreadId ?? null;
     const spawnedByToolUseId = opts.spawnedByToolUseId ?? null;
     const planMode = opts.planMode ?? false;
-    // 2.1.89 (M05 `yazwev1g`): a value with posture `niedostępna` is never founded
-    // with plan mode on — refused before the INSERT, so no row is left behind.
-    assertPlanModeAvailable(contextType, planMode);
     const planPath = opts.planPath ?? null;
     const consultation = opts.consultation === true;
-    // 0.2.87 (M46) column invariant: a child row has BOTH parent_thread_id and
-    // spawned_by_tool_use_id, or neither — a tool-use id without a parent is a
-    // render link to nowhere, and a parent without one cannot be reconstructed on F5.
-    if ((parentThreadId === null) !== (spawnedByToolUseId === null)) {
-      throw new DomainError(
-        'VALIDATION',
-        'parent_thread_id and spawned_by_tool_use_id must be set together or both be null',
-      );
-    }
+    const implementationPin = opts.implementationPin ?? null;
+    const workflowStepPin = opts.workflowStepPin ?? null;
+    const workflowRunPin = opts.workflowRunPin ?? null;
+    // M05 (`2wvhusb1`): the kind invariants and the child marker rule, checked
+    // against the parent's kind — refused before the INSERT, so no row is left behind.
+    assertThreadKindInvariants(
+      {
+        threadKind,
+        contextType,
+        briefPath,
+        patchPath,
+        planPath,
+        planMode,
+        consultation,
+        parentThreadId,
+        spawnedByToolUseId,
+        workflowStepPin,
+        workflowRunPin,
+        implementationPin,
+      },
+      parentThreadId !== null ? this.getThreadKind(parentThreadId) : null,
+    );
+    if (workflowRunPin) assertWorkflowRunPin(workflowRunPin);
+    // 2.1.89 (M05 `yazwev1g`): a value with posture `niedostępna` is never founded
+    // with plan mode on — refused before the INSERT, so no row is left behind.
+    if (contextType !== null) assertPlanModeAvailable(contextType, planMode);
     // Invariant L2: context_type='brief' ⇒ brief_path IS NOT NULL.
     if (contextType === 'brief' && !briefPath) {
       throw new DomainError('VALIDATION', "context_type='brief' requires brief_path");
@@ -237,7 +281,6 @@ export class ChatService {
       throw new DomainError('VALIDATION', "context_type='patch' requires patch_path");
     }
     // 2.1.103 (M65 `aj9u2eyh`): context_type='brief_implementation' ⇔ implementation_pin IS NOT NULL.
-    const implementationPin = opts.implementationPin ?? null;
     const isImplementationValue = (contextType as string) === BRIEF_IMPLEMENTATION_CONTEXT_TYPE;
     if (isImplementationValue !== (implementationPin !== null)) {
       throw new DomainError(
@@ -246,16 +289,16 @@ export class ChatService {
       );
     }
     if (implementationPin) assertImplementationPin(implementationPin);
-    const workflowStepPin = opts.workflowStepPin ?? null;
     if (workflowStepPin) assertWorkflowStepPin(workflowStepPin);
     this.db
       .prepare(
-        `INSERT INTO chat_thread (id, title, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, implementation_pin, workflow_step_pin)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_thread (id, title, thread_kind, context_type, brief_path, patch_path, parent_thread_id, spawned_by_tool_use_id, plan_mode, plan_path, consultation, implementation_pin, workflow_step_pin, workflow_run_pin)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
         title,
+        threadKind,
         contextType,
         briefPath,
         patchPath,
@@ -266,6 +309,7 @@ export class ChatService {
         consultation ? 1 : 0,
         implementationPin ? serializeImplementationPin(implementationPin) : null,
         workflowStepPin ? serializeWorkflowStepPin(workflowStepPin) : null,
+        workflowRunPin ? serializeWorkflowRunPin(workflowRunPin) : null,
       );
     return this.getThreadRow(id);
   }
@@ -467,6 +511,51 @@ export class ChatService {
   }
 
   /**
+   * M05 (`2wvhusb1`, `chat_thread.thread_kind`): the kind of a thread — `null`
+   * for an unknown id. A value outside {@link THREAD_KINDS} (the column has no
+   * CHECK) reads as `agent`, the column's default.
+   */
+  getThreadKind(threadId: string): ThreadKind | null {
+    const row = this.db
+      .prepare(`SELECT thread_kind FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { thread_kind: string | null } | undefined;
+    if (!row) return null;
+    return row.thread_kind === 'workflow' ? 'workflow' : 'agent';
+  }
+
+  /**
+   * M66 (`666gobpq`, `chat_thread.workflow_run_pin`): the run pin of a workflow
+   * thread — `null` for every other thread, for an unknown id and for a value
+   * the column cannot be read back as a pin from. Immutable once written.
+   */
+  getWorkflowRunPin(threadId: string): WorkflowRunPin | null {
+    const row = this.db
+      .prepare(`SELECT workflow_run_pin FROM chat_thread WHERE id = ?`)
+      .get(threadId) as { workflow_run_pin: string | null } | undefined;
+    return parseWorkflowRunPin(row?.workflow_run_pin ?? null);
+  }
+
+  /**
+   * M05 (`2wvhusb1`): which of the two kinds of child thread a row is, told
+   * apart by its marker — `banka` (`spawned_by_tool_use_id`) or
+   * `workflow-subthread` (`workflow_step_pin`); `null` for a top-level thread
+   * and for an unknown id. See {@link childThreadKindOf}.
+   */
+  getChildThreadKind(threadId: string): ChildThreadKind | null {
+    const row = this.db
+      .prepare(`SELECT parent_thread_id, spawned_by_tool_use_id, workflow_step_pin FROM chat_thread WHERE id = ?`)
+      .get(threadId) as
+      | { parent_thread_id: string | null; spawned_by_tool_use_id: string | null; workflow_step_pin: string | null }
+      | undefined;
+    if (!row) return null;
+    return childThreadKindOf({
+      parentThreadId: row.parent_thread_id,
+      spawnedByToolUseId: row.spawned_by_tool_use_id,
+      workflowStepPin: row.workflow_step_pin,
+    });
+  }
+
+  /**
    * M66 (ui-view `workflow-run-page`): the threads pinned to one run — those
    * whose `workflow_step_pin.runPath` is `runPath` — oldest first, each with
    * its pin. The run file holds no thread id (`h1ln6guh`); this is the lookup.
@@ -550,9 +639,10 @@ export class ChatService {
 
   /**
    * 0.2.87 (M46): every child banka of a thread, for the detail projection's
-   * `childThreads`. Both columns are set together or not at all (see
-   * `createThread`), so `spawned_by_tool_use_id IS NOT NULL` is implied by the
-   * parent match and filtered only as a type guard.
+   * `childThreads`. M05 (`2wvhusb1`): a child row carries exactly one marker
+   * (see {@link assertThreadKindInvariants}), so `spawned_by_tool_use_id IS NOT
+   * NULL` is what tells a banka from a workflow sub-thread (`workflow_step_pin`)
+   * — the sub-threads of a workflow thread are not listed here.
    */
   listChildThreads(parentThreadId: string): TransagentChildRef[] {
     const rows = this.db
@@ -1264,8 +1354,156 @@ function hydrateSubagentStatus(raw: string): SubagentTaskStatus {
   return raw === 'running' ? 'running' : normalizeSubagentCompletionStatus(raw);
 }
 
-/** 2.1.89 (dto `chat-thread`): the posture of the value's row; a value outside the code map follows the flag. */
-function planPostureOfValue(raw: string): ChatThread['planPosture'] {
+/**
+ * M05 (`2wvhusb1`): the two kinds of a child thread (`parent_thread_id IS NOT
+ * NULL`) — a transagent `banka` (child of an `agent` thread, marked by
+ * `spawned_by_tool_use_id`) or a `workflow-subthread` (child of a `workflow`
+ * thread, marked by `workflow_step_pin`).
+ */
+export type ChildThreadKind = 'banka' | 'workflow-subthread';
+
+/**
+ * M05 (`2wvhusb1`): tells a child thread's kind by its marker. A top-level row
+ * (no parent) is `null`. A child row carries exactly one marker
+ * ({@link assertThreadKindInvariants}); a row that breaks the rule — both or
+ * neither marker, possible only through a hand-edited database — reads as
+ * `null` rather than being guessed.
+ */
+export function childThreadKindOf(row: {
+  parentThreadId: string | null;
+  spawnedByToolUseId: string | null;
+  workflowStepPin: unknown;
+}): ChildThreadKind | null {
+  if (row.parentThreadId === null) return null;
+  const banka = row.spawnedByToolUseId !== null;
+  const subthread = row.workflowStepPin !== null && row.workflowStepPin !== undefined;
+  if (banka === subthread) return null;
+  return banka ? 'banka' : 'workflow-subthread';
+}
+
+/** The fields of a new `chat_thread` row the kind invariants read. */
+export interface ThreadKindFields {
+  threadKind: ThreadKind;
+  contextType: string | null;
+  briefPath: string | null;
+  patchPath: string | null;
+  planPath: string | null;
+  planMode: boolean;
+  consultation: boolean;
+  parentThreadId: string | null;
+  spawnedByToolUseId: string | null;
+  workflowStepPin: WorkflowStepPin | null;
+  workflowRunPin: WorkflowRunPin | null;
+  implementationPin: ImplementationPin | null;
+}
+
+/**
+ * M05 (`2wvhusb1`, database-table `chat-thread`) — the application-side
+ * invariants of a thread's kind and of a child row (no SQL CHECK, L1):
+ *
+ *  - `context_type IS NULL` ⇔ `thread_kind = 'workflow'`;
+ *  - `workflow_run_pin IS NOT NULL` ⇔ `thread_kind = 'workflow'`;
+ *  - a `workflow` thread has no parent, no `plan_path`/`brief_path`/`patch_path`,
+ *    plan mode off, no consultation, and none of the agent markers
+ *    (`spawned_by_tool_use_id`, `workflow_step_pin`, `implementation_pin`);
+ *  - `spawned_by_tool_use_id` is set only on a child row (`parent_thread_id IS NULL ⇒ NULL`);
+ *  - a row with a parent carries exactly one marker: `spawned_by_tool_use_id`
+ *    (a banka) or `workflow_step_pin` (a workflow sub-thread);
+ *  - when the parent's kind is known: a banka's parent is an `agent` thread, a
+ *    workflow sub-thread's parent is a `workflow` thread.
+ *
+ * `parentKind` is the kind of the row `parentThreadId` names, `null` when it
+ * is unknown (the foreign key refuses a missing parent anyway). Throws
+ * `DomainError('VALIDATION')` on the first broken rule.
+ */
+export function assertThreadKindInvariants(f: ThreadKindFields, parentKind: ThreadKind | null): void {
+  if (!(THREAD_KINDS as readonly string[]).includes(f.threadKind)) {
+    throw new DomainError('VALIDATION', `thread_kind must be one of ${THREAD_KINDS.join(' | ')}`);
+  }
+  const isWorkflow = f.threadKind === 'workflow';
+  if ((f.contextType === null) !== isWorkflow) {
+    throw new DomainError('VALIDATION', "context_type is NULL if and only if thread_kind='workflow'");
+  }
+  if ((f.workflowRunPin !== null) !== isWorkflow) {
+    throw new DomainError('VALIDATION', "workflow_run_pin is set if and only if thread_kind='workflow'");
+  }
+  if (isWorkflow) {
+    if (f.parentThreadId !== null) {
+      throw new DomainError('VALIDATION', "a thread_kind='workflow' thread has no parent_thread_id");
+    }
+    if (f.planPath !== null || f.briefPath !== null || f.patchPath !== null) {
+      throw new DomainError('VALIDATION', "a thread_kind='workflow' thread has no plan_path, brief_path or patch_path");
+    }
+    if (f.planMode) {
+      throw new DomainError('VALIDATION', "a thread_kind='workflow' thread has plan_mode off");
+    }
+    if (f.consultation) {
+      throw new DomainError('VALIDATION', "a thread_kind='workflow' thread is not a consultation thread");
+    }
+    if (f.spawnedByToolUseId !== null || f.workflowStepPin !== null || f.implementationPin !== null) {
+      throw new DomainError(
+        'VALIDATION',
+        "a thread_kind='workflow' thread has no spawned_by_tool_use_id, workflow_step_pin or implementation_pin",
+      );
+    }
+    return;
+  }
+  if (f.parentThreadId === null) {
+    if (f.spawnedByToolUseId !== null) {
+      throw new DomainError('VALIDATION', 'spawned_by_tool_use_id requires parent_thread_id');
+    }
+    return;
+  }
+  const banka = f.spawnedByToolUseId !== null;
+  const subthread = f.workflowStepPin !== null;
+  if (banka === subthread) {
+    throw new DomainError(
+      'VALIDATION',
+      'a row with parent_thread_id has exactly one of spawned_by_tool_use_id (banka) or workflow_step_pin (workflow sub-thread)',
+    );
+  }
+  if (banka && parentKind === 'workflow') {
+    throw new DomainError('VALIDATION', "a banka (spawned_by_tool_use_id) is a child of a thread_kind='agent' thread");
+  }
+  if (subthread && parentKind === 'agent') {
+    throw new DomainError(
+      'VALIDATION',
+      "a workflow sub-thread (workflow_step_pin) is a child of a thread_kind='workflow' thread",
+    );
+  }
+}
+
+/** The column's JSON, keys in the record's order. */
+function serializeWorkflowRunPin(pin: WorkflowRunPin): string {
+  return JSON.stringify({ runPath: pin.runPath, workflow: pin.workflow, input: pin.input ?? null });
+}
+
+function assertWorkflowRunPin(pin: WorkflowRunPin): void {
+  if (typeof pin.runPath !== 'string' || pin.runPath === '') {
+    throw new DomainError('VALIDATION', 'workflow_run_pin.runPath must be a non-empty path');
+  }
+  if (typeof pin.workflow !== 'string' || pin.workflow === '') {
+    throw new DomainError('VALIDATION', 'workflow_run_pin.workflow must be a non-empty string');
+  }
+}
+
+function parseWorkflowRunPin(raw: string | null): WorkflowRunPin | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (!v || typeof v !== 'object' || typeof v.runPath !== 'string' || typeof v.workflow !== 'string') return null;
+    return { runPath: v.runPath, workflow: v.workflow, input: v.input ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 2.1.89 (dto `chat-thread`): the posture of the value's row; a value outside the code map follows the flag.
+ * M05: a `workflow` thread has no value (NULL) and reads as `tracks` — it has no turns.
+ */
+function planPostureOfValue(raw: string | null): ChatThread['planPosture'] {
+  if (raw === null) return 'tracks';
   const row = rowOfValue(raw);
   return row ? planPostureOf(row) : 'tracks';
 }
@@ -1343,7 +1581,11 @@ function parseWorkflowStepPin(raw: string | null): WorkflowStepPin | null {
   }
 }
 
-function hydrateContextType(raw: string): ChatContextType {
+/**
+ * M05 (`2wvhusb1`): a `workflow` thread's NULL passes through as is — the cast
+ * is wider than the declared type until the thread DTO carries the kind.
+ */
+function hydrateContextType(raw: string | null): ChatContextType {
   return raw as ChatContextType;
 }
 

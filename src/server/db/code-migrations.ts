@@ -12,6 +12,7 @@ import { encrypt } from '../services/agent-credential-crypto.js';
 export const CODE_MIGRATIONS: Readonly<Record<string, (db: Database.Database) => void>> = {
   '062_remote_session_encrypt_access_token': encryptRemoteSessionTokens,
   '064_chat_thread_context_type_no_default': dropChatThreadContextTypeDefault,
+  '067_chat_thread_kind': makeChatThreadContextTypeNullable,
 };
 
 /**
@@ -61,7 +62,47 @@ function dropChatThreadContextTypeDefault(db: Database.Database): void {
   }
   const createNew = withoutDefault.replace(/^CREATE TABLE\s+("?)chat_thread\1/i, 'CREATE TABLE chat_thread_new');
   if (createNew === withoutDefault) throw new Error('[064] unexpected chat_thread definition');
+  rebuildChatThread(db, createNew);
+}
 
+/**
+ * M05 (`2wvhusb1`, database-table `chat-thread`) — rebuild `chat_thread` so
+ * `context_type` is nullable (NULL ⇔ `thread_kind = 'workflow'`, an
+ * application invariant). Runs right after `067_chat_thread_kind.sql`, which
+ * already added `thread_kind`, `workflow_run_pin` and the unique run-path
+ * index, so the stored definition the rebuild starts from carries them.
+ *
+ * Like 064, rebuilt from the table's OWN stored definition (a database reaches
+ * this version with or without the plan cutover's columns), minus the NOT NULL
+ * of `context_type`. Foreign keys (the `parent_thread_id` self-FK with its ON
+ * DELETE CASCADE, `plan_id` where it still exists) and indexes are carried over.
+ */
+function makeChatThreadContextTypeNullable(db: Database.Database): void {
+  const table = db
+    .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'chat_thread'`)
+    .get() as { sql: string } | undefined;
+  if (!table) throw new Error('[067] chat_thread does not exist');
+  const nullable = table.sql.replace(/(\bcontext_type\s+TEXT)\s+NOT\s+NULL\b/i, '$1');
+  if (nullable === table.sql) {
+    if (!/\bcontext_type\s+TEXT\b/i.test(table.sql)) {
+      throw new Error('[067] unexpected chat_thread.context_type definition');
+    }
+    return; // already nullable
+  }
+  // Only the NOT NULL goes: the default is 064's business (a database that
+  // passed 064 has none), so whatever DEFAULT clause is there is carried as is.
+  const createNew = nullable.replace(/^CREATE TABLE\s+("?)chat_thread\1/i, 'CREATE TABLE chat_thread_new');
+  if (createNew === nullable) throw new Error('[067] unexpected chat_thread definition');
+  rebuildChatThread(db, createNew);
+}
+
+/**
+ * The FK-safe rebuild of `chat_thread` (procedure M41) shared by 064 and 067:
+ * create `chat_thread_new` from `createNew`, copy every column, swap the
+ * tables and recreate the indexes recorded in `sqlite_master`. The caller runs
+ * inside `runMigrations`' batch, with `foreign_keys = OFF`.
+ */
+function rebuildChatThread(db: Database.Database, createNew: string): void {
   const indexes = (
     db
       .prepare(`SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'chat_thread' AND sql IS NOT NULL`)

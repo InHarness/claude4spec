@@ -844,6 +844,18 @@ export const isChatRole = (value: unknown): value is ChatRole =>
 export type ChatContextType = 'chat' | 'brief' | 'patch' | 'ask' | 'code_reader' | 'brief_implementation';
 
 /**
+ * M05 (`2wvhusb1`, database-table `chat-thread`, column `thread_kind`) — the
+ * kind of a thread, set once at creation and never changed:
+ * `agent` — a conversation with agent turns (also a banka and a workflow
+ * sub-thread); `workflow` — the progress thread of a workflow run: no turns, no
+ * context type (`context_type` NULL), no parent, no artifact paths, and a
+ * `workflow_run_pin`. Validated in the application, no SQL CHECK; the column
+ * defaults to `agent`.
+ */
+export const THREAD_KINDS = ['agent', 'workflow'] as const;
+export type ThreadKind = (typeof THREAD_KINDS)[number];
+
+/**
  * 2.1.89 (dto `chat-thread`, M53 `fpo8oq66`) — the plan-mode posture of the
  * thread's context-type value, from its registry row: `tracks` follows the
  * thread flag, `pinned` is forced regardless of it, `unavailable` — the value

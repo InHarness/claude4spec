@@ -100,7 +100,7 @@ CREATE TABLE chat_thread (
   plan_id                          INTEGER REFERENCES plan(id) ON DELETE SET NULL,
   last_seen_plan_version           INTEGER,
   last_context_size                INTEGER,
-  context_type                     TEXT NOT NULL,              -- 064: no default; the app writes the registry value
+  context_type                     TEXT,                       -- 064: no default; 067: NULL iff thread_kind = 'workflow'
   brief_path                       TEXT,
   patch_path                       TEXT,
   initial_architecture_config_json TEXT,
@@ -109,7 +109,9 @@ CREATE TABLE chat_thread (
   plan_path                        TEXT,
   consultation                     INTEGER NOT NULL DEFAULT 0, -- 064: 1 = consultation thread (origin, set once)
   implementation_pin               TEXT,                       -- 065: role-thread pin (M65), JSON, set once
-  workflow_step_pin                TEXT                        -- 066: workflow sub-thread step pin (M66), JSON, set once
+  workflow_step_pin                TEXT,                       -- 066: workflow sub-thread step pin (M66), JSON, set once
+  thread_kind                      TEXT NOT NULL DEFAULT 'agent', -- 067: agent | workflow (M05), set once, app-validated
+  workflow_run_pin                 TEXT                        -- 067: workflow thread run pin (M66), JSON, set once; NOT NULL iff workflow
 );
 CREATE TABLE entity_tag (
   entity_type TEXT NOT NULL,
@@ -255,6 +257,8 @@ CREATE INDEX idx_chat_thread_patch_path
   ON chat_thread(patch_path) WHERE patch_path IS NOT NULL;
 CREATE INDEX idx_chat_thread_plan ON chat_thread(plan_id);
 CREATE INDEX idx_chat_thread_plan_path ON chat_thread(plan_path) WHERE plan_path IS NOT NULL;
+CREATE UNIQUE INDEX idx_chat_thread_workflow_run_path
+  ON chat_thread(json_extract(workflow_run_pin, '$.runPath'));
 CREATE INDEX idx_entity_tag_entity   ON entity_tag(entity_type, entity_slug);
 CREATE INDEX idx_entity_tag_tag_slug ON entity_tag(tag_slug);
 CREATE INDEX idx_entity_version_release ON entity_version(release_id);
