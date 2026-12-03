@@ -1104,75 +1104,209 @@ describe('claude4spec launcher — the git binary is required (M01 k0rzeclx)', (
 });
 
 /**
- * 2.1.111 (M01 `uxlvmu4n`) — the container creates the repository before the
- * registration: `docker/init-git.sh`, run by the entrypoint ahead of the
- * registration POST, gives a PROJECT_DIR outside a git work tree its own
- * repository (branch `main`, one initial commit) and leaves one inside a work
- * tree untouched.
+ * 2.1.112 (M01 `uxlvmu4n`, `mcdkzcb6`, `3zqke46q`) — the container starts a
+ * workspace only. `docker/entrypoint.sh` sets a fixed author identity and
+ * `safe.directory` for WORKSPACE_DIR in the container's (global) git config,
+ * then runs the start in WORKSPACE_DIR with `--yes --init-repo`; the rest is
+ * the local rule's. The old `project/.claude4spec/config.json` layout is
+ * refused LEGACY_PROJECT_MOUNT before anything happens.
+ *
+ * No Docker here: the entrypoint runs with bash, a stub `node` first on PATH
+ * records the directory and argv of the start, and the recorded start is then
+ * run in-process (`parseLaunchArgs` + `prepareStart`, what `claude4spec.ts`
+ * runs before listen) with the git configuration the entrypoint wrote.
  */
-describe.skipIf(process.platform === 'win32')('container entrypoint — the repository before the registration (M01 uxlvmu4n)', () => {
+describe.skipIf(process.platform === 'win32')('container entrypoint — the container starts a workspace (M01 uxlvmu4n)', () => {
   const dockerDir = fileURLToPath(new URL('../../docker/', import.meta.url));
-  const initGit = path.join(dockerDir, 'init-git.sh');
+  const entrypoint = path.join(dockerDir, 'entrypoint.sh');
+  const ENV_KEYS = [
+    'HOME',
+    'XDG_CONFIG_HOME',
+    'GIT_CONFIG_GLOBAL',
+    'GIT_CONFIG_NOSYSTEM',
+    'GIT_CEILING_DIRECTORIES',
+    'GIT_AUTHOR_NAME',
+    'GIT_AUTHOR_EMAIL',
+    'GIT_COMMITTER_NAME',
+    'GIT_COMMITTER_EMAIL',
+    'EMAIL',
+  ] as const;
   let tmp: string;
+  let workspaceDir: string;
+  let globalConfig: string;
+  let stubBin: string;
+  let record: string;
+  let registryHome: string;
+  let savedEnv: Record<string, string | undefined>;
 
   beforeEach(() => {
-    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-init-git-')));
+    tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-entrypoint-')));
+    savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+    const home = path.join(tmp, 'home');
+    fs.mkdirSync(home);
+    globalConfig = path.join(home, '.gitconfig');
+    // The container's git configuration, in the temp dir: the entrypoint writes
+    // it, the in-process start reads it. No identity of this machine leaks in.
+    process.env.HOME = home;
+    process.env.XDG_CONFIG_HOME = path.join(home, '.config');
+    process.env.GIT_CONFIG_GLOBAL = globalConfig;
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
+    process.env.GIT_CEILING_DIRECTORIES = tmp;
+    for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL'] as const) {
+      delete process.env[k];
+    }
+    workspaceDir = path.join(tmp, 'workspace');
+    registryHome = path.join(tmp, 'data');
+    record = path.join(tmp, 'start.json');
+    stubBin = path.join(tmp, 'bin');
+    fs.mkdirSync(stubBin);
+    // The stub `node`: records where and with what the start was run.
+    fs.writeFileSync(
+      path.join(stubBin, 'node'),
+      '#!/usr/bin/env bash\nprintf \'%s\\n\' "$PWD" "$@" > "$STUB_START_RECORD"\n',
+      { mode: 0o755 },
+    );
   });
   afterEach(() => {
+    for (const k of ENV_KEYS) {
+      if (savedEnv[k] === undefined) delete process.env[k];
+      else process.env[k] = savedEnv[k];
+    }
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  const env = (projectDir: string): NodeJS.ProcessEnv => ({
-    ...process.env,
-    PROJECT_DIR: projectDir,
-    // The test directory must not see a repository above the temp dir.
-    GIT_CEILING_DIRECTORIES: path.dirname(tmp),
-  });
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
-  const runInitGit = (projectDir: string) =>
-    spawnSync('bash', [initGit], { env: env(projectDir), encoding: 'utf8' });
+  const runEntrypoint = (env: NodeJS.ProcessEnv = {}, args: string[] = []) => {
+    fs.rmSync(record, { force: true });
+    return spawnSync('bash', [entrypoint, ...args], {
+      env: {
+        ...process.env,
+        PATH: `${stubBin}${path.delimiter}${process.env.PATH ?? ''}`,
+        STUB_START_RECORD: record,
+        WORKSPACE_DIR: workspaceDir,
+        PORT: '',
+        PUBLIC_URL: '',
+        REMOTE_API_URL: '',
+        ...env,
+      },
+      encoding: 'utf8',
+    });
+  };
+  /** The recorded start: its directory and the arguments after the CLI path. */
+  const recordedStart = (): { dir: string; bin: string; argv: string[] } => {
+    const lines = fs.readFileSync(record, 'utf8').split('\n');
+    lines.pop(); // the final newline
+    const [dir, bin, ...argv] = lines;
+    return { dir: dir!, bin: bin!, argv };
+  };
+  /** The recorded start, run in-process: the launcher's pre-listen sequence. */
+  const runRecordedStart = () => {
+    const { dir, argv } = recordedStart();
+    return prepareStart(new WorkspaceRegistry(registryHome), parseLaunchArgs(argv, dir));
+  };
+  const safeDirectories = () =>
+    spawnSync('git', ['config', '--global', '--get-all', 'safe.directory'], { encoding: 'utf8' })
+      .stdout.split('\n')
+      .filter((l) => l !== '');
 
-  it('[ac:ac-m01-kontener-zaklada-repo-przed-rejestracja] a PROJECT_DIR outside a repository gets one on branch main with a single initial commit, and keeps it on a re-run', () => {
-    const project = path.join(tmp, 'project');
-    fs.mkdirSync(project);
-    fs.writeFileSync(path.join(project, 'README.md'), 'hello\n');
-
-    const first = runInitGit(project);
-    expect(first.status, first.stderr).toBe(0);
-    expect(fs.existsSync(path.join(project, '.git'))).toBe(true);
-    expect(git(project, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
-    expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('1');
-    expect(git(project, 'remote')).toBe('');
-    expect(git(project, 'ls-files')).toBe('README.md');
-
-    // Idempotent: a restart on an already-provisioned volume adds nothing.
-    const second = runInitGit(project);
-    expect(second.status, second.stderr).toBe(0);
-    expect(git(project, 'rev-list', '--count', 'HEAD')).toBe('1');
-  });
-
-  it('a PROJECT_DIR already inside a repository is left untouched', () => {
-    const host = path.join(tmp, 'host');
-    const project = path.join(host, 'sub');
-    fs.mkdirSync(project, { recursive: true });
-    execFileSync('git', ['init', '-q'], { cwd: host });
-
-    const res = runInitGit(project);
+  it('[ac:ac-kontener-startuje-workspace-dir-jako] [section:mcdkzcb6] the entrypoint runs the start in WORKSPACE_DIR with --yes --init-repo, and that start opens WORKSPACE_DIR as the workspace home', async () => {
+    const res = runEntrypoint({}, ['--workspace', 'ignored']);
     expect(res.status, res.stderr).toBe(0);
-    expect(fs.existsSync(path.join(project, '.git'))).toBe(false);
-    expect(spawnSync('git', ['rev-parse', 'HEAD'], { cwd: host }).status).not.toBe(0); // no commit was made
+    const { dir, bin, argv } = recordedStart();
+    expect(dir).toBe(workspaceDir);
+    expect(bin).toBe('/app/dist/bin/claude4spec.js');
+    // Empty PUBLIC_URL / REMOTE_API_URL pass no flag; PORT empty is 3000; extra
+    // container arguments are not forwarded; no workspace selector is passed.
+    expect(argv).toEqual(['--mode', 'prod', '--port', '3000', '--host', '0.0.0.0', '--no-open', '--yes', '--init-repo']);
+
+    const prepared = await runRecordedStart();
+    expect(prepared.workspace.home).toBe(workspaceDir);
+    expect(prepared.workspace.defaultPort).toBe(3000);
+    expect(fs.existsSync(workspaceFilePath(workspaceDir))).toBe(true);
+    expect(storedEntries(registryHome).map((w) => w.home)).toEqual([workspaceDir]);
   });
 
-  it('the entrypoint runs init-git.sh before the registration request', () => {
-    const entrypoint = fs.readFileSync(path.join(dockerDir, 'entrypoint.sh'), 'utf8');
-    const init = entrypoint.indexOf('init-git.sh"; then');
-    const register = entrypoint.indexOf('/api/workspace/projects`');
-    expect(init).toBeGreaterThan(-1);
-    expect(register).toBeGreaterThan(init);
+  it('[section:mcdkzcb6] PORT, PUBLIC_URL and REMOTE_API_URL become their flags when set', () => {
+    const res = runEntrypoint({ PORT: '4999', PUBLIC_URL: 'https://c4s.example', REMOTE_API_URL: 'https://api.example' });
+    expect(res.status, res.stderr).toBe(0);
+    expect(recordedStart().argv).toEqual([
+      '--mode', 'prod', '--port', '4999', '--host', '0.0.0.0',
+      '--public-url', 'https://c4s.example', '--remote-url', 'https://api.example',
+      '--no-open', '--yes', '--init-repo',
+    ]);
   });
 
-  it('the image trusts a bind-mounted project owned by another uid (safe.directory, system-wide)', () => {
+  it('[ac:ac-kontener-uruchomiony-nad-katalogiem-b] [ac:ac-kontener-zaklada-repozytorium-z-tozsa] a container over a directory without a repository ends its start with a repository in WORKSPACE_DIR, its initial commit by the identity the entrypoint set', async () => {
+    fs.mkdirSync(workspaceDir);
+    fs.writeFileSync(path.join(workspaceDir, 'README.md'), 'hello\n');
+    const res = runEntrypoint();
+    expect(res.status, res.stderr).toBe(0);
+    expect(git(tmp, 'config', '--global', 'user.name')).toBe('claude4spec Docker');
+    expect(git(tmp, 'config', '--global', 'user.email')).toBe('docker@claude4spec.test');
+
+    await runRecordedStart();
+    expect(fs.existsSync(path.join(workspaceDir, '.git'))).toBe(true);
+    expect(git(workspaceDir, 'rev-parse', '--show-toplevel')).toBe(workspaceDir);
+    expect(git(workspaceDir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('main');
+    expect(git(workspaceDir, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(git(workspaceDir, 'log', '-1', '--format=%an <%ae>')).toBe('claude4spec Docker <docker@claude4spec.test>');
+    expect(git(workspaceDir, 'remote')).toBe('');
+  });
+
+  it('[section:uxlvmu4n] the entrypoint trusts WORKSPACE_DIR (safe.directory) once, also over restarts', () => {
+    expect(runEntrypoint().status).toBe(0);
+    expect(runEntrypoint().status).toBe(0);
+    expect(safeDirectories()).toEqual([workspaceDir]);
+  });
+
+  it('[ac:ac-ponowny-start-kontenera-nad-istniejac] a restart of the container over an existing workspace founds nothing', async () => {
+    expect(runEntrypoint().status).toBe(0);
+    const first = await runRecordedStart();
+    const description = fs.readFileSync(workspaceFilePath(workspaceDir), 'utf8');
+    const head = git(workspaceDir, 'rev-parse', 'HEAD');
+
+    expect(runEntrypoint().status).toBe(0);
+    const second = await runRecordedStart();
+    expect(second.workspace.name).toBe(first.workspace.name);
+    expect(second.workspace.home).toBe(workspaceDir);
+    expect(storedEntries(registryHome)).toHaveLength(1);
+    expect(fs.readFileSync(workspaceFilePath(workspaceDir), 'utf8')).toBe(description);
+    expect(git(workspaceDir, 'rev-parse', 'HEAD')).toBe(head);
+    expect(git(workspaceDir, 'rev-list', '--count', 'HEAD')).toBe('1');
+  });
+
+  it('[ac:ac-kontener-ze-starym-ukladem-project-cl] a container with the old project/.claude4spec/config.json layout in WORKSPACE_DIR refuses the start with LEGACY_PROJECT_MOUNT, before anything is configured or created', () => {
+    const legacy = path.join(workspaceDir, 'project', '.claude4spec');
+    fs.mkdirSync(legacy, { recursive: true });
+    fs.writeFileSync(path.join(legacy, 'config.json'), JSON.stringify({ $schemaVersion: 4, name: 'project' }));
+
+    const res = runEntrypoint();
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain('LEGACY_PROJECT_MOUNT');
+    // The migration hint: mount the repository root.
+    expect(res.stderr).toContain('mount the root');
+    expect(fs.existsSync(record)).toBe(false); // no start
+    expect(fs.existsSync(globalConfig)).toBe(false); // no git configuration
+    expect(fs.existsSync(path.join(workspaceDir, '.git'))).toBe(false);
+    expect(fs.existsSync(path.join(workspaceDir, '.claude4spec'))).toBe(false);
+  });
+
+  it('a project/ directory without config.json is not the old layout', () => {
+    fs.mkdirSync(path.join(workspaceDir, 'project'), { recursive: true });
+    expect(runEntrypoint().status).toBe(0);
+    expect(fs.existsSync(record)).toBe(true);
+  });
+
+  it('[section:mcdkzcb6] the image contract: WORKSPACE_DIR defaults to /workspace; PROJECT_DIR, PROJECT_TYPE, init-git.sh and the HTTP registration are gone', () => {
+    const script = fs.readFileSync(entrypoint, 'utf8');
     const dockerfile = fs.readFileSync(path.join(dockerDir, 'Dockerfile'), 'utf8');
-    expect(dockerfile).toMatch(/git config --system --add safe\.directory '\*'/);
+    expect(script).toContain('WORKSPACE_DIR="${WORKSPACE_DIR:-/workspace}"');
+    expect(dockerfile).toMatch(/WORKSPACE_DIR=\/workspace/);
+    for (const text of [script, dockerfile]) {
+      expect(text).not.toMatch(/PROJECT_DIR=|PROJECT_TYPE=/);
+      expect(text).not.toMatch(/init-git\.sh/);
+    }
+    expect(script).not.toContain('/api/workspace/projects');
+    expect(fs.existsSync(path.join(dockerDir, 'init-git.sh'))).toBe(false);
   });
 });

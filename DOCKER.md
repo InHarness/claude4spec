@@ -1,7 +1,14 @@
 # Docker test environment
 
-Runs claude4spec in a container against an isolated fixture project (not your
-local `.claude4spec`/`pages`), for manually testing changes end-to-end.
+Runs claude4spec in a container against an isolated fixture workspace (not
+your local `.claude4spec`/`pages`), for manually testing changes end-to-end.
+
+The container starts a **workspace only**: the root of a repository is
+mounted under `WORKSPACE_DIR` (default `/workspace`), and the entrypoint runs
+the same start as the CLI there, with `--yes --init-repo`. A directory without
+a repository gets one, a repository without a workspace gets one at its root
+(`.claude4spec/workspace.json`); projects are added from the UI or listed in
+that `workspace.json`. The entrypoint registers nothing over HTTP.
 
 ## Build modes
 
@@ -24,8 +31,9 @@ docker/build.sh local      # -> claude4spec-test:local (needs ../agent-adapters,
 ## Running
 
 First, provision the environment's runtime directories (creates them empty
-on first run, or seeds them from `docker/environments/<name>/seed/` if that
-exists — safe to re-run, a no-op once already provisioned):
+on first run, or seeds the workspace from
+`docker/environments/<name>/seed/workspace/` if that exists — safe to re-run,
+a no-op once already provisioned):
 
 ```bash
 docker/setup-env.sh              # env 'default', both registry and local modes
@@ -61,8 +69,11 @@ C4S_ENV=myenv docker compose up app-registry   # a non-default environment
   your local OAuth session is bind-mounted in — see "Using your local Claude
   Code login instead of ANTHROPIC_API_KEY" below.
 - `PORT` — server port (default `3000`).
-- `PROJECT_DIR` — path inside the container for the fixture project
-  (default `/workspace/project`).
+- `WORKSPACE_DIR` — the directory inside the container the start runs in,
+  the home of the workspace (default `/workspace`). Mount the root of a
+  repository there. `PROJECT_DIR` and `PROJECT_TYPE` no longer exist.
+- `PUBLIC_URL` / `REMOTE_API_URL` — passed as `--public-url` /
+  `--remote-url`; unset or empty means the flag is not passed.
 - `C4S_ENV` — selects which `docker/environments/<name>/` runtime to
   bind-mount (default `default`). Only affects `docker compose up`; must
   match the name passed to `docker/setup-env.sh`.
@@ -85,22 +96,28 @@ and inspectable directly on the host:
 
 - `docker/environments/<name>/runtime/<mode>/data` → `/data` (`C4S_HOME`):
   the workspace registry (`workspaces.json`) + per-project SQLite DBs.
-- `docker/environments/<name>/runtime/<mode>/workspace` → `/workspace`:
-  holds the fixture project (`/workspace/project` by default). Deliberately
-  **not** a bind mount of your real repo — the container always gets an
-  independent, disposable project. `<mode>` is `registry` or `local`,
-  matching the two Compose services, so they never share state and can run
-  concurrently.
+- `docker/environments/<name>/runtime/<mode>/workspace` → `/workspace`
+  (`WORKSPACE_DIR`): the root of the fixture workspace's repository.
+  Deliberately **not** a bind mount of your real repo — the container always
+  gets an independent, disposable workspace. `<mode>` is `registry` or
+  `local`, matching the two Compose services, so they never share state and
+  can run concurrently.
 
 Run `docker/setup-env.sh` before first use (see "Running" above) — Compose
 can create empty bind-mount directories on its own but can't seed content
-into them. On first provisioning the project directory is either copied
-from `docker/environments/<name>/seed/project/` (if that exists) or left
-empty; an empty project is bootstrapped automatically on container start
-(empty project, no prompts) exactly as before. Restarting against the same
-runtime directories reuses them instead of re-bootstrapping — bootstrap is
-idempotent, and `setup-env.sh` itself is a no-op once a project directory
-already exists (short of `--reset`).
+into them. On first provisioning the workspace directory is either copied
+from `docker/environments/<name>/seed/workspace/` (if that exists) or left
+empty; the container's start then creates the repository and the workspace
+without prompts. Restarting against the same runtime directories founds
+nothing again, and `setup-env.sh` itself is a no-op once a workspace
+directory already exists (short of `--reset`).
+
+**Old layout.** A `WORKSPACE_DIR` holding `project/.claude4spec/config.json`
+(the former `/workspace/project` mount) is refused at start with
+`LEGACY_PROJECT_MOUNT`, before anything is created. Migrate by mounting the
+root of the project's repository at `/workspace` instead (for a fixture:
+move the content of `seed/project/` or `runtime/<mode>/workspace/project/` up
+one level).
 
 Delete the runtime directory (or run `docker/setup-env.sh <name> --reset`)
 for a fully throwaway run that resets on next start.
@@ -109,9 +126,9 @@ for a fully throwaway run that resets on next start.
 
 To add a second named environment (e.g. `myenv`) alongside `default`:
 
-1. Create `docker/environments/myenv/seed/project/` and, if you want
-   pre-populated fixture content, add `pages/*.md` and/or `.claude4spec/...`
-   under it (already un-ignored for this path — see `.gitignore`). Leave it
+1. Create `docker/environments/myenv/seed/workspace/` and, if you want
+   pre-populated fixture content, put the repository root's content under it
+   (e.g. `.claude4spec/workspace.json` and the projects it lists). Leave it
    empty/absent for a plain bootstrap-from-scratch environment.
 2. `docker/setup-env.sh myenv` to provision `docker/environments/myenv/runtime/`.
 3. `C4S_ENV=myenv docker compose up app-registry` (or `app-local`).
@@ -166,8 +183,7 @@ package's entry in `packages[]` with `status: "loaded"` (not `"failed"` /
 `"incompatible"` / `"skipped"`) and top-level `trust: true` — and
 `http://localhost:3002/api/projects/<id>/_meta/entities` for your type(s)
 under `active`, not `inactive`/`unknown`. `<id>` is deterministic:
-`sha1("/workspace/project")` truncated to 12 hex chars, since `PROJECT_DIR`
-is always that fixed path inside the container.
+the id of the project at `/workspace`, the root of the mounted repository.
 
 Trust is set by `docker/setup-plugin-env.sh` calling `c4s trust-plugins`
 directly against the environment's `/data`-backed registry file, **before**
@@ -250,9 +266,12 @@ production server's boot path entirely (it's a one-off CLI mutation of
 
 ### Caveats
 
-- Don't override `PROJECT_DIR` together with `docker-compose.plugin.yml` —
-  the mount target path is hardcoded to
-  `/workspace/project/.claude4spec/plugins/...`.
+- The flow follows the workspace container: the plugin is mounted at
+  `/workspace/.claude4spec/plugins/...`, `setup-plugin-env.sh` patches
+  `seed/workspace/` and `runtime/<mode>/workspace/` and trusts `/workspace`.
+  A seed in the old layout (`seed/project/` with `.claude4spec/config.json`)
+  is refused by the container with `LEGACY_PROJECT_MOUNT` — move its content
+  to `seed/workspace/`.
 - `docker/setup-plugin-env.sh`'s `config.json` whitelist patch is a no-op on
   a brand-new environment (no `entities` key = all plugin types already
   active by default) — it only matters when reusing/seeding an environment
@@ -279,26 +298,18 @@ production server's boot path entirely (it's a one-off CLI mutation of
 ## Testing Git Sync (M28)
 
 The runtime image includes the `git` binary, which the server requires: a
-start without `git` on `PATH` exits with `GIT_NOT_FOUND` and code 1. A project
-must lie in a git repository, so the entrypoint runs `init-git.sh` before it
-registers `$PROJECT_DIR`: a directory outside a git work tree gets its own
-repository (branch `main`, a local commit identity, one initial commit, no
-remote); a directory already in a repository is left untouched. A host-repo
-subdirectory mounted into the container does not see the host's repository,
-so it gets a nested repository of its own. The container runs as root while a
-bind-mounted project usually belongs to your host uid; git (>= 2.35.2) would
-refuse such a directory as «dubious ownership», so the image sets
-`git config --system safe.directory '*'` — a mounted repository is recognised
-as one and the project is not refused with `PROJECT_NOT_IN_REPO`. Override the
-commit identity with:
-
-```bash
-docker run -e GIT_AUTHOR_NAME="Your Name" -e GIT_AUTHOR_EMAIL="you@example.com" ...
-```
-
-The script is idempotent and can still be run by hand
-(`docker exec <container> init-git.sh`). No remote is configured, so
-push-sync will correctly report no upstream.
+start without `git` on `PATH` exits with `GIT_NOT_FOUND` and code 1. Before
+the start, the entrypoint sets a fixed author identity (`claude4spec Docker
+<docker@claude4spec.test>`) and `safe.directory` for `WORKSPACE_DIR` in the
+container's global git configuration: the container runs as root while a
+bind-mounted directory usually belongs to your host uid, which git
+(>= 2.35.2) would refuse as «dubious ownership». The start itself, with
+`--init-repo`, gives a `WORKSPACE_DIR` without a repository its own one
+(branch `main`, one initial commit with an empty tree, no remote); a
+repository is left untouched. A host-repo subdirectory mounted at
+`/workspace` does not see the host's `.git`, so it gets a separate repository
+of its own, and the app's commits go there. No remote is configured, so
+push-sync will correctly report no upstream. `init-git.sh` no longer exists.
 
 ## Using your local Claude Code login instead of ANTHROPIC_API_KEY
 
@@ -379,8 +390,8 @@ docker compose -f docker-compose.yml -f docker-compose.plugin.yml down
   is what makes the `docker-compose.creds.yml` credential mount work
   unmodified (see "Using your local Claude Code login" above).
 - `git` is installed in the runtime image (needed by `GitService` at
-  runtime) — see "Testing Git Sync" above for initializing a repo in the
-  fixture project.
+  runtime) — see "Testing Git Sync" above for how the start creates the
+  repository of the fixture workspace.
 - `registry` mode rewrites `package.json`'s two `file:` deps to npm semver
   ranges (`--build-arg AGENT_ADAPTERS_VERSION=...` /
   `AGENT_CHAT_VERSION=...` to override) and deliberately drops

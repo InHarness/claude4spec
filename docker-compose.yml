@@ -1,3 +1,8 @@
+# The container starts a workspace (M01 `uxlvmu4n`): the runtime `workspace`
+# directory is mounted at /workspace (WORKSPACE_DIR), the root of the
+# workspace's repository — never a `project/` subdirectory, which the
+# entrypoint refuses as LEGACY_PROJECT_MOUNT. Provision it with
+# `docker/setup-env.sh` first.
 services:
   # Registry mode — @inharness-ai/agent-adapters and @inharness-ai/agent-chat
   # come from npm, matching a real release.

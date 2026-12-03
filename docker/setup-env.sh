@@ -9,8 +9,13 @@ set -euo pipefail
 # `docker compose up` — Compose can auto-create empty bind-mount dirs but
 # can't seed content into them.
 #
-# Safe to re-run: a project directory that already exists is left alone
-# (the container's own bootstrap handles per-file idempotency from there).
+# The container starts a workspace (M01 `uxlvmu4n`): the runtime `workspace`
+# directory is mounted as WORKSPACE_DIR, the root of the workspace's
+# repository. It is seeded from docker/environments/<env-name>/seed/workspace/
+# when that exists, or left empty: the container's start creates the
+# repository and the workspace itself (`--yes --init-repo`).
+#
+# Safe to re-run: a workspace directory that already exists is left alone.
 # --reset wipes and reseeds both modes for the given environment.
 
 ENV_NAME="default"
@@ -47,12 +52,17 @@ ensure_env_default AGENT_ADAPTERS_DIR "$SIBLINGS_DIR/agent-adapters"
 ensure_env_default AGENT_CHAT_DIR "$SIBLINGS_DIR/agent-chat"
 
 ENV_DIR="docker/environments/$ENV_NAME"
-SEED_PROJECT="$ENV_DIR/seed/project"
+SEED_WORKSPACE="$ENV_DIR/seed/workspace"
+
+# The old seed layout would be mounted as WORKSPACE_DIR/project and refused by
+# the container with LEGACY_PROJECT_MOUNT — say so here instead.
+if [ -d "$ENV_DIR/seed/project" ]; then
+  echo "WARNING: $ENV_DIR/seed/project is the old layout — move the repository root's content to $SEED_WORKSPACE" >&2
+fi
 
 for MODE in registry local; do
   WORKSPACE_DIR="$ENV_DIR/runtime/$MODE/workspace"
   DATA_DIR="$ENV_DIR/runtime/$MODE/data"
-  PROJECT_DIR="$WORKSPACE_DIR/project"
 
   if [ "$RESET" = "1" ]; then
     echo "[$MODE] --reset: wiping runtime state for env '$ENV_NAME'"
@@ -61,15 +71,15 @@ for MODE in registry local; do
 
   mkdir -p "$DATA_DIR"
 
-  if [ -d "$PROJECT_DIR" ]; then
-    echo "[$MODE] workspace/project already provisioned — leaving as-is"
-  elif [ -d "$SEED_PROJECT" ]; then
-    echo "[$MODE] seeding workspace/project from $SEED_PROJECT"
-    mkdir -p "$WORKSPACE_DIR"
-    cp -R "$SEED_PROJECT" "$PROJECT_DIR"
+  if [ -d "$WORKSPACE_DIR" ]; then
+    echo "[$MODE] workspace already provisioned — leaving as-is"
+  elif [ -d "$SEED_WORKSPACE" ]; then
+    echo "[$MODE] seeding workspace from $SEED_WORKSPACE"
+    mkdir -p "$(dirname "$WORKSPACE_DIR")"
+    cp -R "$SEED_WORKSPACE" "$WORKSPACE_DIR"
   else
-    echo "[$MODE] no seed at $SEED_PROJECT — creating empty workspace/project"
-    mkdir -p "$PROJECT_DIR"
+    echo "[$MODE] no seed at $SEED_WORKSPACE — creating an empty workspace directory"
+    mkdir -p "$WORKSPACE_DIR"
   fi
 done
 

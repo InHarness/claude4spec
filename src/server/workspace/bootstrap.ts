@@ -419,7 +419,7 @@ export function backgroundBuild<T>(
  * and the context build.
  */
 export interface ActivationInputs {
-  /** The type given from outside — the new-project path or `PROJECT_TYPE`; absent = none. */
+  /** The type given from outside — the new-project path of the UI; absent = none. */
   inputType?: string;
   /** The copy in the workspace record (`null` = record without the field); `undefined` = no record yet. */
   copyType?: string | null;

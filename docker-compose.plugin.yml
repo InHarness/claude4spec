@@ -9,7 +9,8 @@
 #
 # Mounts a plugin author's built package (package.json + dist/ at PLUGIN_ROOT
 # — NOT node_modules, see "Plugin smoke-testing" in DOCKER.md) read-only into
-# the seeded project's `.claude4spec/plugins/<PLUGIN_MOUNT_NAME>/` overlay dir
+# the workspace's `.claude4spec/plugins/<PLUGIN_MOUNT_NAME>/` overlay dir
+# (WORKSPACE_DIR, /workspace, is the root of the mounted repository)
 # — the same directory the overlay loader (src/server/core/plugin-host/
 # overlay-loader.ts) reads from a real, committed project. Trust is set
 # separately, out-of-band, by `docker/setup-plugin-env.sh` calling
@@ -22,8 +23,8 @@
 services:
   app-registry:
     volumes:
-      - ${PLUGIN_ROOT:?Set PLUGIN_ROOT to the plugin package dir (package.json + dist/)}:/workspace/project/.claude4spec/plugins/${PLUGIN_MOUNT_NAME:-plugin}:ro
+      - ${PLUGIN_ROOT:?Set PLUGIN_ROOT to the plugin package dir (package.json + dist/)}:/workspace/.claude4spec/plugins/${PLUGIN_MOUNT_NAME:-plugin}:ro
 
   app-local:
     volumes:
-      - ${PLUGIN_ROOT:?Set PLUGIN_ROOT to the plugin package dir (package.json + dist/)}:/workspace/project/.claude4spec/plugins/${PLUGIN_MOUNT_NAME:-plugin}:ro
+      - ${PLUGIN_ROOT:?Set PLUGIN_ROOT to the plugin package dir (package.json + dist/)}:/workspace/.claude4spec/plugins/${PLUGIN_MOUNT_NAME:-plugin}:ro

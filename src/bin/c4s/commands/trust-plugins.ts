@@ -14,8 +14,8 @@ import type { CliCommandContribution } from '../registry.js';
  * server's own registration so the project record exists (idempotently) with
  * trust already set, and the server later reuses that SAME record.
  *
- *   c4s trust-plugins --cwd /workspace/project true
- *   c4s trust-plugins --cwd /workspace/project --port 3000 --mode prod true
+ *   c4s trust-plugins --cwd /workspace true
+ *   c4s trust-plugins --cwd /workspace --port 3000 --mode prod true
  *
  * 2.1.58 (M31 `m31cli01`): a `--cwd` that is a project of a workspace with a
  * home directory takes that workspace and the id its committed

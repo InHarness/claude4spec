@@ -6,16 +6,21 @@ set -euo pipefail
 # Wraps docker/setup-env.sh for the Docker plugin smoke-test flow (see
 # c4s-plugin-scaffold's docker/plugin-smoke.sh, the only intended caller):
 #   1. Delegates provisioning of docker/environments/<env>/... to setup-env.sh.
-#   2. Idempotently widens the seeded/runtime project's .claude4spec/config.json
-#      `entities` whitelist to include the plugin's contributed type(s) — a
-#      no-op when the key is absent (absent = all types already active, see
-#      src/server/config.ts's doc comment on `entities`).
-#   3. Sets trustProjectPlugins=true for the project BEFORE any container
+#   2. Idempotently widens the seeded/runtime workspace's
+#      .claude4spec/config.json `entities` whitelist to include the plugin's
+#      contributed type(s) — a no-op when the key is absent (absent = all
+#      types already active, see src/server/config.ts's doc comment on
+#      `entities`). The container starts a workspace (M01 `uxlvmu4n`): the
+#      runtime `workspace` directory is mounted as WORKSPACE_DIR (/workspace),
+#      the root of the repository, so its config.json sits directly under it
+#      — never under a `project/` subdirectory, which the container refuses
+#      with LEGACY_PROJECT_MOUNT.
+#   3. Sets trustProjectPlugins=true for /workspace BEFORE any container
 #      starts, via `c4s trust-plugins` run directly against the runtime data
 #      dir docker-compose.yml mounts as /data — see
 #      src/bin/c4s/commands/trust-plugins.ts. Running this OUTSIDE the
-#      container, before `docker compose up`, means the server's own
-#      boot-time registerProject() finds trust already persisted, with no
+#      container, before `docker compose up`, means the trust is already
+#      persisted when the container's start opens the workspace, with no
 #      dependency on whether a live server would pick up a late trust flip.
 #
 # Must run BEFORE:
@@ -53,7 +58,7 @@ else
 fi
 
 ENV_DIR="$REPO_ROOT/docker/environments/$ENV_NAME"
-SEED_CONFIG="$ENV_DIR/seed/project/.claude4spec/config.json"
+SEED_CONFIG="$ENV_DIR/seed/workspace/.claude4spec/config.json"
 
 patch_config() {
   local config_file="$1"
@@ -77,25 +82,25 @@ patch_config() {
 }
 
 for MODE in registry local; do
-  RUNTIME_PROJECT="$ENV_DIR/runtime/$MODE/workspace/project"
-  if [ -d "$RUNTIME_PROJECT" ]; then
-    patch_config "$RUNTIME_PROJECT/.claude4spec/config.json"
+  RUNTIME_WORKSPACE="$ENV_DIR/runtime/$MODE/workspace"
+  if [ -f "$RUNTIME_WORKSPACE/.claude4spec/config.json" ]; then
+    patch_config "$RUNTIME_WORKSPACE/.claude4spec/config.json"
   fi
 done
 if [ -f "$SEED_CONFIG" ]; then
   patch_config "$SEED_CONFIG"
 fi
 
-# Trust, before any container starts. --port/--mode must match
-# docker/entrypoint.sh's own `--port "$PORT"` (always 3000 INSIDE the
-# container regardless of PORT_HOST — see docker-compose.yml's port mapping)
-# and `--mode prod`, so `c4s trust-plugins` resolves the exact same workspace
-# the server's own `registry.selectOrCreate({ port, mode })` will resolve at
-# boot. Done for both modes so `app-local` works too.
+# Trust, before any container starts. --cwd is WORKSPACE_DIR as the container
+# sees it (/workspace, the root of the mounted repository — docker/entrypoint.sh
+# starts the process there). --port/--mode match the entrypoint's own
+# `--port "$PORT"` (always 3000 INSIDE the container regardless of PORT_HOST —
+# see docker-compose.yml's port mapping) and `--mode prod`. Done for both
+# modes so `app-local` works too.
 for MODE in registry local; do
   DATA_DIR="$ENV_DIR/runtime/$MODE/data"
   mkdir -p "$DATA_DIR"
-  C4S_HOME="$DATA_DIR" node "$CLI" trust-plugins --cwd /workspace/project --port 3000 --mode prod true
+  C4S_HOME="$DATA_DIR" node "$CLI" trust-plugins --cwd /workspace --port 3000 --mode prod true
 done
 
 echo "Plugin smoke-test env '$ENV_NAME' ready — trusted, entity types: $ENTITY_TYPES"

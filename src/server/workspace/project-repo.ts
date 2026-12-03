@@ -57,9 +57,9 @@ export function isInsideWorktreeSync(dir: string): boolean {
  *
  * ASSUMPTION — a directory that does not exist on this machine is not judged:
  * `c4s trust-plugins` writes the record ahead of a directory that only appears
- * later (`docker/setup-plugin-env.sh` names the container path
- * `/workspace/project` from the host, and the container's entrypoint creates
- * the repository before the server registers it). Where it will lie is not
+ * later (`docker/setup-plugin-env.sh` names the container path `/workspace`
+ * from the host, and the container's start creates the repository there with
+ * `--yes --init-repo`). Where it will lie is not
  * known yet; the activation (M01) checks the repository once it exists.
  */
 export function assertProjectInRepoSync(dir: string): void {

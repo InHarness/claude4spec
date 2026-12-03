@@ -52,7 +52,7 @@ export function readFileProjectType(cwd: string): string | undefined {
 export interface ResolveProjectTypeInput {
   /** The type in `config.json` (absent key = `spec`); `undefined` = no file. */
   fileType: string | undefined;
-  /** The type given from outside (the new-project path, `PROJECT_TYPE`); absent = none. */
+  /** The type given from outside (the new-project path of the UI); absent = none. */
   inputType?: string;
   /** The copy in the workspace record (absent field = `spec`); `undefined` = no record yet. */
   copyType?: string | null;

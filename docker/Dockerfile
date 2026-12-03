@@ -128,15 +128,13 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     && rm -rf /var/lib/apt/lists/*
-# 2.1.111 (M01 `uxlvmu4n`): a project must lie in a git repository. The
-# container runs as root, and a project bind-mounted from the host belongs to
-# another uid — git >= 2.35.2 would refuse it as «dubious ownership», so
-# init-git.sh would die and the server's repository check would read it as
-# PROJECT_NOT_IN_REPO. The container trusts every directory it is given.
-RUN git config --system --add safe.directory '*'
+# 2.1.112 (M01 `uxlvmu4n`): the container starts a workspace — the root of a
+# repository mounted under WORKSPACE_DIR. The git author identity and
+# `safe.directory` for WORKSPACE_DIR are set by the entrypoint at start, not
+# here: WORKSPACE_DIR is known only then.
 ENV NODE_ENV=production \
     C4S_HOME=/data \
-    PROJECT_DIR=/workspace/project \
+    WORKSPACE_DIR=/workspace \
     PORT=3000
 
 COPY --from=build /app/package.json /app/package-lock.json ./
@@ -147,14 +145,13 @@ COPY --from=build /app/node_modules ./node_modules
 # plugins/<name>/dist/. Narrowing this copy drops envelopes silently.
 COPY --from=build /app/dist ./dist
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
-COPY docker/init-git.sh /usr/local/bin/init-git.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/init-git.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
 
 VOLUME ["/data", "/workspace"]
 EXPOSE 3000
 # 2.1.63 (M01 `uxlvmu4n`): the entrypoint is the only way to start the image.
 # A start is configured through PORT, PUBLIC_URL, REMOTE_API_URL and
-# PROJECT_DIR (the contract is documented in docker/entrypoint.sh) — never by
+# WORKSPACE_DIR (the contract is documented in docker/entrypoint.sh) — never by
 # overriding the entrypoint, and there is no CMD carrying start flags.
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
