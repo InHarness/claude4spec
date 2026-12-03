@@ -1,5 +1,5 @@
 import type { ParsedArgs } from './args.js';
-import type { CliErrorCode } from './errors.js';
+import { CliError, type CliErrorCode } from './errors.js';
 
 /**
  * L14 — CLI Commands. Each command a module contributes to the `c4s` bin
@@ -34,6 +34,20 @@ import type { CliErrorCode } from './errors.js';
  *                           selectors do not apply. From the M11 runtime it inherits
  *                           only the error envelope, `codeToExit` and the output
  *                           formats.
+ *   - `home-write`        — server-free write under a workspace HOME directory named
+ *                           by the command's OWN flag (M11 `e6zl4ble`): the home's
+ *                           `workspace.json`, the machine registry and the slots.
+ *                           No server, no health-check, no project/workspace
+ *                           resolution — so the shared `--project` / `--workspace` /
+ *                           `--server` selectors are REFUSED by the dispatcher
+ *                           (`INVALID_ARGS`, before the handler runs) rather than
+ *                           silently ignored: the command addresses the home it is
+ *                           told to, never one a selector would pick. Like
+ *                           `scaffold`, it inherits from the M11 runtime only the
+ *                           error envelope, `codeToExit` and the output formats.
+ *                           The claim that the CLI reads locally only the marker,
+ *                           the registry and `workspace.json` holds for the
+ *                           DELEGATING commands; a `home-write` command is outside it.
  *
  * ## `readonly-reader` is gone (0.2.13, item 23)
  *
@@ -83,10 +97,46 @@ export const SERVER_DELEGATING_CODES: readonly CliErrorCode[] = [
   'ABORTED',
 ];
 
+/** The closed set of execution modes (L14 `mode` enum). */
+export type CliExecutionMode =
+  | 'server-delegating'
+  | 'fs-scoped'
+  | 'registry-write'
+  | 'registry-read'
+  | 'scaffold'
+  | 'home-write';
+
+/**
+ * The shared selectors a `home-write` command does not take. They resolve a
+ * project / workspace / server, and a `home-write` command resolves none: its
+ * target is the home directory its own flag names.
+ */
+export const HOME_WRITE_REFUSED_SELECTORS: readonly string[] = ['project', 'workspace', 'server'];
+
+/**
+ * M11 `m11dserv` — the dispatcher's mode branch, run before the handler. For
+ * `home-write` it refuses the shared selectors LOCALLY with `INVALID_ARGS`;
+ * nothing is resolved and no server is addressed, whatever the outcome. Every
+ * other mode passes through unchanged (its handler owns its own resolution).
+ */
+export function assertExecutionModeSelectors(
+  args: ParsedArgs,
+  command: Pick<CliCommandContribution, 'name' | 'executionMode'>,
+): void {
+  if (command.executionMode !== 'home-write') return;
+  const offending = HOME_WRITE_REFUSED_SELECTORS.filter((f) => args.flags.has(f));
+  if (offending.length === 0) return;
+  throw new CliError(
+    'INVALID_ARGS',
+    `${command.name}: ${offending.map((f) => `--${f}`).join(', ')} ${offending.length > 1 ? 'are' : 'is'} not accepted — a home-write command resolves no project, workspace or server; it writes under the home its own flag names`,
+    `drop ${offending.map((f) => `--${f}`).join(', ')}; run \`c4s --help\` for the command's own flags`,
+  );
+}
+
 export interface CliCommandContribution {
   /** Command name as typed on the CLI, e.g. `find-references`. */
   name: string;
-  executionMode: 'server-delegating' | 'fs-scoped' | 'registry-write' | 'registry-read' | 'scaffold';
+  executionMode: CliExecutionMode;
   /**
    * The catalog operation this command RENDERS, when it renders one.
    *
@@ -99,7 +149,7 @@ export interface CliCommandContribution {
    * XML-tag commands front the same one). See
    * `validateCommandContributions` below.
    *
-   * Absent means "renders no catalog operation" — the agent flow, and the three
+   * Absent means "renders no catalog operation" — the agent flow, and the
    * server-free modes.
    */
   operation?: string;
@@ -175,6 +225,14 @@ export function validateCommandContributions(
 ): string[] {
   const problems: string[] = [];
   for (const c of commands) {
+    if (c.executionMode === 'home-write') {
+      const selectors = c.flags.filter((f) => HOME_WRITE_REFUSED_SELECTORS.includes(f));
+      if (selectors.length > 0) {
+        problems.push(
+          `${c.name}: mode 'home-write' declares the shared selector flag${selectors.length > 1 ? 's' : ''} ${selectors.map((f) => `--${f}`).join(', ')} — a home-write command names its home with its own flag and takes no --project/--workspace/--server`,
+        );
+      }
+    }
     if (c.operation !== undefined) {
       if (!isCatalogOperation(c.operation)) {
         problems.push(`${c.name}: declares operation '${c.operation}', which is not in the catalog`);

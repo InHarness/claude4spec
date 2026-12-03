@@ -6,7 +6,7 @@ import { readPackageVersion } from './c4s/package-version.js';
 import { assertFlagValues, assertKnownFlags, parseArgs } from './c4s/args.js';
 import { CliError, codeToExit } from './c4s/errors.js';
 import { runWithStreamDiscipline } from './c4s/streams.js';
-import type { CliCommandContribution } from './c4s/registry.js';
+import { assertExecutionModeSelectors, type CliCommandContribution } from './c4s/registry.js';
 import { inlineMentionCommand } from './c4s/commands/inline-mention.js';
 import { singleElementCommand } from './c4s/commands/single-element.js';
 import { elementListCommand } from './c4s/commands/element-list.js';
@@ -381,6 +381,8 @@ Server required — for every step:
   An unreadable workspace.json of a registered home → WORKSPACE_FILE_INVALID.
 
 Global flags:
+  (home-write commands — they write under the home their own flag names — refuse
+   --project, --workspace and --server with INVALID_ARGS)
   --project <id>          the project's registry id (default: walk up from cwd to the nearest project)
   --workspace <name>      pick the workspace when the id / directory is registered in more than one
   --server <url>          server address override (remote server or non-default port); requires --project <id>
@@ -415,6 +417,11 @@ async function main(): Promise<void> {
   // 2.1.53 — and so is a flag the command does not have.
   assertKnownFlags(args, command);
   assertFlagValues(args);
+  // M11 `m11dserv` — the `home-write` branch: the shared --project/--workspace/
+  // --server selectors are refused here, and nothing is resolved and no server is
+  // health-checked on its behalf — the handler writes under the home its own flag
+  // names. Every other mode passes through to its handler unchanged.
+  assertExecutionModeSelectors(args, command);
   return command.handler(args);
 }
 

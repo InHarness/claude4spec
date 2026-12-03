@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { validateCommandContributions, type CliCommandContribution } from './registry.js';
+import {
+  assertExecutionModeSelectors,
+  validateCommandContributions,
+  type CliCommandContribution,
+} from './registry.js';
+import { assertKnownFlags, parseArgs } from './args.js';
+import { CliError } from './errors.js';
 
 /**
  * Item 26 — the contribution invariant.
@@ -41,7 +47,7 @@ describe('validateCommandContributions', () => {
   });
 
   it('refuses a catalog operation rendered in any other mode', () => {
-    for (const executionMode of ['fs-scoped', 'registry-write', 'registry-read', 'scaffold'] as const) {
+    for (const executionMode of ['fs-scoped', 'registry-write', 'registry-read', 'scaffold', 'home-write'] as const) {
       const problems = validateCommandContributions(
         [contribution({ name: 'catalog', operation: 'overview', executionMode })],
         isCatalogOperation,
@@ -79,8 +85,8 @@ describe('validateCommandContributions', () => {
     expect(validateCommandContributions([contribution({ name: 'ask' })], isCatalogOperation)).toHaveLength(1);
   });
 
-  it('says nothing about the three server-free modes', () => {
-    for (const executionMode of ['fs-scoped', 'registry-write', 'registry-read', 'scaffold'] as const) {
+  it('says nothing about the server-free modes', () => {
+    for (const executionMode of ['fs-scoped', 'registry-write', 'registry-read', 'scaffold', 'home-write'] as const) {
       expect(
         validateCommandContributions([contribution({ name: 'local', executionMode })], isCatalogOperation),
       ).toEqual([]);
@@ -97,6 +103,93 @@ describe('validateCommandContributions', () => {
       isCatalogOperation,
     );
     expect(problems).toHaveLength(3);
+  });
+
+  it('refuses a home-write command that declares a shared selector among its own flags', () => {
+    const problems = validateCommandContributions(
+      [contribution({ name: 'home-cmd', executionMode: 'home-write', flags: ['home', 'project', 'server'] })],
+      isCatalogOperation,
+    );
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('home-write');
+    expect(problems[0]).toContain('--project');
+    expect(problems[0]).toContain('--server');
+    expect(
+      validateCommandContributions(
+        [contribution({ name: 'home-cmd', executionMode: 'home-write', flags: ['home'] })],
+        isCatalogOperation,
+      ),
+    ).toEqual([]);
+  });
+});
+
+/**
+ * M11 `e6zl4ble` / `m11dserv` — the dispatcher's `home-write` branch. The bin
+ * runs, in order, `assertKnownFlags`, `assertFlagValues`, then
+ * `assertExecutionModeSelectors`, and only then the handler; these tests drive
+ * that same sequence over a synthetic contribution whose handler records
+ * whether it ran.
+ */
+describe('the home-write execution mode at the dispatcher', () => {
+  const homeCommand = (calls: string[]): CliCommandContribution =>
+    contribution({
+      name: 'home-cmd',
+      executionMode: 'home-write',
+      flags: ['home'],
+      handler: async () => {
+        calls.push('handler');
+      },
+    });
+
+  const dispatch = async (argv: string[], command: CliCommandContribution): Promise<void> => {
+    const args = parseArgs(argv);
+    assertKnownFlags(args, command);
+    assertExecutionModeSelectors(args, command);
+    await command.handler(args);
+  };
+
+  it('[section:m11dserv] runs the handler with only its own flag — no selector, no resolution', async () => {
+    const calls: string[] = [];
+    await dispatch(['home-cmd', '--home', '/tmp/h', '--format', 'text'], homeCommand(calls));
+    expect(calls).toEqual(['handler']);
+  });
+
+  for (const selector of ['project', 'workspace', 'server'] as const) {
+    it(`[section:m11dserv] refuses --${selector} with INVALID_ARGS before the handler runs`, async () => {
+      const calls: string[] = [];
+      const run = dispatch(['home-cmd', '--home', '/tmp/h', `--${selector}`, 'x'], homeCommand(calls));
+      await expect(run).rejects.toBeInstanceOf(CliError);
+      await expect(run).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+      await expect(run).rejects.toThrow(`--${selector}`);
+      expect(calls).toEqual([]);
+    });
+  }
+
+  it('names every offending selector at once', () => {
+    const args = parseArgs(['home-cmd', '--project', 'p', '--workspace', 'w', '--server', 'http://x']);
+    expect(() => assertExecutionModeSelectors(args, { name: 'home-cmd', executionMode: 'home-write' })).toThrow(
+      /--project, --workspace, --server are not accepted/,
+    );
+  });
+
+  it('leaves the selectors to every other mode', () => {
+    const args = parseArgs(['cmd', '--project', 'p', '--workspace', 'w', '--server', 'http://x']);
+    for (const executionMode of ['server-delegating', 'fs-scoped', 'registry-write', 'registry-read', 'scaffold'] as const) {
+      expect(() => assertExecutionModeSelectors(args, { name: 'cmd', executionMode })).not.toThrow();
+    }
+  });
+
+  it('the bin calls the mode branch after the flag checks and before the handler', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'c4s.ts'), 'utf8');
+    const known = src.indexOf('assertKnownFlags(args, command);');
+    const mode = src.indexOf('assertExecutionModeSelectors(args, command);');
+    const handler = src.indexOf('return command.handler(args);');
+    expect(known).toBeGreaterThan(-1);
+    expect(mode).toBeGreaterThan(known);
+    expect(handler).toBeGreaterThan(mode);
   });
 });
 
