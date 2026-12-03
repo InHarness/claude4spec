@@ -11,7 +11,8 @@ import {
 } from '../../interaction-rules.js';
 import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS_BY_ROLE, IMPLEMENTATION_TOOLS_SERVER } from '../../../mcp/implementation-tools.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
-import { IMPLEMENTATION_ROLES, type ImplementationPin, type ImplementationRole } from '../../../../shared/implementations.js';
+import { IMPLEMENTATION_ROLES, type ImplementationRole } from '../../../../shared/implementations.js';
+import type { WorkflowStepPin } from '../../../../shared/workflow-runs.js';
 import { BRIEF_IMPLEMENTATION_COMPOSITION, BRIEF_IMPLEMENTATION_SKILL_SLUG } from './brief-implementation.js';
 import { DEFAULT_COMPOSITION } from './default.js';
 
@@ -22,21 +23,23 @@ import { DEFAULT_COMPOSITION } from './default.js';
  * System Prompt Contribution, first posture) is these two contributions.
  * 2.1.106 (unit u9): the role-dependent write rule, the new tools in the line,
  * and no path scope or filesystem-access block for any role.
+ * 2.1.115 (M65 `u8q0d4zj`): a role is a sub-thread pinned by the engine's step
+ * pin; the server keeps get_dependencies, get_brief and the code changes.
  */
 
-/** `szablon-interaction-context-brief-implementation`, the record's `code` verbatim (2.1.109). */
-const SNIPPET_RULES = "You are the {role} of ONE step of a brief implementation run by c4s. The implementation loop, not you, decides what happens next, writes the implementation file and commits.\n\nYour step:\n  - Start with load_skill_file(\"brief-implementation\", \"modes/{role}.md\") and follow it.\n  - Read what your step is about with the implementation-tools listed in <tooling>; you never pass paths or ids, the pin of this thread decides them.\n  - Read the specification only where your unit's `read` points.\n  - {role_check_rule, by the role of the pin: builder → \"Findings from: check are the output of a check command for you to fix, also when the error was already there at the base.\"; verifier → \"A fix of a check error outside the unit's goal is not a deviation from the goal.\"; planner, reviewer → no line}\n\nYour result:\n  - End the turn by calling submit_result exactly once with your role's result. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed step.\n\nTurn invariant:\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.\n  - {role_write_rule, by the role of the pin: builder → \"Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need.\"; planner, verifier, reviewer → \"You change no file.\"}\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
+/** `szablon-interaction-context-brief-implementation`, the record's `code` verbatim (2.1.115). */
+const SNIPPET_RULES = "You are the {role} of ONE step of the brief-implementation workflow run by c4s. The workflow engine, not you, decides what happens next, writes the run file and commits.\n\nYour step:\n  - Start with load_skill_file(\"brief-implementation\", \"modes/{role}.md\") and follow it.\n  - Read what your step is about with the workflow-tools and implementation-tools listed in <tooling>; you never pass paths or ids, the step pin of this thread decides them.\n  - Read the specification only where your unit's `read` points.\n  - {role_check_rule, by the role of the step pin: builder → \"Findings from: check are the output of a check command for you to fix, also when the error was already there at the base.\"; verifier → \"A fix of a check error outside the unit's goal is not a deviation from the goal.\"; planner, reviewer → no line}\n\nYour result:\n  - End the turn by calling submit_result exactly once with your role's result. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed step.\n\nTurn invariant:\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - {role_write_rule, by the role of the step pin: builder → \"Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need.\"; planner, verifier, reviewer → \"You change no file.\"}\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
 
-/** `szablon-tooling-implementation-tools`, the record's `code` verbatim (2.1.106). */
-const SNIPPET_TOOLING = "  <mcp name=\"implementation-tools\">{tool names the role mounts, from: get_my_unit, get_dependencies, get_implementation_overview, get_unit_diff, get_brief, validate_plan, submit_result, write_code_file, smart_replace, move_code_file, delete_code_file}</mcp>";
+/** `szablon-tooling-implementation-tools`, the record's `code` verbatim (2.1.115). */
+const SNIPPET_TOOLING = "  <mcp name=\"implementation-tools\">{tool names the role mounts, from: get_dependencies, get_brief, write_code_file, smart_replace, move_code_file, delete_code_file}</mcp>";
 
 /** The slot of the role write rule in the snippet, and its two variants, verbatim. */
-const WRITE_RULE_SLOT = /\{role_write_rule, by the role of the pin: [^\n]*\}/.exec(SNIPPET_RULES)![0];
+const WRITE_RULE_SLOT = /\{role_write_rule, by the role of the step pin: [^\n]*\}/.exec(SNIPPET_RULES)![0];
 const BUILDER_RULE = /builder → "([^"]+)"/.exec(WRITE_RULE_SLOT)![1]!;
 const OTHER_ROLES_RULE = /planner, verifier, reviewer → "([^"]+)"/.exec(WRITE_RULE_SLOT)![1]!;
 
 /** The slot of the role check rule (2.1.109) and its variants, verbatim; planner and reviewer have no line. */
-const CHECK_RULE_SLOT = /\{role_check_rule, by the role of the pin: [^\n]*\}/.exec(SNIPPET_RULES)![0];
+const CHECK_RULE_SLOT = /\{role_check_rule, by the role of the step pin: [^\n]*\}/.exec(SNIPPET_RULES)![0];
 const BUILDER_CHECK_RULE = /builder → "([^"]+)"/.exec(CHECK_RULE_SLOT)![1]!;
 const VERIFIER_CHECK_RULE = /verifier → "([^"]+)"/.exec(CHECK_RULE_SLOT)![1]!;
 
@@ -53,10 +56,10 @@ const TEMPLATE_TOOLS = /\{tool names the role mounts, from: ([^}]+)\}/.exec(SNIP
 
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
 
-const pinOf = (role: ImplementationRole): ImplementationPin => ({
-  implementationPath: 'v1-to-v2.json',
+const pinOf = (role: ImplementationRole): WorkflowStepPin => ({
+  runPath: 'v1-to-v2.json',
   role,
-  ...(role === 'planner' ? {} : { unitId: 'u1' }),
+  ...(role === 'planner' ? {} : { stepId: 'u1' }),
 });
 
 function implementationToolsEntry(role: ImplementationRole) {
@@ -64,9 +67,10 @@ function implementationToolsEntry(role: ImplementationRole) {
     threadId: 't1',
     pin: pinOf(role),
     codeRoot: '/w/shop-backend',
-    implementations: { rootId: 'implementations', dir: '/w/shop-backend/.claude4spec/implementations' },
+    projectDir: '/w/shop-backend',
+    roots: { byKind: () => [], list: () => [] } as never,
     projectId: 'p1',
-    sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
+    sources: { readBrief: async () => ({ body: '', fromRelease: null, toRelease: null }) },
   });
   return { name: IMPLEMENTATION_TOOLS_SERVER, tools: server.tools.map((t) => t.name) };
 }
@@ -85,7 +89,6 @@ function roleInput(role: ImplementationRole, overrides: Partial<SystemPromptInpu
     currentPageBody: null,
     contextType: 'brief_implementation',
     interactionRules: interactionRulesForTurn('brief_implementation', pin),
-    implementationPin: pin,
     pages: false,
     entities: false,
     projectType: 'spec',
@@ -173,7 +176,7 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
     }
     for (const role of IMPLEMENTATION_ROLES) {
       const rules = briefImplementationRules(role);
-      expect(rules, role).toContain('You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.');
+      expect(rules, role).toContain('You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.');
       expect(rules, role).toContain('Leave the working tree as it is when you finish; never revert changes you did not make.');
       expect(rules, role).toContain('End the turn by calling submit_result exactly once');
     }
@@ -181,13 +184,8 @@ describe('the brief_implementation prompt (M65 2zbutmzh: rcs4dsha, 217rn60s; 804
 
   it('[entity:szablon-tooling-implementation-tools] the implementation-tools line of <tooling> names the tools the pin\'s role mounts, in the template\'s order', () => {
     expect(TEMPLATE_TOOLS).toEqual([
-      'get_my_unit',
       'get_dependencies',
-      'get_implementation_overview',
-      'get_unit_diff',
       'get_brief',
-      'validate_plan',
-      'submit_result',
       'write_code_file',
       'smart_replace',
       'move_code_file',

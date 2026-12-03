@@ -1,4 +1,8 @@
 /**
+ * 2.1.115: the module's own `get_unit_diff` is removed (read from the release
+ * delta 2.1.114 → 2.1.115); this diff is what the engine's `get_run_diff`
+ * (`workflow-tools`, M66) answers with, over the commit scope.
+ *
  * 2.1.103 — M65 (Brief Implementation): the unit's diff (mcp-tool
  * `implementation-tools-get-unit-diff`) — the working tree against the unit's
  * `baseSha`, tracked files and untracked files that are not ignored alike,

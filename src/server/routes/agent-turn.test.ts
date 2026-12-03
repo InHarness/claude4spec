@@ -5813,9 +5813,9 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     const deps = made.deps;
     (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(capabilities);
     (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'brief_implementation'];
-    // 2.1.107 (M65 `u8q0d4zj`): the pin's path is relative to the `implementations` root.
-    const pin = { implementationPath: 'v1-to-v2.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) };
-    (deps.chatService as unknown as { getImplementationPin: (id: string) => unknown }).getImplementationPin = () => pin;
+    // 2.1.115 (M65 `u8q0d4zj`): a role is a sub-thread pinned by the engine's step pin (`runPath` relative to the `workflow-runs` root).
+    const pin = { runPath: 'v1-to-v2.json', role, ...(role === 'planner' ? {} : { stepId: 'u1' }) };
+    (deps.chatService as unknown as { getWorkflowStepPin: (id: string) => unknown }).getWorkflowStepPin = () => pin;
     const { buildImplementationToolsServer } = await import('../mcp/implementation-tools.js');
     const codeRoot = turnOpts.codeRoot ?? process.cwd();
     const built: string[][] = [];
@@ -5827,9 +5827,10 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
           threadId,
           pin: p,
           codeRoot,
-          implementations: { rootId: 'implementations', dir: path.join(codeRoot, '.claude4spec', 'implementations') },
+          projectDir: codeRoot,
+          roots: { byKind: () => [], list: () => [] } as never,
           projectId: 'p1',
-          sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
+          sources: { readBrief: async () => ({ body: '', fromRelease: null, toRelease: null }) },
         });
         built.push(server.tools.map((t) => t.name));
         servers.push(server);
@@ -5877,26 +5878,18 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     expect(builder.built.length).toBeGreaterThan(0);
     for (const tools of builder.built) {
       // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the builder's code changes are mounted with them.
-      expect(tools).toEqual([
-        'get_my_unit',
-        'get_dependencies',
-        'get_implementation_overview',
-        'get_unit_diff',
-        'submit_result',
-        'write_code_file',
-        'smart_replace',
-        'move_code_file',
-        'delete_code_file',
-      ]);
+      // 2.1.115 (M65 `1zgve19j`): the loop's own tools are the engine's (`workflow-tools`).
+      expect(tools).toEqual(['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']);
     }
     // The `<tooling>` line names exactly what the role mounts.
     expect(builder.prompt).toContain(
-      '  <mcp name="implementation-tools">get_my_unit, get_dependencies, get_implementation_overview, get_unit_diff, submit_result, write_code_file, smart_replace, move_code_file, delete_code_file</mcp>',
+      '  <mcp name="implementation-tools">get_dependencies, write_code_file, smart_replace, move_code_file, delete_code_file</mcp>',
     );
     const planner = await roleTurn('planner');
-    expect(planner.prompt).toContain(
-      '  <mcp name="implementation-tools">get_implementation_overview, get_brief, validate_plan, submit_result</mcp>',
-    );
+    expect(planner.prompt).toContain('  <mcp name="implementation-tools">get_brief</mcp>');
+    // The verifier and the reviewer get no role-specific tool, only the read of the unit's dependencies.
+    const verifier = await roleTurn('verifier');
+    expect(verifier.prompt).toContain('  <mcp name="implementation-tools">get_dependencies</mcp>');
   });
 
   it('[section:pj3hrslu] completes implementation-data: without code-write the turn mounts no implementation-tools', async () => {

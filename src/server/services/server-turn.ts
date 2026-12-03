@@ -199,10 +199,11 @@ function threadOf(deps: AgentTurnDeps, spec: ServerTurnThread): ChatThread {
       `context_type '${spec.contextType}' is not a value of this project's context-type registry; expected one of ${rows.map((r) => r.value).join(', ')}`,
     );
   }
-  // The pinned value is founded here with its pin; a value that opens a plain
-  // new thread is founded as `POST /api/threads` founds it. A value founded on an
-  // artifact file has its own founder.
-  if (row.threadArtifact !== 'implementation_pin' && !opensNewThread(row)) {
+  // A workflow sub-thread is founded here with its step pin, whatever its value's
+  // entry (2.1.115, M65 `pj3hrslu`: `brief_implementation` exists only as such a
+  // sub-thread); a value that opens a plain new thread is founded as
+  // `POST /api/threads` founds it. A value founded on an artifact file has its own founder.
+  if (!spec.workflowStepPin && row.threadArtifact !== 'implementation_pin' && !opensNewThread(row)) {
     throw new DomainError(
       'VALIDATION',
       `context_type '${spec.contextType}' requires an existing artifact file — its thread is founded by the artifact kind's owner, not here`,

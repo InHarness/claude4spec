@@ -1942,25 +1942,24 @@ async function buildInner(
    * `implementation-tools` factory — only where M65 is mounted (`code-write`),
    * over the `sources` root as the code root, the brief read through M64's
    * consented reads (`m65-requires-m64`). One fresh server per query, built
-   * from the role thread's pin.
+   * from the role sub-thread's step pin (2.1.115, `workflow_step_pin`): the
+   * run file is read from the root of the `workflow-runs` kind, resolved from
+   * the registry BY KIND inside the server.
    *
    * 2.1.107 (M65 `on2dufms`): the implementation files live in the root of the
-   * `implementations` kind, resolved from the registry BY KIND — no directory
-   * literal, no lookup by id, nothing joined onto the code root. No such root
-   * (no `code-write`) ⇒ no factory.
+   * `implementations` kind, resolved from the registry BY KIND; only the
+   * module's read-only surface below still reads them (until u7 removes it).
    */
   const implementationsRootOfProject = implementationsRoot(cwd, rootRegistry);
-  const implementationTools: (ImplementationToolsFactory & { codeRoot: string; implementations: ImplementationsRoot }) | undefined =
-    mounted('M65') && sourcesRoot && specProjectReads && implementationsRootOfProject
+  const implementationTools: (ImplementationToolsFactory & { codeRoot: string }) | undefined =
+    mounted('M65') && sourcesRoot && specProjectReads
       ? (() => {
           const codeRoot = path.resolve(cwd, sourcesRoot.dir);
-          const implementations = implementationsRootOfProject;
           const sources = specProjectSources(specProjectReads);
           return {
             codeRoot,
-            implementations,
             build: ({ threadId, pin }) =>
-              buildImplementationToolsServer({ threadId, pin, codeRoot, implementations, projectId, sources }),
+              buildImplementationToolsServer({ threadId, pin, codeRoot, projectDir: cwd, roots: rootRegistry, projectId, sources }),
           };
         })()
       : undefined;
@@ -2140,10 +2139,10 @@ async function buildInner(
   // finished Run is never asked about again (M65 `4e4yjrq8`).
   const implementationRunFinalStates = new Map<string, ImplementationRunState>();
   const implementationsSurface: ProjectContext['implementationsSurface'] =
-    implementationTools && specProjectReads
+    implementationTools && specProjectReads && implementationsRootOfProject
       ? {
           codeRoot: implementationTools.codeRoot,
-          implementations: implementationTools.implementations,
+          implementations: implementationsRootOfProject,
           // 2.1.109 (M65 `4e4yjrq8`): the Runs of this project's briefs, read in
           // process — the registry and `get_run`, never the REST channel.
           ...(runSources && runRemoteDeps

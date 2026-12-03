@@ -1,5 +1,5 @@
 import type { ChatContextType } from '../../shared/entities.js';
-import type { ImplementationRole } from '../../shared/implementations.js';
+import { IMPLEMENTATION_ROLES, type ImplementationRole } from '../../shared/implementations.js';
 
 /* ─────────────────── 0.2.19: domain rules per interaction type ───────────────────
  *
@@ -175,12 +175,13 @@ No chaining:
  * `szablon-interaction-context-brief-implementation` verbatim. It is a template:
  * `{role}` and the variant of the role write rule (the
  * {@link BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT} line — one for the builder,
- * one for the other roles) come from the `role` field of the role thread's pin
- * (`chat_thread.implementation_pin`), filled per turn by
- * {@link briefImplementationRules}. The rules of each role are M65 `mn0svltc`.
+ * one for the other roles) come from the `role` field of the role sub-thread's
+ * step pin (2.1.115: `chat_thread.workflow_step_pin`, M66 `666gobpq`), filled
+ * per turn by {@link briefImplementationRules}. The rules of each role are M65
+ * `mn0svltc`.
  */
 export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT =
-  '{role_write_rule, by the role of the pin: builder → "Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need."; planner, verifier, reviewer → "You change no file."}';
+  '{role_write_rule, by the role of the step pin: builder → "Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need."; planner, verifier, reviewer → "You change no file."}';
 
 /**
  * 2.1.109 (M65 `mn0svltc`) — the slot of the role check rule: a line of its own
@@ -188,13 +189,13 @@ export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT =
  * reviewer the whole line (with its `  - ` and newline) is dropped.
  */
 export const BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT =
-  '{role_check_rule, by the role of the pin: builder → "Findings from: check are the output of a check command for you to fix, also when the error was already there at the base."; verifier → "A fix of a check error outside the unit\'s goal is not a deviation from the goal."; planner, reviewer → no line}';
+  '{role_check_rule, by the role of the step pin: builder → "Findings from: check are the output of a check command for you to fix, also when the error was already there at the base."; verifier → "A fix of a check error outside the unit\'s goal is not a deviation from the goal."; planner, reviewer → no line}';
 
-export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are the {role} of ONE step of a brief implementation run by c4s. The implementation loop, not you, decides what happens next, writes the implementation file and commits.
+export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are the {role} of ONE step of the brief-implementation workflow run by c4s. The workflow engine, not you, decides what happens next, writes the run file and commits.
 
 Your step:
   - Start with load_skill_file("brief-implementation", "modes/{role}.md") and follow it.
-  - Read what your step is about with the implementation-tools listed in <tooling>; you never pass paths or ids, the pin of this thread decides them.
+  - Read what your step is about with the workflow-tools and implementation-tools listed in <tooling>; you never pass paths or ids, the step pin of this thread decides them.
   - Read the specification only where your unit's \`read\` points.
   - ${BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT}
 
@@ -203,7 +204,7 @@ Your result:
   - A turn without an accepted submit_result is a failed step.
 
 Turn invariant:
-  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/implementations/.
+  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.
   - ${BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT}
   - Leave the working tree as it is when you finish; never revert changes you did not make.`;
 
@@ -235,7 +236,7 @@ export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES: Readonly<Record<Implementati
   reviewer: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
 };
 
-/** The body of one role thread's `<interaction_context>`: the template filled from the pin's role. */
+/** The body of one role sub-thread's `<interaction_context>`: the template filled from the step pin's role. */
 export function briefImplementationRules(role: ImplementationRole): string {
   const checkRule = BRIEF_IMPLEMENTATION_ROLE_CHECK_RULES[role];
   const withCheckRule =
@@ -247,15 +248,18 @@ export function briefImplementationRules(role: ImplementationRole): string {
 
 /**
  * 2.1.103 (M65 `rcs4dsha`) — the rules a turn renders: the row's, and for a
- * thread with an implementation pin the template filled from the pin. A
- * `brief_implementation` row reached without a pin keeps the unfilled template
- * (the store refuses such a thread; this is never a turn's real state).
+ * `brief_implementation` sub-thread with a step pin (2.1.115) the template
+ * filled from the pin's role. A role this workflow does not have, or the row
+ * reached without a pin, keeps the unfilled template (never a turn's real
+ * state: the engine founds every such sub-thread with its step pin).
  */
 export function interactionRulesForTurn(
   contextType: ChatContextType,
-  pin: { role: ImplementationRole } | null | undefined,
+  pin: { role: string } | null | undefined,
 ): string {
-  if (pin && contextType === 'brief_implementation') return briefImplementationRules(pin.role);
+  if (pin && contextType === 'brief_implementation' && (IMPLEMENTATION_ROLES as readonly string[]).includes(pin.role)) {
+    return briefImplementationRules(pin.role as ImplementationRole);
+  }
   return INTERACTION_RULES[contextType];
 }
 
@@ -270,6 +274,6 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   patch: PATCH_RULES,
   ask: ASK_RULES,
   code_reader: CODE_READER_RULES,
-  // 2.1.103 (M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc`): the template, filled per turn from the pin.
+  // 2.1.103 (M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc`): the template, filled per turn from the step pin.
   brief_implementation: BRIEF_IMPLEMENTATION_RULES_TEMPLATE,
 };

@@ -26,7 +26,7 @@ import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS_BY_ROLE } from '..
  * branches on the pin's role, and no role gets a path scope of its own.
  */
 describe('the brief_implementation row (M65 pj3hrslu)', () => {
-  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools; overlay; posture unavailable; built-in groups all; read; no subagent; background tasks off; own composition; Wątek implementation_pin', () => {
+  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups all; read; no subagent; background tasks off; own composition; Wątek —', () => {
     const row = CONTEXT_TYPE_REGISTRY.brief_implementation;
     expect(row).toBe(BRIEF_IMPLEMENTATION_ROW);
     expect(row.owner).toBe('M65');
@@ -34,10 +34,10 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(row.requiresCapabilities).toEqual([]);
     expect(row.moduleRequires).toEqual(MODULE_REQUIREMENTS.M65);
     expect(row.moduleRequires).toEqual(['code-write']);
-    // `Wejście: —` — founded only by the loop.
+    // `Wejście: —` — founded only as a role sub-thread of a workflow run.
     expect(row.entry).toEqual([]);
     // Row positions, not the pool.
-    expect(row.servers).toEqual(['implementation-tools', 'code-tools']);
+    expect(row.servers).toEqual(['implementation-tools', 'code-tools', 'workflow-tools']);
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
     expect([...rowOperationClasses(row)]).toEqual(['read']);
@@ -45,7 +45,8 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(row.backgroundTasks).toBe('disabled');
     expect(row.builtinGroups).toBe('all');
     expect(row.promptComposition).toEqual({ own: BRIEF_IMPLEMENTATION_COMPOSITION });
-    expect(row.threadArtifact).toBe('implementation_pin');
+    // 2.1.115: the step pin belongs to the engine, not to an artifact.
+    expect(row.threadArtifact).toBeNull();
   });
 
   it('[section:pj3hrslu] [section:hjyxv7m3] the value exists only with code-write, and the implementation-tools mount only with code-write', () => {
@@ -56,6 +57,11 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
       expect.arrayContaining(['skill-tools', 'workspace-tools', 'implementation-tools', 'code-tools']),
     );
     expect(turnServerNames(row, { parentThreadId: null, capabilities: new Set(['code-root']) }).has('implementation-tools')).toBe(false);
+    // `workflow-tools` mounts only on a sub-thread with a step pin (M66 `8icfbtzp`).
+    expect(turnServerNames(row, { parentThreadId: null, capabilities: new Set(['code-root', 'code-write']) }).has('workflow-tools')).toBe(false);
+    expect(
+      turnServerNames(row, { parentThreadId: 'wf', capabilities: new Set(['code-root', 'code-write']), workflowStep: true }).has('workflow-tools'),
+    ).toBe(true);
   });
 
   it('[section:pj3hrslu] the profile gate (`Klasy operacji: read`) keeps every implementation-tools tool of every role: the server owns no catalog operation', () => {
@@ -65,11 +71,12 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     for (const role of IMPLEMENTATION_ROLES) {
       const server = buildImplementationToolsServer({
         threadId: 't1',
-        pin: { implementationPath: 'a.json', role, ...(role === 'planner' ? {} : { unitId: 'u1' }) },
+        pin: { runPath: 'a.json', role, ...(role === 'planner' ? {} : { stepId: 'u1' }) },
         codeRoot: '/w',
-        implementations: { rootId: 'implementations', dir: '/w/.claude4spec/implementations' },
+        projectDir: '/w',
+        roots: { byKind: () => [], list: () => [] } as never,
         projectId: 'p1',
-        sources: { readBrief: async () => ({ body: '' }), planReads: () => ({}) as never },
+        sources: { readBrief: async () => ({ body: '', fromRelease: null, toRelease: null }) },
       });
       const [gated] = gateServers(rowOperationClasses(BRIEF_IMPLEMENTATION_ROW), [{ name: 'implementation-tools', server }]);
       expect(gated?.server.tools?.map((t) => t.name), role).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
@@ -99,6 +106,6 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(CONTEXT_TYPE_ROWS.map((r) => r.value)).toContain('brief_implementation');
     expect(() => validateContextTypeRegistry(HOST_PROJECT_TYPE_ENTRIES)).not.toThrow();
     const shell = contextTypeShellRowsFor(new Set(['code-root', 'code-write'])).find((r) => r.value === 'brief_implementation');
-    expect(shell).toEqual({ value: 'brief_implementation', thread: { column: 'implementation_pin', artifactKind: 'implementation' }, shell: 'overlay' });
+    expect(shell).toEqual({ value: 'brief_implementation', thread: null, shell: 'overlay' });
   });
 });

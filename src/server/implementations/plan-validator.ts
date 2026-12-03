@@ -1,9 +1,10 @@
 /**
  * 2.1.103 — M65 (Brief Implementation): the ONE validator of a plan draft
- * (mcp-tool `implementation-tools-validate-plan`, M65 `u8q0d4zj` "Jeden
- * walidator planu"). The planner checks its draft with `validate_plan`, and the
- * loop checks the planner's `submit_result` with the same function, so the
- * portion threshold and the shape of the waves have one definition.
+ * (M65 `u8q0d4zj` "Jeden walidator planu"), so the portion threshold and the
+ * shape of the waves have one definition. 2.1.115: the planner checks its
+ * draft with the engine's `validate_result` and hands it over with its
+ * `submit_result`; the module's own `validate_plan` is removed (read from the
+ * release delta 2.1.114 → 2.1.115).
  *
  * What it checks, all at once (every problem is reported, none stops the walk):
  *
@@ -84,12 +85,6 @@ export interface PlanReadResolver {
   entities(type: string, slugs: readonly string[]): Promise<Map<string, number>>;
 }
 
-export interface PlanValidation {
-  problems: PlanProblem[];
-  /** The draft as typed waves — present only when `problems` is empty. */
-  waves?: PlanDraftWave[];
-}
-
 const WAVE_KEYS = ['id', 'title', 'units'];
 const UNIT_KEYS = ['id', 'title', 'goal', 'dependsOn', 'read', 'portions'];
 const PORTION_KEYS = ['id', 'scope'];
@@ -97,18 +92,6 @@ const PORTION_KEYS = ['id', 'scope'];
 /** An anchor as the draft may write it — `#abc` or `abc`. */
 function bareAnchor(s: string): string {
   return s.startsWith('#') ? s.slice(1) : s;
-}
-
-/**
- * Validates a plan draft. Pure apart from the reads of `resolver`; a refusal of
- * the resolver itself (the brief's project unreachable) propagates — it is not a
- * problem of the draft.
- */
-export async function validatePlanDraft(draft: unknown, resolver: PlanReadResolver): Promise<PlanValidation> {
-  const shape = checkPlanDraftShape(draft);
-  if (!shape.waves) return { problems: shape.problems };
-  const problems = [...shape.problems, ...(await checkPlanReads(shape.waves, resolver))];
-  return problems.length === 0 ? { problems, waves: shape.waves } : { problems };
 }
 
 /** The draft path of a typed unit (`waves[0].units[1]`), so problems name the draft's own indexes. */

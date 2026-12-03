@@ -301,12 +301,21 @@ export class ChatService {
     if (contextType === 'patch' && !patchPath) {
       throw new DomainError('VALIDATION', "context_type='patch' requires patch_path");
     }
-    // 2.1.103 (M65 `aj9u2eyh`): context_type='brief_implementation' ⇔ implementation_pin IS NOT NULL.
+    // 2.1.103 (M65 `aj9u2eyh`): implementation_pin requires context_type='brief_implementation'.
+    // 2.1.115 (M65 `pj3hrslu`, `u8q0d4zj`): a `brief_implementation` thread is a role
+    // sub-thread of a workflow run, pinned by the engine's workflow_step_pin — the module
+    // has no pin of its own; the old implementation_pin stays accepted until its column goes.
     const isImplementationValue = (contextType as string) === BRIEF_IMPLEMENTATION_CONTEXT_TYPE;
-    if (isImplementationValue !== (implementationPin !== null)) {
+    if (implementationPin !== null && !isImplementationValue) {
       throw new DomainError(
         'VALIDATION',
-        `context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}' requires implementation_pin, and implementation_pin requires that context_type`,
+        `implementation_pin requires context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}'`,
+      );
+    }
+    if (isImplementationValue && implementationPin === null && workflowStepPin === null) {
+      throw new DomainError(
+        'VALIDATION',
+        `context_type='${BRIEF_IMPLEMENTATION_CONTEXT_TYPE}' requires workflow_step_pin (or the old implementation_pin) — it is founded only as a role sub-thread of a workflow run`,
       );
     }
     if (implementationPin) assertImplementationPin(implementationPin);

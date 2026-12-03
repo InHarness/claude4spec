@@ -1,8 +1,16 @@
 /**
  * 2.1.103 — M65 (Brief Implementation): the `implementation-tools` server
- * (M65 L3 `g6kq8zug`, `1zgve19j`; L10 `iyzsanl9` — the pending role result):
- * the seven mcp-tool records verbatim, the mount per pinned role, and each
- * tool's logic over a real git repository holding an implementation file.
+ * (M65 L3 `g6kq8zug`, `1zgve19j`): the mcp-tool records verbatim, the mount
+ * per the step pin's role, and each tool's logic over a real git repository
+ * holding a run file of the workflow `brief-implementation`.
+ *
+ * 2.1.115 (M65 `u8q0d4zj`): the server is cut down to what the engine has
+ * not — `get_dependencies` (by the engine's trailers), `get_brief` and the
+ * builder's code changes. `get_my_unit`, `get_implementation_overview`,
+ * `get_unit_diff`, `submit_result` and `validate_plan` are removed (read from
+ * the release delta 2.1.114 → 2.1.115); the ACs of the builder's run diff and
+ * of its `NO_CHANGES` refusal are checked here against the engine's code the
+ * role now gets them from.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
@@ -14,60 +22,47 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   buildImplementationToolsServer,
+  IMPLEMENTATION_TOOLS,
   IMPLEMENTATION_TOOLS_BY_ROLE,
   IMPLEMENTATION_TOOLS_SERVER,
-  implementationIdFromPath,
+  implementationToolsForRole,
   specProjectSources,
+  type ImplementationBriefInput,
   type ImplementationSpecSources,
 } from './implementation-tools.js';
-import { PendingRoleResults } from '../implementations/role-results.js';
-import { PACKET_KB, type PlanReadResolver } from '../implementations/plan-validator.js';
-import {
-  implementationAbsPath,
-  implementationRelPath,
-  implementationsRoot,
-  readImplementationFile,
-  type ImplementationsRoot,
-} from '../implementations/implementations-root.js';
-import { RootRegistry } from '../roots/registry.js';
-import {
-  SpecProjectReadError,
-  specProjectReleaseDiff,
-  type SpecProjectReadsDeps,
-} from '../code-spec-projects/spec-project-reads.js';
-import { DomainError } from '../services/tags.js';
-import type { ImplementationBriefRef, ImplementationFile, ImplementationPin } from '../../shared/implementations.js';
+import type { RootRegistry } from '../roots/registry.js';
+import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
-import { roleThreadKey } from '../implementations/role-results.js';
-import { treeFingerprint } from '../implementations/code-git.js';
-
-// The production source's release-delta read, real by default; a test queues one answer at a time.
-vi.mock('../code-spec-projects/spec-project-reads.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../code-spec-projects/spec-project-reads.js')>();
-  return { ...actual, specProjectReleaseDiff: vi.fn(actual.specProjectReleaseDiff) };
-});
+import { unitDiff } from '../implementations/unit-diff.js';
+import { BRIEF_IMPLEMENTATION_WORKFLOW, BRIEF_INPUT_KIND } from '../implementations/workflow.js';
+import {
+  newWorkflowRunFile,
+  readWorkflowRunFile,
+  serializeWorkflowRunFile,
+  workflowRunAbsPath,
+  workflowRunRelPath,
+  writeWorkflowRunFile,
+  type WorkflowRunsRoot,
+} from '../workflows/run-file.js';
+import { commitScopePaths, scopeSnapshot } from '../workflows/posture.js';
+import { NO_CHANGES, PendingWorkflowResults, submitWorkflowResult, workflowPinKey } from '../workflows/role-results.js';
+import type { WorkflowStartContext } from '../workflows/declaration.js';
+import {
+  TRAILER_STEP,
+  TRAILER_WORKFLOW_RUN,
+  WORKFLOW_RUNS_KIND,
+  workflowStepsInOrder,
+  type WorkflowRunFile,
+  type WorkflowStep,
+  type WorkflowStepPin,
+  type WorkflowStepStatus,
+} from '../../shared/workflow-runs.js';
 
 const READ_HINTS = { readOnlyHint: true, destructiveHint: null, idempotentHint: true, openWorldHint: null };
 
-/**
- * 2.1.115: the module no longer writes implementation files (the workflow
- * `brief-implementation` keeps the engine's run file); the tests lay the
- * fixture file down themselves.
- */
-function serializeImplementationFile(file: ImplementationFile): string {
-  return `${JSON.stringify(file, null, 2)}\n`;
-}
-
-function writeImplementationFile(root: ImplementationsRoot, file: ImplementationFile): string {
-  const abs = implementationAbsPath(root, file.id);
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
-  fs.writeFileSync(abs, serializeImplementationFile(file), 'utf8');
-  return abs;
-}
-
-/** mcp-tool `implementation-tools-*`, verbatim from the records at 2.1.103 (2.1.106 where the record changed). */
+/** mcp-tool `implementation-tools-*` the server keeps at 2.1.115, verbatim from the records (2.1.106 where the record changed). */
 const RECORDS: Record<string, WriteToolRecord> = {
   'implementation-tools-get-brief': {
     server: 'implementation-tools',
@@ -84,79 +79,6 @@ const RECORDS: Record<string, WriteToolRecord> = {
     description:
       'List the units your unit depends on, with their title, goal, status and — for a committed unit — the SHA of its commit, so you can build on what they delivered and read their code as of that commit. Takes no arguments.',
     params: [],
-    hints: READ_HINTS,
-  },
-  'implementation-tools-get-implementation-overview': {
-    server: 'implementation-tools',
-    name: 'get_implementation_overview',
-    description:
-      'Show all waves and units of this implementation with their status, to see where your work sits. Takes no arguments.',
-    params: [],
-    hints: READ_HINTS,
-  },
-  'implementation-tools-get-my-unit': {
-    server: 'implementation-tools',
-    name: 'get_my_unit',
-    description:
-      'Read the unit this thread is pinned to: its goal, the spec pages and entities to read, the current round, the scope of your portion when you have one, and the open findings of this round. Takes no arguments: the pin decides the unit.',
-    params: [],
-    hints: READ_HINTS,
-  },
-  'implementation-tools-get-unit-diff': {
-    server: 'implementation-tools',
-    name: 'get_unit_diff',
-    // 2.1.106 — renames, `stat` and the continuation of a truncated diff.
-    description:
-      'Read the changes your unit made to the code since it started (its base commit), tracked and new untracked files alike, without the implementation file itself. Each file has a `status`; a moved file shows as `renamed` with its old path in `from`, also when it is not tracked yet. Pass `stat: true` to get only the list of files with added and removed line counts — cheap, and a good first call before reading the full diff. A diff over the response budget ends on a whole file with `truncated: true` and `nextPath`; call again with `fromPath` set to it to read the rest.',
-    params: [
-      { name: 'path', type: 'string', required: false, description: 'Limit the diff to one file path relative to the repository root.' },
-      { name: 'stat', type: 'boolean', required: false, description: 'Return only `files[]` with line counts, without the diff text.' },
-      {
-        name: 'fromPath',
-        type: 'string',
-        required: false,
-        description: 'Continue a truncated diff from this file — the `nextPath` of the previous answer.',
-      },
-    ],
-    hints: READ_HINTS,
-  },
-  'implementation-tools-submit-result': {
-    server: 'implementation-tools',
-    name: 'submit_result',
-    // 2.1.106 — the builder's refusal for no changes and `confirmNoChanges`.
-    description:
-      "Hand your role's result to the implementation loop. This is the only way your work is recorded. The result is validated against your role's schema; on error, fix it and call again in the same turn. A builder reporting `finished` without having changed any file in this thread is refused: make the changes you meant to make and submit again, or — if your unit really needs no change — submit the same result with `confirmNoChanges: true`.",
-    params: [
-      {
-        name: 'result',
-        type: 'object',
-        required: true,
-        description:
-          'planner: { waves }. builder: { status: finished|stopped-early, deviations: [{ kind: drift|missing|incorrect|clarification, description }] }. verifier: { verdict: covered|gaps, findings: [{ file, line, text }] }. reviewer: { verdict: approve|changes, findings: [{ file, line, text }] }.',
-      },
-      {
-        name: 'confirmNoChanges',
-        type: 'boolean',
-        required: false,
-        description: 'Builder only. Set to true after a refusal for no changes, when your unit really needs no change to the code.',
-      },
-    ],
-    hints: { readOnlyHint: null, destructiveHint: null, idempotentHint: false, openWorldHint: null },
-  },
-  'implementation-tools-validate-plan': {
-    server: 'implementation-tools',
-    name: 'validate_plan',
-    description:
-      'Check a draft of waves and units against the implementation plan schema before you submit it. Returns every problem at once; an empty list means submit_result will accept it.',
-    params: [
-      {
-        name: 'waves',
-        type: 'object[]',
-        required: true,
-        description:
-          'Draft waves: each with id, title and units; each unit with id, title, goal, dependsOn, read and portions (id, scope).',
-      },
-    ],
     hints: READ_HINTS,
   },
   // 2.1.106 — the builder's code changes (M65 `qcaf58bk`), verbatim from the records.
@@ -241,16 +163,6 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
-/** The loose objects of the repository's object store, sorted. */
-function looseObjects(root: string): string[] {
-  const dir = path.join(root, '.git', 'objects');
-  return fs
-    .readdirSync(dir)
-    .filter((d) => /^[0-9a-f]{2}$/.test(d))
-    .flatMap((d) => fs.readdirSync(path.join(dir, d)).map((f) => d + f))
-    .sort();
-}
-
 /** A git repository with a committed `src/a.ts`, `src/gone.ts` and a `.gitignore`; returns the root and HEAD. */
 function repo(): { root: string; head: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-impl-tools-'));
@@ -268,146 +180,110 @@ function repo(): { root: string; head: string } {
   return { root, head: git(root, 'rev-parse', 'HEAD').trim() };
 }
 
-const BRIEF: ImplementationBriefRef = { projectId: 'app-spec', path: 'v1-to-v2.md', fromRelease: 'v1', toRelease: 'v2' };
+/** The brief the run implements — the run file's `input`. */
+const BRIEF_INPUT = { kind: BRIEF_INPUT_KIND, projectId: 'app-spec', path: 'v1-to-v2.md' };
+const BRIEF: ImplementationBriefInput = { projectId: 'app-spec', path: 'v1-to-v2.md' };
+/** The run's id: the brief's file name without `.md`. */
+const RUN_ID = 'v1-to-v2';
+/** The directory of the `workflow-runs` root, relative to the project directory. */
+const RUNS_DIR = '.claude4spec/workflow-runs';
 
-function implementation(baseSha: string): ImplementationFile {
+/** A unit of the plan as the engine keeps it: a step with the fields `goal`, `dependsOn`, `read` and one part. */
+function unit(id: string, title: string, goal: string, dependsOn: string[], status: WorkflowStepStatus, baseSha: string | null): WorkflowStep {
   return {
-    $schemaVersion: 1,
-    id: 'v1-to-v2',
-    brief: BRIEF,
-    createdAt: '2026-11-25T10:00:00Z',
-    createdBy: 'user',
-    baseSha,
-    settings: { gates: 'none', review: true, maxRounds: 3 },
-    done: false,
-    waves: [
-      {
-        id: 'w1',
-        title: 'Data',
-        units: [
-          {
-            id: 'u1',
-            title: 'Store',
-            goal: 'The store exists.',
-            dependsOn: [],
-            read: [{ kind: 'page', path: 'pages/modules/m1.md', sections: ['#aaa'] }],
-            portions: [{ id: 'p1', scope: 'all', status: 'done' }],
-            status: 'committed',
-            round: 1,
-            baseSha,
-            findings: [],
-            deviations: [],
-          },
-        ],
-      },
-      {
-        id: 'w2',
-        title: 'Tools',
-        units: [
-          {
-            id: 'u2',
-            title: 'Tools',
-            goal: 'The tools read the store.',
-            dependsOn: ['u1'],
-            read: [
-              { kind: 'page', path: 'pages/modules/m1.md', sections: ['#bbb'] },
-              { kind: 'entity', type: 'ac', slugs: ['ac-1'] },
-            ],
-            portions: [
-              { id: 'p1', scope: 'L1 part', status: 'done' },
-              { id: 'p2', scope: 'L3 part', status: 'pending' },
-            ],
-            status: 'building',
-            round: 1,
-            baseSha,
-            findings: [{ from: 'verifier', file: 'src/a.ts', line: 3, text: 'missing export' }],
-            deviations: [],
-          },
-          {
-            id: 'u3',
-            title: 'Later',
-            goal: 'Comes later.',
-            dependsOn: ['u1', 'u2'],
-            read: [],
-            portions: [{ id: 'p1', scope: 'all', status: 'pending' }],
-            status: 'pending',
-            round: 0,
-            baseSha: null,
-            findings: [],
-            deviations: [],
-          },
-        ],
-      },
-    ],
-    waiting: null,
-    decisions: [],
+    id,
+    title,
+    fields: { goal, dependsOn, read: [], deviations: [] },
+    parts: [{ id: 'p1', status: status === 'committed' ? 'done' : 'pending', fields: { scope: 'all' } }],
+    status,
+    round: status === 'pending' ? 0 : 1,
+    baseSha: status === 'pending' ? null : baseSha,
+    result: null,
+    findings: [],
   };
 }
 
-/** A fake specification project: page `pages/modules/m1.md` (sections aaa, bbb) and entity `ac/ac-1`. */
-function fakeSources(opts: { sectionSize?: number } = {}): ImplementationSpecSources & { briefReads: ImplementationBriefRef[] } {
-  const briefReads: ImplementationBriefRef[] = [];
-  const resolver: PlanReadResolver = {
-    page: async (key) =>
-      key === 'pages/modules/m1.md'
-        ? { sections: [{ anchor: 'aaa', size: opts.sectionSize ?? 100 }, { anchor: 'bbb', size: 200 }] }
-        : null,
-    entities: async (type, slugs) => new Map(type === 'ac' ? slugs.filter((s) => s === 'ac-1').map((s) => [s, 50] as const) : []),
-  };
+/** A run of `brief-implementation`: wave w1 (u1 committed), wave w2 (u2 writing; u3 pending, depending on u1 and u2). */
+function runFile(baseSha: string): WorkflowRunFile {
+  const file = newWorkflowRunFile({
+    id: RUN_ID,
+    workflow: BRIEF_IMPLEMENTATION_WORKFLOW.workflow.name,
+    input: BRIEF_INPUT,
+    createdBy: 'user',
+    baseSha,
+    settings: {},
+  });
+  file.steps = [
+    { id: 'w1', title: 'Data', fields: {}, steps: [unit('u1', 'Store', 'The store exists.', [], 'committed', baseSha)] },
+    {
+      id: 'w2',
+      title: 'Tools',
+      fields: {},
+      steps: [
+        unit('u2', 'Tools', 'The tools read the store.', ['u1'], 'writing', baseSha),
+        unit('u3', 'Later', 'Comes later.', ['u1', 'u2'], 'pending', null),
+      ],
+    },
+  ];
+  return file;
+}
+
+/** A fake read of the brief's specification project. */
+function fakeSources(): ImplementationSpecSources & { briefReads: ImplementationBriefInput[] } {
+  const briefReads: ImplementationBriefInput[] = [];
   return {
     briefReads,
     readBrief: async (ref) => {
       briefReads.push(ref);
-      return { body: '# Brief v1 → v2\n\nBuild the tools.\n' };
+      return { body: '# Brief v1 → v2\n\nBuild the tools.\n', fromRelease: 'v1', toRelease: 'v2' };
     },
-    planReads: () => resolver,
   };
 }
 
-/**
- * 2.1.107 — the `implementations` root of a `code-write` project at
- * `projectDir`, resolved from the registry by kind (M65 `on2dufms`).
- */
-function implOf(projectDir: string): ImplementationsRoot {
-  const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], {
-    capabilities: new Set(['code-root', 'code-write']),
-  });
-  return implementationsRoot(projectDir, registry)!;
+/** A registry holding one root of the `workflow-runs` kind at `dir` (relative to the project directory). */
+function rootsOf(dir: string): Pick<RootRegistry, 'byKind' | 'list'> {
+  const root = { id: 'workflow-runs', name: 'Workflow runs', dir, kind: WORKFLOW_RUNS_KIND, builtin: true };
+  return {
+    byKind: (kind: string) => (kind === WORKFLOW_RUNS_KIND ? [root] : []),
+    list: () => [root],
+  } as unknown as Pick<RootRegistry, 'byKind' | 'list'>;
 }
 
 interface World {
+  /** The code root, which is the project directory too. */
   root: string;
-  /** The `implementations` root the tools read the file from. */
-  impl: ImplementationsRoot;
   head: string;
-  file: ImplementationFile;
-  results: PendingRoleResults;
+  roots: Pick<RootRegistry, 'byKind' | 'list'>;
+  /** The `workflow-runs` root the tools read the run file from. */
+  runs: WorkflowRunsRoot;
+  file: WorkflowRunFile;
   sources: ReturnType<typeof fakeSources>;
 }
 
-function world(sources = fakeSources(), impl?: (root: string) => ImplementationsRoot): World {
+function world(sources = fakeSources(), runsDir = RUNS_DIR): World {
   const { root, head } = repo();
-  const file = implementation(head);
-  const implementations = impl ? impl(root) : implOf(root);
-  writeImplementationFile(implementations, file);
-  return { root, impl: implementations, head, file, results: new PendingRoleResults(), sources };
+  const runs: WorkflowRunsRoot = { rootId: 'workflow-runs', dir: path.resolve(root, runsDir) };
+  const file = runFile(head);
+  writeWorkflowRunFile(runs, file);
+  return { root, head, roots: rootsOf(runsDir), runs, file, sources };
 }
 
-async function connect(
-  w: World,
-  pin: Partial<ImplementationPin> & { role: ImplementationPin['role'] },
-  threadId = 't1',
-  extra: { diffBudgetChars?: number } = {},
-) {
+/** The step pin of a role sub-thread; `runPath` defaults to the world's run. */
+type TestPin = Omit<WorkflowStepPin, 'runPath'> & { runPath?: string };
+
+function pinOf(pin: TestPin): WorkflowStepPin {
+  return { runPath: workflowRunRelPath(RUN_ID), ...pin };
+}
+
+async function connect(w: World, pin: TestPin, threadId = 't1') {
   const server = buildImplementationToolsServer({
     threadId,
-    pin: { implementationPath: implementationRelPath('v1-to-v2'), ...pin },
+    pin: pinOf(pin),
     codeRoot: w.root,
-    implementations: w.impl,
+    projectDir: w.root,
+    roots: w.roots,
     projectId: 'code',
     sources: w.sources,
-    results: w.results,
-    ...extra,
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -425,135 +301,99 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 const declared = (server: { tools: readonly { name: string }[] }, name: string) =>
   server.tools.find((t) => t.name === name) as Parameters<typeof expectToolMatchesToolRecord>[0];
 
-const fileText = (w: World) => fs.readFileSync(implementationAbsPath(w.impl, 'v1-to-v2'), 'utf8');
+const fileText = (w: World) => fs.readFileSync(workflowRunAbsPath(w.runs, RUN_ID), 'utf8');
 
-/** A loop-style commit of unit `unitId` of implementation `id` (its two trailers); returns its SHA. */
-function commitUnitOf(w: World, id: string, unitId: string, file = `src/${id}-${unitId}.ts`): string {
-  fs.writeFileSync(path.join(w.root, file), `export const unit = '${unitId}';\n`);
-  git(w.root, 'add', '--', file);
-  git(w.root, 'commit', '-q', '-m', `Unit ${unitId}\n\nC4s-Implementation: ${id}\nC4s-Unit: ${unitId}`);
-  return git(w.root, 'rev-parse', 'HEAD').trim();
+/** Sets the status of step `stepId` in the world's run file, as the loop would. */
+function setStepStatus(w: World, stepId: string, status: WorkflowStepStatus): void {
+  const file = readWorkflowRunFile(w.runs, RUN_ID)!;
+  workflowStepsInOrder(file.steps).find((s) => s.id === stepId)!.status = status;
+  writeWorkflowRunFile(w.runs, file);
 }
 
-/** A valid plan draft over the fake project. */
-function draft(): Array<Record<string, unknown>> {
-  return [
-    {
-      id: 'w1',
-      title: 'First',
-      units: [
-        {
-          id: 'u1',
-          title: 'One',
-          goal: 'Goal one.',
-          dependsOn: [],
-          read: [{ kind: 'page', path: 'pages/modules/m1.md', sections: ['#aaa'] }],
-          portions: [{ id: 'p1', scope: 'all' }],
-        },
-      ],
-    },
-    {
-      id: 'w2',
-      title: 'Second',
-      units: [
-        {
-          id: 'u2',
-          title: 'Two',
-          goal: 'Goal two.',
-          dependsOn: ['u1'],
-          read: [{ kind: 'entity', type: 'ac', slugs: ['ac-1'] }],
-          portions: [{ id: 'p1', scope: 'all' }],
-        },
-      ],
-    },
-  ];
+/** An engine-style commit of step `stepId` of run `runId` (its two trailers); returns its SHA. */
+function commitStepOf(w: World, runId: string, stepId: string, file = `src/${runId}-${stepId}.ts`): string {
+  fs.writeFileSync(path.join(w.root, file), `export const step = '${stepId}';\n`);
+  git(w.root, 'add', '--', file);
+  git(w.root, 'commit', '-q', '-m', `Step ${stepId}\n\n${TRAILER_WORKFLOW_RUN}: ${runId}\n${TRAILER_STEP}: ${stepId}`);
+  return git(w.root, 'rev-parse', 'HEAD').trim();
 }
 
 // ── the server ────────────────────────────────────────────────────────────────
 
-describe('implementation-tools — the server mounted per pinned role (M65 g6kq8zug)', () => {
+describe('implementation-tools — the server mounted per the step pin\'s role (M65 1zgve19j, 2.1.115)', () => {
   it('each role mounts its own tools on the server `implementation-tools`; the names are the records\'', async () => {
     expect(IMPLEMENTATION_TOOLS_SERVER).toBe('implementation-tools');
     const w = world();
     const all = new Set<string>();
     for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
-      const { client, server } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      const { client, server } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
       expect(server.tools.map((t) => t.name)).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
       expect((await client.listTools()).tools.map((t) => t.name)).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
       IMPLEMENTATION_TOOLS_BY_ROLE[role].forEach((n) => all.add(n));
     }
     expect([...all].sort()).toEqual(Object.values(RECORDS).map((r) => r.name).sort());
-    expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).toContain('get_brief');
-    expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).not.toContain('get_brief');
-    // 2.1.106 (M65 `1zgve19j`): the unit diff is the builder's, the verifier's and the reviewer's; the planner has no unit.
-    for (const role of ['builder', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).toContain('get_unit_diff');
-    expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).not.toContain('get_unit_diff');
+    expect([...all].sort()).toEqual([...IMPLEMENTATION_TOOLS].sort());
+    // The planner reads the brief; the writing role changes code; the verifier and the reviewer get no role-specific tool.
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).toEqual(['get_brief']);
     for (const role of ['builder', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain('get_brief');
-    // 2.1.106 — the code changes are the builder's alone.
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).toContain(name);
       for (const role of ['planner', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
     }
-    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
-      expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).toContain('submit_result');
-    }
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.verifier).toEqual(['get_dependencies']);
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.reviewer).toEqual(['get_dependencies']);
+    // A role this workflow does not have mounts nothing.
+    expect(implementationToolsForRole('executor')).toEqual([]);
   });
 
-  it('[section:u8q0d4zj] the pin path is `<id>.json` relative to the implementations root, or the tools refuse PIN_INVALID', async () => {
-    expect(implementationIdFromPath('v1-to-v2.json')).toBe('v1-to-v2');
-    expect(implementationIdFromPath('./v1-to-v2.json')).toBe('v1-to-v2');
-    expect(implementationIdFromPath(implementationRelPath('v1-to-v2'))).toBe('v1-to-v2');
-    // A path carrying a directory names no file of the root — the old code-root-relative form included.
-    expect(implementationIdFromPath('.claude4spec/implementations/v1-to-v2.json')).toBeNull();
-    expect(implementationIdFromPath('elsewhere/v1-to-v2.json')).toBeNull();
-    expect(implementationIdFromPath('../x.json')).toBeNull();
-    expect(implementationIdFromPath('..json')).toBeNull();
-    expect(implementationIdFromPath('v1-to-v2.md')).toBeNull();
+  it('2.1.115: the loop\'s own tools are the engine\'s — get_my_unit, get_implementation_overview, get_unit_diff, submit_result and validate_plan are on no role of this server', async () => {
+    const removed = ['get_my_unit', 'get_implementation_overview', 'get_unit_diff', 'submit_result', 'validate_plan'];
+    for (const name of removed) expect(IMPLEMENTATION_TOOLS as readonly string[]).not.toContain(name);
     const w = world();
-    for (const implementationPath of ['src/a.ts', '.claude4spec/implementations/v1-to-v2.json']) {
-      const { client } = await connect(w, { role: 'planner', implementationPath });
-      const r = await call(client, 'get_implementation_overview');
-      expect(r.isError, implementationPath).toBe(true);
-      expect(r.body.code, implementationPath).toBe('PIN_INVALID');
+    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
+      const { client } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const name of removed) expect(names, `${role}: ${name}`).not.toContain(name);
     }
   });
 
-  it('[section:on2dufms] the file is read from the root the registry resolves by kind, wherever its directory lies — never from the code root by a literal; get_unit_diff leaves that directory out', async () => {
-    // A root whose directory is not `<code root>/.claude4spec/implementations` and whose id is not the kind's name.
-    const w = world(fakeSources(), (root) => ({ rootId: 'impl-elsewhere', dir: path.join(root, 'records', 'impl') }));
+  it('[section:u8q0d4zj] the step pin names the run by `<id>.json` in the `workflow-runs` root: another path, or a run that does not exist, is WORKFLOW_RUN_NOT_FOUND; a step the run does not have PIN_INVALID', async () => {
+    const w = world();
+    for (const runPath of ['src/a.ts', '.claude4spec/workflow-runs/v1-to-v2.json', 'nope.json']) {
+      const { client } = await connect(w, { runPath, role: 'builder', stepId: 'u2' });
+      const r = await call(client, 'get_dependencies');
+      expect(r.isError, runPath).toBe(true);
+      expect(r.body.code, runPath).toBe('WORKFLOW_RUN_NOT_FOUND');
+    }
+    const { client: stray } = await connect(w, { role: 'builder', stepId: 'nope' });
+    expect((await call(stray, 'get_dependencies')).body.code).toBe('PIN_INVALID');
+  });
+
+  it('[section:u8q0d4zj] the run file is read from the root the registry resolves by kind, wherever its directory lies — never from a literal path', async () => {
+    const w = world(fakeSources(), 'records/runs');
     expect(fs.existsSync(path.join(w.root, '.claude4spec'))).toBe(false);
-    expect(fs.existsSync(path.join(w.root, 'records', 'impl', 'v1-to-v2.json'))).toBe(true);
+    expect(fs.existsSync(path.join(w.root, 'records', 'runs', `${RUN_ID}.json`))).toBe(true);
 
-    const { client } = await connect(w, { role: 'reviewer', unitId: 'u2' });
-    const overview = await call(client, 'get_implementation_overview');
-    expect(overview.isError).toBe(false);
-    expect(overview.body.waves.map((x: { id: string }) => x.id)).toEqual(['w1', 'w2']);
-    expect((await call(client, 'get_my_unit')).body.id).toBe('u2');
+    const { client } = await connect(w, { role: 'reviewer', stepId: 'u2' });
+    const r = await call(client, 'get_dependencies');
+    expect(r.isError).toBe(false);
+    expect(r.body.units.map((u: { id: string }) => u.id)).toEqual(['u1']);
 
-    // The root's directory is out of the unit's diff; the same path under `.claude4spec/` is an ordinary file of the unit.
-    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 5;\n');
-    fs.mkdirSync(path.join(w.root, '.claude4spec', 'implementations'), { recursive: true });
-    fs.writeFileSync(path.join(w.root, '.claude4spec', 'implementations', 'stray.json'), '{}\n');
-    const diff = await call(client, 'get_unit_diff', { stat: true });
-    expect(diff.isError).toBe(false);
-    const paths = diff.body.files.map((f: { path: string }) => f.path).sort();
-    expect(paths).toEqual(['.claude4spec/implementations/stray.json', 'src/a.ts']);
-    expect(paths.some((p: string) => p.startsWith('records/impl'))).toBe(false);
-
-    // Nothing at the old place answers the pin: the file lives only in the resolved root.
-    fs.rmSync(path.join(w.root, 'records', 'impl', 'v1-to-v2.json'));
-    fs.writeFileSync(path.join(w.root, '.claude4spec', 'implementations', 'v1-to-v2.json'), serializeImplementationFile(w.file));
-    expect((await call(client, 'get_implementation_overview')).body.code).toBe('IMPLEMENTATION_NOT_FOUND');
+    // Nothing at another place answers the pin: the file lives only in the resolved root.
+    fs.rmSync(path.join(w.root, 'records', 'runs', `${RUN_ID}.json`));
+    fs.mkdirSync(path.join(w.root, RUNS_DIR), { recursive: true });
+    fs.writeFileSync(path.join(w.root, RUNS_DIR, `${RUN_ID}.json`), serializeWorkflowRunFile(w.file));
+    expect((await call(client, 'get_dependencies')).body.code).toBe('WORKFLOW_RUN_NOT_FOUND');
   });
 });
 
-describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)', () => {
+describe('implementation-tools — the reads (mcp-tool records)', () => {
   let w: World;
   beforeEach(() => {
     w = world();
   });
 
-  it('[entity:implementation-tools-get-brief] get_brief: the record\'s name, description, no params, readOnly + idempotent hints — the brief of `brief.projectId` + `brief.path` of the pinned file, returned as its body with `fromRelease` / `toRelease`; planner only; without the consent the read is refused like the code project\'s own read', async () => {
+  it('[entity:implementation-tools-get-brief] get_brief: the record\'s name, description, no params, readOnly + idempotent hints — the brief of the pinned run's `input` (projectId + path), returned as its body with `fromRelease` / `toRelease`; planner only; without the consent the read is refused like the code project\'s own read', async () => {
     const { client, server } = await connect(w, { role: 'planner' });
     expectToolMatchesToolRecord(declared(server, 'get_brief'), RECORDS['implementation-tools-get-brief']!);
 
@@ -577,12 +417,12 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     };
     const gated = buildImplementationToolsServer({
       threadId: 't9',
-      pin: { implementationPath: implementationRelPath('v1-to-v2'), role: 'planner' },
+      pin: pinOf({ role: 'planner' }),
       codeRoot: w.root,
-      implementations: w.impl,
+      projectDir: w.root,
+      roots: w.roots,
       projectId: 'code',
       sources: specProjectSources(none),
-      results: w.results,
     });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const c2 = new Client({ name: 'test-client', version: '0.0.0' });
@@ -593,307 +433,31 @@ describe('implementation-tools — the seven tools (mcp-tool records, 2.1.103)',
     expect(refused.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
 
     // Not mounted for a role with a unit.
-    const { client: builder } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+    const { client: builder } = await connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
     expect((await builder.listTools()).tools.map((t) => t.name)).not.toContain('get_brief');
   });
 
-  it('[entity:implementation-tools-get-dependencies] get_dependencies: the record\'s name, description, no params, readOnly + idempotent hints — `units[]` of the pinned unit\'s `dependsOn` with id, title, goal, status and `commit` (the SHA of a committed unit, null otherwise); a pin without a unit PIN_MISSING', async () => {
-    const { client, server } = await connect(w, { role: 'verifier', unitId: 'u3' });
+  it('[entity:implementation-tools-get-dependencies] get_dependencies: the record\'s name, description, no params, readOnly + idempotent hints — `units[]` of the pinned step\'s `dependsOn` with id, title, goal, status and `commit` (the SHA of a committed unit, found by the engine\'s trailers; null otherwise); a pin without a step PIN_MISSING', async () => {
+    const { client, server } = await connect(w, { role: 'verifier', stepId: 'u3' });
     expectToolMatchesToolRecord(declared(server, 'get_dependencies'), RECORDS['implementation-tools-get-dependencies']!);
-    const u1Commit = commitUnitOf(w, 'v1-to-v2', 'u1');
+    const u1Commit = commitStepOf(w, RUN_ID, 'u1');
 
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body).toEqual({
       units: [
         { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: u1Commit },
-        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'building', commit: null },
+        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'writing', commit: null },
       ],
     });
 
-    const { client: first } = await connect(w, { role: 'builder', unitId: 'u1' });
+    const { client: first } = await connect(w, { role: 'builder', stepId: 'u1', partId: 'p1' });
     expect((await call(first, 'get_dependencies')).body).toEqual({ units: [] });
 
     const { client: noUnit } = await connect(w, { role: 'builder' });
     const refused = await call(noUnit, 'get_dependencies');
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe('PIN_MISSING');
-  });
-
-  it('[entity:implementation-tools-get-implementation-overview] get_implementation_overview: the record\'s name, description, no params, readOnly + idempotent hints — `waves[]` (id, title, units[] of id, title, status) and `waiting` (reason, question) or null, read from the file at every call', async () => {
-    const { client, server } = await connect(w, { role: 'planner' });
-    expectToolMatchesToolRecord(
-      declared(server, 'get_implementation_overview'),
-      RECORDS['implementation-tools-get-implementation-overview']!,
-    );
-
-    const r = await call(client, 'get_implementation_overview');
-    expect(r.isError).toBe(false);
-    expect(r.body).toEqual({
-      waves: [
-        { id: 'w1', title: 'Data', units: [{ id: 'u1', title: 'Store', status: 'committed' }] },
-        {
-          id: 'w2',
-          title: 'Tools',
-          units: [
-            { id: 'u2', title: 'Tools', status: 'building' },
-            { id: 'u3', title: 'Later', status: 'pending' },
-          ],
-        },
-      ],
-      waiting: null,
-    });
-
-    writeImplementationFile(w.impl, {
-      ...w.file,
-      waiting: { at: { wave: 'w2', unit: 'u2' }, since: '2026-11-25T11:00:00Z', reason: 'max-rounds', question: 'Go on?' },
-    });
-    expect((await call(client, 'get_implementation_overview')).body.waiting).toEqual({ reason: 'max-rounds', question: 'Go on?' });
-
-    fs.rmSync(implementationAbsPath(w.impl, 'v1-to-v2'));
-    expect((await call(client, 'get_implementation_overview')).body.code).toBe('IMPLEMENTATION_NOT_FOUND');
-  });
-
-  it('[entity:implementation-tools-get-my-unit] get_my_unit: the record\'s name, description, no params, readOnly + idempotent hints — the pinned unit\'s id, title, goal, read, round, the builder\'s portion in round 1 (id, scope) or null, findings (from, file, line, text); a pin without a unit (planner) PIN_MISSING', async () => {
-    const { client, server } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
-    expectToolMatchesToolRecord(declared(server, 'get_my_unit'), RECORDS['implementation-tools-get-my-unit']!);
-
-    const r = await call(client, 'get_my_unit');
-    expect(r.isError).toBe(false);
-    expect(r.body).toEqual({
-      id: 'u2',
-      title: 'Tools',
-      goal: 'The tools read the store.',
-      read: [
-        { kind: 'page', path: 'pages/modules/m1.md', sections: ['#bbb'] },
-        { kind: 'entity', type: 'ac', slugs: ['ac-1'] },
-      ],
-      round: 1,
-      portion: { id: 'p2', scope: 'L3 part' },
-      findings: [{ from: 'verifier', file: 'src/a.ts', line: 3, text: 'missing export' }],
-    });
-
-    // The verifier has no portion; a builder in a round of fixes neither.
-    const { client: verifier } = await connect(w, { role: 'verifier', unitId: 'u2' });
-    expect((await call(verifier, 'get_my_unit')).body.portion).toBeNull();
-    const file = readImplementationFile(w.impl, 'v1-to-v2')!;
-    file.waves[1]!.units[0]!.round = 2;
-    writeImplementationFile(w.impl, file);
-    expect((await call(client, 'get_my_unit')).body.portion).toBeNull();
-
-    const { client: planner } = await connect(w, { role: 'builder' });
-    const refused = await call(planner, 'get_my_unit');
-    expect(refused.isError).toBe(true);
-    expect(refused.body.code).toBe('PIN_MISSING');
-
-    const { client: stray } = await connect(w, { role: 'builder', unitId: 'nope' });
-    expect((await call(stray, 'get_my_unit')).body.code).toBe('PIN_INVALID');
-  });
-
-  it('[entity:implementation-tools-get-unit-diff] get_unit_diff: the record\'s name, description, optional `path`, readOnly + idempotent hints — the working tree against the unit\'s baseSha: tracked changes, deletions and untracked non-ignored files, without .claude4spec/implementations/; `files[]` with added|modified|deleted; `path` narrows it; the index and the tree are left as they were', async () => {
-    const { client, server } = await connect(w, { role: 'reviewer', unitId: 'u2' });
-    expectToolMatchesToolRecord(declared(server, 'get_unit_diff'), RECORDS['implementation-tools-get-unit-diff']!);
-
-    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 2;\n');
-    fs.rmSync(path.join(w.root, 'src', 'gone.ts'));
-    fs.writeFileSync(path.join(w.root, 'src', 'new.ts'), 'export const fresh = true;\n');
-    fs.mkdirSync(path.join(w.root, 'dist'));
-    fs.writeFileSync(path.join(w.root, 'dist', 'out.js'), 'ignored\n');
-    const statusBefore = git(w.root, 'status', '--porcelain');
-    const objectsBefore = looseObjects(w.root);
-
-    const r = await call(client, 'get_unit_diff');
-    expect(r.isError).toBe(false);
-    expect(Object.keys(r.body).sort()).toEqual(['diff', 'files']);
-    expect([...r.body.files].sort((a: any, b: any) => a.path.localeCompare(b.path))).toEqual([
-      { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 },
-      { path: 'src/gone.ts', status: 'deleted', additions: 0, deletions: 1 },
-      { path: 'src/new.ts', status: 'added', additions: 1, deletions: 0 },
-    ]);
-    expect(r.body.diff).toContain('+export const a = 2;');
-    expect(r.body.diff).toContain('+export const fresh = true;');
-    expect(r.body.diff).not.toContain('.claude4spec/implementations');
-    expect(r.body.diff).not.toContain('dist/out.js');
-
-    const one = await call(client, 'get_unit_diff', { path: 'src/new.ts' });
-    expect(one.body.files).toEqual([{ path: 'src/new.ts', status: 'added', additions: 1, deletions: 0 }]);
-    expect(one.body.diff).not.toContain('src/a.ts');
-    expect((await call(client, 'get_unit_diff', { path: '../outside' })).body.code).toBe('INVALID_ARGUMENT');
-
-    // Nothing was staged or written — no blob of the changed or new files lands in the object store.
-    expect(git(w.root, 'status', '--porcelain')).toBe(statusBefore);
-    expect(git(w.root, 'diff', '--cached', '--name-only')).toBe('');
-    expect(looseObjects(w.root)).toEqual(objectsBefore);
-    expect(() => git(w.root, 'cat-file', '-e', git(w.root, 'hash-object', 'src/new.ts').trim())).toThrow();
-
-    // A file committed after baseSha is the unit's too (added); the ignored file stays out.
-    fs.writeFileSync(path.join(w.root, 'src', 'later.ts'), 'export const later = 1;\n');
-    git(w.root, 'add', 'src/later.ts');
-    git(w.root, 'commit', '-q', '-m', 'after base');
-    const after = await call(client, 'get_unit_diff');
-    expect(after.body.files).toContainEqual({ path: 'src/later.ts', status: 'added', additions: 1, deletions: 0 });
-    expect(after.body.files).toContainEqual({ path: 'src/new.ts', status: 'added', additions: 1, deletions: 0 });
-    expect(after.body.diff).toContain('+export const later = 1;');
-    expect(after.body.files.map((f: { path: string }) => f.path)).not.toContain('dist/out.js');
-
-    // A unit that has not entered `building` has no base commit.
-    const { client: later } = await connect(w, { role: 'verifier', unitId: 'u3' });
-    expect((await call(later, 'get_unit_diff')).body.code).toBe('UNIT_NOT_STARTED');
-  });
-
-  it('[entity:implementation-tools-submit-result] submit_result: the record\'s name, description, required object `result`, idempotentHint false — validated against the pinned role\'s schema (`problems[]` with path and message), `accepted: true` hands the result to the loop under the thread id without writing the file, a second valid result in the same turn RESULT_ALREADY_SUBMITTED', async () => {
-    const { client, server } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' }, 'thread-b');
-    expectToolMatchesToolRecord(declared(server, 'submit_result'), RECORDS['implementation-tools-submit-result']!);
-    const before = fileText(w);
-
-    const bad = await call(client, 'submit_result', { result: { status: 'done', deviations: [{ kind: 'oops' }] } });
-    expect(bad.isError).toBe(false);
-    expect(bad.body.accepted).toBe(false);
-    expect(bad.body.problems.map((p: any) => p.path).sort()).toEqual([
-      'result.deviations[0].description',
-      'result.deviations[0].kind',
-      'result.status',
-    ]);
-    for (const p of bad.body.problems) expect(typeof p.message).toBe('string');
-    expect(w.results.has('thread-b')).toBe(false);
-
-    const good = await call(client, 'submit_result', {
-      result: { status: 'finished', deviations: [{ kind: 'drift', description: 'The spec names a field the code calls differently.' }] },
-    });
-    expect(good.body).toEqual({ accepted: true });
-    expect(w.results.has('thread-b')).toBe(true);
-
-    const again = await call(client, 'submit_result', { result: { status: 'stopped-early' } });
-    expect(again.isError).toBe(true);
-    expect(again.body.code).toBe('RESULT_ALREADY_SUBMITTED');
-
-    expect(w.results.take('thread-b')).toEqual({
-      role: 'builder',
-      status: 'finished',
-      deviations: [{ kind: 'drift', description: 'The spec names a field the code calls differently.' }],
-    });
-    expect(w.results.take('thread-b')).toBeUndefined(); // released once taken
-    expect(fileText(w)).toBe(before);
-    expect(fileText(w)).toBe(serializeImplementationFile(w.file));
-
-    // The other roles' schemas.
-    const { client: verifier } = await connect(w, { role: 'verifier', unitId: 'u2' }, 'thread-v');
-    expect((await call(verifier, 'submit_result', { result: { verdict: 'approve' } })).body.problems[0].path).toBe('result.verdict');
-    expect((await call(verifier, 'submit_result', { result: { verdict: 'gaps', findings: [{ file: 'src/a.ts', line: -1, text: 'x' }] } })).body.problems).toEqual([
-      { path: 'result.findings[0].line', message: 'expected a non-negative integer' },
-    ]);
-    expect((await call(verifier, 'submit_result', { result: { verdict: 'gaps', findings: [{ file: 'src/a.ts', line: 4, text: 'no test' }] } })).body).toEqual({ accepted: true });
-    expect(w.results.take('thread-v')).toEqual({ role: 'verifier', verdict: 'gaps', findings: [{ file: 'src/a.ts', line: 4, text: 'no test' }] });
-
-    const { client: reviewer } = await connect(w, { role: 'reviewer', unitId: 'u2' }, 'thread-r');
-    expect((await call(reviewer, 'submit_result', { result: { verdict: 'covered' } })).body.accepted).toBe(false);
-    expect((await call(reviewer, 'submit_result', { result: { verdict: 'approve', findings: [] } })).body).toEqual({ accepted: true });
-
-    // The planner's result is checked by the plan validator.
-    const { client: planner } = await connect(w, { role: 'planner' }, 'thread-p');
-    const badPlan = await call(planner, 'submit_result', { result: { waves: [{ id: 'w1', title: 'x', units: [] }] } });
-    expect(badPlan.body.problems).toEqual([{ path: 'result.waves[0].units', message: 'a wave needs at least one unit' }]);
-    expect((await call(planner, 'submit_result', { result: { waves: draft() } })).body).toEqual({ accepted: true });
-    expect(w.results.take('thread-p')).toMatchObject({ role: 'planner', waves: [{ id: 'w1' }, { id: 'w2' }] });
-  });
-
-  it('[entity:implementation-tools-validate-plan] validate_plan: the record\'s name, description, required `waves` (object[]), readOnly + idempotent hints — every problem at once (`path` + `message`): schema, duplicate wave/unit/portion ids, dependsOn forward, unknown or cyclic, missing pages, sections and entities of `read`, a unit without portions, a portion over packetKB; an empty list for a valid draft', async () => {
-    const { client, server } = await connect(w, { role: 'planner' });
-    expectToolMatchesToolRecord(declared(server, 'validate_plan'), RECORDS['implementation-tools-validate-plan']!);
-
-    expect((await call(client, 'validate_plan', { waves: draft() })).body).toEqual({ problems: [] });
-
-    const broken = [
-      {
-        id: 'w1',
-        title: 'First',
-        units: [
-          { id: 'u1', title: 'One', goal: 'g', dependsOn: ['u2'], read: [], portions: [{ id: 'p1', scope: 's' }, { id: 'p1', scope: 's' }] },
-          { id: 'u1', title: 'Dup', goal: 'g', dependsOn: [], read: [], portions: [{ id: 'p1', scope: 's' }] },
-        ],
-      },
-      {
-        id: 'w1',
-        title: 'Second',
-        units: [
-          {
-            id: 'u2',
-            title: 'Two',
-            goal: 'g',
-            dependsOn: ['u1', 'ghost'],
-            read: [
-              { kind: 'page', path: 'pages/none.md', sections: [] },
-              { kind: 'page', path: 'pages/modules/m1.md', sections: ['#zzz'] },
-              { kind: 'entity', type: 'ac', slugs: ['ac-1', 'ac-404'] },
-            ],
-            portions: [],
-          },
-          { id: 'u3', title: '', goal: 'g', dependsOn: [], read: [], portions: [{ id: 'p1', scope: 's' }], status: 'pending' },
-        ],
-      },
-    ];
-    const r = await call(client, 'validate_plan', { waves: broken });
-    expect(r.isError).toBe(false);
-    const byPath = Object.fromEntries((r.body.problems as Array<{ path: string; message: string }>).map((p) => [p.path, p.message]));
-    expect(byPath['waves[0].units[0].dependsOn[0]']).toMatch(/not in an earlier wave/);
-    expect(byPath['waves[0].units[0].portions[1].id']).toMatch(/duplicate portion id 'p1'/);
-    expect(byPath['waves[0].units[1].id']).toMatch(/duplicate unit id 'u1'/);
-    expect(byPath['waves[1].id']).toMatch(/duplicate wave id 'w1'/);
-    expect(byPath['waves[1].units[0].dependsOn[1]']).toMatch(/unknown unit 'ghost'/);
-    expect(byPath['waves[1].units[0].read[0].path']).toMatch(/does not exist/);
-    expect(byPath['waves[1].units[0].read[1].sections[0]']).toMatch(/no section '#zzz'/);
-    expect(byPath['waves[1].units[0].read[2].slugs[1]']).toMatch(/ac\/ac-404/);
-    expect(byPath['waves[1].units[0].read[2].slugs[0]']).toBeUndefined();
-    expect(byPath['waves[1].units[0].portions']).toMatch(/at least one portion/);
-    expect(byPath['waves[1].units[1].title']).toBe('expected a non-empty string');
-    expect(byPath['waves[1].units[1].status']).toBe("unknown field 'status'");
-    expect(byPath['waves[0].units[0].dependsOn']).toMatch(/dependency cycle: u1 → u2 → u1/);
-
-    // The packetKB threshold: one portion carrying a reading over it, then the same split in two.
-    const bigWorld = world(fakeSources({ sectionSize: PACKET_KB * 1024 + 1 }));
-    const { client: big } = await connect(bigWorld, { role: 'planner' });
-    const over = await call(big, 'validate_plan', { waves: draft() });
-    expect(over.body.problems).toHaveLength(1);
-    expect(over.body.problems[0].path).toBe('waves[0].units[0].portions');
-    expect(over.body.problems[0].message).toMatch(/packetKB/);
-    const split = draft();
-    ((split[0]!.units as any[])[0]).portions = [{ id: 'p1', scope: 'first half' }, { id: 'p2', scope: 'second half' }];
-    expect((await call(big, 'validate_plan', { waves: split })).body).toEqual({ problems: [] });
-  });
-
-  it('[entity:implementation-tools-validate-plan] validate_plan over the production source: only a key outside the project\'s page roots or a refused entity type reads as missing; a refusal of the brief\'s release (or of the spec project) is the tool\'s error, not every read reported missing', async () => {
-    const releaseDiff = vi.mocked(specProjectReleaseDiff);
-    const deps = {} as SpecProjectReadsDeps;
-    const reads = specProjectSources(deps).planReads(BRIEF);
-    const releaseNotFound = () => new DomainError('RELEASE_NOT_FOUND', "release 'v2' not found");
-
-    // Page: an unknown root is no page of the project; the release's refusal propagates.
-    releaseDiff.mockRejectedValueOnce(new DomainError('INVALID_PATHS_FILTER', "paths: 'nope/x.md': 'nope' is not a page root"));
-    await expect(reads.page('nope/x.md')).resolves.toBeNull();
-    releaseDiff.mockRejectedValueOnce(releaseNotFound());
-    await expect(reads.page('pages/modules/m1.md')).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' });
-    releaseDiff.mockRejectedValueOnce(new DomainError('VALIDATION', '`toReleaseName` must be a release name or "current"'));
-    await expect(reads.page('pages/modules/m1.md')).rejects.toMatchObject({ code: 'VALIDATION' });
-    releaseDiff.mockRejectedValueOnce(new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', 'unavailable', undefined));
-    await expect(reads.page('pages/modules/m1.md')).rejects.toBeInstanceOf(SpecProjectReadError);
-
-    // Entities: a refused type has none of its slugs; any other refusal — in any chunk — propagates.
-    releaseDiff.mockRejectedValueOnce(new DomainError('INVALID_ENTITY_TYPES_FILTER', 'refused'));
-    await expect(reads.entities('ghost', ['a'])).resolves.toEqual(new Map());
-    const slugs = Array.from({ length: 60 }, (_, i) => `ac-${i}`);
-    releaseDiff
-      .mockResolvedValueOnce({ entities: [{ slug: 'ac-0', op: 'create', after: { title: 'x' } }] } as never)
-      .mockRejectedValueOnce(releaseNotFound());
-    await expect(reads.entities('ac', slugs)).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' });
-    expect(releaseDiff.mock.calls.at(-1)![1]).toMatchObject({ slugs: slugs.slice(50), toReleaseName: 'v2' });
-
-    // Through the tool: the planner sees the refusal, not a list of "does not exist" problems.
-    const prod = world({ ...fakeSources(), planReads: (ref) => specProjectSources(deps).planReads(ref) });
-    const { client } = await connect(prod, { role: 'planner' });
-    releaseDiff.mockRejectedValueOnce(releaseNotFound());
-    const refused = await call(client, 'validate_plan', { waves: draft() });
-    expect(refused.isError).toBe(true);
-    expect(refused.body.code).toBe('RELEASE_NOT_FOUND');
   });
 });
 
@@ -939,7 +503,7 @@ async function readHash(w: World, rel: string): Promise<string> {
   return (await reader.getFile({ path: rel })).hash;
 }
 
-const builder = (w: World) => connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+const builder = (w: World) => connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
 
 describe('implementation-tools — the builder\'s code changes (mcp-tool records, 2.1.106)', () => {
   let w: World;
@@ -1000,7 +564,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
 
     // Mounted for the builder alone.
     for (const role of ['planner', 'verifier', 'reviewer'] as const) {
-      const { client: other } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      const { client: other } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
       expect((await other.listTools()).tools.map((t) => t.name), role).not.toContain('write_code_file');
     }
   });
@@ -1190,12 +754,12 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     expect(fs.existsSync(path.join(w.root, '.GIT', 'hooks', 'pre-commit'))).toBe(false);
   });
 
-  it('[ac:ac-write-code-file-ze-sciezka-w-claude4s] write_code_file with a path in `.claude4spec/` refuses CODE_PATH_EXCLUDED — the implementation file too, even with its hash', async () => {
+  it('[ac:ac-write-code-file-ze-sciezka-w-claude4s] write_code_file with a path in `.claude4spec/` refuses CODE_PATH_EXCLUDED — the run file too, even with its hash', async () => {
     const { client } = await builder(w);
     const before = fileText(w);
     const impl = await call(client, 'write_code_file', {
-      // The file as the code root sees it (the root's directory lies under `.claude4spec/` here).
-      path: path.relative(w.root, implementationAbsPath(w.impl, 'v1-to-v2')).split(path.sep).join('/'),
+      // The file as the code root sees it (the runs root's directory lies under `.claude4spec/` here).
+      path: path.relative(w.root, workflowRunAbsPath(w.runs, RUN_ID)).split(path.sep).join('/'),
       content: '{}\n',
       expectedHash: sha(Buffer.from(before, 'utf8')),
     });
@@ -1411,7 +975,7 @@ describe('implementation-tools — smart_replace (mcp-tool record, 2.1.106)', ()
 
     expect(gitState(w)).toEqual(before);
     for (const role of ['planner', 'verifier', 'reviewer'] as const) {
-      const { client: other } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      const { client: other } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
       expect((await other.listTools()).tools.map((t) => t.name), role).not.toContain('smart_replace');
     }
   });
@@ -1671,16 +1235,28 @@ describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlv
     w = world();
   });
 
-  /** The loop's snapshot from before the role thread, as `oneThread` takes it. */
-  async function snapshotBefore(pin: ImplementationPin): Promise<void> {
-    w.results.setSnapshot(roleThreadKey(w.root, pin), await treeFingerprint(w.root, { withoutImplementations: w.impl }));
-  }
+  const builderPin: TestPin = { role: 'builder', stepId: 'u2', partId: 'p1' };
 
-  const builderPin: ImplementationPin = { implementationPath: implementationRelPath('v1-to-v2'), role: 'builder', unitId: 'u2', portionId: 'p2' };
+  /**
+   * The engine's registration of the builder's sub-thread, as the loop makes it
+   * before the thread exists: the declaration `brief-implementation`, its
+   * writing role and the snapshot of the commit scope (the run file left out).
+   */
+  async function registerBuilder(store: PendingWorkflowResults): Promise<string> {
+    const decl = BRIEF_IMPLEMENTATION_WORKFLOW;
+    const role = decl.roles.find((r) => r.name === 'builder')!;
+    const ctx = { projectId: 'code', projectDir: w.root, roots: w.roots, repoRoot: w.root, input: BRIEF_INPUT } as unknown as WorkflowStartContext;
+    const scope = commitScopePaths(decl, ctx, RUN_ID);
+    const takeSnapshot = () => scopeSnapshot(scope, w.root);
+    const pin = pinOf(builderPin);
+    const key = workflowPinKey(w.root, pin);
+    store.register(key, { decl, role, ctx, pin, snapshot: await takeSnapshot(), takeSnapshot });
+    return key;
+  }
 
   it('[ac:ac-watek-roli-planner-verifier-albo-revi] the thread of a planner, verifier or reviewer has no write_code_file in its catalog, and a call of it finds no tool', async () => {
     for (const role of ['planner', 'verifier', 'reviewer'] as const) {
-      const { client } = await connect(w, { role, ...(role === 'planner' ? {} : { unitId: 'u2' }) });
+      const { client } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
       const names = (await client.listTools()).tools.map((t) => t.name);
       expect(names, role).not.toContain('write_code_file');
       const res = await client.callTool({ name: 'write_code_file', arguments: { path: 'src/x.ts', content: 'x\n' } }).catch((err: unknown) => ({ isError: true, err }));
@@ -1688,20 +1264,20 @@ describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlv
       expect(fs.existsSync(path.join(w.root, 'src', 'x.ts')), role).toBe(false);
     }
     // The builder's catalog has it.
-    const { client: builder } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+    const { client: builder } = await connect(w, builderPin);
     expect((await builder.listTools()).tools.map((t) => t.name)).toContain('write_code_file');
   });
 
-  it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the pair of trailers — not the commit of the same unit id of another implementation', async () => {
-    const u1 = commitUnitOf(w, 'v1-to-v2', 'u1');
-    // Another implementation's commit of a unit with the same id, made later.
-    const foreign = commitUnitOf(w, 'v0-to-v1', 'u1', 'src/foreign-u1.ts');
-    const file = readImplementationFile(w.impl, 'v1-to-v2')!;
-    file.waves[1]!.units[0]!.status = 'committed';
-    writeImplementationFile(w.impl, file);
-    const u2 = commitUnitOf(w, 'v1-to-v2', 'u2');
+  it('[ac:ac-get-dependencies-zwraca-sha-commitu-k] get_dependencies returns the commit SHA of every committed unit it depends on, found by the engine\'s pair of trailers (`C4s-Workflow-Run` + `C4s-Step`) — not the commit of the same unit id of another run, nor the engine\'s own commits', async () => {
+    const u1 = commitStepOf(w, RUN_ID, 'u1');
+    // Another run's commit of a unit with the same id, made later.
+    const foreign = commitStepOf(w, 'v0-to-v1', 'u1', 'src/foreign-u1.ts');
+    setStepStatus(w, 'u2', 'committed');
+    const u2 = commitStepOf(w, RUN_ID, 'u2');
+    // The engine's own commits of the run carry no unit id.
+    const close = commitStepOf(w, RUN_ID, 'close', 'src/close.ts');
 
-    const { client } = await connect(w, { role: 'builder', unitId: 'u3', portionId: 'p1' });
+    const { client } = await connect(w, { role: 'builder', stepId: 'u3', partId: 'p1' });
     const r = await call(client, 'get_dependencies');
     expect(r.isError).toBe(false);
     expect(r.body.units.map((u: { id: string; status: string; commit: string | null }) => [u.id, u.status, u.commit])).toEqual([
@@ -1709,106 +1285,51 @@ describe('implementation-tools — the role posture (2.1.106, M65 1zgve19j, iwlv
       ['u2', 'committed', u2],
     ]);
     expect(JSON.stringify(r.body)).not.toContain(foreign);
+    expect(JSON.stringify(r.body)).not.toContain(close);
     for (const sha of [u1, u2]) expect(sha).toMatch(/^[0-9a-f]{40}$/);
   });
 
-  it('[ac:ac-get-unit-diff-wolane-w-watku-roli-bui] get_unit_diff called in a builder role thread returns the unit diff', async () => {
-    const { client } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
-    expect((await client.listTools()).tools.map((t) => t.name)).toContain('get_unit_diff');
-    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 3;\n');
-    const r = await call(client, 'get_unit_diff');
-    expect(r.isError).toBe(false);
-    expect(r.body.files).toEqual([{ path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1 }]);
-    expect(r.body.diff).toContain('-export const a = 1;');
-    expect(r.body.diff).toContain('+export const a = 3;');
-  });
-
-  it('[ac:ac-get-unit-diff-z-stat-true-zwraca-file] get_unit_diff with `stat: true` returns `files[]` with line counts and no diff text', async () => {
-    const { client } = await connect(w, { role: 'verifier', unitId: 'u2' });
-    fs.writeFileSync(path.join(w.root, 'src', 'a.ts'), 'export const a = 1;\nexport const b = 2;\n');
-    fs.writeFileSync(path.join(w.root, 'src', 'new.ts'), 'one\ntwo\nthree\n');
-    const r = await call(client, 'get_unit_diff', { stat: true });
-    expect(r.isError).toBe(false);
-    expect(r.body).toEqual({
-      files: [
-        { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 0 },
-        { path: 'src/new.ts', status: 'added', additions: 3, deletions: 0 },
-      ],
-    });
-    expect(r.body).not.toHaveProperty('diff');
-  });
-
-  it('[ac:ac-get-unit-diff-po-move-code-file-pokaz] get_unit_diff after move_code_file shows the file with status `renamed` and its old path in `from`, though the new path is not tracked yet', async () => {
-    const { client } = await connect(w, { role: 'builder', unitId: 'u2', portionId: 'p2' });
+  it('[ac:ac-get-unit-diff-po-move-code-file-pokaz] the run diff after move_code_file shows the file with status `renamed` and its old path in `from`, though the new path is not tracked yet — the diff the engine\'s get_run_diff answers the builder with, the run file left out', async () => {
+    const { client } = await connect(w, builderPin);
     const moved = await call(client, 'move_code_file', { from: 'src/gone.ts', to: 'src/lib/kept.ts' });
     expect(moved.isError).toBe(false);
     // The new path is untracked: git itself lists it as `??`.
     expect(git(w.root, 'status', '--porcelain', '--untracked-files=all')).toContain('?? src/lib/kept.ts');
-    const r = await call(client, 'get_unit_diff');
-    expect(r.isError).toBe(false);
-    expect(r.body.files).toEqual([{ path: 'src/lib/kept.ts', status: 'renamed', from: 'src/gone.ts', additions: 0, deletions: 0 }]);
-    expect(r.body.diff).toContain('rename from src/gone.ts');
-    expect(r.body.diff).toContain('rename to src/lib/kept.ts');
+    const r = await unitDiff(w.root, w.runs, w.head);
+    expect(r.files).toEqual([{ path: 'src/lib/kept.ts', status: 'renamed', from: 'src/gone.ts', additions: 0, deletions: 0 }]);
+    expect(r.diff).toContain('rename from src/gone.ts');
+    expect(r.diff).toContain('rename to src/lib/kept.ts');
     // `path` finds it by either name.
-    expect((await call(client, 'get_unit_diff', { path: 'src/gone.ts' })).body.files).toEqual(r.body.files);
+    expect((await unitDiff(w.root, w.runs, w.head, { path: 'src/gone.ts' })).files).toEqual(r.files);
   });
 
-  it('[ac:ac-get-unit-diff-ponad-budzet-zwraca-tru] get_unit_diff over the budget returns `truncated` with `nextPath`, ending on a whole file; `fromPath` continues from it to the rest', async () => {
-    for (const n of ['b1', 'b2', 'b3']) fs.writeFileSync(path.join(w.root, 'src', `${n}.ts`), `${`export const ${n} = '${'x'.repeat(200)}';\n`.repeat(3)}`);
-    const { client } = await connect(w, { role: 'reviewer', unitId: 'u2' }, 't1', { diffBudgetChars: 1800 });
-    const first = await call(client, 'get_unit_diff');
-    expect(first.isError).toBe(false);
-    expect(first.body.truncated).toBe(true);
-    expect(first.body.files.length).toBeGreaterThan(0);
-    expect(first.body.files.length).toBeLessThan(3);
-    const shown: string[] = first.body.files.map((f: { path: string }) => f.path);
-    // Whole files only: every listed file's diff is in full, the next one's not at all.
-    for (const p of shown) expect(first.body.diff).toContain(`+++ b/${p}`);
-    expect(first.body.nextPath).toBe(['src/b1.ts', 'src/b2.ts', 'src/b3.ts'][shown.length]);
-    expect(first.body.diff).not.toContain(`b/${first.body.nextPath}`);
-
-    const seen = [...shown];
-    let next: string | undefined = first.body.nextPath;
-    for (let guard = 0; next && guard < 5; guard++) {
-      const more = await call(client, 'get_unit_diff', { fromPath: next });
-      expect(more.isError).toBe(false);
-      expect(more.body.files[0].path).toBe(next);
-      seen.push(...more.body.files.map((f: { path: string }) => f.path));
-      next = more.body.truncated ? more.body.nextPath : undefined;
-    }
-    expect(seen).toEqual(['src/b1.ts', 'src/b2.ts', 'src/b3.ts']);
-  });
-
-  it('[ac:ac-submit-result-buildera-bez-zmian-drze] submit_result of a builder with `status: finished` and no change of the tree in the role thread refuses NO_CHANGES — a change of the implementation file alone does not count', async () => {
-    await snapshotBefore(builderPin);
-    const { client } = await connect(w, builderPin, 'thread-b');
+  it('[ac:ac-submit-result-buildera-bez-zmian-drze] submit_result of a builder with `status: finished` and no change of the commit scope in the role thread refuses NO_CHANGES — a change of the run file alone does not count (the engine\'s submit_result, M66)', async () => {
+    const store = new PendingWorkflowResults();
+    const key = await registerBuilder(store);
     // The loop's own file moving is not the builder's change.
-    const file = readImplementationFile(w.impl, 'v1-to-v2')!;
-    file.waves[1]!.units[0]!.portions[1]!.status = 'pending';
-    file.decisions.push({ at: { wave: 'w2', unit: 'u2' }, reason: 'gate', question: 'q', answer: 'a', answeredAt: '2026-11-25T11:00:00Z', answeredBy: 'user' });
-    writeImplementationFile(w.impl, file);
+    setStepStatus(w, 'u3', 'writing');
 
-    const r = await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } });
-    expect(r.isError).toBe(true);
-    expect(r.body.code).toBe('NO_CHANGES');
-    expect(r.body.hint).toContain('confirmNoChanges: true');
-    expect(w.results.has('thread-b')).toBe(false);
+    await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).rejects.toMatchObject({
+      code: NO_CHANGES,
+      hint: expect.stringContaining('confirmNoChanges: true'),
+    });
+    expect(store.has('thread-b')).toBe(false);
 
     // `stopped-early` is not refused; a change made in the thread lifts the refusal.
-    const { client: other } = await connect(w, builderPin, 'thread-c');
-    expect((await call(other, 'submit_result', { result: { status: 'stopped-early' } })).body).toEqual({ accepted: true });
+    await expect(submitWorkflowResult('thread-c', key, { status: 'stopped-early' }, {}, store)).resolves.toEqual({ accepted: true });
+    const { client } = await connect(w, builderPin, 'thread-b');
     expect((await call(client, 'write_code_file', { path: 'src/made.ts', content: 'export const made = 1;\n' })).isError).toBe(false);
-    expect((await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } })).body).toEqual({ accepted: true });
-    expect(w.results.take('thread-b')).toEqual({ role: 'builder', status: 'finished', deviations: [] });
+    await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).resolves.toEqual({ accepted: true });
+    expect(store.take('thread-b')).toMatchObject({ role: 'builder' });
   });
 
-  it('[ac:ac-submit-result-buildera-bez-zmian-drze-2] submit_result of a builder with no change of the tree in the role thread and `confirmNoChanges: true` is accepted', async () => {
-    await snapshotBefore(builderPin);
-    const { client } = await connect(w, builderPin, 'thread-b');
-    expect((await call(client, 'submit_result', { result: { status: 'finished', deviations: [] } })).body.code).toBe('NO_CHANGES');
-    const r = await call(client, 'submit_result', { result: { status: 'finished', deviations: [] }, confirmNoChanges: true });
-    expect(r.isError).toBe(false);
-    expect(r.body).toEqual({ accepted: true });
-    expect(w.results.take('thread-b')).toEqual({ role: 'builder', status: 'finished', deviations: [] });
+  it('[ac:ac-submit-result-buildera-bez-zmian-drze-2] submit_result of a builder with no change of the commit scope in the role thread and `confirmNoChanges: true` is accepted (the engine\'s submit_result, M66)', async () => {
+    const store = new PendingWorkflowResults();
+    const key = await registerBuilder(store);
+    await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).rejects.toMatchObject({ code: NO_CHANGES });
+    await expect(
+      submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, { confirmNoChanges: true }, store),
+    ).resolves.toEqual({ accepted: true });
+    expect(store.take('thread-b')).toMatchObject({ role: 'builder' });
   });
 });

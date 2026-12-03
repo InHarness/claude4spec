@@ -660,20 +660,20 @@ export async function runAgentTurn(
    */
   const peerTurn = deps.chatService.isConsultationThread(thread.id);
   /**
-   * 2.1.103 (M65 `aj9u2eyh`): the role thread's pin, read once per turn — it is
-   * immutable from the thread's founding. It picks the `{role}` and the write
-   * rule of the rules body and the tool set of `implementation-tools` (2.1.106:
-   * not the built-in groups nor the path scope — the same for every role).
-   */
-  // Read only for the pinned value: pin ⇔ `brief_implementation` (the store's invariant).
-  const implementationPin =
-    thread.contextType === BRIEF_IMPLEMENTATION_CONTEXT_TYPE ? deps.chatService.getImplementationPin(thread.id) : null;
-  /**
    * M66 (`666gobpq`, `8icfbtzp`): the step pin of a workflow sub-thread, read
    * once per turn — immutable from the thread's founding. It decides whether
    * `workflow-tools` is mounted at all and which of its tools the role gets.
    */
   const workflowStepPin = deps.chatService.getWorkflowStepPin?.(thread.id) ?? null;
+  /**
+   * 2.1.115 (M65 `1zgve19j`, `pj3hrslu`, `u8q0d4zj`): a role of the workflow
+   * `brief-implementation` is a `brief_implementation` sub-thread pinned by the
+   * engine's step pin — the module has no pin of its own. The pin's `role`
+   * picks the `{role}` and the rules of the rules body and the tool set of
+   * `implementation-tools` (not the built-in groups nor the path scope — the
+   * same for every role).
+   */
+  const roleStepPin = thread.contextType === BRIEF_IMPLEMENTATION_CONTEXT_TYPE ? workflowStepPin : null;
 
   const adapter = createAdapter(TURN_ARCHITECTURE);
   const emitter = new EventEmitter();
@@ -1394,8 +1394,8 @@ export async function runAgentTurn(
       availableSkills,
       // M05 m05ctxreg dim 6 (0.2.19): domain rules of this interaction type, owned by
       // the genre's module and rendered verbatim as <interaction_context type="…">.
-      // 2.1.103 (M65 `rcs4dsha`): a pinned role thread fills `{role}` and its write rule from the pin.
-      interactionRules: interactionRulesForTurn(thread.contextType, implementationPin),
+      // 2.1.103 (M65 `rcs4dsha`): a role sub-thread fills `{role}` and its rules from its step pin (2.1.115).
+      interactionRules: interactionRulesForTurn(thread.contextType, roleStepPin),
       // 2.1.89 (M01 `kt5gesnm`): `<spec_language>` goes away with the `language`
       // key — a project without `pages` has no spec language.
       specLanguage: !deps.capabilities || deps.capabilities.has('pages') ? (promptConfig.language ?? undefined) : undefined,
@@ -1426,7 +1426,6 @@ export async function runAgentTurn(
       contextType: thread.contextType,
       brief: briefSnapshot,
       patch: patchSnapshot,
-      implementationPin,
     });
 
     // claude-code CLI po resumeSessionId ignoruje kolejne systemPrompty —
@@ -1742,11 +1741,11 @@ export async function runAgentTurn(
         [RUN_TOOLS_SERVER]: () => (deps.runTools ? deps.runTools.build(thread.id) : null),
         // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with `code-root` (its owner's condition).
         [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
-        // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a pinned role thread, with
-        // the tools of the pin's role; only with `code-write` (its owner's condition).
+        // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a role sub-thread with a step
+        // pin (2.1.115), with the tools of the pin's role; only with `code-write` (its owner's condition).
         [IMPLEMENTATION_TOOLS_SERVER]: () =>
-          deps.implementationTools && implementationPin
-            ? deps.implementationTools.build({ threadId: thread.id, pin: implementationPin })
+          deps.implementationTools && roleStepPin
+            ? deps.implementationTools.build({ threadId: thread.id, pin: roleStepPin })
             : null,
         // M66 (`8icfbtzp`) workflow-tools: only on a thread with `workflow_step_pin` (its
         // owner's condition), with the tools of the pin's role.
