@@ -84,7 +84,7 @@ export async function fetchWorkspaceReadiness(
   let res: Response;
   try {
     // `dispatcher` is undici's extension of the global fetch's init (as `postJson`).
-    res = await fetch(url, { ...(dispatcher ? { dispatcher } : {}) });
+    res = await fetch(url, { method: 'GET', ...(dispatcher ? { dispatcher } : {}) });
   } catch (err) {
     const code = (err as { cause?: { code?: string } } | undefined)?.cause?.code;
     if (code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'UND_ERR_SOCKET') {
