@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import type { RemoteRunTask } from '../../shared/runs.js';
 
 /**
  * M55 `gsw1z1h3` — the write-API of the Runs registry (`remote_run`, workspace
@@ -12,45 +13,66 @@ import type Database from 'better-sqlite3';
  * from the record's `parentRunId`.
  *
  * 2.1.73: a row also carries the ordering thread (`thread_id` +
- * `thread_project_id`, both set or both NULL) and the plan the Run started
- * with (`project_id` + `plan_path`). ONE INSERT writes every column; a missing
- * value is NULL, never `''`. Nothing reads the new columns in this release, so
- * `get` / `hostOf` leave them out.
+ * `thread_project_id`, both set or both NULL). ONE INSERT writes every column;
+ * a missing value is NULL, never `''`. Nothing reads the thread pair, so
+ * `get` leaves it out.
  *
- * 2.1.109: a row also carries the brief of a Run dispatched with a `brief`
- * input (`brief_project_id` + `brief_path`, both set or both NULL). Such a
- * dispatch comes from a window without a thread, so a row with a brief keeps
- * the thread pair and `plan_path` NULL — the registry enforces it. `get`
- * returns the brief pair.
+ * 2.1.116 (database-table `remote-run`): instead of a plan and a brief, a row
+ * carries the order's `task` (dto `remote-run-task`): `project_id`,
+ * `workflow`, `artifact_kind`, `artifact_project_id`, `artifact_path`,
+ * `resume_id` and `task_version`. The columns know no workflow kind and no
+ * artifact kind. Each missing field is a NULL column on its own.
  */
 export interface RemoteRunRow {
   runId: string;
   hostId: string;
   parentRunId: string | null;
-  /** The spec project of the input brief; NULL exactly when `briefPath` is. */
-  briefProjectId: string | null;
-  /** The input brief's path in `briefProjectId`; NULL for a Run without a brief. */
-  briefPath: string | null;
+  /** The Remote Run's project: `projectId` of its `task`. */
+  projectId: string | null;
+  /** `task.workflow`. */
+  workflow: string | null;
+  /** `task.artifact.kind`, e.g. `plan` or `brief`. */
+  artifactKind: string | null;
+  /** `task.artifact.projectId` — may differ from `projectId`. */
+  artifactProjectId: string | null;
+  /** `task.artifact.path`, relative to the root of the artifact kind in `artifactProjectId`. */
+  artifactPath: string | null;
+  /** `task.resumeId` — the run a continuation resumes; NULL for a Remote Run starting a run. */
+  resumeId: string | null;
+  /** `task.version` — the version of the task shape the row was filled from. */
+  taskVersion: number | null;
   createdAt: string;
 }
 
+/** A registry row whose input artifact is known (kind, project and path all set). */
+export interface RemoteRunArtifactRow extends RemoteRunRow {
+  projectId: string;
+  artifactKind: string;
+  artifactProjectId: string;
+  artifactPath: string;
+}
+
+/** The task columns of one INSERT; an omitted field is NULL. */
+export interface RemoteRunTaskColumns {
+  /** The Remote Run's project (`task.projectId`). */
+  projectId?: string | null;
+  workflow?: string | null;
+  artifactKind?: string | null;
+  artifactProjectId?: string | null;
+  artifactPath?: string | null;
+  resumeId?: string | null;
+  taskVersion?: number | null;
+}
+
 /** Everything one INSERT writes; an omitted field is NULL. */
-export interface RemoteRunEntry {
+export interface RemoteRunEntry extends RemoteRunTaskColumns {
   runId: string;
   hostId: string;
   parentRunId?: string | null;
-  /** The thread whose turn ordered the Run; NULL in a row restored from a record. */
+  /** The thread whose turn ordered the Run; NULL in a row restored from a record and in an order from a window. */
   threadId?: string | null;
   /** The `id` of that thread's project (`workspace.json`); NULL exactly when `threadId` is. */
   threadProjectId?: string | null;
-  /** The Run's `projectId` from its input. */
-  projectId?: string | null;
-  /** The input's plan path, relative to the plans directory of `projectId`; NULL for a prompt. */
-  planPath?: string | null;
-  /** The `id` of the spec project holding the input brief (`workspace.json`); set only for a `brief` input. */
-  briefProjectId?: string | null;
-  /** The input brief's path in `briefProjectId`; NULL exactly when `briefProjectId` is. */
-  briefPath?: string | null;
 }
 
 export interface RemoteRunRegistry {
@@ -61,35 +83,65 @@ export interface RemoteRunRegistry {
   /** The whole row of a runId, `null` when none. */
   get(runId: string): RemoteRunRow | null;
   /**
-   * 2.1.109 (M65 `4e4yjrq8`, endpoint `get-api-implementations`): the rows of
-   * the Runs implementing a brief (the brief pair set) whose project is
-   * `projectId`, newest first. 2.1.115 (M55 `x3t8r0bg`): also read by the
-   * workflow-runs list (`get-api-workflow-runs` `runs`), where the badge at a
-   * brief takes the state of its Run.
+   * 2.1.116: the rows of the Remote Runs whose project is `projectId` and
+   * whose input artifact is known (kind, project and path set), newest first.
+   * Read by the workflow-runs list (`get-api-workflow-runs` `runs`) and the
+   * badge at a brief; no index — one workspace's registry is small.
    */
-  listBriefRuns(projectId: string): RemoteRunRow[];
-  /**
-   * 2.1.113 (endpoint `get-api-workflow-runs`): the rows of the Runs ordered
-   * with a `plan` input (`plan_path` set) whose project is `projectId` — the
-   * Runs whose input is a workflow input of that project — newest first.
-   */
-  listPlanRuns(projectId: string): RemoteRunPlanRow[];
-}
-
-/** 2.1.113: a registry row of a Run with a `plan` input. */
-export interface RemoteRunPlanRow {
-  runId: string;
-  hostId: string;
-  parentRunId: string | null;
-  /** The Run's project (`workspace.json` `id`). */
-  projectId: string;
-  /** The input plan's path, relative to the plans directory of `projectId`. */
-  planPath: string;
-  createdAt: string;
+  listArtifactRuns(projectId: string): RemoteRunArtifactRow[];
 }
 
 /** NULL for absent and for `''` — the registry never stores an empty string. */
 const orNull = (v: string | null | undefined): string | null => (typeof v === 'string' && v !== '' ? v : null);
+
+/** An integer version, else NULL. */
+const versionOrNull = (v: number | null | undefined): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+
+/** The registry's columns of a well-formed task, written at dispatch. */
+export function remoteRunTaskColumns(task: RemoteRunTask): Required<RemoteRunTaskColumns> {
+  return {
+    projectId: orNull(task.projectId),
+    workflow: orNull(task.workflow),
+    artifactKind: orNull(task.artifact?.kind),
+    artifactProjectId: orNull(task.artifact?.projectId),
+    artifactPath: orNull(task.artifact?.path),
+    resumeId: orNull(task.resumeId),
+    taskVersion: versionOrNull(task.version),
+  };
+}
+
+const SELECT_COLUMNS =
+  'run_id, host_id, parent_run_id, project_id, workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version, created_at';
+
+interface DbRow {
+  run_id: string;
+  host_id: string;
+  parent_run_id: string | null;
+  project_id: string | null;
+  workflow: string | null;
+  artifact_kind: string | null;
+  artifact_project_id: string | null;
+  artifact_path: string | null;
+  resume_id: string | null;
+  task_version: number | null;
+  created_at: string;
+}
+
+function rowOf(row: DbRow): RemoteRunRow {
+  return {
+    runId: row.run_id,
+    hostId: row.host_id,
+    parentRunId: row.parent_run_id,
+    projectId: row.project_id,
+    workflow: row.workflow,
+    artifactKind: row.artifact_kind,
+    artifactProjectId: row.artifact_project_id,
+    artifactPath: row.artifact_path,
+    resumeId: row.resume_id,
+    taskVersion: row.task_version,
+    createdAt: row.created_at,
+  };
+}
 
 export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistry {
   return {
@@ -98,17 +150,11 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
       let threadProjectId = orNull(entry.threadProjectId);
       // The thread pair: both set or both NULL.
       if (threadId === null || threadProjectId === null) threadId = threadProjectId = null;
-      let briefProjectId = orNull(entry.briefProjectId);
-      let briefPath = orNull(entry.briefPath);
-      // The brief pair: both set or both NULL.
-      if (briefProjectId === null || briefPath === null) briefProjectId = briefPath = null;
-      let planPath = orNull(entry.planPath);
-      // A Run with a brief has no ordering thread and no plan.
-      if (briefProjectId !== null) threadId = threadProjectId = planPath = null;
       db()
         .prepare(
-          `INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, plan_path, brief_project_id, brief_path)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id,
+             workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           entry.runId,
@@ -117,9 +163,12 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
           threadId,
           threadProjectId,
           orNull(entry.projectId),
-          planPath,
-          briefProjectId,
-          briefPath,
+          orNull(entry.workflow),
+          orNull(entry.artifactKind),
+          orNull(entry.artifactProjectId),
+          orNull(entry.artifactPath),
+          orNull(entry.resumeId),
+          versionOrNull(entry.taskVersion),
         );
     },
     delete(runId) {
@@ -132,76 +181,18 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
       return row?.host_id ?? null;
     },
     get(runId) {
-      const row = db()
-        .prepare('SELECT run_id, host_id, parent_run_id, brief_project_id, brief_path, created_at FROM remote_run WHERE run_id = ?')
-        .get(runId) as
-        | {
-            run_id: string;
-            host_id: string;
-            parent_run_id: string | null;
-            brief_project_id: string | null;
-            brief_path: string | null;
-            created_at: string;
-          }
-        | undefined;
-      return row
-        ? {
-            runId: row.run_id,
-            hostId: row.host_id,
-            parentRunId: row.parent_run_id,
-            briefProjectId: row.brief_project_id,
-            briefPath: row.brief_path,
-            createdAt: row.created_at,
-          }
-        : null;
+      const row = db().prepare(`SELECT ${SELECT_COLUMNS} FROM remote_run WHERE run_id = ?`).get(runId) as DbRow | undefined;
+      return row ? rowOf(row) : null;
     },
-    listBriefRuns(projectId) {
+    listArtifactRuns(projectId) {
       const rows = db()
         .prepare(
-          `SELECT run_id, host_id, parent_run_id, brief_project_id, brief_path, created_at FROM remote_run
-           WHERE project_id = ? AND brief_project_id IS NOT NULL AND brief_path IS NOT NULL
+          `SELECT ${SELECT_COLUMNS} FROM remote_run
+           WHERE project_id = ? AND artifact_kind IS NOT NULL AND artifact_project_id IS NOT NULL AND artifact_path IS NOT NULL
            ORDER BY created_at DESC, run_id DESC`,
         )
-        .all(projectId) as {
-        run_id: string;
-        host_id: string;
-        parent_run_id: string | null;
-        brief_project_id: string;
-        brief_path: string;
-        created_at: string;
-      }[];
-      return rows.map((row) => ({
-        runId: row.run_id,
-        hostId: row.host_id,
-        parentRunId: row.parent_run_id,
-        briefProjectId: row.brief_project_id,
-        briefPath: row.brief_path,
-        createdAt: row.created_at,
-      }));
-    },
-    listPlanRuns(projectId) {
-      const rows = db()
-        .prepare(
-          `SELECT run_id, host_id, parent_run_id, project_id, plan_path, created_at FROM remote_run
-           WHERE project_id = ? AND plan_path IS NOT NULL
-           ORDER BY created_at DESC, run_id DESC`,
-        )
-        .all(projectId) as {
-        run_id: string;
-        host_id: string;
-        parent_run_id: string | null;
-        project_id: string;
-        plan_path: string;
-        created_at: string;
-      }[];
-      return rows.map((row) => ({
-        runId: row.run_id,
-        hostId: row.host_id,
-        parentRunId: row.parent_run_id,
-        projectId: row.project_id,
-        planPath: row.plan_path,
-        createdAt: row.created_at,
-      }));
+        .all(projectId) as DbRow[];
+      return rows.map((row) => rowOf(row) as RemoteRunArtifactRow);
     },
   };
 }

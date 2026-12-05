@@ -9,7 +9,7 @@ import { openDb } from './index.js';
 import { WorkspaceRegistry } from '../workspace/registry.js';
 import { homeLocalDir, homeRunsDir } from '../workspace/home-workspace.js';
 import { listSlotIds } from '../workspace/slot-marker.js';
-import { remoteRunRegistry } from '../runs/remote-run-registry.js';
+import { remoteRunRegistry, remoteRunTaskColumns } from '../runs/remote-run-registry.js';
 
 /**
  * 2.1.64 — the workspace database (M41 `zyj684t8`, `8eat4b2c`, `3usphti7`,
@@ -182,14 +182,17 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       { name: 'created_at', type: 'TEXT', notnull: 1, dflt: "datetime('now')", pk: 0 },
       // 2.1.68: added by `ALTER TABLE ... ADD COLUMN`, so it follows created_at physically; nullable, no default.
       { name: 'parent_run_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
-      // 2.1.73: the thread pair and the plan pair, nullable TEXT without a default, after parent_run_id.
+      // 2.1.73: the thread pair and the Run's project, nullable TEXT without a default, after parent_run_id.
       { name: 'thread_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'thread_project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
       { name: 'project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
-      { name: 'plan_path', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
-      // 2.1.109: the brief pair, nullable TEXT without a default, after plan_path.
-      { name: 'brief_project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
-      { name: 'brief_path', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      // 2.1.116: the task columns, nullable without a default, appended; plan_path and the brief pair are gone.
+      { name: 'workflow', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'artifact_kind', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'artifact_project_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'artifact_path', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'resume_id', type: 'TEXT', notnull: 0, dflt: null, pk: 0 },
+      { name: 'task_version', type: 'INTEGER', notnull: 0, dflt: null, pk: 0 },
     ]);
   });
 
@@ -249,8 +252,8 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
         'docs',
         'p1.md',
       );
-      expect(runWorkspaceMigrations(db)).toEqual(['004_remote_run_brief']);
-      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 4))).toEqual(['004_remote_run_brief']);
+      expect(runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 4))).toEqual([]);
       expect(db.prepare('SELECT * FROM remote_run').get()).toMatchObject({
         run_id: '01jold00000000000000000000',
         host_id: 'host-a',
@@ -261,95 +264,159 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
       });
       const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
       expect(versions).toEqual(['001_remote_run', '002_remote_run_parent_run_id', '003_remote_run_thread_plan', '004_remote_run_brief']);
-      // The shipped entries are unchanged: 004 is appended at the end of the chain.
-      expect(WORKSPACE_MIGRATIONS.map((m) => m.version)).toEqual([
+    } finally {
+      db.close();
+    }
+  });
+
+  it('[section:gsw1z1h3] [section:8eat4b2c] [entity:remote-run] 2.1.116: a workspace DB from before (001–004) gets the six task columns from ONE new entry 005, which drops plan_path and the brief pair — an existing row keeps its other values and has NULL in the new columns; the ledger records 005 once', () => {
+    const file = path.join(tmp, 'pre-2116.sqlite');
+    const db = new Database(file);
+    try {
+      runWorkspaceMigrations(db, WORKSPACE_MIGRATIONS.slice(0, 4));
+      db.prepare(
+        'INSERT INTO remote_run (run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, plan_path, brief_project_id, brief_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run('01jold00000000000000000000', 'host-a', '01jparent00000000000000000', 't1', 'app', 'docs', 'p1.md', null, null);
+      expect(runWorkspaceMigrations(db)).toEqual(['005_remote_run_task']);
+      expect(runWorkspaceMigrations(db)).toEqual([]);
+      expect(db.prepare('SELECT * FROM remote_run').get()).toEqual({
+        run_id: '01jold00000000000000000000',
+        host_id: 'host-a',
+        created_at: expect.any(String),
+        parent_run_id: '01jparent00000000000000000',
+        thread_id: 't1',
+        thread_project_id: 'app',
+        project_id: 'docs',
+        workflow: null,
+        artifact_kind: null,
+        artifact_project_id: null,
+        artifact_path: null,
+        resume_id: null,
+        task_version: null,
+      });
+      const versions = (db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: string }>).map((r) => r.version);
+      expect(versions).toEqual([
         '001_remote_run',
         '002_remote_run_parent_run_id',
         '003_remote_run_thread_plan',
         '004_remote_run_brief',
+        '005_remote_run_task',
       ]);
     } finally {
       db.close();
     }
   });
 
-  it('[entity:remote-run] 2.1.109: a Run with a brief is written and read with its brief pair, empty thread columns and an empty plan; the brief pair is both-or-neither and \'\' is NULL', () => {
+  it('[section:8eat4b2c] 2.1.116: shipped entries are never rewritten — the plan and brief columns still come from 003 and 004, and the change is one entry appended at the end of the chain', () => {
+    expect(WORKSPACE_MIGRATIONS.map((m) => m.version)).toEqual([
+      '001_remote_run',
+      '002_remote_run_parent_run_id',
+      '003_remote_run_thread_plan',
+      '004_remote_run_brief',
+      '005_remote_run_task',
+    ]);
+    expect(WORKSPACE_MIGRATIONS[2]!.sql).toContain('ADD COLUMN plan_path');
+    expect(WORKSPACE_MIGRATIONS[3]!.sql).toContain('ADD COLUMN brief_project_id');
+    const last = WORKSPACE_MIGRATIONS[4]!.sql;
+    for (const col of ['workflow', 'artifact_kind', 'artifact_project_id', 'artifact_path', 'resume_id', 'task_version']) {
+      expect(last).toContain(`ADD COLUMN ${col} `);
+    }
+    for (const col of ['plan_path', 'brief_project_id', 'brief_path']) expect(last).toContain(`DROP COLUMN ${col};`);
+  });
+
+  it('[entity:remote-run] [entity:remote-run-task] 2.1.116: one INSERT writes the task columns from a task — a continuation with resumeId, a first Run without; get reads them back', () => {
     const db = openWorkspaceDb({ name: 'team', home: tmp });
     const registry = remoteRunRegistry(() => db);
-    registry.insert({ runId: '01jbrief00000000000000000a', hostId: 'host-a', projectId: 'code', briefProjectId: 'app-spec', briefPath: '2-1-108-to-2-1-109.md' });
-    // Thread and plan values handed in with a brief are not stored: a brief Run has neither.
+    const task = {
+      version: 1,
+      projectId: 'app-spec',
+      workflow: 'plan-execution',
+      artifact: { kind: 'plan', projectId: 'app-spec', path: 'jezyk-master-runner.md' },
+    };
+    registry.insert({ runId: '01jtask000000000000000000a', hostId: 'host-a', threadId: 't1', threadProjectId: 'app', ...remoteRunTaskColumns(task) });
     registry.insert({
-      runId: '01jbrief00000000000000000b',
+      runId: '01jtask000000000000000000b',
       hostId: 'host-a',
-      threadId: 't1',
-      threadProjectId: 'app',
-      projectId: 'code',
-      planPath: 'p1.md',
-      briefProjectId: 'app-spec',
-      briefPath: 'b.md',
+      parentRunId: '01jtask000000000000000000a',
+      ...remoteRunTaskColumns({ ...task, resumeId: 'wr_01jexample' }),
     });
-    registry.insert({ runId: '01jbrief00000000000000000c', hostId: 'host-a', projectId: 'code', briefProjectId: 'app-spec', briefPath: '' });
-    registry.insert({ runId: '01jplan000000000000000000d', hostId: 'host-a', threadId: 't1', threadProjectId: 'app', projectId: 'docs', planPath: 'p1.md' });
     const sel = db.prepare(
-      'SELECT thread_id, thread_project_id, project_id, plan_path, brief_project_id, brief_path FROM remote_run WHERE run_id = ?',
+      'SELECT thread_id, thread_project_id, project_id, workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version FROM remote_run WHERE run_id = ?',
     );
-    expect(sel.get('01jbrief00000000000000000a')).toEqual({
+    expect(sel.get('01jtask000000000000000000a')).toEqual({
+      thread_id: 't1',
+      thread_project_id: 'app',
+      project_id: 'app-spec',
+      workflow: 'plan-execution',
+      artifact_kind: 'plan',
+      artifact_project_id: 'app-spec',
+      artifact_path: 'jezyk-master-runner.md',
+      resume_id: null,
+      task_version: 1,
+    });
+    expect(registry.get('01jtask000000000000000000b')).toEqual({
+      runId: '01jtask000000000000000000b',
+      hostId: 'host-a',
+      parentRunId: '01jtask000000000000000000a',
+      projectId: 'app-spec',
+      workflow: 'plan-execution',
+      artifactKind: 'plan',
+      artifactProjectId: 'app-spec',
+      artifactPath: 'jezyk-master-runner.md',
+      resumeId: 'wr_01jexample',
+      taskVersion: 1,
+      createdAt: expect.any(String),
+    });
+  });
+
+  it('[entity:remote-run] 2.1.116: each missing task field is a NULL column on its own; \'\' is NULL and the thread pair is both-or-neither', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    registry.insert({ runId: '01jpart000000000000000000a', hostId: 'host-a', projectId: 'code', artifactKind: 'brief', artifactPath: '' });
+    registry.insert({ runId: '01jhalf000000000000000000b', hostId: 'host-a', threadId: 't1', threadProjectId: null, workflow: '' });
+    expect(registry.get('01jpart000000000000000000a')).toMatchObject({
+      projectId: 'code',
+      workflow: null,
+      artifactKind: 'brief',
+      artifactProjectId: null,
+      artifactPath: null,
+      resumeId: null,
+      taskVersion: null,
+    });
+    expect(db.prepare('SELECT thread_id, thread_project_id, workflow FROM remote_run WHERE run_id = ?').get('01jhalf000000000000000000b')).toEqual({
       thread_id: null,
       thread_project_id: null,
-      project_id: 'code',
-      plan_path: null,
-      brief_project_id: 'app-spec',
-      brief_path: '2-1-108-to-2-1-109.md',
+      workflow: null,
     });
-    expect(sel.get('01jbrief00000000000000000b')).toEqual({
-      thread_id: null,
-      thread_project_id: null,
-      project_id: 'code',
-      plan_path: null,
-      brief_project_id: 'app-spec',
-      brief_path: 'b.md',
-    });
-    expect(sel.get('01jbrief00000000000000000c')).toMatchObject({ brief_project_id: null, brief_path: null });
-    expect(sel.get('01jplan000000000000000000d')).toMatchObject({ thread_id: 't1', plan_path: 'p1.md', brief_project_id: null, brief_path: null });
-    expect(registry.get('01jbrief00000000000000000a')).toMatchObject({
+  });
+
+  it('[entity:remote-run] 2.1.116: listArtifactRuns(projectId) gives the rows of the project with a whole artifact, of any kind, newest first — not another project\'s, not a row without an artifact', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    const at = (runId: string, createdAt: string) => db.prepare('UPDATE remote_run SET created_at = ? WHERE run_id = ?').run(createdAt, runId);
+    registry.insert({
       runId: '01jbrief00000000000000000a',
       hostId: 'host-a',
-      parentRunId: null,
-      briefProjectId: 'app-spec',
-      briefPath: '2-1-108-to-2-1-109.md',
+      ...remoteRunTaskColumns({ version: 1, projectId: 'code', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'app-spec', path: 'b1.md' } }),
     });
-    expect(registry.get('01jplan000000000000000000d')).toMatchObject({ briefProjectId: null, briefPath: null });
-  });
-
-  it('[entity:remote-run] 2.1.109: listBriefRuns(projectId) gives the rows with a brief whose project is projectId — not a plan Run, not another project\'s brief Run', () => {
-    const db = openWorkspaceDb({ name: 'team', home: tmp });
-    const registry = remoteRunRegistry(() => db);
-    registry.insert({ runId: '01jbrief00000000000000000a', hostId: 'host-a', projectId: 'code', briefProjectId: 'app-spec', briefPath: 'b1.md' });
-    registry.insert({ runId: '01jbrief00000000000000000b', hostId: 'host-b', projectId: 'other', briefProjectId: 'app-spec', briefPath: 'b1.md' });
-    registry.insert({ runId: '01jplan000000000000000000c', hostId: 'host-a', threadId: 't1', threadProjectId: 'code', projectId: 'code', planPath: 'p1.md' });
-    expect(registry.listBriefRuns('code')).toEqual([
-      {
-        runId: '01jbrief00000000000000000a',
-        hostId: 'host-a',
-        parentRunId: null,
-        briefProjectId: 'app-spec',
-        briefPath: 'b1.md',
-        createdAt: expect.any(String),
-      },
+    registry.insert({
+      runId: '01jbrief00000000000000000b',
+      hostId: 'host-b',
+      ...remoteRunTaskColumns({ version: 1, projectId: 'other', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'app-spec', path: 'b1.md' } }),
+    });
+    registry.insert({
+      runId: '01jplan000000000000000000c',
+      hostId: 'host-a',
+      ...remoteRunTaskColumns({ version: 1, projectId: 'code', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'code', path: 'p1.md' } }),
+    });
+    registry.insert({ runId: '01jprompt0000000000000000d', hostId: 'host-a', projectId: 'code' });
+    at('01jbrief00000000000000000a', '2026-12-01 10:00:00');
+    at('01jplan000000000000000000c', '2026-12-02 10:00:00');
+    expect(registry.listArtifactRuns('code').map((r) => [r.runId, r.artifactKind, r.artifactProjectId, r.artifactPath])).toEqual([
+      ['01jplan000000000000000000c', 'plan', 'code', 'p1.md'],
+      ['01jbrief00000000000000000a', 'brief', 'app-spec', 'b1.md'],
     ]);
-    expect(registry.listBriefRuns('docs')).toEqual([]);
-  });
-
-  it('[entity:remote-run] 2.1.73: one INSERT writes the thread and plan columns; missing values and empty strings are NULL, and the thread pair is both-or-neither', () => {
-    const db = openWorkspaceDb({ name: 'team', home: tmp });
-    const registry = remoteRunRegistry(() => db);
-    registry.insert({ runId: '01jfull000000000000000000a', hostId: 'host-a', threadId: 't1', threadProjectId: 'app', projectId: 'docs', planPath: 'p1.md' });
-    registry.insert({ runId: '01jbare000000000000000000b', hostId: 'host-a', projectId: '', planPath: '' });
-    registry.insert({ runId: '01jhalf000000000000000000c', hostId: 'host-a', threadId: 't1', threadProjectId: null });
-    const sel = db.prepare('SELECT thread_id, thread_project_id, project_id, plan_path FROM remote_run WHERE run_id = ?');
-    expect(sel.get('01jfull000000000000000000a')).toEqual({ thread_id: 't1', thread_project_id: 'app', project_id: 'docs', plan_path: 'p1.md' });
-    expect(sel.get('01jbare000000000000000000b')).toEqual({ thread_id: null, thread_project_id: null, project_id: null, plan_path: null });
-    expect(sel.get('01jhalf000000000000000000c')).toEqual({ thread_id: null, thread_project_id: null, project_id: null, plan_path: null });
+    expect(registry.listArtifactRuns('docs')).toEqual([]);
   });
 
   it('[entity:remote-run] the registry writes and reads every column: run_id, host_id, parent_run_id (set for a continuation, NULL without a parent) and created_at by default', () => {

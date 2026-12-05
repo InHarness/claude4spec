@@ -1,30 +1,46 @@
 import { describe, expect, it } from 'vitest';
 import { listWorkflowInputRuns, type WorkflowInputRunsDeps } from './workflow-input-runs.js';
-import type { RemoteRunPlanRow, RemoteRunRegistry, RemoteRunRow } from './remote-run-registry.js';
+import type { RemoteRunArtifactRow, RemoteRunRegistry } from './remote-run-registry.js';
 import { WORKFLOW_INPUT_RUN_STATE_UNKNOWN } from '../../shared/workflow-runs.js';
 
 /** 2.1.113 — endpoint `get-api-workflow-runs`: the Runs with a workflow input of the project. */
 const RUN_A = '01jb3k9x7q2m4n5p6r8s0t1v2a';
 const RUN_B = '01jb3k9x7q2m4n5p6r8s0t1v2b';
 
-function registryWith(rows: RemoteRunPlanRow[], briefRows: Array<{ projectId: string; row: RemoteRunRow }> = []): RemoteRunRegistry {
+/** The registry gives the rows newest first, as `listArtifactRuns` does. */
+function registryWith(rows: RemoteRunArtifactRow[]): RemoteRunRegistry {
   return {
     insert: () => {},
     delete: () => {},
     hostOf: () => null,
     get: () => null,
-    listBriefRuns: (projectId) => briefRows.filter((r) => r.projectId === projectId).map((r) => r.row),
-    listPlanRuns: (projectId) => rows.filter((r) => r.projectId === projectId),
+    listArtifactRuns: (projectId) =>
+      rows.filter((r) => r.projectId === projectId).sort((a, b) => (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? 1 : -1)),
   };
 }
 
-const row = (runId: string, hostId: string): RemoteRunPlanRow => ({
+const row = (runId: string, hostId: string): RemoteRunArtifactRow => ({
   runId,
   hostId,
   parentRunId: null,
   projectId: 'spec',
-  planPath: 'p.md',
+  workflow: 'plan-execution',
+  artifactKind: 'plan',
+  artifactProjectId: 'spec',
+  artifactPath: 'p.md',
+  resumeId: null,
+  taskVersion: 1,
   createdAt: '2026-12-01T00:00:00.000Z',
+});
+
+const briefRow = (runId: string, projectId: string, path: string, createdAt: string): RemoteRunArtifactRow => ({
+  ...row(runId, 'h_a'),
+  projectId,
+  workflow: 'brief-implementation',
+  artifactKind: 'brief',
+  artifactProjectId: 'app-spec',
+  artifactPath: path,
+  createdAt,
 });
 
 function deps(over: Partial<WorkflowInputRunsDeps> = {}): WorkflowInputRunsDeps {
@@ -70,13 +86,11 @@ describe('listWorkflowInputRuns (get-api-workflow-runs `runs`)', () => {
       deps({
         projectId: 'code',
         registry: () =>
-          registryWith(
-            [{ ...row(RUN_A, 'h_a'), projectId: 'code', createdAt: '2026-12-01T00:00:00.000Z' }],
-            [
-              { projectId: 'code', row: { runId: RUN_C, hostId: 'h_a', parentRunId: null, briefProjectId: 'app-spec', briefPath: 'b1.md', createdAt: '2026-12-02T00:00:00.000Z' } },
-              { projectId: 'other', row: { runId: RUN_D, hostId: 'h_a', parentRunId: null, briefProjectId: 'app-spec', briefPath: 'b2.md', createdAt: '2026-12-02T00:00:00.000Z' } },
-            ],
-          ),
+          registryWith([
+            { ...row(RUN_A, 'h_a'), projectId: 'code', artifactProjectId: 'code', createdAt: '2026-12-01T00:00:00.000Z' },
+            briefRow(RUN_C, 'code', 'b1.md', '2026-12-02T00:00:00.000Z'),
+            briefRow(RUN_D, 'other', 'b2.md', '2026-12-02T00:00:00.000Z'),
+          ]),
       }),
     );
     expect(runs.map((r) => [r.runId, r.input])).toEqual([

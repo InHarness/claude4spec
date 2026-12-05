@@ -209,8 +209,8 @@ function isProjectBriefRun(projectId: string, read: RunReadDeps, runId: string):
   if (read.workspace().home === undefined || !RUN_ID_PATTERN.test(runId)) return false;
   return read
     .registry()
-    .listBriefRuns(projectId)
-    .some((row) => row.runId === runId);
+    .listArtifactRuns(projectId)
+    .some((row) => row.runId === runId && row.artifactKind === 'brief');
 }
 
 /**

@@ -592,7 +592,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
 
     it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-4] the restored row carries the plan path from the input of the Run\'s own record', async () => {
       const row = await restore({ input: { kind: 'plan', projectId: 'app', path: 'sub/p2.md' } });
-      expect(row).toMatchObject({ project_id: 'app', plan_path: 'sub/p2.md' });
+      expect(row).toMatchObject({ project_id: 'app', artifact_path: 'sub/p2.md' });
     });
 
     it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-2] the restored row points at no thread', async () => {
@@ -601,42 +601,42 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     });
 
     it('a prompt with projectId gives the project and no plan; a missing or wrongly typed field is NULL for that field alone', async () => {
-      expect(await restore({ input: { kind: 'prompt', projectId: 'app' } })).toMatchObject({ project_id: 'app', plan_path: null });
+      expect(await restore({ input: { kind: 'prompt', projectId: 'app' } })).toMatchObject({ project_id: 'app', artifact_path: null });
     });
 
     it('a plan input with wrongly typed fields restores the row with NULL in each unreadable field (never \'\')', async () => {
-      expect(await restore({ input: { kind: 'plan', projectId: 7, path: '' } })).toMatchObject({ project_id: null, plan_path: null });
+      expect(await restore({ input: { kind: 'plan', projectId: 7, path: '' } })).toMatchObject({ project_id: null, artifact_path: null });
     });
 
     it('2.1.75: a plan input with projectId but without a path keeps the project, the plan path IS NULL', async () => {
       const row = (await restore({ input: { kind: 'plan', projectId: 'p1' } }))!;
       expect(row.project_id).toBe('p1');
-      expect(row.plan_path).toBeNull();
+      expect(row.artifact_path).toBeNull();
     });
 
     it('a record without any input restores the row with both NULL', async () => {
-      expect(await restore({ input: undefined })).toMatchObject({ project_id: null, plan_path: null, thread_id: null });
+      expect(await restore({ input: undefined })).toMatchObject({ project_id: null, artifact_path: null, thread_id: null });
     });
 
     describe('2.1.77 — m55-runs#g9939pj0: the project only from a `plan` or `prompt` input', () => {
       it('[section:m55-runs#g9939pj0] an input without `kind` carrying a readable projectId and path restores the row with an empty project and an empty plan — no refusal', async () => {
         const row = (await restore({ input: { projectId: 'app', path: 'p1.md' } }))!;
-        expect(row).toMatchObject({ run_id: RUN, host_id: 'h_from_record', project_id: null, plan_path: null });
+        expect(row).toMatchObject({ run_id: RUN, host_id: 'h_from_record', project_id: null, artifact_path: null });
       });
 
       it('[section:m55-runs#g9939pj0] an input whose `kind` is not a string (`{ kind: 1, projectId }`) restores the row with an empty project and an empty plan', async () => {
         const row = (await restore({ input: { kind: 1, projectId: 'app' } }))!;
-        expect(row).toMatchObject({ run_id: RUN, project_id: null, plan_path: null });
+        expect(row).toMatchObject({ run_id: RUN, project_id: null, artifact_path: null });
       });
 
       it('[section:m55-runs#g9939pj0] an unknown kind with a readable projectId and no path restores the row with an empty project — the projectId is not taken', async () => {
         const row = (await restore({ input: { kind: 'recipe', projectId: 'app' } }))!;
         expect(row.project_id).toBeNull();
-        expect(row.plan_path).toBeNull();
+        expect(row.artifact_path).toBeNull();
       });
 
       it('[section:m55-runs#g9939pj0] a `plan` and a `prompt` input still give the project from input.projectId', async () => {
-        expect(await restore({ input: { kind: 'plan', projectId: 'app', path: 'p1.md' } })).toMatchObject({ project_id: 'app', plan_path: 'p1.md' });
+        expect(await restore({ input: { kind: 'plan', projectId: 'app', path: 'p1.md' } })).toMatchObject({ project_id: 'app', artifact_path: 'p1.md' });
       });
 
       it('[entity:remote-run] runInputLocator: project only for kind plan/prompt; unknown kind, missing kind or missing input gives NULL project and NULL plan', () => {
@@ -654,30 +654,30 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     describe('m55-edge', () => {
       it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-3] a restored row of a record with a `prompt` input without projectId has an empty project — no refusal', async () => {
         const row = await restore({ input: { kind: 'prompt' } });
-        expect(row).toMatchObject({ project_id: null, plan_path: null, thread_id: null, thread_project_id: null });
+        expect(row).toMatchObject({ project_id: null, artifact_path: null, thread_id: null, thread_project_id: null });
       });
 
       it('[ac:ac-rekord-runu-z-nieznanym-rodzajem-wejs] a record with an unknown input kind restores the row without a project and without a plan', async () => {
         const row = await restore({ input: { kind: 'recipe', projectId: 'app', path: 'p1.md' } });
-        expect(row).toMatchObject({ run_id: RUN, host_id: 'h_from_record', project_id: null, plan_path: null });
+        expect(row).toMatchObject({ run_id: RUN, host_id: 'h_from_record', project_id: null, artifact_path: null });
       });
 
       it('[ac:ac-rekord-runu-z-wejsciem-prompt-niosacy] a record with a `prompt` input carrying a `path` restores the row without a plan', async () => {
         const row = (await restore({ input: { kind: 'prompt', projectId: 'p1', path: 'plans/x.md' } }))!;
         expect(row.project_id).toBe('p1');
-        expect(row.plan_path).toBeNull();
+        expect(row.artifact_path).toBeNull();
       });
 
       it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-5] a row restored from a record with a `plan` input without projectId carries no plan path', async () => {
         const row = (await restore({ input: { kind: 'plan', path: 'plans/x.md' } }))!;
         expect(row.project_id).toBeNull();
-        expect(row.plan_path).toBeNull();
+        expect(row.artifact_path).toBeNull();
       });
 
       it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-5] an empty projectId (\'\') is not a readable projectId — the row carries neither project nor plan path', async () => {
         const row = (await restore({ input: { kind: 'plan', projectId: '', path: 'plans/x.md' } }))!;
         expect(row.project_id).toBeNull();
-        expect(row.plan_path).toBeNull();
+        expect(row.artifact_path).toBeNull();
       });
     });
   });

@@ -51,28 +51,14 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
   let rows: Array<{ runId: string; hostId: string; input: WorkflowRunInput; createdAt: string }>;
   try {
     const registry = deps.registry();
-    rows = [
-      ...registry.listPlanRuns(deps.projectId).map((row) => ({
-        runId: row.runId,
-        hostId: row.hostId,
-        input: { kind: 'plan', projectId: row.projectId, path: row.planPath },
-        createdAt: row.createdAt,
-      })),
-      ...registry.listBriefRuns(deps.projectId).flatMap((row) =>
-        row.briefProjectId !== null && row.briefPath !== null
-          ? [
-              {
-                runId: row.runId,
-                hostId: row.hostId,
-                input: { kind: 'brief', projectId: row.briefProjectId, path: row.briefPath },
-                createdAt: row.createdAt,
-              },
-            ]
-          : [],
-      ),
-    ];
-    // Newest first across both inputs; the sort is stable, so a tie keeps the registry's own order.
-    rows.sort((a, b) => (a.createdAt === b.createdAt ? 0 : a.createdAt < b.createdAt ? 1 : -1));
+    // 2.1.116 (`gsw1z1h3`): the input is the row's artifact (kind, project, path), whatever its kind;
+    // the registry gives the rows newest first.
+    rows = registry.listArtifactRuns(deps.projectId).map((row) => ({
+      runId: row.runId,
+      hostId: row.hostId,
+      input: { kind: row.artifactKind, projectId: row.artifactProjectId, path: row.artifactPath },
+      createdAt: row.createdAt,
+    }));
   } catch (err) {
     // The registry cannot be opened: the run files are still listed.
     deps.log?.('the Runs registry cannot be read — the list carries no Runs', err);

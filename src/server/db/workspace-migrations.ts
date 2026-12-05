@@ -4,8 +4,15 @@ import type Database from 'better-sqlite3';
  * 2.1.64 (M41 `8eat4b2c`): the WORKSPACE-DB migration chain — the second,
  * separate chain, run by `openWorkspaceDb` against `workspace.sqlite` only.
  *
- * Same rules as the slot chain: idempotent (`IF NOT EXISTS`), additive, no
- * rollback, the list in one file, executed in order. It carries only AUTHORED
+ * Same rules as the slot chain: idempotent (`IF NOT EXISTS`), no rollback, the
+ * list in one file, executed in order; a regression is solved by a NEW entry —
+ * a shipped entry is never rewritten.
+ *
+ * 2.1.116 (M41 `8eat4b2c`) — dropping columns: while the app is used only by
+ * its author, a new entry may drop columns (`ALTER TABLE … DROP COLUMN`, the
+ * column without an index or a constraint on it). Once the app has other
+ * users, the chain admits additive entries only, and a destructive change is
+ * a table rebuild (M41 `chq5e3ds`). The same rule holds for the slot chain. It carries only AUTHORED
  * tables of workspace scope — no entity tables and no host tables of a project
  * slot — so it needs no baseline cut. The two chains never touch each other's
  * file: this list is never read by `runMigrations`, and `migrations/` is never
@@ -74,6 +81,30 @@ export const WORKSPACE_MIGRATIONS: readonly WorkspaceMigration[] = [
     sql: `
       ALTER TABLE remote_run ADD COLUMN brief_project_id TEXT;
       ALTER TABLE remote_run ADD COLUMN brief_path TEXT;
+    `,
+  },
+  {
+    // 2.1.116 (M55 `gsw1z1h3`, database-table `remote-run`): the registry
+    // keeps the order's `task` (dto `remote-run-task`) instead of a plan and a
+    // brief — the workflow, the input artifact (kind, project, path), the run
+    // resumed by a continuation and the task shape's version. The columns know
+    // no workflow kind and no artifact kind, so a new workflow adds no column.
+    // The plan and brief columns go (the column-dropping rule above: the app
+    // is used by its author only; none of them carries an index). Rows from
+    // before this migration keep NULL in the new columns; `ADD COLUMN` appends,
+    // so the task columns stand physically after the thread pair and
+    // `project_id`.
+    version: '005_remote_run_task',
+    sql: `
+      ALTER TABLE remote_run ADD COLUMN workflow TEXT;
+      ALTER TABLE remote_run ADD COLUMN artifact_kind TEXT;
+      ALTER TABLE remote_run ADD COLUMN artifact_project_id TEXT;
+      ALTER TABLE remote_run ADD COLUMN artifact_path TEXT;
+      ALTER TABLE remote_run ADD COLUMN resume_id TEXT;
+      ALTER TABLE remote_run ADD COLUMN task_version INTEGER;
+      ALTER TABLE remote_run DROP COLUMN plan_path;
+      ALTER TABLE remote_run DROP COLUMN brief_project_id;
+      ALTER TABLE remote_run DROP COLUMN brief_path;
     `,
   },
 ];

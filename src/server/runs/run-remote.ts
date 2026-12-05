@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
+import { REMOTE_RUN_TASK_VERSION } from '../../shared/runs.js';
 import type { RemoteRunRegistry } from './remote-run-registry.js';
 import { newRunId } from './run-id.js';
 import type { C4sTrust, RunContinuation, RunInput, RunRequest } from './run-request.js';
@@ -842,7 +843,9 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
   // from the parent's row), and the Run's project with the input's plan path — for a continuation
   // both from the parent's record (steps 2 and 6); a prompt input has no plan path.
   // 2.1.109 (`55a63udm` step 8): a brief input writes the specification project and the brief's path
-  // instead of a plan, and no thread (the registry keeps a brief row's thread pair empty).
+  // instead of a plan, and no thread.
+  // 2.1.116 (`gsw1z1h3`): the plan and brief columns gave way to the task columns — the workflow (the
+  // agent of a plan or brief input) and the input artifact (kind, project, path); a prompt has none.
   const { host } = order;
   const runId = (deps.newRunId ?? newRunId)();
   const registry = deps.registry();
@@ -855,8 +858,16 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
     threadId,
     threadProjectId: threadId !== null ? deps.projectId : null,
     projectId: runInput.projectId,
-    planPath: runInput.kind === 'plan' ? runInput.path : null,
-    ...(runInput.kind === 'brief' ? { briefProjectId: runInput.specProjectId, briefPath: runInput.path } : {}),
+    ...(runInput.kind === 'plan' || runInput.kind === 'brief'
+      ? {
+          workflow: agent!.name,
+          artifactKind: runInput.kind,
+          artifactProjectId: runInput.kind === 'brief' ? runInput.specProjectId : runInput.projectId,
+          artifactPath: runInput.path,
+          taskVersion: REMOTE_RUN_TASK_VERSION,
+        }
+      : {}),
+    ...(runInput.kind === 'brief' ? { threadId: null, threadProjectId: null } : {}),
   });
   const result: RunRemoteResult = {
     runId,

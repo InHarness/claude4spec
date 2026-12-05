@@ -51,8 +51,8 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     // Without `timeoutMinutes` the definition's limit.
     expect(body.timeoutMinutes).toBe(480);
     // The window has no thread: the registry row carries the brief pair, no thread and no plan.
-    expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', plan_path: null });
-    expect(fx.registry.get(data.runId as string)).toMatchObject({ briefProjectId: 'spec', briefPath: 'b1.md' });
+    expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', workflow: 'brief-implementation' });
+    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
   });
 
   it('[entity:run-brief-request] a given `timeoutMinutes` passes unchanged', async () => {
@@ -91,7 +91,14 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(body.agent).toEqual({ name: 'plan-execution', version: PLAN_EXECUTION_AGENT.version });
     expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
     expect(body.timeoutMinutes).toBe(PLAN_EXECUTION_AGENT.timeoutMinutes);
-    expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, project_id: 'app', plan_path: 'p1.md' });
+    expect(fx.fullRow(data.runId as string)).toMatchObject({
+      thread_id: null,
+      project_id: 'app',
+      workflow: 'plan-execution',
+      artifact_kind: 'plan',
+      artifact_project_id: 'app',
+      artifact_path: 'p1.md',
+    });
   });
 
   it('[ac:ac-post-api-runs-z-briefpath-i-planpath] [entity:run-plan-request] briefPath and planPath together, and a field outside RunPlanRequest, end with 400 INVALID_ARGS', async () => {
@@ -237,7 +244,7 @@ describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', 
   const app = () => express().use('/api/runs', runsRouter(fx.deps(), fx.readDeps()));
   const cancel = (runId: string) => request(app()).post(`/api/runs/${runId}/cancel`);
   const registerBriefRun = (projectId = 'app') =>
-    fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId, briefProjectId: 'spec', briefPath: 'b1.md' });
+    fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
 
   it('[ac:ac-post-api-runs-runid-cancel-na-runie-b] [entity:post-api-runs-run-id-cancel] [entity:run-cancel-response] [entity:cancel-run] a brief Run of the route\'s project in a non-terminal state comes back cancelled — 200 { data: RunCancelResponse }, the runner\'s fields verbatim', async () => {
     registerBriefRun();
@@ -267,14 +274,14 @@ describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', 
     expect(none.body.error).toMatchObject({ code: 'RUN_UNKNOWN', message: RUN_UNKNOWN_MESSAGE });
 
     // A plan Run of the same project.
-    fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId: 'app', planPath: 'p1.md' });
+    fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId: 'app', artifactKind: 'plan', artifactProjectId: 'app', artifactPath: 'p1.md' });
     const plan = await cancel(RUN);
     expect(plan.status).toBe(404);
     expect(plan.body.error.code).toBe('RUN_UNKNOWN');
 
     // A brief Run of another project.
     const OTHER = '01jb3k9x7q2m4n5p6r8s0t1v2x';
-    fx.registry.insert({ runId: OTHER, hostId: 'h_a', projectId: 'code', briefProjectId: 'spec', briefPath: 'b1.md' });
+    fx.registry.insert({ runId: OTHER, hostId: 'h_a', projectId: 'code', artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
     const foreign = await cancel(OTHER);
     expect(foreign.status).toBe(404);
     expect(foreign.body.error.code).toBe('RUN_UNKNOWN');

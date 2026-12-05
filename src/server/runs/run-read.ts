@@ -450,6 +450,8 @@ async function recordPath(deps: RunReadDeps, runId: string, trigger: RecordTrigg
     // 2.1.68 (`gsw1z1h3`): a row restored from the record takes `parent_run_id` from its `parentRunId`.
     // 2.1.73: and `project_id` / `plan_path` from the input of the Run's OWN record (also for a
     // continuation — never the parent's); the record knows no thread, so `thread_*` stay NULL.
+    // 2.1.116: the plan path fills the artifact columns (kind `plan`, the Run's project); the workflow
+    // and the task's version stay NULL — the record's `input` does not name them.
     const { projectId, planPath } = runInputLocator(found.record.input);
     registry.insert({
       runId,
@@ -458,7 +460,7 @@ async function recordPath(deps: RunReadDeps, runId: string, trigger: RecordTrigg
       threadId: null,
       threadProjectId: null,
       projectId,
-      planPath,
+      ...(planPath !== null ? { artifactKind: 'plan', artifactProjectId: projectId, artifactPath: planPath } : {}),
     });
   }
   return found;

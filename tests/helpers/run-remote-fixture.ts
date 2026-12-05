@@ -107,7 +107,7 @@ export function host(id: string, url: string, over: Partial<RunRemoteHost> = {})
   };
 }
 
-/** 2.1.73: a `remote_run` row with the thread and plan columns. */
+/** 2.1.73: a `remote_run` row with the thread columns; 2.1.116: and the task columns instead of the plan. */
 export interface RemoteRunFullRow {
   run_id: string;
   host_id: string;
@@ -115,7 +115,12 @@ export interface RemoteRunFullRow {
   thread_id: string | null;
   thread_project_id: string | null;
   project_id: string | null;
-  plan_path: string | null;
+  workflow: string | null;
+  artifact_kind: string | null;
+  artifact_project_id: string | null;
+  artifact_path: string | null;
+  resume_id: string | null;
+  task_version: number | null;
 }
 
 export interface RunRemoteFixture {
@@ -344,7 +349,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
     fullRow(runId) {
       return openWorkspaceDb({ name: 'ws', home })
         .prepare(
-          'SELECT run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, plan_path FROM remote_run WHERE run_id = ?',
+          'SELECT run_id, host_id, parent_run_id, thread_id, thread_project_id, project_id, workflow, artifact_kind, artifact_project_id, artifact_path, resume_id, task_version FROM remote_run WHERE run_id = ?',
         )
         .get(runId) as RemoteRunFullRow | undefined;
     },

@@ -177,19 +177,32 @@ describe('run_remote (M55)', () => {
         thread_id: 't1',
         thread_project_id: 'app',
         project_id: 'app',
-        plan_path: 'p1.md',
+        workflow: 'plan-execution',
+        artifact_kind: 'plan',
+        artifact_project_id: 'app',
+        artifact_path: 'p1.md',
+        resume_id: null,
+        task_version: 1,
       });
 
       fx.addProject('docs');
       await fx.pushAll('add project docs');
       const other = await run(fx.deps(), { planPath: 'p1.md', projectId: 'docs' });
-      expect(fx.fullRow(other.runId)).toMatchObject({ thread_id: 't1', thread_project_id: 'app', project_id: 'docs', plan_path: 'p1.md' });
+      expect(fx.fullRow(other.runId)).toMatchObject({
+        thread_id: 't1',
+        thread_project_id: 'app',
+        project_id: 'docs',
+        artifact_kind: 'plan',
+        artifact_project_id: 'docs',
+        artifact_path: 'p1.md',
+      });
     });
 
     it('[ac:ac-wiersz-rejestru-runu-zleconego-z-prom] the row of a Run ordered with a prompt carries no plan path', async () => {
       const result = await run(fx.deps(), { prompt: 'Tidy the glossary.' });
       const row = fx.fullRow(result.runId)!;
-      expect(row.plan_path).toBeNull();
+      expect(row.artifact_path).toBeNull();
+      expect(row.artifact_kind).toBeNull();
       expect(row.project_id).toBe('app');
     });
   });
@@ -392,8 +405,8 @@ describe('run_remote (M55)', () => {
       expect(body.baseSha).toBe(await fx.upstreamTip());
       expect(body).not.toHaveProperty('continuation');
       // The registry row: the brief pair, no thread, no plan.
-      expect(fx.registry.get(result.runId)).toMatchObject({ parentRunId: null, briefProjectId: 'spec', briefPath: 'b1.md' });
-      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', plan_path: null });
+      expect(fx.registry.get(result.runId)).toMatchObject({ parentRunId: null, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
+      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', workflow: 'brief-implementation' });
     });
 
     it('a brief order names the Codebase project explicitly with projectId', async () => {
@@ -401,7 +414,7 @@ describe('run_remote (M55)', () => {
       await fx.pushAll('add project code');
       const result = await runRemote(fx.deps(), { ...BRIEF, projectId: 'code' });
       expect(put().body.input).toEqual({ kind: 'brief', projectId: 'code', specProjectId: 'spec', path: 'b1.md' });
-      expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', plan_path: null });
+      expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', artifact_kind: 'brief', artifact_project_id: 'spec' });
     });
 
     it('[ac:ac-m55-brief-niezacommitowany-commit-tylko-briefu] [ac:ac-m55-commit-briefu-na-upstreamie-przed-zleceniem] 2.1.111: an uncommitted brief is committed alone and pushed before the order — other uncommitted changes stay local', async () => {
@@ -422,7 +435,7 @@ describe('run_remote (M55)', () => {
       // The order went out after the commit was on the upstream, on top of it.
       expect(tipAtPut).toBe(tip);
       expect(put().body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b2.md' });
-      expect(fx.registry.get(result.runId)).toMatchObject({ briefProjectId: 'spec', briefPath: 'b2.md' });
+      expect(fx.registry.get(result.runId)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b2.md' });
       const status = await git(['status', '--porcelain'], fx.repo);
       expect(status).not.toContain('b2.md');
       expect(status).toContain('ws/app/pages/index.md');
@@ -1245,7 +1258,18 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     write(docs.plansDir, 'q7.md', '---\ntype: plan\ntitle: Q7\n---\n# Q7\n');
     await fx.pushAll('add project docs with plan q7.md');
     // The parent's row was ordered by another thread of another project.
-    fx.registry.insert({ runId: PARENT, hostId: 'h_a', threadId: 't-parent', threadProjectId: 'docs', projectId: 'docs', planPath: 'q7.md' });
+    fx.registry.insert({
+      runId: PARENT,
+      hostId: 'h_a',
+      threadId: 't-parent',
+      threadProjectId: 'docs',
+      projectId: 'docs',
+      workflow: 'plan-execution',
+      artifactKind: 'plan',
+      artifactProjectId: 'docs',
+      artifactPath: 'q7.md',
+      taskVersion: 1,
+    });
     await fx.pushRunRecord(PARENT, parentRecord({ input: { kind: 'plan', projectId: 'docs', path: 'q7.md' } }), {
       [`ws/app/pages/${PARENT}.md`]: '# by the parent\n',
     });
@@ -1259,7 +1283,12 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
       thread_id: 't-continuer',
       thread_project_id: 'app',
       project_id: 'docs',
-      plan_path: 'q7.md',
+      workflow: 'plan-execution',
+      artifact_kind: 'plan',
+      artifact_project_id: 'docs',
+      artifact_path: 'q7.md',
+      resume_id: null,
+      task_version: 1,
     });
   });
 
@@ -1718,8 +1747,8 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: answer });
     expect(body.baseSha).toBe(resultSha);
     expect(body.timeoutMinutes).toBe(480);
-    expect(fx.registry.get(child.runId)).toMatchObject({ parentRunId: PARENT, briefProjectId: 'spec', briefPath: 'b1.md' });
-    expect(fx.fullRow(child.runId)).toMatchObject({ project_id: 'app', plan_path: null });
+    expect(fx.registry.get(child.runId)).toMatchObject({ parentRunId: PARENT, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
+    expect(fx.fullRow(child.runId)).toMatchObject({ project_id: 'app', workflow: 'brief-implementation' });
   });
 
   it('a continuation of a brief Run reads no plan at the base sha', async () => {

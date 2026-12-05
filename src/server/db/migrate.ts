@@ -19,6 +19,15 @@ const MIGRATIONS_DIR = path.join(__dirname, 'migrations');
 const BASELINE_FILE = '000_baseline.sql';
 const BASELINE_VERSION = '000_baseline';
 
+/*
+ * 2.1.116 (M41 `8eat4b2c`): a regression is solved by a NEW migration — a
+ * shipped one is never rewritten. While the app is used only by its author, a
+ * new migration may drop columns; once it has other users, the chain admits
+ * additive migrations only and a destructive change is a table rebuild
+ * (M41 `chq5e3ds`). The workspace chain (`workspace-migrations.ts`) follows the
+ * same rule.
+ */
+
 export function runMigrations(db: Database.Database): string[] {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
