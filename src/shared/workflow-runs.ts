@@ -256,7 +256,9 @@ export const WORKFLOW_INPUT_RUN_STATE_UNKNOWN = 'unknown';
  * the in-process read of the Run (`get_run`, no REST channel). 2.1.115 (M55
  * `x3t8r0bg`): a Run implementing a brief of this Codebase project is one of
  * them, with the input `{ kind: 'brief', projectId: <spec project>, path:
- * <brief> }`; the badge at a brief reads its state here.
+ * <brief> }`; the badge at a brief reads its state here. 2.1.116: a Remote Run
+ * whose artifact from `task` (kind, project, path) is the input of a workflow
+ * this project has; the input is that artifact.
  * ASSUMPTION:workflow-input-run-row — the record names the content (`runId`,
  * the input, the host, the state), not the field names; they follow the Runs
  * of the implementation list.

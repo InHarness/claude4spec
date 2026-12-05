@@ -90,12 +90,13 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
     void qc.invalidateQueries({ queryKey: [...WORKFLOW_RUN_DETAIL_PREFIX] });
   }
 
-  async function startLocally() {
+  /** `newRun` — the window's `New run` option; a `done` last run asks for a new run anyway. */
+  async function startLocally(newRun = false) {
     try {
       const started = await workflowRunsApi.start({
         workflow: PLAN_EXECUTION_WORKFLOW_NAME,
         input,
-        ...(last?.state === 'done' ? { new: true } : {}),
+        ...(newRun || last?.state === 'done' ? { new: true } : {}),
       });
       invalidate();
       openThread(started.threadId, { refreshList: true });
@@ -125,7 +126,7 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
       const result = await openModal('workflow-run-place', { workflow: PLAN_EXECUTION_WORKFLOW_NAME, input });
       if (!result) return;
       if (result.place === 'local') {
-        await startLocally();
+        await startLocally(result.new);
         return;
       }
       // The window ordered the Run; the list's `runs` carry its state.

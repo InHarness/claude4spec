@@ -324,11 +324,12 @@ export type ModalMap = {
    * when the workspace has a runner host whose status is `connected`. Payload
    * `{ workflow, input }`. The result is `Locally` (the action then starts the
    * run itself through `POST /api/workflow-runs`) or the Run the window already
-   * ordered on the chosen host (`POST /api/runs`).
+   * ordered on the chosen host (`POST /api/runs`). 2.1.116: `new` is the
+   * window's `New run` option, which the action passes to the local start.
    */
   'workflow-run-place': {
     props: { workflow: string; input: WorkflowRunInput };
-    result: { place: 'local' } | { place: 'run'; run: RunStartedResponse };
+    result: { place: 'local'; new: boolean } | { place: 'run'; run: RunStartedResponse };
   };
   /**
    * 2.1.62 (M54 L5 `wzku2ck1`) — the runner-host windows of the `#runner-hosts`

@@ -10,8 +10,9 @@
  * `k4f5501k`) with `{ workflow: "brief-implementation", input }`, the input
  * being `{ kind: "brief", projectId: <spec project>, path: <brief> }`: with at
  * least one runner host whose status is `connected` it opens the window
- * (`Locally` selected first; a host orders a Run with the brief as its input
- * through `POST /api/runs`), without one — or when the hosts cannot be read —
+ * (`Locally` selected first; a host orders a Remote Run with the brief as its
+ * artifact through `POST /api/runs`, in the one order shape of every workflow;
+ * the window's `New run` goes to the local start as `new`), without one — or when the hosts cannot be read —
  * it starts locally with no window. A local start sends `{ workflow, input }`
  * to `POST /api/workflow-runs` and opens the run's workflow thread (`threadId`
  * of the answer) in the agent panel; a refusal is a toast with the route's own
@@ -79,9 +80,10 @@ export function lastBriefImplementationRun(
 }
 
 /**
- * The brief's newest Run among the workflow runs list's `runs` (Runs whose
- * input is a workflow input of this project), or `null`. The list gives them
- * newest first; `createdAt` decides should it not.
+ * The brief's newest Run among the workflow runs list's `runs` (Remote Runs
+ * whose artifact from `task` is a workflow input of this project — 2.1.116, M65
+ * `4e4yjrq8`: here the Remote Run whose artifact is this brief), or `null`.
+ * The list gives them newest first; `createdAt` decides should it not.
  */
 export function briefInputRun(
   runs: readonly WorkflowInputRunRow[] | undefined,
@@ -147,12 +149,13 @@ export function BriefImplementAction({
     }
   }
 
-  async function startLocally() {
+  /** `newRun` — the window's `New run` option; a `done` last run asks for a new run anyway. */
+  async function startLocally(newRun = false) {
     try {
       const started = await workflowRunsApi.start({
         workflow: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
         input,
-        ...(lastRun?.state === 'done' ? { new: true } : {}),
+        ...(newRun || lastRun?.state === 'done' ? { new: true } : {}),
       });
       invalidate();
       openThread(started.threadId, { refreshList: true });
@@ -182,7 +185,7 @@ export function BriefImplementAction({
       const result = await openModal('workflow-run-place', { workflow: BRIEF_IMPLEMENTATION_WORKFLOW_NAME, input });
       if (!result) return;
       if (result.place === 'local') {
-        await startLocally();
+        await startLocally(result.new);
         return;
       }
       // The window ordered the Run; the list's `runs` carry its state.

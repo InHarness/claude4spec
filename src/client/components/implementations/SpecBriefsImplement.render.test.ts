@@ -383,12 +383,20 @@ describe('Spec briefs view — M65 place of the implementation and the Run badge
 
   it('[ac:ac-po-starcie-lokalnym-z-akcji-implement] `Locally` chosen in the window starts the run and opens its workflow thread', async () => {
     runnerHosts = [runnerHost('a', 'connected')];
-    modalAnswer = { place: 'local' };
+    modalAnswer = { place: 'local', new: false };
     await renderView();
     await click(implementButton('b-00.md'));
     expect(modals).toHaveLength(1);
     expect(posts).toEqual([startBody('b-00.md')]);
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
+  });
+
+  it('[section:k4f5501k] the window\'s `New run` goes to the local start of `brief-implementation` as `new`', async () => {
+    runnerHosts = [runnerHost('a', 'connected')];
+    modalAnswer = { place: 'local', new: true };
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(posts).toEqual([{ ...startBody('b-00.md'), new: true }]);
   });
 
   it('[section:4e4yjrq8] a Run ordered by the window starts no local run; the view stays and re-reads the list', async () => {

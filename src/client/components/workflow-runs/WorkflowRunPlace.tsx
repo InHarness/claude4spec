@@ -17,8 +17,32 @@ export const WORKFLOW_RUN_PLACE_LOCAL = 'local';
  * workflow and every artifact kind — the workflow, the artifact and the
  * artifact's project; the master resolves them with the workflow engine.
  */
-export async function orderWorkflowInputRun(workflow: string, input: WorkflowRunInput, host: string): Promise<RunStartedResponse> {
-  return runsApi.start({ workflow, artifact: input.path, inputProjectId: input.projectId, host });
+export async function orderWorkflowInputRun(
+  workflow: string,
+  input: WorkflowRunInput,
+  host: string,
+  options: { timeoutMinutes?: number; new?: boolean } = {},
+): Promise<RunStartedResponse> {
+  return runsApi.start({
+    workflow,
+    artifact: input.path,
+    inputProjectId: input.projectId,
+    host,
+    ...(options.timeoutMinutes !== undefined ? { timeoutMinutes: options.timeoutMinutes } : {}),
+    ...(options.new ? { new: true } : {}),
+  });
+}
+
+/**
+ * The `Timeout (minutes)` field's text as the order's `timeoutMinutes`: an
+ * empty field leaves the host's default (`undefined`); anything that is not a
+ * positive number is `null` — the window refuses it before ordering.
+ */
+export function parseTimeoutMinutes(text: string): number | undefined | null {
+  const t = text.trim();
+  if (t === '') return undefined;
+  const n = Number(t);
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 /**
@@ -28,19 +52,28 @@ export async function orderWorkflowInputRun(workflow: string, input: WorkflowRun
  * M65: `Implement` at a brief in `spec-briefs-list`).
  *
  * - `Locally` stands first and is selected; confirming it closes the window
- *   with `{ place: 'local' }` and the action starts the run through `POST
+ *   with `{ place: 'local', new }` and the action starts the run through `POST
  *   /api/workflow-runs` (a refusal there is a toast with the route's message).
  * - The other options are the workspace's runner hosts whose status is
  *   `connected` (`['runner-hosts']`, read when the window opens), named by
  *   their `label`, else `binding.hostName`.
- * - Confirming a host orders a Run through `POST /api/runs` with that host
- *   named explicitly; the window closes with `{ place: 'run', run }`.
+ * - Confirming a host orders a Remote Run through `POST /api/runs` in one
+ *   order shape, the same for every workflow (2.1.116): the workflow and the
+ *   input from the payload, the host named explicitly, the time limit and
+ *   `new`; the window closes with `{ place: 'run', run }`.
+ * - 2.1.116: `Timeout (minutes)` is active only while a host is selected; empty,
+ *   it leaves the host's default term (no `timeoutMinutes` in the order).
+ * - 2.1.116: `New run`, unchecked by default, starts a new run of this input
+ *   instead of resuming an existing one; it goes as `new` both to the local
+ *   start (`{ place: 'local', new }`) and to the order.
  * - A refused order shows the route's `message` inside the window, and the
  *   window stays open.
  */
 export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-run-place'>) {
   const { workflow, input } = request.props;
   const [place, setPlace] = useState<string>(WORKFLOW_RUN_PLACE_LOCAL);
+  const [timeoutText, setTimeoutText] = useState('');
+  const [newRun, setNewRun] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,13 +88,18 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
   async function submit() {
     if (sending) return;
     if (place === WORKFLOW_RUN_PLACE_LOCAL) {
-      onClose({ place: 'local' });
+      onClose({ place: 'local', new: newRun });
+      return;
+    }
+    const timeoutMinutes = parseTimeoutMinutes(timeoutText);
+    if (timeoutMinutes === null) {
+      setError('Timeout (minutes) must be a positive number, or empty for the host\'s default.');
       return;
     }
     setSending(true);
     setError(null);
     try {
-      const run = await orderWorkflowInputRun(workflow, input, place);
+      const run = await orderWorkflowInputRun(workflow, input, place, { timeoutMinutes, new: newRun });
       onClose({ place: 'run', run });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));
@@ -142,6 +180,38 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
       <div data-workflow-run-place-options role="radiogroup">
         {option(WORKFLOW_RUN_PLACE_LOCAL, 'Locally', 'on this machine')}
         {hosts.map((h) => option(h.id, runnerHostName(h), 'Run on a runner host'))}
+      </div>
+      <div className="mt-3 flex flex-col gap-2" style={{ fontSize: 13, color: 'var(--c-ink)' }}>
+        <label className="flex items-center gap-2" style={{ opacity: place === WORKFLOW_RUN_PLACE_LOCAL ? 0.5 : 1 }}>
+          <span>Timeout (minutes)</span>
+          <input
+            type="number"
+            min={1}
+            data-workflow-run-place-timeout
+            value={timeoutText}
+            placeholder="host default"
+            disabled={sending || place === WORKFLOW_RUN_PLACE_LOCAL}
+            onChange={(e) => {
+              setTimeoutText(e.target.value);
+              setError(null);
+            }}
+            className="rounded px-2 py-1 font-mono"
+            style={{ width: 120, fontSize: 12, border: '1px solid var(--c-hair)' }}
+          />
+        </label>
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            data-workflow-run-place-new
+            checked={newRun}
+            disabled={sending}
+            onChange={(e) => setNewRun(e.target.checked)}
+          />
+          <span>New run</span>
+          <span className="font-mono" style={{ fontSize: 11, color: 'var(--c-subtle)' }}>
+            start a new run of this input instead of resuming one
+          </span>
+        </label>
       </div>
       {error && (
         <div

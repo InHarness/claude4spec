@@ -177,14 +177,22 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
 
   it('[ac:ac-akcja-apply-plan-na-ekranie-planu-sta] with a connected host it opens `workflow-run-place` with `{ workflow, input }`; `Locally` starts the run', async () => {
     runnerHosts = [connectedHost];
-    modalAnswer = { place: 'local' };
+    modalAnswer = { place: 'local', new: false };
     await render();
     await click(applyButton());
     expect(modals.map((m) => [m.kind, m.props])).toEqual([
       ['workflow-run-place', { workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }],
     ]);
-    expect(posts).toHaveLength(1);
+    expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' } }]);
     expect(useChatStore.getState().chatThreadId).toBe('wf-1');
+  });
+
+  it('[section:k4f5501k] the window\'s `New run` goes to the local start as `new`', async () => {
+    runnerHosts = [connectedHost];
+    modalAnswer = { place: 'local', new: true };
+    await render();
+    await click(applyButton());
+    expect(posts).toEqual([{ workflow: 'plan-execution', input: { kind: 'plan', projectId: 'app', path: 'rollout.md' }, new: true }]);
   });
 
   it('a Run ordered in the window starts nothing locally and is announced', async () => {

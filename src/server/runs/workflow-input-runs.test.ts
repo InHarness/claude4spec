@@ -100,6 +100,22 @@ describe('listWorkflowInputRuns (get-api-workflow-runs `runs`)', () => {
     expect(runs[0]).toMatchObject({ host: { hostId: 'h_a', id: 'a', name: 'name-a' }, state: 'finished', outcome: 'done' });
   });
 
+  it('[entity:get-api-workflow-runs] [section:4e4yjrq8] 2.1.116: lists only the Remote Runs whose artifact from `task` is the input of a workflow this project has', async () => {
+    const RUN_C = '01jb3k9x7q2m4n5p6r8s0t1v2c';
+    const RUN_E = '01jb3k9x7q2m4n5p6r8s0t1v2e';
+    const registry = () =>
+      registryWith([
+        { ...row(RUN_A, 'h_a'), projectId: 'code', artifactProjectId: 'code', createdAt: '2026-12-01T00:00:00.000Z' },
+        briefRow(RUN_C, 'code', 'b1.md', '2026-12-02T00:00:00.000Z'),
+        { ...briefRow(RUN_E, 'code', 'x.md', '2026-12-03T00:00:00.000Z'), workflow: 'other', artifactKind: 'patch' },
+      ]);
+    const briefsOnly = await listWorkflowInputRuns(deps({ projectId: 'code', registry, inputKinds: () => new Set(['brief']) }));
+    expect(briefsOnly.map((r) => [r.runId, r.input])).toEqual([[RUN_C, { kind: 'brief', projectId: 'app-spec', path: 'b1.md' }]]);
+    const both = await listWorkflowInputRuns(deps({ projectId: 'code', registry, inputKinds: () => new Set(['brief', 'plan']) }));
+    expect(both.map((r) => r.runId)).toEqual([RUN_C, RUN_A]);
+    expect(await listWorkflowInputRuns(deps({ projectId: 'code', registry, inputKinds: () => new Set() }))).toEqual([]);
+  });
+
   it('gives no Runs without a workspace home, or for another project', async () => {
     expect(await listWorkflowInputRuns(deps({ workspace: () => ({}) }))).toEqual([]);
     expect(await listWorkflowInputRuns(deps({ projectId: 'other' }))).toEqual([]);

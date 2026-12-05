@@ -32,6 +32,13 @@ const FINAL_STATES: readonly string[] = ['finished'];
 export interface WorkflowInputRunsDeps {
   /** The project whose Runs are listed (the registry's `project_id`). */
   projectId: string;
+  /**
+   * 2.1.116 (endpoint `get-api-workflow-runs`): the artifact kinds that are the
+   * input (`Wejście`) of a workflow this project has. A Remote Run whose
+   * artifact from `task` is of another kind is no workflow input of this
+   * project and is left out. Absent — every artifact kind is listed.
+   */
+  inputKinds?: () => ReadonlySet<string>;
   /** The workspace of this process; without a home there is no workspace DB, so no Runs. */
   workspace(): { home?: string };
   /** The Runs registry (workspace DB). */
@@ -53,12 +60,17 @@ export async function listWorkflowInputRuns(deps: WorkflowInputRunsDeps): Promis
     const registry = deps.registry();
     // 2.1.116 (`gsw1z1h3`): the input is the row's artifact (kind, project, path), whatever its kind;
     // the registry gives the rows newest first.
-    rows = registry.listArtifactRuns(deps.projectId).map((row) => ({
-      runId: row.runId,
-      hostId: row.hostId,
-      input: { kind: row.artifactKind, projectId: row.artifactProjectId, path: row.artifactPath },
-      createdAt: row.createdAt,
-    }));
+    // 2.1.116 (`get-api-workflow-runs`): only an artifact that is a workflow input of this project.
+    const kinds = deps.inputKinds?.();
+    rows = registry
+      .listArtifactRuns(deps.projectId)
+      .filter((row) => !kinds || kinds.has(row.artifactKind))
+      .map((row) => ({
+        runId: row.runId,
+        hostId: row.hostId,
+        input: { kind: row.artifactKind, projectId: row.artifactProjectId, path: row.artifactPath },
+        createdAt: row.createdAt,
+      }));
   } catch (err) {
     // The registry cannot be opened: the run files are still listed.
     deps.log?.('the Runs registry cannot be read — the list carries no Runs', err);
