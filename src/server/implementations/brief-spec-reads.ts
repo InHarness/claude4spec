@@ -1,6 +1,6 @@
 /**
  * 2.1.115 — M65 (Brief Implementation): the port of `./brief-spec.ts` over the
- * code project's declared, confirmed spec projects (M64) — the brief read by
+ * code project's declared spec projects (M64) — the brief read by
  * `get_spec_project_brief`, the plan validator's reads by
  * `spec_project_release_show` in its presence projection at the brief's
  * `toRelease` (2.1.118; the current state without one), and the two writes
@@ -34,7 +34,7 @@ const MAX_WINDOWS = 100;
  * a page key whose root is no page root of the project (`INVALID_PATHS_FILTER`
  * — a well-formed key that is absent is a row `exists: false`, not an error).
  * Only this becomes "does not exist"; every other refusal — the spec project's
- * own (`SpecProjectReadError`: not declared, not confirmed, unavailable), an
+ * own (`SpecProjectReadError`: not declared, unavailable), an
  * unresolvable `toRelease` (`RELEASE_NOT_FOUND`, `RELEASE_CONTENT_UNAVAILABLE`),
  * a stale index of the current state (`INDEX_STALE`) — propagates, so the
  * planner sees the real refusal instead of every read reported missing.
@@ -116,7 +116,7 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
   };
 }
 
-/** The port over the code project's declared, confirmed spec projects (M64). */
+/** The port over the code project's declared spec projects (M64). */
 export function briefImplementationSpec(deps: SpecProjectReadsDeps): BriefImplementationSpec {
   return {
     readBrief: async (ref) => {

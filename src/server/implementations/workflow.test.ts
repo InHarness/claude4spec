@@ -7,7 +7,6 @@ import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.j
 import { registerBriefImplementationSpec, unregisterBriefImplementationSpec, type BriefImplementationSpec } from './brief-spec.js';
 import {
   BRIEF_IMPLEMENTATION_WORKFLOW,
-  SPEC_PROJECT_NOT_CONFIRMED,
   briefGateLevels,
   briefImplementationRunId,
   briefImplementationSubject,
@@ -31,7 +30,6 @@ interface FakeSpec extends BriefImplementationSpec {
   patches: Array<{ kind: string; desc: string; body: string }>;
   marked: number;
   failPatchAt: number | null;
-  notConfirmed: boolean;
   /** The `toRelease` each plan read was asked at. */
   readAt: Array<string | null>;
 }
@@ -41,12 +39,8 @@ function fakeSpec(): FakeSpec {
     patches: [],
     marked: 0,
     failPatchAt: null,
-    notConfirmed: false,
     readAt: [],
-    readBrief: async () => {
-      if (spec.notConfirmed) throw Object.assign(new Error('spec project not confirmed'), { code: SPEC_PROJECT_NOT_CONFIRMED });
-      return { fromRelease: '2.1.114', toRelease: '2.1.115', implemented: false };
-    },
+    readBrief: async () => ({ fromRelease: '2.1.114', toRelease: '2.1.115', implemented: false }),
     planReads: (ref) => {
       spec.readAt.push(ref.toRelease);
       return {
@@ -293,12 +287,9 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('reviewer'), { verdict: 'changes', findings: [] }, ctx)).ok).toBe(true);
   });
 
-  it('[ac:ac-start-dla-briefu-z-projektu-specyfika] a brief of a spec project not confirmed here refuses 422 SPEC_PROJECT_NOT_CONFIRMED', async () => {
-    const [refusal] = BRIEF_IMPLEMENTATION_WORKFLOW.startRefusals;
-    expect([refusal!.code, refusal!.status]).toEqual([SPEC_PROJECT_NOT_CONFIRMED, 422]);
-    expect(await refusal!.check({ ...ctx, resume: false })).toBeNull();
-    spec.notConfirmed = true;
-    expect(await refusal!.check({ ...ctx, resume: false })).toMatch(/not confirmed/);
+  it('[section:cu4ywshv] 2.1.116: the workflow has no start refusal of its own — no `SPEC_PROJECT_NOT_CONFIRMED`', () => {
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.startRefusals).toEqual([]);
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.startRefusals.map((r) => r.code)).not.toContain('SPEC_PROJECT_NOT_CONFIRMED');
   });
 
   it('[ac:ac-temat-commitu-unitu-przebiegu-brief-i] the step commit subject is the unit title', () => {

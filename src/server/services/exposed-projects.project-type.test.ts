@@ -26,12 +26,8 @@ import { configRouter } from '../routes/config.js';
 import { STATIC_FIELD_REGISTRY } from '../settings/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
 import { buildSystemPrompt } from './chat-context.js';
-import { exposedScopeOf, listExposedProjectRows, listExposedProjects } from './exposed-projects.js';
-import {
-  ProjectExposedSkillSource,
-  workspaceExposedSkillAccess,
-  type WorkspaceProjectTrustRef,
-} from './project-exposed-skills.js';
+import { exposedScopeOf, listExposedProjectRows, listExposedProjects, type WorkspaceProjectRef } from './exposed-projects.js';
+import { ProjectExposedSkillSource, workspaceExposedSkillAccess } from './project-exposed-skills.js';
 import { SkillRegistry, SkillResolver } from './skill-registry.js';
 
 const tmpDirs: string[] = [];
@@ -51,8 +47,8 @@ const SPEC_CAPS = projectCapabilitySet(['pages', 'briefs', 'entities', 'multi-ro
 const PROVIDER_CAPS = projectCapabilitySet(['pages', 'skill-exposure']);
 
 /**
- * A workspace on disk: the consumer `app` (a Specification) attaches — all
- * confirmed on this machine — `house-style` (a Writing Style project),
+ * A workspace on disk: the consumer `app` (a Specification) attaches
+ * `house-style` (a Writing Style project),
  * `team-skill` (a Skill project), `odd-skill` (a project of a type this version
  * does not know) and `spec-skill` (a Specification with exposure keys copied
  * into its file).
@@ -64,8 +60,8 @@ function workspace() {
   writeConfig(cwds.team, { name: 'Team', projectType: 'skill', skill: { name: 'team-skill', description: 'How the team works.' } });
   writeConfig(cwds.odd, { name: 'Odd', projectType: 'future-type', skill: { name: 'odd-skill', description: 'From a newer version.' } });
   writeConfig(cwds.spec, { name: 'Spec', skill: { name: 'spec-skill', description: 'Copied by hand.' } });
-  const projects: WorkspaceProjectTrustRef[] = [
-    { id: 'app', cwd: cwds.app, confirmedSkillUses: ['house-style', 'team-skill', 'odd-skill', 'spec-skill'] },
+  const projects: WorkspaceProjectRef[] = [
+    { id: 'app', cwd: cwds.app },
     { id: 'style', cwd: cwds.style, projectType: 'writing-style' },
     { id: 'team', cwd: cwds.team, projectType: 'skill' },
     { id: 'odd', cwd: cwds.odd, projectType: 'future-type' },
@@ -165,9 +161,9 @@ describe('the provider\'s type decides its entry (M37 r8sajsmk, M52 8zu57gsf, 2.
     // M52 `rkbsi6ky` #17: a Skill project without a description is no listing entry and no row.
     writeConfig(cwds.team, { skill: { description: null } });
     expect(registry.has('team-skill')).toBe(false);
-    const rows = listExposedProjectRows('app', ['team-skill'], listExposedProjects(projects), ['team-skill']);
+    const rows = listExposedProjectRows('app', ['team-skill'], listExposedProjects(projects));
     // The described Skill project's name is no `ok` row any more: only the attachment's `unavailable` row is left.
-    expect(rows.find((r) => r.name === 'team-skill')).toEqual({ name: 'team-skill', uses: true, status: 'unavailable', confirmed: true });
+    expect(rows.find((r) => r.name === 'team-skill')).toEqual({ name: 'team-skill', uses: true, status: 'unavailable' });
     // The other provider (the Writing Style project, which has its description) keeps its row.
     expect(rows.map((r) => [r.name, r.status])).toEqual([
       ['house-style', 'ok'],
@@ -188,9 +184,9 @@ describe('a Writing Style project cannot select the style it exposes itself (M15
       skill: { name: 'house-style', description: 'The house writing style.', uses: ['house-style'] },
     });
     writeConfig(appCwd, { name: 'App', skill: { uses: ['house-style'] } });
-    const projects: WorkspaceProjectTrustRef[] = [
-      { id: 'style', cwd: styleCwd, projectType: 'writing-style', confirmedSkillUses: ['house-style'] },
-      { id: 'app', cwd: appCwd, confirmedSkillUses: ['house-style'] },
+    const projects: WorkspaceProjectRef[] = [
+      { id: 'style', cwd: styleCwd, projectType: 'writing-style' },
+      { id: 'app', cwd: appCwd },
     ];
     const rig = (id: string, cwd: string, capabilities: ReadonlySet<string>) => {
       const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
@@ -276,7 +272,7 @@ describe('a row carries its provider\'s type (M52, 2.1.86)', () => {
   it('[ac:ac-get-api-spec-skills-exposed-projects] an ok row carries the type slug from the record copy; a provider of an unknown type is a dangling row with none', () => {
     const { projects } = workspace();
     const uses = ['house-style', 'team-skill', 'odd-skill', 'spec-skill'];
-    const rows = listExposedProjectRows('app', uses, listExposedProjects(projects), uses);
+    const rows = listExposedProjectRows('app', uses, listExposedProjects(projects));
     expect(rows.map((r) => [r.name, r.status, r.projectType])).toEqual([
       ['house-style', 'ok', 'writing-style'],
       ['odd-skill', 'unavailable', undefined],

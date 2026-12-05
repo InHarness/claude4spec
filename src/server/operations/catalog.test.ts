@@ -2857,13 +2857,13 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
     },
     {
       slug: 'get-spec-project-brief',
-      summary: 'Odczyt jednego briefu zadeklarowanego i potwierdzonego projektu specyfikacji.',
+      summary: 'Odczyt jednego briefu zadeklarowanego projektu specyfikacji.',
       params: ['specProject', 'path', 'range'],
       rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
     },
     {
       slug: 'spec-project-release-diff',
-      summary: 'Delta wydań zadeklarowanego i potwierdzonego projektu specyfikacji.',
+      summary: 'Delta wydań zadeklarowanego projektu specyfikacji.',
       params: [
         'specProject',
         'fromReleaseName',

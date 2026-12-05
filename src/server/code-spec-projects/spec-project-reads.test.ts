@@ -44,7 +44,7 @@ import { validateBriefPlan } from '../implementations/workflow.js';
 import type { WorkflowStartContext } from '../workflows/declaration.js';
 
 /**
- * 2.1.95 — M64 `ygpbjnpf`, `2okosg8t`, `nom564wa`, `x55i1srr`: the three reads
+ * 2.1.95 — M64 `ygpbjnpf`, `nom564wa`, `x55i1srr`: the three reads
  * of the code project's agent (`list_spec_project_briefs`,
  * `get_spec_project_brief`, `spec_project_release_diff`), called the way the
  * agent calls them — through the `code-tools` server in the `internal` channel.
@@ -55,6 +55,9 @@ import type { WorkflowStartContext } from '../workflows/declaration.js';
  * briefs directory on disk (its index doubled from the files) and a release
  * service double — the same sources the spec project's own `get_brief` and
  * `release_diff` read, so the payloads can be compared one for one.
+ *
+ * 2.1.116: a declared spec project needs no confirmation on the machine — the
+ * reads check only its membership in the workspace and its status.
  */
 
 // --- fixture ---------------------------------------------------------------------
@@ -292,12 +295,6 @@ async function world(opts: { specProjects?: string[] } = {}) {
 
   const types = hostProjectTypeRegistry();
   const config = { specProjects: opts.specProjects ?? ['spec-a', 'spec-b', 'spec-n', 'spec-f', 'spec-q', 'spec-gone'] };
-  /** The code project's registry record — `confirmedSpecProjects` absent means no consent (as in a Run). */
-  const codeRecord: { confirmedSpecProjects?: Array<{ id: string; path: string }> } = { confirmedSpecProjects: [] };
-  const confirm = (...ids: string[]) => {
-    codeRecord.confirmedSpecProjects = [...(codeRecord.confirmedSpecProjects ?? []), ...ids.map((id) => ({ id, path: `specs/${id}` }))];
-  };
-  const paths = new Map(Object.keys(outcomes).map((id) => [id, `specs/${id}`]));
   /** Runs once inside the released context, before the read — the window in which a test releases it. */
   let beforeRead: ((id: string) => Promise<void>) | null = null;
 
@@ -308,9 +305,6 @@ async function world(opts: { specProjects?: string[] } = {}) {
     states: () => cache.readStates(),
     readyName: (id) => (cache.getLive(id) ? `Spec ${id}` : null),
     capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
-    // The wiring of the project context: the record's field, absent ⇒ none.
-    confirmedSpecProjects: () => codeRecord.confirmedSpecProjects ?? [],
-    currentPath: (id) => (composition.some((p) => p.id === id) ? (paths.get(id) ?? null) : null),
     withReleasedSource: (id, call) =>
       cache.withReleasedContext(id, async (ctx, signal) => {
         const hook = beforeRead;
@@ -342,9 +336,6 @@ async function world(opts: { specProjects?: string[] } = {}) {
     activated,
     sources,
     config,
-    codeRecord,
-    confirm,
-    paths,
     call,
     groups,
     releaseMidCall: () => {
@@ -374,7 +365,6 @@ describe('M64 — list_spec_project_briefs (2.1.95)', () => {
 
   it('[ac:m64-agent-list-filter-pending] with `implemented: false` no implemented brief is returned', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const all = (await w.groups({ specProject: 'spec-a' }))[0]!;
     expect(all.briefs.map((b: { path: string }) => b.path).sort()).toEqual(['initial-v1.md', 'v1-to-v2.md']);
     const pending = (await w.groups({ specProject: 'spec-a', implemented: false }))[0]!;
@@ -392,22 +382,19 @@ describe('M64 — list_spec_project_briefs (2.1.95)', () => {
     expect(res.body.declaredSpecProjects).toEqual(['spec-a', 'spec-b']);
   });
 
-  it('[ac:m64-agent-list-not-ready-no-briefs] the group of a confirmed project in a status other than `ready` has no briefs', async () => {
+  it('[ac:m64-agent-list-not-ready-no-briefs] the group of a project in a status other than `ready` has no briefs', async () => {
     const w = await world();
-    w.confirm('spec-n', 'spec-f', 'spec-q');
     const byId = new Map((await w.groups()).map((g) => [g.id, g]));
-    expect(byId.get('spec-n')).toEqual({ id: 'spec-n', status: 'needs-activation', confirmed: true });
-    expect(byId.get('spec-f')).toEqual({ id: 'spec-f', status: 'failed', confirmed: true });
-    expect(byId.get('spec-q')).toEqual({ id: 'spec-q', status: 'building', confirmed: true });
+    expect(byId.get('spec-n')).toEqual({ id: 'spec-n', status: 'needs-activation' });
+    expect(byId.get('spec-f')).toEqual({ id: 'spec-f', status: 'failed' });
+    expect(byId.get('spec-q')).toEqual({ id: 'spec-q', status: 'building' });
     for (const id of ['spec-n', 'spec-f', 'spec-q']) expect(byId.get(id)).not.toHaveProperty('briefs');
   });
 
-  it('[ac:m64-agent-list-ready-briefs] the group of a confirmed project in status `ready` has briefs', async () => {
+  it('[ac:m64-agent-list-ready-briefs] the group of a project in status `ready` has briefs', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const group = (await w.groups()).find((g) => g.id === 'spec-a')!;
     expect(group.status).toBe('ready');
-    expect(group.confirmed).toBe(true);
     expect(group.briefs.length).toBe(2);
     expect(group.briefs.find((b: { path: string }) => b.path === 'v1-to-v2.md')).toEqual({
       path: 'v1-to-v2.md',
@@ -421,34 +408,23 @@ describe('M64 — list_spec_project_briefs (2.1.95)', () => {
     expect(group.hasMore).toBe(false);
   });
 
-  it('[ac:m64-agent-list-ready-name] the group of a confirmed project in status `ready` has `name`', async () => {
+  it('[ac:m64-agent-list-ready-name] the group of a project in status `ready` has `name`', async () => {
     const w = await world();
-    w.confirm('spec-a');
     expect((await w.groups()).find((g) => g.id === 'spec-a')!.name).toBe('Spec spec-a');
   });
 
-  it('[ac:m64-agent-list-unconfirmed-flag] the group of an unconfirmed project has `confirmed: false`', async () => {
+  it('[entity:code-tools-list-spec-project-briefs] 2.1.116: no group carries `confirmed` — every declared project in status `ready` has its name and briefs, with no confirmation on the machine', async () => {
     const w = await world();
-    w.confirm('spec-a');
-    const group = (await w.groups()).find((g) => g.id === 'spec-b')!;
-    expect(group.status).toBe('ready');
-    expect(group.confirmed).toBe(false);
-  });
-
-  it('[ac:m64-agent-list-unconfirmed-no-briefs] the group of an unconfirmed project has no briefs', async () => {
-    const w = await world();
-    const group = (await w.groups()).find((g) => g.id === 'spec-b')!;
-    expect(group).not.toHaveProperty('briefs');
-    expect(group).not.toHaveProperty('total');
-    // Also when the project is named alone.
-    expect((await w.groups({ specProject: 'spec-b' }))[0]).toEqual({ id: 'spec-b', status: 'ready', confirmed: false });
-  });
-
-  it('[ac:m64-agent-list-unconfirmed-no-name] the group of an unconfirmed project has no `name`', async () => {
-    const w = await world();
-    const group = (await w.groups()).find((g) => g.id === 'spec-b')!;
-    expect(group).not.toHaveProperty('name');
-    expect(Object.keys(group).sort()).toEqual(['confirmed', 'id', 'status']);
+    const all = await w.groups();
+    for (const group of all) expect(group).not.toHaveProperty('confirmed');
+    for (const id of ['spec-a', 'spec-b']) {
+      const group = all.find((g) => g.id === id)!;
+      expect(group.status).toBe('ready');
+      expect(group.name).toBe(`Spec ${id}`);
+      expect(group.briefs.length).toBe(2);
+    }
+    // A group outside `ready` carries `id` and `status` only.
+    expect(Object.keys(all.find((g) => g.id === 'spec-n')!).sort()).toEqual(['id', 'status']);
   });
 
   it('[ac:m64-edge-agent-list-current-id] without `specProject` no group of the current project is returned', async () => {
@@ -467,7 +443,6 @@ describe('M64 — list_spec_project_briefs (2.1.95)', () => {
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('VALIDATION');
     // With `specProject` the same window pages its briefs.
-    w.confirm('spec-a');
     const page = (await w.groups({ specProject: 'spec-a', limit: 1 }))[0]!;
     expect(page.briefs).toHaveLength(1);
     expect(page.hasMore).toBe(true);
@@ -475,20 +450,18 @@ describe('M64 — list_spec_project_briefs (2.1.95)', () => {
 
   it('[ac:m64-edge-agent-list-context-released] with the spec project\'s context released during the call the list returns the group with its status', async () => {
     const w = await world();
-    w.confirm('spec-a');
     w.releaseMidCall();
     const res = await w.call('list_spec_project_briefs', { specProject: 'spec-a' });
     expect(res.isError).toBe(false);
-    expect(res.body.specProjects).toEqual([{ id: 'spec-a', status: 'building', confirmed: true }]);
+    expect(res.body.specProjects).toEqual([{ id: 'spec-a', status: 'building' }]);
   });
 
   it('[section:ygpbjnpf] a ready source that answers with a status gives the list a group with that status, not a refusal', async () => {
     const w = await world();
-    w.confirm('spec-a');
     w.sourceAnswersStatus('no-briefs');
     const res = await w.call('list_spec_project_briefs', { specProject: 'spec-a' });
     expect(res.isError, JSON.stringify(res.body)).toBe(false);
-    expect(res.body.specProjects).toEqual([{ id: 'spec-a', status: 'no-briefs', confirmed: true }]);
+    expect(res.body.specProjects).toEqual([{ id: 'spec-a', status: 'no-briefs' }]);
   });
 });
 
@@ -506,7 +479,6 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
 
   it('[ac:m64-agent-brief-equals-get-brief] returns a payload equal to an explicit `get_brief` in the spec project with the same path and window, `truncationHint` aside', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     // A brief over the budget: the payload is cut, so the hint is the only difference.
     fs.writeFileSync(path.join(a.dir, 'big.md'), briefFile('v2', null, false, `# Big\n${'line of text\n'.repeat(Math.ceil(DEFAULT_BUDGET_CHARS / 10))}`));
@@ -527,9 +499,8 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
     expect(big.body.truncationHint).toContain('specProject: "spec-a"');
   });
 
-  it('[ac:m64-agent-brief-needs-activation] on a confirmed project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
+  it('[ac:m64-agent-brief-needs-activation] on a project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
     const w = await world();
-    w.confirm('spec-n');
     const res = await w.call('get_spec_project_brief', { specProject: 'spec-n', path: 'v1-to-v2.md' });
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
@@ -537,36 +508,23 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
     expect(res.body.hint).toMatch(/a person must open the project/);
   });
 
-  it('[ac:m64-agent-brief-not-confirmed] on an unconfirmed project ends with SPEC_PROJECT_NOT_CONFIRMED', async () => {
+  it('[section:ygpbjnpf] 2.1.116: a declared project in the workspace in state `ready` is read with no confirmation on the machine', async () => {
     const w = await world();
-    const res = await w.call('get_spec_project_brief', { specProject: 'spec-a', path: 'v1-to-v2.md' });
-    expect(res.isError).toBe(true);
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_CONFIRMED');
-    expect(res.body.hint).toContain('#spec-projects');
+    const res = await w.call('get_spec_project_brief', { specProject: 'spec-b', path: 'v1-to-v2.md' });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    expect(res.body.body).toContain('Brief v1 → v2 of spec-b');
   });
 
   it('[ac:m64-agent-brief-not-declared] with `specProject` outside the list ends with SPEC_PROJECT_NOT_DECLARED', async () => {
     const w = await world({ specProjects: ['spec-b'] });
-    w.confirm('spec-a');
     const res = await w.call('get_spec_project_brief', { specProject: 'spec-a', path: 'v1-to-v2.md' });
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
     expect(res.body.declaredSpecProjects).toEqual(['spec-b']);
   });
 
-  it('[ac:m64-agent-confirmation-next-call] a consent written during the thread holds from the next call of `get_spec_project_brief` on', async () => {
+  it('[ac:m64-edge-agent-brief-building] on a project in state `building` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
     const w = await world();
-    const before = await w.call('get_spec_project_brief', { specProject: 'spec-b', path: 'v1-to-v2.md' });
-    expect(before.body.code).toBe('SPEC_PROJECT_NOT_CONFIRMED');
-    w.confirm('spec-b'); // the card writes the consent; the same server, the same thread
-    const after = await w.call('get_spec_project_brief', { specProject: 'spec-b', path: 'v1-to-v2.md' });
-    expect(after.isError).toBe(false);
-    expect(after.body.body).toContain('Brief v1 → v2 of spec-b');
-  });
-
-  it('[ac:m64-edge-agent-brief-building] on a confirmed project in state `building` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
-    const w = await world();
-    w.confirm('spec-q');
     const res = await w.call('get_spec_project_brief', { specProject: 'spec-q', path: 'v1-to-v2.md' });
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
     expect(res.body.status).toBe('building');
@@ -574,7 +532,6 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
 
   it('[ac:m64-edge-agent-brief-context-released] with the spec project\'s context released during the call ends with SPEC_PROJECT_UNAVAILABLE', async () => {
     const w = await world();
-    w.confirm('spec-a');
     w.releaseMidCall();
     const res = await w.call('get_spec_project_brief', { specProject: 'spec-a', path: 'v1-to-v2.md' });
     expect(res.isError).toBe(true);
@@ -584,7 +541,6 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
 
   it('[ac:m64-edge-agent-brief-current-id] with `specProject` equal to the current project\'s `id` ends with SPEC_PROJECT_NOT_DECLARED', async () => {
     const w = await world({ specProjects: ['code', 'spec-a'] });
-    w.confirm('spec-a');
     const res = await w.call('get_spec_project_brief', { specProject: 'code', path: 'v1-to-v2.md' });
     expect(res.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
     expect(res.body.declaredSpecProjects).toEqual(['spec-a']);
@@ -592,7 +548,6 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
 
   it('[ac:m64-edge-agent-brief-dotdot] a path containing `..` ends with INVALID_ARGUMENT', async () => {
     const w = await world();
-    w.confirm('spec-a');
     for (const p of ['../outside.md', 'sub/../../outside.md', '..\\outside.md']) {
       const res = await w.call('get_spec_project_brief', { specProject: 'spec-a', path: p });
       expect(res.isError, p).toBe(true);
@@ -602,24 +557,13 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
 
   it('[ac:m64-edge-agent-brief-not-in-workspace] on a project outside the workspace ends with SPEC_PROJECT_UNAVAILABLE', async () => {
     const w = await world();
-    w.confirm('spec-gone');
     const res = await w.call('get_spec_project_brief', { specProject: 'spec-gone', path: 'v1-to-v2.md' });
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
     expect(res.body.status).toBe('not-in-workspace');
   });
 
-  it('[ac:m64-edge-agent-brief-path-changed] on a project whose path changed after the confirmation ends with SPEC_PROJECT_NOT_CONFIRMED', async () => {
-    const w = await world();
-    w.confirm('spec-a');
-    expect((await w.call('get_spec_project_brief', { specProject: 'spec-a', path: 'v1-to-v2.md' })).isError).toBe(false);
-    w.paths.set('spec-a', 'specs/moved-a'); // a commit moved the confirmed id to another path
-    const res = await w.call('get_spec_project_brief', { specProject: 'spec-a', path: 'v1-to-v2.md' });
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_CONFIRMED');
-  });
-
   it('[ac:m64-edge-agent-brief-symlink-escape] a path of a link leaving the briefs root ends with BRIEF_NOT_FOUND', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     const outside = path.join(tmp('c4s-outside-'), 'secret.md');
     fs.writeFileSync(outside, briefFile('v1', 'v2', false, '# Secret of another project\n'));
@@ -630,21 +574,16 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
     expect(JSON.stringify(res.body)).not.toContain('Secret of another project');
   });
 
-  it('[ac:m64-edge-agent-brief-unconfirmed-needs-activation] on an unconfirmed project in state `needs-activation` ends with SPEC_PROJECT_NOT_CONFIRMED', async () => {
+  it('[section:ygpbjnpf] 2.1.116: no read ends with SPEC_PROJECT_NOT_CONFIRMED — a project outside `ready` ends with SPEC_PROJECT_UNAVAILABLE and its status', async () => {
     const w = await world();
-    const res = await w.call('get_spec_project_brief', { specProject: 'spec-n', path: 'v1-to-v2.md' });
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_CONFIRMED');
-  });
-
-  it('[ac:m64-edge-agent-run-not-confirmed] in a Run `get_spec_project_brief` ends with SPEC_PROJECT_NOT_CONFIRMED', async () => {
-    const w = await world();
-    // A Run: the code project's record comes without `confirmedSpecProjects` —
-    // the consents do not travel with the order.
-    delete w.codeRecord.confirmedSpecProjects;
-    const res = await w.call('get_spec_project_brief', { specProject: 'spec-a', path: 'v1-to-v2.md' });
-    expect(res.isError).toBe(true);
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_CONFIRMED');
-    expect(res.body.hint).toMatch(/in a Run there are no confirmations/);
+    for (const [id, status] of [['spec-n', 'needs-activation'], ['spec-f', 'failed'], ['spec-q', 'building'], ['spec-gone', 'not-in-workspace']] as const) {
+      const brief = await w.call('get_spec_project_brief', { specProject: id, path: 'v1-to-v2.md' });
+      expect(brief.body.code, id).toBe('SPEC_PROJECT_UNAVAILABLE');
+      expect(brief.body.status, id).toBe(status);
+      const diff = await w.call('spec_project_release_diff', { specProject: id, fromReleaseName: 'v1', toReleaseName: 'v2' });
+      expect(diff.body.code, id).toBe('SPEC_PROJECT_UNAVAILABLE');
+      expect(diff.body.status, id).toBe(status);
+    }
   });
 });
 
@@ -655,7 +594,6 @@ describe('M64 — spec_project_release_diff (2.1.95)', () => {
 
   it('[ac:m64-agent-diff-equals-release-diff] with a closed window and the brief\'s `roots` returns a delta equal to the spec project\'s `release_diff` for the same parameters', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     const ours = await w.call('spec_project_release_diff', { specProject: 'spec-a', ...WINDOW });
     expect(ours.isError, JSON.stringify(ours.body)).toBe(false);
@@ -675,20 +613,19 @@ describe('M64 — spec_project_release_diff (2.1.95)', () => {
     expect(a.diffCalls.at(-1)).toEqual({ from: 'v1', to: 'v2', opts: { roots: ['pages'], paths: undefined } });
   });
 
-  it('[ac:m64-agent-diff-needs-activation] on a confirmed project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
+  it('[ac:m64-agent-diff-needs-activation] on a project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE', async () => {
     const w = await world();
-    w.confirm('spec-n');
     const res = await w.call('spec_project_release_diff', { specProject: 'spec-n', ...WINDOW });
     expect(res.isError).toBe(true);
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
     expect(res.body.status).toBe('needs-activation');
   });
 
-  it('[ac:m64-agent-diff-not-confirmed] on an unconfirmed project ends with SPEC_PROJECT_NOT_CONFIRMED', async () => {
+  it('[section:ygpbjnpf] 2.1.116: the delta of a declared project in state `ready` is computed with no confirmation on the machine', async () => {
     const w = await world();
-    const res = await w.call('spec_project_release_diff', { specProject: 'spec-a', ...WINDOW });
-    expect(res.body.code).toBe('SPEC_PROJECT_NOT_CONFIRMED');
-    expect(w.sources.get('spec-a')!.diffCalls).toEqual([]);
+    const res = await w.call('spec_project_release_diff', { specProject: 'spec-b', ...WINDOW });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    expect(w.sources.get('spec-b')!.diffCalls).toHaveLength(1);
   });
 
   it('[ac:m64-agent-diff-not-declared] with `specProject` outside the list ends with SPEC_PROJECT_NOT_DECLARED', async () => {
@@ -732,7 +669,6 @@ const SHOW_PATHS = ['pages/gone.md', 'pages/kept.md', 'pages/new.md'];
 describe('M64 — spec_project_release_show (2.1.118)', () => {
   it('[ac:m64-agent-show-current-deleted-page] without a release returns `exists: false` for a page deleted and not committed', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     uncommittedEdits(a.projectDir);
     const res = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: SHOW_PATHS, projection: 'presence' });
@@ -749,7 +685,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[ac:m64-agent-show-current-uncommitted-page] without a release returns `exists: true` for a page saved and not committed', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     uncommittedEdits(a.projectDir);
     const res = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: SHOW_PATHS, projection: 'presence' });
@@ -771,7 +706,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[ac:m64-agent-show-not-declared] for a project that is not declared ends with SPEC_PROJECT_NOT_DECLARED', async () => {
     const w = await world({ specProjects: ['spec-b'] });
-    w.confirm('spec-a', 'spec-b');
     for (const args of [{}, { releaseName: 'v2' }]) {
       const res = await w.call('spec_project_release_show', { specProject: 'spec-a', ...args });
       expect(res.isError).toBe(true);
@@ -784,7 +718,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[entity:spec-project-release-show] with `releaseName` it is `release_show` in the spec project\'s context, and `truncationHint`-free answers pass as they are', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     const args = { releaseName: 'v2', include: ['pages'] as Array<'pages' | 'entities'>, paths: ['pages/kept.md', 'pages/none.md'], projection: 'presence' as const };
     const ours = await w.call('spec_project_release_show', { specProject: 'spec-a', ...args });
@@ -800,7 +733,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[section:ygpbjnpf] the same filter refusals in both branches, and only the branch without a release refuses with INDEX_STALE', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     for (const releaseName of [undefined, 'v2']) {
       const bad = await w.call('spec_project_release_show', { specProject: 'spec-a', releaseName, slugs: ['x'] });
@@ -820,7 +752,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[section:ygpbjnpf] without a release, presence lists every section of a page whose outline exceeds the agent budget, with the sizes `release_show` reports', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     // 400 anchored sections with long headings: their outline rows alone are far over DEFAULT_BUDGET_CHARS.
     const count = 400;
@@ -848,7 +779,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[section:ygpbjnpf] without a release, presence lists every section of a page whose frontmatter alone exceeds the agent budget', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     const text = `---\nnotes: "${'n'.repeat(DEFAULT_BUDGET_CHARS + 100)}"\n---\n<!-- anchor: fmbig001 -->\n# First\n\nOne.\n\n## Second\n\nTwo.\n`;
     fs.writeFileSync(path.join(a.projectDir, 'pages', 'fm.md'), text);
@@ -869,7 +799,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 
   it('[section:ygpbjnpf] without a release, identification reads no section of a page; presence reads them through the freshness gate', async () => {
     const w = await world();
-    w.confirm('spec-a');
     const a = w.sources.get('spec-a')!;
     fs.writeFileSync(path.join(a.projectDir, 'pages', 'kept.md'), '# Kept\n');
     const reads: string[] = [];
@@ -886,9 +815,8 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
     expect(reads).toEqual(['pages/kept.md']);
   });
 
-  it('[section:ygpbjnpf] on a confirmed project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE, without activating it', async () => {
+  it('[section:ygpbjnpf] on a project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE, without activating it', async () => {
     const w = await world();
-    w.confirm('spec-n');
     const res = await w.call('spec_project_release_show', { specProject: 'spec-n' });
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
     expect(res.body.status).toBe('needs-activation');
@@ -901,7 +829,6 @@ describe('M64 — spec_project_release_show (2.1.118)', () => {
 describe('M64 — the reads of the code project\'s agent have no effects (2.1.95, nom564wa)', () => {
   it('[ac:m64-agent-read-no-activation] a read of the code project\'s agent does not activate a spec project in state `needs-activation`', async () => {
     const w = await world();
-    w.confirm('spec-n');
     const startedBefore = [...w.started];
     const group = (await w.groups({ specProject: 'spec-n' }))[0]!;
     expect(group.status).toBe('needs-activation');
@@ -921,14 +848,13 @@ describe('M64 — the reads of the code project\'s agent have no effects (2.1.95
 describe('M65 — the workflow brief-implementation reads and writes the brief project through the M64 gate (2.1.115, m65-requires-m21, m65-requires-m23)', () => {
   const ref = { projectId: 'spec-a', path: 'v1-to-v2.md', fromRelease: 'v1', toRelease: 'v2' };
 
-  it('[section:q1eqh2kp] create-patch and mark-brief-implemented are called in the brief project, confirmed on this machine; unconfirmed, nothing is written', async () => {
+  it('[section:q1eqh2kp] create-patch and mark-brief-implemented are called in the brief project with no confirmation on the machine; outside the workspace, nothing is written', async () => {
     const w = await world();
     const port = specProjectPort(w.deps);
-    await expect(port.createPatch(ref, { kind: 'drift', desc: 'd', body: 'b' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
-    await expect(port.markBriefImplemented(ref)).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
-    expect(w.sources.get('spec-a')!.writeCalls).toEqual([]);
+    const gone = { ...ref, projectId: 'spec-gone' };
+    await expect(port.createPatch(gone, { kind: 'drift', desc: 'd', body: 'b' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
+    await expect(port.markBriefImplemented(gone)).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
 
-    w.confirm('spec-a');
     expect(await port.createPatch(ref, { kind: 'missing', desc: 'd', body: 'b' })).toEqual({ path: 'patch-of-v1-to-v2.md' });
     await port.markBriefImplemented(ref);
     expect(w.sources.get('spec-a')!.writeCalls).toEqual([
@@ -939,11 +865,10 @@ describe('M65 — the workflow brief-implementation reads and writes the brief p
     expect(w.sources.get('spec-b')!.writeCalls).toEqual([]);
   });
 
-  it('[section:ao0op0lo] the brief read of a start refuses an unconfirmed spec project and answers the window and the flag of a confirmed one', async () => {
+  it('[section:ao0op0lo] the brief read of a start answers the window and the flag with no confirmation on the machine, and refuses a project that is not ready with its status', async () => {
     const w = await world();
     const port = specProjectPort(w.deps);
-    await expect(port.readBrief({ projectId: 'spec-a', path: 'v1-to-v2.md' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_NOT_CONFIRMED' });
-    w.confirm('spec-a');
+    await expect(port.readBrief({ projectId: 'spec-n', path: 'v1-to-v2.md' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
     expect(await port.readBrief({ projectId: 'spec-a', path: 'v1-to-v2.md' })).toEqual({ fromRelease: 'v1', toRelease: 'v2', implemented: false });
     expect(await port.readBrief({ projectId: 'spec-a', path: 'initial-v1.md' })).toEqual({ fromRelease: null, toRelease: 'v1', implemented: true });
   });
@@ -963,7 +888,6 @@ describe('M65 — the plan validator reads the brief project by presence (2.1.11
 
   async function validator(briefPath: string) {
     const w = await world();
-    w.confirm('spec-a');
     registerBriefImplementationSpec(CODE_DIR, specProjectPort(w.deps));
     const ctx = {
       projectId: 'code',

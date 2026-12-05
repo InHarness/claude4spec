@@ -55,24 +55,14 @@ function workspace() {
   const app = express().use(
     '/api/spec-skills',
     specSkillsRouter({
-      // 2.1.67: this machine confirmed `billing-rules` and `ghost`, not `docs`.
-      // 2.1.69: also `legal-terms` (exposed, not attached), `retired-skill`
-      // (neither attached nor exposed) and the project's own `shop-skill`.
-      listExposedProjects: () =>
-        listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects), [
-          'billing-rules',
-          'ghost',
-          'legal-terms',
-          'retired-skill',
-          'shop-skill',
-        ]),
+      listExposedProjects: () => listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects)),
     }),
   );
   return { app, shop, projects };
 }
 
 describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
-  it('[entity:get-api-spec-skills-exposed-projects] GET answers 200 { data: rows } — every exposed project of the workspace, every attachment of the current project, dangling included, and every name confirmed on this machine outside `skill.uses`; read-only', async () => {
+  it('[entity:get-api-spec-skills-exposed-projects] GET answers 200 { data: rows } — every exposed project of the workspace, every attachment of the current project, dangling included; read-only', async () => {
     const { app, shop } = workspace();
     const before = fs.readFileSync(path.join(shop, '.claude4spec', 'config.json'), 'utf8');
     const res = await request(app).get('/api/spec-skills/exposed-projects');
@@ -83,8 +73,6 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
       'docs',
       'ghost',
       'legal-terms',
-      // 2.1.69: confirmed here, not in `skill.uses`, exposed by nobody — an unattached row.
-      'retired-skill',
     ]);
     // Read-only: the current project's config is untouched.
     expect(fs.readFileSync(path.join(shop, '.claude4spec', 'config.json'), 'utf8')).toBe(before);
@@ -103,42 +91,39 @@ describe('GET /api/spec-skills/exposed-projects (M52 L4, 2.1.9)', () => {
     expect(rows.some((r) => r.status !== 'ok')).toBe(true);
   });
 
-  it('[entity:exposed-project-row] each row carries name, description?, projectId?, uses, status (ok | unavailable | ambiguous) and confirmed (whether the name is confirmed on this machine, attached or not); a confirmed name outside `skill.uses` and the exposed set is `unavailable`, `uses: false`, `confirmed: true`', async () => {
+  it('[entity:exposed-project-row] each row carries name, description?, projectId?, projectType?, uses and status (ok | unavailable | ambiguous) — no confirmation field (2.1.116)', async () => {
     const { app } = workspace();
     const res = await request(app).get('/api/spec-skills/exposed-projects');
     expect(res.body.data).toEqual([
-      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok', confirmed: true },
-      // Ambiguous: two projects expose `docs` — no projectId, no description. Attached, not confirmed.
-      { name: 'docs', uses: true, status: 'ambiguous', confirmed: false },
+      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
+      // Ambiguous: two projects expose `docs` — no projectId, no description.
+      { name: 'docs', uses: true, status: 'ambiguous' },
       // Dangling: nobody exposes `ghost` — the name written in skill.uses, no description, no projectId.
-      { name: 'ghost', uses: true, status: 'unavailable', confirmed: true },
-      // Not attached, but its name is confirmed on this machine.
-      { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: false, status: 'ok', confirmed: true },
-      // Confirmed, neither attached nor exposed: an unattached row.
-      { name: 'retired-skill', uses: false, status: 'unavailable', confirmed: true },
+      { name: 'ghost', uses: true, status: 'unavailable' },
+      // Exposed, not attached.
+      { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: false, status: 'ok' },
     ]);
     for (const row of res.body.data as Array<Record<string, unknown>>) {
-      expect(Object.keys(row).every((k) => ['name', 'description', 'projectId', 'projectType', 'uses', 'status', 'confirmed'].includes(k))).toBe(true);
+      expect(Object.keys(row).every((k) => ['name', 'description', 'projectId', 'projectType', 'uses', 'status'].includes(k))).toBe(true);
+      expect(row).not.toHaveProperty('confirmed');
       expect(typeof row.name).toBe('string');
       expect(typeof row.uses).toBe('boolean');
-      expect(typeof row.confirmed).toBe('boolean');
       expect(['ok', 'unavailable', 'ambiguous']).toContain(row.status);
     }
-    // The current project never has a row — not even by its own name sitting in its `uses`
-    // or among the confirmed names.
+    // The current project never has a row — not even by its own name sitting in its `uses`.
     expect(JSON.stringify(res.body.data)).not.toContain('shop');
   });
 
   it('[ac:m52-dangling-attachment-marked-unavailable] a dangling attachment comes back with status `unavailable` — the #skills card marks it Unavailable', async () => {
     const { app, projects } = workspace();
     const ghost = (await request(app).get('/api/spec-skills/exposed-projects')).body.data.find((r: { name: string }) => r.name === 'ghost');
-    expect(ghost).toEqual({ name: 'ghost', uses: true, status: 'unavailable', confirmed: true });
+    expect(ghost).toEqual({ name: 'ghost', uses: true, status: 'unavailable' });
     // The provider of `billing-rules` clears its `skill.name`: that attachment is dangling now, too.
     writeConfig(projects[1]!.cwd, { skill: { name: null } });
     const billing = (await request(app).get('/api/spec-skills/exposed-projects')).body.data.find(
       (r: { name: string }) => r.name === 'billing-rules',
     );
-    expect(billing).toEqual({ name: 'billing-rules', uses: true, status: 'unavailable', confirmed: true });
+    expect(billing).toEqual({ name: 'billing-rules', uses: true, status: 'unavailable' });
   });
 
   /**
@@ -496,115 +481,47 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
 });
 
 /**
- * 2.1.67 — M52 `uluzymnm` / `qtq9iusb`: `PUT /api/spec-skills/uses-confirmation`
- * (endpoint `put-api-spec-skills-uses-confirmation`, DTOs
- * `skill-uses-confirmation-request` / `-response`). 2.1.116: the M31 registry
- * no longer stores the confirmations and the project context no longer wires
- * this route; the route itself goes with the confirmations in M52. Until then
- * it is exercised over an in-memory store with the old core's contract (the
- * list replaced whole, the `skill.name` syntax refusing the whole write).
+ * 2.1.116 — M52 `qtq9iusb`: an attachment needs no confirmation on the machine.
+ * The confirmation write (`PUT /api/spec-skills/uses-confirmation`) is gone with
+ * its DTOs, and an attachment from `skill.uses` shows in the list as committed.
  */
-describe('PUT /api/spec-skills/uses-confirmation (M52 uluzymnm, 2.1.67)', () => {
-  async function confirmationRig() {
-    const { invalidSkillNames, SkillNameSyntaxError } = await import('../services/skill-name.js');
+describe('no attachment confirmation (M52 qtq9iusb, 2.1.116)', () => {
+  function rig() {
     const shop = project('Shop', { uses: ['billing-rules', 'legal-terms'] });
     const billing = project('Billing', { name: 'billing-rules', description: 'How billing works.' }, 'skill');
     const projects = () => [
       { id: 'shop', cwd: shop },
       { id: 'billing', cwd: billing, projectType: 'skill' },
     ];
-    let confirmed: string[] | undefined;
     const app = express().use(
       '/api/spec-skills',
       specSkillsRouter({
-        listExposedProjects: () =>
-          listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects()), confirmed ?? []),
-        confirmSkillUses: (names) => {
-          const bad = invalidSkillNames(names);
-          if (bad.length > 0) throw new SkillNameSyntaxError(bad);
-          confirmed = [...new Set(names)];
-          const uses = new Set(readConfig(shop).skill?.uses ?? []);
-          return { confirmedSkillUses: confirmed, notInSkillUses: confirmed.filter((n) => !uses.has(n)) };
-        },
+        listExposedProjects: () => listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects())),
       }),
     );
-    const stored = () => confirmed;
-    return { app, shop, stored };
+    return { app, shop };
   }
 
-  it('[entity:put-api-spec-skills-uses-confirmation] PUT answers 200 { data } and REPLACES the confirmed names — never in the repository config; [] withdraws them all; no other verb', async () => {
-    const r = await confirmationRig();
-    const configBefore = fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8');
-    expect(r.stored()).toBeUndefined();
-
-    const first = await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: ['billing-rules', 'legal-terms'] });
-    expect(first.status).toBe(200);
-    expect(Object.keys(first.body)).toEqual(['data']);
-    expect(first.body.data).toEqual({ confirmedSkillUses: ['billing-rules', 'legal-terms'], notInSkillUses: [] });
-    expect(r.stored()).toEqual(['billing-rules', 'legal-terms']);
-
-    // A second write replaces the list whole — it does not merge.
-    const second = await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: ['legal-terms'] });
-    expect(second.body.data.confirmedSkillUses).toEqual(['legal-terms']);
-    expect(r.stored()).toEqual(['legal-terms']);
-
-    // The repository's config is byte-identical.
-    expect(fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8')).toBe(configBefore);
-
-    const cleared = await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: [] });
-    expect(cleared.status).toBe(200);
-    expect(cleared.body.data).toEqual({ confirmedSkillUses: [], notInSkillUses: [] });
-    expect(r.stored()).toEqual([]);
-
+  it('[section:qtq9iusb] the router has no confirmation write — PUT, GET and POST on /uses-confirmation are 404, and the config stays untouched', async () => {
+    const r = rig();
+    const before = fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8');
+    expect((await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: ['billing-rules'] })).status).toBe(404);
     expect((await request(r.app).get('/api/spec-skills/uses-confirmation')).status).toBe(404);
     expect((await request(r.app).post('/api/spec-skills/uses-confirmation').send({ names: [] })).status).toBe(404);
+    expect(fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8')).toBe(before);
   });
 
-  it('[entity:skill-uses-confirmation-request] `names` is required, an array of `skill.name`s; any other body is a 400 INVALID_ARGUMENT that writes nothing', async () => {
-    const r = await confirmationRig();
-    await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: ['billing-rules'] });
-    for (const body of [{}, { names: 'billing-rules' }, { names: [1] }, { names: ['Billing Rules'] }, { names: ['billing--rules'] }, { names: null }]) {
-      const res = await request(r.app).put('/api/spec-skills/uses-confirmation').send(body);
-      expect(res.status, JSON.stringify(body)).toBe(400);
-      expect(res.body.error.code).toBe('INVALID_ARGUMENT');
-    }
-    expect(r.stored()).toEqual(['billing-rules']);
-  });
-
-  it('[entity:skill-uses-confirmation-response] the answer carries exactly confirmedSkillUses and notInSkillUses; a confirmed name outside `skill.uses` is accepted and returned apart', async () => {
-    const r = await confirmationRig();
-    const res = await request(r.app)
-      .put('/api/spec-skills/uses-confirmation')
-      .send({ names: ['billing-rules', 'future-skill', 'billing-rules'] });
-    expect(res.status).toBe(200);
-    expect(Object.keys(res.body.data).sort()).toEqual(['confirmedSkillUses', 'notInSkillUses']);
-    expect(res.body.data).toEqual({ confirmedSkillUses: ['billing-rules', 'future-skill'], notInSkillUses: ['future-skill'] });
-    expect(r.stored()).toEqual(['billing-rules', 'future-skill']);
-  });
-
-  it('[section:qtq9iusb] after a PUT the rows of exposed-projects read the confirmation: an attached name not confirmed reads `confirmed: false` until it is', async () => {
-    const r = await confirmationRig();
-    const row = async (name: string) =>
-      ((await request(r.app).get('/api/spec-skills/exposed-projects')).body.data as Array<{ name: string; confirmed: boolean }>).find(
-        (x) => x.name === name,
-      );
-    expect((await row('billing-rules'))?.confirmed).toBe(false);
-    await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: ['billing-rules'] });
-    expect((await row('billing-rules'))?.confirmed).toBe(true);
-    // `legal-terms` (attached, dangling here) stays unconfirmed: a name is confirmed, not the list.
-    expect((await row('legal-terms'))?.confirmed).toBe(false);
-  });
-
-  it('[section:qtq9iusb] unticking a row takes the attachment off, not the confirmation: the row stays, `uses: false`, `confirmed: true`; a confirmed name nobody exposes stays as an unattached row', async () => {
-    const r = await confirmationRig();
-    await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: ['billing-rules', 'legal-terms'] });
-    writeConfig(r.shop, { skill: { uses: [] } });
-    const rows = (await request(r.app).get('/api/spec-skills/exposed-projects')).body.data;
-    expect(rows).toEqual([
-      { name: 'billing-rules', description: 'How billing works.', projectId: expect.any(String), projectType: 'skill', uses: false, status: 'ok', confirmed: true },
-      { name: 'legal-terms', uses: false, status: 'unavailable', confirmed: true },
+  it('[section:qtq9iusb] an attachment added to skill.uses by a commit shows as committed — resolved when exposed, unavailable when not; unticking it removes its row only if nobody exposes it', async () => {
+    const r = rig();
+    const rows = async () => (await request(r.app).get('/api/spec-skills/exposed-projects')).body.data;
+    expect(await rows()).toEqual([
+      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
+      { name: 'legal-terms', uses: true, status: 'unavailable' },
     ]);
-    expect(r.stored()).toEqual(['billing-rules', 'legal-terms']);
+    writeConfig(r.shop, { skill: { uses: [] } });
+    expect(await rows()).toEqual([
+      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: false, status: 'ok' },
+    ]);
   });
 });
 

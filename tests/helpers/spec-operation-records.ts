@@ -1849,7 +1849,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
-    kodyBledow: ['SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_NOT_CONFIRMED', 'SPEC_PROJECT_UNAVAILABLE', 'BRIEF_NOT_FOUND', 'BRIEF_INVALID_FRONTMATTER', 'INVALID_ARGUMENT'],
+    kodyBledow: ['SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_UNAVAILABLE', 'BRIEF_NOT_FOUND', 'BRIEF_INVALID_FRONTMATTER', 'INVALID_ARGUMENT'],
     narzedzia: { internal: ['code-tools-get-spec-project-brief'] },
   },
   {
@@ -1872,7 +1872,6 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
     kodyBledow: [
       'SPEC_PROJECT_NOT_DECLARED',
-      'SPEC_PROJECT_NOT_CONFIRMED',
       'SPEC_PROJECT_UNAVAILABLE',
       'VALIDATION',
       'RELEASE_NOT_FOUND',

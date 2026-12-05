@@ -9,11 +9,9 @@
  * API base is computed). The fetch stub answers `GET /api/code-spec-projects`
  * and `PATCH /api/config`, and records every request.
  *
- * 2.1.95: the stub also answers `PUT /api/code-spec-projects/confirmation`.
- * With `server` set it models the code project's side — the file's list, the
- * workspace (id → path, status) and the machine-local consents `{ id, path }` —
- * and derives `confirmed` the way `list_code_spec_projects` does (on the list,
- * in the workspace, consent path equal to the current one).
+ * 2.1.116: a spec project needs no confirmation on the machine — the card has
+ * no `Unconfirmed` marker, no `Confirm` action and no confirmation write; the
+ * save (PATCH of the list) is its only write.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -65,37 +63,9 @@ let root: Root;
 let calls: Call[];
 let listResponse: CodeSpecProjectsResponse | 'error';
 
-interface ServerModel {
-  file: string[];
-  workspace: Record<string, { path: string; status: CodeSpecProjectsResponse['projects'][number]['status'] }>;
-  consents: Map<string, string>;
-  failConfirm: boolean;
-}
-let server: ServerModel | null;
-
-function modelResponse(m: ServerModel): CodeSpecProjectsResponse {
-  const ids = [...new Set(m.file)].filter((id) => id !== 'code-app');
-  return {
-    projects: ids.map((id) => {
-      const w = m.workspace[id];
-      return {
-        id,
-        name: w ? `Name ${id}` : null,
-        projectType: w ? 'spec' : null,
-        status: w ? w.status : 'not-in-workspace',
-        confirmed: !!w && m.consents.get(id) === w.path,
-      };
-    }),
-    candidates: Object.keys(m.workspace)
-      .filter((id) => !ids.includes(id) && id !== 'code-app')
-      .map((id) => ({ id, name: `Name ${id}`, projectType: 'spec' })),
-  };
-}
-
 beforeEach(() => {
   calls = [];
   listResponse = { projects: [], candidates: [] };
-  server = null;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -105,26 +75,13 @@ beforeEach(() => {
       calls.push({ method, url, body });
       const json = (status: number, payload: unknown) =>
         new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } });
-      if (url.endsWith('/code-spec-projects/confirmation') && method === 'PUT') {
-        if (!server) return json(200, { data: { confirmedSpecProjects: [], ignored: [] } });
-        if (server.failConfirm) return json(500, { error: { code: 'INTERNAL', message: 'registry write failed' } });
-        const m = server;
-        const { keep, confirm } = body as { keep: string[]; confirm: string[] };
-        const next = new Map<string, string>();
-        for (const id of keep) if (m.file.includes(id) && m.consents.has(id)) next.set(id, m.consents.get(id)!);
-        for (const id of confirm) if (m.file.includes(id) && m.workspace[id]) next.set(id, m.workspace[id]!.path);
-        m.consents = next;
-        return json(200, { data: { confirmedSpecProjects: [...next.keys()], ignored: [] } });
-      }
       if (url.endsWith('/code-spec-projects')) {
-        if (server) return json(200, { data: modelResponse(server) });
         return listResponse === 'error'
           ? json(500, { error: { code: 'INTERNAL', message: 'boom' } })
           : json(200, { data: listResponse });
       }
       if (url.endsWith('/config') && method === 'PATCH') {
         const sent = (body as { code?: { specProjects?: string[] } }).code?.specProjects ?? [];
-        if (server) server.file = sent;
         return json(200, configWith(sent));
       }
       return json(200, {});
@@ -192,7 +149,7 @@ const listReads = () => calls.filter((c) => c.method === 'GET' && c.url.endsWith
 describe('#spec-projects card (M64, 2.1.93)', () => {
   it('[ac:m64-card-omits-current-project] the card offers no row for the current project — neither when the file lists its id nor when a read would carry it', async () => {
     listResponse = {
-      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false }],
+      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' }],
       // The route never sends the current project; the card does not offer it either way.
       candidates: [
         { id: 'code-app', name: 'Code app', projectType: 'spec' },
@@ -207,7 +164,7 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
 
   it('[ac:m64-card-save-writes-key] the card save sends `code.specProjects` in PATCH /api/config — the entries ticked, a ticked candidate appended at the end — and then re-reads the list', async () => {
     listResponse = {
-      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false }],
+      projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' }],
       candidates: [{ id: 'spec-b', name: 'Spec B', projectType: 'spec' }],
     };
     await renderCard(['spec-a']);
@@ -227,8 +184,8 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
   it('[ac:m64-card-save-keeps-unavailable] the card save keeps the entry of an unavailable project in the list it writes, while dropping the duplicate and the current project id', async () => {
     listResponse = {
       projects: [
-        { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
-        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false },
+        { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
+        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
       ],
       candidates: [{ id: 'spec-b', name: 'Spec B', projectType: 'spec' }],
     };
@@ -245,11 +202,11 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
   it('[section:5ckbmtvt] the label is the name, else the id; every status but `ready` has its marker; unticking removes the entry', async () => {
     listResponse = {
       projects: [
-        { id: 'r', name: 'Ready one', projectType: 'spec', status: 'ready', confirmed: true },
-        { id: 'b', name: null, projectType: 'spec', status: 'building', confirmed: true },
-        { id: 'n', name: null, projectType: 'spec', status: 'needs-activation', confirmed: true },
-        { id: 'f', name: null, projectType: 'spec', status: 'failed', confirmed: true },
-        { id: 'x', name: null, projectType: 'codebase', status: 'no-briefs', confirmed: true },
+        { id: 'r', name: 'Ready one', projectType: 'spec', status: 'ready' },
+        { id: 'b', name: null, projectType: 'spec', status: 'building' },
+        { id: 'n', name: null, projectType: 'spec', status: 'needs-activation' },
+        { id: 'f', name: null, projectType: 'spec', status: 'failed' },
+        { id: 'x', name: null, projectType: 'codebase', status: 'no-briefs' },
       ],
       candidates: [],
     };
@@ -296,192 +253,51 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
   });
 });
 
-const puts = () => calls.filter((c) => c.method === 'PUT' && c.url.endsWith('/code-spec-projects/confirmation'));
-const unconfirmed = (id: string) =>
-  host.querySelector(`[data-spec-project="${id}"] [data-unconfirmed]`)?.textContent ?? null;
-const confirmButton = (id: string) =>
-  host.querySelector(`[data-spec-project="${id}"] [data-confirm]`) as HTMLButtonElement | null;
-const confirmError = () => host.querySelector('[data-testid="spec-projects-confirm-error"]')?.textContent ?? null;
-
-async function clickConfirm(id: string): Promise<void> {
-  const b = confirmButton(id);
-  expect(b, `the Confirm action of ${id}`).not.toBeNull();
-  await act(async () => {
-    b!.click();
-  });
-  await flush();
-}
-
-/** The model of a workspace with three ready spec projects; `spec-a` on the list and confirmed. */
-function twoSpecsModel(overrides: Partial<ServerModel> = {}): ServerModel {
-  return {
-    file: ['spec-a'],
-    workspace: {
-      'spec-a': { path: 'specs/a', status: 'ready' },
-      'spec-b': { path: 'specs/b', status: 'ready' },
-    },
-    consents: new Map([['spec-a', 'specs/a']]),
-    failConfirm: false,
-    ...overrides,
-  };
-}
-
-describe('#spec-projects card — confirmation on this machine (M64 5ckbmtvt, 2.1.95)', () => {
-  it('[section:sgayj9tv] the card note says the agent reads only confirmed spec projects', async () => {
-    server = twoSpecsModel();
-    await renderCard(server.file);
+describe('#spec-projects card — no confirmation on the machine (M64 5ckbmtvt, 2.1.116)', () => {
+  it('[section:sgayj9tv] the card note names the spec projects and where briefs open — no word about confirmation', async () => {
+    await renderCard([]);
     expect(host.textContent).toContain(
-      'Spec projects whose briefs this code project implements. Briefs open in the spec project. The agent reads only spec projects confirmed on this machine.',
+      'Spec projects whose briefs this code project implements. Briefs open in the spec project.',
     );
+    expect(host.textContent).not.toContain('confirmed on this machine');
   });
 
-  it('[ac:m64-card-unconfirmed-badge] the row of an unconfirmed spec project carries the `Unconfirmed` marker; a confirmed entry and a candidate carry none', async () => {
-    server = twoSpecsModel({
-      file: ['spec-a', 'spec-c'],
-      workspace: {
-        'spec-a': { path: 'specs/a', status: 'ready' },
-        'spec-b': { path: 'specs/b', status: 'ready' },
-        'spec-c': { path: 'specs/c', status: 'building' },
-      },
-    });
-    await renderCard(server.file);
-    expect(unconfirmed('spec-c')).toBe('Unconfirmed');
-    expect(unconfirmed('spec-a')).toBeNull();
-    // spec-b is a candidate, not an entry — nothing to confirm.
-    expect(unconfirmed('spec-b')).toBeNull();
-    // The status marker stays beside it.
+  it('[section:5ckbmtvt] no row carries an `Unconfirmed` marker or a `Confirm` action — entries, an unavailable entry and candidates alike', async () => {
+    listResponse = {
+      projects: [
+        { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
+        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
+        { id: 'spec-c', name: null, projectType: 'spec', status: 'building' },
+      ],
+      candidates: [{ id: 'spec-b', name: 'Spec B', projectType: 'spec' }],
+    };
+    await renderCard(['ghost', 'spec-a', 'spec-c']);
+    expect(rowIds()).toEqual(['ghost', 'spec-a', 'spec-c', 'spec-b']);
+    expect(host.textContent).not.toContain('Unconfirmed');
+    expect(host.querySelector('[data-unconfirmed]')).toBeNull();
+    expect(host.querySelector('[data-confirm]')).toBeNull();
+    const rowButtons = [...host.querySelectorAll('[data-spec-project] button')].map((b) => b.textContent);
+    expect(rowButtons).not.toContain('Confirm');
+    // The status markers stay.
     expect(host.querySelector('[data-spec-project="spec-c"] [data-marker]')!.textContent).toBe('Building');
   });
 
-  it('[ac:m64-card-not-in-workspace-no-confirm] an entry of a project outside the workspace has no `Confirm` action, while an unconfirmed entry in the workspace has one', async () => {
-    server = twoSpecsModel({ file: ['ghost', 'spec-b'], consents: new Map() });
-    await renderCard(server.file);
-    expect(host.querySelector('[data-spec-project="ghost"] [data-marker]')!.textContent).toBe('Not in workspace');
-    expect(confirmButton('ghost')).toBeNull();
-    expect([...host.querySelectorAll('[data-spec-project="ghost"] button')].map((b) => b.textContent)).not.toContain(
-      'Confirm',
-    );
-    expect(confirmButton('spec-b')!.textContent).toBe('Confirm');
-  });
-
-  it('[ac:m64-card-confirm-writes-consent] `Confirm` on a row writes the consent — keep the confirmed ids of the list, confirm this id — and the row reads back confirmed', async () => {
-    server = twoSpecsModel({ file: ['spec-a', 'spec-b'] });
-    await renderCard(server.file);
-    expect(unconfirmed('spec-b')).toBe('Unconfirmed');
-    const readsBefore = listReads().length;
-    await clickConfirm('spec-b');
-    expect(puts()).toHaveLength(1);
-    expect(puts()[0]!.url).toBe('/api/projects/code-app/code-spec-projects/confirmation');
-    expect(puts()[0]!.body).toEqual({ keep: ['spec-a'], confirm: ['spec-b'] });
-    expect(server.consents.get('spec-b')).toBe('specs/b');
-    // The write invalidates `['code-spec-projects']`: the list is re-read and the row is confirmed.
-    expect(listReads().length).toBeGreaterThan(readsBefore);
-    expect(unconfirmed('spec-b')).toBeNull();
-    expect(confirmButton('spec-b')).toBeNull();
-  });
-
-  it('[ac:m64-card-confirm-no-card-save] `Confirm` on a row does not save the card — no PATCH /api/config, and the card has nothing to save', async () => {
-    server = twoSpecsModel({ file: ['spec-a', 'spec-b'] });
-    await renderCard(server.file);
-    await clickConfirm('spec-b');
-    expect(puts()).toHaveLength(1);
-    expect(patches()).toHaveLength(0);
-    const saveButton = host.querySelector('[data-testid="settings-save-spec-projects"]') as HTMLButtonElement;
-    expect(saveButton.disabled).toBe(true);
-    expect(server.file).toEqual(['spec-a', 'spec-b']);
-  });
-
-  it('[ac:m64-card-add-confirms] adding a project on the card confirms it on this machine — PATCH /api/config with the list first, then the confirmation write with the added id in `confirm`', async () => {
-    server = twoSpecsModel();
-    await renderCard(server.file);
+  it('[section:5ckbmtvt] adding and removing a project is the card save alone — one PATCH /api/config, no confirmation write', async () => {
+    listResponse = {
+      projects: [
+        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
+        { id: 'spec-c', name: 'Spec C', projectType: 'spec', status: 'ready' },
+      ],
+      candidates: [{ id: 'spec-b', name: 'Spec B', projectType: 'spec' }],
+    };
+    await renderCard(['spec-a', 'spec-c']);
     await tick('spec-b');
+    await tick('spec-c');
     await save();
     const writes = calls.filter((c) => c.method !== 'GET');
-    expect(writes.map((c) => `${c.method} ${c.url}`)).toEqual([
-      'PATCH /api/projects/code-app/config',
-      'PUT /api/projects/code-app/code-spec-projects/confirmation',
-    ]);
-    expect(patches()[0]!.body).toEqual({
-      code: { specProjects: ['spec-a', 'spec-b'] },
-    });
-    expect(puts()[0]!.body).toEqual({ keep: ['spec-a'], confirm: ['spec-b'] });
-    expect(server.consents.get('spec-b')).toBe('specs/b');
-    // Re-read after the write: the added project is a ticked entry of the list, confirmed.
-    expect(checkbox('spec-b')!.checked).toBe(true);
-    expect(unconfirmed('spec-b')).toBeNull();
-    expect(confirmButton('spec-b')).toBeNull();
-  });
-
-  it('[ac:m64-card-remove-drops-confirmation] removing a project from the card drops its consent — its id is not in `keep` of the write after the save', async () => {
-    server = twoSpecsModel({
-      file: ['spec-a', 'spec-b'],
-      consents: new Map([
-        ['spec-a', 'specs/a'],
-        ['spec-b', 'specs/b'],
-      ]),
-    });
-    await renderCard(server.file);
-    expect(unconfirmed('spec-b')).toBeNull();
-    await tick('spec-b');
-    await save();
-    expect(patches()[0]!.body).toEqual({ code: { specProjects: ['spec-a'] } });
-    expect(puts()).toHaveLength(1);
-    expect(puts()[0]!.body).toEqual({ keep: ['spec-a'], confirm: [] });
-    expect(server.consents.has('spec-b')).toBe(false);
-    expect(server.consents.get('spec-a')).toBe('specs/a');
-  });
-
-  it('[ac:m64-card-confirm-error-keeps-row] a failed confirmation write after the list save leaves the added row on the card, with no compensating list write', async () => {
-    server = twoSpecsModel({ failConfirm: true });
-    await renderCard(server.file);
-    await tick('spec-b');
-    await save();
-    expect(puts()).toHaveLength(1);
-    // Only the one PATCH: nothing rolls the list back.
-    expect(patches()).toHaveLength(1);
-    expect(server.file).toEqual(['spec-a', 'spec-b']);
-    // The list as saved and re-read: spec-b is a ticked entry.
-    expect(rowIds()).toContain('spec-b');
-    expect(checkbox('spec-b')!.checked).toBe(true);
-    expect(confirmError()).toBe("Couldn't confirm spec projects. Try again.");
-  });
-
-  it('[ac:m64-card-confirm-error-unconfirmed] after a failed confirmation write the added row carries the `Unconfirmed` marker', async () => {
-    server = twoSpecsModel({ failConfirm: true });
-    await renderCard(server.file);
-    await tick('spec-b');
-    await save();
-    expect(confirmError()).toBe("Couldn't confirm spec projects. Try again.");
-    expect(unconfirmed('spec-b')).toBe('Unconfirmed');
-    expect(confirmButton('spec-b')).not.toBeNull();
-    expect(unconfirmed('spec-a')).toBeNull();
-  });
-
-  it('[ac:m64-edge-card-commit-entry-unconfirmed] an entry that came in by a commit (in the file, never confirmed on this machine) is unconfirmed on the card, with `Confirm`', async () => {
-    // The file already lists spec-b — no card save added it, so no consent was written.
-    server = twoSpecsModel({ file: ['spec-a', 'spec-b'] });
-    await renderCard(server.file);
-    expect(checkbox('spec-b')!.checked).toBe(true);
-    expect(unconfirmed('spec-b')).toBe('Unconfirmed');
-    expect(confirmButton('spec-b')).not.toBeNull();
-    // Rendering the card writes nothing.
-    expect(puts()).toHaveLength(0);
-  });
-
-  it('[ac:m64-edge-card-commit-restored-confirmed] an entry removed and restored by commits under the same project path is confirmed on the card', async () => {
-    // Removed by a commit: the consent stayed in the registry.
-    server = twoSpecsModel({
-      file: ['spec-a'],
-      consents: new Map([
-        ['spec-a', 'specs/a'],
-        ['spec-b', 'specs/b'],
-      ]),
-    });
-    // Restored by a commit: the file lists it again; the project still lives at specs/b.
-    server.file = ['spec-a', 'spec-b'];
-    await renderCard(server.file);
-    expect(checkbox('spec-b')!.checked).toBe(true);
-    expect(unconfirmed('spec-b')).toBeNull();
-    expect(confirmButton('spec-b')).toBeNull();
+    expect(writes.map((c) => `${c.method} ${c.url}`)).toEqual(['PATCH /api/projects/code-app/config']);
+    expect(patches()[0]!.body).toEqual({ code: { specProjects: ['spec-a', 'spec-b'] } });
+    expect(calls.some((c) => c.url.includes('/confirmation'))).toBe(false);
+    expect(host.querySelector('[data-testid="spec-projects-confirm-error"]')).toBeNull();
   });
 });

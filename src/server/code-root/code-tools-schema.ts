@@ -194,7 +194,7 @@ export const GET_CODE_BLAME_ERROR_CODES = [
 // --- list_spec_project_briefs ----------------------------------------------
 
 export const LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION =
-  'List the briefs of the specification projects this code project declares, with the state of each. Start here: called without `specProject` it returns one group per declared spec project, in the order of the project\'s configuration — that is how you learn which spec projects exist and which of them you may read now. Start with `implemented: false` to see what is still to be implemented. A group of a spec project that is not confirmed on this machine, not in the workspace or not ready carries only `id`, `status` and `confirmed` — no name and no briefs; say so in your answer instead of guessing its content. Pass `specProject` to narrow to one spec project and page its briefs with `limit` / `offset`. Read a brief with `get_spec_project_brief` and its release delta with `spec_project_release_diff`.';
+  'List the briefs of the specification projects this code project declares, with the state of each. Start here: called without `specProject` it returns one group per declared spec project, in the order of the project\'s configuration — that is how you learn which spec projects exist and which of them you may read now. Start with `implemented: false` to see what is still to be implemented. A group of a spec project that is not in the workspace or not ready carries only `id` and `status` — no name and no briefs; say so in your answer instead of guessing its content. Pass `specProject` to narrow to one spec project and page its briefs with `limit` / `offset`. Read a brief with `get_spec_project_brief` and its release delta with `spec_project_release_diff`.';
 
 export const LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA = {
   specProject: z
@@ -228,7 +228,7 @@ export const LIST_SPEC_PROJECT_BRIEFS_ERROR_CODES = ['SPEC_PROJECT_NOT_DECLARED'
 // --- get_spec_project_brief ------------------------------------------------
 
 export const GET_SPEC_PROJECT_BRIEF_DESCRIPTION =
-  'Read one brief of a declared spec project confirmed on this machine — content, frontmatter and hash, exactly as written. Take `path` from `list_spec_project_briefs`. For a long brief, or when a response comes back truncated, read it in windows with `range`; a window starting past the end of the file is INVALID_ARGUMENT stating the file size. A brief whose `to_release` is set is self-contained. Its delta window is `from_release`, `to_release` and `roots` from the frontmatter — pass them to `spec_project_release_diff`. References and embeds in the content point into the spec project and are not expanded here; for anything beyond the brief and its delta, name the spec project and send the question there.';
+  'Read one brief of a declared spec project — content, frontmatter and hash, exactly as written. Take `path` from `list_spec_project_briefs`. For a long brief, or when a response comes back truncated, read it in windows with `range`; a window starting past the end of the file is INVALID_ARGUMENT stating the file size. A brief whose `to_release` is set is self-contained. Its delta window is `from_release`, `to_release` and `roots` from the frontmatter — pass them to `spec_project_release_diff`. References and embeds in the content point into the spec project and are not expanded here; for anything beyond the brief and its delta, name the spec project and send the question there.';
 
 export const GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA = {
   specProject: z
@@ -248,11 +248,10 @@ export const GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA = {
 };
 
 export const GET_SPEC_PROJECT_BRIEF_SUMMARY =
-  'Odczyt jednego briefu zadeklarowanego i potwierdzonego projektu specyfikacji.';
+  'Odczyt jednego briefu zadeklarowanego projektu specyfikacji.';
 
 export const GET_SPEC_PROJECT_BRIEF_ERROR_CODES = [
   'SPEC_PROJECT_NOT_DECLARED',
-  'SPEC_PROJECT_NOT_CONFIRMED',
   'SPEC_PROJECT_UNAVAILABLE',
   'BRIEF_NOT_FOUND',
   'BRIEF_INVALID_FRONTMATTER',
@@ -262,7 +261,7 @@ export const GET_SPEC_PROJECT_BRIEF_ERROR_CODES = [
 // --- spec_project_release_diff ---------------------------------------------
 
 export const SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION =
-  'Compute the release delta of a declared spec project confirmed on this machine — between two of its releases, or between a release and its live state. Use it to see what a brief asks of the code, taking the window from the brief\'s frontmatter. `from_release` → `fromReleaseName`; `from_release: null` (the project\'s first brief) → `fromReleaseName: null`: the delta from the beginning, every entry `op: \'create\'`. `to_release` → `toReleaseName`; `to_release: null` → `toReleaseName: "current"`: the delta then shows the live state, not the state at the time of the brief, later releases included — say that in your answer. Pass the brief\'s `roots` only when non-empty; a missing field or `[]` means the whole release, so omit the parameter. RELEASE_NOT_FOUND means the brief\'s window names a release that was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER with the brief\'s `roots` means a renamed root: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.';
+  'Compute the release delta of a declared spec project — between two of its releases, or between a release and its live state. Use it to see what a brief asks of the code, taking the window from the brief\'s frontmatter. `from_release` → `fromReleaseName`; `from_release: null` (the project\'s first brief) → `fromReleaseName: null`: the delta from the beginning, every entry `op: \'create\'`. `to_release` → `toReleaseName`; `to_release: null` → `toReleaseName: "current"`: the delta then shows the live state, not the state at the time of the brief, later releases included — say that in your answer. Pass the brief\'s `roots` only when non-empty; a missing field or `[]` means the whole release, so omit the parameter. RELEASE_NOT_FOUND means the brief\'s window names a release that was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER with the brief\'s `roots` means a renamed root: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.';
 
 export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
   specProject: z.string().describe('`id` of the declared spec project whose releases are compared.'),
@@ -311,11 +310,10 @@ export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
   sectionLimit: z.number().optional().describe('Size of the section window; `1` reads the page section by section.'),
 };
 
-export const SPEC_PROJECT_RELEASE_DIFF_SUMMARY = 'Delta wydań zadeklarowanego i potwierdzonego projektu specyfikacji.';
+export const SPEC_PROJECT_RELEASE_DIFF_SUMMARY = 'Delta wydań zadeklarowanego projektu specyfikacji.';
 
 export const SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES = [
   'SPEC_PROJECT_NOT_DECLARED',
-  'SPEC_PROJECT_NOT_CONFIRMED',
   'SPEC_PROJECT_UNAVAILABLE',
   'VALIDATION',
   'RELEASE_NOT_FOUND',

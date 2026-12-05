@@ -7,9 +7,9 @@
  * (`spec-project-release-show`, presence, at the brief's `toRelease` or the
  * current state — 2.1.118), the deviation
  * patch (`create-patch`, M23) and the closing mark (`mark-brief-implemented`,
- * M21). Every call goes through the code project's consented read of its
- * declared spec projects (M64): without the consent there is no brief
- * (`SPEC_PROJECT_NOT_CONFIRMED`). The port itself is built by
+ * M21). Every call goes through the code project's read of its declared spec
+ * projects (M64), which checks only the project's membership in the workspace
+ * and its state (2.1.116: no confirmation on the machine). The port itself is built by
  * `./brief-spec-reads.ts`.
  *
  * The port of a Codebase project is registered by its project context
@@ -41,7 +41,7 @@ export interface BriefWindow {
 
 /** The brief's specification project, as the workflow `brief-implementation` uses it. */
 export interface BriefImplementationSpec {
-  /** The brief's window and flag. Refuses as the M64 read does (`SPEC_PROJECT_NOT_CONFIRMED`, …). */
+  /** The brief's window and flag. Refuses as the M64 read does (`SPEC_PROJECT_UNAVAILABLE`, …). */
   readBrief(ref: BriefRef): Promise<BriefWindow>;
   /**
    * What the plan validator checks `read` against: the presence read at

@@ -9,10 +9,7 @@ import {
   FORK_CONFLICT_MESSAGE,
   FORK_DONE_MESSAGE,
   ForkWritingStyleControl,
-  addedUses,
-  confirmAddedAfterSave,
-  confirmationAfter,
-  confirmationMarker,
+  refreshAfterSave,
   SPEC_SKILLS_SETTINGS,
   UsedSkillProjectsList,
   attachmentMarker,
@@ -30,9 +27,9 @@ import type { WritingStyleSummary } from '../../../shared/writing-styles.js';
  */
 
 const ROWS: ExposedProjectRow[] = [
-  { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok', confirmed: true },
-  { name: 'docs', uses: false, status: 'ambiguous', confirmed: false },
-  { name: 'ghost', uses: true, status: 'unavailable', confirmed: true },
+  { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
+  { name: 'docs', uses: false, status: 'ambiguous' },
+  { name: 'ghost', uses: true, status: 'unavailable' },
 ];
 
 describe('#skills — Used skill projects (M52 L17, 2.1.9)', () => {
@@ -148,119 +145,33 @@ describe('#skills — Fork writing style locally (M52 L17, 2.1.9)', () => {
 });
 
 /**
- * 2.1.67 — M52 `qtq9iusb` / `uluzymnm`: a name is confirmed, not the list. An
- * attached row without a confirmation on this machine carries `Unconfirmed` and
- * a "Confirm" action; a row ticked on the card is confirmed with the save. What
- * the running card shows is covered end-to-end (tests/e2e/spec-skills.test.ts);
- * these cases pin the helpers the card is built from.
+ * 2.1.116 — M52 `qtq9iusb`: an attachment needs no confirmation on the machine.
+ * A row of "Used skill projects" carries no confirmation marker and no
+ * confirmation action; saving the card is the only write.
  */
-describe('#skills — attachment confirmation helpers (M52 qtq9iusb, 2.1.67)', () => {
-  const MIXED: ExposedProjectRow[] = [
-    { name: 'billing-rules', projectId: 'billing', uses: true, status: 'ok', confirmed: true },
-    { name: 'legal-terms', projectId: 'legal', uses: true, status: 'ok', confirmed: false },
-    { name: 'docs-style', projectId: 'docs', uses: false, status: 'ok', confirmed: false },
+describe('#skills — attachments without confirmation (M52 qtq9iusb, 2.1.116)', () => {
+  const ATTACHED: ExposedProjectRow[] = [
+    { name: 'billing-rules', projectId: 'billing', uses: true, status: 'ok' },
+    { name: 'legal-terms', projectId: 'legal', uses: true, status: 'ok' },
+    { name: 'docs-style', projectId: 'docs', uses: false, status: 'ok' },
   ];
 
-  it('[section:qtq9iusb] only an attached, unconfirmed row is marked Unconfirmed, with a Confirm action; the marker leaves the checkbox live', () => {
-    expect(confirmationMarker({ uses: true, confirmed: false })).toBe('Unconfirmed');
-    expect(confirmationMarker({ uses: true, confirmed: true })).toBeNull();
-    expect(confirmationMarker({ uses: false, confirmed: false })).toBeNull();
+  it('[section:qtq9iusb] no row carries an Unconfirmed marker or a Confirm action; every checkbox stays live', () => {
     const html = renderToStaticMarkup(
-      createElement(UsedSkillProjectsList, {
-        rows: MIXED,
-        uses: ['billing-rules', 'legal-terms'],
-        onToggle: () => {},
-        onConfirm: () => {},
-      }),
+      createElement(UsedSkillProjectsList, { rows: ATTACHED, uses: ['billing-rules', 'legal-terms'], onToggle: () => {} }),
     );
-    expect(html).toMatch(/data-skill-name="legal-terms"[\s\S]*?data-marker="Unconfirmed"[^>]*>Unconfirmed</);
-    expect(html).toContain('data-confirm-skill-use="legal-terms"');
-    expect(html.match(/data-marker="Unconfirmed"/g)).toHaveLength(1);
-    expect(html).not.toContain('data-confirm-skill-use="billing-rules"');
-    expect(html).not.toContain('data-confirm-skill-use="docs-style"');
+    expect(html).not.toContain('Unconfirmed');
+    expect(html).not.toContain('data-confirm-skill-use');
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('disabled');
+    expect(html.match(/data-marker=/g)).toBeNull();
   });
 
-  it('[section:qtq9iusb] a confirmation write carries the confirmed names over and adds the new ones once; the added names are the draft\'s names not attached yet', () => {
-    expect(confirmationAfter(MIXED, ['legal-terms'])).toEqual(['billing-rules', 'legal-terms']);
-    expect(confirmationAfter(MIXED, ['billing-rules'])).toEqual(['billing-rules']);
-    expect(addedUses(MIXED, ['billing-rules', 'legal-terms', 'docs-style'])).toEqual(['docs-style']);
-    expect(addedUses(MIXED, ['billing-rules'])).toEqual([]);
-  });
-
-  it('[section:qtq9iusb] while one confirmation is in flight every Confirm is disabled, so a second write cannot overwrite the first', () => {
-    const TWO: ExposedProjectRow[] = [
-      ...MIXED,
-      { name: 'tax-rules', projectId: 'tax', uses: true, status: 'ok', confirmed: false },
-    ];
-    const render = (confirming: string | null) =>
-      renderToStaticMarkup(
-        createElement(UsedSkillProjectsList, {
-          rows: TWO,
-          uses: ['billing-rules', 'legal-terms', 'tax-rules'],
-          onToggle: () => {},
-          onConfirm: () => {},
-          confirming,
-        }),
-      );
-    const confirmButton = (html: string, name: string) =>
-      html.match(new RegExp(`<button[^>]*data-confirm-skill-use="${name}"[^>]*>`))?.[0];
-    // Idle: both Confirm actions are live.
-    const idle = render(null);
-    expect(confirmButton(idle, 'legal-terms')).toBeDefined();
-    expect(confirmButton(idle, 'legal-terms')).not.toMatch(/\sdisabled/);
-    expect(confirmButton(idle, 'tax-rules')).not.toMatch(/\sdisabled/);
-    // legal-terms in flight: the OTHER row's Confirm is disabled too — its write,
-    // built from the same rows, would replace the list without legal-terms.
-    expect(confirmationAfter(TWO, ['tax-rules'])).not.toContain('legal-terms');
-    const busy = render('legal-terms');
-    expect(confirmButton(busy, 'legal-terms')).toMatch(/\sdisabled/);
-    expect(confirmButton(busy, 'tax-rules')).toMatch(/\sdisabled/);
-  });
-
-  it('[ac:ac-zapis-potwierdzenia-z-karty-skills-za] a confirmation write from the #skills card keeps a confirmed name outside skill.uses — the Confirm action and the confirmation of an added row alike; unticking takes the attachment off, not the confirmation', () => {
-    // Rows as the list answers them (2.1.69): `retired-skill` is confirmed here and not in
-    // skill.uses — an unattached row; `docs-style` was unticked, its name stays confirmed.
-    const ROWS_2169: ExposedProjectRow[] = [
-      { name: 'billing-rules', projectId: 'billing', uses: true, status: 'ok', confirmed: true },
-      { name: 'docs-style', projectId: 'docs', uses: false, status: 'ok', confirmed: true },
-      { name: 'legal-terms', projectId: 'legal', uses: true, status: 'ok', confirmed: false },
-      { name: 'retired-skill', uses: false, status: 'unavailable', confirmed: true },
-      { name: 'tax-rules', projectId: 'tax', uses: false, status: 'ok', confirmed: false },
-    ];
-    // The Confirm action of `legal-terms`: every confirmed name of the list plus the new one.
-    expect(confirmationAfter(ROWS_2169, ['legal-terms'])).toEqual(['billing-rules', 'docs-style', 'retired-skill', 'legal-terms']);
-
-    // Ticking `tax-rules` and saving: `afterSave` confirms the added names with
-    // `confirmationAfter(rows, added)` — the same confirmed names carried over.
-    const added = addedUses(ROWS_2169, ['billing-rules', 'legal-terms', 'tax-rules']);
-    expect(added).toEqual(['tax-rules']);
-    expect(confirmationAfter(ROWS_2169, added)).toEqual(['billing-rules', 'docs-style', 'retired-skill', 'tax-rules']);
-    // The unattached confirmed row is shown unticked, with no Unconfirmed marker and no Confirm.
-    const html = renderToStaticMarkup(
-      createElement(UsedSkillProjectsList, {
-        rows: ROWS_2169,
-        uses: ['billing-rules', 'legal-terms'],
-        onToggle: () => {},
-        onConfirm: () => {},
-      }),
-    );
-    expect(html).toMatch(/data-skill-name="retired-skill"[\s\S]*?<input type="checkbox"(?![^>]*checked)/);
-    expect(html).not.toContain('data-confirm-skill-use="retired-skill"');
-    expect(html).not.toContain('data-confirm-skill-use="docs-style"');
-  });
-
-  it('[section:qtq9iusb] afterSave without an added row writes no confirmation and re-reads the list', async () => {
+  it('[section:qtq9iusb] afterSave of "Used skill projects" only re-reads the list — no confirmation write', async () => {
     const qc = new QueryClient();
-    qc.setQueryData(EXPOSED_PROJECTS_QUERY_KEY, MIXED);
-    const writes: string[][] = [];
-    await confirmAddedAfterSave(qc, async (names) => {
-      writes.push(names);
-    });
-    expect(writes).toEqual([]);
+    qc.setQueryData(EXPOSED_PROJECTS_QUERY_KEY, ATTACHED);
+    await refreshAfterSave(qc);
     expect(qc.getQueryState(EXPOSED_PROJECTS_QUERY_KEY)?.isInvalidated).toBe(true);
-  });
-
-  it('[section:qtq9iusb] the card element "Used skill projects" confirms through afterSave; the old whole-list confirmation element is gone', () => {
     const [card] = assembleSettings([SPEC_SKILLS_SETTINGS], 'project');
     expect(card!.elements.find((e) => e.id === 'skill-hook-trust')).toBeUndefined();
     const el = card!.elements.find((e) => e.id === 'used-skill-projects')!;

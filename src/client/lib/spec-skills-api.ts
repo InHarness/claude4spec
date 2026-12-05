@@ -3,8 +3,6 @@ import type {
   ExposedProjectRow,
   ForkWritingStyleRequest,
   ForkWritingStyleResponse,
-  SkillUsesConfirmationRequest,
-  SkillUsesConfirmationResponse,
 } from '../../shared/spec-skills.js';
 
 /**
@@ -26,20 +24,6 @@ export const specSkillsApi = {
     return handle<ForkWritingStyleResponse>(
       await apiFetch('/api/spec-skills/style-forks', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      }),
-    );
-  },
-  /**
-   * 2.1.67 (M52 `uluzymnm`, `qtq9iusb`): `PUT /api/spec-skills/uses-confirmation` —
-   * the attachment names confirmed on this machine; replaces the stored list whole.
-   */
-  async confirmSkillUses(names: string[]): Promise<SkillUsesConfirmationResponse> {
-    const body: SkillUsesConfirmationRequest = { names };
-    return unwrap<SkillUsesConfirmationResponse>(
-      await apiFetch('/api/spec-skills/uses-confirmation', {
-        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       }),

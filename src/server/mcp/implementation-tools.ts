@@ -25,7 +25,7 @@
  *
  * The module is in the SECOND posture of L3: it owns no catalog operation. Of
  * the specification it only reads (the brief, through the code project's read
- * of its declared, confirmed spec projects, M64), so the value's profile gate
+ * of its declared spec projects, M64), so the value's profile gate
  * admits class `read` alone; the code-write tools pass it as tools without a
  * record (M44 `3f5ej79s`). The run file is read from the working tree, from
  * the root of the `workflow-runs` kind resolved from the registry BY KIND;
@@ -162,9 +162,9 @@ export interface ImplementationSpecSources {
 
 /**
  * M65 requires of M64 (`m65-requires-m64`): the brief is read from the
- * specification project confirmed on this machine, the same way the code
- * project's agent reads it (`get_spec_project_brief`) — so without the consent
- * there is no brief.
+ * declared specification project the same way the code project's agent reads
+ * it (`get_spec_project_brief`) — a project outside the workspace or not ready
+ * has no brief (2.1.116: no confirmation on the machine).
  */
 export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSpecSources {
   return {

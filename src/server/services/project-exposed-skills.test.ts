@@ -14,19 +14,17 @@ import { normalizeSkillConfig, readConfig, writeConfig } from '../config.js';
 import { RootRegistry } from '../roots/registry.js';
 import { sidebarAccordionsRouter } from '../routes/sidebar-accordions.js';
 import { buildSystemPrompt, type SystemPromptInput } from './chat-context.js';
-import { listExposedProjectRows, listExposedProjects, type ExposedProject } from './exposed-projects.js';
+import { listExposedProjectRows, listExposedProjects, type ExposedProject, type WorkspaceProjectRef } from './exposed-projects.js';
 import { PagesService } from './pages.js';
 import {
   EXPOSED_SKILL_MANIFEST_LIMIT,
   ProjectExposedSkillSource,
-  UNCONFIRMED_DETAIL,
   exposedReadOnlyReason,
   readExposedPackage,
   stripForSkill,
   workspaceExposedSkillAccess,
   type ExposedSkillAccess,
   type ExposedSkillPackage,
-  type WorkspaceProjectTrustRef,
 } from './project-exposed-skills.js';
 import { registerProjectRootedSkills } from './project-rooted-skills.js';
 import { SidebarAccordionsService } from './sidebar-accordions.js';
@@ -104,28 +102,21 @@ function consumer(initial: {
   uses?: string[];
   exposed?: ExposedProject[];
   packages?: Record<string, () => ExposedSkillPackage | Promise<ExposedSkillPackage>>;
-  /**
-   * 2.1.67: the attachment names confirmed on this machine (`confirmedSkillUses`);
-   * absent = every name of `uses` confirmed, unless a case says otherwise.
-   */
-  confirmed?: string[];
 }) {
   const state: {
     uses: string[];
     exposed: ExposedProject[];
     packages: Record<string, () => ExposedSkillPackage | Promise<ExposedSkillPackage>>;
-    confirmed: string[] | undefined;
   } = {
     uses: initial.uses ?? [],
     exposed: initial.exposed ?? [],
     packages: initial.packages ?? {},
-    confirmed: initial.confirmed,
   };
   const reads: string[] = [];
   const access: ExposedSkillAccess = {
     // The consumer's own exposed name, as its own config would give it.
     own: () => ({ uses: state.uses, name: state.exposed.find((p) => p.projectId === 'consumer')?.name ?? null }),
-    workspace: () => ({ confirmed: state.confirmed ?? state.uses, listExposed: () => state.exposed }),
+    workspace: () => ({ listExposed: () => state.exposed }),
     readProvider: async (id) => {
       reads.push(id);
       const read = state.packages[id];
@@ -264,7 +255,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
     registry.registerSource(
       new ProjectExposedSkillSource('consumer', {
         own: () => ({ uses: exposure.uses, name: null }),
-        workspace: () => ({ confirmed: ['house-style'], listExposed: () => [{ ...BILLING, name: 'house-style', scope: 'writing-style' }] }),
+        workspace: () => ({ listExposed: () => [{ ...BILLING, name: 'house-style', scope: 'writing-style' }] }),
         readProvider: async () => pkg('exposed'),
       }),
     );
@@ -295,7 +286,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
     registry.registerSource(
       new ProjectExposedSkillSource('consumer', {
         own: () => ({ uses: [], name: null }),
-        workspace: () => ({ confirmed: [], listExposed: () => [BILLING] }),
+        workspace: () => ({ listExposed: () => [BILLING] }),
         readProvider: async () => pkg('never read'),
       }),
     );
@@ -315,7 +306,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
     // Ignored, not dangling: no source reports the slug as unresolved.
     expect(registry.unresolvedReason('my-skill')?.reason).toBe('outside-registry');
     expect(warn.mock.calls.some(([m]) => String(m).includes('attaching oneself is ignored'))).toBe(true);
-    expect(listExposedProjectRows('consumer', ['my-skill'], [own, BILLING], ['my-skill']).map((r) => r.name)).toEqual(['billing-rules']);
+    expect(listExposedProjectRows('consumer', ['my-skill'], [own, BILLING]).map((r) => r.name)).toEqual(['billing-rules']);
   });
 });
 
@@ -478,7 +469,7 @@ describe('attachments against real project configs (M52, 2.1.9)', () => {
     writeConfig(consumerCwd, { name: 'Shop', skill: { uses: ['billing-rules'] } });
     const projects = [
       { id: 'billing', cwd: providerCwd, projectType: 'skill' },
-      { id: 'shop', cwd: consumerCwd, confirmedSkillUses: ['billing-rules'] },
+      { id: 'shop', cwd: consumerCwd },
     ];
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
     registry.registerSource(
@@ -493,7 +484,7 @@ describe('attachments against real project configs (M52, 2.1.9)', () => {
       ),
     );
     const rows = () =>
-      listExposedProjectRows('shop', readConfig(consumerCwd).skill?.uses ?? [], listExposedProjects(projects), projects[1]!.confirmedSkillUses!);
+      listExposedProjectRows('shop', readConfig(consumerCwd).skill?.uses ?? [], listExposedProjects(projects));
     return { providerCwd, consumerCwd, registry, rows };
   }
 
@@ -501,14 +492,14 @@ describe('attachments against real project configs (M52, 2.1.9)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const ws = workspace();
     expect(ws.rows()).toEqual([
-      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok', confirmed: true },
+      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
     ]);
     expect(ws.registry.has('billing-rules')).toBe(true);
 
     writeConfig(ws.providerCwd, { skill: { name: 'billing-v2' } });
     expect(ws.rows()).toEqual([
-      { name: 'billing-rules', uses: true, status: 'unavailable', confirmed: true },
-      { name: 'billing-v2', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: false, status: 'ok', confirmed: false },
+      { name: 'billing-rules', uses: true, status: 'unavailable' },
+      { name: 'billing-v2', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: false, status: 'ok' },
     ]);
     // No redirect: the old name is dangling for the registry too.
     expect(ws.registry.has('billing-rules')).toBe(false);
@@ -580,51 +571,13 @@ describe('update_skill_file read-only rule (M52, 2.1.9)', () => {
 });
 
 /**
- * 2.1.67 — M52 `uluzymnm` / `ybbal0vf` / `rkbsi6ky` 15: the trust gate of
- * attachments from the repository. The attachment list rides in the committed
- * `config.json`, so an attachment works only once this machine confirmed its NAME
- * (`confirmedSkillUses` in the M31 registry record). A name is confirmed, not the
- * list: a name a commit adds stays unconfirmed. An unconfirmed attachment resolves
- * to no provider and warns like a dangling one; the start never fails on it.
+ * 2.1.116 — M52 `ybbal0vf` / `rkbsi6ky`: an attachment from the repository's
+ * committed `config.json` works as committed — it needs no confirmation on the
+ * machine. A name a commit adds resolves at once; only a dangling or ambiguous
+ * attachment resolves to none, with a warning, never a failed start.
  */
-describe('attachments from the repository need their name confirmed on this machine (M52 uluzymnm, 2.1.67)', () => {
-  it('[ac:ac-podpiecie-z-skill-uses-ktorego-nazwa] an attachment of `skill.uses` whose name is not confirmed on this machine does not resolve to its provider; confirmed, it does — read live without a rebuild', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const c = consumer({
-      uses: ['billing-rules'],
-      exposed: [BILLING],
-      packages: { billing: () => pkg('# Billing rules\n') },
-      confirmed: [],
-    });
-
-    // Not confirmed: the provider exists and is unique, yet the attachment resolves to none.
-    expect(c.registry.has('billing-rules')).toBe(false);
-    expect(c.resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
-    // Like a dangling attachment: known, unresolved, `provider-unreachable` — a warning, not an error.
-    const unresolved = c.registry.unresolvedReason('billing-rules');
-    expect(unresolved?.reason).toBe('provider-unreachable');
-    expect(unresolved?.detail).toBe(UNCONFIRMED_DETAIL);
-    const err = await refusal(loadSkillFileLive(c.registry, 'billing-rules'));
-    expect(err.code).toBe('SKILL_NOT_FOUND');
-    // The provider's content never reaches the consumer.
-    expect(c.reads).toEqual([]);
-    const messages = warn.mock.calls.map((args) => String(args[0]));
-    expect(messages.some((m) => m.includes('skill.uses "billing-rules"') && m.includes('not confirmed on this machine'))).toBe(true);
-
-    // The name confirmed on this machine: the same attachment resolves to its provider.
-    c.state.confirmed = ['billing-rules'];
-    expect(c.registry.has('billing-rules')).toBe(true);
-    expect(c.registry.unresolvedReason('billing-rules')).toBeNull();
-    expect((await loadSkillFileLive(c.registry, 'billing-rules')).content).toContain('# Billing rules');
-    expect(c.reads).toEqual(['billing']);
-
-    // Withdrawn: back to unresolved.
-    c.state.confirmed = [];
-    expect(c.registry.has('billing-rules')).toBe(false);
-    expect(c.registry.unresolvedReason('billing-rules')?.reason).toBe('provider-unreachable');
-  });
-
-  it('[ac:ac-nazwa-dopisana-commitem-do-skill-uses] a name a commit adds to the `skill.uses` of a project with other attachments confirmed is unconfirmed: it resolves to none and its row reads `confirmed: false`, while the confirmed one keeps working', () => {
+describe('attachments from the repository work without confirmation (M52 ybbal0vf, 2.1.116)', () => {
+  it('[ac:ac-podpiecie-z-skill-uses-dopisane-commi] an attachment a commit adds to `skill.uses` resolves to its provider at once, with no confirmation — and its row is a plain `ok` row', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const billingCwd = tmp();
     const legalCwd = tmp();
@@ -632,11 +585,10 @@ describe('attachments from the repository need their name confirmed on this mach
     writeConfig(billingCwd, { name: 'Billing', projectType: 'skill', skill: { name: 'billing-rules', description: 'How billing works.' } });
     writeConfig(legalCwd, { name: 'Legal', projectType: 'skill', skill: { name: 'legal-terms', description: 'Terms.' } });
     writeConfig(shopCwd, { name: 'Shop', skill: { uses: ['billing-rules'] } });
-    // The registry record of this machine: `billing-rules` confirmed.
-    const projects: WorkspaceProjectTrustRef[] = [
+    const projects: WorkspaceProjectRef[] = [
       { id: 'billing', cwd: billingCwd, projectType: 'skill' },
       { id: 'legal', cwd: legalCwd, projectType: 'skill' },
-      { id: 'shop', cwd: shopCwd, confirmedSkillUses: ['billing-rules'] },
+      { id: 'shop', cwd: shopCwd },
     ];
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
     const source = new ProjectExposedSkillSource(
@@ -649,64 +601,38 @@ describe('attachments from the repository need their name confirmed on this mach
       }),
     );
     registry.registerSource(source);
-    const rows = () =>
-      listExposedProjectRows(
-        'shop',
-        readConfig(shopCwd).skill?.uses ?? [],
-        listExposedProjects(projects),
-        projects[2]!.confirmedSkillUses ?? [],
-      );
+    const rows = () => listExposedProjectRows('shop', readConfig(shopCwd).skill?.uses ?? [], listExposedProjects(projects));
     expect(registry.has('billing-rules')).toBe(true);
+    expect(registry.has('legal-terms')).toBe(false);
 
     // A commit (pulled into the working tree) appends `legal-terms` to `skill.uses`.
     writeConfig(shopCwd, { skill: { uses: ['billing-rules', 'legal-terms'] } });
     expect(readConfig(shopCwd).skill?.uses).toEqual(['billing-rules', 'legal-terms']);
 
-    // The confirmed name still works; the appended one does not resolve to its (unique, existing) provider.
+    // Both resolve to their providers — nothing to confirm, nothing unresolved.
     expect(registry.has('billing-rules')).toBe(true);
-    expect(registry.has('legal-terms')).toBe(false);
-    expect(source.unresolved()).toEqual([{ slug: 'legal-terms', reason: 'provider-unreachable', detail: UNCONFIRMED_DETAIL }]);
+    expect(registry.has('legal-terms')).toBe(true);
+    expect(source.unresolved()).toEqual([]);
     expect(rows()).toEqual([
-      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok', confirmed: true },
-      { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: true, status: 'ok', confirmed: false },
+      { name: 'billing-rules', description: 'How billing works.', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
+      { name: 'legal-terms', description: 'Terms.', projectId: 'legal', projectType: 'skill', uses: true, status: 'ok' },
     ]);
   });
 
-  it('[section:uluzymnm] a confirmed name absent from `skill.uses` does nothing and is no error; taking an attachment off needs no confirmation', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const LEGAL: ExposedProject = { ...BILLING, projectId: 'legal', name: 'legal-terms', description: 'Terms.' };
-    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING, LEGAL], confirmed: ['billing-rules', 'legal-terms'] });
-    // `legal-terms` is confirmed but not attached: nothing on the listing, nothing unresolved.
-    expect(c.resolver.resolveForContext('chat', { writingStyle: null }).listing.map((e) => e.slug)).toEqual(['billing-rules']);
-    expect(c.registry.unresolvedReason('legal-terms')?.reason).toBe('outside-registry');
-    // Taking `billing-rules` off: no confirmation involved, it simply leaves the listing.
+  it('[section:ybbal0vf] an attachment of `skill.uses` resolves to its unique provider and is read live; taking it off simply leaves the listing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const c = consumer({ uses: ['billing-rules'], exposed: [BILLING], packages: { billing: () => pkg('# Billing rules\n') } });
+    expect(c.registry.has('billing-rules')).toBe(true);
+    expect(c.registry.unresolvedReason('billing-rules')).toBeNull();
+    expect((await loadSkillFileLive(c.registry, 'billing-rules')).content).toContain('# Billing rules');
+    expect(c.reads).toEqual(['billing']);
+    expect(warn.mock.calls.map((args) => String(args[0])).some((m) => m.includes('confirm'))).toBe(false);
     c.state.uses = [];
     expect(c.resolver.resolveForContext('chat', { writingStyle: null }).listing).toEqual([]);
-    // 2.1.69 (M52 `qtq9iusb`): a row carries the confirmation of its name, attached or not —
-    // taking the attachment off leaves the confirmation in place.
-    expect(listExposedProjectRows('consumer', [], [BILLING, LEGAL], ['billing-rules', 'legal-terms']).map((r) => [r.uses, r.confirmed])).toEqual([
-      [false, true],
-      [false, true],
-    ]);
+    expect(c.registry.unresolvedReason('billing-rules')?.reason).toBe('outside-registry');
   });
 
-  it('[section:rkbsi6ky] an unconfirmed attachment warns and the start does not fail; the writing style of such a provider stays out of the thread', () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const c = consumer({
-      uses: ['house-style'],
-      exposed: [{ ...BILLING, name: 'house-style', scope: 'writing-style' }],
-      packages: { billing: () => pkg('# House style\n') },
-      confirmed: [],
-    });
-    const verdict = checkWritingStyleAtStart(c.registry, 'house-style');
-    expect(verdict.ok).toBe(true);
-    expect(verdict.ok && verdict.warning).toBeTruthy();
-    const { writingStyle } = c.resolver.resolveForContext('chat', { writingStyle: 'house-style' });
-    expect(writingStyle).toBeNull();
-    expect(prompt({ writingStyleSkill: writingStyle })).not.toContain('<project_writing_skill');
-  });
-
-  it('[section:ybbal0vf] a project without attachments needs no confirmation and reads nothing to decide it', () => {
+  it('[section:ybbal0vf] a project without attachments reads nothing to resolve them', () => {
     let workspaceReads = 0;
     let exposedReads = 0;
     const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
@@ -716,7 +642,6 @@ describe('attachments from the repository need their name confirmed on this mach
         workspace: () => {
           workspaceReads += 1;
           return {
-            confirmed: [],
             listExposed: () => {
               exposedReads += 1;
               return [BILLING];
@@ -732,20 +657,19 @@ describe('attachments from the repository need their name confirmed on this mach
     expect(exposedReads).toBe(0);
   });
 
-  it('[section:ybbal0vf] a project with no attachment confirmed reads no peer config (no listExposed); with one confirmed it reads the registry once per query', () => {
+  it('[section:ybbal0vf] a project attaching only its own name reads no registry and no peer config; with another attachment it reads the registry once per query and each peer once', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const providerCwd = tmp();
     const otherCwd = tmp();
     const consumerCwd = tmp();
     writeConfig(providerCwd, { name: 'Billing', projectType: 'skill', skill: { name: 'billing-rules', description: 'How billing works.' } });
     writeConfig(otherCwd, { name: 'Legal', projectType: 'skill', skill: { name: 'legal-terms', description: 'Terms.' } });
-    writeConfig(consumerCwd, { name: 'Shop', projectType: 'skill', skill: { name: 'shop-skill', description: 'The shop.', uses: ['billing-rules', 'shop-skill'] } });
-    const record: { projects: WorkspaceProjectTrustRef[] } = {
+    writeConfig(consumerCwd, { name: 'Shop', projectType: 'skill', skill: { name: 'shop-skill', description: 'The shop.', uses: ['shop-skill'] } });
+    const record: { projects: WorkspaceProjectRef[] } = {
       projects: [
         { id: 'billing', cwd: providerCwd, projectType: 'skill' },
         { id: 'legal', cwd: otherCwd, projectType: 'skill' },
-        // Confirming its own name changes nothing: attaching oneself is ignored.
-        { id: 'shop', cwd: consumerCwd, projectType: 'skill', confirmedSkillUses: ['shop-skill'] },
+        { id: 'shop', cwd: consumerCwd, projectType: 'skill' },
       ],
     };
     let registryReads = 0;
@@ -769,20 +693,14 @@ describe('attachments from the repository need their name confirmed on this mach
       }),
     );
 
-    // Nothing confirmed: each query reads the registry once and no peer config at all.
+    // Only its own name attached: attaching oneself is ignored — no registry read, no peer config.
     expect(source.list().entries).toEqual([]);
-    expect(registryReads).toBe(1);
-    expect(source.unresolved()).toEqual([
-      { slug: 'billing-rules', reason: 'provider-unreachable', detail: UNCONFIRMED_DETAIL },
-    ]);
-    expect(registryReads).toBe(2);
+    expect(source.unresolved()).toEqual([]);
+    expect(registryReads).toBe(0);
     expect(peerReads).toEqual([]);
-    // The self rule still holds, from the consumer's own config: `shop-skill` is not reported as unreachable.
-    expect(source.unresolved().map((u) => u.slug)).not.toContain('shop-skill');
 
-    // `billing-rules` confirmed: one registry read per query; each peer read once, never the consumer itself.
-    record.projects[2]!.confirmedSkillUses = ['billing-rules'];
-    registryReads = 0;
+    // `billing-rules` attached too: one registry read per query; each peer read once, never the consumer itself.
+    writeConfig(consumerCwd, { skill: { uses: ['billing-rules', 'shop-skill'] } });
     expect(source.list().entries.map((e) => [e.slug, e.project])).toEqual([['billing-rules', 'billing']]);
     expect(registryReads).toBe(1);
     expect([...peerReads].sort()).toEqual([providerCwd, otherCwd].sort());

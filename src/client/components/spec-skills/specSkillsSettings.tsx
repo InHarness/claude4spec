@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { ExposedProjectRow } from '../../../shared/spec-skills.js';
 import type { ProjectTypeCard } from '../../../shared/project-types.js';
@@ -53,69 +53,12 @@ export function attachmentMarker(row: Pick<ExposedProjectRow, 'status'>): 'Unava
 }
 
 /**
- * 2.1.67 (M52 `qtq9iusb`): the marker of an attachment of `skill.uses` whose
- * name is not confirmed on this machine — beside the status marker, never
- * blocking a save. A row the project does not attach has none.
+ * `afterSave` of "Used skill projects": the save wrote `skill.uses`, so the list
+ * is re-read (the rows' `uses` and statuses). 2.1.116 (M52 `qtq9iusb`): an
+ * attachment needs no confirmation on the machine — the save is the only write.
  */
-export function confirmationMarker(row: Pick<ExposedProjectRow, 'uses' | 'confirmed'>): 'Unconfirmed' | null {
-  return row.uses && !row.confirmed ? 'Unconfirmed' : null;
-}
-
-/**
- * The confirmation list to write when `names` get confirmed: every name already
- * confirmed according to the list — outside `skill.uses` too — plus `names`,
- * order kept, a name once (M52 `qtq9iusb`, 2.1.69). `PUT /uses-confirmation`
- * replaces the stored list whole, so the confirmed ones are carried over and
- * unticking a row takes the attachment off, never its confirmation.
- *
- * ASSUMPTION:dev-6910 — the project's own exposed name has no row (M52
- * `qtq9iusb`: "bieżący projekt nie ma wiersza na liście"), so a stored
- * confirmation of that name is not "confirmed according to the list" and a card
- * write drops it. Kept deliberately: carrying it would need a row for the
- * current project or a server-side merge, and `PUT /uses-confirmation` replaces
- * the list whole (M31 `naxqsfra`). The own name resolves as `self` before any
- * confirmation check, so dropping it changes no attachment's status.
- */
-export function confirmationAfter(rows: readonly ExposedProjectRow[], names: readonly string[]): string[] {
-  const kept = rows.filter((r) => r.confirmed).map((r) => r.name);
-  return [...new Set([...kept, ...names])];
-}
-
-/**
- * The names the draft adds to `skill.uses` — ticked now, not attached in the
- * saved config (the rows' `uses`). Adding a row on the card confirms its name
- * together with the save (M52 `qtq9iusb` "Dodanie potwierdza").
- */
-export function addedUses(rows: readonly ExposedProjectRow[], draftUses: readonly string[]): string[] {
-  const saved = new Set(rows.filter((r) => r.uses).map((r) => r.name));
-  return draftUses.filter((n) => !saved.has(n));
-}
-
-/**
- * The names the draft of the card adds, kept for the element's `afterSave` (which
- * gets no draft). Per query client, so two apps in one page never share it.
- */
-const pendingAdded = new WeakMap<QueryClient, string[]>();
-
-/**
- * `afterSave` of "Used skill projects": the save wrote `skill.uses`; the names it
- * added are confirmed right after, by `PUT /api/spec-skills/uses-confirmation`,
- * then the list is re-read. Nothing added → no confirmation write.
- */
-export async function confirmAddedAfterSave(
-  queryClient: QueryClient,
-  confirm: (names: string[]) => Promise<unknown> = (names) => specSkillsApi.confirmSkillUses(names),
-): Promise<void> {
-  const added = pendingAdded.get(queryClient) ?? [];
-  pendingAdded.delete(queryClient);
-  try {
-    if (added.length > 0) {
-      const rows = queryClient.getQueryData<ExposedProjectRow[]>(EXPOSED_PROJECTS_QUERY_KEY) ?? [];
-      await confirm(confirmationAfter(rows, added));
-    }
-  } finally {
-    await queryClient.invalidateQueries({ queryKey: EXPOSED_PROJECTS_QUERY_KEY });
-  }
+export async function refreshAfterSave(queryClient: QueryClient): Promise<void> {
+  await queryClient.invalidateQueries({ queryKey: EXPOSED_PROJECTS_QUERY_KEY });
 }
 
 /** `skill.uses` after (un)ticking `name` — order kept, a name once. */
@@ -141,8 +84,6 @@ export function UsedSkillProjectsList({
   uses,
   disabled,
   onToggle,
-  onConfirm,
-  confirming,
 }: {
   rows: readonly ExposedProjectRow[];
   /** The type registry list, in its order; absent → no grouping. */
@@ -150,14 +91,6 @@ export function UsedSkillProjectsList({
   uses: readonly string[];
   disabled?: boolean;
   onToggle: (name: string, on: boolean) => void;
-  /** The confirmation action of an `Unconfirmed` row. */
-  onConfirm?: (name: string) => void;
-  /**
-   * The name whose confirmation is being written. While one is in flight every
-   * Confirm is disabled: `PUT /uses-confirmation` replaces the list whole, so a
-   * second write built from the same (stale) rows would drop the first name.
-   */
-  confirming?: string | null;
 }) {
   if (rows.length === 0) {
     return (
@@ -168,7 +101,6 @@ export function UsedSkillProjectsList({
   }
   const renderRow = (row: ExposedProjectRow) => {
     const marker = attachmentMarker(row);
-    const unconfirmed = confirmationMarker(row);
     return (
       <label
         key={row.name}
@@ -195,15 +127,6 @@ export function UsedSkillProjectsList({
                 {marker}
               </span>
             ) : null}
-            {unconfirmed ? (
-              <span
-                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium uppercase tracking-wide"
-                style={{ border: '1px solid var(--c-hair)', color: '#a86a1a' }}
-                data-marker={unconfirmed}
-              >
-                {unconfirmed}
-              </span>
-            ) : null}
           </span>
           {row.description ? (
             <span className="block text-[11.5px] mt-0.5" style={{ color: 'var(--c-subtle)' }}>
@@ -211,22 +134,6 @@ export function UsedSkillProjectsList({
             </span>
           ) : null}
         </span>
-        {unconfirmed && onConfirm ? (
-          <button
-            type="button"
-            className="rounded-md px-2 py-1 text-[11.5px] font-medium"
-            style={{ border: '1px solid var(--c-hair)', color: 'var(--c-ink)', background: 'var(--c-bg)' }}
-            disabled={disabled || (confirming ?? null) !== null}
-            data-confirm-skill-use={row.name}
-            onClick={(e) => {
-              // Inside the row's <label>: the click confirms, it never (un)ticks the row.
-              e.preventDefault();
-              onConfirm(row.name);
-            }}
-          >
-            Confirm
-          </button>
-        ) : null}
       </label>
     );
   };
@@ -266,50 +173,17 @@ export function UsedSkillProjectsList({
 
 /**
  * The custom element "Used skill projects": the list, wired to the card's draft.
- * 2.1.67 (M52 `qtq9iusb`): an `Unconfirmed` row has a "Confirm" action — a
- * machine-local write outside the card's shared save — and a row ticked here is
- * confirmed together with the save (`afterSave` → {@link confirmAddedAfterSave}).
+ * 2.1.116 (M52 `qtq9iusb`): no confirmation marker and no confirmation action —
+ * a ticked row works once the card is saved.
  */
 function UsedSkillProjectsElement({ draft, decl }: ElementContext & { decl: SettingsElementDecl }) {
-  const queryClient = useQueryClient();
   const { data: rows } = useQuery({ queryKey: EXPOSED_PROJECTS_QUERY_KEY, queryFn: () => specSkillsApi.exposedProjects() });
   // 2.1.86: the type list orders and names the groups; unreadable → a flat list.
   const { data: types, isError: typesFailed } = useProjectTypes();
   const raw = draft.get(USES);
   const uses = Array.isArray(raw) ? (raw as string[]) : [];
-  const [confirming, setConfirming] = useState<string | null>(null);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
-  const added = rows ? addedUses(rows, uses) : [];
-  const addedKey = added.join('\n');
-  useEffect(() => {
-    pendingAdded.set(queryClient, addedKey === '' ? [] : addedKey.split('\n'));
-  }, [queryClient, addedKey]);
-  // One confirmation at a time (the write replaces the list whole): a click while
-  // one is in flight is dropped, even before the disabled buttons re-render.
-  const inFlight = useRef(false);
-  const onConfirm = (name: string) => {
-    if (!rows || inFlight.current) return;
-    inFlight.current = true;
-    setConfirming(name);
-    setConfirmError(null);
-    specSkillsApi.confirmSkillUses(confirmationAfter(rows, [name])).then(
-      async () => {
-        try {
-          await queryClient.invalidateQueries({ queryKey: EXPOSED_PROJECTS_QUERY_KEY });
-        } finally {
-          inFlight.current = false;
-          setConfirming(null);
-        }
-      },
-      (err: unknown) => {
-        setConfirmError(err instanceof Error ? err.message : String(err));
-        inFlight.current = false;
-        setConfirming(null);
-      },
-    );
-  };
   return (
-    <ElementField label={decl.label} help={decl.help} error={draft.error(USES) ?? confirmError} asLabel={false}>
+    <ElementField label={decl.label} help={decl.help} error={draft.error(USES)} asLabel={false}>
       {rows === undefined || (types === undefined && !typesFailed) ? (
         <span className="text-[12px]" style={{ color: 'var(--c-subtle)' }}>
           Loading…
@@ -321,8 +195,6 @@ function UsedSkillProjectsElement({ draft, decl }: ElementContext & { decl: Sett
           uses={uses}
           disabled={draft.saving}
           onToggle={(name, on) => draft.set(USES, toggleUse(uses, name, on))}
-          onConfirm={onConfirm}
-          confirming={confirming}
         />
       )}
     </ElementField>
@@ -495,8 +367,7 @@ export const SPEC_SKILLS_SETTINGS: SettingsContribution = {
       label: 'Used skill projects',
       effectMessage: EFFECT.newThread,
       component: UsedSkillProjectsElement,
-      // 2.1.67 (M52 `qtq9iusb`): a row added here is confirmed with the save.
-      afterSave: ({ queryClient }) => confirmAddedAfterSave(queryClient),
+      afterSave: ({ queryClient }) => refreshAfterSave(queryClient),
     },
     {
       id: 'fork-writing-style',

@@ -27,11 +27,8 @@ import type { WritingStylesResponse } from '../../../shared/writing-styles.js';
 import { normalizeSkillConfig, readConfig, writeConfig } from '../../../server/config.js';
 import { configRouter } from '../../../server/routes/config.js';
 import { projectCapabilitySet } from '../../../server/project-types/capabilities.js';
-import {
-  ProjectExposedSkillSource,
-  workspaceExposedSkillAccess,
-  type WorkspaceProjectTrustRef,
-} from '../../../server/services/project-exposed-skills.js';
+import { ProjectExposedSkillSource, workspaceExposedSkillAccess } from '../../../server/services/project-exposed-skills.js';
+import type { WorkspaceProjectRef } from '../../../server/services/exposed-projects.js';
 import { SkillRegistry } from '../../../server/services/skill-registry.js';
 
 vi.mock('@tanstack/react-router', async (importOriginal) => ({
@@ -54,7 +51,7 @@ function dir(): string {
 }
 
 /**
- * The consumer `app` (a Specification) attaches, confirmed on this machine,
+ * The consumer `app` (a Specification) attaches
  * `house-style` (a Writing Style project) and `team-skill` (a Skill project).
  */
 function serverWorkspace() {
@@ -62,8 +59,8 @@ function serverWorkspace() {
   writeConfig(cwds.app, { name: 'App', skill: { uses: ['house-style', 'team-skill'] } });
   writeConfig(cwds.style, { name: 'Style', projectType: 'writing-style', skill: { name: 'house-style', description: 'The house writing style.' } });
   writeConfig(cwds.team, { name: 'Team', projectType: 'skill', skill: { name: 'team-skill', description: 'How the team works.' } });
-  const projects: WorkspaceProjectTrustRef[] = [
-    { id: 'app', cwd: cwds.app, confirmedSkillUses: ['house-style', 'team-skill'] },
+  const projects: WorkspaceProjectRef[] = [
+    { id: 'app', cwd: cwds.app },
     { id: 'style', cwd: cwds.style, projectType: 'writing-style' },
     { id: 'team', cwd: cwds.team, projectType: 'skill' },
   ];

@@ -83,12 +83,25 @@ describe('M64 on a real project context (2.1.93)', () => {
     const list = await request(code.app).get(`${code.baseUrl}/code-spec-projects`);
     expect(list.status).toBe(200);
     expect((list.body.data as CodeSpecProjectsResponse).projects).toEqual([
-      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
-      { id: 'other-ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
+      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
+      { id: 'other-ghost', name: null, projectType: null, status: 'not-in-workspace' },
     ]);
 
     // A wrong wire type is the type check's refusal.
     expect((await request(code.app).patch(`${code.baseUrl}/config`).send({ code: { specProjects: 'ghost' } })).status).toBe(400);
+  });
+
+  it('[entity:code-spec-project-row] 2.1.116: the spec projects need no confirmation — there is no `PUT /code-spec-projects/confirmation` and no row carries `confirmed`', async () => {
+    const put = await request(code.app)
+      .put(`${code.baseUrl}/code-spec-projects/confirmation`)
+      .send({ keep: [], confirm: ['ghost'] });
+    expect(put.status).toBe(404);
+
+    const list = await request(code.app).get(`${code.baseUrl}/code-spec-projects`);
+    expect(list.status).toBe(200);
+    for (const row of (list.body.data as CodeSpecProjectsResponse).projects) {
+      expect(row).not.toHaveProperty('confirmed');
+    }
   });
 
   it('[section:55smxc9f] a project without `code-root` does not have the key: GET /config does not return it', async () => {

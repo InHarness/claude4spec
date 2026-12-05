@@ -180,8 +180,8 @@ export type CliErrorCode =
   | 'NOT_TEXT'
   // Refusals passed through 1:1 from the server, with no exit status of their
   // own (2.1.115: `c4s implement` and its own codes are removed; a brief is
-  // implemented by `c4s run-workflow brief-implementation`).
-  | 'SPEC_PROJECT_NOT_CONFIRMED'
+  // implemented by `c4s run-workflow brief-implementation`; 2.1.116: its start
+  // refusal `SPEC_PROJECT_NOT_CONFIRMED` is gone with the confirmations).
   | 'ANSWER_NOT_EXPECTED'
   | 'ANSWER_REQUIRED'
   | 'BRIEF_FILE_NAME_INVALID'

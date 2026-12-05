@@ -12,7 +12,10 @@
  *    `c4s run-workflow`), its `fromRelease`/`toRelease` read from the brief;
  *    commits in the code repository (`kod`); the run id is the brief's file
  *    name without its extension (the engine adds `-2`, `-3` only with `--new`).
- *  - **Start refusals** (`cu4ywshv`): `422 SPEC_PROJECT_NOT_CONFIRMED`.
+ *  - **Start refusals** (`cu4ywshv`): none of its own (2.1.116: the
+ *    `422 SPEC_PROJECT_NOT_CONFIRMED` refusal is gone with the confirmations —
+ *    the brief's project is read checking only its membership in the
+ *    workspace and its state).
  *  - **Roles** (`y25ecgwj`): `planner` (planning), `builder` (writing, with
  *    `get_run_diff`), `verifier` and `reviewer` (step-assessing), all in
  *    `brief_implementation` threads with no pinned artifact, instructed by the
@@ -63,9 +66,6 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
 /** `Wejście`: the artifact kind of the input. */
 export const BRIEF_INPUT_KIND = 'brief';
 
-/** The own refusal of a start (`Odmowy startu`). */
-export const SPEC_PROJECT_NOT_CONFIRMED = 'SPEC_PROJECT_NOT_CONFIRMED';
-
 /** The keys of `Przebieg kroku` — the module's L17 section (`8chskqxk`). */
 export const IMPLEMENTATION_CHECKS_KEY = 'implementation.checks';
 export const IMPLEMENTATION_REVIEW_KEY = 'implementation.review';
@@ -95,28 +95,12 @@ export function briefOf(ctx: Pick<WorkflowStartContext, 'input'>): BriefRef {
 // ── Odmowy startu ─────────────────────────────────────────────────────────────
 
 /**
- * `422 SPEC_PROJECT_NOT_CONFIRMED` — the brief's specification project is not
- * confirmed on this machine (M64 `2okosg8t`). The brief is read through the
- * consented read, which refuses with that code; every other refusal of the
- * read is not this refusal and propagates.
+ * 2.1.116 (M65 `cu4ywshv`): the workflow has no start refusal of its own. The
+ * brief's specification project needs no confirmation on the machine, so the
+ * `422 SPEC_PROJECT_NOT_CONFIRMED` refusal is gone; a brief project outside
+ * the workspace or not ready is refused by the M64 read itself.
  */
-const START_REFUSALS: WorkflowStartRefusal[] = [
-  {
-    code: SPEC_PROJECT_NOT_CONFIRMED,
-    status: 422,
-    check: async (ctx) => {
-      try {
-        await briefImplementationSpecFor(ctx.projectDir).readBrief(briefOf(ctx));
-        return null;
-      } catch (err) {
-        if (err && typeof err === 'object' && (err as { code?: unknown }).code === SPEC_PROJECT_NOT_CONFIRMED) {
-          return err instanceof Error ? err.message : `The specification project ${ctx.input.projectId} is not confirmed on this machine.`;
-        }
-        throw err;
-      }
-    },
-  },
-];
+const START_REFUSALS: WorkflowStartRefusal[] = [];
 
 // ── Role ──────────────────────────────────────────────────────────────────────
 

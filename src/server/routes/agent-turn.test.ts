@@ -5801,8 +5801,6 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       states: () => new Map(),
       readyName: () => null,
       capabilitiesOfCopy: () => null,
-      confirmedSpecProjects: () => [],
-      currentPath: () => null,
       withReleasedSource: async () => ({ state: null }),
     };
     (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
@@ -5858,8 +5856,6 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       states: () => new Map(),
       readyName: () => null,
       capabilitiesOfCopy: () => null,
-      confirmedSpecProjects: () => [],
-      currentPath: () => null,
       withReleasedSource: async () => ({ state: null }),
     };
     (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
@@ -6003,8 +5999,6 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
             states: () => new Map(),
             readyName: () => null,
             capabilitiesOfCopy: () => null,
-            confirmedSpecProjects: () => [],
-            currentPath: () => null,
             withReleasedSource: async () => ({ state: null }),
           },
         }),

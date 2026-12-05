@@ -5,9 +5,8 @@
 /**
  * DTO `exposed-project-row` — one row of the list of projects exposed as a skill,
  * seen from the current project. The list also carries the `skill.uses`
- * attachments that do not resolve and (2.1.69) the names confirmed on this
- * machine that neither `skill.uses` carries nor any project exposes
- * (`status: unavailable`, `uses: false`, `confirmed: true`).
+ * attachments that do not resolve. 2.1.116: an attachment needs no confirmation
+ * on the machine, so the row has no confirmation field.
  *
  *  - `ok` — the name resolves to exactly one provider;
  *  - `unavailable` — no project exposes this name (a dangling attachment);
@@ -31,11 +30,6 @@ export interface ExposedProjectRow {
   /** Whether the current project has this name in `skill.uses`. */
   uses: boolean;
   status: ExposedProjectStatus;
-  /**
-   * 2.1.67 (M52 `uluzymnm`): whether the name is confirmed on this machine in the
-   * project's trust (`confirmedSkillUses`, M31 registry) — attached or not (2.1.69).
-   */
-  confirmed: boolean;
 }
 
 /**
@@ -62,22 +56,3 @@ export interface ForkWritingStyleResponse {
   path: string;
 }
 
-/**
- * 2.1.67 (M52 `uluzymnm`, `qtq9iusb`) — DTO `skill-uses-confirmation-request`,
- * the body of `PUT /api/spec-skills/uses-confirmation`: the attachment names
- * confirmed on this machine for the current project. It REPLACES the stored list
- * whole; `[]` withdraws every confirmation. Each name in the `skill.name` syntax.
- */
-export interface SkillUsesConfirmationRequest {
-  names: string[];
-}
-
-/**
- * DTO `skill-uses-confirmation-response` — the project's confirmations after the
- * write: the stored list, and apart the confirmed names the project's
- * `skill.uses` does not carry (not an error).
- */
-export interface SkillUsesConfirmationResponse {
-  confirmedSkillUses: string[];
-  notInSkillUses: string[];
-}

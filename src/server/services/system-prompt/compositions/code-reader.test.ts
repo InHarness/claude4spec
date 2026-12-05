@@ -48,8 +48,6 @@ const NO_SPEC_PROJECTS: SpecProjectReadsDeps = {
   states: () => new Map(),
   readyName: () => null,
   capabilitiesOfCopy: () => null,
-  confirmedSpecProjects: () => [],
-  currentPath: () => null,
   withReleasedSource: async () => ({ state: null }),
 };
 

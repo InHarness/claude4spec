@@ -3431,8 +3431,8 @@ export function registerCoreOperations(): void {
  * is rendered on `rest` alone (`GET /api/code-spec-projects`); the `n/a`
  * reasons are the record's `powody`, verbatim. Owning core:
  * `listCodeSpecProjects` (`src/server/code-spec-projects/list-code-spec-projects.ts`).
- * 2.1.95: the record's `zachowanie` adds the `confirmed` field of each entry
- * (M64 `2okosg8t`, candidates `false`) — behaviour of the owning core; no
+ * 2.1.116: the entries carry no `confirmed` field any more (the spec projects
+ * need no confirmation on the machine) — behaviour of the owning core; no
  * catalog field changes.
  */
 function registerCodeSpecProjectsOperations(): void {

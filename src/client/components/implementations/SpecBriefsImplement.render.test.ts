@@ -135,7 +135,7 @@ beforeEach(() => {
       if (u.pathname === '/api/projects/code-app/config') return json(200, { name: 'code', projectType: 'codebase', capabilities, roots: [] });
       if (u.pathname === '/api/projects/code-app/code-spec-projects') {
         return json(200, {
-          data: { projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: true }], candidates: [] },
+          data: { projects: [{ id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' }], candidates: [] },
         });
       }
       if (u.pathname === '/api/projects/spec-a/artifacts/brief') {

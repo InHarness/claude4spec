@@ -41,14 +41,8 @@
  * registry for the type from the copy in the record (M57 `y7od19e7`), without
  * opening the project. The answer waits for no build.
  *
- * ## Confirmed on this machine (2.1.95, M64 `2okosg8t`)
- *
- * The `confirmed` field of an entry follows the module's consent rule: the
- * entry is on the list, its project is in the workspace, and the consents
- * (`confirmedSpecProjects` of the code project's registry record) hold a pair
- * `{ id, path }` whose path equals the project's current path in the workspace
- * view — the same equality as the plugin trust (M31 `44viw74p`). Candidates are
- * never confirmed.
+ * 2.1.116: a declared spec project needs no confirmation on the machine — an
+ * entry carries no `confirmed` field (it had one from 2.1.95 on).
  */
 import type {
   CodeSpecProjectCandidate,
@@ -60,7 +54,6 @@ import type { ProjectBuildState } from '../workspace/context-cache.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
 import { BRIEFS } from '../project-types/resolve.js';
 import { DEFAULT_PROJECT_TYPE } from '../config.js';
-import { sameProjectPath } from '../workspace/home-workspace.js';
 
 /** The composition's view of one project, as the workspace record holds it. */
 export interface CodeSpecWorkspaceProject {
@@ -82,21 +75,6 @@ export interface ListCodeSpecProjectsInput {
   readyName: (projectId: string) => string | null;
   /** M57: the capability set of the type a record copy names; `null` for an unknown type. */
   capabilitiesOfCopy: (copyType: string | undefined) => ProjectCapabilities | null;
-  /** 2.1.95: the code project's stored consents (`confirmedSpecProjects`); absent = none. */
-  confirmedSpecProjects?: readonly { id: string; path: string }[];
-  /** 2.1.95: a project's current path in the workspace view (`WorkspaceRegistry.specProjectPath`); `null` = not in the workspace. */
-  currentPath?: (projectId: string) => string | null;
-}
-
-/** 2.1.95 (M64 `2okosg8t`): the consent rule for one entry of the list. */
-export function isSpecProjectConfirmed(
-  id: string,
-  consents: readonly { id: string; path: string }[] | undefined,
-  currentPath: string | null,
-): boolean {
-  if (currentPath === null) return false;
-  const pair = consents?.find((c) => c.id === id);
-  return pair !== undefined && sameProjectPath(pair.path, currentPath);
 }
 
 /** The status of one entry — the first condition of M64 `d6q5w2hz` that holds. */
@@ -129,9 +107,6 @@ export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpec
       name: status === 'ready' ? input.readyName(id) : null,
       projectType: project ? (project.projectType ?? DEFAULT_PROJECT_TYPE) : null,
       status,
-      confirmed:
-        project !== undefined &&
-        isSpecProjectConfirmed(id, input.confirmedSpecProjects, input.currentPath?.(id) ?? null),
     });
   }
 

@@ -18,9 +18,12 @@
  * ## The order of the further checks (`get_spec_project_brief`, `spec_project_release_diff`)
  *
  *  1. the project is in the workspace, else `SPEC_PROJECT_UNAVAILABLE` (`not-in-workspace`);
- *  2. it is confirmed on this machine (M64 `2okosg8t`), else `SPEC_PROJECT_NOT_CONFIRMED`;
- *  3. its status is `ready`, else `SPEC_PROJECT_UNAVAILABLE` with the status —
+ *  2. its status is `ready`, else `SPEC_PROJECT_UNAVAILABLE` with the status —
  *     without waiting and without activation.
+ *
+ * 2.1.116: a declared spec project needs no confirmation on the machine — the
+ * reads check only its membership in the workspace and its status (the
+ * `SPEC_PROJECT_NOT_CONFIRMED` refusal is gone with the confirmations).
  *
  * A context released during the call ends both with `SPEC_PROJECT_UNAVAILABLE`.
  *
@@ -30,8 +33,7 @@
  * read as the list of specification projects); the content of a brief and of
  * the delta from the release of the spec project's context for this one call
  * (M31 `bblc0pf2`), which neither waits, nor builds, nor activates, nor moves
- * the queue. The consents are read at every call, so a consent written during a
- * thread holds from the next call on.
+ * the queue. Every source is read at every call.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -137,10 +139,6 @@ export interface SpecProjectReadsDeps {
   /** The name from the context of a READY project, without waiting; `null` otherwise. */
   readyName: (projectId: string) => string | null;
   capabilitiesOfCopy: ListCodeSpecProjectsInput['capabilitiesOfCopy'];
-  /** The code project's stored consents (`confirmedSpecProjects`), read per call; none in a Run. */
-  confirmedSpecProjects: () => readonly { id: string; path: string }[];
-  /** A project's current path in the workspace view; `null` = not in the workspace. */
-  currentPath: (projectId: string) => string | null;
   /**
    * M31 `bblc0pf2`: the spec project's context for this one call — the READY
    * context's read source, or the build state (the call not run). Rejects with
@@ -181,8 +179,6 @@ function declaredRows(deps: SpecProjectReadsDeps): CodeSpecProjectRow[] {
     states: deps.states(),
     readyName: deps.readyName,
     capabilitiesOfCopy: deps.capabilitiesOfCopy,
-    confirmedSpecProjects: deps.confirmedSpecProjects(),
-    currentPath: deps.currentPath,
   }).projects;
 }
 
@@ -195,16 +191,6 @@ function notDeclared(specProject: string, rows: readonly CodeSpecProjectRow[]): 
       ? `declared spec projects: ${declared.join(', ')} — pass one of them as specProject`
       : 'this code project declares no spec projects (its code.specProjects is empty)',
     { declaredSpecProjects: declared },
-  );
-}
-
-function notConfirmed(specProject: string): SpecProjectReadError {
-  return new SpecProjectReadError(
-    'SPEC_PROJECT_NOT_CONFIRMED',
-    `spec project '${specProject}' is not confirmed on this machine`,
-    // ASSUMPTION:dev-0003 — the operation cannot tell a Run from a local turn
-    // (no consents is the same state in both), so the one hint says both.
-    "a person confirms it on the #spec-projects card of this code project's settings; in a Run there are no confirmations — they do not travel with the order",
   );
 }
 
@@ -235,13 +221,12 @@ function statusNow(deps: SpecProjectReadsDeps, specProject: string): CodeSpecPro
   return status === 'ready' ? 'building' : status;
 }
 
-/** Declared → in the workspace → confirmed → ready, in this order (M64 `ygpbjnpf`). */
+/** Declared → in the workspace → ready, in this order (M64 `ygpbjnpf`). */
 function gate(deps: SpecProjectReadsDeps, specProject: string): CodeSpecProjectRow {
   const rows = declaredRows(deps);
   const row = rows.find((r) => r.id === specProject);
   if (!row) throw notDeclared(specProject, rows);
   if (row.status === 'not-in-workspace') throw unavailable(specProject, 'not-in-workspace');
-  if (!row.confirmed) throw notConfirmed(specProject);
   if (row.status !== 'ready') throw unavailable(specProject, row.status);
   return row;
 }
@@ -282,11 +267,10 @@ export interface SpecProjectBriefRow {
   generatedAt: string | null;
 }
 
-/** One group: `name`, `briefs`, `total` and `hasMore` only for a confirmed spec project read `ready`. */
+/** One group: `name`, `briefs`, `total` and `hasMore` only for a spec project read `ready`. */
 export interface SpecProjectBriefsGroup {
   id: string;
   status: CodeSpecProjectStatus;
-  confirmed: boolean;
   name?: string | null;
   briefs?: SpecProjectBriefRow[];
   total?: number;
@@ -317,7 +301,7 @@ function briefRow(b: BriefListItem): SpecProjectBriefRow {
 /**
  * `list_spec_project_briefs`: one group per declared spec project in file order
  * (or the one named by `specProject`). A group of a project outside the
- * workspace, unconfirmed or not ready carries `id`, `status` and `confirmed`
+ * workspace or not ready carries `id` and `status`
  * only — a map of the state, not an error, also with `specProject` given and
  * when the context is released during the call. The order of the briefs and the
  * `implemented` filter are those of `list_briefs` in the spec project.
@@ -357,8 +341,8 @@ export async function listSpecProjectBriefs(
   const hints: string[] = [];
   const groups: SpecProjectBriefsGroup[] = [];
   for (const row of selected) {
-    const bare: SpecProjectBriefsGroup = { id: row.id, status: row.status, confirmed: row.confirmed };
-    if (!row.confirmed || row.status !== 'ready') {
+    const bare: SpecProjectBriefsGroup = { id: row.id, status: row.status };
+    if (row.status !== 'ready') {
       groups.push(bare);
       continue;
     }
@@ -525,9 +509,7 @@ export async function specProjectReleaseShow(
   if (releaseName !== undefined && releaseName !== null && typeof releaseName !== 'string') {
     throw new DomainError('VALIDATION', '`releaseName` must be a release name, or omitted for the current state');
   }
-  // ASSUMPTION:dev-0025 — the same gate as the other agent reads, its
-  // confirmation step (SPEC_PROJECT_NOT_CONFIRMED) included, although the
-  // record's error codes do not list that code.
+  // The same gate as the other agent reads.
   gate(deps, specProject);
   const shown = await overReleased(deps, specProject, async (source) =>
     typeof releaseName === 'string'
@@ -673,7 +655,7 @@ async function readCurrentState(
 /**
  * 2.1.103 (M65 `q1eqh2kp`) — one write of the brief implementation loop in a
  * declared spec project, through the same gate as the reads (declared → in the
- * workspace → confirmed → ready) and over its context released for this call.
+ * workspace → ready) and over its context released for this call.
  */
 export async function specProjectWrite<T>(
   deps: SpecProjectReadsDeps,

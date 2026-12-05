@@ -402,7 +402,7 @@ describe('implementation-tools — the reads (mcp-tool records)', () => {
     expect(r.body).toEqual({ body: '# Brief v1 → v2\n\nBuild the tools.\n', fromRelease: 'v1', toRelease: 'v2' });
     expect(w.sources.briefReads).toEqual([BRIEF]);
 
-    // The production source goes through M64's read of a declared, confirmed spec project:
+    // The production source goes through M64's read of a declared spec project:
     // a code project that declares none refuses with the read's own code.
     const none: SpecProjectReadsDeps = {
       currentProjectId: 'code',
@@ -411,8 +411,6 @@ describe('implementation-tools — the reads (mcp-tool records)', () => {
       states: () => new Map(),
       readyName: () => null,
       capabilitiesOfCopy: () => null,
-      confirmedSpecProjects: () => [],
-      currentPath: () => null,
       withReleasedSource: async () => ({ state: null }) as never,
     };
     const gated = buildImplementationToolsServer({

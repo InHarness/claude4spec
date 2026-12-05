@@ -960,20 +960,6 @@ export class WorkspaceRegistry {
   }
 
   /**
-   * 2.1.95 (M64 `2okosg8t`): the current path of a project in the workspace
-   * view, the one a spec-project consent is compared with — the canonical
-   * relative path from `workspace.json` with a home, the record's `cwd` without
-   * one. `null` = no such project in the workspace.
-   */
-  specProjectPath(ws: WorkspaceRecord, id: string): string | null {
-    if (ws.home !== undefined) {
-      const rel = this.homeFile(ws.home).projects.find((p) => p.id === id)?.path;
-      return rel === undefined ? null : canonicalProjectPath(rel);
-    }
-    return this.getProject(ws, id)?.cwd ?? null;
-  }
-
-  /**
    * Subscribe to the machine-local consent writes of THIS process (M31
    * `m31ctx001`): the server invalidates the project's context on each. Returns
    * the unsubscribe.

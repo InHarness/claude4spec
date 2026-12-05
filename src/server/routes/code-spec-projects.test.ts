@@ -145,12 +145,13 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     expect(Object.keys(data).sort()).toEqual(['candidates', 'projects']);
     expect(data.projects).toEqual([
       // ready: the name from the ready context; the type copy (absent = `spec`).
-      { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready', confirmed: false },
+      { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
       // not in the workspace: no name, no type copy.
-      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace', confirmed: false },
+      { id: 'ghost', name: null, projectType: null, status: 'not-in-workspace' },
     ]);
     for (const row of data.projects) {
-      expect(Object.keys(row).sort()).toEqual(['confirmed', 'id', 'name', 'projectType', 'status']);
+      // 2.1.116: no `confirmed` field — the spec projects need no confirmation on the machine.
+      expect(Object.keys(row).sort()).toEqual(['id', 'name', 'projectType', 'status']);
       expect(CODE_SPEC_PROJECT_STATUSES).toContain(row.status);
     }
     // spec-b is building (not ready): a candidate, its name `null`.
@@ -177,6 +178,13 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
       ['c', 'needs-activation', null],
       ['d', 'building', null],
     ]);
+  });
+
+  it('[entity:get-api-code-spec-projects] 2.1.116: the router has no confirmation write — `PUT /confirmation` is not a route (404), the list is unchanged by it', async () => {
+    const r = rig({ composition: [record('a')], specProjects: ['a'] });
+    const put = await request(r.app).put('/api/code-spec-projects/confirmation').send({ keep: [], confirm: ['a'] });
+    expect(put.status).toBe(404);
+    expect((await r.list()).projects).toEqual([{ id: 'a', name: null, projectType: 'spec', status: 'building' }]);
   });
 
   it('[ac:m64-list-file-order] the list of specification projects has the order of the entries in the config file — not the composition order', async () => {
@@ -212,7 +220,7 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
   it('[ac:m64-edge-not-in-workspace] an entry of a project outside the workspace has status `not-in-workspace`; the entry stays', async () => {
     const r = rig({ composition: [record('a')], specProjects: ['removed', 'a'] });
     const data = await r.list();
-    expect(data.projects[0]).toEqual({ id: 'removed', name: null, projectType: null, status: 'not-in-workspace', confirmed: false });
+    expect(data.projects[0]).toEqual({ id: 'removed', name: null, projectType: null, status: 'not-in-workspace' });
     expect(r.config.specProjects).toEqual(['removed', 'a']);
   });
 

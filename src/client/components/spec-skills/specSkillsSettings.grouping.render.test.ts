@@ -19,11 +19,11 @@ const TYPES = [
 
 describe('#skills — Used skill projects grouped by the provider\'s type (M52, 2.1.86)', () => {
   const rows: ExposedProjectRow[] = [
-    { name: 'a-ghost', uses: true, status: 'unavailable', confirmed: true },
-    { name: 'billing-rules', description: 'b', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok', confirmed: true },
-    { name: 'docs', uses: false, status: 'ambiguous', confirmed: false },
-    { name: 'house-style', description: 'h', projectId: 'house', projectType: 'writing-style', uses: false, status: 'ok', confirmed: true },
-    { name: 'legal-terms', description: 'l', projectId: 'legal', projectType: 'skill', uses: false, status: 'ok', confirmed: true },
+    { name: 'a-ghost', uses: true, status: 'unavailable' },
+    { name: 'billing-rules', description: 'b', projectId: 'billing', projectType: 'skill', uses: true, status: 'ok' },
+    { name: 'docs', uses: false, status: 'ambiguous' },
+    { name: 'house-style', description: 'h', projectId: 'house', projectType: 'writing-style', uses: false, status: 'ok' },
+    { name: 'legal-terms', description: 'l', projectId: 'legal', projectType: 'skill', uses: false, status: 'ok' },
   ];
   const render = () => {
     const host = document.createElement('div');

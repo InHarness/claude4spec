@@ -600,16 +600,11 @@ async function buildInner(
   skillRegistry.registerSource(
     new ProjectExposedSkillSource(
       projectId,
-      // 2.1.116 (M31 `44viw74p`): the registry stores no confirmed attachment
-      // names any more, so every attachment of the project's own `skill.uses`
-      // counts as confirmed (M52 drops the gate itself with the confirmations).
+      // 2.1.116 (M52 `ybbal0vf`): an attachment needs no confirmation on the machine.
       workspaceExposedSkillAccess({
         consumerId: projectId,
         readOwnSkill: readOwnSkillConfig,
-        readWorkspaceProjects: () => {
-          const uses = readOwnSkillConfig().uses;
-          return workspaceProjects().map((p) => (p.id === projectId ? { ...p, confirmedSkillUses: uses } : p));
-        },
+        readWorkspaceProjects: () => workspaceProjects(),
         readProvider: async (providerId) => {
           if (!deps.providerContext) throw new Error('no provider context is reachable from this process');
           const provider = await deps.providerContext(providerId);
@@ -1880,22 +1875,11 @@ async function buildInner(
   const sourcesRoot = rootRegistry.list().find((root) => root.kind === 'sources');
   const codeReader = sourcesRoot ? new CodeRootReader({ cwd, root: sourcesRoot, git: gitService }) : undefined;
   /**
-   * 2.1.116 (M31 `44viw74p`): the registry stores no spec-project
-   * confirmations any more, so every declared spec project of the workspace
-   * counts as confirmed at its current path — what is left to check is its
-   * membership in the workspace and its state (M64 drops the gate itself with
-   * the confirmations).
-   */
-  const declaredSpecProjectsAtCurrentPath = (): { id: string; path: string }[] =>
-    normalizeCodeConfig(readConfig(cwd)).specProjects.flatMap((id) => {
-      const current = registry.specProjectPath(workspace, id);
-      return current === null ? [] : [{ id, path: current }];
-    });
-  /**
    * 2.1.95 (M64 `ygpbjnpf`): the three reads of the declared specification
    * projects ride on the same server — every source read per call, a spec
    * project's content only over its context released for that call (M31
-   * `bblc0pf2`).
+   * `bblc0pf2`). 2.1.116: no confirmation on the machine — the reads check
+   * only the project's membership in the workspace and its state.
    */
   const specProjectReads: SpecProjectReadsDeps | undefined = mounted('M64')
     ? (() => {
@@ -1908,8 +1892,6 @@ async function buildInner(
           states: () => deps.projectStates?.states() ?? new Map(),
           readyName: (id: string) => deps.projectStates?.readyName(id) ?? null,
           capabilitiesOfCopy: (copy: string | undefined) => types.capabilitiesOfCopy(copy),
-          confirmedSpecProjects: declaredSpecProjectsAtCurrentPath,
-          currentPath: (id: string) => registry.specProjectPath(workspace, id),
           withReleasedSource: async <T>(
             id: string,
             call: (source: SpecProjectReadSource, signal: AbortSignal) => Promise<T>,
@@ -2139,15 +2121,8 @@ async function buildInner(
   router.use(
     '/spec-skills',
     specSkillsRouter({
-      // 2.1.116 (M31 `44viw74p`): the registry stores no confirmed names any
-      // more — every attached name counts as confirmed, and the confirmation
-      // write (`PUT /uses-confirmation`) has no registry operation to delegate
-      // to, so it is not wired.
-      listExposedProjects: () => {
-        const projects = workspaceProjects();
-        const uses = readOwnSkillConfig().uses;
-        return listExposedProjectRows(projectId, uses, listExposedProjects(projects), uses);
-      },
+      listExposedProjects: () =>
+        listExposedProjectRows(projectId, readOwnSkillConfig().uses, listExposedProjects(workspaceProjects())),
       // 2.1.9 (M52 row 3): `fork_writing_style` over this context's registry and
       // the facade of its root of kind `skills`; `config.writingStyle` untouched.
       forkWritingStyle: (input) =>
@@ -2198,12 +2173,8 @@ async function buildInner(
         states: () => deps.projectStates?.states() ?? new Map(),
         readyName: (id) => deps.projectStates?.readyName(id) ?? null,
         capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
-        // 2.1.116 (M31 `44viw74p`): no stored consents any more — every declared
-        // spec project of the workspace counts as confirmed at its current path,
-        // and the confirmation write (`PUT /confirmation`) has no registry
-        // operation to delegate to, so it is not wired.
-        confirmedSpecProjects: declaredSpecProjectsAtCurrentPath,
-        currentPath: (id) => registry.specProjectPath(workspace, id),
+        // 2.1.116 (M64): no confirmations — a row carries no `confirmed` field
+        // and the confirmation write (`PUT /confirmation`) is gone.
       }),
     );
   }

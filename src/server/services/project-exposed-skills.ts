@@ -32,16 +32,11 @@
  *    copied or written anywhere;
  *  - manifest limit: {@link EXPOSED_SKILL_MANIFEST_LIMIT};
  *  - known, unresolved: every attachment that resolves to no provider —
- *    dangling, ambiguous or not confirmed on this machine — with the reason
- *    `provider-unreachable`.
+ *    dangling or ambiguous — with the reason `provider-unreachable`.
  *
- * 2.1.67 (M52 `ybbal0vf`, `uluzymnm`): the attachment list comes from the
- * repository's committed `config.json`, so an attachment works only once THIS
- * machine confirmed its NAME (`confirmedSkillUses` in the M31 registry record,
- * read live; voided with the plugin trust when the project's path changes).
- * An unconfirmed one resolves to no provider and warns like a dangling one — the
- * start never fails on it, and a writing style it would bring stays out of the
- * thread. A name a commit adds next to confirmed ones is unconfirmed.
+ * 2.1.116 (M52 `ybbal0vf`): the attachment list comes from the repository's
+ * committed `config.json` and works as committed — an attachment needs no
+ * confirmation on the machine.
  *
  * Attachments are not transitive (only the consumer's own `skill.uses` is read),
  * attaching oneself is ignored with a warning, and neither a dangling nor an
@@ -87,30 +82,18 @@ export const PROJECT_EXPOSED_SOURCE = 'project-exposed' as const;
  */
 export const EXPOSED_SKILL_MANIFEST_LIMIT = 200;
 
-/** Why an attachment whose name is not confirmed on this machine resolves to none (M52 `uluzymnm`). */
-export const UNCONFIRMED_DETAIL =
-  'the name of this skill attachment is not confirmed on this machine, so the attachment resolves to none';
-
 /** The skill package of a provider, as its own context reads it. */
 export interface ExposedSkillPackage extends SkillFileRead {
   /** The base-root path of the entry page (`skill.entry`). */
   entry: string;
 }
 
-/**
- * One read of the M31 registry for one query: this machine's confirmation of the
- * consumer's attachments and, over the SAME read, the workspace's exposed projects.
- */
+/** One read of the M31 registry for one query: the workspace's exposed projects. */
 export interface ExposedWorkspaceRead {
-  /**
-   * 2.1.67 (M52 `uluzymnm`, M31 `44viw74p`): the attachment names this machine
-   * confirmed for the consumer (`confirmedSkillUses`); empty = none.
-   */
-  confirmed: readonly string[];
   /**
    * Every OTHER project of the workspace exposed as a skill (M52 list over the
    * project list of this read). Reads the peers' configs, so it is called only
-   * when at least one attachment is confirmed.
+   * when the consumer has an attachment other than its own name.
    */
   listExposed(): ExposedProject[];
 }
@@ -124,29 +107,24 @@ export interface ExposedSkillAccess {
    * leaves inactive keys out).
    */
   own(): { uses: string[]; name: string | null };
-  /** One registry read per query — the trust and the peer listing come from it together. */
+  /** One registry read per query — the peer listing comes from it. */
   workspace(): ExposedWorkspaceRead;
   /** Read the provider's package in the provider's context — the context is obtained for this read only. */
   readProvider(projectId: string): Promise<ExposedSkillPackage>;
 }
 
-/** A project of the M31 registry record, with its machine-local confirmed attachment names. */
-export interface WorkspaceProjectTrustRef extends WorkspaceProjectRef {
-  confirmedSkillUses?: string[];
-}
-
 /**
  * The access the project context wires in. Per query: one read of the consumer's
- * own config, one read of the registry (confirmations and project list together)
- * and — only when an attachment is confirmed — one config read per peer. A
- * project with no confirmed attachment reads no peer config at all.
+ * own config, one read of the registry (the project list) and — only when the
+ * consumer has an attachment — one config read per peer. A project with no
+ * attachment reads no peer config at all.
  */
 export function workspaceExposedSkillAccess(opts: {
   consumerId: string;
   /** The consumer's own normalized `skill.*`. */
   readOwnSkill: () => NormalizedSkillConfig;
   /** The workspace's projects as ONE registry read gives them. */
-  readWorkspaceProjects: () => readonly WorkspaceProjectTrustRef[];
+  readWorkspaceProjects: () => readonly WorkspaceProjectRef[];
   /** The sanctioned peer-config read (default: `readPeerSkillConfig`, M31 `peer-config.ts`). */
   readPeerSkill?: (cwd: string) => NormalizedSkillConfig | null;
   readProvider: (projectId: string) => Promise<ExposedSkillPackage>;
@@ -160,7 +138,6 @@ export function workspaceExposedSkillAccess(opts: {
     workspace: () => {
       const projects = opts.readWorkspaceProjects();
       return {
-        confirmed: projects.find((p) => p.id === consumerId)?.confirmedSkillUses ?? [],
         listExposed: () =>
           listExposedProjects(
             projects.filter((p) => p.id !== consumerId),
@@ -202,19 +179,16 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
     let uses: string[] = [];
     let ownName: string | null = null;
     let exposed: ExposedProject[] = [];
-    let confirmed: readonly string[] = [];
     try {
       ({ uses, name: ownName } = this.access.own());
       // No attachment, nothing to resolve: no workspace or peer-config read.
       if (uses.length === 0) return [];
-      const ws = this.access.workspace();
-      confirmed = ws.confirmed;
-      // No attachment confirmed on this machine: nothing resolves, so no peer config is read.
-      if (uses.some((u) => u !== ownName && confirmed.includes(u))) exposed = ws.listExposed();
+      // Only the project's own name attached: nothing resolves, so no peer config is read.
+      if (uses.some((u) => u !== ownName)) exposed = this.access.workspace().listExposed();
     } catch (err) {
       this.warnOnce(`[skill] project-exposed: attachments unreadable: ${(err as Error).message}`);
     }
-    return resolveAttachments(this.consumerId, uses, ownName, exposed, confirmed);
+    return resolveAttachments(this.consumerId, uses, ownName, exposed);
   }
 
   list(): SkillSourceScan {
@@ -226,12 +200,6 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
       }
       if (r.status === 'unavailable') {
         this.warnOnce(`[skill] skill.uses "${r.name}": no project of the workspace exposes this name — the attachment is unavailable`);
-        continue;
-      }
-      if (r.status === 'unconfirmed') {
-        this.warnOnce(
-          `[skill] skill.uses "${r.name}": ${UNCONFIRMED_DETAIL} — confirm it in Settings → Skills`,
-        );
         continue;
       }
       if (r.status === 'ambiguous') {
@@ -269,8 +237,6 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
     for (const r of this.resolutions()) {
       if (r.status === 'unavailable') {
         out.push({ slug: r.name, reason: 'provider-unreachable', detail: 'no project of the workspace exposes this name' });
-      } else if (r.status === 'unconfirmed') {
-        out.push({ slug: r.name, reason: 'provider-unreachable', detail: UNCONFIRMED_DETAIL });
       } else if (r.status === 'ambiguous') {
         out.push({
           slug: r.name,
