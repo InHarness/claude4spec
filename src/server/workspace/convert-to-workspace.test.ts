@@ -204,18 +204,15 @@ describe('convertToWorkspace — the conversion (M31 udmmamcq)', () => {
     expect(fs.existsSync(path.join(repo, 'my-spec', '.claude4spec', 'config.json'))).toBe(true);
   });
 
-  it('voids the three consents: the project reads as undecided in the new workspace', async () => {
+  it('voids the plugin consent: the project reads as undecided in the new workspace', async () => {
     const def = registryView('default');
     registry.registerProject(def, repo);
     registry.setProjectTrust(def, 'my-spec', true);
-    registry.setSkillUsesConfirmation(def, 'my-spec', ['some-skill']);
 
     const result = await convert();
 
     const project = registry.getWorkspace(result.workspace)!.projects[0]!;
     expect(project.trustProjectPlugins).toBeUndefined();
-    expect(project.confirmedSkillUses).toBeUndefined();
-    expect(project.confirmedSpecProjects).toBeUndefined();
     expect(registry.listStoredEntries().find((e) => e.name === result.workspace)!.projectTrust).toBeUndefined();
   });
 

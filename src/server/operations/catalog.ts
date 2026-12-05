@@ -28,8 +28,9 @@
  * over that content. Deliberately outside: `trust-plugins`, `create-plugin`,
  * `install-skills`, SSE, upload, settings, git, `remote-account`, and workspace
  * registry mutations — registry administration: `trust-plugins`,
- * `register-home`, `confirm-skill-uses` and (2.1.112, M43 `hueys3ol`)
- * `convert-to-workspace`, which stand behind the navigational exception's
+ * `register-home` and (2.1.112, M43 `hueys3ol`) `convert-to-workspace`
+ * (2.1.116: `confirm-skill-uses` is gone with the confirmations; `trust-export`
+ * and `trust-import` join, their subject the registry's plugin trust), which stand behind the navigational exception's
  * boundary as well (`rddb796n`). One conscious navigational exception is IN the catalog:
  * `list_projects` — its subject is the workspace registry rather than
  * specification content, but without it a project-scoped catalog is unreachable

@@ -599,13 +599,16 @@ async function buildInner(
   skillRegistry.registerSource(
     new ProjectExposedSkillSource(
       projectId,
-      // 2.1.67 (M52 `uluzymnm`, M31 `44viw74p`): the machine-local confirmed
-      // attachment names come from the same registry read as the project list;
-      // with none confirmed, no peer config is read.
+      // 2.1.116 (M31 `44viw74p`): the registry stores no confirmed attachment
+      // names any more, so every attachment of the project's own `skill.uses`
+      // counts as confirmed (M52 drops the gate itself with the confirmations).
       workspaceExposedSkillAccess({
         consumerId: projectId,
         readOwnSkill: readOwnSkillConfig,
-        readWorkspaceProjects: workspaceProjects,
+        readWorkspaceProjects: () => {
+          const uses = readOwnSkillConfig().uses;
+          return workspaceProjects().map((p) => (p.id === projectId ? { ...p, confirmedSkillUses: uses } : p));
+        },
         readProvider: async (providerId) => {
           if (!deps.providerContext) throw new Error('no provider context is reachable from this process');
           const provider = await deps.providerContext(providerId);
@@ -1876,10 +1879,22 @@ async function buildInner(
   const sourcesRoot = rootRegistry.list().find((root) => root.kind === 'sources');
   const codeReader = sourcesRoot ? new CodeRootReader({ cwd, root: sourcesRoot, git: gitService }) : undefined;
   /**
+   * 2.1.116 (M31 `44viw74p`): the registry stores no spec-project
+   * confirmations any more, so every declared spec project of the workspace
+   * counts as confirmed at its current path — what is left to check is its
+   * membership in the workspace and its state (M64 drops the gate itself with
+   * the confirmations).
+   */
+  const declaredSpecProjectsAtCurrentPath = (): { id: string; path: string }[] =>
+    normalizeCodeConfig(readConfig(cwd)).specProjects.flatMap((id) => {
+      const current = registry.specProjectPath(workspace, id);
+      return current === null ? [] : [{ id, path: current }];
+    });
+  /**
    * 2.1.95 (M64 `ygpbjnpf`): the three reads of the declared specification
-   * projects ride on the same server — every source read per call, the
-   * consents fresh from the registry view, a spec project's content only over
-   * its context released for that call (M31 `bblc0pf2`).
+   * projects ride on the same server — every source read per call, a spec
+   * project's content only over its context released for that call (M31
+   * `bblc0pf2`).
    */
   const specProjectReads: SpecProjectReadsDeps | undefined = mounted('M64')
     ? (() => {
@@ -1892,7 +1907,7 @@ async function buildInner(
           states: () => deps.projectStates?.states() ?? new Map(),
           readyName: (id: string) => deps.projectStates?.readyName(id) ?? null,
           capabilitiesOfCopy: (copy: string | undefined) => types.capabilitiesOfCopy(copy),
-          confirmedSpecProjects: () => registry.getProject(workspace, projectId)?.confirmedSpecProjects ?? [],
+          confirmedSpecProjects: declaredSpecProjectsAtCurrentPath,
           currentPath: (id: string) => registry.specProjectPath(workspace, id),
           withReleasedSource: async <T>(
             id: string,
@@ -2123,25 +2138,14 @@ async function buildInner(
   router.use(
     '/spec-skills',
     specSkillsRouter({
-      // 2.1.67 (M52 `uluzymnm`): each row carries whether its name is confirmed
-      // on this machine — from the same registry read as the project list.
+      // 2.1.116 (M31 `44viw74p`): the registry stores no confirmed names any
+      // more — every attached name counts as confirmed, and the confirmation
+      // write (`PUT /uses-confirmation`) has no registry operation to delegate
+      // to, so it is not wired.
       listExposedProjects: () => {
         const projects = workspaceProjects();
-        return listExposedProjectRows(
-          projectId,
-          readOwnSkillConfig().uses,
-          listExposedProjects(projects),
-          projects.find((p) => p.id === projectId)?.confirmedSkillUses ?? [],
-        );
-      },
-      // 2.1.67 (M52 `uluzymnm`, `qtq9iusb`): `PUT /uses-confirmation` — the
-      // confirmed attachment names, machine-local, written by M31's core
-      // (`setSkillUsesConfirmation`, M31 `naxqsfra`), which also invalidates this
-      // context through the consent listener.
-      confirmSkillUses: (names) => {
-        const result = registry.setSkillUsesConfirmation(workspace, projectId, names);
-        if (!result) throw new Error(`project '${projectId}' is no longer a project of workspace '${workspace.name}'`);
-        return { confirmedSkillUses: result.confirmedSkillUses, notInSkillUses: result.notInSkillUses };
+        const uses = readOwnSkillConfig().uses;
+        return listExposedProjectRows(projectId, uses, listExposedProjects(projects), uses);
       },
       // 2.1.9 (M52 row 3): `fork_writing_style` over this context's registry and
       // the facade of its root of kind `skills`; `config.writingStyle` untouched.
@@ -2193,18 +2197,12 @@ async function buildInner(
         states: () => deps.projectStates?.states() ?? new Map(),
         readyName: (id) => deps.projectStates?.readyName(id) ?? null,
         capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
-        // 2.1.95 (M64 `2okosg8t`): the consents of THIS code project, read fresh
-        // from the registry view (voided there by a change of its own path), and
-        // the spec projects' current paths in the workspace view.
-        confirmedSpecProjects: () => registry.getProject(workspace, projectId)?.confirmedSpecProjects ?? [],
+        // 2.1.116 (M31 `44viw74p`): no stored consents any more — every declared
+        // spec project of the workspace counts as confirmed at its current path,
+        // and the confirmation write (`PUT /confirmation`) has no registry
+        // operation to delegate to, so it is not wired.
+        confirmedSpecProjects: declaredSpecProjectsAtCurrentPath,
         currentPath: (id) => registry.specProjectPath(workspace, id),
-        // 2.1.95 (M31 `m87ebqar`): `PUT /confirmation` — machine-local, written by
-        // M31's core; no context invalidation (nothing built here reads the field).
-        confirmSpecProjects: (keep, confirm) => {
-          const result = registry.setSpecProjectsConfirmation(workspace, projectId, keep, confirm);
-          if (!result) throw new Error(`project '${projectId}' is no longer a project of workspace '${workspace.name}'`);
-          return { confirmed: result.confirmed, ignored: result.ignored };
-        },
       }),
     );
   }

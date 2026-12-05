@@ -1,12 +1,10 @@
 import path from 'node:path';
-import { invalidSkillNames, SkillNameSyntaxError } from '../services/skill-name.js';
 import {
   assertValidWorkspaceName,
   findProjectByCwd,
   isPathWithin,
   RegistryMigrationPendingError,
   WorkspaceRegistry,
-  type SkillUsesConfirmationResult,
 } from './registry.js';
 import type { WorkspaceRecord } from './types.js';
 import { readFileProjectType } from '../project-types/resolve.js';
@@ -72,8 +70,8 @@ export interface TrustPluginsResult {
 }
 
 /**
- * Steps 1–3 of the record's `logic`, shared by `trust-plugins` and (2.1.67)
- * `confirm-skill-uses`: the workspace and the project id a `--cwd` names. A
+ * Steps 1–3 of the record's `logic` of `trust-plugins`: the workspace and the
+ * project id a `--cwd` names. A
  * registry workspace's project is registered on demand (step 3); a project of
  * a workspace with a home must already stand in its `workspace.json` (step 2).
  * Every refusal is raised before anything is written.
@@ -184,33 +182,3 @@ export function setPluginTrustForDirectory(
   return { workspace: ws.name, projectId, cwd, trustProjectPlugins: opts.value };
 }
 
-/**
- * 2.1.67 — M31 core of `c4s confirm-skill-uses` (record `confirm-skill-uses`,
- * mode `registry-write`): steps 1–3 of `trust-plugins`, ending in
- * `setSkillUsesConfirmation` instead of `setProjectTrust`. `names: []` is the
- * `--clear` of the command. A name outside the `skill.name` syntax (kebab-case,
- * M52) is refused with `INVALID_ARGS` before the registry is even read.
- */
-export function confirmSkillUsesForDirectory(
-  opts: { cwd: string; names: readonly string[]; workspace?: string },
-  registry: WorkspaceRegistry = new WorkspaceRegistry(),
-): SkillUsesConfirmationResult {
-  const refuse = (err: SkillNameSyntaxError): TrustPluginsError =>
-    new TrustPluginsError('INVALID_ARGS', err.message, 'pass the names exactly as the skill.uses of the project lists them');
-  const bad = invalidSkillNames(opts.names);
-  if (bad.length > 0) throw refuse(new SkillNameSyntaxError(bad));
-  const { ws, projectId } = resolveProjectForDirectory(opts, registry);
-  let result: SkillUsesConfirmationResult | null;
-  try {
-    // The core validates the names itself (M31 `naxqsfra`, 2.1.69); the CLI's
-    // bad-argument code for its refusal is `INVALID_ARGS`.
-    result = registry.setSkillUsesConfirmation(ws, projectId, opts.names);
-  } catch (err) {
-    if (err instanceof SkillNameSyntaxError) throw refuse(err);
-    throw err;
-  }
-  // The project was resolved (or registered) a moment ago; a null here means
-  // the entry vanished under us — a race, not a refusal of the contract.
-  if (!result) throw new Error(`project '${projectId}' of workspace '${ws.name}' disappeared while writing the confirmation`);
-  return result;
-}

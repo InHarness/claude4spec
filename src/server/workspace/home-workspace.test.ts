@@ -210,14 +210,14 @@ describe('M31 — workspace with a home directory', () => {
             mode: 'prod',
             defaultPort: 4601,
             home,
-            projectTrust: { ab: { path: 'a/b/', trustProjectPlugins: true, confirmedSkillUses: ['s-one'] } },
+            projectTrust: { ab: { path: 'a/b/', trustProjectPlugins: true } },
           },
         ],
       }),
     );
     const registry = new WorkspaceRegistry(registryHome);
     const ws = registry.getWorkspace('team')!;
-    expect(ws.projects[0]).toMatchObject({ id: 'ab', trustProjectPlugins: true, confirmedSkillUses: ['s-one'] });
+    expect(ws.projects[0]).toMatchObject({ id: 'ab', trustProjectPlugins: true });
     expect(registry.getProjectTrust(ws, 'ab')).toBe(true);
 
     // The other way round: written while the file said a/b/ (stored canonical,

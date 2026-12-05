@@ -498,45 +498,41 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
 /**
  * 2.1.67 — M52 `uluzymnm` / `qtq9iusb`: `PUT /api/spec-skills/uses-confirmation`
  * (endpoint `put-api-spec-skills-uses-confirmation`, DTOs
- * `skill-uses-confirmation-request` / `-response`). Bound as the project context
- * binds it: the write goes to M31's `setSkillUsesConfirmation` on the
- * machine-local workspace registry, and the rows of `exposed-projects` read
- * `confirmed` from the same registry record.
+ * `skill-uses-confirmation-request` / `-response`). 2.1.116: the M31 registry
+ * no longer stores the confirmations and the project context no longer wires
+ * this route; the route itself goes with the confirmations in M52. Until then
+ * it is exercised over an in-memory store with the old core's contract (the
+ * list replaced whole, the `skill.name` syntax refusing the whole write).
  */
 describe('PUT /api/spec-skills/uses-confirmation (M52 uluzymnm, 2.1.67)', () => {
   async function confirmationRig() {
-    const { WorkspaceRegistry } = await import('../workspace/registry.js');
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-uses-confirmation-home-'));
-    tmpDirs.push(home);
+    const { invalidSkillNames, SkillNameSyntaxError } = await import('../services/skill-name.js');
     const shop = project('Shop', { uses: ['billing-rules', 'legal-terms'] });
     const billing = project('Billing', { name: 'billing-rules', description: 'How billing works.' }, 'skill');
-    const registry = new WorkspaceRegistry(home);
-    const ws = registry.selectOrCreate({ name: 'default' });
-    const rec = registry.registerProject(ws, shop);
-    registry.registerProject(ws, billing, 'skill');
-    const projects = () => registry.getWorkspace(ws.name)?.projects ?? [];
+    const projects = () => [
+      { id: 'shop', cwd: shop },
+      { id: 'billing', cwd: billing, projectType: 'skill' },
+    ];
+    let confirmed: string[] | undefined;
     const app = express().use(
       '/api/spec-skills',
       specSkillsRouter({
         listExposedProjects: () =>
-          listExposedProjectRows(
-            rec.id,
-            readConfig(shop).skill?.uses ?? [],
-            listExposedProjects(projects()),
-            projects().find((p) => p.id === rec.id)?.confirmedSkillUses ?? [],
-          ),
+          listExposedProjectRows('shop', readConfig(shop).skill?.uses ?? [], listExposedProjects(projects()), confirmed ?? []),
         confirmSkillUses: (names) => {
-          const result = registry.setSkillUsesConfirmation(ws, rec.id, names);
-          if (!result) throw new Error('gone');
-          return { confirmedSkillUses: result.confirmedSkillUses, notInSkillUses: result.notInSkillUses };
+          const bad = invalidSkillNames(names);
+          if (bad.length > 0) throw new SkillNameSyntaxError(bad);
+          confirmed = [...new Set(names)];
+          const uses = new Set(readConfig(shop).skill?.uses ?? []);
+          return { confirmedSkillUses: confirmed, notInSkillUses: confirmed.filter((n) => !uses.has(n)) };
         },
       }),
     );
-    const stored = () => projects().find((p) => p.id === rec.id)?.confirmedSkillUses;
-    return { app, shop, home, stored };
+    const stored = () => confirmed;
+    return { app, shop, stored };
   }
 
-  it('[entity:put-api-spec-skills-uses-confirmation] PUT answers 200 { data } and REPLACES the confirmed names in the machine-local registry — never in the repository config; [] withdraws them all; no other verb', async () => {
+  it('[entity:put-api-spec-skills-uses-confirmation] PUT answers 200 { data } and REPLACES the confirmed names — never in the repository config; [] withdraws them all; no other verb', async () => {
     const r = await confirmationRig();
     const configBefore = fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8');
     expect(r.stored()).toBeUndefined();
@@ -552,8 +548,7 @@ describe('PUT /api/spec-skills/uses-confirmation (M52 uluzymnm, 2.1.67)', () => 
     expect(second.body.data.confirmedSkillUses).toEqual(['legal-terms']);
     expect(r.stored()).toEqual(['legal-terms']);
 
-    // Machine-local: the registry file carries it; the repository's config is byte-identical.
-    expect(fs.readFileSync(path.join(r.home, 'workspaces.json'), 'utf8')).toContain('confirmedSkillUses');
+    // The repository's config is byte-identical.
     expect(fs.readFileSync(path.join(r.shop, '.claude4spec', 'config.json'), 'utf8')).toBe(configBefore);
 
     const cleared = await request(r.app).put('/api/spec-skills/uses-confirmation').send({ names: [] });

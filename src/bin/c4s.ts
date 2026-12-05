@@ -34,7 +34,8 @@ import { askCommand } from './c4s/commands/ask.js';
 import { pluginsCommand } from './c4s/commands/plugins.js';
 import { trustPluginsCommand } from './c4s/commands/trust-plugins.js';
 import { registerHomeCommand } from './c4s/commands/register-home.js';
-import { confirmSkillUsesCommand } from './c4s/commands/confirm-skill-uses.js';
+import { trustExportCommand } from './c4s/commands/trust-export.js';
+import { trustImportCommand } from './c4s/commands/trust-import.js';
 import { convertToWorkspaceCommand } from './c4s/commands/convert-to-workspace.js';
 import { createBriefCommand } from './c4s/commands/create-brief.js';
 import { listBriefsCommand } from './c4s/commands/list-briefs.js';
@@ -96,9 +97,12 @@ const COMMANDS: CliCommandContribution[] = [
   pluginsCommand,
   trustPluginsCommand,
   registerHomeCommand,
-  confirmSkillUsesCommand,
+  // 2.1.116 (M31 `m31cli01`) — moving plugin trust between machines, server-free;
+  // registry administration outside the operations catalog, like the two above.
+  trustExportCommand,
+  trustImportCommand,
   // 2.1.112 (M31 `udmmamcq`) — mode `home-write`: registry administration
-  // outside the operations catalog (M43 `hueys3ol`), like the three above.
+  // outside the operations catalog (M43 `hueys3ol`), like the two above.
   convertToWorkspaceCommand,
   createBriefCommand,
   listBriefsCommand,
@@ -298,15 +302,23 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
                                     --port is the entry's defaultPort, an attribute, never a
                                     selector: a later bare start in <dir> (or with --cwd <dir>)
                                     selects it, and a start's --port overrides and persists it
-  confirm-skill-uses --cwd <dir> (<name>... | --clear) [--workspace <name>]
-                                    server-free (2.1.67): stores the machine-local confirmation of the
-                                    project's skill attachments (names in skill.name syntax, the list
-                                    replaced whole; --clear empties it). <dir> resolves as in
-                                    trust-plugins. Prints { workspace, projectId, cwd,
-                                    confirmedSkillUses, notInSkillUses }
                                     Build a registry in an empty HOME in this order:
-                                    register-home → trust-plugins → confirm-skill-uses. All three
-                                    exit 0 on a write and on an idempotent repeat.
+                                    register-home → trust-plugins. Both exit 0 on a write and on
+                                    an idempotent repeat.
+  trust-export --cwd <home>
+                                    server-free, mode registry-read (2.1.116): prints the plugin trust
+                                    of the projects of the registered home <home> as
+                                    { version, projects: [{ projectId, path }] } — the pairs with
+                                    trustProjectPlugins: true, path relative and canonical; none →
+                                    projects: []. An unreadable registry → REGISTRY_READ_FAILED.
+  trust-import <file> --cwd <home>
+                                    server-free, mode registry-write (2.1.116): reads a trust-export
+                                    file and grants the plugin trust (the trust prompt's consent) to
+                                    each pair whose path equals the path of that id in the
+                                    workspace.json of the registered home <home>; any other pair is
+                                    skipped with a warning. One registry write; a repeat changes
+                                    nothing. Prints { home, imported, skipped }. A bad file →
+                                    INVALID_ARGS; a broken workspace.json → WORKSPACE_FILE_INVALID.
   convert-to-workspace [--cwd <dir>] [--to <dir>] [--yes]
                                     server-free, mode home-write (2.1.112): turns the project in the
                                     root of its git repository (<dir>, default the current directory)
@@ -421,8 +433,8 @@ Server required — for every step:
   ~/.claude4spec/workspaces.json, the <home>/.claude4spec/workspace.json of each
   registered home, defaultPort) and every command above delegates
   to \`npx @inharness-ai/claude4spec\`. Exceptions: install-skills, trust-plugins,
-  register-home, confirm-skill-uses, convert-to-workspace, create-plugin, list-workspaces.
-  Those seven address the machine rather than a
+  register-home, trust-export, trust-import, convert-to-workspace, create-plugin,
+  list-workspaces. Those eight address the machine rather than a
   specification — a code repo's skills directory, the workspace registry (written
   by one, read by the other), a new directory — so there is no specification for
   them to ask a server about. Note the boundary is "navigation vs registry

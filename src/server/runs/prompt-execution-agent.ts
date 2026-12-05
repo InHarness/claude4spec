@@ -27,10 +27,10 @@ import type { RunAgentWrapperDefinition } from './run-agent-definitions.js';
 
 /**
  * The lowest c4s release in which `c4s agent "<prompt>" --project …`, the server start with
- * `--no-open` (M01 `r7ozfsa9`), `c4s register-home` and `c4s confirm-skill-uses` all work (M67
+ * `--no-open` (M01 `r7ozfsa9`) and `c4s register-home` all work (M67
  * `hpujed9x`), read from the code: `--no-open` is in `src/bin/launch.ts` since before 2.1.11,
- * `c4s agent` arrived in 2.1.64 (CHANGELOG `[2.1.64]`), and the two registry commands
- * (`src/bin/c4s/commands/register-home.ts`, `confirm-skill-uses.ts`) arrive with the release
+ * `c4s agent` arrived in 2.1.64 (CHANGELOG `[2.1.64]`), and the registry commands
+ * (`src/bin/c4s/commands/register-home.ts`; `confirm-skill-uses`, gone in 2.1.116) arrived with the release
  * implementing specification 2.1.67 — the package version follows the specification release it
  * implements.
  *

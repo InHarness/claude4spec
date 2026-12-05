@@ -12,7 +12,6 @@ import { CATALOG, HUMAN_DECISION_TAG } from '../operations/catalog.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
 import { compareVersions } from './run-remote.js';
 import { registerHomeCommand } from '../../bin/c4s/commands/register-home.js';
-import { confirmSkillUsesCommand } from '../../bin/c4s/commands/confirm-skill-uses.js';
 
 registerCoreOperations();
 
@@ -64,7 +63,6 @@ describe('agent definition "prompt-execution" (M67 L21)', () => {
   it('[ac:ac-minimalna-wersja-c4s-definicji-plan-e] the minimal c4s version is a release containing `c4s register-home`', () => {
     const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
     expect(registerHomeCommand.name).toBe('register-home');
-    expect(confirmSkillUsesCommand.name).toBe('confirm-skill-uses');
     expect(fs.readFileSync(path.join(appRoot, 'src/bin/c4s.ts'), 'utf8')).toMatch(/^\s+registerHomeCommand,$/m);
     expect(PROMPT_EXECUTION_AGENT.minC4sVersion).toBe(PROMPT_EXECUTION_MIN_C4S_VERSION);
     // Above the last release without the registry commands (2.1.64), and the release carrying them (ASSUMPTION:dev-6707).

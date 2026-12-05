@@ -26,6 +26,7 @@ import {
   workspaceExposedSkillAccess,
   type ExposedSkillAccess,
   type ExposedSkillPackage,
+  type WorkspaceProjectTrustRef,
 } from './project-exposed-skills.js';
 import { registerProjectRootedSkills } from './project-rooted-skills.js';
 import { SidebarAccordionsService } from './sidebar-accordions.js';
@@ -35,10 +36,6 @@ import { DomainError } from './tags.js';
 import { ProjectContextCache } from '../workspace/context-cache.js';
 import type { ProjectContext } from '../workspace/project-context.js';
 import type { ProjectRecord } from '../workspace/types.js';
-import { WorkspaceRegistry } from '../workspace/registry.js';
-import { parseArgs } from '../../bin/c4s/args.js';
-import { runConfirmSkillUses } from '../../bin/c4s/commands/confirm-skill-uses.js';
-import { runRegisterHome } from '../../bin/c4s/commands/register-home.js';
 import { checkWritingStyleAtStart } from './writing-style-start.js';
 
 /**
@@ -636,7 +633,7 @@ describe('attachments from the repository need their name confirmed on this mach
     writeConfig(legalCwd, { name: 'Legal', projectType: 'skill', skill: { name: 'legal-terms', description: 'Terms.' } });
     writeConfig(shopCwd, { name: 'Shop', skill: { uses: ['billing-rules'] } });
     // The registry record of this machine: `billing-rules` confirmed.
-    const projects: ProjectRecord[] = [
+    const projects: WorkspaceProjectTrustRef[] = [
       { id: 'billing', cwd: billingCwd, projectType: 'skill' },
       { id: 'legal', cwd: legalCwd, projectType: 'skill' },
       { id: 'shop', cwd: shopCwd, confirmedSkillUses: ['billing-rules'] },
@@ -743,7 +740,7 @@ describe('attachments from the repository need their name confirmed on this mach
     writeConfig(providerCwd, { name: 'Billing', projectType: 'skill', skill: { name: 'billing-rules', description: 'How billing works.' } });
     writeConfig(otherCwd, { name: 'Legal', projectType: 'skill', skill: { name: 'legal-terms', description: 'Terms.' } });
     writeConfig(consumerCwd, { name: 'Shop', projectType: 'skill', skill: { name: 'shop-skill', description: 'The shop.', uses: ['billing-rules', 'shop-skill'] } });
-    const record: { projects: ProjectRecord[] } = {
+    const record: { projects: WorkspaceProjectTrustRef[] } = {
       projects: [
         { id: 'billing', cwd: providerCwd, projectType: 'skill' },
         { id: 'legal', cwd: otherCwd, projectType: 'skill' },
@@ -793,81 +790,6 @@ describe('attachments from the repository need their name confirmed on this mach
     expect(source.unresolved()).toEqual([]);
     expect(registryReads).toBe(2);
     expect([...peerReads].sort()).toEqual([providerCwd, otherCwd].sort());
-  });
-});
-
-/**
- * 2.1.67 — M52 `uluzymnm` "Chwila": a name confirmed with `c4s confirm-skill-uses`
- * (M31, server-free, into the machine-local registry) BEFORE the server starts
- * is what the server reads: the attached provider's writing style is in the
- * project's first thread. Runs against a throwaway `C4S_HOME` and a throwaway
- * home workspace of two projects.
- */
-describe('a name confirmed by the CLI before the server starts (M52 uluzymnm, 2.1.67)', () => {
-  let prevHome: string | undefined;
-  afterEach(() => {
-    if (prevHome === undefined) delete process.env.C4S_HOME;
-    else process.env.C4S_HOME = prevHome;
-  });
-
-  it('[ac:ac-po-potwierdzeniu-nazwy-komenda-c4s-co] after `c4s confirm-skill-uses <name>` before the server starts, the attached provider\'s writing style is in the first thread of the project', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const root = fs.realpathSync(tmp());
-    prevHome = process.env.C4S_HOME;
-    process.env.C4S_HOME = path.join(root, 'registry');
-    const home = path.join(root, 'team-repo');
-    const providerDir = path.join(home, 'specs', 'style');
-    const consumerDir = path.join(home, 'specs', 'app');
-    writeConfig(providerDir, {
-      name: 'Style',
-      projectType: 'writing-style',
-      skill: { name: 'house-style', description: 'The house writing style.' },
-    });
-    writeConfig(consumerDir, { name: 'App', writingStyle: 'house-style', skill: { uses: ['house-style'] } });
-    put(
-      path.join(home, '.claude4spec', 'workspace.json'),
-      JSON.stringify({ projects: [{ id: 'style', path: 'specs/style', projectType: 'writing-style' }, { id: 'app', path: 'specs/app' }], plugins: [] }, null, 2),
-    );
-
-    // The CLI, server-free: register the home, then confirm the name.
-    let stdout = '';
-    const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-      stdout += String(chunk);
-      return true;
-    });
-    try {
-      await runRegisterHome(parseArgs(['register-home', '--cwd', home, '--port', '4711']));
-      stdout = '';
-      // 2.1.112: no --port — the home workspace is found from --cwd itself.
-      await runConfirmSkillUses(parseArgs(['confirm-skill-uses', 'house-style', '--cwd', consumerDir]));
-    } finally {
-      write.mockRestore();
-    }
-    const confirmedByCli = JSON.parse(stdout) as { workspace: string; projectId: string; confirmedSkillUses: string[] };
-    expect(confirmedByCli).toMatchObject({ projectId: 'app', confirmedSkillUses: ['house-style'] });
-
-    // The server starts: a fresh registry reader, the project context's own wiring of the source.
-    const wsRegistry = new WorkspaceRegistry();
-    const workspaceProjects = () => wsRegistry.getWorkspace(confirmedByCli.workspace)?.projects ?? [];
-    expect(workspaceProjects().find((p) => p.id === 'app')?.confirmedSkillUses).toEqual(['house-style']);
-    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
-    registry.registerSource(
-      new ProjectExposedSkillSource(
-        'app',
-        workspaceExposedSkillAccess({
-          consumerId: 'app',
-          readOwnSkill: () => normalizeSkillConfig(readConfig(consumerDir)),
-          readWorkspaceProjects: workspaceProjects,
-          readProvider: async () => pkg('# House style\n'),
-        }),
-      ),
-    );
-    // The start check passes with no warning: the style resolves.
-    expect(checkWritingStyleAtStart(registry, 'house-style')).toEqual({ ok: true });
-    // The first thread: its prompt carries the provider's writing style.
-    const first = new SkillResolver(registry, consumerDir).resolveForContext('chat', { writingStyle: readConfig(consumerDir).writingStyle ?? null });
-    expect(first.writingStyle).toEqual({ slug: 'house-style', title: 'house-style' });
-    expect(prompt({ writingStyleSkill: first.writingStyle })).toContain('<project_writing_skill');
   });
 });
 

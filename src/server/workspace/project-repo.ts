@@ -13,7 +13,7 @@ import { isInsideWorktree } from '../services/git.js';
  *
  * Met on every registration path: `POST /api/workspace/projects` (both the
  * new-project and the existing-directory path, and so the create-project page)
- * and `c4s trust-plugins` / `c4s confirm-skill-uses` (step 3 of their `logic`,
+ * and `c4s trust-plugins` (step 3 of its `logic`,
  * the on-demand registration in a registry workspace).
  *
  * 2.1.112 (M31 `p0iwgg4o`): the repair the refusal names depends on the

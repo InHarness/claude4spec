@@ -52,10 +52,9 @@ import type { HomeProjectTrust, ProjectRecord, StoredWorkspaceRecord } from './t
  * done, in reverse order. Nothing is committed.
  *
  * Consents (`44viw74p`): the project changes its path and moves into an entry
- * with a home, so all three — `trustProjectPlugins`, the confirmed skill uses
- * and the confirmed spec projects — are void: the unpinned registry records
- * take theirs with them, and a consent a pre-existing entry of this home kept
- * for the `id` is dropped.
+ * with a home, so its plugin consent (`trustProjectPlugins`) is void: the
+ * unpinned registry records take theirs with them, and a consent a pre-existing
+ * entry of this home kept for the `id` is dropped.
  *
  * Not a nesting (`c79b10cv`): the operation never runs the `PROJECT_NESTED`
  * test — the project goes to `<root>/<id>/` while its old record under the root

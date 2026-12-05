@@ -25,10 +25,13 @@ import { configPath, normalizeSkillConfig, readConfig, writeConfig } from '../co
 import { configRouter } from '../routes/config.js';
 import { STATIC_FIELD_REGISTRY } from '../settings/registry.js';
 import { projectCapabilitySet } from '../project-types/capabilities.js';
-import type { ProjectRecord } from '../workspace/types.js';
 import { buildSystemPrompt } from './chat-context.js';
 import { exposedScopeOf, listExposedProjectRows, listExposedProjects } from './exposed-projects.js';
-import { ProjectExposedSkillSource, workspaceExposedSkillAccess } from './project-exposed-skills.js';
+import {
+  ProjectExposedSkillSource,
+  workspaceExposedSkillAccess,
+  type WorkspaceProjectTrustRef,
+} from './project-exposed-skills.js';
 import { SkillRegistry, SkillResolver } from './skill-registry.js';
 
 const tmpDirs: string[] = [];
@@ -61,7 +64,7 @@ function workspace() {
   writeConfig(cwds.team, { name: 'Team', projectType: 'skill', skill: { name: 'team-skill', description: 'How the team works.' } });
   writeConfig(cwds.odd, { name: 'Odd', projectType: 'future-type', skill: { name: 'odd-skill', description: 'From a newer version.' } });
   writeConfig(cwds.spec, { name: 'Spec', skill: { name: 'spec-skill', description: 'Copied by hand.' } });
-  const projects: ProjectRecord[] = [
+  const projects: WorkspaceProjectTrustRef[] = [
     { id: 'app', cwd: cwds.app, confirmedSkillUses: ['house-style', 'team-skill', 'odd-skill', 'spec-skill'] },
     { id: 'style', cwd: cwds.style, projectType: 'writing-style' },
     { id: 'team', cwd: cwds.team, projectType: 'skill' },
@@ -185,7 +188,7 @@ describe('a Writing Style project cannot select the style it exposes itself (M15
       skill: { name: 'house-style', description: 'The house writing style.', uses: ['house-style'] },
     });
     writeConfig(appCwd, { name: 'App', skill: { uses: ['house-style'] } });
-    const projects: ProjectRecord[] = [
+    const projects: WorkspaceProjectTrustRef[] = [
       { id: 'style', cwd: styleCwd, projectType: 'writing-style', confirmedSkillUses: ['house-style'] },
       { id: 'app', cwd: appCwd, confirmedSkillUses: ['house-style'] },
     ];

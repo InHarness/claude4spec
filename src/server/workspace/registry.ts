@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { invalidProjectIds, mintProjectId, ProjectIdSyntaxError } from './project-id.js';
-import { invalidSkillNames, SkillNameSyntaxError } from '../services/skill-name.js';
-import { readPeerConfigSummary, readPeerSkillConfig } from './peer-config.js';
+import { mintProjectId } from './project-id.js';
+import { readPeerConfigSummary } from './peer-config.js';
 import {
   isMigrationPendingFor,
   planRegistryMigration,
@@ -33,7 +32,6 @@ import {
   type WorkspaceFile,
 } from './home-workspace.js';
 import type {
-  ConfirmedSpecProject,
   HomeProjectTrust,
   ProjectRecord,
   StoredWorkspaceRecord,
@@ -237,37 +235,10 @@ export interface RegisterHomeResult {
 }
 
 /**
- * `setSkillUsesConfirmation`: the list now stored (deduplicated, in the order
- * given) and, separately, the names of it that the project's `skill.uses` does
- * not carry — accepted all the same (M31 `naxqsfra`).
- */
-export interface SkillUsesConfirmationResult {
-  workspace: string;
-  projectId: string;
-  cwd: string;
-  confirmedSkillUses: string[];
-  notInSkillUses: string[];
-}
-
-/**
- * 2.1.95 (M31 `m87ebqar`): the outcome of `setSpecProjectsConfirmation` — the
- * pairs now stored, the ids of them confirmed by the consent rule (the stored
- * path equals the spec project's current path in the workspace view, M64
- * `2okosg8t`), and, apart, the ids not written: from `confirm` without a project
- * in the workspace, from `keep` without a stored pair.
- */
-export interface SpecProjectsConfirmationResult {
-  workspace: string;
-  projectId: string;
-  confirmedSpecProjects: ConfirmedSpecProject[];
-  confirmed: string[];
-  ignored: string[];
-}
-
-/**
- * A machine-local consent of one project changed (`setProjectTrust`,
- * `setSkillUsesConfirmation`). The server process subscribes and invalidates
- * the project's context (M31 `m31ctx001`); a CLI process has no listener.
+ * A machine-local consent of one project changed (`setProjectTrust`; 2.1.116:
+ * the confirmation writes are gone from the registry). The server process
+ * subscribes and invalidates the project's context (M31 `m31ctx001`); a CLI
+ * process has no listener.
  */
 export type ProjectConsentListener = (ws: Pick<WorkspaceRecord, 'name' | 'home'>, projectId: string) => void;
 
@@ -947,141 +918,45 @@ export class WorkspaceRegistry {
    * rebuild so the overlay (un)loads without a process restart.
    */
   setProjectTrust(ws: WorkspaceRecord, id: string, value: boolean): void {
-    // Nothing written (unknown id, entry gone) → nothing invalidated, as in
-    // `setSkillUsesConfirmation`.
+    // Nothing written (unknown id, entry gone) → nothing invalidated.
     if (this.setTrustFlag(ws, id, 'trustProjectPlugins', value)) this.emitConsentChanged(ws, id);
   }
 
   /**
-   * 2.1.67 (M31 `naxqsfra`, `44viw74p`): write the project's confirmed
-   * skill-attachment names (`confirmedSkillUses`) — same key, lock and relative
-   * path as `setProjectTrust`, never into the repo or `workspace.json`.
-   *
-   * - The list REPLACES the stored one whole (deduplicated, in the order given;
-   *   `[]` clears it).
-   * - Names the project's `skill.uses` does not carry are accepted and returned
-   *   apart (`notInSkillUses`): a confirmation is not a validation of the config.
-   * - In the server process the call invalidates the project's context
-   *   (`m31ctx001`, through the consent listener).
-   *
-   * - 2.1.69: a project outside the workspace — nothing is written, the context
-   *   is not invalidated, and the result is none (`null`). The CLI resolves the
-   *   project from `--cwd` before it calls, so its refusals do not change.
-   * - 2.1.69: every name is validated against the `skill.name` syntax (M52
-   *   `wqvq1esb`); one name outside it refuses the whole write with
-   *   {@link SkillNameSyntaxError} before anything reaches the registry — each
-   *   channel reports it with its own bad-argument code.
+   * 2.1.116 (M31 `44viw74p`, record `trust-import`): grant the plugin consent
+   * to several projects of a workspace with a home in ONE write of the registry
+   * under its advisory lock — the consent the trust prompt gives
+   * (`setProjectTrust(…, true)`): keyed `(home, project-id)` with the project's
+   * relative path in canonical form; a record left from another path is
+   * replaced, not merged. The caller has already checked each path against
+   * `workspace.json`. Pairs that change nothing write nothing, so a repeated
+   * import leaves the registry file as it was. Returns the ids whose consent
+   * changed; a gone entry is refused (`WorkspaceEntryGoneError`), nothing written.
    */
-  setSkillUsesConfirmation(ws: WorkspaceRecord, id: string, names: readonly string[]): SkillUsesConfirmationResult | null {
-    const bad = invalidSkillNames(names);
-    if (bad.length > 0) throw new SkillNameSyntaxError(bad);
-    const project = ws.projects.find((p) => p.id === id) ?? this.getProject(ws, id);
-    if (!project) return null;
-    const confirmed = [...new Set(names)];
-    if (!this.setTrustFlag(ws, id, 'confirmedSkillUses', confirmed)) return null;
-    const uses = new Set(readPeerSkillConfig(project.cwd)?.uses ?? []);
-    this.emitConsentChanged(ws, id);
-    return {
-      workspace: ws.name,
-      projectId: id,
-      cwd: project.cwd,
-      confirmedSkillUses: confirmed,
-      notInSkillUses: confirmed.filter((n) => !uses.has(n)),
-    };
-  }
-
-  /**
-   * 2.1.95 (M31 `m87ebqar`, `44viw74p`; M64 `2okosg8t`): write the code
-   * project's confirmed specification projects (`confirmedSpecProjects`, pairs
-   * `{ id, path }`) — same key and lock as `setProjectTrust`: the `ProjectRecord`
-   * of a registry workspace, the entry's `projectTrust[id]` (with the code
-   * project's relative path) of a workspace with a home; never `workspace.json`.
-   *
-   * - An id of `confirm` gets a pair with the spec project's CURRENT path in the
-   *   workspace view (the canonical relative path with a home, the record's
-   *   `cwd` without one); one with no project in the workspace is not written
-   *   and comes back in `ignored`.
-   * - An id of `keep` keeps its stored pair, the path unchanged — a stale path
-   *   is not moved onto the current one; one without a stored pair is not
-   *   written and comes back in `ignored`. An id in both lists counts as `confirm`.
-   * - Pairs whose id is in neither list are dropped.
-   * - The call does NOT invalidate the project's context: nothing built into
-   *   the context reads this field (unlike `setSkillUsesConfirmation`).
-   *
-   * - A code project outside the workspace: nothing is written, the result is
-   *   none (`null`).
-   * - Every id is validated against the project-id syntax (`fzno8pd4`); one id
-   *   outside it refuses the whole write with {@link ProjectIdSyntaxError}
-   *   before anything reaches the registry.
-   */
-  setSpecProjectsConfirmation(
-    ws: WorkspaceRecord,
-    id: string,
-    keep: readonly string[],
-    confirm: readonly string[],
-  ): SpecProjectsConfirmationResult | null {
-    const bad = invalidProjectIds([...keep, ...confirm]);
-    if (bad.length > 0) throw new ProjectIdSyntaxError(bad);
-    const homeView = ws.home !== undefined ? this.homeFile(ws.home) : undefined;
-    return this.withLock((data) => {
-      const target = data.workspaces.find((w) => w.name === ws.name);
-      if (!target) return null;
-      let stored: readonly ConfirmedSpecProject[];
-      let currentPathOf: (specId: string) => string | undefined;
-      let write: (pairs: ConfirmedSpecProject[]) => void;
-      if (target.home === undefined) {
-        const record = target.projects?.find((x) => x.id === id);
-        if (!record) return null;
-        stored = record.confirmedSpecProjects ?? [];
-        currentPathOf = (specId) => target.projects?.find((x) => x.id === specId)?.cwd;
-        write = (pairs) => {
-          record.confirmedSpecProjects = pairs;
-        };
-      } else {
-        const codePath = homeView?.projects.find((p) => p.id === id)?.path;
-        if (!homeView || codePath === undefined) return null;
-        const canonical = canonicalProjectPath(codePath);
-        const current = target.projectTrust?.[id];
-        // A record left from another path of the code project is voided (M31
-        // `44viw74p`): none of its consents carries over.
+  grantProjectPluginTrust(
+    ws: Pick<WorkspaceRecord, 'name' | 'home'>,
+    pairs: ReadonlyArray<{ projectId: string; path: string }>,
+  ): string[] {
+    if (ws.home === undefined) throw new Error(`workspace "${ws.name}" has no home directory`);
+    if (pairs.length === 0) return [];
+    const changed = this.withLock((data) => {
+      const target = data.workspaces.find((w) => isStoredEntryOf(w, ws));
+      if (!target) throw new WorkspaceEntryGoneError(ws.name, this.file);
+      const ids: string[] = [];
+      for (const pair of pairs) {
+        const canonical = canonicalProjectPath(pair.path);
+        const current = target.projectTrust?.[pair.projectId];
+        if (current && current.path === canonical && current.trustProjectPlugins === true) continue;
+        const trust = (target.projectTrust ??= {});
         const base: HomeProjectTrust =
           current && sameProjectPath(current.path, canonical) ? current : { path: canonical };
-        stored = base.confirmedSpecProjects ?? [];
-        currentPathOf = (specId) => {
-          const rel = homeView.projects.find((p) => p.id === specId)?.path;
-          return rel === undefined ? undefined : canonicalProjectPath(rel);
-        };
-        write = (pairs) => {
-          (target.projectTrust ??= {})[id] = { ...base, path: canonical, confirmedSpecProjects: pairs };
-        };
+        trust[pair.projectId] = { ...base, path: canonical, trustProjectPlugins: true };
+        ids.push(pair.projectId);
       }
-
-      const confirmSet = new Set(confirm);
-      const pairs: ConfirmedSpecProject[] = [];
-      const ignored: string[] = [];
-      const seen = new Set<string>();
-      for (const specId of [...keep, ...confirm]) {
-        if (seen.has(specId)) continue;
-        seen.add(specId);
-        if (confirmSet.has(specId)) {
-          const currentPath = currentPathOf(specId);
-          if (currentPath === undefined) ignored.push(specId);
-          else pairs.push({ id: specId, path: currentPath });
-        } else {
-          const kept = stored.find((p) => p.id === specId);
-          if (kept) pairs.push({ id: kept.id, path: kept.path });
-          else ignored.push(specId);
-        }
-      }
-      write(pairs);
-      const confirmed = pairs
-        .filter((p) => {
-          const currentPath = currentPathOf(p.id);
-          return currentPath !== undefined && sameProjectPath(p.path, currentPath);
-        })
-        .map((p) => p.id);
-      return { workspace: ws.name, projectId: id, confirmedSpecProjects: pairs, confirmed, ignored };
+      return ids;
     });
+    for (const id of changed) this.emitConsentChanged(ws, id);
+    return changed;
   }
 
   /**
@@ -1137,12 +1012,11 @@ export class WorkspaceRegistry {
    * field on the `ProjectRecord`. Workspace with a home (M31 `44viw74p`): the
    * entry's `projectTrust[id]`, stored together with the project's relative
    * path in the view; a record left from another path is replaced, not merged,
-   * so no consent given for other code survives the move — the plugin consent
-   * and the confirmed skill attachments alike. A fresh read-modify-write of the
+   * so no consent given for other code survives the move. A fresh read-modify-write of the
    * whole registry file under its lock (`zovs1ohc`). `false` = nothing written
    * (no such entry or project).
    */
-  private setTrustFlag<K extends 'trustProjectPlugins' | 'trustSpecSkillHooks' | 'confirmedSkillUses'>(
+  private setTrustFlag<K extends 'trustProjectPlugins' | 'trustSpecSkillHooks'>(
     ws: WorkspaceRecord,
     id: string,
     key: K,
@@ -1370,10 +1244,6 @@ export class WorkspaceRegistry {
         if (trust && sameProjectPath(trust.path, p.path)) {
           if (trust.trustProjectPlugins !== undefined) record.trustProjectPlugins = trust.trustProjectPlugins;
           if (trust.trustSpecSkillHooks !== undefined) record.trustSpecSkillHooks = trust.trustSpecSkillHooks;
-          if (trust.confirmedSkillUses !== undefined) record.confirmedSkillUses = [...trust.confirmedSkillUses];
-          if (trust.confirmedSpecProjects !== undefined) {
-            record.confirmedSpecProjects = trust.confirmedSpecProjects.map((c) => ({ id: c.id, path: c.path }));
-          }
         }
         return record;
       }),

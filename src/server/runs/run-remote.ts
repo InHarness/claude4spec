@@ -1175,8 +1175,13 @@ export function runPlansFromService(plans: {
  * The local consent of one project as `run_remote` reads it (M31 `44viw74p`):
  * the registry entry's `projectTrust[id]` as stored — with the path it was
  * given for, never folded by the view. `null` = no consent on this machine.
+ * 2.1.116 (M31 `44viw74p`): the registry no longer writes `confirmedSkillUses`;
+ * a value an older release left in the stored record is still passed on.
  */
-export function runLocalConsentOf(projectTrust: Record<string, HomeProjectTrust> | undefined, projectId: string): RunLocalConsent | null {
+export function runLocalConsentOf(
+  projectTrust: Record<string, HomeProjectTrust & { confirmedSkillUses?: string[] }> | undefined,
+  projectId: string,
+): RunLocalConsent | null {
   const t = projectTrust && Object.hasOwn(projectTrust, projectId) ? projectTrust[projectId] : undefined;
   if (!t || typeof t.path !== 'string') return null;
   return {

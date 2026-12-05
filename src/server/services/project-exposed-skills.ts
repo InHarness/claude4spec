@@ -230,7 +230,7 @@ export class ProjectExposedSkillSource implements SkillSourceRegistration {
       }
       if (r.status === 'unconfirmed') {
         this.warnOnce(
-          `[skill] skill.uses "${r.name}": ${UNCONFIRMED_DETAIL} — confirm it in Settings → Skills or with c4s confirm-skill-uses`,
+          `[skill] skill.uses "${r.name}": ${UNCONFIRMED_DETAIL} — confirm it in Settings → Skills`,
         );
         continue;
       }

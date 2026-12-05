@@ -10,7 +10,7 @@ import type { CliCommandContribution } from '../registry.js';
  * 2.1.67 (M31 `m31cli01`, record `register-home`, mode `registry-write`):
  * register an EXISTING workspace home in the global registry (`$C4S_HOME`
  * honoured), server-free — the first step of building the registry in an empty
- * `HOME` (`register-home` → `trust-plugins` → `confirm-skill-uses`).
+ * `HOME` (`register-home` → `trust-plugins`).
  *
  *   c4s register-home --cwd /workspace/home
  *   c4s register-home --cwd <dir> --port 4600 [--workspace <name>]

@@ -460,7 +460,7 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
     },
   );
   // M31 `m31ctx001` (2.1.67): a machine-local consent written in THIS process —
-  // `setProjectTrust` or `setSkillUsesConfirmation` — invalidates the project's
+  // `setProjectTrust` — invalidates the project's
   // context. A write from a CLI process (another registry instance) does not.
   const offConsentChanged = invalidateOnConsentChange(registry, workspace, cache);
 

@@ -53,55 +53,24 @@ export interface ProjectRecord {
    * on the `#skills` settings card.
    */
   trustSpecSkillHooks?: boolean;
-  /**
-   * 2.1.67 (M31 `44viw74p`, `naxqsfra`): the skill-attachment names this
-   * machine confirmed for the project (`confirmedSkillUses`) — machine-local,
-   * never committed, written whole by `setSkillUsesConfirmation`. Its meaning
-   * (which attachment resolves) belongs to M52 `ybbal0vf`. Absent = nothing
-   * confirmed. On a workspace with a home it is voided by a change of the
-   * project's path, like `trustProjectPlugins`.
-   */
-  confirmedSkillUses?: string[];
-  /**
-   * 2.1.95 (M31 `44viw74p`, `m87ebqar`; M64 `2okosg8t`): the specification
-   * projects this machine confirmed for this code project — `{ id, path }`
-   * pairs, machine-local, never committed, written by
-   * `setSpecProjectsConfirmation`. Its meaning (which spec project the agent may
-   * read) belongs to M64. Absent = nothing confirmed. On a workspace with a home
-   * it is voided by a change of the code project's path, like
-   * `trustProjectPlugins`.
-   */
-  confirmedSpecProjects?: ConfirmedSpecProject[];
-}
-
-/**
- * 2.1.95 (M64 `2okosg8t`): one confirmed specification project — its `id` and
- * the path the spec project had in the workspace view when it was confirmed:
- * the canonical relative path in a workspace with a home, the record's `cwd` in
- * a registry workspace. The consent holds only while that path equals the spec
- * project's current one.
- */
-export interface ConfirmedSpecProject {
-  id: string;
-  path: string;
+  // 2.1.116 (M31 `44viw74p`): the registry no longer stores the confirmations of
+  // skill attachments (`confirmedSkillUses`) nor of specification projects
+  // (`confirmedSpecProjects`). A registry file written by an older release may
+  // still carry them; the entry-write guarantee (`zovs1ohc`) keeps them as
+  // unknown fields and nothing reads them.
 }
 
 /**
  * 2.1.58 (M31 `44viw74p`): machine-local trust of one project of a home
  * workspace, kept in the registry entry (keyed `(home, project-id)` — the entry
  * carries the home) together with the project's relative path at the time the
- * consent was given: the plugin consent and (2.1.67) the confirmed skill
- * attachments. A view path that no longer matches voids every consent here:
- * the project reads as undecided until consent is given again.
+ * consent was given: the plugin consent. A view path that no longer matches
+ * voids it: the project reads as undecided until consent is given again.
  */
 export interface HomeProjectTrust {
   path: string;
   trustProjectPlugins?: boolean;
   trustSpecSkillHooks?: boolean;
-  /** 2.1.67 (M31 `44viw74p`): the confirmed skill-attachment names, see `ProjectRecord`. */
-  confirmedSkillUses?: string[];
-  /** 2.1.95 (M31 `44viw74p`, M64 `2okosg8t`): the confirmed spec projects, see `ProjectRecord`. */
-  confirmedSpecProjects?: ConfirmedSpecProject[];
 }
 
 /**
