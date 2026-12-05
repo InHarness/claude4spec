@@ -719,7 +719,11 @@ async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise
         const pathspecFile = path.join(scratch, 'pathspec');
         fs.writeFileSync(pathspecFile, files.join('\0'));
         const fromFile = [`--pathspec-from-file=${pathspecFile}`, '--pathspec-file-nul'];
-        await run(['--literal-pathspecs', 'add', '-A', ...fromFile], scratchEnv);
+        // `-f`: a TRACKED file matching .gitignore is still tracked, and naming it
+        // makes `add` refuse without it. The list holds no untracked ignored file
+        // (`--exclude-standard` above) and the pathspecs are literal, so nothing
+        // beyond the list is added.
+        await run(['--literal-pathspecs', 'add', '-A', '-f', ...fromFile], scratchEnv);
         const tree = (await run(['write-tree'], scratchEnv)).stdout.trim();
         if (parent) {
           const parentTree = (await run(['rev-parse', `${parent}^{tree}`])).stdout.trim();

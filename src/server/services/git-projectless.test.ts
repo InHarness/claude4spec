@@ -419,6 +419,22 @@ describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
     expect((await git(['diff', '--cached', '--name-only'], repo)).trim()).toBe('');
   }, 60_000);
 
+  it('the whole tree (`.`) commits a change in a tracked file under an ignored directory, but no untracked file there', async () => {
+    const { repo } = await committedRepo();
+    write(path.join(repo, 'dist', 'a.js'), 'v1\n');
+    await git(['add', 'dist/a.js'], repo);
+    await git(['commit', '--quiet', '-m', 'tracked dist'], repo);
+    write(path.join(repo, '.gitignore'), '*.log\ndist/\n');
+    write(path.join(repo, 'dist', 'a.js'), 'v2\n');
+    write(path.join(repo, 'dist', 'new.js'), 'untracked\n');
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+
+    const result = await projectlessGit.commitPaths(repo, opts(['.']));
+    expect(result.status).toBe('committed');
+    const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], repo)).trim().split('\n').sort();
+    expect(changed).toEqual(['.gitignore', 'dist/a.js', 'plans/plan.md']);
+  });
+
   it('a path climbing out of the root is `error`, nothing committed', async () => {
     const { repo, head } = await committedRepo();
     const result = await projectlessGit.commitPaths(repo, opts(['../elsewhere']));
