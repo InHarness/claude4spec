@@ -3,7 +3,9 @@
  * code: the declaration of the workflow `plan-execution`, executed by the M66
  * engine and registered in its registry (`../workflows/registry.ts`).
  *
- *  - **Workflow** (`bvz0j1vx`): input — a plan of the current project; commits
+ *  - **Workflow** (`bvz0j1vx`): input — artifact kind `plan`, the current
+ *    project, the plan's file named by its path relative to the plans
+ *    directory (2.1.116, `PLAN_INPUT_FILE`); commits
  *    in the specification repository; the run id is the plan's file name
  *    without its extension (the engine adds `-2`, `-3` for a further run).
  *  - **Start refusals** (`exxy64z6`): `404 PLAN_NOT_FOUND`, `409 PLAN_ALREADY_APPLIED`
@@ -51,6 +53,7 @@ import type {
 } from '../workflows/declaration.js';
 import { fileAtHead, repoRelative } from '../workflows/run-git.js';
 import {
+  PLAN_INPUT_FILE,
   PLAN_INPUT_KIND,
   appliedOf,
   inputPlanAbs,
@@ -322,7 +325,7 @@ const MARK_PLAN_APPLIED: WorkflowCloseAction = {
 export const PLAN_EXECUTION_WORKFLOW: WorkflowDeclaration = {
   workflow: {
     name: PLAN_EXECUTION_WORKFLOW_NAME,
-    input: { kind: PLAN_INPUT_KIND, project: 'current' },
+    input: { kind: PLAN_INPUT_KIND, project: 'current', file: PLAN_INPUT_FILE },
     commitRepository: 'spec',
     runId: planExecutionRunId,
   },
@@ -359,7 +362,8 @@ export const PLAN_EXECUTION_WORKFLOW: WorkflowDeclaration = {
     },
     actions: [MARK_PLAN_APPLIED],
   },
-  // `jak Wynik (L21)`: the executors' `decisions[]` go to `decisions`, their `outOfScope[]` to `conflicts`.
+  // `Raport` (M63 `ik7aq89c`, 2.1.116): the executors' `decisions[]` of every stage go to `decisions`,
+  // their `outOfScope[]` to `conflicts`; the person's answers go to neither.
   report: {
     kind: 'own',
     decisions: (file) => reportDecisions(file.steps),

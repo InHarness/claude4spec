@@ -19,7 +19,13 @@ import { CATALOG } from '../../../server/operations/catalog.js';
 import { registerCoreOperations } from '../../../server/operations/core-operations.js';
 import { __resetDelegateTargets } from '../delegate.js';
 import { validateCommandContributions } from '../registry.js';
-import { RUN_WORKFLOW_ARGS_CONFLICT, runRunWorkflow, runWorkflowCommand, runWorkflowRequest } from './run-workflow.js';
+import {
+  RUN_WORKFLOW_ARGS_CONFLICT,
+  runRunWorkflow,
+  runWorkflowCommand,
+  runWorkflowRequest,
+  writeRunWorkflowFailure,
+} from './run-workflow.js';
 import { runStopWorkflow, stopWorkflowCommand } from './stop-workflow.js';
 
 const CONFIG = {
@@ -46,6 +52,8 @@ describe('c4s run-workflow / stop-workflow', () => {
   let details: unknown[];
   /** The answer of `POST /workflow-runs/:id/stop`. */
   let stopReply: { status: number; body: unknown };
+  /** Called on every `GET /workflow-runs/:id`, before it is answered. */
+  let onDetailRead: (() => void) | null;
 
   beforeEach(async () => {
     registryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-wf-registry-'));
@@ -58,6 +66,7 @@ describe('c4s run-workflow / stop-workflow', () => {
     reply = { data: { id: 'silnik-workflow', threadId: 'wf-thread-1', state: 'running' } };
     details = [{ state: 'running', threadId: 'wf-thread-1' }];
     stopReply = { status: 200, body: { data: { id: 'silnik-workflow', state: 'running' } } };
+    onDetailRead = null;
     server = http.createServer((req, res) => {
       const url = req.url ?? '';
       res.setHeader('content-type', 'application/json');
@@ -71,6 +80,7 @@ describe('c4s run-workflow / stop-workflow', () => {
           return res.end(JSON.stringify(stopReply.body));
         }
         if (req.method === 'GET' && /\/workflow-runs\/[^/]+$/.test(url)) {
+          onDetailRead?.();
           res.statusCode = 200;
           const next = details.length > 1 ? details.shift() : details[0];
           return res.end(JSON.stringify({ data: next }));
@@ -157,7 +167,7 @@ describe('c4s run-workflow / stop-workflow', () => {
         ['--resume', 'r', '--new'],
         ['flow', 'p.md', '--answer', 'yes'],
         ['--answer', 'yes'],
-        ['flow', 'p.md', '--handoff', 'h.json'],
+        ['flow', 'p.md', '--handoff', path.join(projectDir, 'h.json')],
       ];
       for (const argv of cases) {
         const err = await runRunWorkflow(runArgs(...argv)).then(
@@ -211,15 +221,83 @@ describe('c4s run-workflow / stop-workflow', () => {
       const gets = seen.filter((r) => r.method === 'GET');
       expect(gets).toHaveLength(4);
       expect(gets.every((r) => r.url === `${runsUrl()}/silnik-workflow`)).toBe(true);
-      expect(printed()).toEqual(report);
-      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toEqual(report);
+      expect(printed()).toEqual({ ...report, id: 'silnik-workflow' });
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toEqual({ ...report, id: 'silnik-workflow' });
+    });
+
+    it('[ac:ac-raport-w-plik-po-c4s-run-workflow-naz] [section:6eai970x] the report in `<file>` of a run that started carries that run\'s `id`, right after `outcome`', async () => {
+      reply = { data: { id: 'silnik-workflow-2', threadId: 'wf-thread-2', state: 'running' } };
+      details = [{ state: 'waiting', report: { outcome: 'partial', summary: 'Waiting (gate) at step s1: Go on?', commits: [], decisions: [], conflicts: [] } }];
+      const handoff = path.join(projectDir, 'handoff-id.json');
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--new', '--wait', '--handoff', handoff), { pollMs: 1 });
+      const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+      expect(written.id).toBe('silnik-workflow-2');
+      expect(Object.keys(written).slice(0, 2)).toEqual(['outcome', 'id']);
+      expect(written).not.toHaveProperty('code');
+    });
+
+    it('[ac:ac-c4s-run-workflow-nazwa-artefakt-wait-2] [section:wkck84tf] `--wait --handoff <file>` that gets `SIGTERM` during the run stops it like stop_workflow and writes the `outcome: partial` report', async () => {
+      const partial = { outcome: 'partial', summary: 'Workflow run silnik-workflow was interrupted.', commits: [], decisions: [], conflicts: [] };
+      details = [{ state: 'running' }, { state: 'running' }, { state: 'interrupted', report: partial }];
+      const listeners = new Map<string, (signal: NodeJS.Signals) => void>();
+      const killed: string[] = [];
+      // The runner sends SIGTERM while the run is going on: at the first read of its state.
+      onDetailRead = () => {
+        onDetailRead = null;
+        listeners.get('SIGTERM')?.('SIGTERM');
+      };
+      const signals = {
+        on: (signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void) => {
+          listeners.set(signal, listener);
+        },
+        off: (signal: NodeJS.Signals) => listeners.delete(signal),
+        kill: (signal: NodeJS.Signals) => killed.push(signal),
+      };
+      const handoff = path.join(projectDir, 'handoff-sigterm.json');
+      await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--handoff', handoff), { pollMs: 1, signals });
+      // The signal became one stop of the run, sent once the run's id was known.
+      const stops = seen.filter((r) => r.method === 'POST' && r.url === `${runsUrl()}/silnik-workflow/stop`);
+      expect(stops).toHaveLength(1);
+      // The process was not ended: the command waited for the final report.
+      expect(killed).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toMatchObject({ outcome: 'partial', id: 'silnik-workflow' });
+      expect(printed()).toMatchObject({ outcome: 'partial' });
+      // The listeners are gone after the command.
+      expect(listeners.size).toBe(0);
+    });
+
+    it('[entity:run-workflow] a signal before the start answered gives a `failed` report without `id` (ABORTED); the run the start made is stopped', async () => {
+      const listeners = new Map<string, (signal: NodeJS.Signals) => void>();
+      const signals = {
+        on: (signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void) => {
+          listeners.set(signal, listener);
+          // The runner sends SIGTERM while the run is being ordered.
+          if (signal === 'SIGTERM') queueMicrotask(() => listener('SIGTERM'));
+        },
+        off: (signal: NodeJS.Signals) => listeners.delete(signal),
+      };
+      const handoff = path.join(projectDir, 'handoff-early-sigterm.json');
+      const err = await runRunWorkflow(runArgs('plan-execution', 'silnik-workflow.md', '--wait', '--handoff', handoff), { pollMs: 1, signals }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect((err as CliError).code).toBe('ABORTED');
+      const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+      expect(written).toMatchObject({ outcome: 'failed', code: 'ABORTED' });
+      expect(typeof written.message).toBe('string');
+      expect(written).not.toHaveProperty('id');
+      // The run is not waited for, and the stop of it was answered before the command ended.
+      expect(seen.filter((r) => r.method === 'GET')).toEqual([]);
+      expect(seen.filter((r) => r.method === 'POST' && r.url === `${runsUrl()}/silnik-workflow/stop`)).toHaveLength(1);
+      expect(stdout).toBe('');
+      expect(listeners.size).toBe(0);
     });
 
     it('[ac:ac-c4s-run-workflow-wait-konczy-sie-dopi] a run that stops in `waiting` ends the wait with the report the server gives for it', async () => {
       const report = { outcome: 'partial', summary: 'Waiting for an answer.', commits: [], decisions: [], conflicts: ['q?'] };
       details = [{ state: 'running' }, { state: 'waiting', report }];
       await runRunWorkflow(runArgs('--resume', 'silnik-workflow', '--wait'), { pollMs: 1 });
-      expect(printed()).toEqual(report);
+      expect(printed()).toEqual({ ...report, id: 'silnik-workflow' });
     });
 
     it('[entity:run-workflow] [ac:ac-odmowa-startu-przebiegu-daje-raport-z] a refused start with --wait --handoff writes a `failed` report and ends with the refusal', async () => {
@@ -234,6 +312,63 @@ describe('c4s run-workflow / stop-workflow', () => {
       const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
       expect(written.outcome).toBe('failed');
       expect(String(written.summary)).toContain('WORKFLOW_RUNNING');
+    });
+
+    it('[ac:ac-c4s-run-workflow-nazwa-artefakt-wait] a start the route refuses writes `outcome: failed` with the refusal\'s code in `code` and its message in `message`, without `id`', async () => {
+      status = 422;
+      reply = { error: { code: 'WORKFLOW_NOT_FOUND', message: 'no workflow named flow' } };
+      const handoff = path.join(projectDir, 'handoff-refused.json');
+      const err = await runRunWorkflow(runArgs('flow', 'p.md', '--wait', '--handoff', handoff), { pollMs: 1 }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect((err as CliError).code).toBe('WORKFLOW_NOT_FOUND');
+      const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+      expect(written).toMatchObject({ outcome: 'failed', code: 'WORKFLOW_NOT_FOUND', message: (err as CliError).message, commits: [], decisions: [], conflicts: [] });
+      expect(written).not.toHaveProperty('id');
+    });
+
+    it('[entity:run-workflow] a refused resume of a run that exists names the run: `id` with `code` and `message`', async () => {
+      status = 422;
+      reply = { error: { code: 'ANSWER_REQUIRED', message: 'the run waits for an answer' } };
+      const handoff = path.join(projectDir, 'handoff-resume-refused.json');
+      await runRunWorkflow(runArgs('--resume', 'silnik-workflow', '--wait', '--handoff', handoff), { pollMs: 1 }).catch(() => undefined);
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toMatchObject({ outcome: 'failed', id: 'silnik-workflow', code: 'ANSWER_REQUIRED' });
+    });
+
+    it('[ac:ac-c4s-run-workflow-resume-id-artefakt-w] `--resume <id> <artefakt> --wait --handoff <file>` writes `outcome: failed` with `code: RUN_WORKFLOW_ARGS_CONFLICT`, before the server is addressed', async () => {
+      const handoff = path.join(projectDir, 'handoff-conflict.json');
+      const err = await runRunWorkflow(runArgs('--resume', 'silnik-workflow', 'p.md', '--wait', '--handoff', handoff), { pollMs: 1 }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect((err as CliError).code).toBe(RUN_WORKFLOW_ARGS_CONFLICT);
+      const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+      expect(written).toMatchObject({ outcome: 'failed', code: RUN_WORKFLOW_ARGS_CONFLICT, message: (err as CliError).message });
+      expect(seen).toEqual([]);
+    });
+
+    it('[entity:run-workflow] an error of the dispatcher (no server listening) writes a `failed` report with its code before the command ends', async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      const handoff = path.join(projectDir, 'handoff-no-server.json');
+      const err = await runRunWorkflow(runArgs('flow', 'p.md', '--wait', '--handoff', handoff), { pollMs: 1 }).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(err).toBeInstanceOf(CliError);
+      const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+      expect(written).toMatchObject({ outcome: 'failed', code: (err as CliError).code, message: (err as CliError).message });
+    });
+
+    it('[entity:run-workflow] a refusal the dispatcher raises before the handler writes the report when --handoff is readable, and nothing when it is not', () => {
+      const handoff = path.join(projectDir, 'handoff-dispatch.json');
+      const refusal = new CliError('INVALID_ARGS', 'run-workflow: unknown flag --follow');
+      writeRunWorkflowFailure(runArgs('flow', 'p.md', '--wait', '--handoff', handoff, '--follow'), refusal);
+      expect(JSON.parse(fs.readFileSync(handoff, 'utf8'))).toMatchObject({ outcome: 'failed', code: 'INVALID_ARGS', message: refusal.message });
+      expect(runWorkflowCommand.onDispatchError).toBe(writeRunWorkflowFailure);
+
+      // `--handoff` without a value: the path cannot be read, so no report is written anywhere.
+      expect(() => writeRunWorkflowFailure(runArgs('flow', 'p.md', '--wait', '--handoff'), refusal)).not.toThrow();
     });
 
     it('[entity:run-workflow] `run-workflow plan-execution`: the workflow\'s own refusals (404 PLAN_NOT_FOUND, 409 PLAN_ALREADY_APPLIED) pass through under their own code; with --wait --handoff they write a `failed` report', async () => {

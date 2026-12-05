@@ -385,9 +385,13 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     --wait it prints { id, state, threadId } (POST /api/workflow-runs
                                     answers 202 before the loop's first step). --wait polls
                                     GET /api/workflow-runs/:id until the state is not running and
-                                    prints the final report { outcome, summary, decisions, conflicts,
-                                    commits }; no turn wait limit bounds it. --handoff writes the
-                                    report to <file> in the runner's handoff format. No name without
+                                    prints the final report { outcome, id, summary, decisions,
+                                    conflicts, commits }; no turn wait limit bounds it. --handoff
+                                    writes the report to <file> in the runner's format, always: any
+                                    error once --handoff is read writes outcome failed with code and
+                                    message (id when the run exists). SIGTERM/SIGINT during --wait
+                                    stops the run (report partial); before the start answered,
+                                    failed without id (ABORTED). No name without
                                     --resume; a name without its artifact; a name, artifact, --input-project or --new with --resume;
                                     --answer without --resume; --handoff without --wait
                                     → RUN_WORKFLOW_ARGS_CONFLICT
@@ -505,19 +509,26 @@ async function main(): Promise<void> {
   if (!command) {
     throw new CliError('UNKNOWN_COMMAND', `unknown command '${args.command}'`, 'run `c4s --help`');
   }
-  // 2.1.23 — unreadable argv is refused here, for every command, before it runs.
-  // 2.1.53 — and so is a flag the command does not have.
-  assertKnownFlags(args, command);
-  assertFlagValues(args);
-  // M11 `m11dserv` — the `home-write` branch: the shared --project/--workspace/
-  // --server selectors are refused here, and nothing is resolved and no server is
-  // health-checked on its behalf — the handler writes under the home its own flag
-  // names. Every other mode passes through to its handler unchanged.
-  assertExecutionModeSelectors(args, command);
-  // 2.1.116 (M11 `hy4dlema`, `euyb84yv`) — the global --wait-server: read once
-  // here and handed to every health-check this process runs; a refused
-  // connection is retried until a server listens or the limit passes.
-  setServerWaitSeconds(waitServerSeconds(args));
+  try {
+    // 2.1.23 — unreadable argv is refused here, for every command, before it runs.
+    // 2.1.53 — and so is a flag the command does not have.
+    assertKnownFlags(args, command);
+    assertFlagValues(args);
+    // M11 `m11dserv` — the `home-write` branch: the shared --project/--workspace/
+    // --server selectors are refused here, and nothing is resolved and no server is
+    // health-checked on its behalf — the handler writes under the home its own flag
+    // names. Every other mode passes through to its handler unchanged.
+    assertExecutionModeSelectors(args, command);
+    // 2.1.116 (M11 `hy4dlema`, `euyb84yv`) — the global --wait-server: read once
+    // here and handed to every health-check this process runs; a refused
+    // connection is retried until a server listens or the limit passes.
+    setServerWaitSeconds(waitServerSeconds(args));
+  } catch (err) {
+    // 2.1.116 — the command hears of the dispatcher's refusal (`run-workflow
+    // --handoff` writes its `failed` report); the refusal itself is unchanged.
+    command.onDispatchError?.(args, err);
+    throw err;
+  }
   return command.handler(args);
 }
 

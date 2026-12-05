@@ -22,8 +22,9 @@ import path from 'node:path';
 import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread } from '../services/server-turn.js';
-import { STEP_PLAN, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
+import { STEP_PLAN, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
+import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile, writeWorkflowRunFile } from './run-file.js';
@@ -56,7 +57,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: { kind: 'as-l21' },
+  report: stepResultsReport,
   settingsFields: [],
 };
 
@@ -144,6 +145,20 @@ function commitCount(): number {
   return Number(gitIn('rev-list', '--count', 'HEAD').trim());
 }
 
+/**
+ * 2.1.116 (M66 `g7e2ozoz`): the newest commit is a commit `waiting` of the run —
+ * trailer `C4s-Step: waiting`, the run file alone — with `reason` in its file.
+ */
+function expectWaitingCommit(reason: string): void {
+  const message = gitIn('log', '-1', '--format=%B');
+  expect(message).toContain(`${TRAILER_WORKFLOW_RUN}: ${RUN_ID}`);
+  expect(message).toContain(`${TRAILER_STEP}: ${STEP_WAITING}`);
+  const files = gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean);
+  expect(files).toEqual([`${RUNS_DIR}/${RUN_ID}.json`]);
+  const committed = JSON.parse(gitIn('show', `HEAD:${RUNS_DIR}/${RUN_ID}.json`)) as { waiting: { reason: string } | null };
+  expect(committed.waiting?.reason).toBe(reason);
+}
+
 beforeEach(() => {
   resetLoopLocksForTests();
   codeRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-step-changes-'));
@@ -175,9 +190,10 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
     const count = commitCount();
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
-    // No commit was made.
-    expect(gitIn('rev-parse', 'HEAD').trim()).toBe(head);
-    expect(commitCount()).toBe(count);
+    // No step commit was made: only the commit `waiting` (2.1.116), with the run file alone.
+    expect(gitIn('rev-parse', 'HEAD~1').trim()).toBe(head);
+    expect(commitCount()).toBe(count + 1);
+    expectWaitingCommit('unclear-state');
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     // The gate set together with `committed` is gone: the run waits with `unclear-state`.
     expect(file.waiting?.reason).toBe('unclear-state');
@@ -193,7 +209,9 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
     const count = commitCount();
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'max-rounds' });
-    expect(commitCount()).toBe(count);
+    // Only the commit `waiting` (2.1.116).
+    expect(commitCount()).toBe(count + 1);
+    expectWaitingCommit('max-rounds');
     const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     expect(file.waiting?.reason).toBe('max-rounds');
     const s1 = file.steps[0] as { status: string; round: number };
@@ -242,7 +260,10 @@ describe('a resume of an interrupted run on the same machine (M66 surkms5e)', ()
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
     expect(turns).toBe(0);
-    expect(commitCount()).toBe(count);
+    // Only the commit `waiting` (2.1.116): the changes in the tree stay out of it.
+    expect(commitCount()).toBe(count + 1);
+    expectWaitingCommit('unclear-state');
+    expect(gitIn('status', '--porcelain', '--', 'src.ts').trim()).not.toBe('');
     let file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     expect(file.waiting).toMatchObject({ reason: 'unclear-state', at: { step: 's1' } });
     expect((file.steps[0] as { status: string }).status).toBe('assessing');
@@ -251,7 +272,7 @@ describe('a resume of an interrupted run on the same machine (M66 surkms5e)', ()
     const answered = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
     await expect(answered.run).resolves.toMatchObject({ state: 'interrupted' });
     expect(turns).toBe(1);
-    expect(commitCount()).toBe(count);
+    expect(commitCount()).toBe(count + 1);
     file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
     const s1 = file.steps[0] as { status: string; round: number; result: unknown; baseSha: string | null };
     expect(s1.status).toBe('writing');

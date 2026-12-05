@@ -1,9 +1,9 @@
 import { optionalString, type ParsedArgs } from '../args.js';
 import { delegateGet, delegatePost, delegateProjectId } from '../delegate.js';
-import { CliError } from '../errors.js';
+import { CliError, cliErrorFromDiscovery } from '../errors.js';
 import { writeOutput } from '../output.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
-import { writeHandoff } from '../handoff.js';
+import { writeHandoff, type HandoffReport } from '../handoff.js';
 import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
 
 /**
@@ -26,13 +26,27 @@ import type { WorkflowRunReportView } from '../../../shared/workflow-runs.js';
  *    /api/workflow-runs/:id`) and prints `{ id, state, threadId }`.
  *  - With `--wait` it polls `GET /api/workflow-runs/:id` until the state is not
  *    `running` (`done`, `waiting`, `interrupted`) and prints the final report the
- *    server carries (`outcome`, `summary`, `decisions`, `conflicts`, `commits`).
- *    The waiting follows the state of the run, not a turn: the role turns run in
- *    the server's workflow engine, so no wait limit of the turn engine (M11
- *    `m11dcore`) bounds it — the polling has no deadline.
- *  - With `--handoff <file>` (only with `--wait`) it also writes that report to
- *    `<file>` in the runner's handoff format; a refused start and a failure while
- *    waiting write a `failed` report, and the command then ends with that error.
+ *    server carries (`outcome`, `id`, `summary`, `decisions`, `conflicts`,
+ *    `commits`). The waiting follows the state of the run, not a turn: the role
+ *    turns run in the server's workflow engine, so no wait limit of the turn
+ *    engine (M11 `m11dcore`) bounds it — the polling has no deadline.
+ *  - With `--handoff <file>` it also writes that report to `<file>` in the
+ *    runner's format (`run-handoff`).
+ *  - 2.1.116 (M66 `wkck84tf`): with `--wait`, a termination signal of the
+ *    process (`SIGTERM` from the runner, `SIGINT` at Ctrl-C) stops the run like
+ *    `stop_workflow` — one `POST /api/workflow-runs/:id/stop` — and the command
+ *    goes on waiting: the loop leaves at its checkpoint as `interrupted`, and the
+ *    final report reads `outcome: partial`. A signal before the start answered
+ *    gives a `failed` report without `id` (`ABORTED`); the run the start made,
+ *    if any, is stopped. A second signal ends the process at once.
+ *  - 2.1.116 (cli-command `run-workflow` `logic` 1, 6; M66 `6eai970x`): the
+ *    report file is ALWAYS written once `--handoff` is read. `--handoff` is read
+ *    before the rest of argv (a path that cannot be read ends with the error
+ *    envelope alone); every error after that — an argv conflict, a refusal of
+ *    the start or resume route, an error of the dispatcher (`SERVER_NOT_RUNNING`)
+ *    or of the waiting — writes a `failed` report with `code` and `message`
+ *    before the command ends with the error envelope. The report carries the
+ *    run's `id` whenever the run exists.
  *
  * The argv combinations are checked here, before the server is addressed
  * (`RUN_WORKFLOW_ARGS_CONFLICT`); every other refusal is the server's
@@ -50,18 +64,179 @@ export const RUN_WORKFLOW_POLL_MS = 2_000;
 export interface RunWorkflowRunOptions {
   /** Test seam: the polling interval of `--wait` (default {@link RUN_WORKFLOW_POLL_MS}). */
   pollMs?: number;
+  /** Test seam: where the termination signals of `--wait` are listened to (default `process`). */
+  signals?: WorkflowSignalSource;
 }
+
+/** The final report of `run-workflow`: the server's report plus the run's `id`, at `failed` its `code` and `message`. */
+export type RunWorkflowReport = WorkflowRunReportView & { id?: string; code?: string; message?: string };
+
+/** The termination signals `--wait` turns into a stop of the run (M66 `wkck84tf`). */
+export const RUN_WORKFLOW_STOP_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
+
+/** What the stop on a signal listens to: `process` in production. */
+export interface WorkflowSignalSource {
+  on(signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void): unknown;
+  off(signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void): unknown;
+  /** Ends the process on a second signal; absent — the second signal is ignored. */
+  kill?(signal: NodeJS.Signals): void;
+}
+
+/**
+ * 2.1.116 (M66 `wkck84tf`): the stop of a run on a termination signal of the
+ * `--wait` process. The first `SIGTERM` or `SIGINT` sends the stop of the run
+ * (`POST /api/workflow-runs/:id/stop`) as soon as the run's id is known — a
+ * signal during the start sends it right after the start answers — and the
+ * waiting goes on until the run is no longer `running`. A second signal removes
+ * the listeners and ends the process with that signal. `setRunId` resolves once
+ * the stop it sends (if any) has been answered.
+ */
+export function stopWorkflowOnSignal(
+  args: ParsedArgs,
+  source: WorkflowSignalSource,
+  post: (args: ParsedArgs, path: string, body: unknown) => Promise<unknown> = delegatePost,
+): { setRunId(id: string): Promise<void>; dispose(): void; readonly signalled: boolean; readonly signal: NodeJS.Signals | null } {
+  let signal: NodeJS.Signals | null = null;
+  let runId: string | null = null;
+  let sent: Promise<void> | null = null;
+  const send = (): Promise<void> => {
+    if (runId === null) return Promise.resolve();
+    if (sent) return sent;
+    sent = post(args, `${runUrl(runId)}/stop`, {}).then(
+      () => undefined,
+      () => {
+        // The run's state still ends the wait; a failed stop leaves the run to the server.
+      },
+    );
+    return sent;
+  };
+  const dispose = (): void => {
+    for (const s of RUN_WORKFLOW_STOP_SIGNALS) source.off(s, listener);
+  };
+  function listener(received: NodeJS.Signals): void {
+    if (signal !== null) {
+      dispose();
+      source.kill?.(received);
+      return;
+    }
+    signal = received;
+    void send();
+  }
+  for (const s of RUN_WORKFLOW_STOP_SIGNALS) source.on(s, listener);
+  return {
+    setRunId(id: string) {
+      runId = id;
+      return signal !== null ? send() : Promise.resolve();
+    },
+    dispose,
+    get signalled() {
+      return signal !== null;
+    },
+    get signal() {
+      return signal;
+    },
+  };
+}
+
+const PROCESS_SIGNALS: WorkflowSignalSource = {
+  on: (signal, listener) => process.on(signal, listener),
+  off: (signal, listener) => process.off(signal, listener),
+  kill: (signal) => process.kill(process.pid, signal),
+};
 
 /** The order from argv, before the project id is known. */
 export type RunWorkflowRequest =
   | { kind: 'new'; workflow: string; artifact: string; inputProject?: string; new: boolean }
   | { kind: 'resume'; id: string; answer?: string };
 
-export async function runRunWorkflow(args: ParsedArgs, opts: RunWorkflowRunOptions = {}): Promise<void> {
-  // Every argv check comes before the server is addressed.
-  const { wait, handoff } = runWorkflowWaitOptions(args);
-  const request = runWorkflowRequest(args);
+/**
+ * The report file of one command: written at most once. `fail` writes the
+ * `failed` report of an error (with the run's `id` once it is known); a write
+ * that fails there leaves the original error to end the command.
+ */
+interface HandoffSink {
+  setRunId(id: string): void;
+  write(report: HandoffReport): void;
+  fail(err: unknown): void;
+}
 
+function handoffSink(file: string | undefined): HandoffSink {
+  let written = false;
+  let runId: string | undefined;
+  return {
+    setRunId(id) {
+      runId = id;
+    },
+    write(report) {
+      if (file === undefined || written) return;
+      written = true;
+      writeHandoff(file, report);
+    },
+    fail(err) {
+      if (file === undefined || written) return;
+      written = true;
+      try {
+        writeHandoff(file, failedReportOf(err, runId));
+      } catch {
+        // The command ends with the error that made the report, not with the write's.
+      }
+    },
+  };
+}
+
+/**
+ * Step 1 of the command (cli-command `run-workflow` `logic` 1): the path of
+ * `--handoff`, read before the rest of argv. A `--handoff` without a value is
+ * unreadable argv — `INVALID_ARGS`, and no report can be written.
+ */
+export function runWorkflowHandoffPath(args: ParsedArgs): string | undefined {
+  return optionalString(args, 'handoff');
+}
+
+/**
+ * The `failed` report of an error the dispatcher meets before the handler runs
+ * (an unknown flag, an unreadable `--wait-server`): written to `--handoff` when
+ * its path can be read, otherwise nothing.
+ */
+export function writeRunWorkflowFailure(args: ParsedArgs, err: unknown): void {
+  let file: string | undefined;
+  try {
+    file = runWorkflowHandoffPath(args);
+  } catch {
+    return;
+  }
+  handoffSink(file).fail(err);
+}
+
+export async function runRunWorkflow(args: ParsedArgs, opts: RunWorkflowRunOptions = {}): Promise<void> {
+  // Step 1: --handoff before the rest of argv; an unreadable path ends with the envelope alone.
+  const sink = handoffSink(runWorkflowHandoffPath(args));
+  try {
+    // Every argv check comes before the server is addressed.
+    const { wait } = runWorkflowWaitOptions(args);
+    const request = runWorkflowRequest(args);
+
+    // 2.1.116 (M66 `wkck84tf`): with --wait a termination signal stops the run instead of the process.
+    const onSignal = wait ? stopWorkflowOnSignal(args, opts.signals ?? PROCESS_SIGNALS) : null;
+    try {
+      await orderAndReport(args, opts, request, wait, sink, onSignal);
+    } finally {
+      onSignal?.dispose();
+    }
+  } catch (err) {
+    sink.fail(err);
+    throw err;
+  }
+}
+
+async function orderAndReport(
+  args: ParsedArgs,
+  opts: RunWorkflowRunOptions,
+  request: RunWorkflowRequest,
+  wait: boolean,
+  sink: HandoffSink,
+  onSignal: ReturnType<typeof stopWorkflowOnSignal> | null,
+): Promise<void> {
   let started: { id?: unknown; state?: unknown; threadId?: unknown };
   try {
     const body =
@@ -74,17 +249,31 @@ export async function runRunWorkflow(args: ParsedArgs, opts: RunWorkflowRunOptio
         : { id: request.id, ...(request.answer !== undefined ? { answer: request.answer } : {}) };
     started = ((await delegatePost(args, '/workflow-runs', body)) ?? {}) as typeof started;
   } catch (err) {
-    if (wait && handoff !== undefined) writeHandoff(handoff, refusedReport(refusalOf(err)));
+    // A refused resume of a run that exists still names the run.
+    if (request.kind === 'resume' && !(err instanceof CliError && err.code === 'WORKFLOW_RUN_NOT_FOUND')) sink.setRunId(request.id);
     throw err;
   }
 
   const id = typeof started.id === 'string' ? started.id : request.kind === 'resume' ? request.id : undefined;
 
+  // A signal before the start answered: the run the start made is stopped, and
+  // the report is `failed` without `id` (cli-command `run-workflow` `logic` 5).
+  if (onSignal?.signalled) {
+    if (id !== undefined) await onSignal.setRunId(id);
+    throw new CliError(
+      'ABORTED',
+      `the command got ${onSignal.signal ?? 'a termination signal'} before the start of the workflow run answered${id !== undefined ? `; run '${id}' was stopped` : ''}`,
+      id !== undefined ? `resume it with \`c4s run-workflow --resume ${id}\`` : undefined,
+    );
+  }
+
+  if (id !== undefined) sink.setRunId(id);
+
   if (!wait) {
     if (id === undefined) {
       throw new CliError('AGENT_ERROR', 'the server ordered the workflow run but returned no run id');
     }
-    // `logic` 3: the run's state is read from the run, next to the order's answer.
+    // `logic` 4: the run's state is read from the run, next to the order's answer.
     const detail = (await delegateGet(args, runUrl(id))) as { state?: unknown; threadId?: unknown } | undefined;
     const state = detail?.state ?? started.state;
     const threadId = typeof started.threadId === 'string' ? started.threadId : detail?.threadId;
@@ -92,20 +281,12 @@ export async function runRunWorkflow(args: ParsedArgs, opts: RunWorkflowRunOptio
     return;
   }
 
-  let report: WorkflowRunReportView;
-  try {
-    if (id === undefined) {
-      throw new CliError('AGENT_ERROR', 'the server ordered the workflow run but returned no run id to wait for');
-    }
-    report = await waitForWorkflowReport(args, id, opts.pollMs ?? RUN_WORKFLOW_POLL_MS);
-  } catch (err) {
-    if (handoff !== undefined) {
-      const { code, message } = refusalOf(err);
-      writeHandoff(handoff, failedReport(`Waiting for workflow run '${id ?? '?'}' failed${code ? ` (${code})` : ''}: ${message}`));
-    }
-    throw err;
+  if (id === undefined) {
+    throw new CliError('AGENT_ERROR', 'the server ordered the workflow run but returned no run id to wait for');
   }
-  if (handoff !== undefined) writeHandoff(handoff, report);
+  void onSignal?.setRunId(id);
+  const report = await waitForWorkflowReport(args, id, opts.pollMs ?? RUN_WORKFLOW_POLL_MS);
+  sink.write(report);
   writeOutput(report, args);
 }
 
@@ -171,25 +352,42 @@ function runUrl(id: string): string {
 
 /**
  * Poll `GET /api/workflow-runs/:id` until the state is not `running`; return the
- * report it carries. No deadline: the run's own state ends the wait.
+ * report it carries, with the run's `id`. No deadline: the run's own state ends
+ * the wait. A run that is not running and carries no report ends the wait with
+ * an `AGENT_ERROR`.
  */
-export async function waitForWorkflowReport(args: ParsedArgs, id: string, pollMs: number): Promise<WorkflowRunReportView> {
+export async function waitForWorkflowReport(args: ParsedArgs, id: string, pollMs: number): Promise<RunWorkflowReport> {
   for (;;) {
     const detail = (await delegateGet(args, runUrl(id))) as { state?: unknown; report?: unknown } | undefined;
     const state = detail?.state;
     if (state !== 'running') {
       const report = pickWorkflowReport(detail?.report);
-      if (report) return report;
-      return failedReport(
-        `Workflow run '${id}' is ${typeof state === 'string' ? `'${state}'` : 'in an unknown state'}, but the server returned no final report.`,
+      if (report) return withRunId(report, id);
+      throw new CliError(
+        'AGENT_ERROR',
+        `workflow run '${id}' is ${typeof state === 'string' ? `'${state}'` : 'in an unknown state'}, but the server returned no final report`,
       );
     }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
 }
 
+/** The report with the run's `id` right after `outcome`. */
+function withRunId(report: RunWorkflowReport, id: string): RunWorkflowReport {
+  return {
+    outcome: report.outcome,
+    id,
+    summary: report.summary,
+    decisions: report.decisions,
+    conflicts: report.conflicts,
+    commits: report.commits,
+    ...(report.code !== undefined ? { code: report.code } : {}),
+    ...(report.message !== undefined ? { message: report.message } : {}),
+  };
+}
+
 /** The report of the server's answer in the handoff's shape; `null` when it is not one. */
-export function pickWorkflowReport(v: unknown): WorkflowRunReportView | null {
+export function pickWorkflowReport(v: unknown): RunWorkflowReport | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const r = v as Record<string, unknown>;
   if (r.outcome !== 'done' && r.outcome !== 'partial' && r.outcome !== 'failed') return null;
@@ -197,28 +395,40 @@ export function pickWorkflowReport(v: unknown): WorkflowRunReportView | null {
   const strings = (a: unknown): string[] => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : []);
   return {
     outcome: r.outcome,
+    ...(typeof r.id === 'string' ? { id: r.id } : {}),
     summary: r.summary,
     decisions: strings(r.decisions),
     conflicts: strings(r.conflicts),
     commits: strings(r.commits),
+    ...(typeof r.code === 'string' ? { code: r.code } : {}),
+    ...(typeof r.message === 'string' ? { message: r.message } : {}),
   };
 }
 
-function failedReport(summary: string): WorkflowRunReportView {
-  return { outcome: 'failed', summary, commits: [], decisions: [], conflicts: [] };
+/** The error as the CLI reports it: its own code, a discovery core's, or the bin's generic one. */
+function asCliError(err: unknown): CliError {
+  if (err instanceof CliError) return err;
+  return cliErrorFromDiscovery(err) ?? new CliError('UNKNOWN_COMMAND', err instanceof Error ? err.message : String(err));
 }
 
-function refusedReport(refusal: { code?: string; message: string; hint?: string }): WorkflowRunReportView {
-  const code = refusal.code ? ` (${refusal.code})` : '';
-  const hint = refusal.hint ? ` — ${refusal.hint}` : '';
-  return failedReport(`The start of the workflow run was refused${code}: ${refusal.message}${hint}`);
-}
-
-function refusalOf(err: unknown): { code?: string; message: string; hint?: string } {
-  if (err instanceof CliError) {
-    return { code: err.code, message: err.message, ...(err.hint !== undefined ? { hint: err.hint } : {}) };
-  }
-  return { message: err instanceof Error ? err.message : String(err) };
+/** The `failed` report of an error: `code` and `message`, and the run's `id` when the run exists. */
+export function failedReportOf(err: unknown, id?: string): HandoffReport {
+  const e = asCliError(err);
+  const hint = e.hint ? ` — ${e.hint}` : '';
+  const summary =
+    id !== undefined
+      ? `Workflow run '${id}' failed (${e.code}): ${e.message}${hint}`
+      : `The workflow run was not started (${e.code}): ${e.message}${hint}`;
+  return {
+    outcome: 'failed',
+    ...(id !== undefined ? { id } : {}),
+    summary,
+    commits: [],
+    decisions: [],
+    conflicts: [],
+    code: e.code,
+    message: e.message,
+  };
 }
 
 export const runWorkflowCommand: CliCommandContribution = {
@@ -227,7 +437,7 @@ export const runWorkflowCommand: CliCommandContribution = {
   operation: 'run_workflow',
   output: {
     unit: 'one ordered workflow run; with --wait its final report',
-    fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits'],
+    fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'code', 'message'],
   },
   flags: ['input-project', 'new', 'resume', 'answer', 'wait', 'handoff'],
   errorCodes: [
@@ -250,4 +460,6 @@ export const runWorkflowCommand: CliCommandContribution = {
     'PLAN_ALREADY_APPLIED',
   ],
   handler: (args) => runRunWorkflow(args),
+  // 2.1.116 (`logic` 6): a refusal of the dispatcher before the handler still writes the `failed` report.
+  onDispatchError: writeRunWorkflowFailure,
 };

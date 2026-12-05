@@ -382,6 +382,12 @@ export type GitCommitPathsOptions = {
   body?: string;
   /** E.g. `{ 'C4s-Step': 'plan' }` — written last, one `Key: value` line each. */
   trailers: Record<string, string>;
+  /**
+   * 2.1.116 (M66 `0funew1v`): paths relative to the root that never enter the
+   * commit, even under one of `paths` (`.` included) — e.g. the directory of
+   * the Remote Run records.
+   */
+  exclude?: string[];
 };
 
 /** 2.1.113 (M28 xa4mrhx3): no push and no git hooks, whatever the result. */
@@ -711,7 +717,12 @@ async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise
           ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ...rels],
           scratchEnv,
         );
-        const files = [...new Set(splitNul(listed.stdout))];
+        const excluded = (opts.exclude ?? [])
+          .map((p) => normalizeRepoRelPath(p))
+          .filter((p): p is string => p !== null && p !== '.');
+        const files = [...new Set(splitNul(listed.stdout))].filter(
+          (f) => !excluded.some((e) => f === e || f.startsWith(`${e}/`)),
+        );
         if (files.length === 0) return { status: 'nothing-to-commit' };
 
         // The list goes through a file, not argv: a whole-tree scope names every

@@ -9,9 +9,16 @@
  * cleanliness check reads. It is assembled from the registry's answers, never
  * from a list of directories (no-hardcode assert).
  *
+ * 2.1.116 (M66 `0funew1v`): the directory of the Remote Run records (M31
+ * `t97gncju`) lies outside the commit scope and outside the cleanliness check
+ * of every workflow, also with `całe drzewo bez ignorowanych` — its path comes
+ * from the description of the home directory (`WorkflowStartContext.remoteRunRecordsDir`).
+ *
  * The base posture:
  *  - precondition of a step: the scope is clean outside the run file
- *    (`pathsClean`) and HEAD equals the run's last commit; it holds also at the
+ *    (`pathsClean`) and HEAD is the run's last commit or a descendant of it
+ *    whose commits since then touch neither the scope nor the run file
+ *    (2.1.116, a general rule, {@link headFollows}); it holds also at the
  *    resume of an `interrupted` run on the same machine (2.1.115): a dirty
  *    scope there — changes the interrupted role left — is `waiting:
  *    unclear-state`, a clean one starts the step anew (`loop.ts`);
@@ -27,7 +34,7 @@ import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
 import { WORKFLOW_RUNS_KIND, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRoleKind, WorkflowStartContext } from './declaration.js';
-import { headSha, lastRunCommit, repoRelative } from './run-git.js';
+import { headFollows, headSha, lastRunCommit, repoRelative } from './run-git.js';
 import { workflowRunRelPath } from './run-file.js';
 
 /** The commit scope of one run, as repository-relative POSIX paths. */
@@ -36,6 +43,11 @@ export interface WorkflowCommitScopePaths {
   paths: string[];
   /** The run file, repository-relative. */
   runFile: string;
+  /**
+   * 2.1.116 (M66 `0funew1v`): repository-relative paths under the scope that
+   * never belong to it — the directory of the Remote Run records.
+   */
+  excluded: string[];
 }
 
 /**
@@ -45,7 +57,7 @@ export interface WorkflowCommitScopePaths {
  */
 export function commitScopePaths(
   decl: Pick<WorkflowDeclaration, 'commitScope'>,
-  ctx: Pick<WorkflowStartContext, 'projectDir' | 'roots' | 'repoRoot'>,
+  ctx: Pick<WorkflowStartContext, 'projectDir' | 'roots' | 'repoRoot' | 'remoteRunRecordsDir'>,
   runId: string,
 ): WorkflowCommitScopePaths {
   const runsRoots = ctx.roots.byKind(WORKFLOW_RUNS_KIND);
@@ -55,13 +67,27 @@ export function commitScopePaths(
   const runFile = repoRelative(ctx.repoRoot, path.join(runsDir, workflowRunRelPath(runId)));
   if (runFile === null) throw new Error('workflow engine: the runs root lies outside the commit repository');
 
+  const recordsRel = ctx.remoteRunRecordsDir ? repoRelative(ctx.repoRoot, ctx.remoteRunRecordsDir) : null;
+  const excluded = recordsRel !== null && recordsRel !== '.' ? [recordsRel] : [];
+
   const scope = decl.commitScope.paths;
-  if (scope.kind === 'whole-tree') return { paths: ['.'], runFile };
+  if (scope.kind === 'whole-tree') return { paths: ['.'], runFile, excluded };
   const selected = [...scope.select(ctx.roots as Pick<RootRegistry, 'byKind' | 'list'>), ...runsRoots];
   const rels = selected
     .map((r) => repoRelative(ctx.repoRoot, rootDirAbs(ctx.projectDir, r)))
-    .filter((p): p is string => p !== null);
-  return { paths: [...new Set(rels)].sort(), runFile };
+    .filter((p): p is string => p !== null)
+    // A root that is the records directory itself, or lies inside it, is no part of the scope.
+    .filter((p) => !excluded.some((e) => under(p, e)));
+  return { paths: [...new Set(rels)].sort(), runFile, excluded };
+}
+
+/**
+ * 2.1.116 (M66 `surkms5e`): whether HEAD satisfies the HEAD rule against
+ * `expected` — equal to it, or its descendant whose commits since then touch
+ * neither the commit scope nor the run file (the records directory excluded).
+ */
+export function headFollowsRun(scope: WorkflowCommitScopePaths, repoRoot: string, expected: string): Promise<boolean> {
+  return headFollows(repoRoot, expected, [...scope.paths, scope.runFile], scope.excluded);
 }
 
 /** `true` when the repository-relative `p` is `scopePath` or lies under it. */
@@ -78,7 +104,7 @@ export async function dirtyScopePaths(
   const result = await git.pathsClean(opts.repoRoot, scope.paths);
   if (result.status === 'error') return { ok: false, message: result.message };
   if (result.status === 'clean') return { ok: true, paths: [] };
-  const excluded = new Set([scope.runFile, ...(opts.exclude ?? [])]);
+  const excluded = new Set([scope.runFile, ...(scope.excluded ?? []), ...(opts.exclude ?? [])]);
   return {
     ok: true,
     paths: result.paths.filter((p) => scope.paths.some((s) => under(p, s)) && ![...excluded].some((e) => under(p, e))),
@@ -138,8 +164,12 @@ export async function stepPrecondition(
   const dirty = changed.paths.filter((p) => !exceptions.some((e) => under(p, e)));
   if (dirty.length > 0) return unclear(`The commit scope has changes outside the run: ${dirty.join(', ')}.`);
   const expected = (await lastRunCommit(ctx.repoRoot, file.id))?.sha ?? file.baseSha;
-  const head = await headSha(ctx.repoRoot);
-  if (head !== expected) return unclear(`HEAD is ${head ?? 'unborn'}, but the last commit of the run is ${expected}.`);
+  if (!(await headFollowsRun(scope, ctx.repoRoot, expected))) {
+    const head = await headSha(ctx.repoRoot);
+    return unclear(
+      `HEAD is ${head ?? 'unborn'}, but the last commit of the run is ${expected}, and HEAD is not a descendant of it whose commits leave the commit scope and the run file untouched.`,
+    );
+  }
   const conditions = await postureConditions(decl, ctx, file, changed.paths);
   return conditions.length > 0 ? unclear(conditions.join(' ')) : { ok: true };
 }

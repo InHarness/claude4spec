@@ -12,6 +12,12 @@
  *    `Raport` field. A person's answers (the file's `decisions[]`) go to
  *    neither `decisions` nor `conflicts`.
  *
+ * 2.1.116 (L22 `nproes48`): `Raport` is always the workflow's own content of
+ * `decisions` and `conflicts` — the `jak Wynik (L21)` form left with the
+ * runnable-process layer. The report's file format belongs to the runner
+ * (`run-handoff`); `c4s run-workflow --handoff` adds the run's `id`, and at
+ * `failed` its `code` and `message`.
+ *
  * 2.1.115 (M66 `vhzwphy5`): the run's commits are read from its commit
  * repository — with `kod` the code repository of the Codebase project the run
  * started in. The report is the one `c4s run-workflow --wait [--handoff]`
@@ -24,7 +30,7 @@ import {
   type WorkflowRunFile,
   type WorkflowRunState,
 } from '../../shared/workflow-runs.js';
-import type { WorkflowDeclaration } from './declaration.js';
+import type { WorkflowDeclaration, WorkflowReport } from './declaration.js';
 import { runCommits } from './run-git.js';
 
 export type WorkflowReportOutcome = 'done' | 'partial' | 'failed';
@@ -44,21 +50,25 @@ function strings(v: unknown): string[] {
 }
 
 /**
- * `decisions` and `conflicts` of the report from the declaration's `Raport`:
- * its own functions, or — `jak Wynik (L21)` — the `decisions` and `conflicts`
- * the roles' results of the steps carry. Never the person's answers.
+ * A `Raport` whose `decisions` and `conflicts` are the ones the roles' results
+ * of the steps carry, in the steps' order — for a workflow whose role results
+ * name them that way.
+ */
+export const stepResultsReport: WorkflowReport = {
+  kind: 'own',
+  decisions: (file) => workflowStepsInOrder(file.steps).flatMap((s) => strings(s.result?.decisions)),
+  conflicts: (file) => workflowStepsInOrder(file.steps).flatMap((s) => strings(s.result?.conflicts)),
+};
+
+/**
+ * `decisions` and `conflicts` of the report from the declaration's `Raport`
+ * (its own functions); for a run whose declaration is unknown, the ones the
+ * steps' role results carry ({@link stepResultsReport}). Never the person's
+ * answers.
  */
 export function reportLists(decl: Pick<WorkflowDeclaration, 'report'> | null, file: WorkflowRunFile): { decisions: string[]; conflicts: string[] } {
-  if (decl && decl.report.kind === 'own') {
-    return { decisions: strings(decl.report.decisions(file)), conflicts: strings(decl.report.conflicts(file)) };
-  }
-  const decisions: string[] = [];
-  const conflicts: string[] = [];
-  for (const s of workflowStepsInOrder(file.steps)) {
-    decisions.push(...strings(s.result?.decisions));
-    conflicts.push(...strings(s.result?.conflicts));
-  }
-  return { decisions, conflicts };
+  const report = decl?.report ?? stepResultsReport;
+  return { decisions: strings(report.decisions(file)), conflicts: strings(report.conflicts(file)) };
 }
 
 /** The outcome by the rules of M66 `6eai970x`. */

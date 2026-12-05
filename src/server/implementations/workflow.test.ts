@@ -345,4 +345,16 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(BRIEF_IMPLEMENTATION_WORKFLOW.commitScope.paths).toEqual({ kind: 'whole-tree' });
     expect(BRIEF_IMPLEMENTATION_WORKFLOW.commitScope.dirtyAtStart).toBe('refuse');
   });
+
+  it('[ac:ac-pole-decisions-raportu-koncowego-nies] [section:1wchm3xq] report: `decisions` are the builder\'s deviations of the committed units, `conflicts` are empty, the person\'s answers go to neither', () => {
+    const report = BRIEF_IMPLEMENTATION_WORKFLOW.report;
+    const file = runFile([
+      step({ id: 'u1', status: 'committed', result: { status: 'finished', deviations: [{ kind: 'drift', description: 'renamed the helper' }] } }),
+      // Not yet accepted by the verifier: its deviations are not in the report.
+      step({ id: 'u2', status: 'assessing', result: { status: 'finished', deviations: [{ kind: 'missing', description: 'no endpoint' }] } }),
+    ]);
+    file.decisions.push({ at: { step: 'u1' }, reason: 'gate', question: 'Go on?', answer: 'yes', answeredAt: 'now', answeredBy: 'user' });
+    expect(report.decisions(file)).toEqual(['u1: drift — renamed the helper']);
+    expect(report.conflicts(file)).toEqual([]);
+  });
 });

@@ -11,8 +11,10 @@
  *  - `409 WORKFLOW_DONE` — the run is `done` with no pending `retried` closing action;
  *  - `409 WORKFLOW_DIR_IGNORED` — the runs root's directory is ignored by git;
  *  - `409 WORKFLOW_DIRTY_TREE` — the scope is dirty and the declaration says `odmowa`;
- *  - `409 WORKFLOW_HEAD_MOVED` — a resume with HEAD other than the run's last commit
- *    (not an answer to `waiting: unclear-state`, which takes the current HEAD as expected);
+ *  - `409 WORKFLOW_HEAD_MOVED` — a resume with a HEAD that breaks the HEAD rule (2.1.116, M66
+ *    `surkms5e`): neither the run's last commit nor its descendant whose commits since then
+ *    leave the commit scope and the run file untouched (not an answer to `waiting:
+ *    unclear-state`, which takes the current HEAD as expected);
  *  - `422 WORKFLOW_NOT_FOUND` — a name outside the project's workflow registry;
  *  - `422 ANSWER_REQUIRED` — a resume of a `waiting` run without an answer;
  *  - `422 ANSWER_NOT_EXPECTED` — an answer to a run without `waiting`;
@@ -35,7 +37,7 @@ import {
 import type { RootRegistry } from '../roots/registry.js';
 import type { WorkflowDeclaration, WorkflowStartContext } from './declaration.js';
 import { stepRunSettingKeys } from './declaration.js';
-import { commitScopePaths, dirtyScopePaths } from './posture.js';
+import { commitScopePaths, dirtyScopePaths, headFollowsRun } from './posture.js';
 import { findWorkflow, WORKFLOW_REGISTRY } from './registry.js';
 import {
   isValidWorkflowRunId,
@@ -78,6 +80,12 @@ export interface WorkflowStartProject {
   repoRootFor(repository: WorkflowDeclaration['workflow']['commitRepository']): string | null;
   /** The value of a settings key of the project (L17 runtime), read at start. */
   readSetting(key: string): unknown;
+  /**
+   * 2.1.116 (M66 `0funew1v`): the absolute directory of the workspace's Remote Run
+   * records, from the description of the home directory (M31 `t97gncju`); `null` or
+   * absent without a home. It stays outside the commit scope and the cleanliness check.
+   */
+  remoteRunRecordsDir?(): string | null;
 }
 
 /**
@@ -179,6 +187,7 @@ export async function admitWorkflowStart(
     roots: project.roots,
     repoRoot,
     input,
+    remoteRunRecordsDir: project.remoteRunRecordsDir?.() ?? null,
   };
 
   // A new start of an input whose run already exists (no `new: true`) resumes that run.
@@ -227,13 +236,19 @@ export async function admitWorkflowStart(
   try {
     if (existing) {
       // A resume continues from the run's last commit; another HEAD is not the run's history.
+      // 2.1.116 (M66 `surkms5e`): a descendant of that commit whose commits since then touch
+      // neither the commit scope nor the run file (e.g. only the commit of a Remote Run record)
+      // is still the run's history — a general rule, not an exception.
       // An answer to `unclear-state` takes the current tree and HEAD as expected (M66 `2cfcivj6`):
       // the HEAD that moved is exactly what the person answers, so it is not refused here.
       const acceptsHead = start === 'answer' && existing.waiting?.reason === 'unclear-state';
       const last = (await lastRunCommit(repoRoot, runId))?.sha ?? existing.baseSha;
-      const head = await headSha(repoRoot);
-      if (!acceptsHead && head !== last) {
-        refuse('WORKFLOW_HEAD_MOVED', `HEAD is ${head ?? 'unborn'}, but the last commit of workflow run ${runId} is ${last}.`);
+      if (!acceptsHead && !(await headFollowsRun(commitScopePaths(decl, ctx, runId), repoRoot, last))) {
+        const head = await headSha(repoRoot);
+        refuse(
+          'WORKFLOW_HEAD_MOVED',
+          `HEAD is ${head ?? 'unborn'}, but the last commit of workflow run ${runId} is ${last}, and the commits above it touch the commit scope or the run file.`,
+        );
       }
       return { decl, ctx, runsRoot, file: existing, start, answer, baseCommit: null };
     }
@@ -252,6 +267,7 @@ export async function admitWorkflowStart(
       }
       const committed = await git.commitPaths(repoRoot, {
         paths: scope.paths.filter((p) => p !== scope.runFile),
+        exclude: scope.excluded,
         subject: `Base of workflow run ${runId}`,
         body: `Uncommitted changes in the commit scope of workflow ${decl.workflow.name}, committed before the run starts.`,
         trailers: { [TRAILER_WORKFLOW_RUN]: runId, [TRAILER_STEP]: STEP_BASE },

@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, beforeEach } from 'vitest';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
+import { stepResultsReport } from './report.js';
 import { buildWorkflowRegistry, findWorkflow, workflowDeclarationProblems } from './registry.js';
 import {
   durableLayer,
@@ -46,7 +47,7 @@ function declaration(over: Partial<WorkflowDeclaration> = {}): WorkflowDeclarati
     posture: [],
     waitingReasons: [],
     closing: { done: () => true, actions: [] },
-    report: { kind: 'as-l21' },
+    report: stepResultsReport,
     settingsFields: [{ key: 'demo.maxRounds' } as WorkflowDeclaration['settingsFields'][number]],
     ...over,
   };
@@ -125,13 +126,23 @@ describe('run file (M66 vhzwphy5)', () => {
     expect(serializeWorkflowRunFile(parseWorkflowRunFile(JSON.stringify(raw)))).not.toMatch(/threadId|t-1/);
   });
 
-  it('reduces to the durable layer: uncommitted steps from scratch, only a `gate` waiting kept', () => {
+  it('[section:1pt9rpzs] reduces to the durable layer: uncommitted steps from scratch, a `waiting` of every reason kept', () => {
     const file = base();
     file.steps = [{ id: 's1', fields: {}, status: 'assessing', round: 2, baseSha: 'x', result: { a: 1 }, findings: [{ from: 'user', text: 'y' }] }];
     file.waiting = { at: { step: 's1' }, since: 'now', reason: 'max-rounds', question: '?' };
     const durable = durableLayer(file);
     expect(durable.steps[0]).toMatchObject({ status: 'pending', round: 0, baseSha: null, result: null, findings: [] });
-    expect(durable.waiting).toBeNull();
+    expect(durable.waiting).toEqual(file.waiting);
+  });
+
+  it('[section:1pt9rpzs] a step `committed` in the file but without its commit is back to `pending` in the durable layer', () => {
+    const file = base();
+    file.steps = [
+      { id: 's1', fields: {}, status: 'committed', round: 1, baseSha: 'a', result: null, findings: [] },
+      { id: 's2', fields: {}, status: 'committed', round: 1, baseSha: 'b', result: null, findings: [] },
+    ];
+    const durable = durableLayer(file, new Set(['s1']));
+    expect(durable.steps.map((s) => (s as { status: string }).status)).toEqual(['committed', 'pending']);
   });
 
   it('a forced new run of the same input gets the first free suffix', () => {

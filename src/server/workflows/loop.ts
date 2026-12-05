@@ -51,13 +51,22 @@
  *    commit of the given paths (M28 `xa4mrhx3`), under the repository lock,
  *    with the trailers `C4s-Workflow-Run` and `C4s-Step` (the close commit
  *    also `C4s-Done: true`). A failed commit is `waiting: unclear-state`.
- *    No git hook runs; ignored files never enter a commit. Save `plan` and
- *    `close`, no commit changes the run file alone: a step with no change in
- *    its scope goes back to its writing role (`waiting: unclear-state`). With
+ *    No git hook runs; ignored files never enter a commit. Save `plan`,
+ *    `waiting` and `close`, no commit changes the run file alone: a step with
+ *    no change in its scope goes back to its writing role (`waiting:
+ *    unclear-state`). 2.1.116: every `waiting` that does not enter a step
+ *    commit gets its own commit `C4s-Step: waiting` — the run file alone, in
+ *    its durable layer ({@link commitWaiting}). The Remote Run records
+ *    directory never enters a commit (M66 `0funew1v`). With
  *    the commit repository `kod` the lock and every commit concern the code
  *    repository of the Codebase project, never the input's project.
  *  - **Waiting and decisions.** One `waiting` per file; every answer enters
  *    `decisions[]` with `answeredBy: user`, and its effect follows the reason.
+ *    2.1.116 (M66 `2cfcivj6`): an answer on a tree without its working layer
+ *    (a fresh clone, the next Remote Run) restarts the first step that is not
+ *    `committed`, with the answer as its instruction, at every reason.
+ *  - **HEAD rule** (2.1.116, M66 `surkms5e`): HEAD is the run's last commit or
+ *    its descendant whose commits touch neither the commit scope nor the run file.
  *  - **Closing.** With the declaration's `done` condition met: the closing
  *    actions, `done: true`, the close commit. A failed `retried` action does
  *    not hold the closing; a resume of a `done` run runs it again and nothing else.
@@ -98,6 +107,7 @@ import type { ImplementationCheck } from '../../shared/implementations.js';
 import {
   STEP_CLOSE,
   STEP_PLAN,
+  STEP_WAITING,
   TRAILER_DONE,
   TRAILER_STEP,
   TRAILER_WORKFLOW_RUN,
@@ -123,7 +133,15 @@ import type {
   OpenThreadAndRunTurnResult,
 } from '../services/server-turn.js';
 import type { WorkflowAssessmentRef, WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
-import { commitScopePaths, dirtyScopePaths, postureAfterRole, scopeSnapshot, stepPrecondition, type ScopeSnapshot } from './posture.js';
+import {
+  commitScopePaths,
+  dirtyScopePaths,
+  headFollowsRun,
+  postureAfterRole,
+  scopeSnapshot,
+  stepPrecondition,
+  type ScopeSnapshot,
+} from './posture.js';
 import {
   failedWorkflowReport,
   workflowRunReportFromRepo,
@@ -136,8 +154,16 @@ import {
   type PendingWorkflowResults,
   type WorkflowRoleResult,
 } from './role-results.js';
-import { readWorkflowRunFile, workflowRunRelPath, writeWorkflowRunFile, type WorkflowRunsRoot } from './run-file.js';
-import { headSha, runCommits, type WorkflowRunCommit } from './run-git.js';
+import {
+  durableLayer,
+  parseWorkflowRunFile,
+  readWorkflowRunFile,
+  serializeWorkflowRunFile,
+  workflowRunRelPath,
+  writeWorkflowRunFile,
+  type WorkflowRunsRoot,
+} from './run-file.js';
+import { fileAtHead, headSha, runCommits, type WorkflowRunCommit } from './run-git.js';
 import { loopRunOf, releaseLoopLock, type LoopRunHandle } from './run-state.js';
 import {
   admitWorkflowStart,
@@ -303,7 +329,10 @@ export async function startWorkflowRun(
     // 2.1.114 (M66 `stke4n4t`): the loop's run in process, with its stop marker; it goes with the lock.
     const handle = loopRunOf(repoRoot, id) ?? { runId: id, stopRequested: false, abortTurn: null };
     handle.abortTurn = deps.abortSubThreadTurns ? () => deps.abortSubThreadTurns!(threadId) : null;
-    const ctx = prepare(admitted, deps, memory, threadId, handle);
+    // 2.1.116 (M66 `2cfcivj6`): an answer with no working layer in the tree — a fresh clone, the
+    // next Remote Run — restarts the first step that is not `committed`.
+    const freshTree = admitted.start === 'answer' && (await workingLayerIsCommitted(admitted));
+    const ctx = prepare(admitted, deps, memory, threadId, handle, freshTree);
     memory.failures.delete(memory.key(repoRoot, id));
     const ended = runLoop(ctx).then(async (end) => {
       // A stop at a checkpoint is no error: the run reads `interrupted`, not `failed`.
@@ -489,9 +518,36 @@ interface RunCtx {
 }
 
 /**
+ * 2.1.116 (M66 `1pt9rpzs`, `2cfcivj6`): whether the run file in the tree is
+ * exactly the one of the run's last commit — the durable layer with no working
+ * layer over it. So it is in a fresh clone or the next Remote Run, which start
+ * from the run's last commit (each `waiting` is committed); on the machine the
+ * run waited on, a step in progress leaves its working layer in the tree. A
+ * read that fails counts as a working layer present.
+ */
+async function workingLayerIsCommitted(admitted: Pick<AdmittedWorkflowStart, 'decl' | 'ctx' | 'file'>): Promise<boolean> {
+  try {
+    const scope = commitScopePaths(admitted.decl, admitted.ctx, admitted.file.id);
+    const committed = await fileAtHead(admitted.ctx.repoRoot, scope.runFile);
+    if (committed === null) return false;
+    return serializeWorkflowRunFile(parseWorkflowRunFile(committed)) === serializeWorkflowRunFile(admitted.file);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The context of an admitted start. A resume from `waiting` records the answer
  * in `decisions[]`, clears `waiting` and applies the reason's effect (M66 `2cfcivj6`).
  * A new run's file is written here, before the planning role.
+ *
+ * 2.1.116 (M66 `2cfcivj6`): with `freshTree` — an answer with no working layer
+ * in the tree, on another machine or in the next Remote Run — the effects that
+ * assume the tree of the machine the run waited on do not apply: at every
+ * reason, `unclear-state` and `max-rounds` included, the first step that is not
+ * `committed` restarts in a fresh sub-thread with the answer as its
+ * instruction. A `gate` goes on to the next step as everywhere, and a
+ * `max-rounds` of the whole assessment (no step of its own) adds its fix step.
  */
 function prepare(
   admitted: AdmittedWorkflowStart,
@@ -499,6 +555,7 @@ function prepare(
   memory: WorkflowLoopMemory,
   threadId: string,
   handle: LoopRunHandle,
+  freshTree = false,
 ): RunCtx {
   const { decl, ctx: wctx, runsRoot, file } = admitted;
   const ctx: RunCtx = {
@@ -529,7 +586,7 @@ function prepare(
 
   // 2.1.115: only the answer to `unclear-state` (a check that ended with `127`) runs the
   // checks again without the writing role; every other start writes the step anew.
-  if (!(admitted.start === 'answer' && file.waiting?.reason === 'unclear-state')) {
+  if (freshTree || !(admitted.start === 'answer' && file.waiting?.reason === 'unclear-state')) {
     memory.forgetWrittenRounds(ctx.repoRoot, ctx.id);
   }
 
@@ -549,6 +606,11 @@ function prepare(
       answeredBy: ANSWERED_BY_USER,
     });
     file.waiting = null;
+    if (freshTree && w.reason !== 'gate' && !(w.reason === 'max-rounds' && w.at.step === WHOLE_ASSESSMENT_POSITION)) {
+      prepareFreshTreeAnswer(ctx, file, w, answer);
+      writeWorkflowRunFile(runsRoot, file);
+      return ctx;
+    }
     switch (w.reason) {
       case 'gate':
         // The loop goes on to the next step.
@@ -603,6 +665,40 @@ function prepare(
     writeWorkflowRunFile(runsRoot, file);
   }
   return ctx;
+}
+
+/**
+ * 2.1.116 (M66 `2cfcivj6`): the answer on a tree with no working layer. The
+ * durable layer has every step that is not `committed` back at `pending`, so
+ * the first of them starts from scratch in a fresh sub-thread; the answer is
+ * its instruction (after `role-question` together with the role's question).
+ * An answer to `unclear-state` takes the current tree and HEAD as expected; a
+ * workflow's own reason keeps its `replan` effect, any other own reason is not
+ * raised again before that step.
+ */
+function prepareFreshTreeAnswer(ctx: RunCtx, file: WorkflowRunFile, w: NonNullable<WorkflowRunFile['waiting']>, answer: string): void {
+  const first = workflowStepsInOrder(file.steps).find((s) => s.status !== 'committed') ?? null;
+  ctx.instruction = w.reason === 'role-question' ? roleQuestionInstruction(w.question, answer) : answer;
+  switch (w.reason) {
+    case 'unclear-state':
+      ctx.acceptState = true;
+      if (w.at.step === STEP_CLOSE) ctx.closeActionsRan = true;
+      break;
+    case 'max-rounds':
+    case 'no-valid-result':
+    case 'role-question':
+      break;
+    default: {
+      const own = ctx.decl.waitingReasons.find((r) => r.reason === w.reason);
+      if (own?.answerEffect === 'replan') ctx.replan = true;
+      else {
+        ctx.ownReasonsChecked.add(w.at.step);
+        if (first) ctx.ownReasonsChecked.add(first.id);
+      }
+      break;
+    }
+  }
+  log(ctx, `answered on a tree without its working layer: ${first ? `step ${first.id} restarts` : 'the run goes on'} with the answer as its instruction`);
 }
 
 /** 2.1.114: the instruction of a step repeated after `waiting: role-question` — the role's question and the answer. */
@@ -706,12 +802,46 @@ async function runLoop(ctx: RunCtx): Promise<WorkflowRunEnd> {
         const file = read(ctx);
         file.waiting = { at: err.at, since: now(ctx.deps).toISOString(), reason: err.reason, question: err.question };
         write(ctx, file);
+        await commitWaiting(ctx, file).catch((commitErr: unknown) => log(ctx, 'the commit of waiting failed', commitErr));
         return { state: 'waiting', reason: err.reason };
       } catch (writeErr) {
         return interrupted(ctx, writeErr);
       }
     }
     return interrupted(ctx, err);
+  }
+}
+
+/**
+ * 2.1.116 (M66 `g7e2ozoz`, `1pt9rpzs`): the commit `waiting` — every `waiting`
+ * that does not enter a step commit is committed right after it is written. The
+ * commit holds the run file alone, in its DURABLE layer with `waiting` and
+ * `decisions` ({@link durableLayer}; a step counts as committed only with its
+ * commit in history), never the working layer, and no change of the commit
+ * scope. The working layer goes back to the tree afterwards, so a resume on
+ * this machine still finds it; a resume elsewhere — a fresh clone, the next
+ * Remote Run — starts from this commit. A failed commit leaves the run waiting
+ * as written (the `waiting` is in the tree) and is logged.
+ */
+async function commitWaiting(ctx: RunCtx, working: WorkflowRunFile): Promise<void> {
+  const commits = await runCommits(ctx.repoRoot, ctx.id);
+  const committedSteps = new Set(commits.map((c) => c.step).filter((s): s is string => s !== null));
+  const durable = durableLayer(working, committedSteps);
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  const w = working.waiting!;
+  write(ctx, durable);
+  try {
+    const result = await ctx.git.commitPaths(ctx.repoRoot, {
+      paths: [scope.runFile],
+      subject: `Waiting of workflow run ${ctx.id}`,
+      body: `Waiting at ${w.at.step}${w.at.part ? `/${w.at.part}` : ''} (${w.reason}): ${w.question}`,
+      trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_WAITING },
+    });
+    if (result.status === 'error') log(ctx, `the commit of waiting failed: ${result.message}`);
+  } catch (err) {
+    log(ctx, 'the commit of waiting failed', err);
+  } finally {
+    write(ctx, working);
   }
 }
 
@@ -830,7 +960,11 @@ async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
     current.baseSha = await headSha(ctx.repoRoot);
     write(ctx, file);
   } else {
-    await expectHead(ctx, current.baseSha ?? lastSha(commits, file), at);
+    // 2.1.116 (M66 `g7e2ozoz`): a commit `waiting` made during the step (the run file alone)
+    // is the run's last commit now, above the step's base.
+    const newest = commits[0];
+    const expected = newest?.step === STEP_WAITING ? newest.sha : (current.baseSha ?? lastSha(commits, file));
+    await expectHead(ctx, expected, at);
   }
   if (current.status === 'writing') {
     await writingPhase(ctx, file, current, at);
@@ -844,8 +978,11 @@ function lastSha(commits: readonly WorkflowRunCommit[], file: WorkflowRunFile): 
 }
 
 async function expectHead(ctx: RunCtx, expected: string, at: WorkflowPosition): Promise<void> {
-  const head = await headSha(ctx.repoRoot);
-  if (head !== expected) {
+  // 2.1.116 (M66 `surkms5e`): HEAD is `expected` or its descendant whose commits leave the
+  // commit scope and the run file untouched — a general rule.
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  if (!(await headFollowsRun(scope, ctx.repoRoot, expected))) {
+    const head = await headSha(ctx.repoRoot);
     throw new StepWaiting(
       'unclear-state',
       at,
@@ -1605,6 +1742,7 @@ async function stepCommit(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep
   const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
   await loopCommit(ctx, { step: step.id }, {
     paths: scope.paths,
+    exclude: scope.excluded,
     subject: stepSubject(ctx, file, step),
     body: stepBody(ctx, step),
     trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: step.id },
@@ -1649,7 +1787,7 @@ function stepBody(ctx: RunCtx, step: WorkflowStep): string {
 async function loopCommit(
   ctx: RunCtx,
   at: WorkflowPosition,
-  opts: { paths: string[]; subject: string; body: string; trailers: Record<string, string> },
+  opts: { paths: string[]; exclude?: string[]; subject: string; body: string; trailers: Record<string, string> },
 ): Promise<string | null> {
   const result = await ctx.git.commitPaths(ctx.repoRoot, opts);
   if (result.status === 'committed') return result.sha;
@@ -1730,6 +1868,7 @@ async function closeCommit(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
   try {
     await loopCommit(ctx, { step: STEP_CLOSE }, {
       paths: scope.paths,
+      exclude: scope.excluded,
       subject: `Close of workflow run ${ctx.id}`,
       body: `Workflow ${ctx.decl.workflow.name} is done: ${workflowStepsInOrder(file.steps).length} step(s) committed.`,
       trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_CLOSE, [TRAILER_DONE]: 'true' },

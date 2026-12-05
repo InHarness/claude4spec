@@ -30,7 +30,9 @@
  *  - **Posture** (`w2u5edq5`), **waiting** (`6kzde6pu`): none.
  *  - **Closing** (`8z4hrk73`): done after the last unit's commit;
  *    `mark-brief-implemented` always, retried.
- *  - **Report** (`1wchm3xq`): as `Wynik (L21)`.
+ *  - **Report** (`1wchm3xq`, 2.1.116): `decisions` — the builder's deviations
+ *    the verifier accepted (`deviations` of every committed unit); `conflicts`
+ *    — empty. A person's answers go to neither.
  */
 import path from 'node:path';
 import {
@@ -50,6 +52,7 @@ import type {
   WorkflowStartContext,
   WorkflowStartRefusal,
 } from '../workflows/declaration.js';
+import { relativeArtifactPath } from '../workflows/declaration.js';
 import { briefImplementationSpecFor, type BriefRef } from './brief-spec.js';
 import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-settings-fields.js';
 import { PLAN_VALIDATOR_RULES, checkPlanDraftShape, checkPlanReads } from './plan-validator.js';
@@ -294,12 +297,32 @@ const MARK_BRIEF: WorkflowCloseAction = {
   },
 };
 
+// ── Raport ────────────────────────────────────────────────────────────────────
+
+/**
+ * `Raport` → `decisions`: the builder's deviations the verifier accepted — the
+ * `deviations` of the accepted result of every committed unit (a unit commits
+ * only after its assessments let it through), in plan order, one line each:
+ * `<unit>: <kind> — <description>`. The person's answers (the file's
+ * `decisions[]`) are not read.
+ */
+export function briefImplementationReportDecisions(file: WorkflowRunFile): string[] {
+  return workflowStepsInOrder(file.steps)
+    .filter((s) => s.status === 'committed')
+    .flatMap((s) => builderDeviationsOf(s.result).map((d) => `${s.id}: ${d.kind} — ${d.description}`));
+}
+
 // ── the declaration ───────────────────────────────────────────────────────────
 
 export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
   workflow: {
     name: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
-    input: { kind: BRIEF_INPUT_KIND, project: 'spec' },
+    input: {
+      kind: BRIEF_INPUT_KIND,
+      project: 'spec',
+      // 2.1.116 (L22 `nproes48`): the brief's file, relative to the spec project's briefs directory.
+      file: { description: "the brief file, as a path relative to the specification project's briefs directory", pathOf: relativeArtifactPath },
+    },
     commitRepository: 'code',
     runId: briefImplementationRunId,
   },
@@ -339,7 +362,12 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
     },
     actions: [MARK_BRIEF],
   },
-  report: { kind: 'as-l21' },
+  // 2.1.116 (`1wchm3xq`): `decisions` — the accepted deviations; `conflicts` — empty.
+  report: {
+    kind: 'own',
+    decisions: briefImplementationReportDecisions,
+    conflicts: () => [],
+  },
   settingsFields: IMPLEMENTATION_SETTINGS_FIELDS,
   // M65 `kku0ujzx` (L19 `Moduł wymaga`): the workflow exists only in a project with `code-write`.
   requires: [...MODULE_REQUIREMENTS.M65!],

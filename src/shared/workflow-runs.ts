@@ -99,6 +99,8 @@ export const TRAILER_DONE = 'C4s-Done';
 export const STEP_BASE = 'base';
 export const STEP_PLAN = 'plan';
 export const STEP_CLOSE = 'close';
+/** 2.1.116 (M66 `g7e2ozoz`): the commit of a `waiting` that does not enter a step commit — the run file alone. */
+export const STEP_WAITING = 'waiting';
 
 /** The engine's refusals of a start or a read (M66 `1rjdg8u6`) with their HTTP status. */
 export const WORKFLOW_REFUSALS = {

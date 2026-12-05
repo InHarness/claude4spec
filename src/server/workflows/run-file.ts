@@ -14,10 +14,11 @@
  *
  * Two layers (M66 `1pt9rpzs`):
  *  - DURABLE — the file as it entered the last run commit: the skeleton,
- *    statuses `pending` and `committed`, `decisions`, `waiting` of reason
- *    `gate`, `done` ({@link durableLayer});
- *  - WORKING — the same file in the tree between commits: rounds, findings,
- *    statuses in progress and any other `waiting`.
+ *    statuses `pending` and `committed`, `decisions`, `waiting` of every
+ *    reason (2.1.116: each `waiting` is committed, M66 `g7e2ozoz`), `done`
+ *    ({@link durableLayer});
+ *  - WORKING — the same file in the tree between commits: rounds, findings
+ *    and statuses in progress.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -407,14 +408,17 @@ export function newWorkflowRunFile(args: {
 /**
  * The file reduced to its DURABLE layer (M66 `1pt9rpzs`): committed steps stay
  * as they were; every other step is back to `pending`, from scratch — round 0,
- * no base sha, no result, no findings, every part `pending`. A `waiting` of a
- * reason other than `gate` is dropped; `reviewRound` is a round, so it is back
- * to 0. The skeleton, `settings`, `decisions` and `done` are untouched. Pure.
+ * no base sha, no result, no findings, every part `pending`. 2.1.116: the
+ * `waiting` of every reason stays (the commit `waiting`, M66 `g7e2ozoz`);
+ * `reviewRound` is a round, so it is back to 0. The skeleton, `settings`,
+ * `decisions` and `done` are untouched. With `committedSteps` given, a step
+ * `committed` in the file whose commit is not among them (its commit failed)
+ * is back to `pending` too. Pure.
  */
-export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
+export function durableLayer(file: WorkflowRunFile, committedSteps?: ReadonlySet<string>): WorkflowRunFile {
   const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
   const reset = (s: WorkflowStep): WorkflowStep =>
-    s.status === 'committed'
+    s.status === 'committed' && (!committedSteps || committedSteps.has(s.id))
       ? s
       : {
           ...s,
@@ -426,7 +430,6 @@ export function durableLayer(file: WorkflowRunFile): WorkflowRunFile {
           ...(s.parts ? { parts: s.parts.map((p) => ({ ...p, status: 'pending' as const })) } : {}),
         };
   copy.steps = copy.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(reset) } : reset(n)));
-  if (copy.waiting && copy.waiting.reason !== 'gate') copy.waiting = null;
   copy.reviewRound = 0;
   return copy;
 }

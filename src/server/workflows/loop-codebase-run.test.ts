@@ -28,7 +28,7 @@ import {
   WorkflowLoopMemory,
   type WorkflowLoopDeps,
 } from './loop.js';
-import { workflowRunReport } from './report.js';
+import { stepResultsReport, workflowRunReport } from './report.js';
 import { PendingWorkflowResults } from './role-results.js';
 import { newWorkflowRunFile, readWorkflowRunFile } from './run-file.js';
 import { resetLoopLocksForTests } from './run-state.js';
@@ -65,7 +65,7 @@ const DECL: WorkflowDeclaration = {
   posture: [],
   waitingReasons: [],
   closing: { done: () => false, actions: [] },
-  report: { kind: 'as-l21' },
+  report: stepResultsReport,
   settingsFields: [],
 };
 

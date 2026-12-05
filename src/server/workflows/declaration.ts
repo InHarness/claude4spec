@@ -56,6 +56,14 @@ export interface WorkflowStartContext {
   repoRoot: string;
   input: WorkflowRunInput;
   /**
+   * 2.1.116 (M66 `0funew1v`): the absolute directory of the Remote Run records
+   * of the workspace (M31 `t97gncju`, `homeRunsDir`), taken from the description
+   * of the home directory; absent or `null` without a home. It lies outside the
+   * commit scope and outside the cleanliness check of every workflow, also with
+   * `całe drzewo bez ignorowanych`.
+   */
+  remoteRunRecordsDir?: string | null;
+  /**
    * Set only while the planning role re-divides a run after an answer to a
    * reason whose effect is {@link WorkflowWaitingReason.answerEffect} `replan`:
    * the steps already `committed`, which the new division keeps as they are.
@@ -69,11 +77,15 @@ export interface WorkflowIdentity {
   /** `Nazwa`: kebab-case, unique in the engine's registry. */
   name: string;
   /**
-   * `Wejście`: the artifact kind and the project of the artifact. The project
-   * may be another one than the run's (e.g. a brief of a spec project for a
-   * run in a Codebase project); a run's input names it in `projectId`.
+   * `Wejście`: the artifact kind, the project of the artifact and the file of
+   * the artifact. The project may be another one than the run's (e.g. a brief
+   * of a spec project for a run in a Codebase project); a run's input names it
+   * in `projectId`. `project: 'current'` is the project the run starts in; any
+   * other value names an artifact of another project, which the order names.
+   * 2.1.116 (L22 `nproes48`): `file` is the artifact's file — without it, a
+   * relative POSIX markdown path ({@link relativeArtifactPath}).
    */
-  input: { kind: string; project: string };
+  input: { kind: string; project: string; file?: WorkflowInputFile };
   /** `Repozytorium commitów`. */
   commitRepository: WorkflowCommitRepository;
   /**
@@ -82,6 +94,31 @@ export interface WorkflowIdentity {
    * start's decision, not this function's.
    */
   runId(input: WorkflowRunInput): string;
+}
+
+/**
+ * 2.1.116 (L22 `nproes48`, M66 `zayvd1h0`) — `Wejście` → the file of the
+ * artifact: what the file is and how the artifact the person names becomes the
+ * file's path. Read by the input resolution (`./input-resolution.ts`).
+ */
+export interface WorkflowInputFile {
+  /** The file in one sentence, e.g. the plan's file relative to the plans directory. */
+  description: string;
+  /** The file's path for the artifact as given; `null` when the artifact cannot name such a file. */
+  pathOf(artifact: string): string | null;
+}
+
+/**
+ * The default rule of an artifact's file: a non-empty relative POSIX path of a
+ * markdown file, without `..` or empty segments (a leading `./` is dropped);
+ * `null` otherwise.
+ */
+export function relativeArtifactPath(artifact: string): string | null {
+  if (typeof artifact !== 'string') return null;
+  const p = artifact.startsWith('./') ? artifact.slice(2) : artifact;
+  if (p.length === 0 || p.startsWith('/') || /^[A-Za-z]:/.test(p) || p.includes('\\')) return null;
+  if (p.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) return null;
+  return p.endsWith('.md') ? p : null;
 }
 
 /** One own refusal of a start (`Odmowy startu`): a code, its HTTP status and its condition. */
@@ -294,14 +331,16 @@ export interface WorkflowClosing {
   actions: readonly WorkflowCloseAction[];
 }
 
-/** `Raport`: `jak Wynik (L21)` or what goes to `decisions` and `conflicts`. Answers of a person go to neither. */
-export type WorkflowReport =
-  | { kind: 'as-l21' }
-  | {
-      kind: 'own';
-      decisions(file: WorkflowRunFile): string[];
-      conflicts(file: WorkflowRunFile): string[];
-    };
+/**
+ * `Raport`: what goes to `decisions` and `conflicts`. Answers of a person go to
+ * neither. (2.1.116, L22 `nproes48`: the `jak Wynik (L21)` form is gone with
+ * the runnable-process layer; every workflow declares its own content.)
+ */
+export interface WorkflowReport {
+  kind: 'own';
+  decisions(file: WorkflowRunFile): string[];
+  conflicts(file: WorkflowRunFile): string[];
+}
 
 /** A workflow declaration: the L22 slice schema, every field, in its order. */
 export interface WorkflowDeclaration {

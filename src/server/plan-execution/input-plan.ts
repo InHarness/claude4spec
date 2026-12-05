@@ -12,7 +12,7 @@ import path from 'node:path';
 import matter from 'gray-matter';
 import { rootDirAbs } from '../roots/registry.js';
 import { sectionRanges } from '../services/section-text.js';
-import type { WorkflowStartContext } from '../workflows/declaration.js';
+import type { WorkflowInputFile, WorkflowStartContext } from '../workflows/declaration.js';
 import { repoRelative } from '../workflows/run-git.js';
 
 /** The kind of the root plans live in. */
@@ -52,6 +52,20 @@ export function isPlanPath(p: unknown): p is string {
   if (path.isAbsolute(p) || p.includes('\\') || p.split('/').some((seg) => seg === '..' || seg === '')) return false;
   return p.endsWith('.md');
 }
+
+/**
+ * 2.1.116 (M63 `bvz0j1vx`) — `Wejście` → the file of the artifact: the plan's
+ * file of the current project, named by its path relative to the plans
+ * directory (a leading `./` is dropped). The engine's input resolution
+ * (M66 `zayvd1h0`) refuses any other artifact.
+ */
+export const PLAN_INPUT_FILE: WorkflowInputFile = {
+  description: 'the plan file of the current project, as a path relative to the plans directory',
+  pathOf: (artifact) => {
+    const p = artifact.startsWith('./') ? artifact.slice(2) : artifact;
+    return isPlanPath(p) ? p : null;
+  },
+};
 
 /** The absolute path of the input plan; `null` when the input is not a plan path or there is no `plans` root. */
 export function inputPlanAbs(ctx: PlanCtx): string | null {

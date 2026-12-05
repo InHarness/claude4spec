@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
 import { stepSubject } from './loop.js';
-import { reportOutcome, workflowRunReport } from './report.js';
+import { reportOutcome, stepResultsReport, workflowRunReport } from './report.js';
 import {
   NO_CHANGES,
   PendingWorkflowResults,
@@ -49,7 +49,7 @@ function declaration(over: Partial<WorkflowDeclaration> = {}): WorkflowDeclarati
     posture: [],
     waitingReasons: [],
     closing: { done: () => true, actions: [] },
-    report: { kind: 'as-l21' },
+    report: stepResultsReport,
     settingsFields: [],
     ...over,
   };

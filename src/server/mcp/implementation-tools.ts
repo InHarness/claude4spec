@@ -46,6 +46,7 @@ import {
   STEP_BASE,
   STEP_CLOSE,
   STEP_PLAN,
+  STEP_WAITING,
   workflowStepsInOrder,
   type WorkflowRunFile,
   type WorkflowStep,
@@ -249,7 +250,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         const shas = new Map<string, string>();
         if (deps.some((s) => s.status === 'committed')) {
           for (const c of await runCommits(ctx.codeRoot, file.id)) {
-            if (c.step === null || c.step === STEP_BASE || c.step === STEP_PLAN || c.step === STEP_CLOSE) continue;
+            if (c.step === null || c.step === STEP_BASE || c.step === STEP_PLAN || c.step === STEP_WAITING || c.step === STEP_CLOSE) continue;
             // Newest first: the first commit of a step is its step commit.
             if (!shas.has(c.step)) shas.set(c.step, c.sha);
           }

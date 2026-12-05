@@ -230,6 +230,13 @@ export interface CliCommandContribution {
   errorCodes: readonly CliErrorCode[];
   /** Delegates to the owning module's server route; the bin itself carries no domain logic. */
   handler: (args: ParsedArgs) => Promise<void>;
+  /**
+   * 2.1.116 — optional: told of a refusal the dispatcher raises for this
+   * command before its handler runs (an unknown flag, an unreadable value), so
+   * a command that promises an artifact for every failure (`run-workflow
+   * --handoff`) can still write it. It never changes the refusal.
+   */
+  onDispatchError?: (args: ParsedArgs, err: unknown) => void;
 }
 
 /**

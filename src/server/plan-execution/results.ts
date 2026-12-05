@@ -311,7 +311,7 @@ export function validateReviewerResult(result: unknown): Problems {
   return out;
 }
 
-// ── report (`jak Wynik (L21)`) ────────────────────────────────────────────────
+// ── report (M63 `ik7aq89c`: `decisions` and `conflicts` of the stages) ───────────
 
 function stepResults(steps: readonly WorkflowStepNode[]): Array<Record<string, unknown>> {
   return workflowStepsInOrder([...steps]).flatMap((s) => (s.result ? [s.result] : []));

@@ -99,7 +99,7 @@ export async function runsDirIgnored(repoRoot: string, runsDirAbs: string): Prom
 export interface WorkflowRunCommit {
   sha: string;
   subject: string;
-  /** The `C4s-Step` value: a step id, `base`, `plan` or `close`. */
+  /** The `C4s-Step` value: a step id, `base`, `plan`, `waiting` or `close`. */
   step: string | null;
 }
 
@@ -129,6 +129,35 @@ export async function runCommits(repoRoot: string, runId: string): Promise<Workf
     out.push({ sha: sha.trim(), subject: subject ?? '', step });
   }
   return out;
+}
+
+/**
+ * 2.1.116 (M66 `surkms5e`, `1rjdg8u6`): the HEAD rule of the base posture —
+ * `true` when HEAD is `expected` (the run's last commit), or a descendant of it
+ * whose commits since `expected` touch none of `scope` (repository-relative
+ * paths, `.` for the whole tree; the run file lies under one of them). The
+ * repository-relative `excluded` paths (the directory of the Remote Run
+ * records, M66 `0funew1v`) never count as touched. A general rule, not an
+ * exception for the commit of a Remote Run record.
+ */
+export async function headFollows(
+  repoRoot: string,
+  expected: string,
+  scope: readonly string[],
+  excluded: readonly string[] = [],
+): Promise<boolean> {
+  const head = await headSha(repoRoot);
+  if (head === null) return false;
+  if (head === expected) return true;
+  const ancestor = await git(repoRoot, ['merge-base', '--is-ancestor', expected, 'HEAD'], [1, 128]);
+  if (ancestor.code !== 0) return false;
+  if (scope.length === 0) return true;
+  const pathspecs = [
+    ...scope.map((p) => (p === '.' ? ':/' : `:(top,literal)${p}`)),
+    ...excluded.map((p) => `:(top,literal,exclude)${p}`),
+  ];
+  const touched = await git(repoRoot, ['log', '--format=%H', `${expected}..HEAD`, '--', ...pathspecs]);
+  return touched.stdout.trim().length === 0;
 }
 
 /** The last commit of run `runId` reachable from HEAD; `null` when it has none. */

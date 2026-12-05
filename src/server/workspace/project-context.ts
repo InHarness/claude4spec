@@ -216,6 +216,7 @@ import { BRIEFS, ENTITIES, PAGES, multiRootViolation, userRootsFor } from '../pr
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
 import { moduleGatedBinder, moduleMounted } from '../project-types/module-requirements.js';
 import type { WorkspaceRegistry } from './registry.js';
+import { homeRunsDir } from './home-workspace.js';
 import type { WorkspaceRecord } from './types.js';
 
 
@@ -2239,6 +2240,12 @@ async function buildInner(
           : gitToplevelSync(cwd),
       // L17 runtime: the key's value in the project's config, read at start.
       readSetting: (key) => getPath(readConfig(cwd), key),
+      // 2.1.116 (M66 `0funew1v`): the Remote Run records directory from the description of the
+      // home directory (M31 `t97gncju`) — outside every commit scope and cleanliness check.
+      remoteRunRecordsDir: () => {
+        const home = liveWorkspaceRecord().home;
+        return home ? homeRunsDir(home) : null;
+      },
     };
     // 2.1.113 (`get-api-workflow-runs`): the Runs with a workflow input of this project, read in
     // process — the registry and the host's state, never the REST channel; finished ones kept.
