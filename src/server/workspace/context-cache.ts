@@ -201,7 +201,16 @@ export class ProjectContextCache {
     this.pump();
   }
 
-  /** A request to the project: its ready context, or the end of its build (preceded by the activation when it needs one). */
+  /**
+   * A request to the project: its ready context, or the end of its build (preceded by the activation when it needs one).
+   *
+   * 2.1.116 (M01 `dsh8ezbz`): the activation with writes has three paths — the
+   * first request to a project whose background build ended «needs
+   * activation», its registration, and the workspace readiness (M31
+   * `m06sqld7`, `readiness.ts`), which waits for every project through this
+   * request. None of them opens a browser (M01 `rrtctg82`): only the process
+   * start does.
+   */
   get(project: ProjectRecord): Promise<ProjectContext> {
     const id = project.id;
     let entry = this.entries.get(id);

@@ -31,7 +31,11 @@
  * `register-home` and (2.1.112, M43 `hueys3ol`) `convert-to-workspace`
  * (2.1.116: `confirm-skill-uses` is gone with the confirmations; `trust-export`
  * and `trust-import` join, their subject the registry's plugin trust), which stand behind the navigational exception's
- * boundary as well (`rddb796n`). One conscious navigational exception is IN the catalog:
+ * boundary as well (`rddb796n`). Also outside (2.1.116, M43 `l3admit0`): the
+ * workspace readiness (`wait-ready`, `GET /api/workspace/readiness`, M31
+ * `m06sqld7`) — the state of the environment, like git as synchronisation:
+ * it brings the projects of the home's repository to ready and reads no
+ * specification content, so it has no catalog record. One conscious navigational exception is IN the catalog:
  * `list_projects` — its subject is the workspace registry rather than
  * specification content, but without it a project-scoped catalog is unreachable
  * from outside.

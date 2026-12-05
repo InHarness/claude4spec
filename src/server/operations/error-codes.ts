@@ -243,6 +243,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    * side (`git init && git commit --allow-empty`), carried in the message.
    */
   PROJECT_NOT_IN_REPO: 400,
+  /**
+   * 2.1.116 (M31 `m06sqld7`, endpoint `get-api-workspace-readiness`) — the
+   * workspace readiness ended with a project of the home's repository in a
+   * failed build or with a negative overlay verdict; the body carries every
+   * project with its state (DTO `workspace-not-ready-error`).
+   */
+  WORKSPACE_NOT_READY: 409,
   // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
   // trial merge computed at the read (every path when the merge is clean or unavailable).
   SHADOW_CONFLICT_NOT_FOUND: 404,

@@ -37,6 +37,7 @@ import { trustPluginsCommand } from './c4s/commands/trust-plugins.js';
 import { registerHomeCommand } from './c4s/commands/register-home.js';
 import { trustExportCommand } from './c4s/commands/trust-export.js';
 import { trustImportCommand } from './c4s/commands/trust-import.js';
+import { waitReadyCommand } from './c4s/commands/wait-ready.js';
 import { convertToWorkspaceCommand } from './c4s/commands/convert-to-workspace.js';
 import { createBriefCommand } from './c4s/commands/create-brief.js';
 import { listBriefsCommand } from './c4s/commands/list-briefs.js';
@@ -102,6 +103,10 @@ const COMMANDS: CliCommandContribution[] = [
   // registry administration outside the operations catalog, like the two above.
   trustExportCommand,
   trustImportCommand,
+  // 2.1.116 (M31 `m31cli01`, `m06sqld7`) — the workspace readiness, the first
+  // command of mode `workspace-delegating`; outside the operations catalog as
+  // the state of the environment (M43 `l3admit0`).
+  waitReadyCommand,
   // 2.1.112 (M31 `udmmamcq`) — mode `home-write`: registry administration
   // outside the operations catalog (M43 `hueys3ol`), like the two above.
   convertToWorkspaceCommand,
@@ -303,9 +308,11 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
                                     --port is the entry's defaultPort, an attribute, never a
                                     selector: a later bare start in <dir> (or with --cwd <dir>)
                                     selects it, and a start's --port overrides and persists it
-                                    Build a registry in an empty HOME in this order:
-                                    register-home → trust-plugins. Both exit 0 on a write and on
-                                    an idempotent repeat.
+                                    Build a machine in an empty HOME in this order:
+                                    register-home → trust-import → start the server (claude4spec
+                                    --cwd <home>) → wait-ready --cwd <home> --wait-server <s>.
+                                    The registry commands exit 0 on a write and on an idempotent
+                                    repeat.
   trust-export --cwd <home>
                                     server-free, mode registry-read (2.1.116): prints the plugin trust
                                     of the projects of the registered home <home> as
@@ -320,6 +327,18 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
                                     skipped with a warning. One registry write; a repeat changes
                                     nothing. Prints { home, imported, skipped }. A bad file →
                                     INVALID_ARGS; a broken workspace.json → WORKSPACE_FILE_INVALID.
+  wait-ready --cwd <home> [--wait-server <s>]
+                                    mode workspace-delegating (2.1.116): the workspace readiness on
+                                    the server of the registered home <home> (GET
+                                    /api/workspace/readiness). Waits until no project of the home's
+                                    repository is queued or building, activates a project that needs
+                                    activation (no browser opens), reads the overlay verdict of every
+                                    project with plugin trust. Prints { projects: [{ projectId, path,
+                                    state, reason?, overlayVerdict? }], warnings } — a project outside
+                                    the home's repository is skipped with a warning. A failed build
+                                    or a negative overlay verdict → WORKSPACE_NOT_READY (exit 1) with
+                                    every project and its state in the envelope. Starts no server:
+                                    --wait-server waits for one to listen.
   convert-to-workspace [--cwd <dir>] [--to <dir>] [--yes]
                                     server-free, mode home-write (2.1.112): turns the project in the
                                     root of its git repository (<dir>, default the current directory)

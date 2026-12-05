@@ -41,6 +41,12 @@
  * registry for the type from the copy in the record (M57 `y7od19e7`), without
  * opening the project. The answer waits for no build.
  *
+ * 2.1.116 (M64 `nom564wa`): the guarantee — a spec project is activated only
+ * by a person opening it, or by the workspace readiness (M31 `m06sqld7`,
+ * `GET /api/workspace/readiness`, `c4s wait-ready`), which activates every
+ * project of the home's repository in «needs activation». Nothing in this
+ * module is a third path.
+ *
  * 2.1.116: a declared spec project needs no confirmation on the machine — an
  * entry carries no `confirmed` field (it had one from 2.1.95 on).
  */

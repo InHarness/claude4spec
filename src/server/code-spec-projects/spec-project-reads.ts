@@ -198,7 +198,10 @@ const UNAVAILABLE_HINT: Record<CodeSpecProjectStatus, string> = {
   'not-in-workspace': 'it is not a project of this workspace (any more); its entry stays in code.specProjects',
   'no-briefs': 'its project type has no briefs',
   building: 'it is queued or being built — try again later; this read does not wait for it',
-  'needs-activation': 'it needs activation: a person must open the project; this read never activates it',
+  // 2.1.116 (M64 `ygpbjnpf`, `nom564wa`): two paths activate a spec project —
+  // a person opening it, or the workspace readiness (M31 `m06sqld7`).
+  'needs-activation':
+    'it needs activation: a person must open the project, or run the workspace readiness command `c4s wait-ready --cwd <home>`; this read never activates it',
   failed: 'its build failed — a person can open the project to see why',
   ready: 'try again',
 };

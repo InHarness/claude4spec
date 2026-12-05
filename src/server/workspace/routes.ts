@@ -14,6 +14,8 @@ import { ProjectPathError } from './home-workspace.js';
 import { assertProjectInRepo, ProjectNotInRepoError } from './project-repo.js';
 import { httpStatusForCode } from '../operations/error-codes.js';
 import type { WorkspaceResponse } from '../../shared/workspace-response.js';
+import type { WorkspaceNotReadyError, WorkspaceReadinessResponse } from '../../shared/workspace-readiness.js';
+import { workspaceReadiness } from './readiness.js';
 import type { AddProjectResponse, ProjectTypeListResponse } from '../../shared/project-types.js';
 import { hostProjectTypeRegistry, type ProjectTypeRegistry } from '../project-types/registry.js';
 
@@ -121,6 +123,34 @@ export function workspaceRouter(deps: WorkspaceRoutesDeps): Router {
       lastOpened: fresh.lastOpened,
       projects: serializeProjects(fresh),
     });
+  });
+
+  // 2.1.116 (endpoint `get-api-workspace-readiness`, M31 `m06sqld7`): the
+  // workspace readiness — outside the project prefix, its subject is the whole
+  // workspace. Answers once no project of the home's repository is queued or
+  // building; a project needing activation is activated (no browser opens).
+  // A failed build or a negative overlay verdict → 409 WORKSPACE_NOT_READY
+  // with every project and its state.
+  router.get('/workspace/readiness', async (_req, res, next) => {
+    try {
+      const outcome = await workspaceReadiness({ registry, workspace, cache });
+      if (outcome.ready) {
+        const body: WorkspaceReadinessResponse = { projects: outcome.projects, warnings: outcome.warnings };
+        return res.status(200).json(body);
+      }
+      const notReady = outcome.projects
+        .filter((p) => p.state !== 'ready' || p.overlayVerdict === 'negative')
+        .map((p) => (p.state === 'ready' ? `${p.projectId} (overlay verdict negative)` : `${p.projectId} (${p.state})`));
+      const body: WorkspaceNotReadyError = {
+        error: `the workspace is not ready: ${notReady.join(', ')}`,
+        code: 'WORKSPACE_NOT_READY',
+        projects: outcome.projects,
+        warnings: outcome.warnings,
+      };
+      res.status(httpStatusForCode(body.code)).json(body);
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get('/workspaces', (_req, res) => {

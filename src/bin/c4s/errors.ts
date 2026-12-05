@@ -207,7 +207,13 @@ export type CliErrorCode =
   // `--resume`; `--answer` without `--resume`; `--handoff` without `--wait`),
   // raised before the server is addressed; the generic exit 1. The engine's
   // refusals above pass through 1:1.
-  | 'RUN_WORKFLOW_ARGS_CONFLICT';
+  | 'RUN_WORKFLOW_ARGS_CONFLICT'
+  // 2.1.116 (M31 `m06sqld7`, DTO `workspace-not-ready-error`) — HTTP 409 of
+  // `GET /api/workspace/readiness`, passed through 1:1 by `c4s wait-ready`: a
+  // project of the home's repository ended in a failed build or with a negative
+  // overlay verdict. The envelope carries every project and its state. Not in
+  // the command's own `errorCodes`; the generic exit 1.
+  | 'WORKSPACE_NOT_READY';
 
 export class CliError extends Error {
   /**

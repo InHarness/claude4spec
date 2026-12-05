@@ -506,6 +506,8 @@ describe('M64 — get_spec_project_brief (2.1.95)', () => {
     expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
     expect(res.body.status).toBe('needs-activation');
     expect(res.body.hint).toMatch(/a person must open the project/);
+    // 2.1.116 (M64 `ygpbjnpf`): the second path to the activation is the workspace readiness.
+    expect(res.body.hint).toContain('c4s wait-ready');
   });
 
   it('[section:ygpbjnpf] 2.1.116: a declared project in the workspace in state `ready` is read with no confirmation on the machine', async () => {
