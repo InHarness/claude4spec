@@ -663,6 +663,13 @@ async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise
   if ('error' in msg) return { status: 'error', message: msg.error };
   const rels: string[] = [];
   for (const p of opts.paths ?? []) {
+    // `.` is the whole tree (a `whole-tree` commit scope, M66) — the root itself
+    // is inside the root; `normalizeRepoRelPath` rejects it for file paths only.
+    const unified = p.replace(/\\/g, '/');
+    if (unified && path.posix.normalize(unified).replace(/\/+$/, '') === '.') {
+      rels.push('.');
+      continue;
+    }
     const rel = normalizeRepoRelPath(p);
     if (rel === null) return { status: 'error', message: `commitPaths: ${JSON.stringify(p)} is not a path inside the root` };
     rels.push(rel);
