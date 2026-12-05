@@ -20,6 +20,11 @@
  * the configured checks after its step; the verifier does not count a fix of a
  * check error outside the unit's goal as a deviation.
  *
+ * 2.1.117 (M65 `q1eqh2kp`; M68 `0gigzc06`, `vojvlrvo`): a change that needs a
+ * lockfile or a generated file refreshed is a builder's deviation only when
+ * the run's command set has no command that refreshes it; a binary file to
+ * add stays a deviation always.
+ *
  * 2.1.107 (M65 `on2dufms`): the files name the implementation file, never the
  * directory of its root — that directory is the registry entry's of the
  * `implementations` kind, not a literal of this package.
@@ -90,7 +95,7 @@ Change the code of your portion so that the unit's goal and criteria hold.
 4. Change the code inside the code root only with smart_replace, write_code_file, move_code_file and delete_code_file. Prefer smart_replace over rewriting a whole file. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit. A finding \`from: check\` is the output of a check command the loop ran after the last build: fix what it reports, also when the error was already there at the base.
 5. Check a refusal before retrying: it says what to do next and carries the data you need (the current hash, where a match diverged, the nearest paths).
 6. Check what you changed with get_run_diff — \`stat: true\` first for the list of files.
-7. You run nothing: the implementation is static — no tests, no builds, no installs. The check commands of the project's configuration are run by the engine after your step, not by you. Do not edit lockfiles or generated files: a change that needs them refreshed, or a binary file to add, is a deviation in your result.
+7. You run nothing: the implementation is static — no tests, no builds, no installs. The check commands of the project's configuration are run by the engine after your step, not by you. Do not edit lockfiles or generated files with the code-write tools. A change that needs a lockfile or a generated file refreshed is a deviation in your result only when the run's command set has no command that refreshes it; when such a command is in the set, it refreshes the file and you report nothing. A binary file to add is always a deviation, because you cannot write it.
 8. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation from the brief carries its kind (drift, missing, incorrect, clarification) and a description; it becomes a patch at the brief when the unit is committed. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
 
 Leave the working tree as it is: no commit, nothing under .claude4spec/ and no change to the run file.
