@@ -6,7 +6,7 @@ import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
 import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
 import { resolveWorkflowInput, WorkflowInputInvalidError } from '../workflows/input-resolution.js';
-import { remoteRunTaskColumns, type RemoteRunRegistry } from './remote-run-registry.js';
+import { readRemoteRunTask, remoteRunTaskColumns, type RemoteRunRegistry } from './remote-run-registry.js';
 import { newRunId } from './run-id.js';
 import type { RunContinuation, RunPrivate, RunRequest } from './run-request.js';
 import { RUN_ID_PATTERN } from './run-id.js';
@@ -63,22 +63,34 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  * retried here. Every call mints a new runId. All of this holds for a fresh
  * order and for a continuation alike.
  *
- * 2.1.68 — a continuation (`fromRunId`, `fdu51xri`) runs its own order of
- * steps: `fetch()`; recognition of the parent (`RUN_PARENT_*`, before any
- * registry row); the base sha = the tip of the local `refs/runs/<parent>/work`;
- * the host — the parent's by default, any explicit one allowed, each needing
- * `run-continuation` (`hcdxxeja`); no publication and no path check on the
- * upstream — the plan is read at the base sha (2.1.101: it may carry
- * `applied: true`, which blocks nothing); the project and the plan's path
- * from the parent's record; the version check and the trust at the base sha;
- * the registry row with the parent's runId; the `PUT` with `continuation`.
- *
  * 2.1.116 — a first order of any workflow, `brief-implementation` included,
- * takes the same path on every channel. A continuation (`0105vx9s`) pushes the current branch with `publishBranch` before its
- * registry row, mapped as step 3; the push does not move its base sha. A parent
- * with a `brief` input (`1ebjftvg`) hands the kind, the specification project
- * and the brief's path to the continuation; its `instruction` carries the
- * human's answer and no plan is read at the base sha.
+ * takes the same path on every channel.
+ *
+ * A continuation (`fromRunId`, `fdu51xri`) — ordered on the agent's channel
+ * only — resumes the workflow run of its parent, in its own order of steps:
+ *
+ *  1. `fetch()` (`skipped` without a detected repository → `GIT_UNAVAILABLE`;
+ *     any other failure is no refusal);
+ *  2. the parent (`RUN_PARENT_*`, `RUN_RECORD_UNREADABLE`, before any registry
+ *     row): its record read at the tip of its result ref, its `task` by THE
+ *     one reading rule (`j8svkkoq`, {@link readRemoteRunTask}) and the `id` of
+ *     its workflow run from its handoff (M66 `6eai970x`);
+ *  3. the base sha = the tip of the local `refs/runs/<parent>/work`;
+ *  4. the host — the parent's by default, any explicit one allowed, each
+ *     needing `run-continuation` (`hcdxxeja`);
+ *  5. the push of the current branch with `publishBranch` (`0105vx9s`), mapped
+ *     as step 3 of a first order and not moving the base sha; no publication
+ *     and no path check on the upstream — the artifact's file of the parent's
+ *     `task` is read at the base sha (`RUN_PARENT_ARTIFACT_MISSING` without
+ *     it; a plan there may carry `applied: true`, which blocks nothing);
+ *  6. the project of the parent's `task` (`RUN_PROJECT_NOT_FOUND` outside the
+ *     workspace);
+ *  7–8. the version check and the trust export at the base sha;
+ *  9. the registry row with the parent's runId and the child's task;
+ * 10. the `PUT` with the continuation's argv (`1ebjftvg`, `c4s run-workflow
+ *     --resume <id> [--answer <instruction>] …`), the child's task — the
+ *     parent's `projectId`, `workflow` and `artifact` with `resumeId` — and
+ *     `continuation: { parentRunId }`.
  */
 
 /** The codes of the `run-remote` record (`kodyBledow`). */
@@ -96,13 +108,13 @@ export type RunRemoteErrorCode =
   | 'RUN_HOST_WITHOUT_CONTINUATION'
   | 'RUN_PARENT_NOT_FOUND'
   | 'RUN_PARENT_WITHOUT_RESULT'
-  | 'RUN_PARENT_PROMPT_INPUT'
   | 'RUN_PARENT_RECIPE_MODIFIED'
   | 'RUN_PARENT_SUPERSEDED'
+  | 'RUN_PARENT_ARTIFACT_MISSING'
+  | 'RUN_RECORD_UNREADABLE'
   | 'WORKFLOW_INPUT_INVALID'
   | 'RUN_C4S_VERSION_INCOMPATIBLE'
   | 'INVALID_ARGS'
-  | 'PLAN_NOT_FOUND'
   | 'RUN_NO_UPSTREAM'
   | 'RUN_PUBLISH_FAILED'
   | 'RUN_GIT_BUSY'
@@ -126,13 +138,13 @@ export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'RUN_HOST_WITHOUT_CONTINUATION',
   'RUN_PARENT_NOT_FOUND',
   'RUN_PARENT_WITHOUT_RESULT',
-  'RUN_PARENT_PROMPT_INPUT',
   'RUN_PARENT_RECIPE_MODIFIED',
   'RUN_PARENT_SUPERSEDED',
+  'RUN_PARENT_ARTIFACT_MISSING',
+  'RUN_RECORD_UNREADABLE',
   'WORKFLOW_INPUT_INVALID',
   'RUN_C4S_VERSION_INCOMPATIBLE',
   'INVALID_ARGS',
-  'PLAN_NOT_FOUND',
   'RUN_NO_UPSTREAM',
   'RUN_PUBLISH_FAILED',
   'RUN_GIT_BUSY',
@@ -260,9 +272,13 @@ export interface RunRemoteInput {
   planPath?: unknown;
   host?: string;
   timeoutMinutes?: number;
-  /** 2.1.68: the runId of a finished Run to continue (`fdu51xri`). Not with `workflow`, `artifact`, `inputProjectId` or `projectId`. */
+  /** 2.1.68: the runId of a finished Remote Run to continue (`fdu51xri`). Not with `workflow`, `artifact`, `inputProjectId`, `projectId` or `new`. */
   fromRunId?: string;
-  /** 2.1.68: the continuation's instruction, passed as `continuation.instruction`. Only with `fromRunId`. */
+  /**
+   * 2.1.116 (`1ebjftvg`): the human's answer to the question the parent's
+   * workflow run waits on, passed in `command` as `--answer`; empty or omitted,
+   * the continuation only resumes. Only with `fromRunId`.
+   */
   instruction?: string;
   /** The calling thread, written to the registry row; `null` from a window. */
   threadId?: string | null;
@@ -598,9 +614,45 @@ export function firstOrderCommand(opts: {
   ];
 }
 
-/** 2.1.116 (dto `remote-run-task`): the `task` of an order — the Remote Run's project, the workflow and the artifact. */
-export function remoteRunTaskOf(projectId: string, workflow: string, artifact: RemoteRunTaskArtifact): RemoteRunTask {
-  return { version: REMOTE_RUN_TASK_VERSION, projectId, workflow, artifact: { ...artifact } };
+/**
+ * 2.1.116 (dto `remote-run-task`): the `task` of an order — the Remote Run's
+ * project, the workflow and the artifact; for a continuation (`1ebjftvg`) also
+ * `resumeId`, the `id` of the parent's workflow run it resumes.
+ */
+export function remoteRunTaskOf(projectId: string, workflow: string, artifact: RemoteRunTaskArtifact, resumeId?: string): RemoteRunTask {
+  return {
+    version: REMOTE_RUN_TASK_VERSION,
+    projectId,
+    workflow,
+    artifact: { ...artifact },
+    ...(resumeId !== undefined ? { resumeId } : {}),
+  };
+}
+
+/**
+ * 2.1.116 (M55 `1ebjftvg`) — the `command` of a continuation: `c4s
+ * run-workflow --resume <id> [--answer <instruction>] --wait --project
+ * <projectId> --handoff {{resultFile}}`, where `<id>` is the `id` of the
+ * parent's workflow run from its handoff (M66 `6eai970x`). A non-empty
+ * `instruction` goes as `--answer` and carries the human's answer; an empty
+ * one gives the resume alone. A parent not `waiting` with an answer ends in
+ * the child with the engine's `ANSWER_NOT_EXPECTED` — a `failed` report, not a
+ * refusal here.
+ */
+export function continuationCommand(opts: { resumeId: string; instruction?: string; projectId: string }): string[] {
+  const answer = opts.instruction !== undefined && opts.instruction.trim() !== '' ? opts.instruction : undefined;
+  return [
+    'c4s',
+    'run-workflow',
+    '--resume',
+    opts.resumeId,
+    ...(answer !== undefined ? ['--answer', answer] : []),
+    '--wait',
+    '--project',
+    opts.projectId,
+    '--handoff',
+    RESULT_FILE_MARKER,
+  ];
 }
 
 /** The parent of a continuation as `fdu51xri` step 2 recognizes it. */
@@ -610,28 +662,21 @@ interface ContinuationParent {
   tipSha: string;
   /** The parent's host: the registry row's `host_id`, else the record's `hostId` (`hcdxxeja`). */
   hostId: string;
+  /** The `id` of the parent's workflow run, from the handoff of its record (M66 `6eai970x`). */
+  resumeId: string;
   /**
-   * The `input` of the parent's record — a plan, or (2.1.109, `1ebjftvg`) a
-   * brief with its specification project; a prompt input is refused.
+   * The `task` of the parent's record (dto `remote-run-task`), read by THE one
+   * reading rule (`j8svkkoq`) — the project, the workflow and the artifact the
+   * child's task copies (`ffb3rhrs`).
    */
-  input: { kind: 'plan'; projectId: string; path: string } | { kind: 'brief'; projectId: string; specProjectId: string; path: string };
+  task: { projectId: string; workflow: string; artifact: RemoteRunTaskArtifact };
 }
-
-/**
- * 2.1.116 (ASSUMPTION:dev-11603): the workflow a continuation runs, by the kind
- * of its parent's input — until the continuation reads the parent's `task`
- * (unit remote-run-continuation). Workflow names, not Run agent definitions.
- */
-const CONTINUATION_WORKFLOW_BY_INPUT: Readonly<Record<ContinuationParent['input']['kind'], string>> = Object.freeze({
-  plan: 'plan-execution',
-  brief: 'brief-implementation',
-});
 
 /**
  * The parent's record, read by the shared reader of `run-read.ts`
  * (`readRunRecordAt`) without requiring `outcome`: recognition needs only
- * `hostId`, `input` and `reason`. It is read at the ref's tip sha — the very
- * sha that becomes the continuation's base — not by the ref's name.
+ * `hostId`, `handoff`, `task` and `reason`. It is read at the ref's tip sha —
+ * the very sha that becomes the continuation's base — not by the ref's name.
  */
 const readParentRecordAt = (deps: RunRemoteDeps, rev: string, recordAbs: string, repo: GitRepoRoot) =>
   readRunRecordAt((r, a, p) => deps.git.showFile(r, a, p), rev, recordAbs, repo, { requireOutcome: false });
@@ -640,9 +685,10 @@ const readParentRecordAt = (deps: RunRemoteDeps, rev: string, recordAbs: string,
  * `fdu51xri` step 2 — the parent, in this order: not known (no registry row and
  * no record in this workspace's home — also a Run of another workspace) →
  * `RUN_PARENT_NOT_FOUND`; no local result ref (also a parent still running),
- * or a record without a readable project or plan path in its input →
- * `RUN_PARENT_WITHOUT_RESULT`; a `prompt` input in the record →
- * `RUN_PARENT_PROMPT_INPUT`; the record's `reason` `recipe-modified` →
+ * or a handoff without the `id` of its workflow run →
+ * `RUN_PARENT_WITHOUT_RESULT`; a record without `task`, or with a `task` the
+ * master cannot read (`j8svkkoq`) → `RUN_RECORD_UNREADABLE`; the record's
+ * `reason` `recipe-modified` →
  * `RUN_PARENT_RECIPE_MODIFIED`; the parent's shadow with `supersededBy` (M28
  * `dadc3w49`, computed on demand — `resolveShadow(…, { supersession: true })`)
  * → `RUN_PARENT_SUPERSEDED`. A parent already accepted (its tip an
@@ -679,34 +725,43 @@ async function recognizeParent(
       'call get_run for its state; continue only a Run that left a result',
     );
   }
-  const input = fromRef.input as { kind?: unknown; projectId?: unknown; path?: unknown; specProjectId?: unknown } | undefined;
-  // 2.1.69: a record without a readable project, or (for a plan input) without
-  // a readable plan path, is no result to continue from — at the same place
-  // in the order as a missing result ref. A prompt input carries no path and
-  // keeps its own code below. 2.1.109: a brief input also needs its readable
-  // specification project.
-  const isPrompt = !!input && typeof input === 'object' && input.kind === 'prompt';
-  const isBrief = !!input && typeof input === 'object' && input.kind === 'brief';
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    typeof input.projectId !== 'string' ||
-    (!isPrompt && typeof input.path !== 'string') ||
-    (isBrief && typeof input.specProjectId !== 'string')
-  ) {
+  // 2.1.116 (`fdu51xri` step 2, `1ebjftvg`): the continuation resumes the parent's workflow run by
+  // the `id` of its report — a handoff without one is no result to continue from, at the same place
+  // in the order as a missing result ref. An id the runner would substitute (the result-file marker)
+  // is no readable id either.
+  const handoff = fromRef.handoff as { id?: unknown } | null | undefined;
+  const resumeId =
+    handoff !== null && typeof handoff === 'object' && !Array.isArray(handoff) && typeof handoff.id === 'string' ? handoff.id.trim() : '';
+  if (resumeId === '' || resumeId.includes(RESULT_FILE_MARKER)) {
     return fail(
       'RUN_PARENT_WITHOUT_RESULT',
-      `the record of Run '${parentRunId}' carries no readable project or plan path in its input`,
-      'continue only a Run that left a result',
+      `the handoff of Remote Run '${parentRunId}' carries no id of its workflow run — there is no run to resume`,
+      'call get_run for its state; continue only a Remote Run whose workflow run left its report',
     );
   }
-  if (isPrompt) {
+  // 2.1.116 (`j8svkkoq`): the workflow, the artifact and the project come from the record's `task`,
+  // by THE one reading rule. A record without `task`, with a `task` of an unknown version, or with a
+  // task missing a field the child's task copies is a record the master cannot read for a continuation.
+  const columns = readRemoteRunTask(fromRef.task);
+  if (
+    columns === null ||
+    columns.projectId === null ||
+    columns.workflow === null ||
+    columns.artifactKind === null ||
+    columns.artifactProjectId === null ||
+    columns.artifactPath === null
+  ) {
     return fail(
-      'RUN_PARENT_PROMPT_INPUT',
-      `Run '${parentRunId}' executed a prompt — its record does not carry the prompt's text, so it cannot be continued`,
-      'order a new Run with `prompt`',
+      'RUN_RECORD_UNREADABLE',
+      `the record of Remote Run '${parentRunId}' carries no task this master can read — its workflow, artifact or project is unknown`,
+      'order a new Remote Run with `workflow` and `artifact`',
     );
   }
+  const task: ContinuationParent['task'] = {
+    projectId: columns.projectId,
+    workflow: columns.workflow,
+    artifact: { kind: columns.artifactKind, projectId: columns.artifactProjectId, path: columns.artifactPath },
+  };
   if (fromRef.reason === 'recipe-modified') {
     return fail(
       'RUN_PARENT_RECIPE_MODIFIED',
@@ -729,9 +784,8 @@ async function recognizeParent(
     runId: parentRunId,
     tipSha,
     hostId: row ?? fromRef.hostId,
-    input: isBrief
-      ? { kind: 'brief', projectId: input.projectId as string, specProjectId: input.specProjectId as string, path: input.path as string }
-      : { kind: 'plan', projectId: input.projectId as string, path: input.path as string },
+    resumeId,
+    task,
   };
 }
 
@@ -908,10 +962,8 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 
   // Registry — runId → hostId (and the parent of a continuation); the trust stays out of it (`jlgucjnq`).
   // 2.1.73 (`gsw1z1h3`): one INSERT also writes the calling thread with its project (never inherited
-  // from the parent's row), and the Run's project with the input's plan path — for a continuation
-  // both from the parent's record (steps 2 and 6); a prompt input has no plan path.
-  // 2.1.109 (`55a63udm` step 8): a brief input writes the specification project and the brief's path
-  // instead of a plan, and no thread.
+  // from the parent's row). 2.1.116 (`fdu51xri` step 9): for a continuation the project, the workflow
+  // and the artifact come from the parent's `task` (steps 2 and 6), with the child's `resumeId`.
   // 2.1.116 (`gsw1z1h3`, `xispdfof` step 8): the plan and brief columns gave way to the task columns —
   // the order's `task` as it is (the workflow and the input artifact: kind, project, path), whatever
   // the workflow and the artifact kind; an order from a window has no thread.
@@ -1070,12 +1122,13 @@ async function prepareOrder(
 }
 
 /**
- * `fdu51xri` steps 1–7 of a continuation: `fetch()`, the parent, the base sha
+ * `fdu51xri` steps 1–6 of a continuation: `fetch()`, the parent, the base sha
  * (the tip of the parent's local result ref), the host, the push of the current
- * branch (2.1.109, `0105vx9s`) — no publication of the plan and no path check on
- * the upstream — the project and the plan from the parent's record, the plan
- * read at the base sha; a parent with a brief input (`1ebjftvg`) hands on its
- * brief, and no plan is read.
+ * branch (2.1.109, `0105vx9s`) — no publication of the artifact and no path
+ * check on the upstream — the artifact's file of the parent's `task` read at
+ * the base sha, the project of the parent's `task`; the child's task and the
+ * continuation's argv (2.1.116, `1ebjftvg`). The module tells no workflow and
+ * no artifact kind apart (`ffb3rhrs`).
  */
 async function prepareContinuation(
   deps: RunRemoteDeps,
@@ -1094,10 +1147,6 @@ async function prepareContinuation(
   }
   // 2–3. The parent and the base sha.
   const parent = await recognizeParent(deps, repo, homeAbs, parentRunId);
-  // 2.1.116: the Run agent definitions are gone. ASSUMPTION:dev-11603 — until the continuation reads
-  // the parent's `task` (unit remote-run-continuation), its workflow is the one of its parent's input
-  // kind ({@link CONTINUATION_WORKFLOW_BY_INPUT}).
-  const workflow = CONTINUATION_WORKFLOW_BY_INPUT[parent.input.kind];
   // 4. The host.
   const host = selectContinuationHost(deps.hosts(), input.host, parent.hostId);
   // 2.1.109 (`0105vx9s`): the push of the current branch without a commit, mapped as step 3 of an
@@ -1110,48 +1159,50 @@ async function prepareContinuation(
   const upstream = await deps.git.upstreamRemoteUrl();
   if (upstream.status === 'skipped') await skippedRefusal(deps.git);
   if (upstream.status === 'no-upstream') fail('RUN_NO_UPSTREAM', 'the current branch has no upstream');
-  // 6. The project of the parent's record (checked before the plan, whose directory it names).
-  const { projectId, path: planPath } = parent.input;
-  const project = deps.projects().find((p) => p.id === projectId);
-  if (!project) {
-    fail('RUN_PROJECT_NOT_FOUND', `project '${projectId}' of the parent Run '${parentRunId}' is not in this workspace`);
+  // 5. The artifact's project of the parent's `task` names the directory the artifact is read in
+  // (ASSUMPTION:dev-11604: outside the workspace it is RUN_PROJECT_NOT_FOUND, as the Remote Run's
+  // project of step 6 — there is no root to read the artifact in).
+  const { task } = parent;
+  const projects = deps.projects();
+  const artifactProject = projects.find((p) => p.id === task.artifact.projectId);
+  if (!artifactProject) {
+    fail(
+      'RUN_PROJECT_NOT_FOUND',
+      `artifact project '${task.artifact.projectId}' of the parent Remote Run '${parentRunId}' is not in this workspace`,
+    );
   }
-  // 2.1.116 (`e9ce6072`): the order's `continuation` is only `{ parentRunId }` — the closed shape.
-  // ASSUMPTION:dev-11603 — until the continuation reads the parent's `task` and handoff `id`
-  // (`1ebjftvg`, unit remote-run-continuation), its `command` is the first order's argv of the
-  // parent's input without `--new`, so `run-workflow` resumes the run recorded for that input in the
-  // parent's result; the `instruction` has no `--resume` to ride on and is not sent.
+  // 5. No publication: the artifact's file of the parent's `task` is read at the base sha (`0105vx9s`) —
+  // with the changes the parent brought in (M56 `88o6tt2w`); a plan there may carry `applied: true` — no
+  // refusal: only its presence is checked. M55 itself never marks a plan (`1la4achf`).
+  const rootDir = artifactRootOf(artifactProject!, task.artifact.kind);
+  const fileAbs = path.join(rootDir, task.artifact.path);
+  const inside = relativeInside(rootDir, fileAbs) !== null && fileAbs !== rootDir;
+  if (!inside || (await deps.git.showFile(parent.tipSha, fileAbs, repo)) === null) {
+    fail(
+      'RUN_PARENT_ARTIFACT_MISSING',
+      `${task.artifact.kind} '${task.artifact.path}' of project '${task.artifact.projectId}', the artifact of the parent Remote Run '${parentRunId}', is not in its result (${parent.tipSha})`,
+      'order a new Remote Run with `workflow` and `artifact`',
+    );
+  }
+  // 6. The Remote Run's project of the parent's `task`.
+  if (!projects.some((p) => p.id === task.projectId)) {
+    fail('RUN_PROJECT_NOT_FOUND', `project '${task.projectId}' of the parent Remote Run '${parentRunId}' is not in this workspace`);
+  }
+  // 2.1.116 (`1ebjftvg`, `ffb3rhrs`): the child's task copies the parent's `projectId`, `workflow` and
+  // `artifact` and adds `resumeId`; `command` resumes the parent's workflow run by its `id`, with a
+  // non-empty `instruction` as the answer. `continuation` is only `{ parentRunId }` (`e9ce6072`).
   const continuation: RunContinuation = { parentRunId };
-  if (parent.input.kind === 'brief') {
-    // 2.1.109 (`1ebjftvg`): the kind, the specification project and the brief's path from the parent's
-    // record. No plan read.
-    const { specProjectId } = parent.input;
-    return {
-      host,
-      repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
-      baseSha: parent.tipSha,
-      projectId,
-      task: remoteRunTaskOf(projectId, workflow, { kind: 'brief', projectId: specProjectId, path: planPath }),
-      command: firstOrderCommand({ workflow, artifact: planPath, inputProjectId: specProjectId, projectId }),
-      continuation,
-    };
-  }
-  // 5. No publication: the plan is read at the base sha (`0105vx9s`, 2.1.113) — with the changes of the
-  // plan the parent brought in (M56 `88o6tt2w`); it may carry `applied: true` — no refusal: only its
-  // presence is checked. M55 itself never marks a plan (`1la4achf`): the flag is set by the closing of
-  // the workflow `plan-execution` (M63 `hx4nlv5i`).
-  const planAbs = path.join(project!.plansRoot, planPath);
-  const inside = relativeInside(project!.plansRoot, planAbs) !== null;
-  if (!inside || (await deps.git.showFile(parent.tipSha, planAbs, repo)) === null) {
-    fail('PLAN_NOT_FOUND', `plan '${planPath}' of project '${projectId}' is not in the parent's result (${parent.tipSha})`);
-  }
   return {
     host,
     repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
     baseSha: parent.tipSha,
-    projectId,
-    task: remoteRunTaskOf(projectId, workflow, { kind: 'plan', projectId, path: planPath }),
-    command: firstOrderCommand({ workflow, artifact: planPath, projectId }),
+    projectId: task.projectId,
+    task: remoteRunTaskOf(task.projectId, task.workflow, task.artifact, parent.resumeId),
+    command: continuationCommand({
+      resumeId: parent.resumeId,
+      ...(input.instruction !== undefined ? { instruction: input.instruction } : {}),
+      projectId: task.projectId,
+    }),
     continuation,
   };
 }

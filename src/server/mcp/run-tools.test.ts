@@ -214,9 +214,17 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     fx.hosts.length = 0;
     fx.hosts.push(host('a', url, { capabilities: ['runs', 'run-continuation'] }));
     fx.registry.insert({ runId: PARENT, hostId: 'h_a' });
-    const sha = await fx.pushRunRecord(PARENT, { runId: PARENT, hostId: 'h_a', outcome: 'partial', input: { kind: 'plan', projectId: 'app', path: 'p1.md' } }, {
-      'ws/app/pages/run.md': '# by the parent\n',
-    });
+    const sha = await fx.pushRunRecord(
+      PARENT,
+      {
+        runId: PARENT,
+        hostId: 'h_a',
+        outcome: 'partial',
+        task: { version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } },
+        handoff: { id: 'wr-parent', summary: 'Waiting on a question.', decisions: [], conflicts: [], commits: [] },
+      },
+      { 'ws/app/pages/run.md': '# by the parent\n' },
+    );
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
     const ok = await call(client, { fromRunId: PARENT, instruction: 'finish it' });
     expect(ok.isError).toBe(false);
@@ -224,6 +232,20 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     // 2.1.116 (`e9ce6072`): `continuation` is only `{ parentRunId }`.
     expect(stub.requests[0]!.body).toMatchObject({ baseSha: sha, continuation: { parentRunId: PARENT } });
     expect(stub.requests[0]!.body.continuation).toEqual({ parentRunId: PARENT });
+    // 2.1.116 (`1ebjftvg`): the instruction is the answer of the resume in `command`.
+    expect(stub.requests[0]!.body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      '--resume',
+      'wr-parent',
+      '--answer',
+      'finish it',
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
     const bad = await call(client, { instruction: 'finish it' });
     expect(bad.isError).toBe(true);
     expect(bad.body.code).toBe('INVALID_ARGS');
@@ -689,13 +711,13 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           'RUN_HOST_WITHOUT_CONTINUATION',
           'RUN_PARENT_NOT_FOUND',
           'RUN_PARENT_WITHOUT_RESULT',
-          'RUN_PARENT_PROMPT_INPUT',
           'RUN_PARENT_RECIPE_MODIFIED',
           'RUN_PARENT_SUPERSEDED',
+          'RUN_PARENT_ARTIFACT_MISSING',
+          'RUN_RECORD_UNREADABLE',
           'WORKFLOW_INPUT_INVALID',
           'RUN_C4S_VERSION_INCOMPATIBLE',
           'INVALID_ARGS',
-          'PLAN_NOT_FOUND',
           'RUN_NO_UPSTREAM',
           'RUN_PUBLISH_FAILED',
           'RUN_GIT_BUSY',

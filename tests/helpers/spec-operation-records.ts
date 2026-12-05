@@ -1512,14 +1512,16 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'RUN_HOST_WITHOUT_CONTINUATION',
       'RUN_PARENT_NOT_FOUND',
       'RUN_PARENT_WITHOUT_RESULT',
-      'RUN_PARENT_PROMPT_INPUT',
       'RUN_PARENT_RECIPE_MODIFIED',
       'RUN_PARENT_SUPERSEDED',
+      // 2.1.116: the continuation's artifact missing at the base sha (M55 `0105vx9s`) and a parent's
+      // record without a readable `task` (M55 `j8svkkoq`).
+      'RUN_PARENT_ARTIFACT_MISSING',
+      'RUN_RECORD_UNREADABLE',
       // 2.1.116: the input the workflow engine does not resolve (M55 `co15xdon` step 1).
       'WORKFLOW_INPUT_INVALID',
       'RUN_C4S_VERSION_INCOMPATIBLE',
       'INVALID_ARGS',
-      'PLAN_NOT_FOUND',
       'RUN_NO_UPSTREAM',
       'RUN_PUBLISH_FAILED',
       'RUN_GIT_BUSY',

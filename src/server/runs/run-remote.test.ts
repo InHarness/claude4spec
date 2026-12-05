@@ -1148,22 +1148,48 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   let stub: RunsApiStub;
   let url: string;
 
-  /** `c4s-runner` dto `run-record` of the parent: a plan of `app`, run on host `h_a`. */
+  /** 2.1.116: the `id` of the parent's workflow run, from the handoff of its record (M66 `6eai970x`). */
+  const RESUME = 'wr-01jb3k9x7q2m4n5p6r8s0t1v2w';
+
+  /** 2.1.116 (dto `remote-run-task`): the task of a `plan-execution` Remote Run of the plan `path` of `projectId`. */
+  const planTask = (planPath = 'p1.md', projectId = 'app', workflow = 'plan-execution') => ({
+    version: 1,
+    projectId,
+    workflow,
+    artifact: { kind: 'plan', projectId, path: planPath },
+  });
+
+  /** The continuation's argv (`1ebjftvg`): the resume of `RESUME`, with `--answer` for a non-empty answer. */
+  const resumeCommand = (answer?: string, projectId = 'app', resumeId = RESUME) => [
+    'c4s',
+    'run-workflow',
+    '--resume',
+    resumeId,
+    ...(answer !== undefined ? ['--answer', answer] : []),
+    '--wait',
+    '--project',
+    projectId,
+    '--handoff',
+    RESULT_FILE_MARKER,
+  ];
+
+  /**
+   * `c4s-runner` dto `run-record` of the parent: a `plan-execution` Remote Run of the plan `p1.md`
+   * of `app`, run on host `h_a`, whose handoff (the run report) carries the run's `id`.
+   */
   const parentRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     runId: PARENT,
     hostId: 'h_a',
     runnerVersion: '0.6.0',
-    contractVersion: 1,
+    contractVersion: 2,
     repo: 'github.com/acme/workspace',
     baseSha: '3f2a9c1e7b4d6f8a0c2e4b6d8f1a3c5e7b9d0f2a',
     resultRef: `refs/runs/${PARENT}/work`,
-    agent: { name: 'plan-execution', version: '4' },
-    input: { kind: 'plan', projectId: 'app', path: 'p1.md' },
-    model: 'opus',
+    task: planTask(),
     startedAt: '2026-11-03T10:00:02Z',
     finishedAt: '2026-11-03T10:41:05Z',
     outcome: 'partial',
-    handoff: { summary: 'Did 4 of 6.', decisions: [], conflicts: [], commits: [] },
+    handoff: { id: RESUME, outcome: 'waiting', summary: 'Did 4 of 6.', decisions: [], conflicts: [], commits: [] },
     ...over,
   });
 
@@ -1224,13 +1250,39 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('a continuation of a plan Run runs the workflow "plan-execution" — never the definition named in the parent\'s record', async () => {
-    await parentWithResult({ agent: { name: 'custom', version: '1' } });
+  it('[ac:ac-kontynuacja-niesie-w-command-resume-z] the continuation carries in `command` `--resume` with the `id` of the run from the parent\'s handoff — no workflow name, no artifact, no `--new`', async () => {
+    await parentWithResult();
     await run(fx.deps(), { fromRunId: PARENT });
-    // 2.1.116: the order names no definition — the workflow goes in the task and the command.
     expect(put().body).not.toHaveProperty('agent');
-    expect(taskOf(put().body).workflow).toBe('plan-execution');
-    expect(put().body.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+    expect(put().body.command).toEqual(resumeCommand());
+    expect(put().body.command).not.toContain('--new');
+    expect(put().body.command).not.toContain('plan-execution');
+  });
+
+  it('[section:ffb3rhrs] the continuation runs the workflow of the parent\'s `task` — whatever its name: the module tells no workflow apart', async () => {
+    await parentWithResult({ task: planTask('p1.md', 'app', 'custom-flow') });
+    await run(fx.deps(), { fromRunId: PARENT });
+    expect(taskOf(put().body)).toEqual({ ...planTask('p1.md', 'app', 'custom-flow'), resumeId: RESUME });
+    expect(put().body.command).toEqual(resumeCommand());
+  });
+
+  it('[section:1ebjftvg] an empty or blank instruction gives the resume alone, without `--answer`', async () => {
+    await parentWithResult();
+    await run(fx.deps(), { fromRunId: PARENT, instruction: '' });
+    await run(fx.deps(), { fromRunId: PARENT, instruction: '   ' });
+    expect(stub.requests).toHaveLength(2);
+    for (const req of stub.requests) expect(req.body.command).toEqual(resumeCommand());
+  });
+
+  it('[ac:ac-kontynuacja-z-instruction-zawierajaca] a continuation with an instruction containing `{{resultFile}}` ends with INVALID_ARGS — before fetch(), no row, no PUT', async () => {
+    await parentWithResult();
+    const fetch = vi.spyOn(fx.git, 'fetch');
+    for (const instruction of [RESULT_FILE_MARKER, `answer with ${RESULT_FILE_MARKER} inside`]) {
+      expect((await refusal(run(fx.deps(), { fromRunId: PARENT, instruction }))).code, instruction).toBe('INVALID_ARGS');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(fx.rows()).toEqual([{ run_id: PARENT, host_id: 'h_a' }]);
+    expect(stub.requests).toHaveLength(0);
   });
 
   it('[ac:ac-zlecenie-z-fromrunid-niesie-continuat] the order with fromRunId carries continuation.parentRunId equal to fromRunId (no instruction when none is given)', async () => {
@@ -1247,21 +1299,20 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(continuation).toEqual({ parentRunId: PARENT });
   });
 
-  it('[ac:ac-zlecenie-z-fromrunid-niesie-projectid] the order with fromRunId carries the projectId and the plan path of the parent\'s record — not the thread\'s project or its pinned plan', async () => {
+  it('[ac:ac-zlecenie-z-fromrunid-niesie-projectid] the order with fromRunId carries in `task` the project, the workflow and the artifact of the parent\'s `task`, with `resumeId` — not the thread\'s project', async () => {
     const docs = fx.addProject('docs');
     write(docs.plansDir, 'q7.md', '---\ntype: plan\ntitle: Q7\n---\n# Q7\n');
     await fx.pushAll('add project docs with plan q7.md');
-    await parentWithResult({ input: { kind: 'plan', projectId: 'docs', path: 'q7.md' } });
+    await parentWithResult({ task: planTask('q7.md', 'docs') });
 
     // The thread belongs to `app`.
     await run(fx.deps(), { fromRunId: PARENT });
 
-    const task = taskOf(put().body);
-    expect(task.projectId).toBe('docs');
-    expect(task.artifact).toEqual({ kind: 'plan', projectId: 'docs', path: 'q7.md' });
+    expect(taskOf(put().body)).toEqual({ ...planTask('q7.md', 'docs'), resumeId: RESUME });
+    expect(put().body.command).toEqual(resumeCommand(undefined, 'docs'));
   });
 
-  it('[ac:ac-zlecenie-z-fromrunid-nie-publikuje-pl] the order with fromRunId does not publish the plan — no commit, no push, no path check on the upstream — even with the plan edited locally', async () => {
+  it('[ac:ac-zlecenie-z-fromrunid-nie-publikuje-pl] the order with fromRunId does not publish the artifact\'s file — no commit, no push, no path check on the upstream — even with the plan edited locally', async () => {
     await parentWithResult();
     write(fx.plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1 — edited after the parent\n');
     const tipBefore = await fx.upstreamTip();
@@ -1289,7 +1340,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(fx.registry.get(child.runId)?.parentRunId).toBe(PARENT);
   });
 
-  it('[ac:ac-wiersz-rejestru-runu-kontynuacji-nies-2] the row of a continuation carries the project and plan path of the parent\'s record, and the thread calling the continuation — never the parent row\'s thread', async () => {
+  it('[ac:ac-wiersz-rejestru-runu-kontynuacji-nies-2] the row of a continuation carries the project, the workflow and the artifact of the parent\'s `task` (with the child\'s resumeId), and the thread calling the continuation — never the parent row\'s thread', async () => {
     const docs = fx.addProject('docs');
     write(docs.plansDir, 'q7.md', '---\ntype: plan\ntitle: Q7\n---\n# Q7\n');
     await fx.pushAll('add project docs with plan q7.md');
@@ -1306,7 +1357,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
       artifactPath: 'q7.md',
       taskVersion: 1,
     });
-    await fx.pushRunRecord(PARENT, parentRecord({ input: { kind: 'plan', projectId: 'docs', path: 'q7.md' } }), {
+    await fx.pushRunRecord(PARENT, parentRecord({ task: planTask('q7.md', 'docs') }), {
       [`ws/app/pages/${PARENT}.md`]: '# by the parent\n',
     });
 
@@ -1323,7 +1374,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
       artifact_kind: 'plan',
       artifact_project_id: 'docs',
       artifact_path: 'q7.md',
-      resume_id: null,
+      resume_id: RESUME,
       task_version: 1,
     });
   });
@@ -1443,15 +1494,46 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-run-remote-z-fromrunid-runu-z-wejscie] run_remote with fromRunId of a Run with a prompt input ends with RUN_PARENT_PROMPT_INPUT', async () => {
-    await parentWithResult({ input: { kind: 'prompt', projectId: 'app' } });
-    const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
-    expect(err.code).toBe('RUN_PARENT_PROMPT_INPUT');
+  it('[ac:ac-run-remote-z-fromrunid-remote-runu-kt] run_remote with fromRunId of a Remote Run whose handoff carries no run `id` ends with RUN_PARENT_WITHOUT_RESULT — also without a handoff — no row, no PUT', async () => {
+    const noId = '01jnoid0000000000000000000';
+    await parentWithResult({ handoff: { summary: 'Did 4 of 6.', decisions: [], conflicts: [], commits: [] } }, noId);
+    const blank = '01jblankid0000000000000000';
+    await parentWithResult({ handoff: { id: '  ', summary: 'x', decisions: [], conflicts: [], commits: [] } }, blank);
+    const none = '01jnohandoff00000000000000';
+    await parentWithResult({ handoff: undefined }, none);
+    const before = fx.rowsWithParent();
+    for (const fromRunId of [noId, blank, none]) {
+      const err = await refusal(run(fx.deps(), { fromRunId }));
+      expect(err.code, fromRunId).toBe('RUN_PARENT_WITHOUT_RESULT');
+    }
+    expect(fx.rowsWithParent()).toEqual(before);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[section:j8svkkoq] run_remote with fromRunId of a record without `task`, with a task of an unknown version or without a field the child copies ends with RUN_RECORD_UNREADABLE — the old `input` is not read — no row, no PUT', async () => {
+    const ids = {
+      noTask: '01jnotask00000000000000000',
+      oldInput: '01joldinput000000000000000',
+      version: '01jversion0000000000000000',
+      noWorkflow: '01jnoworkflow0000000000000',
+      noArtifactProject: '01jnoartproject00000000000',
+    };
+    await parentWithResult({ task: undefined }, ids.noTask);
+    await parentWithResult({ task: undefined, input: { kind: 'plan', projectId: 'app', path: 'p1.md' } }, ids.oldInput);
+    await parentWithResult({ task: { ...planTask(), version: 99 } }, ids.version);
+    await parentWithResult({ task: { ...planTask(), workflow: undefined } }, ids.noWorkflow);
+    await parentWithResult({ task: { ...planTask(), artifact: { kind: 'plan', path: 'p1.md' } } }, ids.noArtifactProject);
+    const before = fx.rowsWithParent();
+    for (const fromRunId of Object.values(ids)) {
+      const err = await refusal(run(fx.deps(), { fromRunId }));
+      expect(err.code, fromRunId).toBe('RUN_RECORD_UNREADABLE');
+    }
+    expect(fx.rowsWithParent()).toEqual(before);
     expect(stub.requests).toHaveLength(0);
   });
 
   it('[ac:ac-run-remote-z-fromrunid-runu-ktorego-r] run_remote with fromRunId of a Run whose record has `reason` `recipe-modified` ends with RUN_PARENT_RECIPE_MODIFIED', async () => {
-    await parentWithResult({ outcome: 'failed', reason: 'recipe-modified', handoff: undefined });
+    await parentWithResult({ outcome: 'failed', reason: 'recipe-modified' });
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
     expect(err.code).toBe('RUN_PARENT_RECIPE_MODIFIED');
     expect(stub.requests).toHaveLength(0);
@@ -1477,8 +1559,8 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     // Parents of every refusal, each already in the registry (or not, for NOT_FOUND).
     const running = '01jrunning0000000000000000';
     fx.registry.insert({ runId: running, hostId: 'h_a' });
-    const prompt = '01jprompt00000000000000000';
-    await parentWithResult({ input: { kind: 'prompt', projectId: 'app' } }, prompt);
+    const unreadable = '01junreadable0000000000000';
+    await parentWithResult({ task: undefined }, unreadable);
     const recipe = '01jrecipe00000000000000000';
     await parentWithResult({ outcome: 'failed', reason: 'recipe-modified' }, recipe);
     await parentWithResult();
@@ -1487,13 +1569,13 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const before = fx.rowsWithParent();
 
     const codes: string[] = [];
-    for (const fromRunId of ['01jnobody00000000000000000', running, prompt, recipe, PARENT]) {
+    for (const fromRunId of ['01jnobody00000000000000000', running, unreadable, recipe, PARENT]) {
       codes.push((await refusal(run(fx.deps({ newRunId: () => '01jnewrun00000000000000000' }), { fromRunId }))).code);
     }
     expect(codes).toEqual([
       'RUN_PARENT_NOT_FOUND',
       'RUN_PARENT_WITHOUT_RESULT',
-      'RUN_PARENT_PROMPT_INPUT',
+      'RUN_RECORD_UNREADABLE',
       'RUN_PARENT_RECIPE_MODIFIED',
       'RUN_PARENT_SUPERSEDED',
     ]);
@@ -1580,13 +1662,27 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(await git(['show', `main:${PLAN_REL}`], fx.bare)).not.toContain('applied');
   });
 
-  it('[entity:run-remote] the plan of the parent\'s record missing at the base sha ends with PLAN_NOT_FOUND; a project of the record outside the workspace with RUN_PROJECT_NOT_FOUND — no row, no PUT', async () => {
-    await parentWithResult({ input: { kind: 'plan', projectId: 'app', path: 'gone.md' } });
-    expect((await refusal(run(fx.deps(), { fromRunId: PARENT }))).code).toBe('PLAN_NOT_FOUND');
-    const other = '01jotherproject00000000000';
-    await parentWithResult({ input: { kind: 'plan', projectId: 'ghost', path: 'p1.md' } }, other);
-    expect((await refusal(run(fx.deps(), { fromRunId: other }))).code).toBe('RUN_PROJECT_NOT_FOUND');
-    expect(fx.rows().map((r) => r.run_id).sort()).toEqual([PARENT, other].sort());
+  it('[ac:ac-run-remote-z-fromrunid-remote-runu-kt-2] run_remote with fromRunId of a Remote Run whose artifact\'s file from `task` is not at the base sha ends with RUN_PARENT_ARTIFACT_MISSING — also a path out of the root — no row, no PUT', async () => {
+    await parentWithResult({ task: planTask('gone.md') });
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT }));
+    expect(err.code).toBe('RUN_PARENT_ARTIFACT_MISSING');
+    expect(err.message).toContain('gone.md');
+    const outside = '01joutside0000000000000000';
+    await parentWithResult({ task: planTask('../../workspace.json') }, outside);
+    expect((await refusal(run(fx.deps(), { fromRunId: outside }))).code).toBe('RUN_PARENT_ARTIFACT_MISSING');
+    expect(fx.rows().map((r) => r.run_id).sort()).toEqual([PARENT, outside].sort());
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[entity:run-remote] a project of the parent\'s `task` — the Remote Run\'s or the artifact\'s — outside the workspace ends with RUN_PROJECT_NOT_FOUND — no row, no PUT', async () => {
+    const ghostRun = '01jghostrun000000000000000';
+    await parentWithResult({ task: { ...planTask(), projectId: 'ghost' } }, ghostRun);
+    const ghostArtifact = '01jghostartifact0000000000';
+    await parentWithResult({ task: planTask('p1.md', 'ghost') }, ghostArtifact);
+    for (const fromRunId of [ghostRun, ghostArtifact]) {
+      expect((await refusal(run(fx.deps(), { fromRunId }))).code, fromRunId).toBe('RUN_PROJECT_NOT_FOUND');
+    }
+    expect(fx.rows().map((r) => r.run_id).sort()).toEqual([ghostRun, ghostArtifact].sort());
     expect(stub.requests).toHaveLength(0);
   });
 
@@ -1639,19 +1735,16 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(fx.registry.get(result.runId)?.parentRunId).toBe(PARENT);
   });
 
-  it('[section:fdu51xri] a parent record without a readable project or plan path in its input ends with RUN_PARENT_WITHOUT_RESULT — before the prompt, recipe and supersession checks', async () => {
-    const noPath = '01jnopath00000000000000000';
-    await parentWithResult({ input: { kind: 'plan', projectId: 'app' } }, noPath);
-    const noProject = '01jnoproject00000000000000';
-    await parentWithResult({ input: { kind: 'plan', path: 'p1.md' } }, noProject);
-    // Unreadable input and `recipe-modified`: the unreadable input is checked first.
+  it('[section:fdu51xri] the order of the parent\'s refusals: a handoff without a run id before an unreadable task, an unreadable task before `recipe-modified`', async () => {
+    // No run id and no task: the missing id is checked first.
+    const noIdNoTask = '01jnoidnotask0000000000000';
+    await parentWithResult({ handoff: { summary: 'x', decisions: [], conflicts: [], commits: [] }, task: undefined }, noIdNoTask);
+    // An unreadable task and `recipe-modified`: the unreadable task is checked first.
     const both = '01jboth0000000000000000000';
-    await parentWithResult({ input: { kind: 'plan', projectId: 7, path: 'p1.md' }, outcome: 'failed', reason: 'recipe-modified' }, both);
+    await parentWithResult({ task: { ...planTask(), projectId: 7 }, outcome: 'failed', reason: 'recipe-modified' }, both);
     const before = fx.rowsWithParent();
-    for (const fromRunId of [noPath, noProject, both]) {
-      const err = await refusal(run(fx.deps(), { fromRunId }));
-      expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
-    }
+    expect((await refusal(run(fx.deps(), { fromRunId: noIdNoTask }))).code).toBe('RUN_PARENT_WITHOUT_RESULT');
+    expect((await refusal(run(fx.deps(), { fromRunId: both }))).code).toBe('RUN_RECORD_UNREADABLE');
     expect(fx.rowsWithParent()).toEqual(before);
     expect(stub.requests).toHaveLength(0);
   });
@@ -1763,14 +1856,14 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  /** 2.1.109 (`1ebjftvg`): a parent with a `brief` input. */
-  const briefParent = async (input: Record<string, unknown> = { kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' }) => {
+  /** 2.1.116 (`1ebjftvg`): a parent `brief-implementation` Remote Run of the brief `b1.md` of `spec`, ordered in `app`. */
+  const briefParent = async (task: Record<string, unknown> = briefTask()) => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
-    return parentWithResult({ agent: { name: 'brief-implementation', version: '1' }, input });
+    return parentWithResult({ task });
   };
 
-  it('[ac:ac-kontynuacja-runu-z-wejsciem-brief-prz] a continuation of a brief Run runs the workflow brief-implementation with the parent\'s brief as its artifact', async () => {
+  it('[ac:ac-kontynuacja-runu-z-wejsciem-brief-prz] [section:m737nwsx] a continuation of a brief-implementation Remote Run passes the human\'s answer from the instruction to the resumed run as `--answer`, with the parent\'s brief as its artifact', async () => {
     const resultSha = await briefParent();
     const answer = 'Take option B: keep the old endpoint.';
 
@@ -1778,42 +1871,49 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
 
     const { body } = put();
     expect(body).not.toHaveProperty('agent');
-    expect(taskOf(body).workflow).toBe('brief-implementation');
-    expect(taskOf(body).artifact).toEqual({ kind: 'brief', projectId: 'spec', path: 'b1.md' });
+    expect(body.command).toEqual(resumeCommand(answer));
+    expect(taskOf(body)).toEqual({ ...briefTask(), resumeId: RESUME });
     // 2.1.116 (`e9ce6072`): the closed shape — `continuation` is `{ parentRunId }` alone.
     expect(body.continuation).toEqual({ parentRunId: PARENT });
     expect(body.baseSha).toBe(resultSha);
     // `arzrwkiq`: no timeout without the parameter.
     expect(body).not.toHaveProperty('timeoutMinutes');
-    expect(fx.registry.get(child.runId)).toMatchObject({ parentRunId: PARENT, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
+    expect(fx.registry.get(child.runId)).toMatchObject({
+      parentRunId: PARENT,
+      artifactKind: 'brief',
+      artifactProjectId: 'spec',
+      artifactPath: 'b1.md',
+      resumeId: RESUME,
+    });
     expect(fx.fullRow(child.runId)).toMatchObject({ project_id: 'app', workflow: 'brief-implementation' });
   });
 
-  it('a continuation of a brief Run reads no plan at the base sha', async () => {
-    await briefParent();
+  it('[section:0105vx9s] a continuation of a brief Remote Run reads the brief at the base sha in the briefs of its specification project — no plan', async () => {
+    const resultSha = await briefParent();
     const showFile = vi.spyOn(fx.git, 'showFile');
     await run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' });
-    const reads = showFile.mock.calls.map((c) => String(c[1]));
-    expect(reads.some((p) => p.includes(`${path.sep}plans${path.sep}`))).toBe(false);
+    const reads = showFile.mock.calls.map((c) => [String(c[0]), String(c[1])]);
+    expect(reads.some(([, p]) => p.includes(`${path.sep}plans${path.sep}`))).toBe(false);
+    expect(reads).toContainEqual([resultSha, path.join(fx.home, 'spec', '.claude4spec', 'briefs', 'b1.md')]);
     expect(stub.requests).toHaveLength(1);
   });
 
-  it('a brief parent whose record carries no readable specification project ends with RUN_PARENT_WITHOUT_RESULT', async () => {
-    await briefParent({ kind: 'brief', projectId: 'app', path: 'b1.md' });
+  it('[section:j8svkkoq] a brief parent whose `task` carries no artifact project ends with RUN_RECORD_UNREADABLE', async () => {
+    await briefParent({ ...briefTask(), artifact: { kind: 'brief', path: 'b1.md' } });
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' }));
-    expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
+    expect(err.code).toBe('RUN_RECORD_UNREADABLE');
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-kontynuacja-runu-z-wejsciem-plan-prze] a continuation of a plan Run runs plan-execution with the parent\'s plan as its artifact', async () => {
+  it('[ac:ac-kontynuacja-runu-z-wejsciem-plan-prze] a continuation passes a non-empty answer from the instruction to the resumed workflow run as `--answer`', async () => {
     await parentWithResult();
 
     await run(fx.deps(), { fromRunId: PARENT, instruction: 'Keep the old endpoint.' });
 
     const { body } = put();
     expect(body).not.toHaveProperty('agent');
-    expect(taskOf(body).workflow).toBe('plan-execution');
-    expect(taskOf(body).artifact).toMatchObject({ kind: 'plan' });
+    expect(body.command).toEqual(resumeCommand('Keep the old endpoint.'));
+    expect(taskOf(body)).toEqual({ ...planTask(), resumeId: RESUME });
     expect(body.continuation).toEqual({ parentRunId: PARENT });
   });
 
