@@ -16,7 +16,7 @@ export type { RunnerHostStatus };
 export const RETRIED_STATUSES: ReadonlySet<RunnerHostStatus> = new Set(['unreachable', 'retrying', 'stopped']);
 
 /** The control-protocol version this master knows (`c4s-runner` `modules/M03-control-channel.md` #yxmpqppi). */
-export const KNOWN_PROTOCOL = 1;
+export const KNOWN_PROTOCOL = 2;
 
 /** `npul32ax`: the last error, in the supervisor's memory only. */
 export interface RunnerHostLastError {

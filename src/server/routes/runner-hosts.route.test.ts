@@ -332,10 +332,10 @@ describe('M54 runner-host routes — /api/workspace/runner-hosts', () => {
     expect((listed!.lastError as Body).message).toBe(MSG_NOT_FOUND);
   });
 
-  it('[ac:ac-test-hosta-z-protocol-roznym-od-1-zos] testing a host whose `protocol` is not 1 leaves in `lastError` a text with the runner version', async () => {
+  it('[ac:ac-test-hosta-z-protocol-roznym-od-2-zos] testing a host whose `protocol` is not 2 leaves in `lastError` a text with the runner version', async () => {
     const stub = await newStub();
     const added = await addConnected(stub);
-    for (const protocol of [2, 7]) {
+    for (const protocol of [1, 7]) {
       stub.hostInfo = { ...STUB_HOST_INFO, protocol };
       const res = await request(app).post(`${BASE}/${added.id}/test`).send({});
       expect(res.status).toBe(200);
@@ -343,10 +343,10 @@ describe('M54 runner-host routes — /api/workspace/runner-hosts', () => {
       // The module's own text (`npul32ax`, 2.1.66): the runner's version, then the master's.
       expect(res.body.data.lastError).toEqual({
         code: 'protocol_mismatch',
-        message: `Runner speaks protocol ${protocol}; this master supports protocol 1.`,
+        message: `Runner speaks protocol ${protocol}; this master supports protocol 2.`,
       });
       const [listed] = await list();
-      expect((listed!.lastError as Body).message).toBe(`Runner speaks protocol ${protocol}; this master supports protocol 1.`);
+      expect((listed!.lastError as Body).message).toBe(`Runner speaks protocol ${protocol}; this master supports protocol 2.`);
     }
     // The other classifications do not change: no `protocol` is still the HostInfo text.
     const info: Record<string, unknown> = { ...STUB_HOST_INFO };
@@ -639,11 +639,11 @@ describe('M54 runner-host routes — /api/workspace/runner-hosts', () => {
     const [listed] = await list();
     expect(listed).toMatchObject({ id: created.body.data.id, status: 'connected', lastError: null });
     // The runner is replaced by one of another protocol: a test shows the status and why.
-    stub.hostInfo = { ...STUB_HOST_INFO, protocol: 2 };
+    stub.hostInfo = { ...STUB_HOST_INFO, protocol: 1 };
     const tested = await request(app).post(`${BASE}/${created.body.data.id}/test`).send({});
     expect(tested.status).toBe(200);
     expect(tested.body.data.status).toBe('protocol-mismatch');
-    expect(tested.body.data.lastError.message).toBe('Runner speaks protocol 2; this master supports protocol 1.');
+    expect(tested.body.data.lastError.message).toBe('Runner speaks protocol 1; this master supports protocol 2.');
     const [after] = await list();
     expect(after).toMatchObject({ status: 'protocol-mismatch' });
   });

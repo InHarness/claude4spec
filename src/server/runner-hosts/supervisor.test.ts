@@ -339,17 +339,23 @@ describe('M54 runner-host supervisor', () => {
     }
   });
 
-  it('[ac:ac-protocol-1-daje-niezgodny-protokol] a `protocol` ≠ 1 gives status `protocol-mismatch`', async () => {
-    for (const protocol of [2, 0]) {
+  it('[ac:ac-protocol-2-daje-status-protocol-misma] a `protocol` ≠ 2 gives status `protocol-mismatch`', async () => {
+    for (const protocol of [1, 3, 0]) {
       const { stub, view } = await withHostInfo({ ...STUB_HOST_INFO, protocol });
       expect(view.state.status).toBe('protocol-mismatch');
       expect(stub.count('/host/events')).toBe(0);
     }
   });
 
-  it('[ac:ac-protocol-rozny-od-1-daje-niezgodny-pr] a `protocol` other than 1 gives `protocol-mismatch` also with an incomplete HostInfo', async () => {
-    const { view } = await withHostInfo({ protocol: 2, somethingNew: 'x' });
-    expect(view.state.status).toBe('protocol-mismatch');
+  it('[ac:ac-protocol-rozny-od-2-daje-status-proto] a `protocol` other than 2 gives `protocol-mismatch` also with an incomplete HostInfo', async () => {
+    for (const protocol of [1, 3]) {
+      const { view } = await withHostInfo({ protocol, somethingNew: 'x' });
+      expect(view.state.status).toBe('protocol-mismatch');
+      expect(view.state.lastError).toEqual({
+        code: 'protocol_mismatch',
+        message: `Runner speaks protocol ${protocol}; this master supports protocol 2.`,
+      });
+    }
   });
 
   it('[ac:ac-niekompletne-hostinfo-w-odpowiedzi-ge] an incomplete HostInfo in the `GET /host` answer gives status `bad-response`', async () => {
@@ -706,7 +712,7 @@ describe('M54 runner-host supervisor', () => {
 
   it('[ac:ac-udany-test-po-statusie-bez-ponawiania] a successful test after a status without retry opens a subscription', async () => {
     const stub = await newStub();
-    stub.hostInfo = { ...STUB_HOST_INFO, protocol: 2 };
+    stub.hostInfo = { ...STUB_HOST_INFO, protocol: 1 };
     const sup = supervisor({ clock: new ManualClock() });
     const view = await sup.add({ url: stub.url(), token: TOKEN });
     expect(view.state.status).toBe('protocol-mismatch');
@@ -876,7 +882,7 @@ describe('M54 runner-host supervisor', () => {
     await sup.test(id); // protocol-mismatch
     stub.hostInfo = { ...STUB_HOST_INFO, hostId: 'h_other' };
     await sup.test(id); // other-host
-    stub.hostInfo = { protocol: 1 };
+    stub.hostInfo = { protocol: 2 };
     await sup.test(id); // bad-response
     // unreachable and token-unreadable
     await sup.update(id, { url: `http://127.0.0.1:${await closedPort()}` });

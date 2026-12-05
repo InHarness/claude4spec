@@ -23,7 +23,7 @@ export const STUB_HOST_INFO = {
   hostId: 'h_7k2m9q4x',
   name: 'kb-ec2',
   runnerVersion: '0.1.0',
-  protocol: 1,
+  protocol: 2,
   startedAt: '2026-10-27T09:12:03Z',
 };
 
