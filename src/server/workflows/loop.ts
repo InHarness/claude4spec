@@ -32,11 +32,12 @@
  *    one step commit — whose body carries every turn's result — are the step's.
  *  - **Checks** (2.1.115, M66 `rj12047l`). The commands of the `Checki` key run
  *    after the last part of the first pass and after every round of fixes,
- *    one after another in the commit repository's root, each with its
- *    `timeoutSeconds`. All `0` — the step assessments; the first red one — a
- *    finding `from: check` and a round of the writing role; `127` —
- *    `waiting: unclear-state`. A stop or the workflow thread gone kills the
- *    running check's process tree, and the checkpoint after it drops its result.
+ *    one after another, each executed by the project command executor (M68
+ *    `0gigzc06`: project directory, `timeoutSeconds`, kill of the process
+ *    tree). All `0` — the step assessments; the first red one — a finding
+ *    `from: check` and a round of the writing role; `127` —
+ *    `waiting: unclear-state`. A stop or the workflow thread gone only aborts
+ *    the running check, and the checkpoint after it drops its result.
  *  - **Gates** (2.1.115, M66 `cokrnwf0`). At the levels of the `Bramki` key the
  *    loop stops `waiting: gate` after the commit — `krok`: after every step but
  *    the last; `grupa`: after the last step of every group but the last. The
@@ -1494,24 +1495,32 @@ type ChecksOutcome = { ok: true } | { ok: false; check: string; finding: Workflo
 
 /**
  * 2.1.115 (M66 `rj12047l`, `wkck84tf`): the checks of the `Checki` key after
- * the writing role — one after another, in the root of the commit repository,
- * each with its `timeoutSeconds` (past it the runner kills the command's whole
- * process tree) and its output cut, head and tail. Every result goes to the
- * step commit's body. The first check that does not end with `0` decides:
- *  - `127` (the shell did not find the command) — `waiting: unclear-state`,
- *    the step's status unchanged;
- *  - any other code, or the time limit — the checks after it do not run, and
- *    the step gets a finding `from: check` (name, exit code or „limit czasu”,
- *    cut output) and a round of the writing role.
+ * the writing role — one after another, each executed by the project command
+ * executor (2.1.117, M68 `0gigzc06`: the project directory, the time limit,
+ * the kill of the process tree and the cut output are the executor's). Every
+ * result goes to the step commit's body. 2.1.117 (M66 `cokrnwf0`) — the
+ * guarantees, one by one:
+ *  - no commands of the `Checki` kind in the run's command set — no check runs
+ *    and the step goes straight to its assessments (without them, its commit);
+ *  - all checks `0` — the same;
+ *  - the first check that ends with `127`, i.e. its program is missing —
+ *    `waiting: unclear-state`, the step's status unchanged, no finding;
+ *  - the first check with any other code, or past its time limit — the checks
+ *    after it do not run, and the step gets a finding `from: check` carrying
+ *    the command's `id`, its exit code (or „limit czasu”) and its cut output,
+ *    and a round of the writing role;
+ *  - the result of every check that ran goes to the step commit's body.
  * There is no check at the base: a check red already at the base's HEAD shows
  * up here, in the step's first check, after the writing role.
  *
- * A stop of the run, or its workflow thread gone, during a check kills the
- * check's process tree; the checkpoint after the check drops its result and
- * the loop leaves, so the run reads `interrupted`.
+ * A stop of the run, or its workflow thread gone, during a check only aborts
+ * the running check — what the abort means for the command is the executor's
+ * (M66 `vig1wpm2`); the checkpoint after the check drops its result and the
+ * loop leaves, so the run reads `interrupted`.
  */
 async function runChecks(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep, at: WorkflowPosition): Promise<ChecksOutcome> {
   const checks = checksOf(ctx, file);
+  // No commands of the kind in the run's command set: straight to the step assessments.
   if (checks.length === 0) return { ok: true };
   const lines = stepLog(ctx, step.id);
   for (const check of checks) {
@@ -1524,11 +1533,11 @@ async function runChecks(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep,
       continue;
     }
     if (!result.timedOut && result.exitCode === CHECK_COMMAND_NOT_FOUND) {
-      lines.push(`Check ${check.name} (round ${step.round}): exit code 127, command not found`);
+      lines.push(`Check ${check.name} (round ${step.round}): exit code 127, program not found`);
       throw new StepWaiting(
         'unclear-state',
         at,
-        `The check ${check.name} of step ${step.id} ended with exit code 127: the shell did not find its command (\`${check.run}\`). Install the command or fix the setting, then answer to run the checks again?`,
+        `The check ${check.name} of step ${step.id} ended with exit code 127: its program is missing (\`${check.run}\`). Install the program or fix the command, then answer to run the checks again?`,
       );
     }
     lines.push(`Check ${check.name} (round ${step.round}): failed, ${result.timedOut ? `time limit (limit czasu) of ${check.timeoutSeconds} s` : `exit code ${result.exitCode ?? 'none'}`}`);
@@ -1562,7 +1571,8 @@ async function runOneCheck(ctx: RunCtx, check: ImplementationCheck): Promise<Che
   watch?.unref?.();
   try {
     if (ctx.handle.stopRequested) abort();
-    return await run(check, { cwd: ctx.repoRoot, signal: controller.signal });
+    // 2.1.117 (M68 `0gigzc06`): the command runs in the project directory, which may be a subdirectory of the repository.
+    return await run(check, { cwd: ctx.wctx.projectDir, signal: controller.signal });
   } catch (err) {
     return { name: check.name, exitCode: null, timedOut: false, output: err instanceof Error ? err.message : String(err), truncated: false, durationMs: 0 };
   } finally {
@@ -1571,7 +1581,11 @@ async function runOneCheck(ctx: RunCtx, check: ImplementationCheck): Promise<Che
   }
 }
 
-/** The text of a red check's finding: its name, exit code (or „limit czasu”) and cut output. Pure. */
+/**
+ * The text of a red check's finding (M66 `rj12047l`): the command's `id` (the
+ * check's name), its exit code — or „limit czasu” past the time limit — and
+ * its output as the executor cut it. Pure.
+ */
 export function workflowCheckFindingText(round: number, check: ImplementationCheck, result: Pick<CheckRunResult, 'exitCode' | 'timedOut' | 'output'>): string {
   const head = result.timedOut
     ? `Check '${check.name}' (\`${check.run}\`), round ${round}: time limit (limit czasu) — killed after ${check.timeoutSeconds} s, no exit code.`

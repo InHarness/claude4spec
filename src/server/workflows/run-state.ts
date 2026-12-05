@@ -80,8 +80,10 @@ export interface LoopRunHandle {
   /** Aborts the turn of the run's sub-thread in progress; set by the loop. */
   abortTurn: (() => void) | null;
   /**
-   * 2.1.115 (M66 `wkck84tf`): kills the process tree of the run's check in
-   * progress; set by the loop for the time of one check, `null` otherwise.
+   * 2.1.115 (M66 `wkck84tf`): aborts the run's check in progress; set by the
+   * loop for the time of one check, `null` otherwise. 2.1.117 (M66 `vig1wpm2`):
+   * what the abort means for the command is the project command executor's
+   * (M68 `0gigzc06`).
    */
   abortCheck?: (() => void) | null;
 }
