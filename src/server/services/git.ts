@@ -714,7 +714,12 @@ async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise
         const files = [...new Set(splitNul(listed.stdout))];
         if (files.length === 0) return { status: 'nothing-to-commit' };
 
-        await run(['--literal-pathspecs', 'add', '-A', '--', ...files], scratchEnv);
+        // The list goes through a file, not argv: a whole-tree scope names every
+        // file of the repository, far past the OS argument limit (spawn E2BIG).
+        const pathspecFile = path.join(scratch, 'pathspec');
+        fs.writeFileSync(pathspecFile, files.join('\0'));
+        const fromFile = [`--pathspec-from-file=${pathspecFile}`, '--pathspec-file-nul'];
+        await run(['--literal-pathspecs', 'add', '-A', ...fromFile], scratchEnv);
         const tree = (await run(['write-tree'], scratchEnv)).stdout.trim();
         if (parent) {
           const parentTree = (await run(['rev-parse', `${parent}^{tree}`])).stdout.trim();
@@ -729,7 +734,7 @@ async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise
 
         // The committed files leave the real index's staged changes.
         try {
-          await run(['--literal-pathspecs', 'reset', '-q', sha, '--', ...files]);
+          await run(['--literal-pathspecs', 'reset', '-q', sha, ...fromFile]);
         } catch (err) {
           console.warn('[git] commitPaths: resetting the index of the committed paths failed:', errMessage(err));
         }

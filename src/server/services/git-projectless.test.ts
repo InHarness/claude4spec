@@ -403,6 +403,22 @@ describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
     expect((await commit).status).toBe('committed');
   });
 
+  it('the whole tree (`.`) of a repository with more files than fit in argv commits them all (no spawn E2BIG)', async () => {
+    const { repo } = await committedRepo();
+    // ~25 000 paths of ~100 chars ≈ 2.5 MB of arguments — past macOS/Linux ARG_MAX.
+    const dir = path.join(repo, 'bulk', 'a-rather-long-directory-name-to-make-every-path-in-the-list-take-more-bytes');
+    fs.mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 25_000; i++) fs.writeFileSync(path.join(dir, `file-${i}.md`), '');
+    write(path.join(repo, 'plans', 'plan.md'), 'v2\n');
+
+    const result = await projectlessGit.commitPaths(repo, opts(['.']));
+    expect(result.status).toBe('committed');
+    const rel = path.relative(repo, dir);
+    for (const i of [0, 12_345, 24_999]) await git(['cat-file', '-e', `HEAD:${rel}/file-${i}.md`], repo);
+    expect(await projectlessGit.pathsClean(repo, ['.'])).toEqual({ status: 'clean' });
+    expect((await git(['diff', '--cached', '--name-only'], repo)).trim()).toBe('');
+  }, 60_000);
+
   it('a path climbing out of the root is `error`, nothing committed', async () => {
     const { repo, head } = await committedRepo();
     const result = await projectlessGit.commitPaths(repo, opts(['../elsewhere']));
