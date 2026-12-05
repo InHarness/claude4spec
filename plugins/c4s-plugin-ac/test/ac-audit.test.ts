@@ -53,7 +53,7 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
     }
   });
 
-  it('[ac:ac-tools-subagenta-ac-audit-po-sanitizac] keeps its six reads through the sanitizer and holds nothing mutating', () => {
+  it('[ac:ac-tools-subagenta-ac-audit-po-sanitizac] keeps its five reads through the sanitizer and holds nothing mutating', () => {
     // Passing the REAL contribution through the REAL resolver is the point: a hand-read
     // of the array would not prove the sanitizer agrees with it.
     const [def] = resolvePluginSubagents({
@@ -64,10 +64,10 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
       warn: () => {},
     });
     expect(def.tools).toEqual(sub.tools);
-    expect(def.tools).toHaveLength(6);
-    // In particular the envelope's own tool: `analyze_ac_against_entities` is read-only
-    // and must not be mistaken for a mutation on the strength of being a custom server.
-    expect(def.tools).toContain('mcp__ac-tools__analyze_ac_against_entities');
+    expect(def.tools).toHaveLength(5);
+    // Generic entity reads only: the auditor judges criteria against criteria itself and
+    // neither calls nor delegates a semantic AC ↔ entity audit.
+    expect(def.tools?.some((tool) => tool.startsWith('mcp__ac-tools__'))).toBe(false);
     for (const tool of def.tools ?? []) {
       expect(NON_DELEGABLE_TOOLS).not.toContain(tool);
       expect(isMutatingMcpTool(tool)).toBe(false);
@@ -103,12 +103,10 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
     for (const marker of ['title', 'Sprzeczność AC ↔ AC', 'mNN-edge', 'verifies[]', 'M19']) {
       expect(sub.promptBody).toContain(marker);
     }
-    // The cost contract — verdicts up, bulk stays here — is why the delegation pays.
-    expect(sub.promptBody).toContain('analyze_ac_against_entities');
-    // The expensive tool defaults to EVERY active AC in the project when called with
-    // neither argument — a whole-project LLM sweep, and the exact inversion of the
-    // narrow-first premise this subagent exists on. The body must name the scope.
-    expect(sub.promptBody).toContain('scope_tag');
+    // The auditor compares criteria with criteria and judges them itself: no AC ↔ entity
+    // check, no delegation to a semantic-audit tool.
+    expect(sub.promptBody).not.toContain('analyze_ac_against_entities');
+    expect(sub.promptBody).not.toContain('ac-tools');
     // `list_entities` hands back a frozen { slug, title } and takes no `select`, so the
     // fourth check has no `kind` to work from unless the body says where to get it.
     expect(sub.promptBody).toContain('get_entities');
@@ -125,10 +123,11 @@ describe('c4s-plugin-ac — the ac-audit subagent it contributes', () => {
     // neighbouring question — where the criteria ARE — belongs to a spec explorer.
     expect(sub.description).toContain('spec-explore');
     // Routing is the only guard: the host offers this subagent on pool+trust alone, so in
-    // a project with `ac` deactivated the `ac-tools` server is not mounted and a turn spent
+    // a project with `ac` deactivated the generic entity reads see no `ac` and a turn spent
     // here is wasted. The description is where that has to be said.
     expect(sub.description).toContain('nie jest');
-    expect(sub.description).toContain('ac-tools');
+    expect(sub.description).toContain('`ac`');
+    expect(sub.description).not.toContain('ac-tools');
     expect(sub.description.toLowerCase()).toContain('read-only');
     expect(['spec-explore', 'diff-explore']).not.toContain(sub.name);
   });
