@@ -171,7 +171,8 @@ import {
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
-import { runLocalConsentOf, runPlansFromService, type RunRemoteDeps, type RunRemoteHost } from '../runs/run-remote.js';
+import type { RunRemoteDeps, RunRemoteHost } from '../runs/run-remote.js';
+import { pluginTrustExportOf } from './trust-transfer.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
 import { getRunState, type RunReadDeps, type RunReadProject } from '../runs/run-read.js';
 import { listWorkflowInputRuns, type WorkflowInputRunState } from '../runs/workflow-input-runs.js';
@@ -1968,7 +1969,6 @@ async function buildInner(
   const runRemoteDeps: RunRemoteDeps | undefined = runSources
     ? (() => {
         const runsRegistry = remoteRunRegistry(() => openWorkspaceDb(liveWorkspaceRecord()));
-        const plans = runPlansFromService(planService);
         return {
           workspace: liveWorkspaceRecord,
           projectId,
@@ -1977,13 +1977,12 @@ async function buildInner(
           projects: () =>
             liveWorkspaceRecord().projects.map((p) => ({ id: p.id, plansRoot: path.join(p.cwd, '.claude4spec', 'plans') })),
           git: gitService,
-          plans,
           hosts: () => runSources.hosts(),
           registry: () => runsRegistry,
-          // 2.1.67 (M55 `jlgucjnq`): the stored local consent with its path — read
-          // raw from the registry entry (M31 `44viw74p`), not folded by the view,
-          // so a consent given for another path is seen as such.
-          localConsent: (id: string) => runLocalConsentOf(registry.readStoredEntry(liveWorkspaceRecord())?.projectTrust, id),
+          // 2.1.116 (M55 `jlgucjnq`): the plugin-trust export of the workspace home (M31
+          // `yqlkq2xm`) — the stored `projectTrust` read raw from the registry entry, not folded by
+          // the view, so a trust given for another path is seen as such; sent verbatim in `private`.
+          trustExport: () => pluginTrustExportOf(registry.readStoredEntry(liveWorkspaceRecord())?.projectTrust),
           consentNeeds: (id: string) => runConsentNeedsOf(liveWorkspaceRecord().projects.find((x) => x.id === id)?.cwd ?? null),
         };
       })()
@@ -2182,15 +2181,16 @@ async function buildInner(
   // `run_remote`, the brief input from the `Implement` window of a Codebase project (`code-root`).
   // 2.1.111 (endpoint `post-api-runs-run-id-cancel`): `/api/runs/:runId/cancel` — the REST channel
   // of `cancel_run` for a Run implementing a brief of this Codebase project.
-  // 2.1.113 (M55 `7afo6tc0`, dto `run-plan-request`): also the plan input, from the window where the
+  // 2.1.113 (M55 `7afo6tc0`): also the plan input, from the window where the
   // workflow engine is started (M66 `k4f5501k`) — a project whose registry holds a root of the
   // `workflow-runs` kind; the Run's project is this project.
   // 2.1.115 (M55 `7afo6tc0`): the brief input too comes from that window (opened by `Implement` at a
   // brief), so it is taken where the engine starts AND the project is a Codebase project.
+  // 2.1.116 (M55 `7afo6tc0`, dto `remote-run-request`): one shape of the order for every workflow, so
+  // the route takes it wherever the engine starts; the cancel of a brief Run stays in a Codebase project.
   const workflowRunsRootOfProject = workflowRunsRoot(cwd, rootRegistry);
-  const runOrderInputs = { brief: mounted('M64') && workflowRunsRootOfProject !== null, plan: workflowRunsRootOfProject !== null };
-  if ((runOrderInputs.brief || runOrderInputs.plan) && runRemoteDeps) {
-    router.use('/runs', runsRouter(runRemoteDeps, runOrderInputs.brief ? runReadDeps : undefined, runOrderInputs));
+  if (workflowRunsRootOfProject !== null && runRemoteDeps) {
+    router.use('/runs', runsRouter(runRemoteDeps, mounted('M64') ? runReadDeps : undefined));
   }
   if (hasBriefs) router.use('/briefs', briefsRouter(briefService, chatService));
   // 2.1.113 (M66 `zr4pu38c`): `/api/workflow-runs` — the module's own router,

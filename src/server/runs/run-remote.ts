@@ -3,67 +3,58 @@ import path from 'node:path';
 import type { GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
-import { REMOTE_RUN_TASK_VERSION } from '../../shared/runs.js';
-import type { RemoteRunRegistry } from './remote-run-registry.js';
+import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
+import { ARTIFACT_ROOT_KIND, type ArtifactKind } from '../services/artifact-registry.js';
+import { resolveWorkflowInput, WorkflowInputInvalidError } from '../workflows/input-resolution.js';
+import { remoteRunTaskColumns, type RemoteRunRegistry } from './remote-run-registry.js';
 import { newRunId } from './run-id.js';
-import type { C4sTrust, RunContinuation, RunInput, RunRequest } from './run-request.js';
+import type { RunContinuation, RunPrivate, RunRequest } from './run-request.js';
 import { RUN_ID_PATTERN } from './run-id.js';
 import { readRunRecordAt, runRecordPath } from './run-read.js';
 import { sameProjectPath } from '../workspace/home-workspace.js';
-import type { HomeProjectTrust } from '../workspace/types.js';
 import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-client.js';
-import { BRIEF_IMPLEMENTATION_AGENT } from './brief-implementation-agent.js';
-import {
-  defaultRunAgentNameFor,
-  RUN_AGENT_DEFINITIONS,
-  findRunAgentDefinition,
-  runRequestAgentOf,
-  runTimeoutMinutesOf,
-  type RunAgentDefinition,
-} from './run-agent-definitions.js';
 
 /**
- * M55 — `run_remote` (spec-operation `run-remote`): dispatch a Run to a runner
- * host and return before it finishes. The steps are `55a63udm`'s:
+ * M55 — `run_remote` (spec-operation `run-remote`): dispatch a Remote Run — a
+ * run of a workflow — to a runner host and return before it finishes. 2.1.116:
+ * one shape of the order for every workflow and every artifact kind. The steps
+ * are `co15xdon`'s and `xispdfof`'s:
  *
- *  1. the selection of the agent definition (2.1.92): `agent` by its `name`,
- *     else (2.1.113, `c6n15wxj`) the default of the input kind — `plan` →
- *     `plan-execution`, `prompt` → `prompt-execution`, `brief` →
- *     `brief-implementation`; a name outside the package's definitions is
- *     `RUN_AGENT_NOT_FOUND`;
+ *  1. the input resolution by the workflow engine (M66 `zayvd1h0`): the
+ *     workflow's name, the artifact and, optionally, the artifact's project
+ *     give the artifact's kind, project and file; an input it does not
+ *     resolve is `WORKFLOW_INPUT_INVALID`. The module tells no artifact kind
+ *     and no workflow apart (`ffb3rhrs`);
  *  2. host selection (`hcdxxeja`);
- *  3. 2.1.109: the push of the current branch, for every input — 2.1.111: for a
- *     plan and a brief by M28 `publishFile` (a commit of the plan or brief
- *     file alone when it is uncommitted or differs from HEAD, and a push of
- *     the branch also without one), for a prompt by M28 `publishBranch` (a
- *     push without a commit); `skipped` → `GIT_UNAVAILABLE` without a detected
+ *  3. the push of the current branch with the publication of the artifact's
+ *     file, by M28 `publishFile` (`ejwze5r4`): a commit of that file alone when
+ *     it is uncommitted or differs from HEAD, and a push of the branch also
+ *     without one; `skipped` → `GIT_UNAVAILABLE` without a detected
  *     repository, else `RUN_NO_BRANCH` (HEAD detached or without commits),
  *     `no-upstream` → `RUN_NO_UPSTREAM`, `busy` → `RUN_GIT_BUSY`, `error` (a
  *     rejected push included) → `RUN_PUBLISH_FAILED`, before any registry
  *     row; the commit and the push already made stay;
  *  4. the path on the upstream with M28 `checkPathOnUpstream` — the base sha
- *     and the cleared remote. 2.1.111 (`co15xdon`): for a plan and a brief the
- *     file is on the upstream by construction of step 3, so `path-dirty` and
- *     `path-differs` refuse nothing (the base is then the upstream tip read
- *     by `upstreamTip`); only a prompt's `<home>/.claude4spec/workspace.json`,
- *     which step 3 does not publish, refuses with `RUN_PLAN_NOT_ON_UPSTREAM`;
+ *     and the cleared remote. No refusal gate: the artifact's file is on the
+ *     upstream by construction of step 3, so `path-dirty` and `path-differs`
+ *     refuse nothing (the base is then the upstream tip read by `upstreamTip`);
  *  5. the `projectId` of the order (`ffb3rhrs`): the parameter, else the
- *     thread's project; an id outside the workspace is `RUN_PROJECT_NOT_FOUND`,
- *     another project with the plan pinned to the thread is `INVALID_ARGS`;
- *     the plan's path stays as the thread holds it — relative to the plans
- *     directory of the project — and is not recomputed;
- *  6. the version check of the SELECTED agent definition's minimal c4s
- *     version against the environment recipe (`kcxoa7qg`);
- *  7. the trust in the order (`jlgucjnq`): the local consent of the Run's
- *     project alone — plugin trust and confirmed skill attachments — sent
- *     only when the path it was given for equals the project's path in
- *     `workspace.json` at the base sha; otherwise nothing about trust is sent
- *     and the answer carries `warnings`;
+ *     thread's project; an id outside the workspace is `RUN_PROJECT_NOT_FOUND`;
+ *  6. the check of the ONE minimal c4s version of every workflow
+ *     ({@link REMOTE_RUN_MIN_C4S_VERSION}) against the environment recipe
+ *     (`kcxoa7qg`);
+ *  7. the trust export into `private` (`jlgucjnq`): the plugin-trust export of
+ *     the workspace home (M31 `yqlkq2xm`) — every project of the workspace
+ *     with a trust granted on this machine — verbatim and always, also with
+ *     an empty list; at most two `warnings` (projects with project-local
+ *     plugins without a granted trust; a trust for another path than the
+ *     project's path in `workspace.json` at the base sha);
  *  8. the registry INSERT (runId → hostId, and `parent_run_id` — null for a
  *     fresh Run, the parent's runId for a continuation; 2.1.73: the calling
- *     thread with its project, the project of step 5 and the input's plan
- *     path — null for a prompt; the trust is not stored);
- *  9. `PUT /runs/{runId}`, with the trust of step 7;
+ *     thread with its project, the project of step 5; 2.1.116: the workflow
+ *     and the resolved artifact; the trust is not stored);
+ *  9. `PUT /runs/{runId}` with `command` (`c4s run-workflow …`), `task` and
+ *     `private` (`lejky9ov`) — the closed shape of the order (`e9ce6072`);
  * 10. `{ runId, host, warnings? }`.
  *
  * The conditions (`e9ce6072`) are checked after step 1, before the others. A refusal before
@@ -73,9 +64,7 @@ import {
  * order and for a continuation alike.
  *
  * 2.1.68 — a continuation (`fromRunId`, `fdu51xri`) runs its own order of
- * steps (2.1.92: after the selection of the agent definition — from `agent`,
- * else the default, never inherited from the parent nor read from its
- * record): `fetch()`; recognition of the parent (`RUN_PARENT_*`, before any
+ * steps: `fetch()`; recognition of the parent (`RUN_PARENT_*`, before any
  * registry row); the base sha = the tip of the local `refs/runs/<parent>/work`;
  * the host — the parent's by default, any explicit one allowed, each needing
  * `run-continuation` (`hcdxxeja`); no publication and no path check on the
@@ -84,13 +73,8 @@ import {
  * from the parent's record; the version check and the trust at the base sha;
  * the registry row with the parent's runId; the `PUT` with `continuation`.
  *
- * 2.1.109 — the `brief` input (`ffb3rhrs`, `55a63udm`): the specification
- * project and the brief's path in it, executed in the Codebase project (the
- * Run's `projectId`) by the definition `brief-implementation`, which is its
- * default and its only definition. A new `brief-implementation` Run needs a
- * brief input or a parent: without either it is `INVALID_ARGS` (the agent's
- * channel carries no brief, so there it never starts one). A continuation
- * (`0105vx9s`) pushes the current branch with `publishBranch` before its
+ * 2.1.116 — a first order of any workflow, `brief-implementation` included,
+ * takes the same path on every channel. A continuation (`0105vx9s`) pushes the current branch with `publishBranch` before its
  * registry row, mapped as step 3; the push does not move its base sha. A parent
  * with a `brief` input (`1ebjftvg`) hands the kind, the specification project
  * and the brief's path to the continuation; its `instruction` carries the
@@ -115,12 +99,11 @@ export type RunRemoteErrorCode =
   | 'RUN_PARENT_PROMPT_INPUT'
   | 'RUN_PARENT_RECIPE_MODIFIED'
   | 'RUN_PARENT_SUPERSEDED'
-  | 'RUN_AGENT_NOT_FOUND'
+  | 'WORKFLOW_INPUT_INVALID'
   | 'RUN_C4S_VERSION_INCOMPATIBLE'
   | 'INVALID_ARGS'
   | 'PLAN_NOT_FOUND'
   | 'RUN_NO_UPSTREAM'
-  | 'RUN_PLAN_NOT_ON_UPSTREAM'
   | 'RUN_PUBLISH_FAILED'
   | 'RUN_GIT_BUSY'
   | 'RUN_REJECTED'
@@ -146,12 +129,11 @@ export const RUN_REMOTE_ERROR_CODES: readonly RunRemoteErrorCode[] = [
   'RUN_PARENT_PROMPT_INPUT',
   'RUN_PARENT_RECIPE_MODIFIED',
   'RUN_PARENT_SUPERSEDED',
-  'RUN_AGENT_NOT_FOUND',
+  'WORKFLOW_INPUT_INVALID',
   'RUN_C4S_VERSION_INCOMPATIBLE',
   'INVALID_ARGS',
   'PLAN_NOT_FOUND',
   'RUN_NO_UPSTREAM',
-  'RUN_PLAN_NOT_ON_UPSTREAM',
   'RUN_PUBLISH_FAILED',
   'RUN_GIT_BUSY',
   'RUN_REJECTED',
@@ -212,29 +194,13 @@ export interface RunRemoteGit {
   >;
 }
 
-export interface RunRemotePlans {
-  /** Absolute directory of the `plans` root. */
-  rootDir: string;
-  /** The plan pinned to a thread (`null` for none). */
-  pinnedPlanPath(threadId: string): Promise<string | null> | string | null;
-  exists(planPath: string): Promise<boolean>;
-}
-
 /**
- * The machine-local consent of one project (M31 `44viw74p`), as the registry
- * stores it: the path it was given for (relative to the workspace home), the
- * plugin trust and the confirmed skill-attachment names (M52 `ybbal0vf`).
+ * What a project directory asks a trust for (M55 `jlgucjnq`): its
+ * project-local plugin packages. 2.1.116: the skill attachments need no
+ * consent any more (M31 `44viw74p`).
  */
-export interface RunLocalConsent {
-  path: string;
-  trustProjectPlugins?: boolean;
-  confirmedSkillUses?: string[];
-}
-
-/** What the project's committed code asks a consent for: local plugin packages and `skill.uses` names. */
 export interface RunConsentNeeds {
   plugins: boolean;
-  skillUses: string[];
 }
 
 export interface RunRemoteDeps {
@@ -252,48 +218,53 @@ export interface RunRemoteDeps {
    */
   projects(): Array<{ id: string; plansRoot: string; briefsRoot?: string }>;
   git: RunRemoteGit;
-  plans: RunRemotePlans;
   /** Every runner host of the workspace (M54 `43dazlrg`), read per call. */
   hosts(): RunRemoteHost[];
   /** The Runs registry; opened only once a row is written (a registry workspace has no workspace DB). */
   registry(): RemoteRunRegistry;
   /**
-   * The stored local consent of a project with its path (M31, the registry
-   * entry's `projectTrust[id]`), read raw — NOT folded by the view, so a
-   * consent given for another path is seen as such. `null` = none. Omitted =
-   * no consent on this machine.
+   * 2.1.116 (`jlgucjnq`): the plugin-trust export of the workspace home (M31
+   * `yqlkq2xm`, `pluginTrustExportOf` of the registry entry's `projectTrust`,
+   * read raw), read per call — what the order's `private` carries verbatim.
+   * Omitted = no trust on this machine (an export with an empty list).
    */
-  localConsent?(projectId: string): RunLocalConsent | null;
-  /** What the project asks a consent for. Omitted = nothing. */
+  trustExport?(): RunPrivate;
+  /** What a project of the workspace asks a trust for, by its `id`. Omitted = nothing. */
   consentNeeds?(projectId: string): RunConsentNeeds;
   putRun?: PutRun;
   newRunId?: () => string;
-  agents?: Readonly<Record<string, RunAgentDefinition>>;
 }
 
 export interface RunRemoteInput {
-  planPath?: string;
-  prompt?: string;
+  /**
+   * 2.1.116 (`ffb3rhrs`): the workflow's name from the workflow registry — with
+   * `artifact`, the input of a first order. Not with `fromRunId`.
+   */
+  workflow?: string;
+  /** 2.1.116: the workflow's input artifact as its `Wejście` declaration names it (e.g. a plan's file name). */
+  artifact?: string;
+  /** 2.1.116: `id` of the artifact's project, when the workflow's `Wejście` takes it from another project. */
+  inputProjectId?: string;
+  /** 2.1.116: start a new run of this input instead of resuming one (`--new`). Not with `fromRunId`. */
+  new?: boolean;
   projectId?: string;
-  agent?: string;
+  /**
+   * 2.1.116: no field of any order — refused with `INVALID_ARGS`, as `prompt`
+   * and `planPath` (a Remote Run executes only a workflow run; the Run agent
+   * definitions are gone).
+   */
+  agent?: unknown;
+  /** 2.1.116: no field of any order — refused with `INVALID_ARGS`. */
+  prompt?: unknown;
+  /** 2.1.116: no field of any order — refused with `INVALID_ARGS`. */
+  planPath?: unknown;
   host?: string;
-  notes?: string;
   timeoutMinutes?: number;
-  model?: string;
-  /** 2.1.68: the runId of a finished Run to continue (`fdu51xri`). Not with `planPath`, `prompt` or `projectId`. */
+  /** 2.1.68: the runId of a finished Run to continue (`fdu51xri`). Not with `workflow`, `artifact`, `inputProjectId` or `projectId`. */
   fromRunId?: string;
   /** 2.1.68: the continuation's instruction, passed as `continuation.instruction`. Only with `fromRunId`. */
   instruction?: string;
-  /**
-   * 2.1.109 (`ffb3rhrs`): the `brief` input — the `id` of the specification
-   * project holding the brief. Only together with `briefPath`; not with
-   * `planPath`, `prompt`, `fromRunId` or `instruction`. The Run's project is
-   * `projectId` (default: the calling project), the Codebase project.
-   */
-  specProjectId?: string;
-  /** 2.1.109: the brief's path in `specProjectId`, relative to its briefs directory. Only with `specProjectId`. */
-  briefPath?: string;
-  /** The calling thread — the address of the pinned plan. */
+  /** The calling thread, written to the registry row; `null` from a window. */
   threadId?: string | null;
 }
 
@@ -303,11 +274,10 @@ export interface RunRemoteResult {
   /** Only when the order may not have reached the host (network error at the `PUT`). */
   unconfirmed?: true;
   /**
-   * Only when not empty (`jlgucjnq`, 2.1.69): at most three distinct
-   * warnings — the project's plugins without a granted trust; the `skill.uses`
-   * names outside the confirmed ones, with their list; a consent given for
-   * another path than the project's in `workspace.json` at the base sha, which
-   * then stands alone. The thread's agent relays them in chat.
+   * Only when not empty (`jlgucjnq`, 2.1.116): at most two warnings — the
+   * projects of the workspace with project-local plugins without a granted
+   * trust; a trust for another path than the project's path in
+   * `workspace.json` at the base sha. The thread's agent relays them in chat.
    */
   warnings?: string[];
 }
@@ -327,8 +297,6 @@ export const RUN_CONTINUATION_CAPABILITY = 'run-continuation';
 const fail = (code: RunRemoteErrorCode, message: string, hint?: string, extra?: Record<string, unknown>): never => {
   throw new RunRemoteError(code, message, hint, extra);
 };
-
-const joinRel = (base: string, rel: string): string => (base === '.' ? rel : path.posix.join(base, rel));
 
 function realpathOrSelf(p: string): string {
   try {
@@ -396,9 +364,14 @@ async function skippedRefusal(git: RunRemoteGit): Promise<never> {
   );
 }
 
+/**
+ * Step 4 (`co15xdon`): the results of the path check on the upstream that give
+ * no base. `path-dirty` and `path-differs` never come here — the artifact's
+ * file is on the upstream by construction of step 3, so they read the tip.
+ */
 async function upstreamRefusal(
   git: RunRemoteGit,
-  result: Exclude<GitUpstreamPathResult, { status: 'on-upstream' }>,
+  result: Exclude<GitUpstreamPathResult, { status: 'on-upstream' | 'path-dirty' | 'path-differs' }>,
   what: string,
 ): Promise<never> {
   switch (result.status) {
@@ -408,11 +381,6 @@ async function upstreamRefusal(
       return fail('RUN_NO_UPSTREAM', 'the current branch has no upstream');
     case 'busy':
       return fail('RUN_GIT_BUSY', 'the repository is busy — try again');
-    case 'path-dirty':
-    case 'path-differs':
-      // ASSUMPTION:dev-0005 — the prompt input's workspace description not on the
-      // upstream is refused with the same code as the plan.
-      return fail('RUN_PLAN_NOT_ON_UPSTREAM', `${what} differs between HEAD (or the working tree) and the upstream`);
     case 'error':
       // ASSUMPTION:dev-0006 — a failed check (the fetch of the upstream's remote,
       // a git failure) is RUN_INTERNAL: the record names no code of its own for it.
@@ -468,8 +436,23 @@ export function compareVersions(a: string, b: string): number | null {
   return 0;
 }
 
-/** `kcxoa7qg`: only a known `schemaVersion` with a readable lower `c4sVersion` refuses. */
-function checkRecipeVersion(recipeText: string | null, agent: RunAgentDefinition): void {
+/**
+ * 2.1.116 (`kcxoa7qg`) — the ONE minimal c4s version of a Remote Run, the same
+ * for every workflow: the c4s release that brings the machine-readiness
+ * commands, the run report with `id`, the stop signal, the resume in a
+ * following Remote Run and `--new`. The runner does not check it, and a c4s
+ * too old for the commands of `prepare` ends the Remote Run `failed` with
+ * `prepare-failed` — so the master refuses.
+ *
+ * ASSUMPTION:dev-11601 — those commands arrive with the release implementing
+ * specification 2.1.116, and the package version follows the specification
+ * release it implements, so that release is numbered 2.1.116; no published
+ * release fixes the number yet.
+ */
+export const REMOTE_RUN_MIN_C4S_VERSION = '2.1.116';
+
+/** `kcxoa7qg`: only a known `schemaVersion` with a readable `c4sVersion` lower than {@link REMOTE_RUN_MIN_C4S_VERSION} refuses. */
+function checkRecipeVersion(recipeText: string | null): void {
   if (recipeText === null) return;
   let recipe: unknown;
   try {
@@ -482,12 +465,12 @@ function checkRecipeVersion(recipeText: string | null, agent: RunAgentDefinition
   if (schemaVersion !== KNOWN_RECIPE_SCHEMA_VERSION) return;
   // An unreadable version is no refusal either.
   if (typeof c4sVersion !== 'string') return;
-  const order = compareVersions(c4sVersion, agent.minC4sVersion);
+  const order = compareVersions(c4sVersion, REMOTE_RUN_MIN_C4S_VERSION);
   if (order !== null && order < 0) {
     fail(
       'RUN_C4S_VERSION_INCOMPATIBLE',
-      `the environment recipe pins c4s ${c4sVersion}, lower than ${agent.minC4sVersion} required by agent '${agent.name}' ${agent.version}`,
-      `raise \`c4sVersion\` in ${ENVIRONMENT_RECIPE_PATH} to at least ${agent.minC4sVersion}`,
+      `the environment recipe pins c4s ${c4sVersion}, lower than ${REMOTE_RUN_MIN_C4S_VERSION}, the minimal c4s version of a Remote Run`,
+      `raise \`c4sVersion\` in ${ENVIRONMENT_RECIPE_PATH} to at least ${REMOTE_RUN_MIN_C4S_VERSION}`,
     );
   }
 }
@@ -511,69 +494,113 @@ function projectPathIn(workspaceText: string | null, projectId: string): string 
 }
 
 /**
- * The three distinct warnings of `run_remote` (mcp-tool `run-tools-run-remote`,
- * `returns`, 2.1.69): plugins without a granted trust; `skill.uses` names
- * without a confirmation, followed by their list; a consent for another path.
+ * The two distinct warnings of `run_remote` (mcp-tool `run-tools-run-remote`,
+ * `returns`, 2.1.116): the projects of the workspace with project-local
+ * plugins without a granted trust, followed by their ids; a trust for another
+ * path than the project's path in `workspace.json` at the base sha, with each
+ * such project, its trusted path and its path there.
  */
-export const TRUST_WARNING_PLUGINS = 'trust not sent: project plugins without local approval';
-export const TRUST_WARNING_SKILL_USES = 'trust not sent: skill uses without local confirmation';
-export const trustPathMismatchWarning = (projectId: string, consentPath: string, basePath: string | null): string =>
-  `trust not sent: the local approval of project '${projectId}' is for path '${consentPath}', ` +
-  (basePath === null
-    ? `and the project is not in ${WORKSPACE_DESCRIPTION} at the base sha`
-    : `not '${basePath}' as in ${WORKSPACE_DESCRIPTION} at the base sha`) +
-  ' — approve the current path on this machine and order a new Run';
+export const TRUST_WARNING_PLUGINS = 'trust not sent: workspace projects with project-local plugins without local approval';
+export interface TrustPathMismatch {
+  projectId: string;
+  /** The path the trust was given for. */
+  path: string;
+  /** The project's path in `workspace.json` at the base sha; `null` when it is not listed there. */
+  basePath: string | null;
+}
+export const trustPathMismatchWarning = (mismatches: readonly TrustPathMismatch[]): string =>
+  'trust not applied in the Remote Run: ' +
+  mismatches
+    .map(
+      ({ projectId, path: trusted, basePath }) =>
+        `the local approval of project '${projectId}' is for path '${trusted}', ` +
+        (basePath === null
+          ? `and the project is not in ${WORKSPACE_DESCRIPTION} at the base sha`
+          : `not '${basePath}' as in ${WORKSPACE_DESCRIPTION} at the base sha`),
+    )
+    .join('; ') +
+  ' — approve the current path on this machine and order a new Remote Run';
+
+/** An empty plugin-trust export (M31 `yqlkq2xm`): what `private` carries without any trust on this machine. */
+export const EMPTY_TRUST_EXPORT: RunPrivate = { version: 1, projects: [] };
 
 /**
- * Step 6 (`jlgucjnq`): the `c4sTrust` of the order and the warnings. Only the
- * Run's project; only its local consent (the plugin trust when granted, the
- * confirmed skill-attachment names); only when the consent's path equals the
- * project's path in `workspace.json` at the base sha, compared in their
- * canonical forms (M31 `44viw74p`, `sameProjectPath` — the registry's and the
- * runner's rule). A consent with `trustProjectPlugins: false` and no confirmed
- * names sends no entry; an empty attachment list never enters one. A missing
- * consent or one for another path never refuses: nothing is sent and a
- * warning says why.
+ * Step 7 (`jlgucjnq`, 2.1.116): the `private` of the order and the warnings.
+ * `private` is the plugin-trust export of the workspace home, verbatim and
+ * always — every project of the workspace with a trust granted on this
+ * machine, never chosen by the workflow. A missing trust, or one for another
+ * path, never refuses — the import in the container skips a pair whose path
+ * differs from the clone's `workspace.json` (M31 `lmtqcc1y`) — and at most two
+ * warnings say so:
  *
- * 2.1.69 (`jlgucjnq`): what the project asks a consent for (local plugin
- * packages, `skill.uses`) is read from the project's directory on this
- * machine — the reads of the local trust prompt; on a path mismatch the
- * mismatch warning stands alone, since the consent exists, for another path.
+ *  - the projects of the workspace with project-local plugins (the reads of
+ *    the local trust prompt, M01 `dsh8ezbz`) and no exported pair;
+ *  - the exported pairs of projects of the workspace whose path is not the
+ *    project's path in `workspace.json` at the base sha, compared in their
+ *    canonical forms (M31 `44viw74p`, `sameProjectPath`).
+ *
+ * `readBaseWorkspace` reads `workspace.json` at the base sha; it is called
+ * only when there is a pair to compare.
  */
-function trustOf(
-  projectId: string,
-  consent: RunLocalConsent | null,
-  needs: RunConsentNeeds,
-  basePath: string | null,
-): { c4sTrust?: C4sTrust; warnings: string[] } {
+async function trustOf(
+  exported: RunPrivate,
+  projectIds: readonly string[],
+  needs: (projectId: string) => RunConsentNeeds,
+  readBaseWorkspace: () => Promise<string | null>,
+): Promise<{ private: RunPrivate; warnings: string[] }> {
   const warnings: string[] = [];
-  const grantsAnything =
-    consent !== null && (consent.trustProjectPlugins === true || (consent.confirmedSkillUses ?? []).length > 0);
-  const samePath = consent !== null && basePath !== null && sameProjectPath(consent.path, basePath);
-  const plugins = samePath && consent!.trustProjectPlugins === true;
-  const attachments = samePath ? [...new Set(consent!.confirmedSkillUses ?? [])] : [];
-  if (grantsAnything && !samePath) {
-    // One cause, one warning: the approval exists, for another path — the
-    // "without local approval" warnings below would misstate that.
-    warnings.push(trustPathMismatchWarning(projectId, consent!.path, basePath));
-  } else {
-    if (needs.plugins && !plugins) warnings.push(TRUST_WARNING_PLUGINS);
-    const unconfirmed = needs.skillUses.filter((n) => !attachments.includes(n));
-    if (unconfirmed.length > 0) warnings.push(`${TRUST_WARNING_SKILL_USES}: ${unconfirmed.join(', ')}`);
+  const inWorkspace = new Set(projectIds);
+  const trusted = new Set(exported.projects.map((p) => p.projectId));
+  const untrusted = projectIds.filter((id) => !trusted.has(id) && needs(id).plugins);
+  if (untrusted.length > 0) warnings.push(`${TRUST_WARNING_PLUGINS}: ${untrusted.join(', ')}`);
+  const pairs = exported.projects.filter((p) => inWorkspace.has(p.projectId));
+  if (pairs.length > 0) {
+    const workspaceText = await readBaseWorkspace();
+    const mismatches: TrustPathMismatch[] = [];
+    for (const pair of pairs) {
+      const basePath = projectPathIn(workspaceText, pair.projectId);
+      if (basePath === null || !sameProjectPath(pair.path, basePath)) {
+        mismatches.push({ projectId: pair.projectId, path: pair.path, basePath });
+      }
+    }
+    if (mismatches.length > 0) warnings.push(trustPathMismatchWarning(mismatches));
   }
-  if (!plugins && attachments.length === 0) return { warnings };
-  return {
-    c4sTrust: {
-      projects: {
-        [projectId]: {
-          path: consent!.path,
-          ...(plugins ? { trustProjectPlugins: true } : {}),
-          ...(attachments.length > 0 ? { skillAttachments: attachments } : {}),
-        },
-      },
-    },
-    warnings,
-  };
+  return { private: exported, warnings };
+}
+
+/**
+ * 2.1.116 (M55 `4nq84ypu`) — the `command` of a first order: `c4s
+ * run-workflow <workflow> <artifact>`, with the artifact's project in
+ * `--input-project` when the caller named it, `--new` when the caller asked
+ * for it, and always `--wait`, `--project <projectId>` (the runner starts
+ * `command` in the clone's home, which is no project) and `--handoff
+ * {{resultFile}}` (the result file only `run-workflow --handoff` writes).
+ */
+export function firstOrderCommand(opts: {
+  workflow: string;
+  artifact: string;
+  inputProjectId?: string;
+  new?: boolean;
+  projectId: string;
+}): string[] {
+  return [
+    'c4s',
+    'run-workflow',
+    opts.workflow,
+    opts.artifact,
+    ...(opts.inputProjectId !== undefined ? ['--input-project', opts.inputProjectId] : []),
+    ...(opts.new === true ? ['--new'] : []),
+    '--wait',
+    '--project',
+    opts.projectId,
+    '--handoff',
+    RESULT_FILE_MARKER,
+  ];
+}
+
+/** 2.1.116 (dto `remote-run-task`): the `task` of an order — the Remote Run's project, the workflow and the artifact. */
+export function remoteRunTaskOf(projectId: string, workflow: string, artifact: RemoteRunTaskArtifact): RemoteRunTask {
+  return { version: REMOTE_RUN_TASK_VERSION, projectId, workflow, artifact: { ...artifact } };
 }
 
 /** The parent of a continuation as `fdu51xri` step 2 recognizes it. */
@@ -589,6 +616,16 @@ interface ContinuationParent {
    */
   input: { kind: 'plan'; projectId: string; path: string } | { kind: 'brief'; projectId: string; specProjectId: string; path: string };
 }
+
+/**
+ * 2.1.116 (ASSUMPTION:dev-11603): the workflow a continuation runs, by the kind
+ * of its parent's input — until the continuation reads the parent's `task`
+ * (unit remote-run-continuation). Workflow names, not Run agent definitions.
+ */
+const CONTINUATION_WORKFLOW_BY_INPUT: Readonly<Record<ContinuationParent['input']['kind'], string>> = Object.freeze({
+  plan: 'plan-execution',
+  brief: 'brief-implementation',
+});
 
 /**
  * The parent's record, read by the shared reader of `run-read.ts`
@@ -723,65 +760,105 @@ function selectContinuationHost(hosts: RunRemoteHost[], requested: string | unde
 
 /** What both orders share once their own steps are done: the host, the base, the input. */
 interface PreparedOrder {
-  /** 2.1.113: the definition a continuation selected by its parent's input kind (absent for a fresh order). */
-  agent?: RunAgentDefinition;
   host: RunRemoteHost;
   repoUrl: string;
   baseSha: string;
   projectId: string;
-  runInput: RunInput;
+  /** 2.1.116 (dto `remote-run-task`): the order's task — for a continuation, the parent's input. */
+  task: RemoteRunTask;
+  /** 2.1.116 (`4nq84ypu`): the order's argv. */
+  command: string[];
   continuation?: RunContinuation;
+}
+
+/**
+ * 2.1.116 (`co15xdon` step 1, `ffb3rhrs`) — the input of a first order as the
+ * workflow engine resolved it: the Remote Run's project, the workflow and the
+ * artifact (kind, project, path relative to the root of its kind).
+ */
+export interface ResolvedOrderInput {
+  projectId: string;
+  workflow: string;
+  artifact: RemoteRunTaskArtifact;
+}
+
+/** The marker of the result file the runner substitutes everywhere in `command` (`4nq84ypu`). */
+export const RESULT_FILE_MARKER = '{{resultFile}}';
+
+/**
+ * Step 1 (`co15xdon`): the input resolution of M66 (`zayvd1h0`) for the
+ * project the Remote Run is ordered in; an input it does not resolve — a name
+ * outside the workflow registry, an artifact off the declaration's `Wejście`
+ * — is `WORKFLOW_INPUT_INVALID`, before any registry row.
+ */
+function resolveOrderInput(projectId: string, workflow: string, artifact: string, inputProjectId: string | undefined): ResolvedOrderInput {
+  try {
+    const resolved = resolveWorkflowInput({ projectId }, { workflow, artifact, artifactProjectId: inputProjectId ?? null });
+    return { projectId, workflow, artifact: { kind: resolved.kind, projectId: resolved.projectId, path: resolved.path } };
+  } catch (err) {
+    if (err instanceof WorkflowInputInvalidError) {
+      return fail('WORKFLOW_INPUT_INVALID', err.message, 'name a workflow of the registry and an artifact its input takes');
+    }
+    throw err;
+  }
+}
+
+/**
+ * The absolute directory of the root of an artifact kind in a project: the
+ * project's `.claude4spec/<root kind>/` (`plans` for a plan, `briefs` for a
+ * brief), with the directories the workspace reading gives for the plans and
+ * the briefs.
+ */
+function artifactRootOf(project: ReturnType<RunRemoteDeps['projects']>[number], kind: string): string {
+  if (kind === 'plan') return project.plansRoot;
+  if (kind === 'brief' && project.briefsRoot !== undefined) return project.briefsRoot;
+  const rootKind = Object.hasOwn(ARTIFACT_ROOT_KIND, kind) ? ARTIFACT_ROOT_KIND[kind as ArtifactKind] : `${kind}s`;
+  return path.join(path.dirname(project.plansRoot), rootKind);
 }
 
 export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Promise<RunRemoteResult> {
   // Addressing (mcp-tool `run-tools-run-remote` logic).
-  if (input.planPath !== undefined && input.prompt !== undefined) {
-    fail('INVALID_ARGS', '`planPath` and `prompt` are mutually exclusive');
+  let task: ResolvedOrderInput | null = null;
+  // 2.1.116 (spec-operation `run-remote`, "Wejścia odrzucane"): a Remote Run executes only a workflow
+  // run — a prompt, a plan path and an agent definition are no input of any order.
+  for (const field of ['prompt', 'planPath', 'agent'] as const) {
+    if (input[field] !== undefined) {
+      fail('INVALID_ARGS', `\`${field}\` is not a field of a Remote Run order — name the workflow in \`workflow\` and its input in \`artifact\``);
+    }
+  }
+  if (input.timeoutMinutes !== undefined && (typeof input.timeoutMinutes !== 'number' || !Number.isFinite(input.timeoutMinutes))) {
+    fail('INVALID_ARGS', '`timeoutMinutes` must be a number');
   }
   if (input.fromRunId !== undefined) {
-    const extra = (['planPath', 'prompt', 'projectId'] as const).filter((k) => input[k] !== undefined);
+    const extra = (['workflow', 'artifact', 'inputProjectId', 'projectId', 'new'] as const).filter((k) => input[k] !== undefined);
+    if (input.instruction !== undefined && (typeof input.instruction !== 'string' || input.instruction.includes(RESULT_FILE_MARKER))) {
+      fail('INVALID_ARGS', `\`instruction\` must be a string without \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
+    }
     if (extra.length > 0) {
-      fail('INVALID_ARGS', `\`fromRunId\` takes the project and the plan from the parent's record — not together with ${extra.map((k) => `\`${k}\``).join(', ')}`);
+      fail(
+        'INVALID_ARGS',
+        `\`fromRunId\` takes the workflow, the artifact and the project from the parent's record — not together with ${extra.map((k) => `\`${k}\``).join(', ')}`,
+      );
     }
-  } else if (input.instruction !== undefined) {
-    fail('INVALID_ARGS', '`instruction` is only for a continuation — pass it with `fromRunId`');
-  }
-  if (input.prompt !== undefined && input.prompt.trim() === '') fail('INVALID_ARGS', '`prompt` must not be empty');
-  // 2.1.109 (`ffb3rhrs`): the brief input — both fields, alone among the inputs, run by `brief-implementation`.
-  const briefInput = input.specProjectId !== undefined || input.briefPath !== undefined;
-  if (briefInput) {
-    if (input.specProjectId === undefined || input.briefPath === undefined) {
-      fail('INVALID_ARGS', '`specProjectId` and `briefPath` name the brief together — pass both');
+  } else {
+    if (input.instruction !== undefined) fail('INVALID_ARGS', '`instruction` is only for a continuation — pass it with `fromRunId`');
+    for (const field of ['workflow', 'artifact'] as const) {
+      const value = input[field];
+      if (typeof value !== 'string' || value.trim() === '') {
+        fail('INVALID_ARGS', `\`${field}\` must be a non-empty string — a Remote Run takes a workflow and its input artifact`);
+      }
     }
-    if (input.specProjectId!.trim() === '' || input.briefPath!.trim() === '') fail('INVALID_ARGS', '`specProjectId` and `briefPath` must not be empty');
-    const extra = (['planPath', 'prompt', 'fromRunId', 'instruction'] as const).filter((k) => input[k] !== undefined);
-    if (extra.length > 0) {
-      fail('INVALID_ARGS', `a brief input is not together with ${extra.map((k) => `\`${k}\``).join(', ')}`);
+    if (input.inputProjectId !== undefined && (typeof input.inputProjectId !== 'string' || input.inputProjectId.trim() === '')) {
+      fail('INVALID_ARGS', '`inputProjectId` must be a non-empty string');
     }
-    if (input.agent !== undefined && input.agent !== BRIEF_IMPLEMENTATION_AGENT.name) {
-      fail('INVALID_ARGS', `a brief input runs with agent '${BRIEF_IMPLEMENTATION_AGENT.name}', not '${input.agent}'`);
+    // `4nq84ypu`: the runner substitutes the result-file marker also inside a longer string of `command`.
+    if (input.artifact!.includes(RESULT_FILE_MARKER) || (input.inputProjectId ?? '').includes(RESULT_FILE_MARKER)) {
+      fail('INVALID_ARGS', `the artifact must not contain \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
     }
-  } else if (input.agent === BRIEF_IMPLEMENTATION_AGENT.name && input.fromRunId === undefined) {
-    // `7afo6tc0`: a new brief-implementation Run starts only from a brief (2.1.115: the window where the
-    // workflow engine starts, opened by the `Implement` action at a brief — REST);
-    // here — the agent's channel — it is a continuation of a parent or nothing.
-    fail(
-      'INVALID_ARGS',
-      `agent '${BRIEF_IMPLEMENTATION_AGENT.name}' takes a brief — a new Run with it is ordered from the window where the workflow engine starts, opened by \`Implement\` at a brief; here pass \`fromRunId\` to continue one`,
-    );
-  }
-  // Step 1 (2.1.92): the definition — for a continuation too, never the parent's — before any registry row.
-  // 2.1.113 (`c6n15wxj`): without `agent` the default depends on the input kind — `plan` →
-  // `plan-execution`, `prompt` → `prompt-execution`, `brief` → `brief-implementation`; a
-  // continuation takes the default for the kind of its parent's input, so it is resolved once the
-  // parent is recognized (`prepareContinuation`). An explicit name is checked here, first.
-  const agents = deps.agents ?? RUN_AGENT_DEFINITIONS;
-  const resolveAgent = (agentName: string): RunAgentDefinition =>
-    findRunAgentDefinition(agentName, agents) ??
-    fail('RUN_AGENT_NOT_FOUND', `no agent definition named '${agentName}'`, `known: ${Object.keys(agents).join(', ')}`);
-  let agent: RunAgentDefinition | null = input.agent !== undefined ? resolveAgent(input.agent) : null;
-  if (agent === null && input.fromRunId === undefined) {
-    agent = resolveAgent(defaultRunAgentNameFor(briefInput ? 'brief' : input.prompt !== undefined ? 'prompt' : 'plan'));
+    if (input.new !== undefined && typeof input.new !== 'boolean') fail('INVALID_ARGS', '`new` must be a boolean');
+    // Step 1 (`co15xdon`): the input resolution by M66, before the conditions and any registry row.
+    // Any workflow of the registry is ordered the same way — the module tells none apart (`ffb3rhrs`).
+    task = resolveOrderInput(input.projectId ?? deps.projectId, input.workflow!, input.artifact!, input.inputProjectId);
   }
 
   // Conditions (`e9ce6072`).
@@ -801,40 +878,31 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 
   const order =
     input.fromRunId !== undefined
-      ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId, agent, resolveAgent)
-      : await prepareOrder(deps, input, home!, rootPath, workspace.name);
-  agent = order.agent ?? agent;
+      ? await prepareContinuation(deps, input, repo!, homeAbs, input.fromRunId)
+      : await prepareOrder(deps, input, task!, rootPath, workspace.name);
 
-  // The definition's version against the recipe at the base sha (`kcxoa7qg`).
+  // The one minimal c4s version against the recipe at the base sha (`kcxoa7qg`).
   const recipeAbs = path.join(homeAbs, ENVIRONMENT_RECIPE_PATH);
-  checkRecipeVersion(await deps.git.showFile(order.baseSha, recipeAbs, repo!), agent!);
+  checkRecipeVersion(await deps.git.showFile(order.baseSha, recipeAbs, repo!));
 
-  // The trust in the order: the Run's project alone, its local consent, the path at the base sha.
-  const { projectId } = order;
-  const consent = deps.localConsent?.(projectId) ?? null;
-  const needs = deps.consentNeeds?.(projectId) ?? { plugins: false, skillUses: [] };
-  const basePath =
-    consent !== null
-      ? projectPathIn(await deps.git.showFile(order.baseSha, path.join(homeAbs, WORKSPACE_DESCRIPTION), repo!), projectId)
-      : null;
-  const trust = trustOf(projectId, consent, needs, basePath);
+  // Step 7 (`jlgucjnq`): the trust export of the workspace home into `private`, verbatim and always.
+  const trust = await trustOf(
+    deps.trustExport?.() ?? EMPTY_TRUST_EXPORT,
+    deps.projects().map((p) => p.id),
+    (id) => deps.consentNeeds?.(id) ?? { plugins: false },
+    () => deps.git.showFile(order.baseSha, path.join(homeAbs, WORKSPACE_DESCRIPTION), repo!),
+  );
 
+  // Step 9 (`lejky9ov`, `e9ce6072`): the closed shape — no key outside `RUN_REQUEST_KEYS`.
   const body: RunRequest = {
     repo: order.repoUrl,
     home: home!,
     baseSha: order.baseSha,
-    // `c6n15wxj` (2.1.109): `content` only for a wrapper; a command's order carries none.
-    agent: runRequestAgentOf(agent!),
-    input: order.runInput,
-    ...(input.notes !== undefined ? { notes: input.notes } : {}),
-    // `arzrwkiq` (2.1.109): a given value passes unchanged; without one the definition's `Limit czasu`;
-    // with an empty cell no field (the host's default applies).
-    ...(() => {
-      const timeoutMinutes = runTimeoutMinutesOf(agent!, input.timeoutMinutes);
-      return timeoutMinutes !== undefined ? { timeoutMinutes } : {};
-    })(),
-    ...(input.model !== undefined ? { model: input.model } : {}),
-    ...(trust.c4sTrust !== undefined ? { c4sTrust: trust.c4sTrust } : {}),
+    command: order.command,
+    task: order.task,
+    private: trust.private,
+    // `arzrwkiq` (2.1.116): a given value passes unchanged; without one no field — the host's default.
+    ...(input.timeoutMinutes !== undefined ? { timeoutMinutes: input.timeoutMinutes } : {}),
     ...(order.continuation !== undefined ? { continuation: order.continuation } : {}),
   };
 
@@ -844,30 +912,20 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
   // both from the parent's record (steps 2 and 6); a prompt input has no plan path.
   // 2.1.109 (`55a63udm` step 8): a brief input writes the specification project and the brief's path
   // instead of a plan, and no thread.
-  // 2.1.116 (`gsw1z1h3`): the plan and brief columns gave way to the task columns — the workflow (the
-  // agent of a plan or brief input) and the input artifact (kind, project, path); a prompt has none.
+  // 2.1.116 (`gsw1z1h3`, `xispdfof` step 8): the plan and brief columns gave way to the task columns —
+  // the order's `task` as it is (the workflow and the input artifact: kind, project, path), whatever
+  // the workflow and the artifact kind; an order from a window has no thread.
   const { host } = order;
   const runId = (deps.newRunId ?? newRunId)();
   const registry = deps.registry();
   const threadId = input.threadId ?? null;
-  const { runInput } = order;
   registry.insert({
     runId,
     hostId: host.hostId!,
     parentRunId: order.continuation?.parentRunId ?? null,
     threadId,
     threadProjectId: threadId !== null ? deps.projectId : null,
-    projectId: runInput.projectId,
-    ...(runInput.kind === 'plan' || runInput.kind === 'brief'
-      ? {
-          workflow: agent!.name,
-          artifactKind: runInput.kind,
-          artifactProjectId: runInput.kind === 'brief' ? runInput.specProjectId : runInput.projectId,
-          artifactPath: runInput.path,
-          taskVersion: REMOTE_RUN_TASK_VERSION,
-        }
-      : {}),
-    ...(runInput.kind === 'brief' ? { threadId: null, threadProjectId: null } : {}),
+    ...remoteRunTaskColumns(order.task),
   });
   const result: RunRemoteResult = {
     runId,
@@ -894,151 +952,121 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 }
 
 /**
- * 2.1.109 (`ffb3rhrs`, `55a63udm` step 4): the brief of a `brief` input — its
- * specification project in the workspace (else `RUN_PROJECT_NOT_FOUND`), the
- * brief file in that project's briefs directory (else `INVALID_ARGS`,
- * ASSUMPTION:dev-10903: the record names no code of its own for a missing
- * brief), and its path relative to the repository root (outside the repository
- * of the workspace home: `RUN_PROJECT_OUTSIDE_HOME`, as for any Run project).
+ * 2.1.116 (`ffb3rhrs`, `e9ce6072`): the artifact's file of a resolved input —
+ * the Remote Run's project and the artifact's project in the workspace (else
+ * `RUN_PROJECT_NOT_FOUND`), the file in the root of the artifact's kind in the
+ * artifact's project (else `WORKFLOW_INPUT_INVALID`, ASSUMPTION:dev-11602: an
+ * artifact whose file is not there is an input the master cannot publish, so it
+ * is refused as one the engine does not resolve), and the paths of both the
+ * Remote Run's project and the file relative to the repository root (outside
+ * the repository of the workspace home: `RUN_PROJECT_OUTSIDE_HOME`, before any
+ * registry row — the file would not be in the clone).
  */
-function resolveBrief(
+function artifactFileOf(
   projects: ReturnType<RunRemoteDeps['projects']>,
-  specProjectId: string,
-  briefPath: string,
+  task: ResolvedOrderInput,
   rootPath: string,
   workspaceName: string,
-): { specProjectId: string; path: string; repoPath: string } {
-  const spec = projects.find((p) => p.id === specProjectId);
-  if (!spec) {
-    return fail(
-      'RUN_PROJECT_NOT_FOUND',
-      `specification project '${specProjectId}' is not in workspace '${workspaceName}'`,
-      'pass the `id` of the specification project that holds the brief as `specProjectId`',
+): { repoPath: string } {
+  const inWorkspace = (id: string, what: string, hint: string) =>
+    projects.find((p) => p.id === id) ?? fail('RUN_PROJECT_NOT_FOUND', `${what} '${id}' is not in workspace '${workspaceName}'`, hint);
+  const project = inWorkspace(
+    task.projectId,
+    'project',
+    'pass the `id` of a project of the workspace as `projectId`, or omit it for the current project',
+  );
+  const artifactProject = inWorkspace(
+    task.artifact.projectId,
+    'artifact project',
+    'pass the `id` of the workspace project holding the artifact as `inputProjectId`',
+  );
+  const repoRoot = realpathOrSelf(rootPath);
+  // The Remote Run's project: its directory holds `.claude4spec/plans/`.
+  if (relativeInside(repoRoot, realpathOrSelf(path.dirname(path.dirname(project.plansRoot)))) === null) {
+    fail('RUN_PROJECT_OUTSIDE_HOME', `project '${project.id}' is not in the repository of the workspace home`);
+  }
+  const rootDir = artifactRootOf(artifactProject, task.artifact.kind);
+  const fileAbs = path.join(rootDir, task.artifact.path);
+  // Realpaths on both sides: a symlink inside the root that points outside it is refused.
+  const found =
+    relativeInside(realpathOrSelf(rootDir), realpathOrSelf(fileAbs)) !== null && fs.existsSync(fileAbs) && fs.statSync(fileAbs).isFile();
+  if (!found) {
+    fail(
+      'WORKFLOW_INPUT_INVALID',
+      `${task.artifact.kind} '${task.artifact.path}' not found in project '${task.artifact.projectId}'`,
+      `name an existing ${task.artifact.kind} of project '${task.artifact.projectId}' as \`artifact\``,
     );
   }
-  const briefsRoot = spec.briefsRoot ?? path.join(path.dirname(spec.plansRoot), 'briefs');
-  const briefAbs = path.join(briefsRoot, briefPath);
-  // Realpaths on both sides, as for a plan of another project: a symlink pointing outside is refused.
-  const found =
-    relativeInside(realpathOrSelf(briefsRoot), realpathOrSelf(briefAbs)) !== null &&
-    fs.existsSync(briefAbs) &&
-    fs.statSync(briefAbs).isFile();
-  if (!found) return fail('INVALID_ARGS', `brief '${briefPath}' not found in specification project '${specProjectId}'`);
-  const repoPath = relativeInside(realpathOrSelf(rootPath), realpathOrSelf(briefAbs));
-  if (repoPath === null) return fail('RUN_PROJECT_OUTSIDE_HOME', 'the brief is not in the repository of the workspace home');
-  return { specProjectId, path: briefPath, repoPath };
+  const repoPath = relativeInside(repoRoot, realpathOrSelf(fileAbs));
+  if (repoPath === null) {
+    return fail('RUN_PROJECT_OUTSIDE_HOME', `the ${task.artifact.kind} '${task.artifact.path}' is not in the repository of the workspace home`);
+  }
+  return { repoPath };
 }
 
 /**
- * `55a63udm` steps 1–4 of an order without a parent: the host, the push of the
- * current branch (2.1.109: for every input — 2.1.111: the publication of the
- * file for a plan and a brief, a push without a commit for a prompt), the path
- * on the upstream (the base sha and the cleared remote; a refusal only for a
- * prompt's workspace description), the `projectId` and the input.
+ * `co15xdon` steps 2–4 and `xispdfof` step 5 of an order without a parent: the
+ * projects and the artifact's file of the resolved input, the host, the push of
+ * the current branch with the publication of the artifact's file, the path on
+ * the upstream (the base sha and the cleared remote; no refusal gate) and the
+ * input. One path for every workflow and every artifact kind.
  */
 async function prepareOrder(
   deps: RunRemoteDeps,
   input: RunRemoteInput,
-  home: string,
+  task: ResolvedOrderInput,
   rootPath: string,
   workspaceName: string,
 ): Promise<PreparedOrder> {
-  // The input, resolved before anything leaves the machine. Step 4 (`55a63udm`,
-  // `ffb3rhrs`) — the order's `projectId` — is decided here, because the plan
-  // named explicitly is looked up in the plans directory of that project, and
-  // its file is what steps 2–3 publish and check (ASSUMPTION:dev-5501).
-  // 2.1.109: with a brief, `projectId` is the Codebase project the implementation runs in.
-  const projectId = input.projectId ?? deps.projectId;
-  const projects = deps.projects();
-  const project = projects.find((p) => p.id === projectId);
-  if (!project) {
-    fail(
-      'RUN_PROJECT_NOT_FOUND',
-      `project '${projectId}' is not in workspace '${workspaceName}'`,
-      'pass the `id` of a project of the workspace as `projectId`, or omit it for the current project',
-    );
-  }
-  let planPath: string | null = null;
-  let planRepoPath: string | null = null;
-  let brief: { specProjectId: string; path: string; repoPath: string } | null = null;
-  if (input.specProjectId !== undefined && input.briefPath !== undefined) {
-    brief = resolveBrief(projects, input.specProjectId, input.briefPath, rootPath, workspaceName);
-  } else if (input.prompt === undefined) {
-    const pinned = input.planPath === undefined;
-    if (pinned && projectId !== deps.projectId) {
-      fail('INVALID_ARGS', `the plan attached to this thread belongs to project '${deps.projectId}', not '${projectId}' — omit \`projectId\` or pass \`planPath\``);
-    }
-    planPath = input.planPath ?? (input.threadId ? await deps.plans.pinnedPlanPath(input.threadId) : null);
-    if (planPath === null) fail('INVALID_ARGS', 'no plan is attached to this thread — pass `planPath`, `prompt` or `fromRunId`');
-    const own = projectId === deps.projectId;
-    const plansDir = own ? deps.plans.rootDir : project!.plansRoot;
-    const planAbs = path.join(plansDir, planPath!);
-    const found = own
-      ? await deps.plans.exists(planPath!)
-      : // Realpaths on both sides, as PlanService does for the own project: a
-        // symlink inside the plans directory that points outside it is refused.
-        relativeInside(realpathOrSelf(plansDir), realpathOrSelf(planAbs)) !== null &&
-        fs.existsSync(planAbs) &&
-        fs.statSync(planAbs).isFile();
-    if (!found) fail('PLAN_NOT_FOUND', `plan '${planPath}' not found in project '${projectId}'`);
-    planRepoPath = relativeInside(realpathOrSelf(rootPath), realpathOrSelf(planAbs));
-    if (planRepoPath === null) fail('RUN_PROJECT_OUTSIDE_HOME', 'the plan is not in the repository of the workspace home');
-  }
+  // The projects and the file, before anything leaves the machine: the file is what steps 3–4
+  // publish and check (ASSUMPTION:dev-5501, kept: step 5 — the order's `projectId` — is checked
+  // here, with the artifact's project).
+  const { repoPath } = artifactFileOf(deps.projects(), task, rootPath, workspaceName);
+  const { projectId, artifact } = task;
 
-  // 1. Host.
+  // 2. Host.
   const host = selectHost(deps.hosts(), input.host);
 
-  // 3. The push of the current branch, for every input, before any registry row (2.1.109). A plan
-  // and (2.1.111) a brief: `publishFile` commits that file alone when it is uncommitted or differs
-  // from HEAD — an uncommitted plan or brief is no refusal — and pushes the branch also without a
-  // commit. A prompt: `publishBranch`, a push without a commit. A refusal here leaves the commit
-  // and the push already made.
-  const published: { repoPath: string; what: string } | null =
-    planRepoPath !== null
-      ? { repoPath: planRepoPath, what: `plan file '${planRepoPath}'` }
-      : brief !== null
-        ? { repoPath: brief.repoPath, what: `brief file '${brief.repoPath}'` }
-        : null;
-  if (published !== null) {
-    await publishRefusal(
-      deps.git,
-      await deps.git.publishFile(published.repoPath, { threadId: input.threadId ?? null }),
-      `publishing ${published.what}`,
-    );
-  } else {
-    await publishRefusal(deps.git, await deps.git.publishBranch(), 'pushing the current branch');
-  }
+  // 3. The push of the current branch with the publication of the artifact's file, before any
+  // registry row (`co15xdon`, M28 `ejwze5r4`): `publishFile` commits that file alone when it is
+  // uncommitted or differs from HEAD — an uncommitted artifact is no refusal — and pushes the
+  // branch also without a commit. A refusal here leaves the commit and the push already made.
+  const what = `${artifact.kind} file '${repoPath}'`;
+  await publishRefusal(deps.git, await deps.git.publishFile(repoPath, { threadId: input.threadId ?? null }), `publishing ${what}`);
 
-  // 4. The path on the upstream — the base sha and the cleared remote (`co15xdon`). A plan and a
-  // brief: the published file; `path-dirty` and `path-differs` are no refusal (the file is on the
-  // upstream by construction of step 3), the base is then the upstream tip the check just fetched.
-  // A prompt: the workspace description, which step 3 does not publish — the only refusal
-  // `RUN_PLAN_NOT_ON_UPSTREAM` is left.
-  const checked =
-    published ?? { repoPath: joinRel(home, WORKSPACE_DESCRIPTION), what: `workspace description '${joinRel(home, WORKSPACE_DESCRIPTION)}'` };
-  const upstream = await deps.git.checkPathOnUpstream(checked.repoPath);
+  // 4. The path on the upstream — the base sha and the cleared remote (`co15xdon`). No refusal
+  // gate: `path-dirty` and `path-differs` are no refusal (the file is on the upstream by
+  // construction of step 3), the base is then the upstream tip the check just fetched.
+  const upstream = await deps.git.checkPathOnUpstream(repoPath);
   let base: { remote: string; tipSha: string };
   if (upstream.status === 'on-upstream') {
     base = { remote: upstream.remote, tipSha: upstream.tipSha };
-  } else if (published !== null && (upstream.status === 'path-dirty' || upstream.status === 'path-differs')) {
+  } else if (upstream.status === 'path-dirty' || upstream.status === 'path-differs') {
     const tip = await deps.git.upstreamTip();
     if (tip.status === 'ok') base = { remote: tip.remote, tipSha: tip.tipSha };
     else if (tip.status === 'error') return fail('RUN_INTERNAL', `reading the upstream of the current branch failed: ${tip.message}`);
-    else return upstreamRefusal(deps.git, tip, checked.what);
+    else return upstreamRefusal(deps.git, tip, what);
   } else {
-    return upstreamRefusal(deps.git, upstream as Exclude<GitUpstreamPathResult, { status: 'on-upstream' }>, checked.what);
+    return upstreamRefusal(deps.git, upstream, what);
   }
 
-  // 5. The input: always the project; a plan's path as the thread holds it,
-  // relative to the plans directory of that project — the master recomputes nothing;
-  // a brief's path as given, in its specification project.
-  const runInput: RunInput =
-    planPath !== null
-      ? { kind: 'plan', projectId, path: planPath }
-      : brief !== null
-        ? { kind: 'brief', projectId, specProjectId: brief.specProjectId, path: brief.path }
-        : { kind: 'prompt', projectId, text: input.prompt! };
-  return { host, repoUrl: base.remote, baseSha: base.tipSha, projectId, runInput };
+  // 5. The order's `task` and `command` (`4nq84ypu`): the Remote Run's project, the workflow and the
+  // artifact as resolved (its path relative to the root of its kind) — the master recomputes nothing;
+  // the argv names the artifact as the caller gave it, with the artifact's project when given.
+  return {
+    host,
+    repoUrl: base.remote,
+    baseSha: base.tipSha,
+    projectId,
+    task: remoteRunTaskOf(projectId, task.workflow, artifact),
+    command: firstOrderCommand({
+      workflow: task.workflow,
+      artifact: input.artifact!,
+      ...(input.inputProjectId !== undefined ? { inputProjectId: input.inputProjectId } : {}),
+      ...(input.new === true ? { new: true } : {}),
+      projectId,
+    }),
+  };
 }
 
 /**
@@ -1055,8 +1083,6 @@ async function prepareContinuation(
   repo: GitRepoRoot,
   homeAbs: string,
   parentRunId: string,
-  requested: RunAgentDefinition | null,
-  resolveAgent: (agentName: string) => RunAgentDefinition,
 ): Promise<PreparedOrder> {
   // 1. A fetch that fails (busy, network, no upstream) is no refusal (2.1.69):
   // the parent is recognized from the local refs, as `get_run` reads them.
@@ -1068,29 +1094,10 @@ async function prepareContinuation(
   }
   // 2–3. The parent and the base sha.
   const parent = await recognizeParent(deps, repo, homeAbs, parentRunId);
-  // 2.1.113 (`c6n15wxj`, `1ebjftvg`): without `agent`, the default for the input kind inherited from
-  // the parent (`plan` → `plan-execution`, `brief` → `brief-implementation`); the definition's name
-  // itself is never inherited nor read from the parent's record.
-  const agent = requested ?? resolveAgent(defaultRunAgentNameFor(parent.input.kind));
-  const agentName = agent.name;
-  // The selected definition against the parent's input kind, before the push and the registry row:
-  // a brief is run by `brief-implementation` alone (`ffb3rhrs`), a plan by any other definition.
-  const briefParent = parent.input.kind === 'brief';
-  const briefAgent = agentName === BRIEF_IMPLEMENTATION_AGENT.name;
-  if (briefParent && !briefAgent) {
-    fail(
-      'INVALID_ARGS',
-      `Run '${parentRunId}' executed a brief — its continuation runs with agent '${BRIEF_IMPLEMENTATION_AGENT.name}', not '${agentName}'`,
-      `omit \`agent\` or pass \`agent: '${BRIEF_IMPLEMENTATION_AGENT.name}'\``,
-    );
-  }
-  if (!briefParent && briefAgent) {
-    fail(
-      'INVALID_ARGS',
-      `agent '${BRIEF_IMPLEMENTATION_AGENT.name}' takes a brief, but Run '${parentRunId}' executed a plan`,
-      'omit `agent` or pass a definition for a plan',
-    );
-  }
+  // 2.1.116: the Run agent definitions are gone. ASSUMPTION:dev-11603 — until the continuation reads
+  // the parent's `task` (unit remote-run-continuation), its workflow is the one of its parent's input
+  // kind ({@link CONTINUATION_WORKFLOW_BY_INPUT}).
+  const workflow = CONTINUATION_WORKFLOW_BY_INPUT[parent.input.kind];
   // 4. The host.
   const host = selectContinuationHost(deps.hosts(), input.host, parent.hostId);
   // 2.1.109 (`0105vx9s`): the push of the current branch without a commit, mapped as step 3 of an
@@ -1109,23 +1116,23 @@ async function prepareContinuation(
   if (!project) {
     fail('RUN_PROJECT_NOT_FOUND', `project '${projectId}' of the parent Run '${parentRunId}' is not in this workspace`);
   }
-  // 2.1.113 (`1ebjftvg`): for a parent of a command definition (a `brief` or a `plan` input) a
-  // non-empty instruction is the human's answer, which the process gets by the answer argument of its
-  // L21 section (`--resume <id> --answer`; the id from the parent's report); an empty one is a mere
-  // resume. The master passes it unchanged: whether the parent waits is the process's to judge — a
-  // parent without `waiting` and a non-empty instruction ends in the child with the process's refusal
-  // `ANSWER_NOT_EXPECTED`, i.e. the outcome `failed`, not with a refusal of this operation.
-  const continuation: RunContinuation = { parentRunId, ...(input.instruction !== undefined ? { instruction: input.instruction } : {}) };
+  // 2.1.116 (`e9ce6072`): the order's `continuation` is only `{ parentRunId }` — the closed shape.
+  // ASSUMPTION:dev-11603 — until the continuation reads the parent's `task` and handoff `id`
+  // (`1ebjftvg`, unit remote-run-continuation), its `command` is the first order's argv of the
+  // parent's input without `--new`, so `run-workflow` resumes the run recorded for that input in the
+  // parent's result; the `instruction` has no `--resume` to ride on and is not sent.
+  const continuation: RunContinuation = { parentRunId };
   if (parent.input.kind === 'brief') {
     // 2.1.109 (`1ebjftvg`): the kind, the specification project and the brief's path from the parent's
-    // record; the instruction carries the human's answer (the process's answer argument). No plan read.
+    // record. No plan read.
+    const { specProjectId } = parent.input;
     return {
-      agent,
       host,
       repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
       baseSha: parent.tipSha,
       projectId,
-      runInput: { kind: 'brief', projectId, specProjectId: parent.input.specProjectId, path: planPath },
+      task: remoteRunTaskOf(projectId, workflow, { kind: 'brief', projectId: specProjectId, path: planPath }),
+      command: firstOrderCommand({ workflow, artifact: planPath, inputProjectId: specProjectId, projectId }),
       continuation,
     };
   }
@@ -1139,12 +1146,12 @@ async function prepareContinuation(
     fail('PLAN_NOT_FOUND', `plan '${planPath}' of project '${projectId}' is not in the parent's result (${parent.tipSha})`);
   }
   return {
-    agent,
     host,
     repoUrl: (upstream as { status: 'ok'; remote: string }).remote,
     baseSha: parent.tipSha,
     projectId,
-    runInput: { kind: 'plan', projectId, path: planPath },
+    task: remoteRunTaskOf(projectId, workflow, { kind: 'plan', projectId, path: planPath }),
+    command: firstOrderCommand({ workflow, artifact: planPath, projectId }),
     continuation,
   };
 }
@@ -1162,42 +1169,3 @@ export function runHostsFromSupervisor(supervisor: {
   return supervisor.readHosts().map((h) => ({ ...h, name: names.get(h.id) ?? null }));
 }
 
-/** The plan side of `run_remote` over M10's `PlanService`. */
-export function runPlansFromService(plans: {
-  rootDir: string;
-  getByThread(threadId: string): Promise<{ path: string } | null>;
-  assertAddressedPlan(planPath: string): Promise<void>;
-}): RunRemotePlans {
-  return {
-    rootDir: plans.rootDir,
-    pinnedPlanPath: async (threadId) => (await plans.getByThread(threadId))?.path ?? null,
-    exists: async (planPath) => {
-      try {
-        await plans.assertAddressedPlan(planPath);
-        return true;
-      } catch {
-        return false;
-      }
-    },
-  };
-}
-
-/**
- * The local consent of one project as `run_remote` reads it (M31 `44viw74p`):
- * the registry entry's `projectTrust[id]` as stored — with the path it was
- * given for, never folded by the view. `null` = no consent on this machine.
- * 2.1.116 (M31 `44viw74p`): the registry no longer writes `confirmedSkillUses`;
- * a value an older release left in the stored record is still passed on.
- */
-export function runLocalConsentOf(
-  projectTrust: Record<string, HomeProjectTrust & { confirmedSkillUses?: string[] }> | undefined,
-  projectId: string,
-): RunLocalConsent | null {
-  const t = projectTrust && Object.hasOwn(projectTrust, projectId) ? projectTrust[projectId] : undefined;
-  if (!t || typeof t.path !== 'string') return null;
-  return {
-    path: t.path,
-    ...(t.trustProjectPlugins !== undefined ? { trustProjectPlugins: t.trustProjectPlugins } : {}),
-    ...(t.confirmedSkillUses !== undefined ? { confirmedSkillUses: [...t.confirmedSkillUses] } : {}),
-  };
-}

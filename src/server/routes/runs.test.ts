@@ -2,24 +2,26 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { runsRouter, RUN_CANCEL_REST_STATUS, RUN_REMOTE_REST_STATUS } from './runs.js';
-import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
+import { RESULT_FILE_MARKER, RUN_REMOTE_ERROR_CODES, TRUST_WARNING_PLUGINS } from '../runs/run-remote.js';
 import { RUN_READ_ERROR_CODES, RUN_UNKNOWN_MESSAGE } from '../runs/run-read.js';
-import { BRIEF_IMPLEMENTATION_AGENT } from '../runs/brief-implementation-agent.js';
-import { PLAN_EXECUTION_AGENT } from '../runs/plan-execution-agent.js';
+import { RUN_REQUEST_KEYS } from '../runs/run-request.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
+import { pluginTrustExportOf } from '../workspace/trust-transfer.js';
 import { deadUrl, git, host, makeRunRemoteFixture, RunsApiStub, write, type RunRemoteFixture } from '../../../tests/helpers/run-remote-fixture.js';
 
 /**
  * 2.1.109 — M55 `7afo6tc0`: `POST /api/runs` (endpoint `post-api-runs`), the
  * REST channel of `run_remote`, over the real operation, a real git repository
  * with its upstream and a stub of the runner's Runs API. The route is mounted
- * as the project context mounts it — behind the prefix of the Codebase project
- * `app` — so the Run's project is the project of the route.
+ * as the project context mounts it — behind the prefix of the project `app` —
+ * so the Remote Run's project is the project of the route. 2.1.116 (dto
+ * `remote-run-request`): one shape of the order for every workflow.
  */
 describe('POST /api/runs (endpoint post-api-runs)', () => {
   let fx: RunRemoteFixture;
   let stub: RunsApiStub;
-  const BRIEF = { specProjectId: 'spec', briefPath: 'b1.md', host: 'a' } as const;
+  const BRIEF = { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec', host: 'a' } as const;
+  const PLAN = { workflow: 'plan-execution', artifact: 'p1.md', host: 'a' } as const;
 
   beforeEach(async () => {
     fx = await makeRunRemoteFixture();
@@ -37,7 +39,7 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
   const app = () => express().use('/api/runs', runsRouter(fx.deps()));
   const post = (body: unknown) => request(app()).post('/api/runs').send(body as object);
 
-  it('[ac:ac-post-api-runs-z-briefem-zleca-run-z-a] [entity:post-api-runs] [entity:run-brief-request] [entity:run-started-response] a brief orders a Run with agent brief-implementation whose project is the Codebase project of the route — 201 { data: { runId, host } }', async () => {
+  it('[ac:ac-post-api-runs-z-briefem-zleca-run-z-a] [entity:post-api-runs] [entity:remote-run-request] [entity:run-started-response] a brief orders a Remote Run of brief-implementation whose project is the project of the route — 201 { data: { runId, host } }, the order in the closed shape', async () => {
     const res = await post(BRIEF);
     expect(res.status).toBe(201);
     const data = (res.body as { data: Record<string, unknown> }).data;
@@ -46,25 +48,43 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(Object.keys(data).sort()).toEqual(['host', 'runId']);
     expect(stub.requests).toHaveLength(1);
     const { body } = stub.requests[0]!;
-    expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
-    expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
-    // Without `timeoutMinutes` the definition's limit.
-    expect(body.timeoutMinutes).toBe(480);
-    // The window has no thread: the registry row carries the brief pair, no thread and no plan.
+    // `e9ce6072`: only the keys of the closed shape — no `agent`, `input`, `c4sTrust`, `notes`, `model`.
+    for (const key of Object.keys(body)) expect(RUN_REQUEST_KEYS as readonly string[]).toContain(key);
+    expect(body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      'brief-implementation',
+      'b1.md',
+      '--input-project',
+      'spec',
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
+    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' } });
+    expect(body.private).toEqual({ version: 1, projects: [] });
+    // `arzrwkiq` (2.1.116): without `timeoutMinutes` no field — the host's default.
+    expect(body).not.toHaveProperty('timeoutMinutes');
+    // The window has no thread: the registry row carries the task, no thread.
     expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', workflow: 'brief-implementation' });
-    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
+    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md', taskVersion: 1 });
   });
 
-  it('[entity:run-brief-request] a given `timeoutMinutes` passes unchanged', async () => {
-    const res = await post({ ...BRIEF, timeoutMinutes: 30 });
+  it('[entity:remote-run-request] a given `timeoutMinutes` passes unchanged; `new` goes to the command as `--new`', async () => {
+    const res = await post({ ...BRIEF, timeoutMinutes: 30, new: true });
     expect(res.status).toBe(201);
     expect(stub.requests[0]!.body.timeoutMinutes).toBe(30);
+    expect(stub.requests[0]!.body.command).toContain('--new');
   });
 
-  it('[ac:ac-post-api-runs-z-polem-wejscia-innym-n] [entity:run-brief-request] a field of another input (planPath, prompt, fromRunId), `agent` or `projectId` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
+  it('[ac:ac-post-api-runs-z-polem-wejscia-innym-n] [entity:remote-run-request] a field outside the DTO (planPath, briefPath, specProjectId, prompt, fromRunId, instruction), `agent` or `projectId` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
     const before = await fx.upstreamTip();
     for (const extra of [
       { planPath: 'p1.md' },
+      { briefPath: 'b1.md' },
+      { specProjectId: 'spec' },
       { prompt: 'x' },
       { fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w' },
       { agent: 'brief-implementation' },
@@ -81,16 +101,16 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(await fx.upstreamTip()).toBe(before);
   });
 
-  it('[ac:ac-post-api-runs-z-planem-zleca-run-z-ag] [entity:run-plan-request] a plan orders a Run with agent plan-execution whose project is the project of the route', async () => {
-    const res = await post({ planPath: 'p1.md', host: 'a' });
+  it('[ac:ac-post-api-runs-z-planem-zleca-run-z-ag] [entity:remote-run-request] a plan orders a Remote Run of plan-execution whose project is the project of the route — the same shape as a brief', async () => {
+    const res = await post(PLAN);
     expect(res.status).toBe(201);
     const data = (res.body as { data: Record<string, unknown> }).data;
     expect(data.runId).toMatch(RUN_ID_PATTERN);
     expect(stub.requests).toHaveLength(1);
     const { body } = stub.requests[0]!;
-    expect(body.agent).toEqual({ name: 'plan-execution', version: PLAN_EXECUTION_AGENT.version });
-    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
-    expect(body.timeoutMinutes).toBe(PLAN_EXECUTION_AGENT.timeoutMinutes);
+    expect(body.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(body).not.toHaveProperty('timeoutMinutes');
     expect(fx.fullRow(data.runId as string)).toMatchObject({
       thread_id: null,
       project_id: 'app',
@@ -101,28 +121,29 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     });
   });
 
-  it('[ac:ac-post-api-runs-z-briefpath-i-planpath] [entity:run-plan-request] briefPath and planPath together, and a field outside RunPlanRequest, end with 400 INVALID_ARGS', async () => {
-    const both = await post({ ...BRIEF, planPath: 'p1.md' });
-    expect(both.status).toBe(400);
-    expect(both.body.error.code).toBe('INVALID_ARGS');
-    for (const extra of [{ prompt: 'x' }, { fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w' }, { agent: 'plan-execution' }, { projectId: 'app' }]) {
-      const res = await post({ planPath: 'p1.md', host: 'a', ...extra });
-      expect(res.status, JSON.stringify(extra)).toBe(400);
+  it('[ac:ac-post-api-runs-z-briefpath-i-planpath] [entity:remote-run-request] the old shapes (briefPath with planPath, a RunPlanRequest, a RunBriefRequest) end with 400 INVALID_ARGS', async () => {
+    for (const body of [
+      { specProjectId: 'spec', briefPath: 'b1.md', planPath: 'p1.md', host: 'a' },
+      { planPath: 'p1.md', host: 'a' },
+      { specProjectId: 'spec', briefPath: 'b1.md', host: 'a' },
+    ]) {
+      const res = await post(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
       expect(res.body.error.code).toBe('INVALID_ARGS');
     }
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:post-api-runs] a mount without the plan input refuses a plan with 400 INVALID_ARGS', async () => {
-    const briefOnly = express().use('/api/runs', runsRouter(fx.deps(), undefined, { brief: true, plan: false }));
-    const res = await request(briefOnly).post('/api/runs').send({ planPath: 'p1.md', host: 'a' });
+  it('[entity:post-api-runs] an artifact carrying `{{resultFile}}` ends with 400 INVALID_ARGS before the registry row', async () => {
+    const res = await post({ ...PLAN, artifact: `p${RESULT_FILE_MARKER}.md` });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('INVALID_ARGS');
+    expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-post-api-runs-z-polem-fromrunid-koncz] [entity:post-api-runs] a body with `fromRunId` (a continuation of a brief Run) ends with 400 INVALID_ARGS — the route takes only a first order', async () => {
+  it('[ac:ac-post-api-runs-z-polem-fromrunid-koncz] [entity:post-api-runs] a body with `fromRunId` (a continuation) ends with 400 INVALID_ARGS — the route takes only a first order', async () => {
     const first = await post(BRIEF);
     expect(first.status).toBe(201);
     const parent = (first.body as { data: { runId: string } }).data.runId;
@@ -135,13 +156,15 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(fx.rows()).toHaveLength(1);
   });
 
-  it('[entity:run-brief-request] a missing or empty required field, a non-number timeout, a non-object or malformed body end with 400 INVALID_ARGS', async () => {
+  it('[entity:remote-run-request] a missing or empty required field, a non-number timeout, a non-boolean `new`, a non-object or malformed body end with 400 INVALID_ARGS', async () => {
     const bodies: unknown[] = [
-      { briefPath: 'b1.md', host: 'a' },
-      { specProjectId: 'spec', host: 'a' },
-      { specProjectId: 'spec', briefPath: 'b1.md' },
-      { ...BRIEF, specProjectId: '' },
+      { artifact: 'b1.md', inputProjectId: 'spec', host: 'a' },
+      { workflow: 'brief-implementation', inputProjectId: 'spec', host: 'a' },
+      { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec' },
+      { ...BRIEF, workflow: '' },
+      { ...BRIEF, inputProjectId: '' },
       { ...BRIEF, timeoutMinutes: '30' },
+      { ...BRIEF, new: 'yes' },
       [BRIEF],
     ];
     for (const body of bodies) {
@@ -149,15 +172,15 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect(res.body.error.code).toBe('INVALID_ARGS');
     }
-    const malformed = await request(app()).post('/api/runs').set('content-type', 'application/json').send('{"specProjectId":');
+    const malformed = await request(app()).post('/api/runs').set('content-type', 'application/json').send('{"workflow":');
     expect(malformed.status).toBe(400);
     expect(malformed.body.error.code).toBe('INVALID_ARGS');
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:post-api-runs] the refusals carry the operation\'s code: 404 for *_NOT_FOUND, 400 for a brief outside the specification project', async () => {
-    const ghost = await post({ ...BRIEF, specProjectId: 'ghost' });
+  it('[entity:post-api-runs] the refusals carry the operation\'s code: 404 for *_NOT_FOUND, 400 WORKFLOW_INPUT_INVALID for an input the engine does not resolve', async () => {
+    const ghost = await post({ ...BRIEF, inputProjectId: 'ghost' });
     expect(ghost.status).toBe(404);
     expect(ghost.body.error.code).toBe('RUN_PROJECT_NOT_FOUND');
 
@@ -165,12 +188,21 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
     expect(noHost.status).toBe(404);
     expect(noHost.body.error.code).toBe('RUN_HOST_NOT_FOUND');
 
-    const missing = await post({ ...BRIEF, briefPath: 'nope.md' });
-    expect(missing.status).toBe(400);
-    expect(missing.body.error.code).toBe('INVALID_ARGS');
+    for (const body of [{ ...BRIEF, artifact: 'nope.md' }, { ...BRIEF, workflow: 'no-such-workflow' }, { ...PLAN, inputProjectId: 'spec' }]) {
+      const res = await post(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(body)).toBe('WORKFLOW_INPUT_INVALID');
+    }
 
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[entity:run-started-response] the answer carries the trust warnings (2.1.116) — worded as on the agent\'s channel', async () => {
+    const deps = fx.deps({ trustExport: () => pluginTrustExportOf({}), consentNeeds: (id) => ({ plugins: id === 'app' }) });
+    const res = await request(express().use('/api/runs', runsRouter(deps))).post('/api/runs').send(PLAN);
+    expect(res.status).toBe(201);
+    expect(res.body.data.warnings).toEqual([`${TRUST_WARNING_PLUGINS}: app`]);
   });
 
   it('[entity:post-api-runs] a rejected push of the current branch is 409 RUN_PUBLISH_FAILED before the registry row', async () => {

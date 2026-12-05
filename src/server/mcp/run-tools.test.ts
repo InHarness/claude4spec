@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildRunToolsServer } from './run-tools.js';
-import { runLocalConsentOf, TRUST_WARNING_PLUGINS, TRUST_WARNING_SKILL_USES, type RunRemoteDeps } from '../runs/run-remote.js';
+import { RESULT_FILE_MARKER, TRUST_WARNING_PLUGINS, type RunRemoteDeps } from '../runs/run-remote.js';
+import { pluginTrustExportOf } from '../workspace/trust-transfer.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
 import type { RunReadDeps } from '../runs/run-read.js';
 import { RUN_READ_ERROR_CODES, RUN_REASON_HINTS } from '../runs/run-read.js';
@@ -18,48 +19,63 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'run-tools',
     name: 'run_remote',
     description:
-      'Starts a Run on a runner host: an agent turn over the specification of the Run\'s project, reading the workspace composition, executed on a remote machine. Use it when the user asks to execute a plan (or a prompt) remotely (Remote execution), or when the user asks to continue a Run that did not finish its work. The call returns as soon as the host accepts the Run; it does not wait for the Run to finish. The result reaches the master only as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.',
+      'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote execution) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. In a project with a `pages` root the result reaches the master as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.',
     params: [
       {
-        name: 'planPath',
+        name: 'workflow',
         type: 'string',
         required: false,
-        description:
-          'Path of the plan file, relative to the plans directory of the project. Omit to execute the plan attached to the current thread. Not together with `prompt`.',
+        description: 'Name of the workflow to run, from the workflow registry. Required without `fromRunId`; not together with it.',
       },
-      { name: 'prompt', type: 'string', required: false, description: 'Free-form instruction to execute instead of a plan. Not together with `planPath`.' },
       {
-        name: 'projectId',
+        name: 'artifact',
         type: 'string',
         required: false,
         description:
-          'Project the plan or the prompt belongs to. Defaults to the current project. With the plan attached to the thread it must be the current project.',
+          'Input artifact of the workflow, as its input declaration expects — e.g. the plan file name for `plan-execution`. Required without `fromRunId`; not together with it.',
+      },
+      { name: 'projectId', type: 'string', required: false, description: 'Project of the Remote Run. Defaults to the current project. Not together with `fromRunId`.' },
+      {
+        name: 'inputProjectId',
+        type: 'string',
+        required: false,
+        description: "Project of the artifact, when the workflow's input declaration needs one. Not together with `fromRunId`.",
       },
       {
         name: 'fromRunId',
         type: 'string',
         required: false,
         description:
-          'Id of a finished Run to continue; the new Run starts from its result and gets its handoff. Not together with `planPath`, `prompt` or `projectId`.',
+          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId`, `inputProjectId` or `new`.',
       },
-      { name: 'instruction', type: 'string', required: false, description: "What the continuation should do beyond the parent's plan. Only with `fromRunId`." },
-      { name: 'agent', type: 'string', required: false, description: 'Name of a built-in agent definition the Run executes.' },
+      {
+        name: 'instruction',
+        type: 'string',
+        required: false,
+        description:
+          "The human's answer to the question the parent's workflow run is waiting on; omit to resume without an answer. Only with `fromRunId`.",
+      },
+      {
+        name: 'new',
+        type: 'boolean',
+        required: false,
+        description:
+          'Start a new workflow run for this input instead of resuming the one recorded for it. Pass it only when the user asks for a fresh run. Not together with `fromRunId`.',
+      },
       {
         name: 'host',
         type: 'string',
         required: false,
         description:
-          "Local id of the runner host. Omit when exactly one connected host offers Runs; with several, the call is refused with the list of hosts to choose from. With `fromRunId`, omit to use the parent's host.",
+          "Local id of the runner host. Omit when exactly one connected host offers Remote Runs; with several, the call is refused with the list of hosts to choose from. With `fromRunId`, omit to use the parent's host.",
       },
-      { name: 'notes', type: 'string', required: false, description: "Notes for the Run's agent, passed through unchanged. Field rules: c4s-runner dto run-request." },
       {
         name: 'timeoutMinutes',
         type: 'number',
         required: false,
         description:
-          'Run time limit in minutes. Omit to use the host default; pass it only when the user names a limit. The host enforces its own upper bound.',
+          'Remote Run time limit in minutes. Omit to use the host default; pass it only when the user names a limit. The host enforces its own upper bound.',
       },
-      { name: 'model', type: 'string', required: false, description: "Model the Run's agent uses. Omit for the host default. Field rules: c4s-runner dto run-request." },
     ],
     hints: { readOnlyHint: null, destructiveHint: null, idempotentHint: null, openWorldHint: true },
   },
@@ -92,6 +108,9 @@ function connectTo(deps: RunRemoteDeps, readDeps: RunReadDeps, threadId: string 
   };
 }
 
+/** 2.1.116: the first order of the plan `p1.md` by `plan-execution`. */
+const PLAN = { workflow: 'plan-execution', artifact: 'p1.md' } as const;
+
 async function call(client: Client, args: Record<string, unknown>, name = 'run_remote') {
   const res = await client.callTool({ name, arguments: args });
   const text = (res.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
@@ -113,48 +132,77 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     fx.dispose();
   });
 
-  it('[entity:run-tools-run-remote] lists run_remote with the record\'s name, description, parameters (all optional; 2.1.113: `agent` without a fixed default — the operation takes the default of the input kind) and openWorldHint alone; master-computed fields are not parameters', async () => {
+  it('[entity:run-tools-run-remote] lists run_remote with the record\'s name, description, parameters (all optional; 2.1.116: no `prompt`, `planPath`, `agent`, `notes` or `model`) and openWorldHint alone; master-computed fields are not parameters', async () => {
     const { client, server } = await connectTo(fx.deps(), fx.readDeps())();
     expect(server.tools.map((t) => t.name)).toEqual(['run_remote', 'get_run', 'cancel_run']);
     expectToolMatchesToolRecord(server.tools[0], RUN_TOOL_RECORDS['run-tools-run-remote']!);
     const listed = (await client.listTools()).tools;
     expect(listed.map((t) => t.name)).toEqual(['run_remote', 'get_run', 'cancel_run']);
     expect(listed[0]!.annotations).toEqual({ openWorldHint: true });
-    const props = listed[0]!.inputSchema.properties as Record<string, { default?: unknown }>;
-    expect(props.agent?.default).toBeUndefined();
-    for (const computed of ['repo', 'home', 'baseSha']) expect(props).not.toHaveProperty(computed);
+    const props = listed[0]!.inputSchema.properties as Record<string, unknown>;
+    for (const computed of ['repo', 'home', 'baseSha', 'command', 'task', 'private']) expect(props).not.toHaveProperty(computed);
+    for (const gone of ['prompt', 'planPath', 'agent', 'notes', 'model']) expect(props).not.toHaveProperty(gone);
     // `projectId` is a parameter, but optional: the master computes it when it is not given.
     expect(props).toHaveProperty('projectId');
     expect(listed[0]!.inputSchema.required ?? []).toEqual([]);
   });
 
-  it('[entity:run-tools-run-remote] returns { runId, host } once the host accepts, executing the plan attached to the thread', async () => {
+  it('[entity:run-tools-run-remote] returns { runId, host } once the host accepts, ordering the named workflow with its artifact', async () => {
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
-    const { isError, body } = await call(client, {});
+    const { isError, body } = await call(client, { workflow: 'plan-execution', artifact: 'p1.md' });
     expect(isError).toBe(false);
     expect(body.runId).toMatch(RUN_ID_PATTERN);
     expect(body.host).toEqual({ id: 'a', name: 'name-a' });
-    expect(stub.requests[0]!.body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
-    expect(stub.requests[0]!.body.agent).toMatchObject({ name: 'plan-execution' });
+    const order = stub.requests[0]!.body;
+    expect(order.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(order.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
   });
 
-  it('[entity:run-tools-run-remote] planPath with prompt, and the plan attached to the thread with the projectId of another project, are refused with INVALID_ARGS', async () => {
-    fx.addProject('docs');
+  it('[ac:ac-run-remote-z-planem-przypietym-do-wat] [entity:run-tools-run-remote] the plan pinned to the thread is no default input: a call without `workflow` and `artifact` is INVALID_ARGS — no row, no PUT', async () => {
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
-    const both = await call(client, { planPath: 'p1.md', prompt: 'x' });
-    expect(both.isError).toBe(true);
-    expect(both.body.code).toBe('INVALID_ARGS');
-    const foreign = await call(client, { projectId: 'docs' });
-    expect(foreign.isError).toBe(true);
-    expect(foreign.body.code).toBe('INVALID_ARGS');
+    for (const args of [{}, { projectId: 'app' }, { workflow: 'plan-execution' }, { artifact: 'p1.md' }]) {
+      const res = await call(client, args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('INVALID_ARGS');
+    }
+    expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:run-tools-run-remote] projectId is accepted with the plan attached to the thread when it is the current project', async () => {
+  it('[ac:ac-run-remote-z-parametrem-prompt-konczy] [entity:run-tools-run-remote] a complete first order with `prompt`, `planPath` or `agent` beside it ends with INVALID_ARGS on the MCP channel — the keys reach the operation instead of being stripped; no row, no PUT', async () => {
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
-    const { isError } = await call(client, { projectId: 'app' });
+    for (const args of [
+      { ...PLAN, prompt: 'x' },
+      { ...PLAN, agent: 'plan-execution' },
+      { ...PLAN, planPath: 'p1.md' },
+    ]) {
+      const res = await call(client, args);
+      expect(res.isError, JSON.stringify(args)).toBe(true);
+      expect(res.body.code, JSON.stringify(args)).toBe('INVALID_ARGS');
+      expect(res.body.runId, JSON.stringify(args)).toBeUndefined();
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('[entity:run-tools-run-remote] `new` passes to the command as `--new`; `inputProjectId` as `--input-project`', async () => {
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    const { isError } = await call(client, { workflow: 'plan-execution', artifact: 'p1.md', inputProjectId: 'app', new: true });
     expect(isError).toBe(false);
-    expect(stub.requests[0]!.body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(stub.requests[0]!.body.command).toEqual([
+      'c4s',
+      'run-workflow',
+      'plan-execution',
+      'p1.md',
+      '--input-project',
+      'app',
+      '--new',
+      '--wait',
+      '--project',
+      'app',
+      '--handoff',
+      RESULT_FILE_MARKER,
+    ]);
   });
 
   it('[entity:run-tools-run-remote] fromRunId and instruction pass to the operation: the order is a continuation of the parent; instruction without fromRunId is INVALID_ARGS', async () => {
@@ -170,31 +218,43 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     const ok = await call(client, { fromRunId: PARENT, instruction: 'finish it' });
     expect(ok.isError).toBe(false);
     expect(ok.body.host).toEqual({ id: 'a', name: 'name-a' });
-    expect(stub.requests[0]!.body).toMatchObject({ baseSha: sha, continuation: { parentRunId: PARENT, instruction: 'finish it' } });
+    // 2.1.116 (`e9ce6072`): `continuation` is only `{ parentRunId }`.
+    expect(stub.requests[0]!.body).toMatchObject({ baseSha: sha, continuation: { parentRunId: PARENT } });
+    expect(stub.requests[0]!.body.continuation).toEqual({ parentRunId: PARENT });
     const bad = await call(client, { instruction: 'finish it' });
     expect(bad.isError).toBe(true);
     expect(bad.body.code).toBe('INVALID_ARGS');
   });
 
-  /** 2.1.109 (M55 `7afo6tc0`): the agent's channel takes no new `brief` input. */
-  it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] [entity:run-tools-run-remote] `agent: brief-implementation` without fromRunId ends with INVALID_ARGS — no row, no PUT; the tool has no brief parameter', async () => {
+  /** 2.1.116 (M55 `ffb3rhrs`): brief-implementation is ordered on the agent's channel like any workflow. */
+  it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] [entity:run-tools-run-remote] `agent: brief-implementation` without a workflow ends with INVALID_ARGS — no row, no PUT; brief-implementation is ordered by `workflow` and `artifact` like any workflow', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
     for (const args of [{ agent: 'brief-implementation' }, { agent: 'brief-implementation', prompt: 'p' }, { agent: 'brief-implementation', planPath: 'p1.md' }]) {
       const res = await call(client, args);
       expect(res.isError, JSON.stringify(args)).toBe(true);
       expect(res.body.code, JSON.stringify(args)).toBe('INVALID_ARGS');
-      expect(String(res.body.message)).toContain('fromRunId');
     }
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
     const props = (await client.listTools()).tools.find((t) => t.name === 'run_remote')!.inputSchema.properties ?? {};
-    for (const brief of ['specProjectId', 'briefPath']) expect(props).not.toHaveProperty(brief);
+    for (const brief of ['specProjectId', 'briefPath', 'agent']) expect(props).not.toHaveProperty(brief);
+
+    const ok = await call(client, { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec' });
+    expect(ok.isError).toBe(false);
+    expect(stub.requests[0]!.body.task).toEqual({
+      version: 1,
+      projectId: 'app',
+      workflow: 'brief-implementation',
+      artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' },
+    });
   });
 
   it('[entity:run-tools-run-remote] a refusal carries its remedy: the host list of RUN_HOST_REQUIRED, the field of RUN_REJECTED', async () => {
     fx.hosts.push(host('b', fx.hosts[0]!.url));
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
-    const several = await call(client, {});
+    const several = await call(client, PLAN);
     expect(several.body.code).toBe('RUN_HOST_REQUIRED');
     expect(several.body.hosts).toEqual([
       { id: 'a', name: 'name-a' },
@@ -202,7 +262,7 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     ]);
 
     stub.reply = () => ({ status: 400, body: { code: 'invalid_request', message: 'too long', field: 'timeoutMinutes' } });
-    const rejected = await call(client, { host: 'a', timeoutMinutes: 100000 });
+    const rejected = await call(client, { ...PLAN, host: 'a', timeoutMinutes: 100000 });
     expect(rejected.body.code).toBe('RUN_REJECTED');
     expect(rejected.body.field).toBe('timeoutMinutes');
   });
@@ -223,63 +283,69 @@ describe('run-tools · run_remote warnings (mcp-tool run-tools-run-remote, retur
     fx.dispose();
   });
 
-  it('[ac:ac-zwrot-run-remote-dla-projektu-z-plugi] the return of run_remote for a project with plugins and no local consent carries a warning — the Run is still ordered, without trust', async () => {
-    // A project plugin package in the repository, and no consent on this machine.
+  it('[ac:ac-zwrot-run-remote-dla-projektu-z-plugi] the return of run_remote for a project with plugins and no trust on this machine carries a warning naming it — the Remote Run is still ordered, with an empty export in `private`', async () => {
+    // A project plugin package in the repository, and no trust on this machine.
     write(fx.project, '.claude4spec/plugins/acme/package.json', '{"name":"acme"}');
     await fx.pushAll('project plugin');
-    const deps = fx.deps({ localConsent: (id) => runLocalConsentOf({}, id), consentNeeds: () => runConsentNeedsOf(fx.project) });
+    const deps = fx.deps({ trustExport: () => pluginTrustExportOf({}), consentNeeds: () => runConsentNeedsOf(fx.project) });
     const { client } = await connectTo(deps, fx.readDeps())();
-    const { isError, body } = await call(client, {});
+    const { isError, body } = await call(client, PLAN);
     expect(isError).toBe(false);
     expect(body.runId).toMatch(RUN_ID_PATTERN);
     expect(body.host).toEqual({ id: 'a', name: 'name-a' });
-    expect(body.warnings).toEqual([TRUST_WARNING_PLUGINS]);
+    expect(body.warnings).toEqual([`${TRUST_WARNING_PLUGINS}: app`]);
     expect(stub.requests).toHaveLength(1);
-    expect(stub.requests[0]!.body).not.toHaveProperty('c4sTrust');
+    expect(stub.requests[0]!.body.private).toEqual({ version: 1, projects: [] });
   });
 
-  it('[ac:ac-zwrot-run-remote-przy-zgodzie-dla-inn] the return of run_remote with a local consent for another path carries exactly one warning — the path one — though the project also has plugins and skill uses', async () => {
+  it('[ac:ac-zwrot-run-remote-przy-zgodzie-dla-inn] the return of run_remote with a trust for another path carries exactly one warning — the path one — and the export still goes verbatim in `private`', async () => {
     write(fx.project, '.claude4spec/plugins/acme/package.json', '{"name":"acme"}');
     await fx.pushAll('project plugin');
-    // The consent was given under `old-app`; workspace.json at the base sha lists the project under `app`.
+    // The trust was given under `old-app`; workspace.json at the base sha lists the project under `app`.
     const deps = fx.deps({
-      localConsent: (id) => runLocalConsentOf({ app: { path: 'old-app', trustProjectPlugins: true, confirmedSkillUses: ['s1'] } }, id),
-      consentNeeds: () => ({ plugins: true, skillUses: ['s1', 's2'] }),
+      trustExport: () => pluginTrustExportOf({ app: { path: 'old-app', trustProjectPlugins: true } }),
+      consentNeeds: () => ({ plugins: true }),
     });
     const { client } = await connectTo(deps, fx.readDeps())();
-    const { isError, body } = await call(client, {});
+    const { isError, body } = await call(client, PLAN);
     expect(isError).toBe(false);
     expect(body.warnings).toHaveLength(1);
     const [warning] = body.warnings as string[];
     expect(warning).toContain("'old-app'");
     expect(warning).toContain("'app'");
     expect(warning).not.toContain(TRUST_WARNING_PLUGINS);
-    expect(warning).not.toContain(TRUST_WARNING_SKILL_USES);
-    expect(stub.requests[0]!.body).not.toHaveProperty('c4sTrust');
+    expect(stub.requests[0]!.body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'old-app' }] });
   });
 
-  it('[entity:run-tools-run-remote] `warnings` (2.1.69 `returns`): without a consent, the plugins warning and the unconfirmed `skill.uses` names with their list — two distinct warnings', async () => {
-    const deps = fx.deps({ localConsent: (id) => runLocalConsentOf({}, id), consentNeeds: () => ({ plugins: true, skillUses: ['s1', 's2'] }) });
+  it('[entity:run-tools-run-remote] `warnings` (2.1.116 `returns`): at most two — the projects with plugins without trust, and the trust for another path', async () => {
+    fx.addProject('docs');
+    await fx.pushAll('add project docs');
+    const deps = fx.deps({
+      trustExport: () => pluginTrustExportOf({ docs: { path: 'old-docs', trustProjectPlugins: true } }),
+      consentNeeds: (id) => ({ plugins: id === 'app' || id === 'docs' }),
+    });
     const { client } = await connectTo(deps, fx.readDeps())();
-    const { isError, body } = await call(client, {});
+    const { isError, body } = await call(client, PLAN);
     expect(isError).toBe(false);
-    expect(body.warnings).toEqual([TRUST_WARNING_PLUGINS, `${TRUST_WARNING_SKILL_USES}: s1, s2`]);
-    expect(TRUST_WARNING_PLUGINS).not.toBe(TRUST_WARNING_SKILL_USES);
+    const warnings = body.warnings as string[];
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toBe(`${TRUST_WARNING_PLUGINS}: app`);
+    expect(warnings[1]).toContain("'old-docs'");
   });
 
-  it('[entity:run-tools-run-remote] returns { runId, host } without `warnings` when the trust went with the order', async () => {
+  it('[entity:run-tools-run-remote] returns { runId, host } without `warnings` when the trust of the project is exported for its path', async () => {
     write(fx.project, '.claude4spec/plugins/acme/package.json', '{"name":"acme"}');
     await fx.pushAll('project plugin');
     const deps = fx.deps({
-      localConsent: (id) => runLocalConsentOf({ app: { path: 'app', trustProjectPlugins: true } }, id),
+      trustExport: () => pluginTrustExportOf({ app: { path: 'app', trustProjectPlugins: true } }),
       consentNeeds: () => runConsentNeedsOf(fx.project),
     });
     const { client } = await connectTo(deps, fx.readDeps())();
-    const { isError, body } = await call(client, {});
+    const { isError, body } = await call(client, PLAN);
     expect(isError).toBe(false);
     expect(body).not.toHaveProperty('warnings');
     expect(Object.keys(body).sort()).toEqual(['host', 'runId']);
-    expect(stub.requests[0]!.body.c4sTrust).toEqual({ projects: { app: { path: 'app', trustProjectPlugins: true } } });
+    expect(stub.requests[0]!.body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'app' }] });
   });
 });
 
@@ -548,11 +614,11 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           internal: { kind: 'direct' },
           cli: {
             kind: 'na',
-            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
+            reason: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma ani wątku, ani tego okna',
           },
           mcp: {
             kind: 'na',
-            reason: 'Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
+            reason: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
           },
           rest: { kind: 'direct' },
         },
@@ -576,12 +642,11 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
           'RUN_PARENT_PROMPT_INPUT',
           'RUN_PARENT_RECIPE_MODIFIED',
           'RUN_PARENT_SUPERSEDED',
-          'RUN_AGENT_NOT_FOUND',
+          'WORKFLOW_INPUT_INVALID',
           'RUN_C4S_VERSION_INCOMPATIBLE',
           'INVALID_ARGS',
           'PLAN_NOT_FOUND',
           'RUN_NO_UPSTREAM',
-          'RUN_PLAN_NOT_ON_UPSTREAM',
           'RUN_PUBLISH_FAILED',
           'RUN_GIT_BUSY',
           'RUN_REJECTED',
@@ -595,7 +660,7 @@ describe('the catalog row run_remote (spec-operation run-remote)', () => {
       RUN_TOOL_RECORDS,
     );
     expect(op.summary).toBe(
-      "Zleca Run na hoście runnera — turę agenta nad specyfikacją projektu Runu, czytającą skład workspace'u, na zdalnej maszynie — i wraca, zanim Run się skończy.",
+      'Zleca Remote Run: przebieg wskazanego workflowu na hoście runnera, wykonany tak samo jak lokalnie, i wraca, zanim Remote Run się skończy.',
     );
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     // The row's input is the tool's wire contract.
@@ -619,7 +684,7 @@ describe('job:M55 — ordering a Run from the chat and reporting it (through the
     fx.dispose();
   });
 
-  it('[job:M55] the chat agent orders the thread\'s plan with run_remote (default definition "plan-execution"), gets the runId back before the Run ends, then reports its state with get_run and stops it with cancel_run', async () => {
+  it('[job:M55] the chat agent orders the thread\'s plan with run_remote (workflow "plan-execution"), gets the runId back before the Run ends, then reports its state with get_run and stops it with cancel_run', async () => {
     let runId = '';
     stub.reply = (req) => {
       if (req.method === 'PUT') return { status: 202, body: { runId: req.url.split('/').pop(), state: 'queued' } };
@@ -628,16 +693,18 @@ describe('job:M55 — ordering a Run from the chat and reporting it (through the
     };
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
 
-    // 1. Order: no parameter at all — the plan pinned to the thread, its project, the default agent.
-    const ordered = await call(client, {});
+    // 1. Order: the workflow `plan-execution` with the thread's plan as its artifact (2.1.116: the
+    // pinned plan is no default input).
+    const ordered = await call(client, PLAN);
     expect(ordered.isError).toBe(false);
     runId = ordered.body.runId as string;
     expect(runId).toMatch(RUN_ID_PATTERN);
     expect(ordered.body.host).toEqual({ id: 'a', name: 'name-a' });
     const order = stub.requests[0]!;
     expect(order).toMatchObject({ method: 'PUT', url: `/runs/${runId}` });
-    expect(order.body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
-    expect((order.body.agent as { name: string }).name).toBe('plan-execution');
+    expect(order.body.task).toMatchObject({ projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    expect(order.body).not.toHaveProperty('agent');
+    expect(order.body).not.toHaveProperty('input');
     // The master remembers on which host the Run runs.
     expect(fx.rows()).toEqual([{ run_id: runId, host_id: 'h_a' }]);
 

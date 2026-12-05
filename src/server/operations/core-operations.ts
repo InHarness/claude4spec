@@ -3279,7 +3279,9 @@ export function registerCoreOperations(): void {
    * Codebase project; the rule that Run operations have only the internal
    * channel is gone. 2.1.115 (M55 `7afo6tc0`): both REST shapes come from the
    * window where the workflow engine starts (`workflow-run-place`) — the brief
-   * when the `Implement` action at a brief opens it. Workspace scope (the Run's subject is the whole
+   * when the `Implement` action at a brief opens it. 2.1.116 (M55 `ffb3rhrs`, `7afo6tc0`): one shape of
+   * the first order for every workflow on both channels — a Remote Run executes a workflow run only.
+   * Workspace scope (the Run's subject is the whole
    * workspace), agent-mediated (it costs a remote agent turn), effect `db` (the
    * Runs registry row), not idempotent (every call mints a new runId). The
    * `n/a` reasons are the record's `powody`, verbatim.
@@ -3296,8 +3298,8 @@ export function registerCoreOperations(): void {
     idempotent: false,
     channels: {
       internal: direct(),
-      cli: na('Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma wątku ani planu przypiętego do wątku'),
-      mcp: na('Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
+      cli: na('Remote Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma ani wątku, ani tego okna'),
+      mcp: na('Remote Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie'),
       rest: direct(),
     },
     renderings: { internal: ['run-tools.run_remote'] },

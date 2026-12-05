@@ -152,7 +152,7 @@ export interface RunRemoteFixture {
    */
   addSpecProject(id: string): { dir: string; briefsDir: string };
   /** `homeless: true` makes `workspace()` a registry workspace. */
-  deps(over?: Partial<RunRemoteDeps> & { homeless?: boolean; pinned?: string | null }): RunRemoteDeps;
+  deps(over?: Partial<RunRemoteDeps> & { homeless?: boolean }): RunRemoteDeps;
   /** Commit every change and push it. */
   pushAll(message: string): Promise<string>;
   upstreamTip(): Promise<string>;
@@ -261,16 +261,11 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
       return { dir, briefsDir };
     },
     deps(over = {}) {
-      const { homeless, pinned, ...rest } = over;
+      const { homeless, ...rest } = over;
       return {
         workspace: () => (homeless ? { name: 'ws' } : { name: 'ws', home }),
         projectId: 'app',
         git: gitService,
-        plans: {
-          rootDir: plansDir,
-          pinnedPlanPath: () => (pinned === undefined ? 'p1.md' : pinned),
-          exists: async (p) => fs.existsSync(path.join(plansDir, p)),
-        },
         projects: () => projects,
         hosts: () => hosts,
         registry: () => registry,

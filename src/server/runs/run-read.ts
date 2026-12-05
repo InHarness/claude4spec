@@ -144,7 +144,7 @@ export const KNOWN_RUN_REASONS: ReadonlySet<string> = new Set([
  */
 export const RUN_REASON_HINTS: Readonly<Record<string, string>> = {
   'c4s-failed':
-    "Check the recipe's `c4sVersion` against the agent definition's minimum version, and the Run's log with the host's operator.",
+    "Check the recipe's `c4sVersion` against the minimal c4s version of a Remote Run, and the Run's log with the host's operator.",
   'trust-path-mismatch':
     "The local approval is for another path than the project's path at the base sha; approve the current path on this machine, then order a new Run with a new runId.",
   'parent-not-found':

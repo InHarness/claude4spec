@@ -17,6 +17,9 @@
  * only one — `POST /api/runs` orders a new Run with a brief. This tool takes no
  * `brief` input, and `agent: brief-implementation` without `fromRunId` is
  * refused by the operation with `INVALID_ARGS`.
+ * 2.1.116 (M55 `ffb3rhrs`): one shape of a first order for every workflow —
+ * `workflow`, `artifact`, optionally `inputProjectId`, `projectId` and `new`;
+ * no `prompt`, `planPath`, `agent`, `notes` or `model`.
  * 2.1.110 (M55 `0e8792bl`): the handoff `get_run` and `cancel_run` report has
  * no `planProposals` — a plan the Run's turn created or changed rides with the
  * shadow (M56 `qiujabss`), and a write the turn could not make goes to
@@ -24,6 +27,7 @@
  * shadow did not carry the input plan's flag.
  */
 
+import { z } from 'zod';
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { RunRemoteError, runRemote, type RunRemoteDeps } from '../runs/run-remote.js';
@@ -52,18 +56,24 @@ export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
   const runRemoteTool = mcpTool(
     'run_remote',
     RUN_REMOTE_DESCRIPTION,
-    RUN_REMOTE_INPUT_SCHEMA,
+    // A LOOSE object, not a bare shape: the SDK strips unknown keys from a bare
+    // shape, so `prompt`, `planPath` or `agent` would vanish before the operation
+    // could refuse them with INVALID_ARGS (spec-operation `run-remote`, "Wejścia
+    // odrzucane"). The listed parameters stay the record's.
+    z.object(RUN_REMOTE_INPUT_SCHEMA).loose() as unknown as Record<string, unknown>, // the SDK takes a ZodObject; the adapters type says raw shape
     async (args: {
-      planPath?: string;
-      prompt?: string;
+      workflow?: string;
+      artifact?: string;
       projectId?: string;
+      inputProjectId?: string;
       fromRunId?: string;
       instruction?: string;
-      agent?: string;
+      new?: boolean;
       host?: string;
-      notes?: string;
       timeoutMinutes?: number;
-      model?: string;
+      prompt?: unknown;
+      planPath?: unknown;
+      agent?: unknown;
     }) => {
       try {
         const result = await runRemote(opts.deps, { ...args, threadId: opts.threadId });

@@ -92,8 +92,17 @@ export function exportPluginTrust(
       'repair or remove the registry file, then re-run',
     );
   }
-  const entry = homeEntry(entries, opts.cwd);
-  const projects = Object.entries(entry.projectTrust ?? {})
+  return pluginTrustExportOf(homeEntry(entries, opts.cwd).projectTrust);
+}
+
+/**
+ * The export of one stored `projectTrust` map: the pairs with
+ * `trustProjectPlugins: true`, the path in canonical form, ordered by
+ * `projectId`. 2.1.116: also what M55 sends verbatim in an order's `private`
+ * (`jlgucjnq`).
+ */
+export function pluginTrustExportOf(projectTrust: StoredWorkspaceRecord['projectTrust']): TrustExport {
+  const projects = Object.entries(projectTrust ?? {})
     .filter(([, t]) => t.trustProjectPlugins === true && typeof t.path === 'string')
     .map(([projectId, t]) => ({ projectId, path: canonicalProjectPath(t.path) }))
     .sort((a, b) => (a.projectId < b.projectId ? -1 : a.projectId > b.projectId ? 1 : 0));

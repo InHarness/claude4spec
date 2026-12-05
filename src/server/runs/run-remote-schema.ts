@@ -3,64 +3,66 @@ import { z } from 'zod';
 /**
  * mcp-tool `run-tools-run-remote` — the wire contract of `run_remote`: its
  * parameters, verbatim from the record. The master computes `repo`, `home`,
- * `baseSha` (also with `fromRunId`) and `projectId` when it is not given, so
- * none of them is a parameter. 2.1.68: `fromRunId` and `instruction` — a
- * continuation of an earlier Run (M55 `fdu51xri`). Shared by the catalog row (`core-operations.ts`) and the
- * `run-tools` server. 2.1.109 (`7afo6tc0`): the agent's channel takes no `brief` input — a new Run
- * with a brief comes only over REST (`RunBriefRequest`) — and `agent: brief-implementation` without
- * `fromRunId` is refused by the operation with `INVALID_ARGS`. 2.1.113 (M55 `c6n15wxj`): `agent` has no
- * fixed default any more — omitted, the operation takes the default of the input kind (`plan` →
- * `plan-execution`, `prompt` → `prompt-execution`; for a continuation, the kind of the parent's input).
+ * `baseSha`, `command`, `task` and `private`, so none of them is a parameter.
+ * Shared by the catalog row (`core-operations.ts`) and the `run-tools` server.
+ *
+ * 2.1.116 (M55 `ffb3rhrs`, `7afo6tc0`): a Remote Run executes only a workflow
+ * run — the first order names the workflow and its input artifact (with the
+ * artifact's project when the workflow's `Wejście` needs one) and may ask for a
+ * fresh run with `new`; `prompt`, `planPath`, `agent`, `notes` and `model` are
+ * no parameters any more, and the operation refuses `prompt`, `planPath` and
+ * `agent` with `INVALID_ARGS`.
  */
 export const RUN_REMOTE_INPUT_SCHEMA = {
-  planPath: z
+  workflow: z
+    .string()
+    .optional()
+    .describe('Name of the workflow to run, from the workflow registry. Required without `fromRunId`; not together with it.'),
+  artifact: z
     .string()
     .optional()
     .describe(
-      'Path of the plan file, relative to the plans directory of the project. Omit to execute the plan attached to the current thread. Not together with `prompt`.',
+      'Input artifact of the workflow, as its input declaration expects — e.g. the plan file name for `plan-execution`. Required without `fromRunId`; not together with it.',
     ),
-  prompt: z.string().optional().describe('Free-form instruction to execute instead of a plan. Not together with `planPath`.'),
-  projectId: z
+  projectId: z.string().optional().describe('Project of the Remote Run. Defaults to the current project. Not together with `fromRunId`.'),
+  inputProjectId: z
     .string()
     .optional()
-    .describe(
-      'Project the plan or the prompt belongs to. Defaults to the current project. With the plan attached to the thread it must be the current project.',
-    ),
+    .describe("Project of the artifact, when the workflow's input declaration needs one. Not together with `fromRunId`."),
   fromRunId: z
     .string()
     .optional()
     .describe(
-      'Id of a finished Run to continue; the new Run starts from its result and gets its handoff. Not together with `planPath`, `prompt` or `projectId`.',
+      'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId`, `inputProjectId` or `new`.',
     ),
   instruction: z
     .string()
     .optional()
-    .describe("What the continuation should do beyond the parent's plan. Only with `fromRunId`."),
-  agent: z.string().optional().describe('Name of a built-in agent definition the Run executes.'),
+    .describe(
+      "The human's answer to the question the parent's workflow run is waiting on; omit to resume without an answer. Only with `fromRunId`.",
+    ),
+  new: z
+    .boolean()
+    .optional()
+    .describe(
+      'Start a new workflow run for this input instead of resuming the one recorded for it. Pass it only when the user asks for a fresh run. Not together with `fromRunId`.',
+    ),
   host: z
     .string()
     .optional()
     .describe(
-      "Local id of the runner host. Omit when exactly one connected host offers Runs; with several, the call is refused with the list of hosts to choose from. With `fromRunId`, omit to use the parent's host.",
+      "Local id of the runner host. Omit when exactly one connected host offers Remote Runs; with several, the call is refused with the list of hosts to choose from. With `fromRunId`, omit to use the parent's host.",
     ),
-  notes: z
-    .string()
-    .optional()
-    .describe('Notes for the Run\'s agent, passed through unchanged. Field rules: c4s-runner dto run-request.'),
   timeoutMinutes: z
     .number()
     .optional()
     .describe(
-      'Run time limit in minutes. Omit to use the host default; pass it only when the user names a limit. The host enforces its own upper bound.',
+      'Remote Run time limit in minutes. Omit to use the host default; pass it only when the user names a limit. The host enforces its own upper bound.',
     ),
-  model: z
-    .string()
-    .optional()
-    .describe('Model the Run\'s agent uses. Omit for the host default. Field rules: c4s-runner dto run-request.'),
 };
 
 export const RUN_REMOTE_DESCRIPTION =
-  'Starts a Run on a runner host: an agent turn over the specification of the Run\'s project, reading the workspace composition, executed on a remote machine. Use it when the user asks to execute a plan (or a prompt) remotely (Remote execution), or when the user asks to continue a Run that did not finish its work. The call returns as soon as the host accepts the Run; it does not wait for the Run to finish. The result reaches the master only as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.';
+  'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote execution) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. In a project with a `pages` root the result reaches the master as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.';
 
 export const RUN_REMOTE_SUMMARY =
-  "Zleca Run na hoście runnera — turę agenta nad specyfikacją projektu Runu, czytającą skład workspace'u, na zdalnej maszynie — i wraca, zanim Run się skończy.";
+  'Zleca Remote Run: przebieg wskazanego workflowu na hoście runnera, wykonany tak samo jak lokalnie, i wraca, zanim Remote Run się skończy.';

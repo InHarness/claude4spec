@@ -12,17 +12,13 @@ import type { WorkflowRunInput } from '../../../shared/workflow-runs.js';
 export const WORKFLOW_RUN_PLACE_LOCAL = 'local';
 
 /**
- * The order of a Run with the workflow's input on a chosen host (`POST
- * /api/runs`). A Run carries the input, not the workflow: the agent follows
- * from the input kind. A `plan` input orders `plan-execution` (dto
- * `run-plan-request`); 2.1.115: a `brief` input, whose project is the spec
- * project holding the brief, orders `brief-implementation` (dto
- * `run-brief-request`). Another kind is refused in the window.
+ * The order of a Remote Run of the workflow with its input on a chosen host
+ * (`POST /api/runs`). 2.1.116 (dto `remote-run-request`): one shape for every
+ * workflow and every artifact kind — the workflow, the artifact and the
+ * artifact's project; the master resolves them with the workflow engine.
  */
-export async function orderWorkflowInputRun(input: WorkflowRunInput, host: string): Promise<RunStartedResponse> {
-  if (input.kind === 'plan') return runsApi.startPlan({ planPath: input.path, host });
-  if (input.kind === 'brief') return runsApi.startBrief({ specProjectId: input.projectId, briefPath: input.path, host });
-  throw new Error(`A Run cannot be ordered for an input of kind ${JSON.stringify(input.kind)}.`);
+export async function orderWorkflowInputRun(workflow: string, input: WorkflowRunInput, host: string): Promise<RunStartedResponse> {
+  return runsApi.start({ workflow, artifact: input.path, inputProjectId: input.projectId, host });
 }
 
 /**
@@ -65,7 +61,7 @@ export function WorkflowRunPlace({ request, onClose }: ModalFormProps<'workflow-
     setSending(true);
     setError(null);
     try {
-      const run = await orderWorkflowInputRun(input, place);
+      const run = await orderWorkflowInputRun(workflow, input, place);
       onClose({ place: 'run', run });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : String(err));

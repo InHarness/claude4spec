@@ -6,21 +6,20 @@ import { PUBLISH_FILE_SUBJECT } from '../services/git.js';
 import { RUN_ID_PATTERN } from './run-id.js';
 import {
   compareVersions,
+  REMOTE_RUN_MIN_C4S_VERSION,
+  RESULT_FILE_MARKER,
   runHostsFromSupervisor,
-  runLocalConsentOf,
   runRemote,
   RunRemoteError,
   TRUST_WARNING_PLUGINS,
-  TRUST_WARNING_SKILL_USES,
-  type RunLocalConsent,
   type RunRemoteDeps,
   type RunRemoteInput,
 } from './run-remote.js';
+import { RUN_REQUEST_KEYS } from './run-request.js';
 import { runConsentNeedsOf } from './run-consent-needs.js';
+import { pluginTrustExportOf } from '../workspace/trust-transfer.js';
+import type { HomeProjectTrust } from '../workspace/types.js';
 import { rejectShadow } from '../services/release-reject-shadow.js';
-import { PLAN_EXECUTION_AGENT, PLAN_EXECUTION_MIN_C4S_VERSION } from './plan-execution-agent.js';
-import type { RunAgentDefinition } from './run-agent-definitions.js';
-import { BRIEF_IMPLEMENTATION_AGENT, BRIEF_IMPLEMENTATION_MIN_C4S_VERSION } from './brief-implementation-agent.js';
 import {
   deadUrl,
   git,
@@ -37,8 +36,32 @@ import {
  * API.
  */
 
-/** A call from the thread `t1` (the fixture pins `p1.md` to it). */
-const run = (deps: RunRemoteDeps, input: RunRemoteInput) => runRemote(deps, { threadId: 't1', ...input });
+/**
+ * A call from the thread `t1`; a first order without `workflow` and `artifact` is the order of the
+ * plan `p1.md` by `plan-execution`. A continuation (`fromRunId`) gets no defaults — its input is the
+ * parent's.
+ */
+const run = (deps: RunRemoteDeps, input: RunRemoteInput) =>
+  runRemote(deps, {
+    threadId: 't1',
+    ...(input.fromRunId === undefined ? { workflow: 'plan-execution', artifact: 'p1.md' } : {}),
+    ...input,
+  });
+
+/** The `task` of an order, as the runner gets it. */
+const taskOf = (body: Record<string, unknown>) =>
+  body.task as { version: number; projectId: string; workflow: string; artifact: { kind: string; projectId: string; path: string } };
+
+/** 2.1.116: a first order of the brief `b1.md` of the specification project `spec`. */
+const BRIEF_ORDER = { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec' } as const;
+
+/** 2.1.116 (dto `remote-run-task`): the task of a brief-implementation order of a brief of `spec`. */
+const briefTask = (briefPath = 'b1.md', projectId = 'app') => ({
+  version: 1,
+  projectId,
+  workflow: 'brief-implementation',
+  artifact: { kind: 'brief', projectId: 'spec', path: briefPath },
+});
 
 /** The real git of the fixture behind a plain object, with some primitives replaced. */
 const wrapGit = (real: RunRemoteDeps['git'], over: Partial<RunRemoteDeps['git']> = {}): RunRemoteDeps['git'] => ({
@@ -119,53 +142,139 @@ describe('run_remote (M55)', () => {
     expect(stub.requests.map((r) => r.url)).toEqual([`/runs/${first.runId}`, `/runs/${second.runId}`]);
   });
 
-  it('[ac:ac-sciezka-planu-w-zleceniu-jest-wzgledn] the plan path in the order is relative to the plans directory of the project — the value the thread holds, not recomputed', async () => {
-    write(fx.plansDir, 'sub/p2.md', '---\ntype: plan\ntitle: P2\n---\n# P2\n');
-    await fx.pushAll('add sub/p2.md');
-    // The pinned plan: the thread holds `sub/p2.md`, and that is what the order carries.
-    await run(fx.deps({ pinned: 'sub/p2.md' }), {});
+  it('[ac:ac-sciezka-planu-w-zleceniu-jest-wzgledn] the plan path in the order\'s task is relative to the plans directory of the artifact\'s project — the file name, not recomputed', async () => {
+    const result = await run(fx.deps(), {});
     const { body } = put();
-    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'sub/p2.md' });
-    // Not repository- or home-relative (ws/app/plans/sub/p2.md, app/plans/sub/p2.md).
+    const task = body.task as { projectId: string; workflow: string; artifact: { kind: string; projectId: string; path: string } };
+    expect(task.artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    // Not repository- or home-relative (ws/app/plans/p1.md, app/plans/p1.md).
     expect(body.home).toBe('ws');
-    // <plans directory of the project>/<input.path> is the plan file.
-    expect(fs.existsSync(path.join(fx.plansDir, (body.input as { path: string }).path))).toBe(true);
-    expect(fs.existsSync(path.join(fx.repo, body.home as string, (body.input as { path: string }).path))).toBe(false);
+    // <plans directory of the project>/<artifact.path> is the plan file.
+    expect(fs.existsSync(path.join(fx.plansDir, task.artifact.path))).toBe(true);
+    expect(fs.existsSync(path.join(fx.repo, body.home as string, task.artifact.path))).toBe(false);
+    expect(fx.fullRow(result.runId)).toMatchObject({ artifact_path: 'p1.md' });
 
-    // A plan named explicitly in another project: relative to THAT project's plans directory.
+    // A plan of another project: relative to THAT project's plans directory.
     const docs = fx.addProject('docs');
     await fx.pushAll('add project docs');
     stub.requests.length = 0;
-    await run(fx.deps(), { planPath: 'p1.md', projectId: 'docs' });
-    expect(put().body.input).toEqual({ kind: 'plan', projectId: 'docs', path: 'p1.md' });
+    await run(fx.deps(), { projectId: 'docs' });
+    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'docs', path: 'p1.md' });
     expect(fs.existsSync(path.join(docs.plansDir, 'p1.md'))).toBe(true);
   });
 
-  it('[ac:ac-zlecenie-z-planem-przypietym-do-watku] the order of the plan pinned to the thread carries the projectId of the thread\'s project', async () => {
-    fx.addProject('docs');
-    await fx.pushAll('add project docs');
+  it('[ac:ac-zlecenie-z-planem-przypietym-do-watku] the plan pinned to the thread is no default input (2.1.116): without `workflow` and `artifact` the order is INVALID_ARGS; named as the artifact it carries the projectId of the thread\'s project', async () => {
+    for (const input of [{}, { projectId: 'app' }]) {
+      const err = await refusal(runRemote(fx.deps(), { threadId: 't1', ...input }));
+      expect(err.code, JSON.stringify(input)).toBe('INVALID_ARGS');
+    }
+    expect(stub.requests).toHaveLength(0);
     await run(fx.deps(), {});
-    expect(put().body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
-    // The same with the thread's project passed explicitly.
-    stub.requests.length = 0;
-    await run(fx.deps(), { projectId: 'app' });
-    expect(put().body.input).toMatchObject({ kind: 'plan', projectId: 'app' });
+    expect(put().body.task).toMatchObject({ projectId: 'app', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
   });
 
-  it('[ac:ac-zlecenie-z-promptem-bez-parametru-pro] a prompt without the projectId parameter carries the projectId of the thread\'s project', async () => {
-    await run(fx.deps(), { prompt: 'Tidy the glossary.' });
-    const { input } = put().body as { input: Record<string, unknown> };
-    expect(input).toEqual({ kind: 'prompt', projectId: 'app', text: 'Tidy the glossary.' });
-    expect(input.projectId).toBe('app');
+  it('[ac:ac-zlecenie-z-promptem-bez-parametru-pro] [ac:ac-run-remote-z-parametrem-prompt-konczy] [ac:ac-run-remote-z-wejsciem-prompt-bez-para] a call with `prompt` or `planPath` — with or without a workflow — ends with INVALID_ARGS before the registry row and the PUT', async () => {
+    for (const input of [{ prompt: 'Tidy the glossary.' }, { planPath: 'p1.md' }, { prompt: 'x', workflow: undefined, artifact: undefined }]) {
+      const err = await refusal(run(fx.deps(), input));
+      expect(err.code, JSON.stringify(input)).toBe('INVALID_ARGS');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  /**
+   * 2.1.116 (M55 `lejky9ov`, `4nq84ypu`, `e9ce6072`) — the order: `command` (argv of `c4s
+   * run-workflow`), `task` and `private`, in the closed shape.
+   */
+  describe('2.1.116 — the order: command, task and private', () => {
+    it('[section:4nq84ypu] [ac:ac-zlecenie-remote-runu-niesie-w-task-na] the first order carries `command` `c4s run-workflow <workflow> <artifact> --wait --project <projectId> --handoff {{resultFile}}` and the task with the workflow and the resolved artifact', async () => {
+      await run(fx.deps(), {});
+      const { body } = put();
+      expect(body.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
+      expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+    });
+
+    it('[ac:ac-zlecenie-remote-runu-z-new-niesie-new] `new` goes to the command as `--new`; the artifact\'s project given goes as `--input-project`', async () => {
+      fx.addSpecProject('spec');
+      await fx.pushAll('add specification project spec with brief b1.md');
+      await run(fx.deps(), { ...BRIEF_ORDER, new: true });
+      expect(put().body.command).toEqual([
+        'c4s',
+        'run-workflow',
+        'brief-implementation',
+        'b1.md',
+        '--input-project',
+        'spec',
+        '--new',
+        '--wait',
+        '--project',
+        'app',
+        '--handoff',
+        RESULT_FILE_MARKER,
+      ]);
+      stub.requests.length = 0;
+      await run(fx.deps(), { new: false });
+      expect(put().body.command).not.toContain('--new');
+    });
+
+    it('[section:e9ce6072] the order carries only the keys of the closed shape — no agent, input, notes, model or c4sTrust', async () => {
+      await run(fx.deps(), { timeoutMinutes: 30 });
+      const { body } = put();
+      expect(Object.keys(body).sort()).toEqual(['baseSha', 'command', 'home', 'private', 'repo', 'task', 'timeoutMinutes']);
+      for (const key of Object.keys(body)) expect(RUN_REQUEST_KEYS as readonly string[]).toContain(key);
+    });
+
+    it('[ac:ac-zlecenie-remote-runu-niesie-w-private] `private` is the trust export of the workspace home, verbatim — every project with a trust on this machine, whatever the workflow', async () => {
+      fx.addProject('docs');
+      await fx.pushAll('add project docs');
+      const projectTrust: Record<string, HomeProjectTrust> = {
+        app: { path: 'app', trustProjectPlugins: true },
+        docs: { path: 'docs', trustProjectPlugins: true },
+        other: { path: 'other', trustProjectPlugins: false },
+      };
+      const deps = fx.deps({ trustExport: () => pluginTrustExportOf(projectTrust) });
+      const result = await run(deps, {});
+      expect(put().body.private).toEqual({
+        version: 1,
+        projects: [
+          { projectId: 'app', path: 'app' },
+          { projectId: 'docs', path: 'docs' },
+        ],
+      });
+      expect(result.warnings).toBeUndefined();
+      // The trust goes neither to the task nor to the registry row.
+      expect(JSON.stringify(put().body.task)).not.toContain('trust');
+      expect(Object.keys(fx.fullRow(result.runId)!).join(',')).not.toMatch(/trust/);
+    });
+
+    it('[ac:ac-zlecenie-remote-runu-nie-niesie-zaufa] without any trust on this machine `private` is still sent — the export with an empty list', async () => {
+      await run(fx.deps(), {});
+      expect(put().body.private).toEqual({ version: 1, projects: [] });
+    });
+
+    it('[ac:ac-bez-parametru-timeout-zlecenie-nie-ni] without `timeoutMinutes` the order carries no time limit — for every workflow; a given value passes unchanged', async () => {
+      fx.addSpecProject('spec');
+      await fx.pushAll('add specification project spec with brief b1.md');
+      for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
+        stub.requests.length = 0;
+        await run(fx.deps(), input);
+        expect(put().body, JSON.stringify(input)).not.toHaveProperty('timeoutMinutes');
+      }
+      stub.requests.length = 0;
+      await run(fx.deps(), { timeoutMinutes: 45 });
+      expect(put().body.timeoutMinutes).toBe(45);
+    });
   });
 
   describe('2.1.73 — the registry row carries the ordering thread and the plan (database-table remote-run)', () => {
     it('[ac:ac-wiersz-rejestru-runu-zleconego-run-re] the row of a Run ordered by run_remote from a thread points at that thread and its project', async () => {
-      const result = await runRemote(fx.deps(), { threadId: 't-caller' });
+      const result = await run(fx.deps(), { threadId: 't-caller' });
       expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: 't-caller', thread_project_id: 'app' });
-      // A prompt keeps the pair just the same.
-      const prompt = await runRemote(fx.deps(), { threadId: 't-other', prompt: 'Tidy.' });
-      expect(fx.fullRow(prompt.runId)).toMatchObject({ thread_id: 't-other', thread_project_id: 'app' });
+      // A brief keeps the pair just the same (2.1.116: any workflow, ordered from a thread).
+      fx.addSpecProject('spec');
+      await fx.pushAll('add specification project spec with brief b1.md');
+      const brief = await run(fx.deps(), { ...BRIEF_ORDER, threadId: 't-other' });
+      expect(fx.fullRow(brief.runId)).toMatchObject({ thread_id: 't-other', thread_project_id: 'app' });
     });
 
     it('[ac:ac-wiersz-rejestru-runu-zleconego-z-plan] the row of a Run ordered with a plan carries the Run\'s project (step 4) and the input\'s plan path — also when the project differs from the thread\'s', async () => {
@@ -187,7 +296,7 @@ describe('run_remote (M55)', () => {
 
       fx.addProject('docs');
       await fx.pushAll('add project docs');
-      const other = await run(fx.deps(), { planPath: 'p1.md', projectId: 'docs' });
+      const other = await run(fx.deps(), { projectId: 'docs' });
       expect(fx.fullRow(other.runId)).toMatchObject({
         thread_id: 't1',
         thread_project_id: 'app',
@@ -198,17 +307,16 @@ describe('run_remote (M55)', () => {
       });
     });
 
-    it('[ac:ac-wiersz-rejestru-runu-zleconego-z-prom] the row of a Run ordered with a prompt carries no plan path', async () => {
-      const result = await run(fx.deps(), { prompt: 'Tidy the glossary.' });
-      const row = fx.fullRow(result.runId)!;
-      expect(row.artifact_path).toBeNull();
-      expect(row.artifact_kind).toBeNull();
-      expect(row.project_id).toBe('app');
+    it('[ac:ac-wiersz-rejestru-runu-zleconego-z-prom] a prompt orders no Remote Run (2.1.116): no row is written for it', async () => {
+      expect((await refusal(run(fx.deps(), { prompt: 'Tidy the glossary.' }))).code).toBe('INVALID_ARGS');
+      expect(fx.rows()).toEqual([]);
     });
   });
 
-  it('[ac:ac-run-remote-z-projectid-spoza-workspac] a projectId outside the workspace ends with RUN_PROJECT_NOT_FOUND — with a prompt and with a plan — and leaves no row and no PUT', async () => {
-    for (const input of [{ prompt: 'x', projectId: 'ghost' }, { planPath: 'p1.md', projectId: 'ghost' }]) {
+  it('[ac:ac-run-remote-z-projectid-spoza-workspac] a projectId outside the workspace ends with RUN_PROJECT_NOT_FOUND — with a plan and with a brief — and leaves no row and no PUT', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
+    for (const input of [{ projectId: 'ghost' }, { ...BRIEF_ORDER, projectId: 'ghost' }, { ...BRIEF_ORDER, inputProjectId: 'ghost' }]) {
       const err = await refusal(run(fx.deps(), input));
       expect(err.code).toBe('RUN_PROJECT_NOT_FOUND');
       expect(err.message).toContain('ghost');
@@ -217,15 +325,61 @@ describe('run_remote (M55)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-run-remote-z-planem-przypietym-do-wat] the plan pinned to the thread with the projectId of another project ends with INVALID_ARGS, with no publication, no row and no PUT', async () => {
-    fx.addProject('docs');
-    await fx.pushAll('add project docs');
-    // A pinned plan that is not pushed: a refusal must come before its publication.
+  it('[ac:ac-zlecenie-remote-runu-z-wejsciem-ktore] an input the workflow engine does not resolve ends with WORKFLOW_INPUT_INVALID — before the publication, the registry row and the PUT', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
+    // An unpushed artifact: a refusal must come before its publication.
     write(fx.plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1 — edited\n');
     const before = await fx.upstreamTip();
-    const err = await refusal(run(fx.deps(), { projectId: 'docs' }));
-    expect(err.code).toBe('INVALID_ARGS');
+    const headBefore = await git(['rev-parse', 'HEAD'], fx.repo);
+    const inputs: RunRemoteInput[] = [
+      // A name outside the workflow registry.
+      { workflow: 'no-such-workflow' },
+      // An artifact off the declaration's `Wejście`: not a markdown file, a path leaving the root.
+      { artifact: 'p1.txt' },
+      { artifact: '../p1.md' },
+      // plan-execution takes its plan from the current project, not from another one.
+      { inputProjectId: 'spec' },
+      // brief-implementation needs the artifact's project.
+      { workflow: 'brief-implementation', artifact: 'b1.md' },
+      // A resolved input whose file is not in the root of its kind.
+      { artifact: 'nope.md' },
+      { ...BRIEF_ORDER, artifact: 'nope.md' },
+    ];
+    for (const input of inputs) {
+      const err = await refusal(run(fx.deps(), input));
+      expect(err.code, JSON.stringify(input)).toBe('WORKFLOW_INPUT_INVALID');
+    }
     expect(await fx.upstreamTip()).toBe(before);
+    expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+  });
+
+  it('a first order without a workflow or an artifact, with an empty one, with `agent`, with `instruction`, or with an artifact carrying `{{resultFile}}` ends with INVALID_ARGS — no row, no PUT', async () => {
+    const inputs: RunRemoteInput[] = [
+      { workflow: undefined },
+      { artifact: undefined },
+      { workflow: '' },
+      { artifact: ' ' },
+      { inputProjectId: '' },
+      { agent: 'plan-execution' },
+      { instruction: 'x' },
+      { artifact: 'p{{resultFile}}.md' },
+    ];
+    for (const input of inputs) {
+      expect((await refusal(run(fx.deps(), input))).code, JSON.stringify(input)).toBe('INVALID_ARGS');
+    }
+    // A continuation takes its input from the parent's record.
+    for (const field of ['workflow', 'artifact', 'inputProjectId', 'projectId'] as const) {
+      const err = await refusal(runRemote(fx.deps(), { threadId: 't1', fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w', [field]: 'x' }));
+      expect(err.code, field).toBe('INVALID_ARGS');
+    }
+    // 2.1.116: `new` is no field of a continuation; an instruction carrying the result-file marker is refused.
+    for (const extra of [{ new: true }, { instruction: `answer ${RESULT_FILE_MARKER}` }]) {
+      const err = await refusal(runRemote(fx.deps(), { threadId: 't1', fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w', ...extra }));
+      expect(err.code, JSON.stringify(extra)).toBe('INVALID_ARGS');
+    }
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
@@ -245,7 +399,7 @@ describe('run_remote (M55)', () => {
     expect(body).not.toHaveProperty('continuation');
   });
 
-  it('ac-niewypchniety-plan-jest-publikowany-p: a plan that is not pushed is published (a commit of the plan file alone, pushed) before the order is sent', async () => {
+  it('[ac:ac-niewypchniety-plan-jest-publikowany-p] an artifact file that is not pushed — a plan — is published (a commit of that file alone, pushed) before the order is sent', async () => {
     write(fx.plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1 — edited\n');
     write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
     let tipAtPut: string | null = null;
@@ -287,7 +441,7 @@ describe('run_remote (M55)', () => {
     const { body } = put();
     expect(body.baseSha).toBe(await fx.upstreamTip());
     expect(body.repo).toBe(fx.bare);
-    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect((body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
     expect(fx.rows()).toEqual([{ run_id: result.runId, host_id: 'h_a' }]);
   });
 
@@ -298,97 +452,40 @@ describe('run_remote (M55)', () => {
     expect(put().body.baseSha).toBe(await fx.upstreamTip());
   });
 
-  it('[ac:ac-m55-plan-niezacommitowany-zleca-run] an uncommitted (untracked) plan orders the Run: the plan file alone is committed and pushed before the order', async () => {
+  it('[ac:ac-m55-brief-niezacommitowany-commit-tylko-briefu] an uncommitted (untracked) artifact — a plan — orders the Remote Run: that file alone is committed and pushed before the order', async () => {
     write(fx.plansDir, 'p3.md', '---\ntype: plan\ntitle: P3\n---\n# P3 — new\n');
     write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
     expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/plans/p3.md');
-    await run(fx.deps(), { planPath: 'p3.md' });
+    await run(fx.deps(), { artifact: 'p3.md' });
     const tip = await fx.upstreamTip();
     expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/app/plans/p3.md');
     expect(put().body.baseSha).toBe(tip);
-    expect(put().body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p3.md' });
+    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p3.md' });
+    expect(put().body.command).toContain('p3.md');
     expect(await git(['status', '--porcelain'], fx.repo)).not.toContain('ws/app/plans/p3.md');
     expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
   });
 
-  it('2.1.113: without the timeout parameter a plan-execution order carries the definition\'s `Limit czasu` (240); a given value passes unchanged', async () => {
-    await run(fx.deps(), {});
-    expect(put().body.timeoutMinutes).toBe(240);
-    expect(Object.keys(put().body).sort()).toEqual(['agent', 'baseSha', 'home', 'input', 'repo', 'timeoutMinutes']);
-
-    stub.requests.length = 0;
-    await run(fx.deps(), { timeoutMinutes: 45, notes: 'n', model: 'm' });
-    expect(put().body).toMatchObject({ timeoutMinutes: 45, notes: 'n', model: 'm' });
+  it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] 2.1.116: no order names an agent definition — neither a plan-execution nor a brief-implementation one carries `agent`; without the timeout parameter neither carries `timeoutMinutes`', async () => {
+    fx.addSpecProject('spec');
+    await fx.pushAll('add specification project spec with brief b1.md');
+    for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
+      stub.requests.length = 0;
+      await run(fx.deps(), input);
+      const { body } = put();
+      expect(body, JSON.stringify(input)).not.toHaveProperty('agent');
+      expect(body, JSON.stringify(input)).not.toHaveProperty('input');
+      expect(body, JSON.stringify(input)).not.toHaveProperty('timeoutMinutes');
+    }
   });
 
   /**
-   * 2.1.109 (M55 `arzrwkiq`, `c6n15wxj`, `0e8792bl`) — a definition of kind `komenda` and the
-   * definition's `Limit czasu`. The command is ordered with its own input, a brief of the
-   * specification project `spec` (`ffb3rhrs`).
+   * 2.1.116 (M55 `ffb3rhrs`, `co15xdon`, `e9ce6072`) — a workflow whose artifact lies in another
+   * project (`brief-implementation`), and the push of the current branch with the publication of the
+   * artifact's file before every first order (M28 `ejwze5r4`).
    */
-  describe('2.1.109 — command definitions and the definition\'s time limit', () => {
-    const BRIEF = { specProjectId: 'spec', briefPath: 'b1.md' } as const;
-    beforeEach(async () => {
-      fx.addSpecProject('spec');
-      await fx.pushAll('add specification project spec with brief b1.md');
-    });
-
-    // 2.1.113: ac-zlecenie-runu-z-agentem-plan-executio and -2 are deprecated — plan-execution is a command (v11, 240).
-    it('[section:qmdm7jz1] a plan-execution order without the timeout parameter carries `timeoutMinutes: 240`', async () => {
-      await run(fx.deps(), { agent: 'plan-execution' });
-      expect(put().body.agent).toMatchObject({ name: 'plan-execution' });
-      expect(put().body.timeoutMinutes).toBe(240);
-    });
-
-    // 2.1.114: ac-definicja-plan-execution-ma-wersje-11 is deprecated — the command is `c4s run-workflow` (v12).
-    it('[ac:ac-definicja-plan-execution-ma-wersje-12] a plan-execution order carries `version` 12 and no `content` in `agent`', async () => {
-      await run(fx.deps(), { agent: 'plan-execution' });
-      const agent = put().body.agent as Record<string, unknown>;
-      expect(agent).toEqual({ name: 'plan-execution', version: '12' });
-      expect(Object.hasOwn(agent, 'content')).toBe(false);
-      expect(PLAN_EXECUTION_AGENT.version).toBe('12');
-    });
-
-    it('[ac:ac-zlecenie-runu-z-agentem-brief-impleme] a brief-implementation order without the timeout parameter carries `timeoutMinutes: 480`', async () => {
-      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF });
-      expect(put().body.timeoutMinutes).toBe(480);
-      expect(BRIEF_IMPLEMENTATION_AGENT.timeoutMinutes).toBe(480);
-    });
-
-    it('a given timeout passes unchanged also with a definition that has a `Limit czasu`', async () => {
-      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF, timeoutMinutes: 30 });
-      expect(put().body.timeoutMinutes).toBe(30);
-    });
-
-    it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] a command definition\'s order carries no `content` in `agent`', async () => {
-      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF });
-      const agent = put().body.agent as Record<string, unknown>;
-      expect(agent).toEqual({ name: 'brief-implementation', version: '1' });
-      expect(Object.hasOwn(agent, 'content')).toBe(false);
-    });
-
-    it('a command definition\'s own minimal c4s version is checked against the recipe', async () => {
-      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: '2.1.108' }));
-      await fx.pushAll('recipe below the brief-implementation minimum');
-      const err = await refusal(run(fx.deps(), { agent: 'brief-implementation', ...BRIEF }));
-      expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
-      expect(err.message).toMatch(/agent 'brief-implementation'/);
-      expect(stub.requests).toHaveLength(0);
-
-      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: BRIEF_IMPLEMENTATION_MIN_C4S_VERSION }));
-      await fx.pushAll('recipe at the brief-implementation minimum');
-      await run(fx.deps(), { agent: 'brief-implementation', ...BRIEF });
-      expect(put().body.agent).toEqual({ name: 'brief-implementation', version: '1' });
-    });
-  });
-
-  /**
-   * 2.1.109 (M55 `ffb3rhrs`, `55a63udm`, `7afo6tc0`, `e9ce6072`) — the `brief` input, the agent
-   * channel's refusal of a new brief-implementation Run, and the push of the current branch before
-   * every order (M28 `qq85qs6g`).
-   */
-  describe('2.1.109 — the brief input and the push of the current branch', () => {
-    const BRIEF = { specProjectId: 'spec', briefPath: 'b1.md' } as const;
+  describe('2.1.116 — an artifact of another project and the publication of the artifact file', () => {
+    const BRIEF = BRIEF_ORDER;
     beforeEach(async () => {
       fx.addSpecProject('spec');
       await fx.pushAll('add specification project spec with brief b1.md');
@@ -396,11 +493,11 @@ describe('run_remote (M55)', () => {
 
     it('[entity:run-remote] a brief order carries the specification project and the brief\'s path, the Codebase project as the Run\'s project, and runs brief-implementation', async () => {
       // The window that orders a brief has no thread.
-      const result = await runRemote(fx.deps(), { ...BRIEF, host: 'a' });
+      const result = await runRemote(fx.deps(), { ...BRIEF, host: 'a', threadId: null });
       const { body } = put();
-      expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
-      expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
-      expect(body.timeoutMinutes).toBe(480);
+      expect(body.task).toEqual(briefTask());
+      expect(body).not.toHaveProperty('agent');
+      expect(body).not.toHaveProperty('timeoutMinutes');
       // The base is the upstream tip, with the brief on it.
       expect(body.baseSha).toBe(await fx.upstreamTip());
       expect(body).not.toHaveProperty('continuation');
@@ -413,7 +510,8 @@ describe('run_remote (M55)', () => {
       fx.addProject('code');
       await fx.pushAll('add project code');
       const result = await runRemote(fx.deps(), { ...BRIEF, projectId: 'code' });
-      expect(put().body.input).toEqual({ kind: 'brief', projectId: 'code', specProjectId: 'spec', path: 'b1.md' });
+      expect(put().body.task).toEqual(briefTask('b1.md', 'code'));
+      expect(put().body.command).toEqual(expect.arrayContaining(['--project', 'code']));
       expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', artifact_kind: 'brief', artifact_project_id: 'spec' });
     });
 
@@ -427,14 +525,14 @@ describe('run_remote (M55)', () => {
         return reply(req);
       };
 
-      const result = await runRemote(fx.deps(), { specProjectId: 'spec', briefPath: 'b2.md', host: 'a', threadId: null });
+      const result = await runRemote(fx.deps(), { ...BRIEF, artifact: 'b2.md', host: 'a', threadId: null });
 
       const tip = await fx.upstreamTip();
       expect(await git(['log', '-1', '--format=%s', tip], fx.bare)).toBe(PUBLISH_FILE_SUBJECT);
       expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/spec/.claude4spec/briefs/b2.md');
       // The order went out after the commit was on the upstream, on top of it.
       expect(tipAtPut).toBe(tip);
-      expect(put().body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b2.md' });
+      expect(put().body.task).toEqual(briefTask('b2.md'));
       expect(fx.registry.get(result.runId)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b2.md' });
       const status = await git(['status', '--porcelain'], fx.repo);
       expect(status).not.toContain('b2.md');
@@ -456,57 +554,33 @@ describe('run_remote (M55)', () => {
       expect(put().url).toBe(`/runs/${result.runId}`);
     });
 
-    it('an unknown specification project ends with RUN_PROJECT_NOT_FOUND, a brief not in it with INVALID_ARGS — no row, no PUT', async () => {
-      expect((await refusal(run(fx.deps(), { specProjectId: 'ghost', briefPath: 'b1.md' }))).code).toBe('RUN_PROJECT_NOT_FOUND');
-      expect((await refusal(run(fx.deps(), { specProjectId: 'spec', briefPath: 'nope.md' }))).code).toBe('INVALID_ARGS');
+    it('an unknown artifact project ends with RUN_PROJECT_NOT_FOUND, a brief not in it with WORKFLOW_INPUT_INVALID — no row, no PUT', async () => {
+      expect((await refusal(run(fx.deps(), { ...BRIEF, inputProjectId: 'ghost' }))).code).toBe('RUN_PROJECT_NOT_FOUND');
+      expect((await refusal(run(fx.deps(), { ...BRIEF, artifact: 'nope.md' }))).code).toBe('WORKFLOW_INPUT_INVALID');
       // A path leaving the briefs directory is no brief of the project.
-      expect((await refusal(run(fx.deps(), { specProjectId: 'spec', briefPath: '../../../app/plans/p1.md' }))).code).toBe('INVALID_ARGS');
+      expect((await refusal(run(fx.deps(), { ...BRIEF, artifact: '../../../app/plans/p1.md' }))).code).toBe('WORKFLOW_INPUT_INVALID');
       expect((await refusal(run(fx.deps(), { ...BRIEF, projectId: 'ghost' }))).code).toBe('RUN_PROJECT_NOT_FOUND');
       expect(fx.rows()).toEqual([]);
       expect(stub.requests).toHaveLength(0);
     });
 
-    it('the brief input stands alone: half of it, another input, an instruction or another agent ends with INVALID_ARGS', async () => {
-      const inputs: RunRemoteInput[] = [
-        { specProjectId: 'spec' },
-        { briefPath: 'b1.md' },
-        { ...BRIEF, planPath: 'p1.md' },
-        { ...BRIEF, prompt: 'x' },
-        { ...BRIEF, fromRunId: '01jb3k9x7q2m4n5p6r8s0t1v2w' },
-        { ...BRIEF, instruction: 'x' },
-        { ...BRIEF, agent: 'plan-execution' },
-        { specProjectId: '', briefPath: 'b1.md' },
-      ];
-      for (const input of inputs) {
-        expect((await refusal(run(fx.deps(), input))).code, JSON.stringify(input)).toBe('INVALID_ARGS');
-      }
-      expect(fx.rows()).toEqual([]);
-      expect(stub.requests).toHaveLength(0);
+    it('[entity:run-remote] brief-implementation is ordered on the agent\'s channel like any workflow — no parent needed; the row carries the calling thread', async () => {
+      const result = await run(fx.deps(), { ...BRIEF });
+      expect(put().body.task).toEqual(briefTask());
+      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: 't1', thread_project_id: 'app', workflow: 'brief-implementation', artifact_kind: 'brief' });
     });
 
     it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] `agent: brief-implementation` without fromRunId (and without a brief) ends with INVALID_ARGS — no push, no row, no PUT', async () => {
-      const publishBranch = vi.spyOn(fx.git, 'publishBranch');
-      for (const input of [{ agent: 'brief-implementation' }, { agent: 'brief-implementation', prompt: 'p' }, { agent: 'brief-implementation', planPath: 'p1.md' }]) {
+      // 2.1.116: a first order names no agent definition at all — its workflow is `workflow`.
+      const publishFile = vi.spyOn(fx.git, 'publishFile');
+      for (const input of [{ agent: 'brief-implementation' }, { ...BRIEF, agent: 'brief-implementation' }] as RunRemoteInput[]) {
         const err = await refusal(run(fx.deps(), input));
         expect(err.code).toBe('INVALID_ARGS');
-        expect(err.message).toContain('fromRunId');
+        expect(err.message).toContain('`agent`');
       }
-      expect(publishBranch).not.toHaveBeenCalled();
+      expect(publishFile).not.toHaveBeenCalled();
       expect(fx.rows()).toEqual([]);
       expect(stub.requests).toHaveLength(0);
-    });
-
-    it('[ac:ac-run-z-promptem-wypycha-biezaca-galaz] a prompt order pushes the current branch to its upstream before the order — without a commit, uncommitted changes stay local', async () => {
-      const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
-      write(fx.project, 'pages/index.md', '# index — uncommitted\n');
-      expect(await fx.upstreamTip()).not.toBe(head);
-
-      await run(fx.deps(), { prompt: 'Tidy the glossary.' });
-
-      expect(await fx.upstreamTip()).toBe(head);
-      expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(head);
-      expect(put().body.baseSha).toBe(head);
-      expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
     });
 
     it('a brief order pushes the current branch as well, and its base is the pushed tip', async () => {
@@ -523,10 +597,10 @@ describe('run_remote (M55)', () => {
       expect(put().body.baseSha).toBe(head);
     });
 
-    it('[ac:ac-odrzucony-push-biezacej-galezi-przed] a rejected push of the current branch ends with RUN_PUBLISH_FAILED before the registry row — for a prompt, a brief and a plan; the local commit stays ahead', async () => {
+    it('[ac:ac-odrzucony-push-biezacej-galezi-przed] a rejected push of the current branch ends with RUN_PUBLISH_FAILED before the registry row — for a brief and a plan; the local commit stays ahead', async () => {
       const remoteTip = await fx.pushFromOtherClone('ws/app/pages/other.md', '# other\n');
       const head = await commitLocally(fx, 'ws/app/pages/local.md', '# local\n');
-      for (const input of [{ prompt: 'x' }, { ...BRIEF }, {}] as RunRemoteInput[]) {
+      for (const input of [{ ...BRIEF }, {}] as RunRemoteInput[]) {
         const err = await refusal(run(fx.deps(), input));
         expect(err.code, JSON.stringify(input)).toBe('RUN_PUBLISH_FAILED');
       }
@@ -552,7 +626,7 @@ describe('run_remote (M55)', () => {
       for (const [result, code] of cases) {
         const deps = fx.deps();
         const git2 = wrapGit(deps.git, { publishBranch: async () => result, publishFile: async () => result });
-        for (const input of [{ prompt: 'x' }, { ...BRIEF }, {}] as RunRemoteInput[]) {
+        for (const input of [{ ...BRIEF }, {}] as RunRemoteInput[]) {
           expect((await refusal(run({ ...deps, git: git2 }, input))).code).toBe(code);
         }
       }
@@ -563,14 +637,14 @@ describe('run_remote (M55)', () => {
 
   // 2.1.111 (M55 `e9ce6072`): `git.enabled` is no gate — git is unavailable
   // when no repository is detected (`probeRepo()` gives null).
-  it('[ac:ac-m55-brak-repozytorium-git-unavailable] [ac:ac-git-enabled-false-konczy-sie-git-unav] no detected repository ends with GIT_UNAVAILABLE — for a plan, a prompt and a brief; no publication, no row, no PUT', async () => {
+  it('[ac:ac-m55-brak-repozytorium-git-unavailable] [ac:ac-git-enabled-false-konczy-sie-git-unav] no detected repository ends with GIT_UNAVAILABLE — for a plan and a brief; no publication, no row, no PUT', async () => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
     const deps = fx.deps();
     const publishFile = vi.fn(deps.git.publishFile.bind(deps.git));
     const publishBranch = vi.fn(deps.git.publishBranch.bind(deps.git));
     const noRepo = wrapGit(deps.git, { probeRepo: async () => null, publishFile, publishBranch });
-    for (const input of [{}, { prompt: 'x' }, { specProjectId: 'spec', briefPath: 'b1.md' }] as RunRemoteInput[]) {
+    for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
       const err = await refusal(run({ ...deps, git: noRepo }, input));
       expect(err.code, JSON.stringify(input)).toBe('GIT_UNAVAILABLE');
     }
@@ -592,11 +666,11 @@ describe('run_remote (M55)', () => {
     expect(fx.rows()).toEqual([]);
   });
 
-  it('[ac:ac-m55-detached-head-run-no-branch] a detached HEAD ends with RUN_NO_BRANCH — for a plan, a prompt and a brief; no row, no PUT', async () => {
+  it('[ac:ac-m55-detached-head-run-no-branch] a detached HEAD ends with RUN_NO_BRANCH — for a plan and a brief; no row, no PUT', async () => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
     await git(['checkout', '--detach'], fx.repo);
-    for (const input of [{}, { prompt: 'x' }, { specProjectId: 'spec', briefPath: 'b1.md' }] as RunRemoteInput[]) {
+    for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
       const err = await refusal(run(fx.deps(), input));
       expect(err.code, JSON.stringify(input)).toBe('RUN_NO_BRANCH');
     }
@@ -604,11 +678,11 @@ describe('run_remote (M55)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[ac:ac-m55-zlecenie-bez-upstreamu-run-no-upstream] a branch without an upstream ends with RUN_NO_UPSTREAM — for a plan, a prompt and a brief; no row, no PUT', async () => {
+  it('[ac:ac-m55-zlecenie-bez-upstreamu-run-no-upstream] a branch without an upstream ends with RUN_NO_UPSTREAM — for a plan and a brief; no row, no PUT', async () => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
     await git(['branch', '--unset-upstream'], fx.repo);
-    for (const input of [{}, { prompt: 'x' }, { specProjectId: 'spec', briefPath: 'b1.md' }] as RunRemoteInput[]) {
+    for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
       const err = await refusal(run(fx.deps(), input));
       expect(err.code, JSON.stringify(input)).toBe('RUN_NO_UPSTREAM');
     }
@@ -674,20 +748,42 @@ describe('run_remote (M55)', () => {
   describe('the environment recipe (kcxoa7qg)', () => {
     const recipe = (o: Record<string, unknown>) => write(fx.home, '.c4s-runner/environment.json', JSON.stringify(o));
 
-    it('ac-wersja-c4s-w-przepisie-nizsza-od-mini: a c4s version in the recipe lower than the definition\'s minimum ends with RUN_C4S_VERSION_INCOMPATIBLE, no row and no PUT', async () => {
+    it('[ac:ac-wersja-c4s-w-przepisie-nizsza-od-mini] a c4s version in the recipe lower than the minimal c4s version ends with RUN_C4S_VERSION_INCOMPATIBLE, no row and no PUT', async () => {
       recipe({ schemaVersion: 1, c4sVersion: '2.0.0', image: 'node:22' });
       await fx.pushAll('recipe');
       const err = await refusal(run(fx.deps(), {}));
       expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
-      expect(compareVersions('2.0.0', PLAN_EXECUTION_AGENT.minC4sVersion)).toBeLessThan(0);
+      expect(err.message).toContain(REMOTE_RUN_MIN_C4S_VERSION);
+      expect(compareVersions('2.0.0', REMOTE_RUN_MIN_C4S_VERSION)).toBeLessThan(0);
       expect(stub.requests).toHaveLength(0);
       expect(fx.rows()).toEqual([]);
 
       // The minimum itself passes.
-      recipe({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_AGENT.minC4sVersion, image: 'node:22' });
+      recipe({ schemaVersion: 1, c4sVersion: REMOTE_RUN_MIN_C4S_VERSION, image: 'node:22' });
       await fx.pushAll('recipe at the minimum');
       await run(fx.deps(), {});
       expect(stub.requests).toHaveLength(1);
+    });
+
+    it('[section:kcxoa7qg] the minimal c4s version is one for every workflow: the release before it refuses a plan-execution and a brief-implementation order alike, the minimum passes both', async () => {
+      fx.addSpecProject('spec');
+      await fx.pushAll('add specification project spec with brief b1.md');
+      // 2.1.116 — the release with the readiness commands, the run report's `id`, the stop signal,
+      // the resume in a following Remote Run and `--new`.
+      expect(REMOTE_RUN_MIN_C4S_VERSION).toBe('2.1.116');
+      // The old per-definition minimums are no longer enough.
+      recipe({ schemaVersion: 1, c4sVersion: '2.1.115' });
+      await fx.pushAll('recipe below the minimum');
+      for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
+        expect((await refusal(run(fx.deps(), input))).code, JSON.stringify(input)).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+      }
+      expect(stub.requests).toHaveLength(0);
+      expect(fx.rows()).toEqual([]);
+
+      recipe({ schemaVersion: 1, c4sVersion: REMOTE_RUN_MIN_C4S_VERSION });
+      await fx.pushAll('recipe at the minimum');
+      for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) await run(fx.deps(), input);
+      expect(stub.requests).toHaveLength(2);
     });
 
     it('the recipe is read at the base sha, not in the working tree', async () => {
@@ -721,11 +817,11 @@ describe('run_remote (M55)', () => {
       let rowsAtPut: unknown[] = [];
       stub.reply = () => {
         rowsAtPut = fx.rows();
-        return { status: 400, body: { code: 'invalid_request', message: '`model` is not on this host\'s model list.', field: 'model' } };
+        return { status: 400, body: { code: 'invalid_request', message: '`timeoutMinutes` is above this host\'s maximum.', field: 'timeoutMinutes' } };
       };
-      const err = await refusal(run(fx.deps(), { model: 'x' }));
+      const err = await refusal(run(fx.deps(), { timeoutMinutes: 100000 }));
       expect(err.code).toBe('RUN_REJECTED');
-      expect(err.extra).toEqual({ field: 'model' });
+      expect(err.extra).toEqual({ field: 'timeoutMinutes' });
       expect(rowsAtPut).toHaveLength(1);
       expect(fx.rows()).toEqual([]);
     });
@@ -779,32 +875,19 @@ describe('run_remote (M55)', () => {
     });
   });
 
-  it('[ac:ac-m55-prompt-workspace-json-rozny-na-upstreamie] a prompt checks the workspace description on the upstream, publishes nothing and orders the prompt for the current project by default; a workspace.json differing from the upstream ends with RUN_PLAN_NOT_ON_UPSTREAM', async () => {
-    write(fx.plansDir, 'p1.md', '# P1 — not pushed\n');
-    const before = await fx.upstreamTip();
-    await run(fx.deps(), { prompt: 'Tidy the glossary.' });
-    expect(await fx.upstreamTip()).toBe(before);
-    expect(put().body.input).toEqual({ kind: 'prompt', projectId: 'app', text: 'Tidy the glossary.' });
-
-    write(fx.home, '.claude4spec/workspace.json', '{"projects":[]}');
-    const err = await refusal(run(fx.deps(), { prompt: 'x' }));
-    expect(err.code).toBe('RUN_PLAN_NOT_ON_UPSTREAM');
-  });
-
-  it('addressing: planPath with prompt, and no plan at all, are INVALID_ARGS; an unknown plan is PLAN_NOT_FOUND (also in the plans directory of an explicit project); an unknown agent RUN_AGENT_NOT_FOUND', async () => {
-    fx.addProject('docs');
+  it('the artifact file is looked up in the root of its kind of the artifact\'s project: a plan of the current project, named with `projectId`, is that project\'s plan', async () => {
+    const docs = fx.addProject('docs');
+    await fx.pushAll('add project docs');
     write(fx.plansDir, 'only-in-app.md', '# app only\n');
-    expect((await refusal(run(fx.deps(), { planPath: 'p1.md', prompt: 'x' }))).code).toBe('INVALID_ARGS');
-    expect((await refusal(run(fx.deps({ pinned: null }), {}))).code).toBe('INVALID_ARGS');
-    expect((await refusal(run(fx.deps(), { planPath: 'nope.md' }))).code).toBe('PLAN_NOT_FOUND');
-    // An explicit plan is looked up in the plans directory of the project named, not the thread's.
-    expect((await refusal(run(fx.deps(), { planPath: 'only-in-app.md', projectId: 'docs' }))).code).toBe('PLAN_NOT_FOUND');
-    expect((await refusal(run(fx.deps(), { planPath: '../../../app/plans/p1.md', projectId: 'docs' }))).code).toBe('PLAN_NOT_FOUND');
-    expect((await refusal(run(fx.deps(), { agent: 'other' }))).code).toBe('RUN_AGENT_NOT_FOUND');
-    expect(stub.requests).toHaveLength(0);
+    // plan-execution takes the plan of the Remote Run's project — docs, not the thread's.
+    expect((await refusal(run(fx.deps(), { artifact: 'only-in-app.md', projectId: 'docs' }))).code).toBe('WORKFLOW_INPUT_INVALID');
+    const result = await run(fx.deps(), { projectId: 'docs' });
+    expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'docs', path: 'p1.md' });
+    expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'docs', artifact_project_id: 'docs', artifact_path: 'p1.md' });
+    expect(fs.existsSync(path.join(docs.plansDir, 'p1.md'))).toBe(true);
   });
 
-  it('a plan of another project reached through a symlink inside its plans directory that points outside it is PLAN_NOT_FOUND, with no publication, no row and no PUT (rev-0001)', async () => {
+  it('a plan of another project reached through a symlink inside its plans directory that points outside it is WORKFLOW_INPUT_INVALID, with no publication, no row and no PUT (rev-0001)', async () => {
     const docs = fx.addProject('docs');
     await fx.pushAll('add project docs');
     // A file of the repository outside docs' plans directory, and a link to it from inside.
@@ -814,19 +897,19 @@ describe('run_remote (M55)', () => {
     // A symlinked directory inside the plans directory pointing at another project's plans.
     fs.symlinkSync(fx.plansDir, path.join(docs.plansDir, 'linked'));
     const headBefore = await git(['rev-parse', 'HEAD'], fx.repo);
-    for (const planPath of ['escape.md', 'linked/p1.md']) {
-      const err = await refusal(run(fx.deps(), { planPath, projectId: 'docs' }));
-      expect(err.code).toBe('PLAN_NOT_FOUND');
+    for (const artifact of ['escape.md', 'linked/p1.md']) {
+      const err = await refusal(run(fx.deps(), { artifact, projectId: 'docs' }));
+      expect(err.code).toBe('WORKFLOW_INPUT_INVALID');
     }
     expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('an agent named after an Object.prototype key (constructor, toString, __proto__) is RUN_AGENT_NOT_FOUND, with no registry row and no PUT', async () => {
-    for (const agent of ['constructor', 'toString', '__proto__']) {
-      const err = await refusal(run(fx.deps(), { agent }));
-      expect(err.code).toBe('RUN_AGENT_NOT_FOUND');
+  it('a workflow named after an Object.prototype key (constructor, toString, __proto__) is WORKFLOW_INPUT_INVALID, with no registry row and no PUT', async () => {
+    for (const workflow of ['constructor', 'toString', '__proto__']) {
+      const err = await refusal(run(fx.deps(), { workflow }));
+      expect(err.code, workflow).toBe('WORKFLOW_INPUT_INVALID');
     }
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
@@ -836,77 +919,52 @@ describe('run_remote (M55)', () => {
     const drafts = path.join(fx.home, '..drafts');
     write(drafts, 'plan.md', '---\ntype: plan\ntitle: Draft\n---\n# Draft\n');
     await fx.pushAll('add ..drafts/plan.md');
-    const deps = fx.deps({
-      plans: { rootDir: drafts, pinnedPlanPath: () => null, exists: async (p) => fs.existsSync(path.join(drafts, p)) },
-    });
-    await run(deps, { planPath: 'plan.md' });
+    const base = fx.deps();
+    const deps: RunRemoteDeps = { ...base, projects: () => base.projects().map((p) => (p.id === 'app' ? { ...p, plansRoot: drafts } : p)) };
+    await run(deps, { artifact: 'plan.md' });
     const { body } = put();
     expect(body.home).toBe('ws');
-    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'plan.md' });
+    expect((body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'plan.md' });
     // The publication and the upstream check took the file's repository path.
     expect(body.baseSha).toBe(await fx.upstreamTip());
   });
 
-  it('[ac:ac-run-remote-bez-parametru-agent-zleca] run_remote without the `agent` parameter orders the Run with the "plan-execution" definition', async () => {
+  it('[ac:ac-run-remote-bez-parametru-agent-zleca] run_remote without the `agent` parameter orders the Remote Run of the named workflow — the order names no agent definition', async () => {
     const result = await run(fx.deps(), {});
     expect(result.runId).toBeDefined();
-    expect(put().body.agent).toEqual({
-      name: 'plan-execution',
-      version: PLAN_EXECUTION_AGENT.version,
-      content: PLAN_EXECUTION_AGENT.content,
-    });
+    expect(put().body).not.toHaveProperty('agent');
+    expect((put().body.task as { workflow: string }).workflow).toBe('plan-execution');
   });
 
-  it('[ac:ac-run-remote-z-wejsciem-prompt-bez-para] run_remote with a prompt and without the `agent` parameter orders the Run with the "prompt-execution" definition', async () => {
-    await run(fx.deps(), { prompt: 'Tidy the glossary.' });
-    expect(put().body.agent).toMatchObject({ name: 'prompt-execution' });
-    expect(put().body.input).toMatchObject({ kind: 'prompt' });
-  });
-
-  it('"plan-execution" replaces "shadow": an order naming the agent "shadow" is RUN_AGENT_NOT_FOUND, with no PUT', async () => {
-    const err = await refusal(run(fx.deps(), { agent: 'shadow' }));
-    expect(err.code).toBe('RUN_AGENT_NOT_FOUND');
+  it('a workflow outside the registry ("shadow") is WORKFLOW_INPUT_INVALID, with no PUT', async () => {
+    const err = await refusal(run(fx.deps(), { workflow: 'shadow' }));
+    expect(err.code).toBe('WORKFLOW_INPUT_INVALID');
     expect(stub.requests).toHaveLength(0);
   });
 
-  /** 2.1.92 — a second built-in definition next to "plan-execution", through `deps.agents`. */
-  const other: RunAgentDefinition = { name: 'other', version: '2', inputKind: 'owijka', content: 'Other agent.', minC4sVersion: '9.0.0' };
-  const withOther = { [PLAN_EXECUTION_AGENT.name]: PLAN_EXECUTION_AGENT, other };
-
-  it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] run_remote with an `agent` outside the package\'s definitions ends with RUN_AGENT_NOT_FOUND', async () => {
-    const err = await refusal(run(fx.deps(), { agent: 'custom' }));
-    expect(err.code).toBe('RUN_AGENT_NOT_FOUND');
-    expect(err.message).toMatch(/'custom'/);
-    // A definition the package carries is selected by its name.
-    expect((await refusal(run(fx.deps({ agents: withOther }), { agent: 'custom' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+  it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] run_remote with any `agent` — the Run agent definitions are gone — ends with INVALID_ARGS (2.1.116)', async () => {
+    for (const agent of ['custom', 'plan-execution', 'brief-implementation']) {
+      const err = await refusal(run(fx.deps(), { agent }));
+      expect(err.code, agent).toBe('INVALID_ARGS');
+      expect(err.message).toContain('`agent`');
+    }
   });
 
-  it('[ac:ac-odmowa-run-agent-not-found-nie-zostaw] the RUN_AGENT_NOT_FOUND refusal leaves no row in the Runs registry — and no publication, no PUT', async () => {
+  it('[ac:ac-odmowa-run-agent-not-found-nie-zostaw] the refusal of `agent` leaves no row in the Runs registry — and no publication, no PUT', async () => {
     write(fx.plansDir, 'unpushed.md', '# not pushed\n');
     const headBefore = await git(['rev-parse', 'HEAD'], fx.repo);
-    expect((await refusal(run(fx.deps(), { agent: 'custom', planPath: 'unpushed.md' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+    expect((await refusal(run(fx.deps(), { agent: 'custom', artifact: 'unpushed.md' }))).code).toBe('INVALID_ARGS');
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
-    // Step 1 precedes the publication of the plan.
+    // The addressing precedes the publication of the artifact.
     expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
   });
 
-  it('the selected definition goes to the runner whole, and its own minimal c4s version is checked against the recipe', async () => {
-    write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_MIN_C4S_VERSION }));
-    await fx.pushAll('recipe at the plan-execution minimum');
-    // Enough for "plan-execution", below the minimum of "other".
-    await run(fx.deps({ agents: withOther }), {});
-    expect(put().body.agent).toMatchObject({ name: 'plan-execution' });
-    const err = await refusal(run(fx.deps({ agents: withOther }), { agent: 'other' }));
-    expect(err.code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
-    expect(err.message).toMatch(/agent 'other'/);
-    expect(stub.requests).toHaveLength(1);
-
-    write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: '9.0.0' }));
-    await fx.pushAll('recipe at the other minimum');
-    stub.requests.length = 0;
-    await run(fx.deps({ agents: withOther }), { agent: 'other' });
-    expect(put().body.agent).toEqual({ name: 'other', version: '2', content: 'Other agent.' });
+  it('a recipe at the one minimal c4s version passes, whatever the workflow', async () => {
+    write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: REMOTE_RUN_MIN_C4S_VERSION }));
+    await fx.pushAll('recipe at the minimal c4s version');
+    await run(fx.deps(), {});
+    expect((put().body.task as { workflow: string }).workflow).toBe('plan-execution');
   });
 
   it('runHostsFromSupervisor names each host by its label, else the bound host name', () => {
@@ -923,70 +981,72 @@ describe('run_remote (M55)', () => {
   });
 
   describe('the trust in the order (jlgucjnq)', () => {
-    /** The registry's stored `projectTrust`, read the way the server reads it. */
-    const consentDeps = (projectTrust: Record<string, RunLocalConsent>, over: Partial<RunRemoteDeps> = {}) =>
+    /** The registry's stored `projectTrust`, exported the way the server exports it (M31 `yqlkq2xm`). */
+    const consentDeps = (projectTrust: Record<string, HomeProjectTrust>, over: Partial<RunRemoteDeps> = {}) =>
       fx.deps({
-        localConsent: (id) => runLocalConsentOf(projectTrust, id),
+        trustExport: () => pluginTrustExportOf(projectTrust),
         consentNeeds: (id) => runConsentNeedsOf(id === 'app' ? fx.project : path.join(fx.home, id)),
         ...over,
       });
 
-    it('[ac:ac-zlecenie-runu-projektu-z-lokalnym-zau] the order of a project with a local plugin trust for the path of workspace.json at the base sha carries that trust (and the confirmed skill attachments)', async () => {
+    it('[ac:ac-zlecenie-runu-projektu-z-lokalnym-zau] the order of a project with a local plugin trust for the path of workspace.json at the base sha carries the export with that pair in `private`', async () => {
       write(fx.project, '.claude4spec/plugins/acme/package.json', '{"name":"acme"}');
       await fx.pushAll('project plugin');
-      const result = await run(consentDeps({ app: { path: 'app', trustProjectPlugins: true, confirmedSkillUses: ['layered-vertical-slices'] } }), {});
-      expect(put().body.c4sTrust).toEqual({
-        projects: { app: { path: 'app', trustProjectPlugins: true, skillAttachments: ['layered-vertical-slices'] } },
-      });
+      const result = await run(consentDeps({ app: { path: 'app', trustProjectPlugins: true } }), {});
+      expect(put().body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'app' }] });
+      expect(put().body).not.toHaveProperty('c4sTrust');
       // Granted and sent: nothing to warn about.
       expect(result.warnings).toBeUndefined();
       expect(result).toEqual({ runId: result.runId, host: { id: 'a', name: 'name-a' } });
     });
 
-    it('[ac:ac-zlecenie-runu-projektu-z-lokalnym-zau] a path equal in its canonical form (`app/`) is the same path; a plugin trust alone goes without skillAttachments, and a refused trust (false) sends nothing', async () => {
+    it('[ac:ac-zlecenie-runu-projektu-z-lokalnym-zau] a path equal in its canonical form (`app/`) is the same path — the export carries it canonical; a refused trust (false) is no pair', async () => {
       // 2.1.69 (M31 `44viw74p`): the one tolerated trailing `/` is not part of the path.
-      await run(consentDeps({ app: { path: 'app/', trustProjectPlugins: true } }), {});
-      expect(put().body.c4sTrust).toEqual({ projects: { app: { path: 'app/', trustProjectPlugins: true } } });
+      const same = await run(consentDeps({ app: { path: 'app/', trustProjectPlugins: true } }), {});
+      expect(put().body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'app' }] });
+      expect(same.warnings).toBeUndefined();
 
-      // `./app` is not the canonical `app`: the consent is for another path.
+      // `./app` is not the canonical `app`: the trust is for another path — still exported, warned about.
       stub.requests.length = 0;
       const other = await run(consentDeps({ app: { path: './app', trustProjectPlugins: true } }), {});
-      expect(put().body).not.toHaveProperty('c4sTrust');
-      expect(other.warnings).toEqual([expect.stringContaining("is for path './app'")]);
+      expect((put().body.private as { projects: unknown[] }).projects).toHaveLength(1);
+      expect(other.warnings).toEqual([expect.stringContaining("is for path '")]);
 
       stub.requests.length = 0;
       await run(consentDeps({ app: { path: 'app', trustProjectPlugins: false } }), {});
-      expect(put().body).not.toHaveProperty('c4sTrust');
+      expect(put().body.private).toEqual({ version: 1, projects: [] });
     });
 
-    it('[ac:ac-zlecenie-runu-nie-niesie-zaufania-pro] the order carries no trust of a project other than the Run\'s project', async () => {
+    it('[ac:ac-zlecenie-runu-nie-niesie-zaufania-pro] 2.1.116: the export covers every project of the workspace with a trust — not chosen by the Remote Run\'s project or by the workflow', async () => {
       fx.addProject('docs');
       await fx.pushAll('add project docs');
       const trust = {
-        app: { path: 'app', trustProjectPlugins: true, confirmedSkillUses: ['a-skill'] },
-        docs: { path: 'docs', trustProjectPlugins: true, confirmedSkillUses: ['d-skill'] },
+        app: { path: 'app', trustProjectPlugins: true },
+        docs: { path: 'docs', trustProjectPlugins: true },
       };
-      // The thread's project: only `app`.
+      const both = [
+        { projectId: 'app', path: 'app' },
+        { projectId: 'docs', path: 'docs' },
+      ];
+      // The thread's project.
       await run(consentDeps(trust), {});
-      expect(Object.keys((put().body.c4sTrust as { projects: object }).projects)).toEqual(['app']);
-      expect(JSON.stringify(put().body)).not.toContain('d-skill');
+      expect(put().body.private).toEqual({ version: 1, projects: both });
 
-      // A Run of `docs`: only `docs`, never the thread's project.
+      // A Remote Run of `docs`: the same export.
       stub.requests.length = 0;
-      await run(consentDeps(trust), { prompt: 'Tidy docs.', projectId: 'docs' });
-      expect(put().body.c4sTrust).toEqual({ projects: { docs: { path: 'docs', trustProjectPlugins: true, skillAttachments: ['d-skill'] } } });
-      expect(JSON.stringify(put().body)).not.toContain('a-skill');
+      await run(consentDeps(trust), { projectId: 'docs' });
+      expect(put().body.private).toEqual({ version: 1, projects: both });
 
-      // A Run of a project with no consent of its own carries none, though another project has one.
+      // A Remote Run of a project with no trust of its own still carries the other project's pair.
       stub.requests.length = 0;
       await run(consentDeps({ docs: trust.docs }), {});
-      expect(put().body).not.toHaveProperty('c4sTrust');
+      expect(put().body.private).toEqual({ version: 1, projects: [{ projectId: 'docs', path: 'docs' }] });
     });
 
-    it('[ac:ac-zlecenie-runu-projektu-ktorego-lokaln] the order of a project whose local consent is for another path than workspace.json at the base sha carries no trust — and warns, without refusing', async () => {
-      // The consent was given under `old-app`; the base sha lists the project under `app`.
-      const moved = await run(consentDeps({ app: { path: 'old-app', trustProjectPlugins: true, confirmedSkillUses: ['x'] } }), {});
-      expect(put().body).not.toHaveProperty('c4sTrust');
+    it('[ac:ac-zlecenie-runu-projektu-ktorego-lokaln] the order of a project whose local trust is for another path than workspace.json at the base sha sends the export as it is (the import in the container skips the pair) — and warns, without refusing', async () => {
+      // The trust was given under `old-app`; the base sha lists the project under `app`.
+      const moved = await run(consentDeps({ app: { path: 'old-app', trustProjectPlugins: true } }), {});
+      expect(put().body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'old-app' }] });
       expect(moved.warnings).toHaveLength(1);
       expect(moved.warnings![0]).toContain("'old-app'");
       expect(moved.warnings![0]).toContain("'app'");
@@ -995,14 +1055,7 @@ describe('run_remote (M55)', () => {
       // One cause, one warning: a project that also needs plugins and skill uses
       // gets the mismatch warning alone, not the "without local approval" ones.
       stub.requests.length = 0;
-      const movedNeeds = await run(
-        consentDeps(
-          { app: { path: 'old-app', trustProjectPlugins: true, confirmedSkillUses: ['x'] } },
-          { consentNeeds: () => ({ plugins: true, skillUses: ['x', 'y'] }) },
-        ),
-        {},
-      );
-      expect(put().body).not.toHaveProperty('c4sTrust');
+      const movedNeeds = await run(consentDeps({ app: { path: 'old-app', trustProjectPlugins: true } }, { consentNeeds: () => ({ plugins: true }) }), {});
       expect(movedNeeds.warnings).toEqual([moved.warnings![0]]);
       expect(movedNeeds.warnings![0]).not.toContain(TRUST_WARNING_PLUGINS);
 
@@ -1012,42 +1065,33 @@ describe('run_remote (M55)', () => {
       write(fx.home, '.claude4spec/workspace.json', JSON.stringify({ projects: [{ id: 'app', path: 'app2' }] }));
       stub.requests.length = 0;
       const local = await run(consentDeps({ app: { path: 'app2', trustProjectPlugins: true } }), {});
-      expect(put().body).not.toHaveProperty('c4sTrust');
+      expect(put().body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'app2' }] });
       expect(local.warnings![0]).toContain("'app2'");
     });
 
-    it('[entity:run-remote] no consent and a project with plugins and skill uses: nothing about trust is sent, the answer warns, and nothing is refused', async () => {
-      const result = await run(consentDeps({}, { consentNeeds: () => ({ plugins: true, skillUses: ['s1', 's2'] }) }), {});
-      expect(put().body).not.toHaveProperty('c4sTrust');
-      expect(result.warnings).toEqual([TRUST_WARNING_PLUGINS, `${TRUST_WARNING_SKILL_USES}: s1, s2`]);
-
-      // Skill uses confirmed in part: the confirmed one goes, the other is warned about.
-      stub.requests.length = 0;
-      const partial = await run(
-        consentDeps({ app: { path: 'app', confirmedSkillUses: ['s1'] } }, { consentNeeds: () => ({ plugins: false, skillUses: ['s1', 's2'] }) }),
-        {},
-      );
-      expect(put().body.c4sTrust).toEqual({ projects: { app: { path: 'app', skillAttachments: ['s1'] } } });
-      expect(partial.warnings).toEqual([`${TRUST_WARNING_SKILL_USES}: s2`]);
+    it('[entity:run-remote] no trust and a project with plugins: `private` carries an empty export, the answer warns, and nothing is refused', async () => {
+      const result = await run(consentDeps({}, { consentNeeds: () => ({ plugins: true }) }), {});
+      expect(put().body.private).toEqual({ version: 1, projects: [] });
+      expect(result.warnings).toEqual([`${TRUST_WARNING_PLUGINS}: app`]);
     });
 
-    it('[entity:run-remote] the trust step stands between the version check and the registry: a version refusal reads no consent; the trust reaches neither the registry nor a commit', async () => {
-      const localConsent = vi.fn((id: string) => runLocalConsentOf({ app: { path: 'app', trustProjectPlugins: true } }, id));
+    it('[entity:run-remote] the trust step stands between the version check and the registry: a version refusal reads no trust; the trust reaches neither the registry nor a commit', async () => {
+      const trustExport = vi.fn(() => pluginTrustExportOf({ app: { path: 'app', trustProjectPlugins: true } }));
       write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: '2.0.0' }));
       await fx.pushAll('old recipe');
-      expect((await refusal(run(fx.deps({ localConsent }), {}))).code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
-      expect(localConsent).not.toHaveBeenCalled();
+      expect((await refusal(run(fx.deps({ trustExport }), {}))).code).toBe('RUN_C4S_VERSION_INCOMPATIBLE');
+      expect(trustExport).not.toHaveBeenCalled();
 
-      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: PLAN_EXECUTION_AGENT.minC4sVersion }));
+      write(fx.home, '.c4s-runner/environment.json', JSON.stringify({ schemaVersion: 1, c4sVersion: REMOTE_RUN_MIN_C4S_VERSION }));
       const tip = await fx.pushAll('recipe at the minimum');
       let rowsAtPut: unknown[] = [];
       stub.reply = (req) => {
         rowsAtPut = fx.rows();
         return { status: 202, body: { runId: req.url.split('/').pop(), state: 'queued' } };
       };
-      const result = await run(fx.deps({ localConsent }), {});
-      expect(localConsent).toHaveBeenCalledWith('app');
-      expect(put().body.c4sTrust).toEqual({ projects: { app: { path: 'app', trustProjectPlugins: true } } });
+      const result = await run(fx.deps({ trustExport }), {});
+      expect(trustExport).toHaveBeenCalled();
+      expect(put().body.private).toEqual({ version: 1, projects: [{ projectId: 'app', path: 'app' }] });
       // The row is written before the PUT and holds only runId → hostId.
       expect(rowsAtPut).toEqual([{ run_id: result.runId, host_id: 'h_a' }]);
       // No commit: the plan was pushed, so the upstream is where it was.
@@ -1055,46 +1099,39 @@ describe('run_remote (M55)', () => {
       expect(await git(['log', '-1', '--format=%H'], fx.repo)).toBe(tip);
     });
 
-    it('[section:jlgucjnq] a consent with `trustProjectPlugins: false` and no confirmed names sends no trust entry; an empty attachment list never enters the entry', async () => {
-      // 2.1.69: nothing granted — no entry at all, and no path-mismatch warning either.
-      const nothing = await run(
-        consentDeps({ app: { path: 'app', trustProjectPlugins: false, confirmedSkillUses: [] } }, { consentNeeds: () => ({ plugins: false, skillUses: [] }) }),
-        {},
-      );
-      expect(put().body).not.toHaveProperty('c4sTrust');
+    it('[section:jlgucjnq] a trust with `trustProjectPlugins: false` is no pair of the export, and gives no path-mismatch warning either', async () => {
+      const nothing = await run(consentDeps({ app: { path: 'old-app', trustProjectPlugins: false } }, { consentNeeds: () => ({ plugins: false }) }), {});
+      expect(put().body.private).toEqual({ version: 1, projects: [] });
       expect(nothing.warnings).toBeUndefined();
-
-      // Plugin trust granted, attachment list empty: the entry goes without `skillAttachments`.
-      stub.requests.length = 0;
-      await run(consentDeps({ app: { path: 'app', trustProjectPlugins: true, confirmedSkillUses: [] } }), {});
-      const entry = (put().body.c4sTrust as { projects: Record<string, Record<string, unknown>> }).projects.app!;
-      expect(entry).toEqual({ path: 'app', trustProjectPlugins: true });
-      expect(entry).not.toHaveProperty('skillAttachments');
     });
 
-    it('[section:jlgucjnq] at most three distinct warnings: plugins without a granted trust, unconfirmed `skill.uses` with their list, a consent for another path — which then stands alone', async () => {
-      const needs = { consentNeeds: () => ({ plugins: true, skillUses: ['s1', 's2'] }) };
-      // No consent: the plugins warning and the skill-uses warning, each its own text.
-      const none = await run(consentDeps({}, needs), {});
-      expect(none.warnings).toEqual([TRUST_WARNING_PLUGINS, `${TRUST_WARNING_SKILL_USES}: s1, s2`]);
-      expect(new Set(none.warnings).size).toBe(2);
-      expect(none.warnings!.some((w) => w.includes('is for path'))).toBe(false);
-
-      // A consent for another path: one warning, the path one, never the other two.
-      stub.requests.length = 0;
-      const moved = await run(consentDeps({ app: { path: 'old-app', trustProjectPlugins: true, confirmedSkillUses: ['s1'] } }, needs), {});
-      expect(moved.warnings).toHaveLength(1);
-      expect(moved.warnings![0]).toContain("is for path 'old-app'");
-      expect(moved.warnings![0]).not.toContain(TRUST_WARNING_PLUGINS);
-      expect(moved.warnings![0]).not.toContain(TRUST_WARNING_SKILL_USES);
-      expect(put().body).not.toHaveProperty('c4sTrust');
+    it('[section:jlgucjnq] at most two warnings: the projects with plugins without a trust (with their ids), and the trusts for another path — several projects in one warning each', async () => {
+      fx.addProject('docs');
+      fx.addProject('ops');
+      await fx.pushAll('add projects docs and ops');
+      const deps = consentDeps(
+        { docs: { path: 'old-docs', trustProjectPlugins: true }, ops: { path: 'old-ops', trustProjectPlugins: true } },
+        { consentNeeds: () => ({ plugins: true }) },
+      );
+      const result = await run(deps, {});
+      expect(result.warnings).toHaveLength(2);
+      // `app` has plugins and no pair; docs and ops have pairs, for other paths.
+      expect(result.warnings![0]).toBe(`${TRUST_WARNING_PLUGINS}: app`);
+      expect(result.warnings![1]).toContain("is for path 'old-docs'");
+      expect(result.warnings![1]).toContain("is for path 'old-ops'");
+      expect(result.warnings![1]).not.toContain(TRUST_WARNING_PLUGINS);
     });
 
     it('[entity:run-remote] a network error at the PUT keeps the warnings next to `unconfirmed`', async () => {
       fx.hosts.length = 0;
       fx.hosts.push(host('gone', await deadUrl()));
-      const result = await run(consentDeps({}, { consentNeeds: () => ({ plugins: true, skillUses: [] }) }), {});
-      expect(result).toEqual({ runId: result.runId, host: { id: 'gone', name: 'name-gone' }, unconfirmed: true, warnings: [TRUST_WARNING_PLUGINS] });
+      const result = await run(consentDeps({}, { consentNeeds: () => ({ plugins: true }) }), {});
+      expect(result).toEqual({
+        runId: result.runId,
+        host: { id: 'gone', name: 'name-gone' },
+        unconfirmed: true,
+        warnings: [`${TRUST_WARNING_PLUGINS}: app`],
+      });
     });
   });
 });
@@ -1171,28 +1208,29 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(body.repo).toBe(fx.bare);
   });
 
-  it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] with fromRunId, an `agent` outside the package\'s definitions ends with RUN_AGENT_NOT_FOUND', async () => {
+  it('[ac:ac-run-remote-z-parametrem-agent-spoza-d] with fromRunId, any `agent` ends with INVALID_ARGS (2.1.116)', async () => {
     await parentWithResult();
-    expect((await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'custom' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+    for (const agent of ['custom', 'plan-execution']) {
+      expect((await refusal(run(fx.deps(), { fromRunId: PARENT, agent }))).code, agent).toBe('INVALID_ARGS');
+    }
   });
 
-  it('[ac:ac-odmowa-run-agent-not-found-nie-zostaw] with fromRunId, the RUN_AGENT_NOT_FOUND refusal leaves no new registry row — before fetch(), no PUT', async () => {
+  it('[ac:ac-odmowa-run-agent-not-found-nie-zostaw] with fromRunId, the refusal of `agent` leaves no new registry row — before fetch(), no PUT', async () => {
     await parentWithResult();
-    expect((await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'custom' }))).code).toBe('RUN_AGENT_NOT_FOUND');
+    expect((await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'custom' }))).code).toBe('INVALID_ARGS');
     expect(fx.rows()).toEqual([{ run_id: PARENT, host_id: 'h_a' }]);
     // Step 1 precedes fetch(): the parent's result ref is still only on the remote.
     expect(await fx.git.shadowTip(`${PARENT}/work`)).toBeNull();
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('a continuation without `agent` gets "plan-execution" — never the parent\'s definition', async () => {
+  it('a continuation of a plan Run runs the workflow "plan-execution" — never the definition named in the parent\'s record', async () => {
     await parentWithResult({ agent: { name: 'custom', version: '1' } });
     await run(fx.deps(), { fromRunId: PARENT });
-    expect(put().body.agent).toEqual({
-      name: 'plan-execution',
-      version: PLAN_EXECUTION_AGENT.version,
-      content: PLAN_EXECUTION_AGENT.content,
-    });
+    // 2.1.116: the order names no definition — the workflow goes in the task and the command.
+    expect(put().body).not.toHaveProperty('agent');
+    expect(taskOf(put().body).workflow).toBe('plan-execution');
+    expect(put().body.command).toEqual(['c4s', 'run-workflow', 'plan-execution', 'p1.md', '--wait', '--project', 'app', '--handoff', RESULT_FILE_MARKER]);
   });
 
   it('[ac:ac-zlecenie-z-fromrunid-niesie-continuat] the order with fromRunId carries continuation.parentRunId equal to fromRunId (no instruction when none is given)', async () => {
@@ -1201,13 +1239,12 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(put().body.continuation).toEqual({ parentRunId: PARENT });
   });
 
-  it('[ac:ac-zlecenie-z-fromrunid-i-instruction-ni] the order with fromRunId and instruction carries continuation.instruction equal to instruction', async () => {
+  it('[section:e9ce6072] the order with fromRunId and instruction carries `continuation` as `{ parentRunId }` alone — the closed shape has no instruction there', async () => {
     await parentWithResult();
     const instruction = 'Finish entries 5 and 6; entry 5 now follows M12.';
     await run(fx.deps(), { fromRunId: PARENT, instruction });
     const { continuation } = put().body as { continuation: Record<string, unknown> };
-    expect(continuation.instruction).toBe(instruction);
-    expect(continuation).toEqual({ parentRunId: PARENT, instruction });
+    expect(continuation).toEqual({ parentRunId: PARENT });
   });
 
   it('[ac:ac-zlecenie-z-fromrunid-niesie-projectid] the order with fromRunId carries the projectId and the plan path of the parent\'s record — not the thread\'s project or its pinned plan', async () => {
@@ -1216,13 +1253,12 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     await fx.pushAll('add project docs with plan q7.md');
     await parentWithResult({ input: { kind: 'plan', projectId: 'docs', path: 'q7.md' } });
 
-    // The thread belongs to `app` and pins `p1.md`.
-    await run(fx.deps({ pinned: 'p1.md' }), { fromRunId: PARENT });
+    // The thread belongs to `app`.
+    await run(fx.deps(), { fromRunId: PARENT });
 
-    const { input } = put().body as { input: Record<string, unknown> };
-    expect(input).toEqual({ kind: 'plan', projectId: 'docs', path: 'q7.md' });
-    expect(input.projectId).toBe('docs');
-    expect(input.path).toBe('q7.md');
+    const task = taskOf(put().body);
+    expect(task.projectId).toBe('docs');
+    expect(task.artifact).toEqual({ kind: 'plan', projectId: 'docs', path: 'q7.md' });
   });
 
   it('[ac:ac-zlecenie-z-fromrunid-nie-publikuje-pl] the order with fromRunId does not publish the plan — no commit, no push, no path check on the upstream — even with the plan edited locally', async () => {
@@ -1240,7 +1276,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(await fx.upstreamTip()).toBe(tipBefore);
     expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);
     expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/plans/p1.md');
-    expect(put().body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(taskOf(put().body).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
   });
 
   it('[ac:ac-wiersz-rejestru-runu-kontynuacji-nies] the registry row of a continuation Run carries the runId of the parent; a Run without a parent carries none', async () => {
@@ -1274,8 +1310,8 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
       [`ws/app/pages/${PARENT}.md`]: '# by the parent\n',
     });
 
-    // The calling thread belongs to `app` and pins `p1.md`.
-    const child = await runRemote(fx.deps({ pinned: 'p1.md' }), { threadId: 't-continuer', fromRunId: PARENT });
+    // The calling thread belongs to `app`.
+    const child = await runRemote(fx.deps(), { threadId: 't-continuer', fromRunId: PARENT });
     expect(fx.fullRow(child.runId)).toEqual({
       run_id: child.runId,
       host_id: 'h_a',
@@ -1466,14 +1502,14 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[section:7bo43wak] a thread without a plan must name a plan path, a prompt or a parent Run: fromRunId alone is enough, nothing at all is INVALID_ARGS', async () => {
+  it('[section:7bo43wak] a call must name a workflow with its artifact or a parent Run: fromRunId alone is enough, nothing at all is INVALID_ARGS', async () => {
     await parentWithResult();
-    const none = await refusal(run(fx.deps({ pinned: null }), {}));
+    const none = await refusal(runRemote(fx.deps(), { threadId: 't1' }));
     expect(none.code).toBe('INVALID_ARGS');
-    expect(none.message).toContain('fromRunId');
-    const result = await run(fx.deps({ pinned: null }), { fromRunId: PARENT });
+    expect(none.message).toContain('`workflow`');
+    const result = await run(fx.deps(), { fromRunId: PARENT });
     expect(put().url).toBe(`/runs/${result.runId}`);
-    expect(put().body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(taskOf(put().body).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
   });
 
   it('[entity:run-remote] a parent already accepted (its tip an ancestor of HEAD) is no refusal: the continuation starts from its result', async () => {
@@ -1507,7 +1543,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const { body } = put();
     expect(put().url).toBe(`/runs/${result.runId}`);
     expect(body.baseSha).toBe(resultSha);
-    expect(body.input).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
+    expect(taskOf(body).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p1.md' });
     expect(body.continuation).toEqual({ parentRunId: PARENT });
     // The plan at the base sha is the parent's plan, the flag being its only change.
     expect(await git(['show', `${resultSha}:${PLAN_REL}`], fx.repo)).toBe(MARKED_PLAN.trimEnd());
@@ -1734,19 +1770,21 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     return parentWithResult({ agent: { name: 'brief-implementation', version: '1' }, input });
   };
 
-  it('[ac:ac-run-remote-z-parametrem-agent-brief-i] [ac:ac-kontynuacja-runu-z-wejsciem-brief-prz] a continuation of a brief Run with `agent: brief-implementation` hands on the brief input and carries the human\'s answer as the instruction', async () => {
+  it('[ac:ac-kontynuacja-runu-z-wejsciem-brief-prz] a continuation of a brief Run runs the workflow brief-implementation with the parent\'s brief as its artifact', async () => {
     const resultSha = await briefParent();
     const answer = 'Take option B: keep the old endpoint.';
 
-    const child = await run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation', instruction: answer });
+    const child = await run(fx.deps(), { fromRunId: PARENT, instruction: answer });
 
     const { body } = put();
-    expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
-    expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
-    // The answer travels in the instruction; the runner hands it to `--resume <id> --answer`.
-    expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: answer });
+    expect(body).not.toHaveProperty('agent');
+    expect(taskOf(body).workflow).toBe('brief-implementation');
+    expect(taskOf(body).artifact).toEqual({ kind: 'brief', projectId: 'spec', path: 'b1.md' });
+    // 2.1.116 (`e9ce6072`): the closed shape — `continuation` is `{ parentRunId }` alone.
+    expect(body.continuation).toEqual({ parentRunId: PARENT });
     expect(body.baseSha).toBe(resultSha);
-    expect(body.timeoutMinutes).toBe(480);
+    // `arzrwkiq`: no timeout without the parameter.
+    expect(body).not.toHaveProperty('timeoutMinutes');
     expect(fx.registry.get(child.runId)).toMatchObject({ parentRunId: PARENT, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
     expect(fx.fullRow(child.runId)).toMatchObject({ project_id: 'app', workflow: 'brief-implementation' });
   });
@@ -1754,7 +1792,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   it('a continuation of a brief Run reads no plan at the base sha', async () => {
     await briefParent();
     const showFile = vi.spyOn(fx.git, 'showFile');
-    await run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation', instruction: 'yes' });
+    await run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' });
     const reads = showFile.mock.calls.map((c) => String(c[1]));
     expect(reads.some((p) => p.includes(`${path.sep}plans${path.sep}`))).toBe(false);
     expect(stub.requests).toHaveLength(1);
@@ -1762,36 +1800,24 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
 
   it('a brief parent whose record carries no readable specification project ends with RUN_PARENT_WITHOUT_RESULT', async () => {
     await briefParent({ kind: 'brief', projectId: 'app', path: 'b1.md' });
-    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation', instruction: 'yes' }));
+    const err = await refusal(run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' }));
     expect(err.code).toBe('RUN_PARENT_WITHOUT_RESULT');
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('2.1.113 (`c6n15wxj`): a continuation of a brief Run without `agent` takes the default of the inherited input kind, brief-implementation', async () => {
-    await briefParent();
-
-    await run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' });
-
-    const { body } = put();
-    expect(body.agent).toEqual({ name: 'brief-implementation', version: BRIEF_IMPLEMENTATION_AGENT.version });
-    expect(body.input).toEqual({ kind: 'brief', projectId: 'app', specProjectId: 'spec', path: 'b1.md' });
-    expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: 'yes' });
-  });
-
-  it('[ac:ac-kontynuacja-runu-z-wejsciem-plan-prze] a continuation of a plan Run without `agent` runs plan-execution, inherits the plan input and carries the answer as the instruction', async () => {
+  it('[ac:ac-kontynuacja-runu-z-wejsciem-plan-prze] a continuation of a plan Run runs plan-execution with the parent\'s plan as its artifact', async () => {
     await parentWithResult();
-    const answer = 'Keep the old endpoint.';
 
-    await run(fx.deps(), { fromRunId: PARENT, instruction: answer });
+    await run(fx.deps(), { fromRunId: PARENT, instruction: 'Keep the old endpoint.' });
 
     const { body } = put();
-    expect(body.agent).toEqual({ name: 'plan-execution', version: PLAN_EXECUTION_AGENT.version });
-    expect(body.input).toMatchObject({ kind: 'plan' });
-    // The runner hands a non-empty answer to `--resume <id> --answer`; the master passes it unchanged.
-    expect(body.continuation).toEqual({ parentRunId: PARENT, instruction: answer });
+    expect(body).not.toHaveProperty('agent');
+    expect(taskOf(body).workflow).toBe('plan-execution');
+    expect(taskOf(body).artifact).toMatchObject({ kind: 'plan' });
+    expect(body.continuation).toEqual({ parentRunId: PARENT });
   });
 
-  it('a continuation of a plan Run with `agent: brief-implementation` ends with INVALID_ARGS before the push and the registry row', async () => {
+  it('a continuation with `agent: brief-implementation` ends with INVALID_ARGS before the push and the registry row', async () => {
     await parentWithResult();
     const publishBranch = vi.spyOn(fx.git, 'publishBranch');
     const before = fx.rowsWithParent();
@@ -1799,7 +1825,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT, agent: 'brief-implementation' }));
 
     expect(err.code).toBe('INVALID_ARGS');
-    expect(err.message).toMatch(/executed a plan/);
+    expect(err.message).toContain('`agent`');
     expect(publishBranch).not.toHaveBeenCalled();
     expect(fx.rowsWithParent()).toEqual(before);
     expect(stub.requests).toHaveLength(0);

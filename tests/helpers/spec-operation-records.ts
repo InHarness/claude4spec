@@ -1488,8 +1488,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     // 2.1.109 (M55 `7afo6tc0`): rest is direct — `POST /api/runs`; 2.1.115: both inputs from the workflow-run-place window.
     rest: 'direct',
     powody: {
-      mcp: 'Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
-      cli: 'Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma wątku ani planu przypiętego do wątku',
+      mcp: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno projektu; konsument zewnętrzny nie zleca pracy na cudzej maszynie',
+      cli: 'Remote Run zleca agent wątku czatu najwyższego poziomu albo okno miejsca startu silnika workflow; wiersz poleceń nie ma ani wątku, ani tego okna',
     },
     efekty: ['db'],
     idempotencja: 'nie',
@@ -1515,12 +1515,12 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'RUN_PARENT_PROMPT_INPUT',
       'RUN_PARENT_RECIPE_MODIFIED',
       'RUN_PARENT_SUPERSEDED',
-      'RUN_AGENT_NOT_FOUND',
+      // 2.1.116: the input the workflow engine does not resolve (M55 `co15xdon` step 1).
+      'WORKFLOW_INPUT_INVALID',
       'RUN_C4S_VERSION_INCOMPATIBLE',
       'INVALID_ARGS',
       'PLAN_NOT_FOUND',
       'RUN_NO_UPSTREAM',
-      'RUN_PLAN_NOT_ON_UPSTREAM',
       'RUN_PUBLISH_FAILED',
       'RUN_GIT_BUSY',
       'RUN_REJECTED',
