@@ -23,6 +23,12 @@ import {
   IMPLEMENTATION_MAX_ROUNDS_MIN as MAX_ROUNDS_MIN,
   IMPLEMENTATION_SETTINGS_DEFAULTS as DEFAULT_IMPLEMENTATION_SETTINGS,
 } from './implementations/implementation-settings-fields.js';
+import {
+  copyProjectCommands,
+  moveChecksToCommands,
+  projectCommandsError,
+  type ProjectCommand,
+} from '../shared/project-commands.js';
 
 export interface Config {
   $schemaVersion: number;
@@ -122,6 +128,24 @@ export interface Config {
    * capability. Additive — no `$schemaVersion` bump.
    */
   planExecution?: PlanExecutionConfig;
+  /**
+   * 2.1.117 (M68 `v38b9gxj`): the project's command registry — a list of
+   * `{ id, kind, run, timeoutSeconds }`, default `[]`. Hand-edited only — not
+   * writable through the API; validated whole when the file is read. `run`
+   * carries no secrets (it is copied into workflow run files committed to git);
+   * a secret reaches the command through the process's environment variables.
+   * Brought in by the file's schema version 5 (`migrateConfigToV5`). Read through
+   * {@link normalizeCommandsConfig}.
+   */
+  commands?: ProjectCommand[];
+}
+
+/**
+ * 2.1.117 (M68 `v38b9gxj`): the single place the `commands` default is applied —
+ * absent ⇒ `[]`. A copy, in file order, with exactly the four fields of a command.
+ */
+export function normalizeCommandsConfig(c: Pick<Config, 'commands'>): ProjectCommand[] {
+  return copyProjectCommands(c.commands ?? []);
 }
 
 /** 2.1.113 (M63) — `planExecution.*` as the file holds it; every key optional. */
@@ -410,8 +434,12 @@ export type NormalizedConfig = Config & {
  * settings now (`~/.claude4spec/workspaces.json`).
  * v4 (0.1.96): `pagesDir` scalar replaced by `roots[]` (a list of named page
  * roots). Migrated by `migrateConfigToV4` at project activation.
+ * v5 (2.1.117, M26 `hozcm4w5`, M68 `v38b9gxj`): the envelope carries the
+ * project's command registry `commands`; `implementation.checks` moves into it
+ * (`kind: check`) and leaves the file. Migrated by `migrateConfigToV5` at
+ * project activation.
  */
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 
 /** 2.1.77 (M57 `y47yl4xt`): the `projectType` default — the Specification entry's slug (M58). */
 export const DEFAULT_PROJECT_TYPE = 'spec';
@@ -550,7 +578,33 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *   `git.commitTarget`, `consistency`).
  */
 export function normalizeConfig(loaded: Partial<Config>, base: NormalizedConfig): NormalizedConfig {
-  return deepMerge(base as unknown as Record<string, unknown>, loaded as Record<string, unknown>, 0) as unknown as NormalizedConfig;
+  const out = deepMerge(base as unknown as Record<string, unknown>, loaded as Record<string, unknown>, 0) as unknown as NormalizedConfig;
+  return withChecksFromCommands(loaded, out);
+}
+
+/**
+ * 2.1.117 (M68 `v38b9gxj`, file v5): the step `4 → 5` moved
+ * `implementation.checks` into `commands` (`kind: check`), and the brief
+ * implementation still reads its checks from the `implementation.checks` key
+ * (its `Checki` key, copied into a new run's `settings`). So that the move
+ * loses no check, a file without `implementation.checks` answers that key, in
+ * the normalized view only, with its `check` commands — `name` = `id`, the same
+ * `run` and `timeoutSeconds`, in file order. Never written to the file; skipped
+ * where the key is inactive (a project without `code-write`) and where the file
+ * still holds `implementation.checks` itself.
+ */
+function withChecksFromCommands(loaded: Partial<Config>, out: NormalizedConfig): NormalizedConfig {
+  if (loaded.implementation?.checks !== undefined) return out;
+  const checks = (loaded.commands ?? []).filter((c) => c.kind === 'check');
+  if (checks.length === 0) return out;
+  if (inactiveConfigPaths(out.projectType).some((segs) => segs.join('.') === 'implementation.checks')) return out;
+  return {
+    ...out,
+    implementation: {
+      ...out.implementation,
+      checks: checks.map((c) => ({ name: c.id, run: c.run, timeoutSeconds: c.timeoutSeconds })),
+    },
+  };
 }
 
 /**
@@ -1152,6 +1206,15 @@ function validate(raw: unknown): Partial<Config> {
     }
     out.planExecution = planExecution;
   }
+  // 2.1.117 (M68 `v38b9gxj`): `commands` is hand-edited only, so its whole rule
+  // (shape, unique kebab-case `id`, the `kind` enum, non-empty `run`,
+  // `timeoutSeconds` 1..3600) is applied here, on read: a command is never
+  // silently dropped or run with a value outside its rule.
+  if ('commands' in r) {
+    const error = projectCommandsError(r.commands);
+    if (error) throw new Error(`config.json: field ${error}`);
+    out.commands = copyProjectCommands(r.commands as ProjectCommand[]);
+  }
   return out;
 }
 
@@ -1334,8 +1397,9 @@ function readValidatedFile(cwd: string): Partial<Config> | null {
   warnLegacyGitEnabled(cwd, parsed as Record<string, unknown>);
   // Auto-bump older schemas in memory (v1→v2: `entities` undefined = all
   // plugins active; v2→v3: stale port/mode ignored; v3→v4: legacy pagesDir →
-  // pages root). Physical rewrite happens in migrateConfigToV3/V4 (activation
-  // hook) or on the next PATCH /api/config.
+  // pages root; v4→5: `implementation.checks` → `commands`). Physical rewrite
+  // happens in migrateConfigToV3/V4/V5 (activation hook) or on the next PATCH
+  // /api/config.
   if (loaded.$schemaVersion != null && loaded.$schemaVersion < CURRENT_SCHEMA_VERSION) {
     loaded.$schemaVersion = CURRENT_SCHEMA_VERSION;
   }
@@ -1519,8 +1583,58 @@ function rewriteToV4(raw: Record<string, unknown>, opts: MigrateV4Options = {}):
   }
 
   if (alreadyV4 && !changed) return { changed: false };
-  raw.$schemaVersion = 4;
+  // 2.1.117: never stamp a v5 file back down to 4 (e.g. a v5 file of a pages
+  // project that lost its `roots[]`): the v4 repair keeps the file's version.
+  if (typeof raw.$schemaVersion !== 'number' || raw.$schemaVersion < 4) raw.$schemaVersion = 4;
   return { changed: true };
+}
+
+/** Does the step `4 → 5` still have something to move in this parsed file? */
+function pendingV5Move(parsed: unknown): boolean {
+  if (!isPlainObject(parsed)) return false;
+  const version = parsed.$schemaVersion;
+  if (typeof version === 'number' && version >= 5) return false;
+  const implementation = parsed.implementation;
+  return isPlainObject(implementation) && 'checks' in implementation;
+}
+
+/**
+ * 2.1.117 (M26 `hozcm4w5`, M68 `v38b9gxj`): the v5 rewrite of `raw`, in place —
+ * the step `4 → 5`: every `implementation.checks` entry moves to `commands`
+ * (`kind: check`, `id` = its `name` in kebab-case, suffixed `-2`, `-3`… on a
+ * collision), `implementation.checks` leaves the file, `$schemaVersion` 5.
+ * `changed` is `false` (nothing touched) only for a file already at 5 or from
+ * a newer claude4spec (refused by `readConfig`, never downgraded here). Every
+ * file below 5 is stamped 5 — also one with nothing to move (M26 `hozcm4w5`:
+ * the activation writes the migrated file with the current version, like the
+ * step `3 → 4` did); the presence of `implementation.checks` only decides
+ * whether anything moves.
+ */
+function rewriteToV5(raw: Record<string, unknown>): { changed: boolean } {
+  if (typeof raw.$schemaVersion === 'number' && raw.$schemaVersion >= CURRENT_SCHEMA_VERSION) {
+    return { changed: false };
+  }
+  if (pendingV5Move(raw)) moveChecksToCommands(raw);
+  raw.$schemaVersion = 5;
+  return { changed: true };
+}
+
+/**
+ * 2.1.117 config v5 migration — runs from the project activation hook after
+ * the v4 and v3 ones (M26 `hozcm4w5`: lazily, at activation). Moves
+ * `implementation.checks` into the command registry `commands` and bumps
+ * `$schemaVersion` to 5 ({@link rewriteToV5}). A file the result could not load
+ * (a check breaking the rule of `commands`) is refused untouched — never
+ * half-migrated. Atomic write; no-op when the file is already at 5 (or newer).
+ */
+export function migrateConfigToV5(cwd: string): { config: NormalizedConfig; migrated: boolean } {
+  const raw = readRawConfigObject(cwd);
+  if (raw === null) return { config: readConfig(cwd), migrated: false };
+  const { changed } = rewriteToV5(raw);
+  if (!changed) return { config: readConfig(cwd), migrated: false };
+  assertMigratable(raw);
+  atomicWrite(configPath(cwd), JSON.stringify(raw, null, 2) + '\n');
+  return { config: readConfig(cwd), migrated: true };
 }
 
 /**
@@ -1584,7 +1698,7 @@ export function migrateConfigToV4(
 
 /**
  * 2.1.60 (M01 `dsh8ezbz`, M26 `hozcm4w5`): would the activation's config
- * migrations (v4, then v3 — the activation's order) rewrite `config.json`?
+ * migrations (v4, then v3, then v5 — the activation's order) rewrite `config.json`?
  * Decides on the file without writing it — the background context build's
  * read. A file the migrations could not repair throws the error the activation
  * would throw (a broken project is an error, not «needs activation»).
@@ -1594,7 +1708,8 @@ export function configMigrationPending(cwd: string, opts: MigrateV4Options = {})
   if (raw === null) return false;
   const v4 = rewriteToV4(raw, opts).changed;
   const v3 = rewriteToV3(raw, {});
-  if (!v4 && !v3) return false;
+  const v5 = rewriteToV5(raw).changed;
+  if (!v4 && !v3 && !v5) return false;
   assertMigratable(raw);
   return true;
 }
@@ -1667,6 +1782,12 @@ export function writeConfig(cwd: string, partial: Partial<Config>, remove: reado
       cur = cur[seg] as Record<string, unknown>;
     }
     cur[segs[segs.length - 1]!] = structuredClone(getRawPath(raw, segs));
+  }
+  // 2.1.117: a write before the activation's step `4 → 5` keeps the file's own
+  // version while it still holds `implementation.checks` — stamping 5 there
+  // would make the activation skip the move and strand the checks.
+  if (pendingV5Move(raw) && isPlainObject(raw) && typeof raw.$schemaVersion === 'number') {
+    merged.$schemaVersion = raw.$schemaVersion;
   }
   atomicWrite(file, JSON.stringify(merged, null, 2) + '\n');
   // Return the NORMALIZED view of what was just persisted — callers read

@@ -8,6 +8,7 @@ import {
   builtinRoot,
   configHash,
   normalizeCodeConfig,
+  normalizeCommandsConfig,
   normalizeImplementationConfig,
   type Config,
   type NormalizedConfig,
@@ -135,6 +136,10 @@ function configResponse(
   if (capabilities && !inactiveKeys.includes('implementation.gates')) {
     (body as unknown as Record<string, unknown>).implementation = normalizeImplementationConfig(c);
   }
+  // 2.1.117 (M68 `v38b9gxj`): `commands` — answered at its file path, with its
+  // default (`[]`), in every project type (no capability gates it); the
+  // `#commands` settings card lists it read-only.
+  (body as unknown as Record<string, unknown>).commands = normalizeCommandsConfig(c);
   // 2.1.77 (M57 `rdztxzb8`, M26 `7f76eszm`): the project's capability set, as the
   // context factory gave it — the client assembles the ACTIVE settings cards and
   // elements from it. Derived, never a file key.

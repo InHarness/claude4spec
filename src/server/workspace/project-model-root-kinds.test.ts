@@ -39,7 +39,7 @@ describe('M01 project model and roots validation with the new root kinds', () =>
   });
 
   it('[section:m01rootsval] rule 5: binds only a project with a `roots[]` key — a file without the key loads, a `roots[]` without the base root is a hard error', () => {
-    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 4, name: 'no-roots', projectType: 'spec' }));
+    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 5, name: 'no-roots', projectType: 'spec' }));
     expect(() => readConfig(cwd)).not.toThrow();
     expect(() => parseRootsArray([{ id: 'docs', name: 'Docs', dir: 'docs', builtin: false }])).toThrow(/exactly one root must have builtin: true/);
   });

@@ -12,6 +12,7 @@ import type {
 import type { PluginActivationState } from '../../shared/plugin-host/types.js';
 import type { ContextTypeShellRow } from '../../shared/context-type-shell.js';
 import type { ElementsMenuEntry } from '../../shared/elements-menu.js';
+import type { ProjectCommand } from '../../shared/project-commands.js';
 import type { AppConfigResponse } from '../../shared/app-config.js';
 import type { PluginMigrationInfo } from '../../shared/plugin-host/host-api.js';
 import type { FrontendManifestResponse } from '../../shared/plugin-host/frontend-manifest.js';
@@ -224,6 +225,12 @@ export interface ConfigResponse {
   code?: {
     specProjects: string[];
   };
+  /**
+   * 2.1.117 (M68 `v38b9gxj`): the project's command registry as the file holds
+   * it (file order), default `[]`. Hand-edited only — the `#commands` card
+   * lists it read-only.
+   */
+  commands?: ProjectCommand[];
   /** Non-fatal degraded-state signal: `writingStyle` was skipped this session because it no longer resolves. */
   writingStyleUnavailable: { reason: string } | null;
   /** 0.1.51: spec-authoring language (display name from SUPPORTED_LANGUAGES) or null. */

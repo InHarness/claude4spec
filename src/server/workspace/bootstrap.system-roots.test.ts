@@ -102,7 +102,7 @@ describe('bootstrapProject — system roots', () => {
     fs.writeFileSync(
       path.join(cwd, '.claude4spec', 'config.json'),
       JSON.stringify({
-        $schemaVersion: 4,
+        $schemaVersion: 5,
         name: 'p',
         roots: [
           { id: 'pages', name: 'Pages', dir: 'pages', builtin: true },

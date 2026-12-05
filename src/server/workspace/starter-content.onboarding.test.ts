@@ -49,7 +49,7 @@ function freshProject(entry: ProjectTypeEntry, extra: Record<string, unknown> = 
   fs.writeFileSync(
     configPath(cwd),
     JSON.stringify({
-      $schemaVersion: 4,
+      $schemaVersion: 5,
       name: 'My Project',
       projectType: entry.slug,
       roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],

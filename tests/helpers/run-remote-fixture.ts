@@ -205,7 +205,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
     '.claude4spec/config.json',
     JSON.stringify(
       {
-        $schemaVersion: 4,
+        $schemaVersion: 5,
         name: 'app',
         roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
       },

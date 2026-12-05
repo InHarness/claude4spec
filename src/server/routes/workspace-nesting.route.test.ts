@@ -39,7 +39,7 @@ describe('[entity:post-api-workspace-projects] nesting refusal and the record co
     fs.writeFileSync(
       configPath(cwd),
       JSON.stringify(
-        { $schemaVersion: 4, name: path.basename(cwd), roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], ...body },
+        { $schemaVersion: 5, name: path.basename(cwd), roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], ...body },
         null,
         2,
       ) + '\n',

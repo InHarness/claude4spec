@@ -5,6 +5,7 @@ import {
   builtinRoot,
   configMigrationPending,
   migrateConfigToV4,
+  migrateConfigToV5,
   normalizeCodeConfig,
   normalizeSkillConfig,
   readConfig,
@@ -562,6 +563,8 @@ async function buildInner(
   } else {
     recoverPendingRootRename(cwd);
     migrateConfigToV4(cwd, migrateV4);
+    // 2.1.117 (M26 `hozcm4w5`): the step `4 → 5` (`implementation.checks` → `commands`).
+    migrateConfigToV5(cwd);
   }
   const bootConfig = readConfig(cwd);
   // 0.1.96: page roots come from config.roots[] — the file and the defaults

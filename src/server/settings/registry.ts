@@ -11,6 +11,7 @@ import { PROJECT_TYPE_SETTINGS_FIELDS } from '../project-types/project-type-sett
 import { CODE_SPEC_PROJECTS_SETTINGS_FIELDS } from '../code-spec-projects/code-spec-projects-settings-fields.js';
 import { IMPLEMENTATION_SETTINGS_FIELDS } from '../implementations/implementation-settings-fields.js';
 import { PLAN_EXECUTION_SETTINGS_FIELDS } from '../plan-execution/settings-fields.js';
+import { PROJECT_COMMANDS_SETTINGS_FIELDS } from '../project-commands/project-commands-settings-fields.js';
 
 export interface BuildFieldRegistryInput {
   /** Entity types the host knows, for the `entities` unknown-slug warning. */
@@ -39,6 +40,8 @@ export function buildFieldRegistry(input: BuildFieldRegistryInput = {}): FieldRe
       ...IMPLEMENTATION_SETTINGS_FIELDS,
       // 2.1.113 (M63 `ks6yu53l`): `planExecution.review`, `planExecution.maxRounds`.
       ...PLAN_EXECUTION_SETTINGS_FIELDS,
+      // 2.1.117 (M68 `v38b9gxj`): `commands`, the project's command registry.
+      ...PROJECT_COMMANDS_SETTINGS_FIELDS,
     )
     .registerCrossFieldRule(ROOTS_OVERLAP_RULE)
     .registerCrossFieldRule(GIT_COMMIT_TARGET_RULE);

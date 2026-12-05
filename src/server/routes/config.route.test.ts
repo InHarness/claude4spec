@@ -661,7 +661,8 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     });
     expect('syncPushOnPush' in (body.git as Record<string, unknown>)).toBe(false);
     expect(body.onboarding).toEqual({ completed: true });
-    expect(body.$schemaVersion).toBe(4);
+    // 2.1.117: a v4 file with nothing left to move (`implementation.checks`) reads as v5.
+    expect(body.$schemaVersion).toBe(5);
     // 2.1.55: `remoteProjectId` left the response with M25 (release push removed).
     for (const k of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir', 'consistency', 'plugins', 'remoteProjectId']) {
       expect(k in body, k).toBe(false);
@@ -883,7 +884,9 @@ describe('GET/PATCH /config — wire shapes and the onboarding/settings criteria
     expect(res.body.agent.pathScopeStrength).toBe('none');
 
     await request(app()).patch('/config').send({ agent: { allowedPaths: ['/opt/x'] } }).expect(200);
-    expect(onDisk().$schemaVersion).toBe(4);
+    // The path lists bump nothing: the write stamps the version the file reads at —
+    // 5 since 2.1.117, a v4 file without `implementation.checks` being v5-shaped.
+    expect(onDisk().$schemaVersion).toBe(5);
 
     // Empty lists: nothing beyond the implicit base (cwd + page roots, none outside cwd here),
     // and nothing denied but the always-excluded system roots.
@@ -1095,8 +1098,8 @@ describe('PATCH /config — elementsMenu save rules (2.1.50)', () => {
     expect(res.status).toBe(200);
     expect('elementsMenu' in res.body).toBe(false);
     expect('elementsMenu' in onDisk()).toBe(false);
-    // Only the key goes — the rest of the file stays.
-    expect(onDisk()).toMatchObject({ $schemaVersion: 4, name: 'X' });
+    // Only the key goes — the rest of the file stays (the write stamps v5, 2.1.117).
+    expect(onDisk()).toMatchObject({ $schemaVersion: 5, name: 'X' });
     expect('elementsMenu' in (await request(app()).get('/config')).body).toBe(false);
     expect(rebuilds).toBe(0);
   });
@@ -1227,7 +1230,7 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     const raw = JSON.parse(fs.readFileSync(configPath(cwd), 'utf8')) as { name: string; $schemaVersion: number };
     expect(res.body.name).toBe(raw.name);
     expect(typeof res.body.name).toBe('string');
-    expect(res.body.$schemaVersion).toBe(4);
+    expect(res.body.$schemaVersion).toBe(5);
     expect(res.body.configHash).toMatch(/^[0-9a-f]{64}$/);
     expect(res.body.configHash).toBe(configHash(cwd));
   });
@@ -1266,7 +1269,7 @@ describe('GET/PATCH /config — the identity fields in every project type (2.1.9
     expect(res.status).toBe(200);
     for (const k of APP_CONFIG_RESPONSE_REQUIRED) expect(k in res.body, k).toBe(true);
     expect(res.body.name).toBe('renamed');
-    expect(res.body.$schemaVersion).toBe(4);
+    expect(res.body.$schemaVersion).toBe(5);
     // The token is the post-write file's hash.
     expect(res.body.configHash).toBe(configHash(cwd));
     // `language` is not an active key here: skipped on write without an error, its

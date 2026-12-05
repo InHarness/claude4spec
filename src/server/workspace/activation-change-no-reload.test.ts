@@ -58,7 +58,7 @@ beforeEach(async () => {
   fs.writeFileSync(
     file,
     JSON.stringify({
-      $schemaVersion: 4,
+      $schemaVersion: 5,
       name: 'demo',
       entities: ['endpoint', 'dto'],
       roots: [base, adr],

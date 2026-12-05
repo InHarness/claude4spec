@@ -342,7 +342,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
   it('[ac:ac-config-json-type-mismatch-np-schem] a config.json type mismatch is a hard error naming the field in the cause of the project\'s failed build — no conversion is guessed — while the start goes through', async () => {
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ['schema-string', { $schemaVersion: '3', name: 'x', roots: [BASE_ROOT] }, "config.json: field '$schemaVersion' expected number, got string"],
-      ['entities-string', { $schemaVersion: 4, name: 'x', roots: [BASE_ROOT], entities: 'endpoint' }, "config.json: field 'entities' expected string[], got string"],
+      ['entities-string', { $schemaVersion: 5, name: 'x', roots: [BASE_ROOT], entities: 'endpoint' }, "config.json: field 'entities' expected string[], got string"],
     ];
     for (const [name, cfg, message] of cases) {
       const cwd = dirOf(name);
@@ -376,7 +376,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     const broken = dirOf('broken');
     writeRawConfig(broken, '{ "name": ');
     const fine = dirOf('fine');
-    writeRawConfig(fine, JSON.stringify({ $schemaVersion: 4, name: 'fine', roots: [BASE_ROOT] }));
+    writeRawConfig(fine, JSON.stringify({ $schemaVersion: 5, name: 'fine', roots: [BASE_ROOT] }));
     const brokenProject = registry.registerProject(ws, broken);
     const fineProject = registry.registerProject(ws, fine);
 
@@ -409,7 +409,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
 
   it('[ac:ac-npx-inharness-ai-claude4spec-w-katalo] activating a project with an existing config.json loads the values from the file without rewriting it', () => {
     const cwd = dirOf('existing');
-    const text = JSON.stringify({ $schemaVersion: 4, name: 'Kept Name', roots: [{ id: 'docs', name: 'Docs', dir: 'docs', builtin: true }], writingStyle: null, language: 'English', onboardingCompleted: true });
+    const text = JSON.stringify({ $schemaVersion: 5, name: 'Kept Name', roots: [{ id: 'docs', name: 'Docs', dir: 'docs', builtin: true }], writingStyle: null, language: 'English', onboardingCompleted: true });
     writeRawConfig(cwd, text);
     const project = registry.registerProject(ws, cwd);
 
@@ -511,7 +511,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
       ['$schemaVersion', 'language', 'name', 'onboardingCompleted', 'projectType', 'remoteApiUrl', 'roots', 'writingStyle'].sort(),
     );
     expect(onDisk).toEqual({
-      $schemaVersion: 4,
+      $schemaVersion: 5,
       name: 'fresh',
       // 2.1.77 (M01 `v878dqht`): the type is written even when it is the default.
       projectType: 'spec',
@@ -529,7 +529,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
   it('[section:3ebblo1q] precedence is the file, then the default; no start flag is a project value — --remote-url is a process value never written to a file', async () => {
     // File > default.
     const cwd = dirOf('precedence');
-    writeRawConfig(cwd, JSON.stringify({ $schemaVersion: 4, name: 'From File', roots: [BASE_ROOT] }));
+    writeRawConfig(cwd, JSON.stringify({ $schemaVersion: 5, name: 'From File', roots: [BASE_ROOT] }));
     const fromFile = activateProjectDir(registry, ws, cwd);
     expect(fromFile.config.name).toBe('From File');
     expect(fromFile.config.language).toBeNull();
@@ -637,7 +637,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
 
   it('[ac:ac-projekt-zarejestrowany-po-starcie-pro] [section:m31boot01] a project registered through POST /api/workspace/projects after the start builds in the background without a request', async () => {
     const existing = registry.registerProject(ws, dirOf('existing'));
-    writeRawConfig(existing.cwd, JSON.stringify({ $schemaVersion: 4, name: 'existing', roots: [BASE_ROOT] }));
+    writeRawConfig(existing.cwd, JSON.stringify({ $schemaVersion: 5, name: 'existing', roots: [BASE_ROOT] }));
     const built: string[] = [];
     const { app, cache } = serveWithRegistration(built);
     const outcomes = settledStates(cache);
@@ -677,7 +677,7 @@ describe('M01 lazy project activation (2.1.58)', () => {
     expect(body.writingStyle).toBeNull();
     expect(body.language).toBeNull();
     expect(body.remoteApiUrl).toBeNull();
-    expect(body.$schemaVersion).toBe(4);
+    expect(body.$schemaVersion).toBe(5);
     expect(typeof body.agent).toBe('object');
     expect(typeof body.git).toBe('object');
     expect('consistency' in body).toBe(false);

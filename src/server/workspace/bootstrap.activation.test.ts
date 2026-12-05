@@ -105,7 +105,7 @@ describe('M01 project activation — starter-content step, no clone', () => {
   });
 
   it('[ac:ac-swiezy-bootstrap-onboardingcompleted] the welcome step keeps the empty-directory condition: a non-empty pagesDir gets no index.md, and the step is idempotent', () => {
-    writeConfig({ $schemaVersion: 4, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], onboardingCompleted: true });
+    writeConfig({ $schemaVersion: 5, name: 'p', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], onboardingCompleted: true });
     fs.mkdirSync(path.join(cwd, 'pages'), { recursive: true });
     fs.writeFileSync(path.join(cwd, 'pages', 'existing.md'), '# Existing\n');
     activate();
@@ -119,7 +119,7 @@ describe('M01 project activation — starter-content step, no clone', () => {
   });
 
   it('[ac:ac-swiezy-bootstrap-onboardingcompleted] a project without onboardingCompleted (from before onboarding) gets the welcome page at activation', () => {
-    writeConfig({ $schemaVersion: 4, name: 'old', roots: [{ id: 'pages', name: 'Pages', dir: 'docs', builtin: true }] });
+    writeConfig({ $schemaVersion: 5, name: 'old', roots: [{ id: 'pages', name: 'Pages', dir: 'docs', builtin: true }] });
     const boot = activate();
     expect(boot.config.onboardingCompleted).toBe(true);
     expect(fs.readFileSync(path.join(cwd, 'docs', 'index.md'), 'utf8')).toBe(SPEC_WELCOME_TEMPLATE);

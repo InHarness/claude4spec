@@ -8,6 +8,7 @@ import {
   loadOrCreateConfig,
   migrateConfigToV3,
   migrateConfigToV4,
+  migrateConfigToV5,
   readConfig,
   validateRootDirs,
   writeConfig,
@@ -455,6 +456,9 @@ export function activateProjectDir(
   recoverPendingRootRename(cwd);
   migrateConfigToV4(cwd, { pages: type.capabilities.has(PAGES) });
   const { carried } = migrateConfigToV3(cwd);
+  // 2.1.117 (M26 `hozcm4w5`, M68 `v38b9gxj`): the step `4 → 5` —
+  // `implementation.checks` moves into the command registry `commands`.
+  migrateConfigToV5(cwd);
   registry.carryDefaults(workspace.name, carried);
   // 2.1.89 (M01 `hbib9dy0`, steps 4–6): the `pages` capability decides the
   // bootstrap set — with it, the base root and the starter content; without

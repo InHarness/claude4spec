@@ -9,6 +9,11 @@ import {
   configPath,
   migrateConfigToV4,
   migrateConfigToV3,
+  migrateConfigToV5,
+  configMigrationPending,
+  normalizeCommandsConfig,
+  normalizeImplementationConfig,
+  setInactiveConfigPaths,
   validateRootDirs,
   parseRootsArray,
   builtinPagesRoot,
@@ -300,7 +305,10 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
     try {
       const { migrated, config } = migrateConfigToV4(dir);
       expect(migrated).toBe(true);
-      expect(config.$schemaVersion).toBe(4);
+      // The file is at 4 (the step `4 → 5` is its own migration); the read
+      // view is the current version (2.1.117: 5).
+      expect(JSON.parse(fs.readFileSync(configPath(dir), 'utf8')).$schemaVersion).toBe(4);
+      expect(config.$schemaVersion).toBe(5);
       const pages = config.roots.find((r) => r.id === 'pages');
       expect(pages).toEqual({ id: 'pages', name: 'Pages', dir: 'docs', builtin: true });
       // pagesDir is physically removed; the legacy briefsDir is an unknown field
@@ -392,7 +400,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
 
   it('[ac:ac-m28-config-git-enabled-nie-przepisany] reading and migrating a config.json carrying git.enabled does not rewrite it', () => {
     const text =
-      JSON.stringify({ $schemaVersion: 4, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: true } }, null, 2) + '\n';
+      JSON.stringify({ $schemaVersion: 5, name: 'X', roots: [builtinPagesRoot('pages')], git: { enabled: true } }, null, 2) + '\n';
     fs.mkdirSync(path.dirname(configPath(dir)), { recursive: true });
     fs.writeFileSync(configPath(dir), text);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -400,6 +408,7 @@ describe('config — roots[] / v4 migration (0.1.96)', () => {
       readConfig(dir);
       expect(migrateConfigToV4(dir).migrated).toBe(false);
       expect(migrateConfigToV3(dir).migrated).toBe(false);
+      expect(migrateConfigToV5(dir).migrated).toBe(false);
     } finally {
       warn.mockRestore();
     }
@@ -809,6 +818,8 @@ describe('config — the config.json envelope (2.1.8)', () => {
     'agent',
     'git',
     'consistency',
+    // 2.1.117 (snippet `config-json-shape`, v5): the project's command registry.
+    'commands',
     'onboardingCompleted',
     'remoteApiUrl',
     // 2.1.77 (M01 `v878dqht`, M26 key table): the bootstrap set writes `projectType`
@@ -816,10 +827,10 @@ describe('config — the config.json envelope (2.1.8)', () => {
     'projectType',
   ];
 
-  it('[entity:config-json-shape] a fresh file is version 4, uses only envelope keys, roots entries carry four fields, no system-root key exists and plugins is neither scaffolded nor reserved', () => {
+  it('[entity:config-json-shape] a fresh file is version 5, uses only envelope keys, roots entries carry four fields, no system-root key exists and plugins is neither scaffolded nor reserved', () => {
     loadOrCreateConfig(dir);
     const raw = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
-    expect(raw.$schemaVersion).toBe(4);
+    expect(raw.$schemaVersion).toBe(5);
     for (const key of Object.keys(raw)) expect(ENVELOPE_KEYS, key).toContain(key);
     for (const key of ['plansDir', 'briefsDir', 'patchesDir', 'entitiesDir', 'releasesDir']) expect(raw).not.toHaveProperty(key);
     const roots = raw.roots as Array<Record<string, unknown>>;
@@ -835,7 +846,7 @@ describe('config — the config.json envelope (2.1.8)', () => {
     });
     const after = JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
     for (const key of Object.keys(after)) expect(ENVELOPE_KEYS, key).toContain(key);
-    expect(after.$schemaVersion).toBe(4);
+    expect(after.$schemaVersion).toBe(5);
 
     // 2.1.50: `elementsMenu` — type entries (visible or hidden) and groups with
     // label/icon/types — round-trips through the loader as the file holds it.
@@ -850,7 +861,7 @@ describe('config — the config.json envelope (2.1.8)', () => {
     for (const key of Object.keys(withMenu)) expect(ENVELOPE_KEYS, key).toContain(key);
     expect(withMenu.elementsMenu).toEqual(menu);
     expect(readConfig(dir).elementsMenu).toEqual(menu);
-    expect(withMenu.$schemaVersion).toBe(4);
+    expect(withMenu.$schemaVersion).toBe(5);
 
     // 2.1.21: `plugins` left the envelope — not scaffolded, and not a reserved key a write keeps.
     expect(ENVELOPE_KEYS).not.toContain('plugins');
@@ -967,5 +978,172 @@ describe('config — elementsMenu on load (2.1.50)', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ $schemaVersion: 4, name: 'X' }));
     expect('elementsMenu' in readConfig(dir)).toBe(false);
+  });
+});
+
+// 2.1.117 (M26 `hozcm4w5`, M68 `v38b9gxj`, snippet `config-json-shape`): file
+// version 5 — the envelope carries the command registry `commands`; a v4 file is
+// migrated lazily, at activation, moving `implementation.checks` into it.
+describe('config — v5: the command registry `commands` (2.1.117)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-cfg-v5-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const writeRaw = (cfg: Record<string, unknown>) => {
+    const file = configPath(dir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + '\n');
+  };
+  const onDisk = () => JSON.parse(fs.readFileSync(configPath(dir), 'utf8')) as Record<string, unknown>;
+  const base = { name: 'X', roots: [builtinPagesRoot('pages')] };
+
+  it('[section:hozcm4w5] the step 4 → 5 moves every check into `commands` (kind check, kebab-case id, same run and timeout) and drops `implementation.checks`', () => {
+    writeRaw({
+      $schemaVersion: 4,
+      ...base,
+      implementation: {
+        gates: 'unit',
+        checks: [
+          { name: 'Type Check', run: './node_modules/.bin/tsc --noEmit', timeoutSeconds: 300 },
+          { name: 'lint', run: 'npm run lint', timeoutSeconds: 120 },
+        ],
+      },
+    });
+    expect(configMigrationPending(dir)).toBe(true);
+    const { migrated, config } = migrateConfigToV5(dir);
+    expect(migrated).toBe(true);
+    const raw = onDisk();
+    expect(raw.$schemaVersion).toBe(5);
+    expect(raw.commands).toEqual([
+      { id: 'type-check', kind: 'check', run: './node_modules/.bin/tsc --noEmit', timeoutSeconds: 300 },
+      { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 120 },
+    ]);
+    expect(raw.implementation).toEqual({ gates: 'unit' });
+    expect(config.$schemaVersion).toBe(5);
+    expect(normalizeCommandsConfig(config)).toEqual(raw.commands);
+    // Idempotent: a second activation migrates nothing and nothing is pending.
+    expect(migrateConfigToV5(dir).migrated).toBe(false);
+    expect(configMigrationPending(dir)).toBe(false);
+  });
+
+  it('[section:v38b9gxj] colliding kebab-case ids get the suffix -2, -3…; an emptied `implementation` leaves the file', () => {
+    writeRaw({
+      $schemaVersion: 4,
+      ...base,
+      implementation: {
+        checks: [
+          { name: 'Unit tests', run: 'a', timeoutSeconds: 10 },
+          { name: 'unit_tests', run: 'b', timeoutSeconds: 20 },
+          { name: 'UNIT TESTS!', run: 'c', timeoutSeconds: 30 },
+        ],
+      },
+    });
+    migrateConfigToV5(dir);
+    const raw = onDisk();
+    expect((raw.commands as Array<{ id: string }>).map((c) => c.id)).toEqual(['unit-tests', 'unit-tests-2', 'unit-tests-3']);
+    expect(raw).not.toHaveProperty('implementation');
+  });
+
+  it('[section:hozcm4w5] a v4 file without checks is still stamped 5 by the activation — once; a second activation leaves it byte for byte', () => {
+    writeRaw({ $schemaVersion: 4, ...base, language: 'Polski', implementation: { review: false } });
+    expect(readConfig(dir).$schemaVersion).toBe(5);
+    expect(configMigrationPending(dir)).toBe(true);
+    expect(migrateConfigToV5(dir).migrated).toBe(true);
+    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'Polski', implementation: { review: false } });
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    expect(configMigrationPending(dir)).toBe(false);
+    expect(migrateConfigToV5(dir).migrated).toBe(false);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+    writeConfig(dir, { language: 'English' });
+    expect(onDisk()).toEqual({ $schemaVersion: 5, ...base, language: 'English', implementation: { review: false } });
+  });
+
+  it('[section:hozcm4w5] a file already at 5 and a file from a newer version are not touched', () => {
+    writeRaw({ $schemaVersion: 5, ...base, commands: [] });
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    expect(migrateConfigToV5(dir).migrated).toBe(false);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+
+    writeRaw({ $schemaVersion: 99, ...base });
+    expect(() => migrateConfigToV5(dir)).toThrow(/schema version 99 not supported/);
+    expect(onDisk().$schemaVersion).toBe(99);
+  });
+
+  it('[section:hozcm4w5] a check that breaks the rule of `commands` refuses the migration and leaves the file untouched', () => {
+    writeRaw({ $schemaVersion: 4, ...base, implementation: { checks: [{ name: 'slow', run: 'npm test', timeoutSeconds: 7200 }] } });
+    const text = fs.readFileSync(configPath(dir), 'utf8');
+    expect(() => migrateConfigToV5(dir)).toThrow(/commands\[0\]\.timeoutSeconds/);
+    expect(fs.readFileSync(configPath(dir), 'utf8')).toBe(text);
+  });
+
+  it('[section:hozcm4w5] before the activation, a write to a v4 file still holding checks keeps it at 4 with its checks', () => {
+    const checks = [{ name: 'lint', run: 'npm run lint', timeoutSeconds: 60 }];
+    writeRaw({ $schemaVersion: 4, ...base, implementation: { checks } });
+    writeConfig(dir, { language: 'English' });
+    const raw = onDisk();
+    expect(raw.$schemaVersion).toBe(4);
+    expect(raw.implementation).toEqual({ checks });
+    expect(raw).not.toHaveProperty('commands');
+  });
+
+  it('[section:v38b9gxj] `commands` is validated whole on read: id non-empty, unique, kebab-case; kind check|setup|other; run non-empty; timeoutSeconds 1..3600', () => {
+    const ok = { id: 'typecheck', kind: 'check', run: 'tsc --noEmit', timeoutSeconds: 300 };
+    writeRaw({ $schemaVersion: 5, ...base, commands: [ok, { id: 'install', kind: 'setup', run: 'npm ci', timeoutSeconds: 3600 }, { id: 'e2e-1', kind: 'other', run: 'x', timeoutSeconds: 1 }] });
+    expect(normalizeCommandsConfig(readConfig(dir)).map((c) => c.id)).toEqual(['typecheck', 'install', 'e2e-1']);
+    for (const [bad, message] of [
+      ['nope', /commands must be a list/],
+      [[null], /commands\[0\] must be an object/],
+      [[{ ...ok, id: '' }], /commands\[0\]\.id must be a non-empty string/],
+      [[{ ...ok, id: 'Type Check' }], /commands\[0\]\.id 'Type Check' must be in kebab-case/],
+      [[{ ...ok, id: 'a--b' }], /kebab-case/],
+      [[ok, { ...ok }], /commands\[1\]\.id 'typecheck' is not unique/],
+      [[{ ...ok, kind: 'test' }], /commands\[0\]\.kind must be one of 'check' \| 'setup' \| 'other'/],
+      [[{ ...ok, run: '  ' }], /commands\[0\]\.run must be a non-empty string/],
+      [[{ ...ok, timeoutSeconds: 0 }], /commands\[0\]\.timeoutSeconds/],
+      [[{ ...ok, timeoutSeconds: 3601 }], /commands\[0\]\.timeoutSeconds/],
+      [[{ ...ok, timeoutSeconds: 1.5 }], /commands\[0\]\.timeoutSeconds/],
+    ] as const) {
+      writeRaw({ $schemaVersion: 5, ...base, commands: bad });
+      expect(() => readConfig(dir), JSON.stringify(bad)).toThrow(message);
+    }
+  });
+
+  it('[section:v38b9gxj] absent `commands` reads as [] and a fresh file writes no `commands` key', () => {
+    writeRaw({ $schemaVersion: 5, ...base });
+    expect(normalizeCommandsConfig(readConfig(dir))).toEqual([]);
+    fs.rmSync(configPath(dir));
+    loadOrCreateConfig(dir);
+    expect(onDisk()).not.toHaveProperty('commands');
+  });
+
+  it('[section:v38b9gxj] `commands` is not writable through a config write of another key — the file keeps it as written', () => {
+    const commands = [{ id: 'typecheck', kind: 'check', run: 'tsc', timeoutSeconds: 300 }];
+    writeRaw({ $schemaVersion: 5, ...base, commands });
+    writeConfig(dir, { language: 'English' });
+    expect(onDisk().commands).toEqual(commands);
+  });
+
+  it('the check commands answer `implementation.checks` in the read view only, so the brief implementation keeps its checks after the move', () => {
+    writeRaw({
+      $schemaVersion: 5,
+      ...base,
+      commands: [
+        { id: 'install', kind: 'setup', run: 'npm ci', timeoutSeconds: 600 },
+        { id: 'typecheck', kind: 'check', run: 'tsc', timeoutSeconds: 300 },
+      ],
+    });
+    expect(normalizeImplementationConfig(readConfig(dir)).checks).toEqual([{ name: 'typecheck', run: 'tsc', timeoutSeconds: 300 }]);
+    writeConfig(dir, { language: 'English' });
+    expect(onDisk()).not.toHaveProperty('implementation');
+    // Where `implementation.checks` is inactive (no `code-write`), nothing is derived.
+    setInactiveConfigPaths(() => [['implementation', 'checks']]);
+    try {
+      expect(normalizeImplementationConfig(readConfig(dir)).checks).toEqual([]);
+    } finally {
+      setInactiveConfigPaths(() => []);
+    }
   });
 });

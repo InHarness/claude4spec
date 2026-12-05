@@ -153,7 +153,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     expect(fs.readFileSync(configPath(legacy.cwd), 'utf8')).toBe(text);
 
     const renamed = project('rename-journal');
-    writeRawConfig(renamed.cwd, JSON.stringify({ $schemaVersion: 4, name: 'R', roots: [BASE_ROOT] }));
+    writeRawConfig(renamed.cwd, JSON.stringify({ $schemaVersion: 5, name: 'R', roots: [BASE_ROOT] }));
     fs.writeFileSync(
       path.join(renamed.cwd, '.claude4spec', 'root-rename.journal.json'),
       JSON.stringify({ from: 'pages', to: 'docs' }),
@@ -166,7 +166,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] a database found in the project directory ends in «needs activation» (legacy-db) — it is not moved to the slot', async () => {
     const p = project('legacy-db');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 4, name: 'L', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'L', roots: [BASE_ROOT] }));
     fs.writeFileSync(path.join(p.cwd, '.claude4spec', 'db.sqlite'), 'legacy bytes');
     const before = snapshot(p.cwd);
     const { calls, build } = recordingBuild();
@@ -179,7 +179,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] a build that meets a migration to text ends in «needs activation» (text-migration); any other build failure is the error state', async () => {
     const p = project('text-migration');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 4, name: 'T', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'T', roots: [BASE_ROOT] }));
 
     const needs = backgroundBuild(registry, async () => {
       throw new ProjectNeedsActivationError(['text-migration']);
@@ -210,7 +210,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] a project with a config file is ready: only the missing root directories are created — no file is written (no .gitignore, no welcome page) — and the build runs with projectWrites none', async () => {
     const p = project('ready');
-    const text = JSON.stringify({ $schemaVersion: 4, name: 'Ready', roots: [BASE_ROOT], onboardingCompleted: true });
+    const text = JSON.stringify({ $schemaVersion: 5, name: 'Ready', roots: [BASE_ROOT], onboardingCompleted: true });
     writeRawConfig(p.cwd, text);
     const before = snapshot(p.cwd);
     const { calls, build } = recordingBuild();
@@ -234,7 +234,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[section:dsh8ezbz] the steps read no flag: for a ready project they take the registry and the project, and the config comes from the file', () => {
     const p = project('steps-only');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 4, name: 'From File', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'From File', roots: [BASE_ROOT] }));
     const steps = backgroundActivationSteps(registry, p);
     expect(steps.state).toBe('ready');
     if (steps.state === 'ready') expect(steps.config.name).toBe('From File');
@@ -346,7 +346,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
     const cwd = path.join(tmp, 'vanished');
     const gone = registry.registerProject(ws, cwd);
     const ready = project('still-here');
-    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 4, name: 'here', roots: [BASE_ROOT] }));
+    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 5, name: 'here', roots: [BASE_ROOT] }));
     const { cache, built, until } = compose();
     cache.start([gone, ready]);
     expect(await until(gone.id)).toEqual({
@@ -369,7 +369,7 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[ac:ac-m01-aktywacja-poza-repo-stan-bledu] the background build of a project outside any git repository is the error state with a cause naming the missing repository — nothing is written', async () => {
     const p = projectOutsideRepo('no-repo');
-    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 4, name: 'No Repo', roots: [BASE_ROOT] }));
+    writeRawConfig(p.cwd, JSON.stringify({ $schemaVersion: 5, name: 'No Repo', roots: [BASE_ROOT] }));
     const before = snapshot(p.cwd);
     const { calls, build } = recordingBuild();
 
@@ -405,9 +405,9 @@ describe('M01 — the activation steps of the background build (2.1.60)', () => 
 
   it('[ac:ac-m01-projekt-poza-repo-nie-blokuje-innych] a project in the error state for a missing repository does not block the other projects of the workspace — they build and serve requests', async () => {
     const stray = projectOutsideRepo('stray');
-    writeRawConfig(stray.cwd, JSON.stringify({ $schemaVersion: 4, name: 'stray', roots: [BASE_ROOT] }));
+    writeRawConfig(stray.cwd, JSON.stringify({ $schemaVersion: 5, name: 'stray', roots: [BASE_ROOT] }));
     const ready = project('in-repo');
-    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 4, name: 'in repo', roots: [BASE_ROOT] }));
+    writeRawConfig(ready.cwd, JSON.stringify({ $schemaVersion: 5, name: 'in repo', roots: [BASE_ROOT] }));
     const { cache, app, built, until } = compose();
     cache.start([stray, ready]);
 

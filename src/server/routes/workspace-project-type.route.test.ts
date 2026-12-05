@@ -48,7 +48,7 @@ describe('[entity:post-api-workspace-projects] [entity:add-project-request] regi
   };
   const writeConfigFile = (cwd: string, body: Record<string, unknown>) => {
     fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
-    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 4, name: path.basename(cwd), ...body }, null, 2) + '\n');
+    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 5, name: path.basename(cwd), ...body }, null, 2) + '\n');
   };
   const snapshot = () => ({
     registry: fs.readFileSync(registryFile(), 'utf8'),

@@ -43,7 +43,7 @@ describe('bootstrapProject — config migrations run before the validating load'
   // parsed roots carry exactly four fields, and the file is not rewritten.
   it('opens a project whose roots[] carries the pre-2.1.8 per-root flags', () => {
     const legacyRoot = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true, releasable: true, sectionIndexed: true, referenceValidated: true, sidebar: 'accordion' };
-    writeConfigFile({ $schemaVersion: 4, name: 'Legacy', roots: [legacyRoot] });
+    writeConfigFile({ $schemaVersion: 5, name: 'Legacy', roots: [legacyRoot] });
 
     let result!: ReturnType<typeof boot>;
     expect(() => { result = boot(); }).not.toThrow();
@@ -56,7 +56,7 @@ describe('bootstrapProject — config migrations run before the validating load'
   // file carrying it (or the older `syncCommitOnRelease`) is not rewritten.
   it('[ac:ac-m28-config-git-enabled-nie-przepisany] a real bootstrap leaves a config.json carrying git.enabled / git.syncCommitOnRelease byte-for-byte', () => {
     writeConfigFile({
-      $schemaVersion: 4,
+      $schemaVersion: 5,
       name: 'Legacy',
       roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }],
       git: { enabled: false, syncCommitOnRelease: true },

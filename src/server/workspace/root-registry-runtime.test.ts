@@ -176,7 +176,7 @@ describe('2.1.8 — root-registry runtime per ProjectContext (M02 m02multidir, L
     // A roots[] save invalidates the context: `roots` is a context-rebuild field,
     // so PATCH /config pings the invalidation hook …
     fs.mkdirSync(path.dirname(configPath(cwd)), { recursive: true });
-    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 4, name: 'test', roots: USER_ROOTS }));
+    fs.writeFileSync(configPath(cwd), JSON.stringify({ $schemaVersion: 5, name: 'test', roots: USER_ROOTS }));
     fs.mkdirSync(path.join(cwd, 'specs'), { recursive: true });
     const onContextConfigChanged = vi.fn();
     const nextRoots: Root[] = [...USER_ROOTS, { id: 'specs', name: 'Specs', dir: 'specs', builtin: false }];
