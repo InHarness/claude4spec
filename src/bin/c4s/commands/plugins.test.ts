@@ -103,6 +103,30 @@ describe('c4s plugins reports the server host\'s loader', () => {
     expect(rows[0]!.status).toBe('skipped');
   });
 
+  it('[ac:ac-per-projekt-api-projects-id-meta-plug] status shows the load status of every base and overlay package — loaded / skipped / incompatible / failed with code and reason — and exits 0 whatever they are', async () => {
+    reply = {
+      hostApiVersion: '2.0.0',
+      packages: [
+        { package: '@c4s/builtin', status: 'loaded', layer: 'base' },
+        { package: '@acme/missing', status: 'skipped', code: 'PLUGIN_NOT_INSTALLED', reason: 'not installed', layer: 'base' },
+        { package: 'local-ok', status: 'loaded', layer: 'overlay', trust: 'trusted' },
+        { package: 'local-old', status: 'incompatible', code: 'PLUGIN_HOST_API_MISMATCH', reason: 'needs ^1.0.0', layer: 'overlay', trust: 'trusted', migration: { targetHostApiVersion: '2.0.0', migrations: [], shimAvailable: false } },
+        { package: 'local-broken', status: 'failed', code: 'PLUGIN_IMPORT_FAILED', reason: 'boom', layer: 'overlay', trust: 'trusted' },
+      ],
+    };
+    await runPlugins(args('plugins', 'status'));
+    const rows = printed().packages as Array<Record<string, unknown>>;
+    expect(rows.map((r) => [r.package, r.tier, r.status, r.code])).toEqual([
+      ['@c4s/builtin', 'base', 'loaded', null],
+      ['@acme/missing', 'base', 'skipped', 'PLUGIN_NOT_INSTALLED'],
+      ['local-ok', 'overlay', 'loaded', null],
+      ['local-old', 'overlay', 'incompatible', 'PLUGIN_HOST_API_MISMATCH'],
+      ['local-broken', 'overlay', 'failed', 'PLUGIN_IMPORT_FAILED'],
+    ]);
+    expect(rows[4]!.reason).toBe('boom');
+    expect(printed().hostApiVersion).toBe('2.0.0');
+  });
+
   it('doctor lists ref registration warnings without failing (2.1.41)', async () => {
     reply = {
       hostApiVersion: '2.1.0',

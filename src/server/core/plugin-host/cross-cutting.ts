@@ -24,6 +24,12 @@ import type { ContextInvalidation } from '../../../shared/types.js';
  * envelope entered its layer; `types[]` says which module backs each type of
  * the effective pool — `shadowed` (with the origin of both layers) where an
  * overlay type shadows a base one, `active` otherwise.
+ *
+ * 2.1.116 (M33, DTO `project-plugins-response`): every base and overlay package
+ * carries its load `status` (`loaded` / `skipped` + code / `incompatible` +
+ * `migration` / `failed` + code) and its `layer`, base first, then overlay. The
+ * overlay verdict is NOT a field here: a reader derives it from the overlay
+ * statuses with `overlayLoadVerdict` (`base-packages.ts`).
  */
 export interface ProjectPluginsMetaResponse {
   hostApiVersion: string;
@@ -92,7 +98,10 @@ export function pluginHostRouter(deps: PluginHostRouterDeps): Router {
       localPluginsPresent,
       trust,
       // 2.1.41 — an overlay type's ref warnings are judged against base ∪ overlay.
-      packages: [...basePackages, ...overlayWithWarnings()],
+      packages: [
+        ...basePackages.map((r) => ({ ...r, layer: r.layer ?? ('base' as const) })),
+        ...overlayWithWarnings().map((r) => ({ ...r, layer: r.layer ?? ('overlay' as const) })),
+      ],
       types: poolTypeStates(host.listAvailable().map((m) => m.type), basePackages, {
         records: overlayRecords,
         shadowed: host.shadowReport(),

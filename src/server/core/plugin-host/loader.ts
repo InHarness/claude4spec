@@ -24,10 +24,18 @@ import type { PluginRegistry } from './types.js';
 import type { BasePackageLocator } from './workspace-packages.js';
 
 /**
- * `incompatible` (M33) is distinct from `skipped`: it means the package
- * was built against an incompatible MAJOR Host API and carries a `migration`
- * descriptor (a repair path), whereas `skipped` is an environment problem (an
- * `engines` miss) with no migration path.
+ * Load status of one base or overlay package (M33 "Status pakietu i werdykt
+ * nakładki"):
+ *   - `loaded`       — import, validation gate and registration all passed;
+ *   - `skipped`      — none of the package's code ran: `PLUGIN_HOST_API_MISMATCH`
+ *                      with no migration path, `PLUGIN_ENGINE_UNSATISFIED`,
+ *                      `PLUGIN_NOT_INSTALLED` (base) or `PLUGIN_PROJECT_UNTRUSTED`
+ *                      (overlay);
+ *   - `incompatible` — a `hostApiVersion` mismatch WITH a migration path; the
+ *                      record carries `migration`;
+ *   - `failed`       — loading broke: `PLUGIN_IMPORT_FAILED` (a thrown `import()`
+ *                      or no ESM entry), `PLUGIN_INVALID_MANIFEST` or
+ *                      `PLUGIN_TYPE_CONFLICT` (a type collision within one layer).
  */
 export type PluginLoadStatus = 'loaded' | 'skipped' | 'incompatible' | 'failed';
 
@@ -230,7 +238,7 @@ export async function loadWorkspacePlugins(
       if (!entry) {
         const reason = `package "${pkg}" in ${locator.nodeModulesDir} has no ESM entry (exports "." under import/node/default, or main)`;
         console.warn(`[plugin-loader] PLUGIN_IMPORT_FAILED ${pkg}: ${reason}`);
-        records.push({ package: pkg, status: 'failed', code: 'PLUGIN_IMPORT_FAILED', reason });
+        records.push({ package: pkg, status: 'failed', layer: 'base', code: 'PLUGIN_IMPORT_FAILED', reason });
         continue;
       }
       specifier = pathToFileURL(entry).href;
@@ -241,7 +249,7 @@ export async function loadWorkspacePlugins(
     } catch (err) {
       const reason = (err as Error).message;
       console.warn(`[plugin-loader] PLUGIN_IMPORT_FAILED ${pkg}: ${reason}`);
-      records.push({ package: pkg, status: 'failed', code: 'PLUGIN_IMPORT_FAILED', reason });
+      records.push({ package: pkg, status: 'failed', layer: 'base', code: 'PLUGIN_IMPORT_FAILED', reason });
       continue;
     }
 
@@ -249,7 +257,7 @@ export async function loadWorkspacePlugins(
     if (!isValidManifestShape(manifest)) {
       const reason = 'package does not export a valid PluginManifest (manifest/default)';
       console.warn(`[plugin-loader] PLUGIN_INVALID_MANIFEST ${pkg}: ${reason}`);
-      records.push({ package: pkg, status: 'failed', code: 'PLUGIN_INVALID_MANIFEST', reason });
+      records.push({ package: pkg, status: 'failed', layer: 'base', code: 'PLUGIN_INVALID_MANIFEST', reason });
       continue;
     }
 

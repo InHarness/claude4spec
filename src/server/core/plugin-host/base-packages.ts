@@ -67,6 +67,18 @@ export function poolTypeStates(
   });
 }
 
+/**
+ * 2.1.116 (M33 "Status pakietu i werdykt nakładki") — the overlay load verdict,
+ * derived by the READER from the package statuses of `/_meta/plugins`; it is not
+ * a field of the route. Positive only when every package of the `overlay` layer
+ * is `loaded`; any other status (`skipped` — untrusted included —, `incompatible`,
+ * `failed`) makes it negative. Base packages do not take part. A project with no
+ * overlay package has nothing that failed, so the verdict is positive.
+ */
+export function overlayLoadVerdict(packages: readonly PluginLoadRecord[]): boolean {
+  return packages.every((p) => p.layer !== 'overlay' || p.status === 'loaded');
+}
+
 export function buildBasePluginPackages(
   pluginRegistry: PluginRegistry,
   pluginRecords: PluginLoadRecord[],

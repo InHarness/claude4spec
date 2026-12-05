@@ -83,6 +83,9 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
   }
 
   if (sub === 'status') {
+    // 2.1.116 (M33): one row per base AND overlay package, its load `status`
+    // (`loaded` / `skipped` / `incompatible` / `failed`) with code and reason, as
+    // the per-project route reports it. Always exit 0, whatever the statuses.
     writeOutput(
       {
         hostApiVersion: diag.hostApiVersion,

@@ -187,9 +187,11 @@ export async function loadProjectOverlay(
 
     const entry = resolveEntry(pkgDir);
     if (!entry) {
+      // 2.1.116 (M33): a missing ESM entry is an import failure, as in the base
+      // loader — `PLUGIN_INVALID_MANIFEST` is reserved for a manifest that was read.
       const reason = 'no resolvable ESM entry (package.json main/module/exports or index.{js,mjs,cjs})';
-      console.warn(`[overlay-loader] PLUGIN_INVALID_MANIFEST ${pkg}: ${reason}`);
-      records.push({ ...base, status: 'failed', code: 'PLUGIN_INVALID_MANIFEST', reason });
+      console.warn(`[overlay-loader] PLUGIN_IMPORT_FAILED ${pkg}: ${reason}`);
+      records.push({ ...base, status: 'failed', code: 'PLUGIN_IMPORT_FAILED', reason });
       continue;
     }
 
