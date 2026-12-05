@@ -2,7 +2,16 @@ import { optionalString, type ParsedArgs } from './args.js';
 import { CliError, type CliErrorCode } from './errors.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { AgentError, getJson, healthCheck, patchJson, postJson, resolveServer } from '../../core/agent/http.js';
+import {
+  AgentError,
+  getJson,
+  healthCheck,
+  patchJson,
+  postJson,
+  resolveServer,
+  workspaceHealthCheck,
+} from '../../core/agent/http.js';
+import { resolveHomeServer, WorkspaceResolveError } from '../../core/workspace/resolve.js';
 import { readPackageVersion } from './package-version.js';
 
 /**
@@ -61,6 +70,7 @@ const TARGETS = new Map<string, Promise<Target>>();
 /** Test seam: forget the memoized targets. */
 export function __resetDelegateTargets(): void {
   TARGETS.clear();
+  WORKSPACE_TARGETS.clear();
 }
 
 export async function resolveTarget(args: ParsedArgs): Promise<Target> {
@@ -83,6 +93,66 @@ export async function resolveTarget(args: ParsedArgs): Promise<Target> {
   // different world entirely.
   pending.catch(() => TARGETS.delete(key));
   return pending;
+}
+
+interface WorkspaceTarget {
+  /** The home's local server address, without any `/api/projects/:id` prefix. */
+  baseUrl: string;
+  workspaceName: string;
+  home: string;
+}
+
+const WORKSPACE_TARGETS = new Map<string, Promise<WorkspaceTarget>>();
+
+/**
+ * 2.1.116 (M11 `e6zl4ble`, `euyb84yv`) — the `workspace-delegating` mode's
+ * discovery, the variant of {@link resolveTarget} for a command that names no
+ * project: the home from `--cwd <home>` (step 1), the address from that home's
+ * registry entry (step 2), the health-check on `GET /api/workspace`, outside
+ * the project prefix (step 3). Memoized per process like the project target,
+ * and a failure is not cached.
+ */
+export async function resolveWorkspaceTarget(args: ParsedArgs): Promise<WorkspaceTarget> {
+  const cwd = optionalString(args, 'cwd');
+  if (!cwd) {
+    throw new CliError(
+      'INVALID_ARGS',
+      '--cwd <home> is required — a workspace-delegating command finds its server through the home directory it names',
+      'pass --cwd <home> of a registered workspace home (c4s list-workspaces lists them)',
+    );
+  }
+  const hit = WORKSPACE_TARGETS.get(cwd);
+  if (hit) return hit;
+  const pending = (async () => {
+    let resolved;
+    try {
+      resolved = resolveHomeServer({ cwd });
+    } catch (err) {
+      if (err instanceof WorkspaceResolveError) throw new CliError(err.code, err.message, err.hint);
+      throw err;
+    }
+    await workspaceHealthCheck(resolved.localUrl, resolved.workspaceName).catch(asCliError);
+    return { baseUrl: resolved.localUrl, workspaceName: resolved.workspaceName, home: resolved.home };
+  })();
+  WORKSPACE_TARGETS.set(cwd, pending);
+  pending.catch(() => WORKSPACE_TARGETS.delete(cwd));
+  return pending;
+}
+
+/** GET a workspace-level route (`path` starts with `/api/workspace…`, outside the project prefix). */
+export async function delegateWorkspaceGet(
+  args: ParsedArgs,
+  path: string,
+  query?: Record<string, QueryValue>,
+): Promise<unknown> {
+  const { baseUrl } = await resolveWorkspaceTarget(args);
+  return getJson(`${baseUrl}${path}${queryString(query)}`).catch(asCliError);
+}
+
+/** POST a workspace-level route, outside the project prefix. */
+export async function delegateWorkspacePost(args: ParsedArgs, path: string, body: unknown): Promise<unknown> {
+  const { baseUrl } = await resolveWorkspaceTarget(args);
+  return postJson(`${baseUrl}${path}`, body).catch(asCliError);
 }
 
 export type QueryValue = string | number | boolean | readonly string[] | undefined;

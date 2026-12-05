@@ -266,8 +266,41 @@ export function repeatedStrings(args: ParsedArgs, flag: string): string[] | unde
   return values;
 }
 
-/** Flags every command accepts, whatever its own set — the dispatcher's. */
-export const GLOBAL_FLAGS: readonly string[] = ['project', 'workspace', 'server', 'format', 'compact', 'sort-keys', 'help'];
+/**
+ * Flags every command accepts, whatever its own set — the dispatcher's.
+ * 2.1.116 (M11 `hy4dlema`): `wait-server` joins them; the mode branch refuses
+ * it where there is no server to wait for (`assertExecutionModeSelectors`).
+ */
+export const GLOBAL_FLAGS: readonly string[] = [
+  'project',
+  'workspace',
+  'server',
+  'format',
+  'compact',
+  'sort-keys',
+  'help',
+  'wait-server',
+];
+
+/**
+ * 2.1.116 (M11 `hy4dlema`, `euyb84yv`) — the global `--wait-server <sekundy>`:
+ * how long the health-check waits for a server to start listening. A
+ * non-negative number of seconds (a fraction is allowed); absent → `0`, no
+ * wait. Anything else is unreadable argv, `INVALID_ARGS`, before any server is
+ * addressed.
+ */
+export function waitServerSeconds(args: ParsedArgs): number {
+  const v = args.flags.get('wait-server');
+  if (v === undefined) return 0;
+  if (typeof v !== 'string' || !/^\d+(\.\d+)?$/.test(v.trim())) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `--wait-server must be a non-negative number of seconds, got '${String(v)}'`,
+      'pass --wait-server <seconds>, e.g. --wait-server 30',
+    );
+  }
+  return Number(v.trim());
+}
 
 /**
  * 2.1.53 — the dispatcher's boundary: a flag outside the command's list is

@@ -280,7 +280,7 @@ export async function confirmRemoteProject(
 export async function healthCheck(baseUrl: string, apiBase: string, workspaceName?: string): Promise<void> {
   let res: Response;
   try {
-    res = await fetch(`${apiBase}/config`);
+    res = await fetchWaitingForServer(`${apiBase}/config`);
   } catch {
     throw new AgentError(
       'SERVER_NOT_RUNNING',
@@ -329,6 +329,96 @@ export async function healthCheck(baseUrl: string, apiBase: string, workspaceNam
       `process at ${baseUrl} is not a claude4spec server (unexpected GET ${apiBase}/config shape)`,
     );
   }
+}
+
+/**
+ * 2.1.116 (M11 `euyb84yv`, `hy4dlema`) — the global `--wait-server <sekundy>`.
+ *
+ * The dispatcher sets it once per process from argv; every health-check of the
+ * process reads it — the project one above and the workspace one below, and so
+ * every `server-delegating` and `workspace-delegating` command, whichever path
+ * reaches its health-check (the delegate verbs, the agent flow, mark-brief-
+ * implemented). It changes ONE outcome only: a refused connection is retried
+ * until a server listens or the limit passes, and then the health-check answers
+ * `SERVER_NOT_RUNNING` as before. A foreign process, a 404 of the projects layer
+ * or a build failure answer at once, with or without the flag. Nothing here
+ * starts a server: the command waits for one somebody else started.
+ */
+let serverWaitMs = 0;
+
+/** Pause between two attempts while waiting for a server to listen. */
+const SERVER_WAIT_POLL_MS = 200;
+
+/** Set the `--wait-server` limit, in seconds; `0` (the default) waits for nothing. */
+export function setServerWaitSeconds(seconds: number): void {
+  serverWaitMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
+}
+
+/** The current `--wait-server` limit in milliseconds (test seam). */
+export function serverWaitLimitMs(): number {
+  return serverWaitMs;
+}
+
+/**
+ * `fetch(url)` that, under `--wait-server`, retries a request that never got a
+ * response (the server not listening yet) until the limit passes; then the last
+ * failure is rethrown for the caller to map onto `SERVER_NOT_RUNNING`. Any HTTP
+ * response — whatever its status — ends the wait at once.
+ */
+async function fetchWaitingForServer(url: string): Promise<Response> {
+  const deadline = Date.now() + serverWaitMs;
+  for (;;) {
+    try {
+      return await fetch(url);
+    } catch (err) {
+      const left = deadline - Date.now();
+      if (left <= 0) throw err;
+      await new Promise<void>((resolve) => setTimeout(resolve, Math.min(SERVER_WAIT_POLL_MS, left)));
+    }
+  }
+}
+
+/**
+ * 2.1.116 (M11 `euyb84yv`, variant `workspace-delegating`) — the health-check
+ * of a command that names no project: `GET /api/workspace`, the workspace-level
+ * route OUTSIDE the `/api/projects/:id` prefix. Two outcomes besides OK:
+ *   connection refused (after `--wait-server`, when given) → SERVER_NOT_RUNNING
+ *   anything but a JSON object with `name` (string) and `projects` (array)
+ *                                                        → SERVER_NOT_RECOGNIZED
+ * There is no `PROJECT_NOT_IN_WORKSPACE` here: the variant addresses no project.
+ */
+export async function workspaceHealthCheck(baseUrl: string, workspaceName?: string): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetchWaitingForServer(`${baseUrl}/api/workspace`);
+  } catch {
+    throw new AgentError(
+      'SERVER_NOT_RUNNING',
+      workspaceName !== undefined
+        ? `no claude4spec server for workspace \`${workspaceName}\` at \`${baseUrl}\``
+        : `no claude4spec server responding at ${baseUrl}`,
+      'start it with `npx @inharness-ai/claude4spec` in the workspace home',
+    );
+  }
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  if (!res.ok || !isWorkspaceShape(body)) {
+    throw new AgentError(
+      'SERVER_NOT_RECOGNIZED',
+      `process at ${baseUrl} is not a claude4spec server (unexpected GET ${baseUrl}/api/workspace shape)`,
+    );
+  }
+}
+
+/** The fingerprint of `GET /api/workspace`: `name` (string) and `projects` (array); extra keys do not break it. */
+export function isWorkspaceShape(body: unknown): boolean {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
+  const w = body as Record<string, unknown>;
+  return typeof w.name === 'string' && Array.isArray(w.projects);
 }
 
 function isC4sErrorEnvelope(body: unknown): boolean {

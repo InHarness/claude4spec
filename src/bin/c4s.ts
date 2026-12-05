@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPackageVersion } from './c4s/package-version.js';
-import { assertFlagValues, assertKnownFlags, parseArgs } from './c4s/args.js';
+import { assertFlagValues, assertKnownFlags, parseArgs, waitServerSeconds } from './c4s/args.js';
+import { setServerWaitSeconds } from '../core/agent/http.js';
 import { CliError, codeToExit } from './c4s/errors.js';
 import { runWithStreamDiscipline } from './c4s/streams.js';
 import { assertExecutionModeSelectors, type CliCommandContribution } from './c4s/registry.js';
@@ -465,14 +466,21 @@ The server bin — \`npx @inharness-ai/claude4spec\` (\`claude4spec\`, no subcom
   (no repository and no consent), GIT_IDENTITY_MISSING (--yes, git has no identity).
 
 Global flags:
-  (home-write commands — they write under the home their own flag names — refuse
-   --project, --workspace and --server with INVALID_ARGS)
+  (home-write commands — they write under the home their own flag names — and
+   workspace-delegating commands — they find their server through the home their
+   --cwd <home> names, and health-check it on GET /api/workspace, outside the
+   project prefix — refuse --project, --workspace and --server with INVALID_ARGS)
   --project <id>          the project's registry id (default: walk up from cwd to the nearest project)
   --workspace <name>      pick the workspace when the id / directory is registered in more than one
   --server <url>          server address override (remote server or non-default port); requires --project <id>
   --format json|text      output format (default: json; resolve default: inline)
   --compact               minified JSON (for pipelines)
   --sort-keys             deterministic key order in JSON
+  --wait-server <s>       server-delegating and workspace-delegating commands: when nothing
+                          listens yet, retry the health-check until a server starts listening
+                          or <s> seconds pass, then SERVER_NOT_RUNNING (exit 8). Starts no
+                          server; other health-check outcomes answer at once. Refused
+                          (INVALID_ARGS) by the commands that address no server
   --version               print c4s version
   --help                  show this help
 `;
@@ -506,6 +514,10 @@ async function main(): Promise<void> {
   // health-checked on its behalf — the handler writes under the home its own flag
   // names. Every other mode passes through to its handler unchanged.
   assertExecutionModeSelectors(args, command);
+  // 2.1.116 (M11 `hy4dlema`, `euyb84yv`) — the global --wait-server: read once
+  // here and handed to every health-check this process runs; a refused
+  // connection is retried until a server listens or the limit passes.
+  setServerWaitSeconds(waitServerSeconds(args));
   return command.handler(args);
 }
 

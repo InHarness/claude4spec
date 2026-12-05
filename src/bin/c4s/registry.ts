@@ -48,6 +48,26 @@ import { CliError, type CliErrorCode } from './errors.js';
  *                           The claim that the CLI reads locally only the marker,
  *                           the registry and `workspace.json` holds for the
  *                           DELEGATING commands; a `home-write` command is outside it.
+ *   - `workspace-delegating` — (2.1.116, M11 `e6zl4ble`) wraps a WORKSPACE-level server
+ *                           route, outside `/api/projects/:id/…`. No project
+ *                           resolution: the home comes from the command's
+ *                           `--cwd <home>`, the server from that home's registry
+ *                           entry, and the health-check runs on `GET /api/workspace`
+ *                           (M11 `euyb84yv`). The shared `--project` / `--workspace` /
+ *                           `--server` selectors are refused like for `home-write`.
+ *                           It inherits the error envelope, `codeToExit`, the
+ *                           formats and the server-reachability codes
+ *                           (`WORKSPACE_DELEGATING_CODES`). Not a specification
+ *                           operation: such a command names no catalog operation.
+ *
+ * `registry-read` commands read the whole registry, unless the command declares
+ * `--cwd <home>` among its flags — then it narrows the read to that one home
+ * (`trust-export`); the dispatcher has nothing to do for it.
+ *
+ * The global `--wait-server <sekundy>` (M11 `hy4dlema`) belongs to the
+ * dispatcher, never to a contribution's `flags`: it is honoured by the two
+ * modes whose health-check it lengthens (`WAIT_SERVER_MODES`) and refused with
+ * `INVALID_ARGS` by every other mode, which addresses no server to wait for.
  *
  * ## `readonly-reader` is gone (0.2.13, item 23)
  *
@@ -97,6 +117,19 @@ export const SERVER_DELEGATING_CODES: readonly CliErrorCode[] = [
   'ABORTED',
 ];
 
+/**
+ * 2.1.116 (M11 `tcs1yuku`) — what a `workspace-delegating` command inherits
+ * from the dispatcher: the server-reachability codes of its health-check, and
+ * the two refusals of the home its `--cwd` names. No `PROJECT_NOT_IN_WORKSPACE`:
+ * the variant addresses no project.
+ */
+export const WORKSPACE_DELEGATING_CODES: readonly CliErrorCode[] = [
+  'SERVER_NOT_RUNNING',
+  'SERVER_NOT_RECOGNIZED',
+  'WORKSPACE_NOT_REGISTERED',
+  'INVALID_ARGS',
+];
+
 /** The closed set of execution modes (L14 `mode` enum). */
 export type CliExecutionMode =
   | 'server-delegating'
@@ -104,7 +137,14 @@ export type CliExecutionMode =
   | 'registry-write'
   | 'registry-read'
   | 'scaffold'
-  | 'home-write';
+  | 'home-write'
+  | 'workspace-delegating';
+
+/** The modes whose health-check `--wait-server` lengthens (M11 `euyb84yv`). */
+export const WAIT_SERVER_MODES: readonly CliExecutionMode[] = ['server-delegating', 'workspace-delegating'];
+
+/** The modes that resolve no project, workspace or server through the shared selectors. */
+const SELECTOR_FREE_MODES: readonly CliExecutionMode[] = ['home-write', 'workspace-delegating'];
 
 /**
  * The shared selectors a `home-write` command does not take. They resolve a
@@ -115,20 +155,33 @@ export const HOME_WRITE_REFUSED_SELECTORS: readonly string[] = ['project', 'work
 
 /**
  * M11 `m11dserv` — the dispatcher's mode branch, run before the handler. For
- * `home-write` it refuses the shared selectors LOCALLY with `INVALID_ARGS`;
- * nothing is resolved and no server is addressed, whatever the outcome. Every
- * other mode passes through unchanged (its handler owns its own resolution).
+ * `home-write` and (2.1.116) `workspace-delegating` it refuses the shared
+ * selectors LOCALLY with `INVALID_ARGS`; nothing is resolved and no server is
+ * addressed, whatever the outcome. 2.1.116: the global `--wait-server` is
+ * refused the same way by every mode outside `WAIT_SERVER_MODES`. Every other
+ * case passes through unchanged (its handler owns its own resolution).
  */
 export function assertExecutionModeSelectors(
   args: ParsedArgs,
   command: Pick<CliCommandContribution, 'name' | 'executionMode'>,
 ): void {
-  if (command.executionMode !== 'home-write') return;
+  if (args.flags.has('wait-server') && !WAIT_SERVER_MODES.includes(command.executionMode)) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `${command.name}: --wait-server is not accepted — a ${command.executionMode} command addresses no server, so there is nothing to wait for`,
+      'drop --wait-server; it applies to the commands that talk to a running server',
+    );
+  }
+  if (!SELECTOR_FREE_MODES.includes(command.executionMode)) return;
   const offending = HOME_WRITE_REFUSED_SELECTORS.filter((f) => args.flags.has(f));
   if (offending.length === 0) return;
+  const why =
+    command.executionMode === 'home-write'
+      ? 'a home-write command resolves no project, workspace or server; it writes under the home its own flag names'
+      : 'a workspace-delegating command resolves no project or workspace; it finds its server through the home --cwd names';
   throw new CliError(
     'INVALID_ARGS',
-    `${command.name}: ${offending.map((f) => `--${f}`).join(', ')} ${offending.length > 1 ? 'are' : 'is'} not accepted — a home-write command resolves no project, workspace or server; it writes under the home its own flag names`,
+    `${command.name}: ${offending.map((f) => `--${f}`).join(', ')} ${offending.length > 1 ? 'are' : 'is'} not accepted — ${why}`,
     `drop ${offending.map((f) => `--${f}`).join(', ')}; run \`c4s --help\` for the command's own flags`,
   );
 }
@@ -232,6 +285,22 @@ export function validateCommandContributions(
           `${c.name}: mode 'home-write' declares the shared selector flag${selectors.length > 1 ? 's' : ''} ${selectors.map((f) => `--${f}`).join(', ')} — a home-write command names its home with its own flag and takes no --project/--workspace/--server`,
         );
       }
+    }
+    if (c.executionMode === 'workspace-delegating') {
+      const selectors = c.flags.filter((f) => HOME_WRITE_REFUSED_SELECTORS.includes(f));
+      if (selectors.length > 0) {
+        problems.push(
+          `${c.name}: mode 'workspace-delegating' declares the shared selector flag${selectors.length > 1 ? 's' : ''} ${selectors.map((f) => `--${f}`).join(', ')} — a workspace-delegating command names its home with --cwd and takes no --project/--workspace/--server`,
+        );
+      }
+      if (!c.flags.includes('cwd')) {
+        problems.push(
+          `${c.name}: mode 'workspace-delegating' does not declare --cwd — the home directory it names is how the dispatcher finds the server`,
+        );
+      }
+    }
+    if (c.flags.includes('wait-server')) {
+      problems.push(`${c.name}: declares --wait-server — a global flag of the dispatcher, never a command's own`);
     }
     if (c.operation !== undefined) {
       if (!isCatalogOperation(c.operation)) {

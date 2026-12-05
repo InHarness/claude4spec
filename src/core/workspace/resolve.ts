@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   WorkspaceRegistry,
+  canonicalDirPath,
   resolvePluginPackages,
   findProjectByCwd,
   isPathWithin,
@@ -38,7 +39,9 @@ export type WorkspaceResolveErrorCode =
   | 'AMBIGUOUS_PROJECT'
   // 2.1.58 (M11 `m11pjres`, `tcs1yuku`) — `cli` channel only.
   | 'WORKSPACE_NOT_REGISTERED'
-  | 'WORKSPACE_FILE_INVALID';
+  | 'WORKSPACE_FILE_INVALID'
+  // 2.1.116 (`resolveHomeServer`) — a `--cwd` that is no workspace home.
+  | 'INVALID_ARGS';
 
 export class WorkspaceResolveError extends Error {
   constructor(
@@ -279,6 +282,52 @@ function projectNotFound(views: WorkspaceRecord[], from: string, cwd: string): W
     // into a workspace with `c4s convert-to-workspace`.
     'run `npx @inharness-ai/claude4spec` (it registers projects in a workspace), or add the project to a workspace; a project at the root of a repository can be turned into a workspace with `c4s convert-to-workspace`',
   );
+}
+
+/** What a `workspace-delegating` command addresses: the server of one registered home. */
+export interface ResolvedHomeServer {
+  workspaceName: string;
+  /** The home as the registry entry holds it. */
+  home: string;
+  /** The entry's LOCAL address (loopback `:defaultPort`, or a concrete `bindHost`) — never `publicUrl`. */
+  localUrl: string;
+}
+
+/**
+ * 2.1.116 (M11 `e6zl4ble`, `euyb84yv`, variant `workspace-delegating`) — steps
+ * 1–2 of the discovery for a command that names no project: the home directory
+ * comes from `--cwd <home>`, the address from THAT home's entry in the machine
+ * registry, by the same rule as for a workspace resolved from a project. No
+ * project marker, no walk-up, no `--project`/`--workspace`.
+ *
+ * The home is compared canonically (symlinks, the file system's letter case).
+ * A directory carrying a `workspace.json` without an entry is
+ * `WORKSPACE_NOT_REGISTERED`; any other directory is not a home at all, so the
+ * argument is the caller's mistake — `INVALID_ARGS`, as for `trust-export`.
+ */
+export function resolveHomeServer(
+  opts: { cwd: string },
+  registry: WorkspaceRegistry = new WorkspaceRegistry(),
+): ResolvedHomeServer {
+  const self = canonicalDirPath(opts.cwd);
+  const entry = registry
+    .listStoredEntries()
+    .find((w) => w.home !== undefined && canonicalDirPath(w.home) === self);
+  if (!entry) {
+    if (fs.existsSync(path.join(self, WORKSPACE_FILE))) {
+      throw new WorkspaceResolveError(
+        'WORKSPACE_NOT_REGISTERED',
+        `${path.join(self, WORKSPACE_FILE)} describes a workspace this machine has not registered`,
+        `run \`claude4spec\` in the home directory ${self} (\`cd ${self} && npx @inharness-ai/claude4spec\`), then re-run`,
+      );
+    }
+    throw new WorkspaceResolveError(
+      'INVALID_ARGS',
+      `${opts.cwd} is not the home directory of a workspace registered on this machine`,
+      'pass --cwd <home> of a registered workspace home (c4s list-workspaces lists them)',
+    );
+  }
+  return { workspaceName: entry.name, home: entry.home!, localUrl: localServerUrl(entry) };
 }
 
 function resolveInServingWorkspace(
