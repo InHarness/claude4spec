@@ -447,7 +447,8 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     const NEW_PLAN = lines('---', 'title: New', '---', '# New');
 
     /**
-     * A Run shadow `<RUN>/work` (record input `prompt` of this project, so the set E applies): it
+     * A Remote Run shadow `<RUN>/work` (2.1.116: a record whose `task` of this project carries an
+     * artifact of kind `plan` — `entry.md`, untouched here — so the set E applies): it
      * changes the body of `.claude4spec/plans/q.md` (no change of `applied`), adds a plan in the
      * plans root of the workspace project `other` (`apps/other`, in the Run's repository) and changes
      * `src/app.ts` (outside the specification). The workspace home is the repository root.
@@ -467,7 +468,11 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       const tip = await shadow(`${RUN}/work`, base, () => {
         write(
           `.claude4spec/runs/${RUN}/run.json`,
-          JSON.stringify({ runId: RUN, input: { kind: 'prompt', projectId: 'test', prompt: 'do it' }, outcome: 'done' }) + '\n',
+          JSON.stringify({
+            runId: RUN,
+            task: { version: 1, projectId: 'test', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'test', path: 'entry.md' } },
+            outcome: 'done',
+          }) + '\n',
         );
         write('.claude4spec/plans/q.md', Q_TIP);
         write('apps/other/.claude4spec/plans/new.md', NEW_PLAN);

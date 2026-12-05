@@ -288,7 +288,18 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     );
   });
 
-  describe('2.1.100 (M56) — `plan`: the entry plan of the Run, read off the Run record in the shadow tip', () => {
+  /**
+   * 2.1.116 (M55 `j8svkkoq`, dto `remote-run-task`): the `task` of a Remote Run of `projectId`
+   * whose artifact has the kind `kind`, in the project `artifactProjectId` (default: the Run's own).
+   */
+  const taskOf = (projectId: string, kind: string, artifactPath: string, artifactProjectId = projectId): Record<string, unknown> => ({
+    version: 1,
+    projectId,
+    workflow: kind === 'plan' ? 'plan-execution' : 'brief-implementation',
+    artifact: { kind, projectId: artifactProjectId, path: artifactPath },
+  });
+
+  describe('2.1.100 (M56) — `plan`: the entry plan of the Run, read off the `task` of the Run record in the shadow tip (2.1.116)', () => {
     const RUN = 'run-plan-0001';
     /** A `<RUN>/work` shadow whose tip carries `record` (raw text) as the Run's `run.json`; the home is the repo root. */
     const runShadow = async (record: string | null, id = `${RUN}/work`): Promise<string> => {
@@ -304,10 +315,10 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
         },
       ]);
     };
-    const rec = (input: unknown): string => JSON.stringify({ runId: RUN, input, outcome: 'done' }) + '\n';
+    const rec = (task: unknown): string => JSON.stringify({ runId: RUN, task, outcome: 'done' }) + '\n';
 
-    it('[ac:ac-porownanie-cienia-runu-zleconego-z-pl] the comparison of a Run shadow ordered from a plan carries `plan` with the project and path of the record input in the tip — also with no local Run registry row', async () => {
-      await runShadow(rec({ kind: 'plan', projectId: 'other-spec', path: 'feature-x.md' }));
+    it('[ac:ac-porownanie-cienia-runu-zleconego-z-pl] the comparison of a Remote Run shadow ordered on a plan carries `plan` with the project and path of the artifact of the record `task` in the tip — also with no local Run registry row', async () => {
+      await runShadow(rec(taskOf('other-spec', 'plan', 'feature-x.md')));
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
       expect(res.body.plan).toEqual({ projectId: 'other-spec', path: 'feature-x.md' });
@@ -319,47 +330,65 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
 
     it('[ac:ac-porownanie-cienia-runu-zleconego-z-pl] the record is read in the TIP: a record only in the working tree gives no `plan`', async () => {
       await runShadow(null);
-      write(`.claude4spec/runs/${RUN}/run.json`, rec({ kind: 'plan', projectId: 'app-spec', path: 'p.md' }));
+      write(`.claude4spec/runs/${RUN}/run.json`, rec(taskOf('app-spec', 'plan', 'p.md')));
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
       expect(res.body).not.toHaveProperty('plan');
     });
 
-    it('[ac:ac-porownanie-cienia-runu-zleconego-z-pr] the comparison of a Run shadow ordered from a prompt carries no `plan`', async () => {
-      await runShadow(rec({ kind: 'prompt', projectId: 'app-spec', prompt: 'do it' }));
-      const res = await get(`${RUN}/work`);
-      expect(res.status).toBe(200);
-      expect(res.body).not.toHaveProperty('plan');
+    it('[entity:shadow-diff] [section:1kvkuthm] the comparison of a Remote Run shadow whose `task` carries no artifact of kind `plan` of the Run\'s own project carries no `plan` — an artifact of kind `brief`, a task without an artifact, an artifact of another project', async () => {
+      for (const task of [
+        taskOf('app-spec', 'brief', 'b.md'),
+        { version: 1, projectId: 'app-spec', workflow: 'plan-execution', resumeId: 'wf-0001' },
+        taskOf('app-spec', 'plan', 'p.md', 'other-spec'),
+      ]) {
+        await runShadow(rec(task));
+        const res = await get(`${RUN}/work`);
+        expect(res.status).toBe(200);
+        expect(res.body).not.toHaveProperty('plan');
+        await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+      }
     });
 
     it('[ac:ac-porownanie-cienia-runu-ze-sciezka-pla] the comparison of a Run shadow with a plan path containing `/` (or not ending in .md) carries no `plan`', async () => {
-      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'sub/p.md' }));
+      await runShadow(rec(taskOf('app-spec', 'plan', 'sub/p.md')));
       expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
       await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'p.txt' }));
+      await runShadow(rec(taskOf('app-spec', 'plan', 'p.txt')));
       expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
     });
 
     it("[ac:ac-porownanie-cienia-runu-z-projektem-sp] the comparison of a Run shadow with a project outside the workspace carries no `plan`", async () => {
-      await runShadow(rec({ kind: 'plan', projectId: 'foreign-spec', path: 'p.md' }));
+      await runShadow(rec(taskOf('foreign-spec', 'plan', 'p.md')));
       const res = await get(`${RUN}/work`);
       expect(res.status).toBe(200);
       expect(res.body).not.toHaveProperty('plan');
     });
 
-    it('[ac:ac-porownanie-cienia-bez-czytelnego-reko] the comparison of a shadow without a readable Run record in the tip carries no `plan` (missing record, invalid JSON, no home, not a Run shadow)', async () => {
+    it('[ac:ac-porownanie-cienia-bez-czytelnego-reko] the comparison of a shadow without a readable Run record in the tip carries no `plan` (missing record, invalid JSON, 2.1.116 no readable `task`, no home, not a Run shadow)', async () => {
       await runShadow(null);
       expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
       await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
       await runShadow('{not json');
       expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
+      // 2.1.116: the record of a Run before 2.1.116 (an `input`, no `task`) is not read; nor a task of an unknown version.
+      for (const record of [
+        JSON.stringify({ runId: RUN, input: { kind: 'plan', projectId: 'app-spec', path: 'p.md' }, outcome: 'done' }) + '\n',
+        rec({ ...taskOf('app-spec', 'plan', 'p.md'), version: 2 }),
+      ]) {
+        await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
+        await runShadow(record);
+        const res = await get(`${RUN}/work`);
+        expect(res.status).toBe(200);
+        expect(res.body).not.toHaveProperty('plan');
+      }
       // No workspace home → no record path, no `plan`.
       await git(['update-ref', '-d', `refs/runs/${RUN}/work`], dir);
-      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'p.md' }));
+      await runShadow(rec(taskOf('app-spec', 'plan', 'p.md')));
       releaseService.setWorkspaceHome(() => null);
       expect((await get(`${RUN}/work`)).body).not.toHaveProperty('plan');
       // A runId off the runner pattern / an id not of the form `<runId>/work`.
-      await runShadow(rec({ kind: 'plan', projectId: 'app-spec', path: 'p.md' }), 'run-7/work');
+      await runShadow(rec(taskOf('app-spec', 'plan', 'p.md')), 'run-7/work');
       expect((await get('run-7/work')).body).not.toHaveProperty('plan');
     });
 
@@ -377,7 +406,8 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
     const P_BASE = '---\ntitle: P\napplied: false\n---\n# P\n\nThe entry plan.\n';
     const Q_BASE = '---\ntitle: Q\n---\n# Q\n\nThe base body.\n';
     const O_BASE = '---\ntitle: O\n---\n# O (other project)\n';
-    const PLAN_INPUT = { kind: 'plan', projectId: 'app-spec', path: 'p.md' };
+    /** 2.1.116: the `task` of a Remote Run of app-spec on its plan `p.md`. */
+    const PLAN_TASK = taskOf('app-spec', 'plan', 'p.md');
     type ProjectDir = { id: string; name: string; dir: string; projectType?: string };
 
     /**
@@ -415,8 +445,7 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
         },
       ]);
     };
-    const rec = (input: unknown = PLAN_INPUT, handoff?: Record<string, unknown>): string =>
-      JSON.stringify({ runId: RUN, input, outcome: 'done', ...(handoff ? { handoff } : {}) }) + '\n';
+    const rec = (task: unknown = PLAN_TASK): string => JSON.stringify({ runId: RUN, task, outcome: 'done' }) + '\n';
     /** Back to the first commit, with no shadow ref — to grow the next scenario. */
     const restart = async (id = `${RUN}/work`): Promise<void> => {
       await git(['update-ref', '-d', `refs/runs/${id}`], dir);
@@ -557,18 +586,24 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(res.body.planFiles).toEqual([]);
     });
 
-    it('[section:qiujabss] the exemption needs a `<runId>/work` shadow whose own record has an input of kind `plan` or `prompt` — `prompt` exempts, `brief`, no record and a shadow that is not a Run\'s do not', async () => {
+    it('[section:qiujabss] the exemption needs a `<runId>/work` shadow whose own record has a `task` (2.1.116) carrying an artifact of kind `plan` — an entry plan left untouched exempts; `brief`, a task without an artifact, an old `input` record, no record and a shadow that is not a Run\'s do not', async () => {
       const edit = (): void => {
         write('pages/a.md', 'A shadow');
         write('.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
       };
-      await planShadow(rec({ kind: 'prompt', projectId: 'app-spec', prompt: 'do it' }), edit);
+      await planShadow(rec(taskOf('app-spec', 'plan', 'entry.md')), edit);
       let res = await get(`${RUN}/work`);
-      expect(res.body).not.toHaveProperty('plan');
+      expect(res.body.plan).toEqual({ projectId: 'app-spec', path: 'entry.md' });
       expect(res.body.outsideSpecFiles).toEqual([]);
       expect(res.body.planFiles.map((p: { path: string }) => p.path)).toEqual(['.claude4spec/plans/new.md']);
 
-      for (const record of [rec({ kind: 'brief', projectId: 'app-spec', path: 'b.md' }), null, '{not json']) {
+      for (const record of [
+        rec(taskOf('app-spec', 'brief', 'b.md')),
+        rec({ version: 1, projectId: 'app-spec', workflow: 'plan-execution', resumeId: 'wf-0001' }),
+        JSON.stringify({ runId: RUN, input: { kind: 'plan', projectId: 'app-spec', path: 'p.md' }, outcome: 'done' }) + '\n',
+        null,
+        '{not json',
+      ]) {
         await restart();
         await planShadow(record, edit);
         res = await get(`${RUN}/work`);
@@ -584,42 +619,6 @@ describe('M17 shadow diff — GET /api/shadow-diff (2.1.46)', () => {
       expect(res.body.planFiles).toEqual([]);
     });
 
-    it('[ac:ac-rekord-runu-z-polem-planproposals-w-h] [entity:get-api-shadow-diff] a Run record with `planProposals` in its handoff does not change the answer of GET /api/shadow-diff — no `planProposals` field, the same plan files and flags', async () => {
-      const create = { projectId: 'app-spec', kind: 'create', title: 'Export to CSV', content: '# Export\n', reason: 'A new plan.' };
-      const updateQ = { projectId: 'app-spec', kind: 'update', path: 'q.md', title: 'Q', content: '# Q new\n', reason: 'Q needs a step.' };
-      const handoff = (planProposals?: unknown[]): Record<string, unknown> => ({
-        summary: 'Done.',
-        decisions: [],
-        conflicts: [],
-        commits: [],
-        ...(planProposals ? { planProposals } : {}),
-      });
-      const edit = (): void => {
-        write('pages/a.md', 'A shadow');
-        write('.claude4spec/plans/new.md', '---\ntitle: New\n---\n# New\n');
-        write('src/app.ts', 'export {};\n');
-      };
-      const view = (body: ShadowDiffResponse) => ({
-        mode: body.mode,
-        plan: body.plan,
-        planFiles: body.planFiles,
-        outsideSpecFiles: body.outsideSpecFiles,
-        touchesReleases: body.touchesReleases,
-        conflicts: body.conflicts,
-        mergePreview: body.mergePreview,
-        entities: body.entities,
-        pages: ops(body).pages,
-      });
-      await planShadow(rec(PLAN_INPUT, handoff()), edit);
-      const without = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
-      await restart();
-      await planShadow(rec(PLAN_INPUT, handoff([create, updateQ])), edit);
-      const withProposals = (await get(`${RUN}/work`)).body as ShadowDiffResponse;
-      expect(withProposals).not.toHaveProperty('planProposals');
-      expect(view(withProposals)).toEqual(view(without));
-      expect(withProposals.outsideSpecFiles).toEqual(['src/app.ts']);
-      expect(withProposals.planFiles.map((p) => p.path)).toEqual(['.claude4spec/plans/new.md']);
-    });
   });
 
   it('[entity:shadow-diff-response] [section:n8q4uesw] (2.1.110) a plan file of a shadow that is not a Run\'s lies outside the set B and no exemption covers it — it stays in outsideSpecFiles and `planFiles` is empty', async () => {

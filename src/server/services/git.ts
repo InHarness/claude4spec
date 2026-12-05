@@ -906,9 +906,10 @@ export class GitService {
   /**
    * 2.1.110 (M28 `dadc3w49`, `m28l13rt`): the plan admission of the shadow
    * list — does `shadow` (a ref whose diff `merge-base..tip` does not touch
-   * the release-flag roots) still go on the list, because it is a Run shadow
-   * of THIS project with an input of kind `plan` or `prompt` whose diff
-   * touches a plan file the acceptance admits (the entry plan — 2.1.113: its
+   * the release-flag roots) still go on the list, because it is a Remote Run
+   * shadow of THIS project whose `task` (2.1.116, read by M55 `j8svkkoq`)
+   * carries an artifact of kind `plan` and whose diff touches a plan file the
+   * acceptance admits (the entry plan — 2.1.113: its
    * body, `title` or flag, M56 `88o6tt2w` — or a plan of the set E, M56 `qiujabss` / `vtilrlp4`)? The
    * rule and the roots of kind `plans` (read in the registries of the
    * workspace's projects) live with the shadow comparison (M56), so the
@@ -3667,11 +3668,11 @@ export class GitService {
    *   - not an ancestor of HEAD (merge-base === tip — already contained in HEAD);
    *   - `git diff <merge-base> <tip>` touches the release-flag roots, the
    *     `releases` root excluded (`shadowPathspecs`) — 2.1.110: OR the shadow
-   *     is a Run shadow of this project with an input of kind `plan` or
-   *     `prompt` whose diff touches a plan file admitted by the acceptance
-   *     (`shadowPlanAdmission`, wired from M56); a missing or unreadable
-   *     record does not let the shadow in. (The 2.1.106 admission by a record
-   *     carrying plan proposals is gone.)
+   *     is a Remote Run shadow of this project whose `task` (2.1.116, M55
+   *     `j8svkkoq`) carries an artifact of kind `plan` and whose diff touches
+   *     a plan file admitted by the acceptance (`shadowPlanAdmission`, wired
+   *     from M56); a missing record or one without a readable `task` does not
+   *     let the shadow in.
    * No rejection or hiding beyond that; no `current` field. Gate:
    * a detected repository, else `null`. 2.1.116 (M55 `x3t8r0bg`): a project
    * without a `pages` root lists no shadow (`[]`) — the result of a Remote Run

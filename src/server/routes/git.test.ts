@@ -636,14 +636,23 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     svc.setShadowPlanAdmission((s, rootPath) => shadowAdmittedByPlans(svc, s, scope, rootPath));
     return svc;
   }
-  const runRecord = (runId: string, input: unknown, extra: Record<string, unknown> = {}): string =>
-    JSON.stringify({ runId, input, outcome: 'done', ...extra }) + '\n';
+  /** 2.1.116: a Remote Run record carries the order's `task` (dto `remote-run-task`), read by M55 `j8svkkoq`. */
+  const runRecord = (runId: string, task: unknown, extra: Record<string, unknown> = {}): string =>
+    JSON.stringify({ runId, task, outcome: 'done', ...extra }) + '\n';
   const recordPath = (runId: string): string => `.claude4spec/runs/${runId}/run.json`;
-  const PROMPT_APP = { kind: 'prompt', projectId: 'app-spec', prompt: 'Add a plan.' };
+  /** A task of the Remote Run project app-spec whose artifact has the kind `kind`. */
+  const taskOf = (kind: string, artifactPath: string, artifactProjectId = 'app-spec'): Record<string, unknown> => ({
+    version: 1,
+    projectId: 'app-spec',
+    workflow: kind === 'plan' ? 'plan-execution' : 'brief-implementation',
+    artifact: { kind, projectId: artifactProjectId, path: artifactPath },
+  });
+  /** A Remote Run of app-spec on the plan `entry.md`, which the shadows below do not change. */
+  const PLAN_RUN_APP = taskOf('plan', 'entry.md');
 
-  it('[ac:ac-cien-runu-dodajacy-wylacznie-plan-w-i] [entity:get-api-git-shadows] a Run shadow (input `prompt` of app-spec) adding only a plan in another workspace project is on the shadow list of the Run\'s project', async () => {
+  it('[ac:ac-cien-runu-dodajacy-wylacznie-plan-w-i] [entity:get-api-git-shadows] a Remote Run shadow (`task` of app-spec with an artifact of kind `plan`) adding only a plan in another workspace project is on the shadow list of the Run\'s project', async () => {
     await shadow('run-plan-0001/work', first, {
-      [recordPath('run-plan-0001')]: runRecord('run-plan-0001', PROMPT_APP),
+      [recordPath('run-plan-0001')]: runRecord('run-plan-0001', PLAN_RUN_APP),
       'other/.claude4spec/plans/new.md': '---\ntitle: New in other\n---\n# New\n',
     });
     const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
@@ -653,7 +662,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(Object.keys(entry).sort()).toEqual(['id', 'tipCommittedAt', 'tipSha', 'tipSubject']);
     // A plan in the Run's own project's plans root admits it too.
     await shadow('run-plan-0002/work', first, {
-      [recordPath('run-plan-0002')]: runRecord('run-plan-0002', PROMPT_APP),
+      [recordPath('run-plan-0002')]: runRecord('run-plan-0002', PLAN_RUN_APP),
       '.claude4spec/plans/own.md': '---\ntitle: Own\n---\n# Own\n',
     });
     expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual([
@@ -664,7 +673,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
 
   it('[ac:ac-cien-runu-dodajacy-wylacznie-plan-w-i-2] [entity:get-api-git-shadows] a Run shadow adding only a plan in another workspace project is not on the shadow list of the project holding that plan', async () => {
     await shadow('run-plan-0001/work', first, {
-      [recordPath('run-plan-0001')]: runRecord('run-plan-0001', PROMPT_APP),
+      [recordPath('run-plan-0001')]: runRecord('run-plan-0001', PLAN_RUN_APP),
       'other/.claude4spec/plans/new.md': '---\ntitle: New in other\n---\n# New\n',
     });
     const res = await request(appFor(serviceFor('other-spec'))).get('/api/git/shadows');
@@ -674,9 +683,9 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-plan-0001/work']);
   });
 
-  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest-2] [entity:get-api-git-shadows] a Run shadow (input `plan`) whose only change is the entry plan (its flag of execution, 2.1.113 also its body and `title`) is on the shadow list of the Run\'s project; `applied: false` is not admitted', async () => {
+  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest-2] [entity:get-api-git-shadows] a Remote Run shadow (`task` with an artifact of kind `plan`) whose only change is the entry plan (its flag of execution, 2.1.113 also its body and `title`) is on the shadow list of the Run\'s project; `applied: false` is not admitted', async () => {
     const base = await commit({ '.claude4spec/plans/p.md': '---\ntitle: P\napplied: false\n---\n# P\n\nThe entry plan.\n' }, 'the entry plan');
-    const PLAN_APP = { kind: 'plan', projectId: 'app-spec', path: 'p.md' };
+    const PLAN_APP = taskOf('plan', 'p.md');
     await shadow('run-flag-0001/work', base, {
       [recordPath('run-flag-0001')]: runRecord('run-flag-0001', PLAN_APP),
       '.claude4spec/plans/p.md': '---\ntitle: P\napplied: true\n---\n# P\n\nThe entry plan.\n',
@@ -689,7 +698,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     // `applied` stays `true` → `false` is not admitted (the plan starts from `applied: true` on its own base).
     const appliedBase = await commit({ '.claude4spec/plans/q.md': '---\ntitle: Q\napplied: true\n---\n# Q\n' }, 'an applied plan');
     await shadow('run-flag-0003/work', appliedBase, {
-      [recordPath('run-flag-0003')]: runRecord('run-flag-0003', { kind: 'plan', projectId: 'app-spec', path: 'q.md' }),
+      [recordPath('run-flag-0003')]: runRecord('run-flag-0003', taskOf('plan', 'q.md')),
       '.claude4spec/plans/q.md': '---\ntitle: Q\napplied: false\n---\n# Q\n',
     });
     const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
@@ -701,12 +710,12 @@ describe('GET /api/git/shadows (2.1.46)', () => {
 
   it('[ac:ac-wynik-remote-runu-w-projekcie-bez-kor] the result of a Remote Run is on no shadow list of a project without a `pages` root, whatever it changes and whatever its workflow; a project with `pages` lists it', async () => {
     await shadow('run-brief-0002/work', first, {
-      [recordPath('run-brief-0002')]: runRecord('run-brief-0002', { kind: 'brief', projectId: 'app-spec', path: 'b.md' }),
+      [recordPath('run-brief-0002')]: runRecord('run-brief-0002', taskOf('brief', 'b.md')),
       'pages/spec.md': '# spec (by a brief Run)\n',
     });
     await shadow('run-prmt-0002/work', first, {
-      [recordPath('run-prmt-0002')]: runRecord('run-prmt-0002', PROMPT_APP),
-      'pages/spec.md': '# spec (by a prompt Run)\n',
+      [recordPath('run-prmt-0002')]: runRecord('run-prmt-0002', PLAN_RUN_APP),
+      'pages/spec.md': '# spec (by a plan Run)\n',
       '.claude4spec/plans/own.md': '---\ntitle: Own\n---\n# Own\n',
     });
     // A project with `pages`: the rule does not depend on the workflow — 2.1.116 no brief exclusion.
@@ -725,20 +734,25 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     ]);
   });
 
-  it('[entity:get-api-git-shadows] the plan admission holds only for a Run with an input of kind `plan` or `prompt` and a readable own record in the tip, under a workspace home', async () => {
+  it('[entity:get-api-git-shadows] the plan admission holds only for a Remote Run whose `task` carries an artifact of kind `plan` and a readable own record in the tip, under a workspace home', async () => {
     const plan = { 'other/.claude4spec/plans/new.md': '---\ntitle: New\n---\n# New\n' };
-    // An input of kind `brief`: another kind of input, not admitted.
+    // An artifact of kind `brief`: another kind of artifact, not admitted.
     await shadow('run-brief-0001/work', first, {
-      [recordPath('run-brief-0001')]: runRecord('run-brief-0001', { kind: 'brief', projectId: 'app-spec', path: 'b.md' }),
+      [recordPath('run-brief-0001')]: runRecord('run-brief-0001', taskOf('brief', 'b.md')),
+      ...plan,
+    });
+    // A task of another project (the plan lies in app-spec's workspace, the Run is other-spec's).
+    await shadow('run-othr-0001/work', first, {
+      [recordPath('run-othr-0001')]: runRecord('run-othr-0001', { ...taskOf('plan', 'entry.md', 'other-spec'), projectId: 'other-spec' }),
       ...plan,
     });
     // An unreadable record.
     await shadow('run-bad-00001/work', first, { [recordPath('run-bad-00001')]: '{not json', ...plan });
     // A record of another runId is not the shadow's own Run's record.
-    await shadow('run-own-00001/work', first, { [recordPath('run-xyz-00099')]: runRecord('run-xyz-00099', PROMPT_APP), ...plan });
+    await shadow('run-own-00001/work', first, { [recordPath('run-xyz-00099')]: runRecord('run-xyz-00099', PLAN_RUN_APP), ...plan });
     // A deletion of a plan is not admitted.
     const base = await commit({ '.claude4spec/plans/gone.md': '# Gone\n' }, 'a plan to delete');
-    await shadow('run-del-00001/work', base, { [recordPath('run-del-00001')]: runRecord('run-del-00001', PROMPT_APP) });
+    await shadow('run-del-00001/work', base, { [recordPath('run-del-00001')]: runRecord('run-del-00001', PLAN_RUN_APP) });
     await git(['update-ref', 'refs/runs/run-del-00002/work', 'refs/runs/run-del-00001/work'], work);
     {
       const tmp = 'tmp-del';
@@ -753,8 +767,8 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual([]);
-    // A valid prompt Run shadow without a workspace home: its record has no path, so it is not let in.
-    await shadow('run-home-0001/work', first, { [recordPath('run-home-0001')]: runRecord('run-home-0001', PROMPT_APP), ...plan });
+    // A valid plan Run shadow without a workspace home: its record has no path, so it is not let in.
+    await shadow('run-home-0001/work', first, { [recordPath('run-home-0001')]: runRecord('run-home-0001', PLAN_RUN_APP), ...plan });
     expect(ids((await request(appFor(serviceFor('app-spec', { home: null }))).get('/api/git/shadows')).body)).toEqual([]);
     expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-home-0001/work']);
   });
@@ -767,18 +781,23 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(ids(res.body)).toEqual([]);
   });
 
-  it('[entity:get-api-git-shadows] 2.1.110: a Run shadow whose only change is its record directory with plan proposals in the handoff is no longer on the shadow list (the 2.1.106 admission is gone)', async () => {
-    const proposal = { projectId: 'app-spec', kind: 'create', title: 'Export', content: '# Export\n', reason: 'held' };
-    await shadow('run-prop-0001/work', first, {
-      [recordPath('run-prop-0001')]: runRecord('run-prop-0001', PROMPT_APP, {
-        handoff: { summary: 's', decisions: [], conflicts: [], commits: [], planProposals: [proposal] },
-      }),
+  it('[ac:ac-cien-remote-runu-ktorego-jedyna-zmian] [entity:get-api-git-shadows] a Remote Run shadow whose only change is a plan file, with no readable `task` in the record in its tip, is not on the shadow list', async () => {
+    const plan = { 'other/.claude4spec/plans/new.md': '---\ntitle: New\n---\n# New\n' };
+    // The record of a Run before 2.1.116: an `input` of kind `plan` and no `task` — not read any more.
+    await shadow('run-oldr-0001/work', first, {
+      [recordPath('run-oldr-0001')]: JSON.stringify({ runId: 'run-oldr-0001', input: { kind: 'plan', projectId: 'app-spec', path: 'entry.md' }, outcome: 'done' }) + '\n',
+      ...plan,
     });
+    // A task of a version this master does not know.
+    await shadow('run-vers-0001/work', first, { [recordPath('run-vers-0001')]: runRecord('run-vers-0001', { ...PLAN_RUN_APP, version: 2 }), ...plan });
+    // A task that is no object.
+    await shadow('run-arry-0001/work', first, { [recordPath('run-arry-0001')]: runRecord('run-arry-0001', ['plan-execution']), ...plan });
     const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual([]);
-    // Unwired (no plan admission), neither.
-    expect(ids((await request(appFor(service())).get('/api/git/shadows')).body)).toEqual([]);
+    // Control: the same change with a readable `task` is on the list.
+    await shadow('run-good-0001/work', first, { [recordPath('run-good-0001')]: runRecord('run-good-0001', PLAN_RUN_APP), ...plan });
+    expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-good-0001/work']);
   });
 
   it('[entity:get-api-git-shadows] no repository → 200 { shadows: [] }', async () => {

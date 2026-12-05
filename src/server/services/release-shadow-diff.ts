@@ -45,7 +45,7 @@ import { homeRunsDir } from '../workspace/home-workspace.js';
 import { RUN_RECORD_FILE } from '../runs/run-read.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { runIdOfShadow } from '../runs/run-record-proposals.js';
-import { runInputLocator } from '../runs/remote-run-registry.js';
+import { readRemoteRunTask } from '../runs/remote-run-registry.js';
 
 /** Where the comparison looks — resolved by the release service from the root registry. */
 export interface ShadowDiffScope {
@@ -106,7 +106,8 @@ export type ShadowPlanFile = ShadowDiffResponse['planFiles'][number];
  * 2.1.64 (M17 L2 `nemiv2qh`, `rnwev4kg`): the exemption of the record directory
  * of the shadow's OWN Run. A shadow whose id has the form `<runId>/work`, in a
  * workspace with a home directory, may change `<home>/.claude4spec/runs/<runId>/`
- * (both record files) without those paths counting as `outsideSpecFiles`. The
+ * (2.1.116: the directory holds only the record file `run.json`) without those
+ * paths counting as `outsideSpecFiles`. The
  * home's place in the repository is computed by M28 (`workspaceHomePath`,
  * `tmrix8ji`); a home outside the repository has no path a shadow could change.
  * Returns the ABSOLUTE exempted directory under `rootPath`, or `null` when the
@@ -204,27 +205,42 @@ export async function exemptRecordDirs(
 }
 
 /**
- * The entry plan a Run record `text` names — project and path of its `input`
- * by the rule the Run registry rebuilds its row with (M55 `runInputLocator`),
- * only with a plan-screen slug (no `/`, ends in `.md`) and a project of the
- * workspace (M56 `1kvkuthm`); `null` otherwise, also for an unreadable record.
+ * 2.1.116 (M55 `j8svkkoq`): the `task` of a Remote Run record `text`, read by
+ * THE one reading rule (`readRemoteRunTask`) — `null` for a missing record, a
+ * record that is no JSON object, and a record without a readable `task`
+ * (absent, no object, a version this master does not know). Older record
+ * shapes (the `input` of a Run before 2.1.116) are not read.
+ */
+function recordTask(text: string | null): NonNullable<ReturnType<typeof readRemoteRunTask>> | null {
+  if (text === null) return null;
+  try {
+    const record = JSON.parse(text) as unknown;
+    if (record === null || typeof record !== 'object' || Array.isArray(record)) return null;
+    return readRemoteRunTask((record as { task?: unknown }).task);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The entry plan a Remote Run record `text` names (2.1.116, M56 `1kvkuthm`):
+ * the artifact of its `task` (`recordTask`) of kind `plan` in the Remote
+ * Run's project — the plan's project and path are the artifact's — only with
+ * a plan-screen slug (no `/`, ends in `.md`) and a project of the workspace;
+ * `null` otherwise: an artifact of another kind (e.g. `brief`), an artifact of
+ * another project than the Remote Run's, a missing field, an unreadable record.
  */
 function recordPlan(
   text: string | null,
   workspaceProjectIds: ReadonlySet<string>,
 ): { projectId: string; path: string } | null {
-  if (text === null) return null;
-  try {
-    const record = JSON.parse(text) as { input?: unknown } | null;
-    if (!record || typeof record !== 'object') return null;
-    const { projectId, planPath } = runInputLocator(record.input);
-    if (projectId === null || planPath === null) return null;
-    if (planPath.includes('/') || !planPath.endsWith('.md')) return null;
-    if (!workspaceProjectIds.has(projectId)) return null;
-    return { projectId, path: planPath };
-  } catch {
-    return null;
-  }
+  const task = recordTask(text);
+  if (!task || task.artifactKind !== 'plan') return null;
+  const { projectId, artifactProjectId, artifactPath } = task;
+  if (projectId === null || artifactProjectId !== projectId || artifactPath === null) return null;
+  if (artifactPath.includes('/') || !artifactPath.endsWith('.md')) return null;
+  if (!workspaceProjectIds.has(projectId)) return null;
+  return { projectId, path: artifactPath };
 }
 
 /**
@@ -234,10 +250,11 @@ function recordPlan(
  * SHADOW TIP (`<home>/.claude4spec/runs/<runId>/run.json`), never from the
  * local Run registry — so a Run ordered from another installation, whose
  * shadow came in by `git fetch`, gets its plan too, and the same tip always
- * gives the same `plan`. Project and path come from the record's `input` by
- * the rule the Run registry rebuilds its row with (M55 `runInputLocator`).
- * `null` — never an error — when the shadow is not a Run's, the Run started
- * from a prompt, the path has a `/` or does not end in `.md` (no plan-screen
+ * gives the same `plan`. 2.1.116: project and path are those of the artifact
+ * of kind `plan` of the record's `task`, read by the one rule of M55
+ * `j8svkkoq` (`recordPlan`). `null` — never an error — when the shadow is not
+ * a Remote Run's, its artifact has another kind or another project than the
+ * Remote Run's, the path has a `/` or does not end in `.md` (no plan-screen
  * slug), the project is outside the workspace, the workspace has no home (or
  * it lies outside the repository), or the record is missing / unreadable.
  */
@@ -258,7 +275,7 @@ export async function shadowRunPlan(
  * runner's pattern, a workspace home inside the repository. `null` — never an
  * error — otherwise, and for a missing record. Read once by the comparison for
  * `plan`; (2.1.110, M56 `qiujabss`) also the gate of the set E
- * (`runPlanFiles`). The handoff's `planProposals` in it is ignored.
+ * (`runPlanFiles`) and of the plan admission of the shadow list.
  */
 export async function shadowRunRecord(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
@@ -279,8 +296,8 @@ export async function shadowRunRecord(
 /**
  * 2.1.106 (M56 `88o6tt2w`): the entry plan of a Run shadow's CHAIN — the
  * `plan` of the comparison (`shadowRunPlan`, the Run ending the chain) or,
- * when its record carries none (e.g. a `prompt` input), the plan of the
- * nearest ancestor whose record carries one. The chain is the one of
+ * when the `task` of its record carries no artifact of kind `plan`, the plan
+ * of the nearest ancestor whose record carries one. The chain is the one of
  * `exemptRecordDirs` (`cd3mxjn7`): `parentRunId` of the own record, then of
  * each ancestor's record, all read in the shadow's tip; a record without a
  * readable `parentRunId`, or a repeated one, ends it. `null` when no Run of the
@@ -375,7 +392,8 @@ export interface EntryPlanPath {
  * `title` may change, `applied` stays or goes to `true`; `applied: false`, a
  * change of another header key, a deletion and a move stay in
  * `outsideSpecFiles` — the exemption covers the plan's content, not its
- * identity (a Run record and a workflow run file point at the plan by path).
+ * identity (the `task` of a Remote Run record and a workflow run file point
+ * at the plan by path).
  * Another plan file is exempted only by the set E (2.1.110, `runPlanFiles`).
  * `knownPlan` — the chain's entry plan when the caller has already read it
  * (`undefined`: read here).
@@ -411,24 +429,18 @@ export async function entryPlanPaths(
 }
 
 /**
- * The project of the Run whose own record is `text`, when its `input` has the
- * kind `plan` or `prompt` (read as for the entry plan, M56 `1kvkuthm`, by
- * `runInputLocator`): `{ projectId }`, `projectId` `null` when the input names
- * none. `null` for another kind (e.g. `brief`), a missing input and a missing
- * or unreadable record — the gate of the set E.
+ * 2.1.116 (M56 `qiujabss`, M28 `88mvpxhp`): the project of the Remote Run
+ * whose own record is `text`, when its `task` (read by the one rule of M55
+ * `j8svkkoq`, `recordTask`) carries an artifact of kind `plan`:
+ * `{ projectId }` — the task's project, `null` when the task names none.
+ * `null` for an artifact of another kind (e.g. `brief`), a task without an
+ * artifact and a missing or unreadable record — the gate of the set E and of
+ * the plan admission of the shadow list. The workflow is no condition.
  */
-function planOrPromptRun(text: string | null): { projectId: string | null } | null {
-  if (text === null) return null;
-  try {
-    const record = JSON.parse(text) as { input?: unknown } | null;
-    if (!record || typeof record !== 'object') return null;
-    const input = record.input as { kind?: unknown } | null | undefined;
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-    if (input.kind !== 'plan' && input.kind !== 'prompt') return null;
-    return { projectId: runInputLocator(input).projectId };
-  } catch {
-    return null;
-  }
+function planTaskRun(text: string | null): { projectId: string | null } | null {
+  const task = recordTask(text);
+  if (!task || task.artifactKind !== 'plan') return null;
+  return { projectId: task.projectId };
 }
 
 /** The value of `applied` in the parsed header of a plan file — `undefined` without the key (or without a readable header). */
@@ -446,9 +458,9 @@ function planTitle(text: string | null, abs: string): string {
 /**
  * 2.1.110 (M56 `vtilrlp4`, L13 set E): the roots of kind `plans` of the set E
  * of a Run shadow — `[]` unless the shadow id has the form `<runId>/work` and
- * the `input` of the own Run's record in the tip has the kind `plan` or
- * `prompt`; else the roots of `scope.planRoots` of the Run's project (the
- * record's `projectId`) or of another workspace project, whose realpath'd
+ * the `task` of the own Remote Run's record in the tip carries an artifact of
+ * kind `plan` (2.1.116, `planTaskRun`); else the roots of `scope.planRoots` of
+ * the Run's project or of another workspace project, whose realpath'd
  * dir lies in the Run's repository (2.1.111: no `git.enabled` qualifier). Read by `runPlanFiles` and by the strict
  * pending-changes test of the acceptance (`ACCEPT_DIRTY` on a pending path of
  * E colliding with a shadow path, M56 `1v6myis5`).
@@ -459,7 +471,7 @@ export async function runPlanRoots(
   scope: Pick<ShadowDiffScope, 'workspaceHome' | 'planRoots'>,
   repo: GitRepoRoot & { rootPath: string },
 ): Promise<ShadowPlanRoot[]> {
-  const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
+  const run = planTaskRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
   if (!run) return [];
   return scope.planRoots.filter((root) => isPathWithin(repo.rootPath, root.dir));
 }
@@ -477,10 +489,10 @@ export interface RunPlanFile {
  * 2.1.110 (M56 `qiujabss`, `vtilrlp4`; L13 set E, gated behavior (7)): the
  * plan files of a Run shadow exempted from `outsideSpecFiles` by the set E.
  * A changed path is exempted only when every condition holds at once:
- *   - the shadow id has the form `<runId>/work` and the `input` of the own
- *     Run's record in the tip has the kind `plan` or `prompt`
- *     (`shadowRunRecord`, read as for the entry plan; the agent definition is
- *     no condition);
+ *   - the shadow id has the form `<runId>/work` and the `task` of the own
+ *     Remote Run's record in the tip carries an artifact of kind `plan`
+ *     (2.1.116, `planTaskRun`, read as for the entry plan; the workflow is no
+ *     condition);
  *   - the path lies in E: a root of kind `plans` (`scope.planRoots`, by the
  *     KIND) of the Run's project (the record's `projectId`) or of a workspace
  *     project, whose realpath'd dir lies in the Run's repository;
@@ -490,7 +502,7 @@ export interface RunPlanFile {
  *   - the parsed header keeps `applied` equal by meaning on both sides, and
  *     an added file has `applied: false` or no key.
  * A deletion, a move, a change of `applied`, every path outside E and every
- * plan file of a shadow with another input kind (or no readable record) stay
+ * plan file of a shadow with an artifact of another kind (or no readable record) stay
  * in `outsideSpecFiles`. ASSUMPTION:dev-1101 — a plan file is a `.md` file;
  * another file in a plans root is no plan and stays outside. `knownSetE` — the
  * set E already read by the caller (`runPlanRoots`), so it is not read twice.
@@ -547,11 +559,13 @@ export async function runPlanFiles(
  * the release-flag roots, still listed because it carries plan files the
  * acceptance brings in with it (the items of the comparison's `planFiles`,
  * M56 `zafy2bde`)? `true` only when every condition holds at once:
- *   - it is a Run shadow of THIS project: a `<runId>/work` id whose own Run's
- *     record in the tip (`shadowRunRecord`, read as for the entry plan, M56
- *     `1kvkuthm`) has an `input` of kind `plan` or `prompt` with a `projectId`
- *     equal to `scope.projectId` — a `brief` input, a missing or unreadable
- *     record and a Run of another project are no admission, so a shadow whose
+ *   - it is a Remote Run shadow of THIS project: a `<runId>/work` id whose own
+ *     Remote Run's record in the tip (`shadowRunRecord`, read as for the entry
+ *     plan, M56 `1kvkuthm`) has a `task` (2.1.116, read by the one rule of M55
+ *     `j8svkkoq`, `planTaskRun`) carrying an artifact of kind `plan`, with the
+ *     task's project equal to `scope.projectId` — an artifact of another kind,
+ *     a missing or unreadable record (no readable `task`) and a Remote Run of
+ *     another project are no admission, so a shadow whose
  *     only change is a plan lies on the list of the RUN's project, never on
  *     the list of the project holding the plan;
  *   - its diff touches an admitted plan file: the entry plan (2.1.113: its
@@ -559,8 +573,7 @@ export async function runPlanFiles(
  *     (`runPlanFiles`, M56 `qiujabss`) — the roots of kind `plans` from the
  *     registries of the Run's project and of the workspace projects of E
  *     (`scope.planRoots`, M56 `vtilrlp4`).
- * The record directory alone (with or without plan proposals in the handoff)
- * admits nothing. A failed `git diff` → `false`.
+ * The record directory alone admits nothing. A failed `git diff` → `false`.
  */
 export async function shadowAdmittedByPlans(
   git: Pick<GitService, 'diffRefs' | 'workspaceHomePath' | 'showFile'>,
@@ -570,7 +583,7 @@ export async function shadowAdmittedByPlans(
 ): Promise<boolean> {
   if (scope.projectId === null) return false;
   const repo = { detected: true, rootPath } as const;
-  const run = planOrPromptRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
+  const run = planTaskRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
   if (!run || run.projectId !== scope.projectId) return false;
   const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
   if (!shadowFiles || shadowFiles.files.length === 0) return false;
@@ -769,7 +782,7 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   if (!delta) throw gitFailed('the file list of the delta could not be read');
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
-  // The own Run's record in the tip, for `plan`. 2.1.110 (M56): the handoff's `planProposals` is ignored.
+  // The own Remote Run's record in the tip, for `plan` (2.1.116: from its `task`).
   const runRepo = { detected: true, rootPath } as const;
   const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, runRepo, scope.workspaceProjectIds);
   const { outsideSpecFiles, touchesReleases, planFiles } = flags;

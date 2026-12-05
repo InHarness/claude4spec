@@ -3053,9 +3053,13 @@ export function registerCoreOperations(): void {
    * 2.1.110 (record `zachowanie`, M56 `zafy2bde`): the answer carries
    * `planFiles` — the plan files the entry plan's flag exemption and the
    * exemption of a Run shadow's plans (set E) cover, on `merge-base..tip` in
-   * both modes; plan files no exemption covers stay in `outsideSpecFiles`. The
-   * handoff's `planProposals` in the Run record is ignored (the 2.1.106 field
-   * of the answer is gone). The row's fields are unchanged by it.
+   * both modes; plan files no exemption covers stay in `outsideSpecFiles`.
+   * The row's fields are unchanged by it.
+   * 2.1.116 (M28 `88mvpxhp`, M56 `1kvkuthm`): the entry plan (`plan`) and the
+   * gate of the set E come from the `task` of the Remote Run record in the
+   * shadow tip, read by the one rule of M55 `j8svkkoq` — the artifact of kind
+   * `plan` of the Remote Run's project; a record without a readable `task`
+   * gives no `plan`.
    */
   const SHADOW_DIFF_UI_ONLY = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
   registerRow({

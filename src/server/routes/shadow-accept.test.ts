@@ -857,7 +857,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       acceptedShadow: { id: 'run-7/work', tipSha: tip },
       gitSync: { status: 'committed' },
     });
-    // The merge commit (two parents) carries both record files and the page.
+    // The merge commit (two parents) carries the whole record directory and the page.
     const parents = (await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ');
     expect(parents.slice(1)).toEqual([headSha, tip]);
     const tree = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).trim().split('\n');
@@ -1720,17 +1720,25 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     const planFile = (header: string, body = BODY): string => `---\n${header}\n---\n${body}`;
     const HEADER = 'type: plan\ntitle: P\napplied: false';
     const FLIPPED = 'type: plan\ntitle: P\napplied: true';
-    const PLAN_INPUT = { kind: 'plan', projectId: 'app-spec', path: 'p.md' };
-    const PROMPT_INPUT = { kind: 'prompt', projectId: 'app-spec', prompt: 'Do it.' };
+    /** 2.1.116 (dto `remote-run-task`): the task of a Remote Run of `projectId` on the plan `p.md` of that project. */
+    const planTask = (projectId = 'app-spec'): Record<string, unknown> => ({
+      version: 1,
+      projectId,
+      workflow: 'plan-execution',
+      artifact: { kind: 'plan', projectId, path: 'p.md' },
+    });
+    const PLAN_TASK = planTask();
+    /** A readable task without an artifact (a continuation resuming a run) — it carries no entry plan. */
+    const NO_ARTIFACT_TASK = { version: 1, projectId: 'app-spec', workflow: 'plan-execution', resumeId: 'wf-0001' };
 
     /**
-     * One Run: `edit()` + its record (`input`, `parentRunId`) on top of `from`, committed as
+     * One Remote Run: `edit()` + its record (`task`, `parentRunId`) on top of `from`, committed as
      * `run <runId>: done`, ref `refs/runs/<runId>/work`; HEAD comes back to `main`.
      */
     const planRun = async (
       runId: string,
       from: string,
-      input: unknown,
+      task: unknown,
       edit: () => void,
       parentRunId: string | null = null,
     ): Promise<string> => {
@@ -1739,7 +1747,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       edit();
       write(
         `.claude4spec/runs/${runId}/run.json`,
-        JSON.stringify({ runId, input, ...(parentRunId ? { parentRunId } : {}), outcome: 'done' }) + '\n',
+        JSON.stringify({ runId, task, ...(parentRunId ? { parentRunId } : {}), outcome: 'done' }) + '\n',
       );
       const runTip = await commitAll(`run ${runId}: done`);
       await git(['update-ref', `refs/runs/${runId}/work`, runTip], dir);
@@ -1756,9 +1764,9 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       return base;
     };
     /** A Run shadow from the plan base that edits a.md and runs `edit`; sets `tip`. */
-    const runFromBase = async (edit: () => void, input: unknown = PLAN_INPUT, header = HEADER): Promise<void> => {
+    const runFromBase = async (edit: () => void, task: unknown = PLAN_TASK, header = HEADER): Promise<void> => {
       const base = await planBase(header);
-      tip = await planRun(RUN, base, input, () => {
+      tip = await planRun(RUN, base, task, () => {
         write('pages/a.md', '# A\n\nA shadow\n');
         edit();
       });
@@ -1786,7 +1794,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await fileVersions.recordVersion('p.md', 'create', 'user', undefined, artifactSerializers.get('plans'), 'plans');
       const planRows = () => db.prepare(`SELECT id FROM file_version WHERE rootId = 'plans' AND path = 'p.md'`).all();
       const rowsBefore = planRows();
-      tip = await planRun(RUN, base, PLAN_INPUT, () => {
+      tip = await planRun(RUN, base, PLAN_TASK, () => {
         write('pages/a.md', '# A\n\nA shadow\n');
         write(PLAN, planFile(FLIPPED));
       });
@@ -1804,7 +1812,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     });
 
     it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-2] a Run shadow setting `applied: true` in its entry plan whose header in the base has no `applied` key is accepted', async () => {
-      await runFromBase(() => write(PLAN, planFile(FLIPPED)), PLAN_INPUT, 'type: plan\ntitle: P');
+      await runFromBase(() => write(PLAN, planFile(FLIPPED)), PLAN_TASK, 'type: plan\ntitle: P');
       expect(await git(['show', `${headSha}:${PLAN}`], dir)).not.toContain('applied');
       const res = await acceptRun();
       expect(res.status).toBe(201);
@@ -1821,7 +1829,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
 
     it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-7] a Run shadow setting `applied: true` in its entry plan whose body the master changed since the base, away from the header, is accepted — the merge keeps both changes', async () => {
       const base = await planBase();
-      tip = await planRun(RUN, base, PLAN_INPUT, () => write(PLAN, planFile(FLIPPED)));
+      tip = await planRun(RUN, base, PLAN_TASK, () => write(PLAN, planFile(FLIPPED)));
       const masterBody = BODY.replace('Line 8.', 'Line 8, edited on the master.');
       write(PLAN, planFile(HEADER, masterBody));
       headSha = await commitAll('master edits the plan body');
@@ -1830,10 +1838,10 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(await git(['show', `HEAD:${PLAN}`], dir)).toBe(planFile(FLIPPED, masterBody));
     });
 
-    it('[ac:ac-cien-kontynuacji-z-wejsciem-prompt-us] the shadow of a continuation Run with a `prompt` input setting `applied: true` in the entry plan of its ancestor Run is accepted — the entry plan comes from the nearest ancestor carrying one', async () => {
+    it('[section:88o6tt2w] the shadow of a continuation Remote Run whose `task` carries no artifact of kind `plan`, setting `applied: true` in the entry plan of its ancestor, is accepted — the entry plan comes from the nearest ancestor carrying one', async () => {
       const base = await planBase();
-      const parentTip = await planRun(RUN, base, PLAN_INPUT, () => write('pages/a.md', '# A\n\nA parent\n'));
-      tip = await planRun(RUN_B, parentTip, PROMPT_INPUT, () => write(PLAN, planFile(FLIPPED)), RUN);
+      const parentTip = await planRun(RUN, base, PLAN_TASK, () => write('pages/a.md', '# A\n\nA parent\n'));
+      tip = await planRun(RUN_B, parentTip, NO_ARTIFACT_TASK, () => write(PLAN, planFile(FLIPPED)), RUN);
       const res = await acceptRun(RUN_B);
       expect(res.status).toBe(201);
       expect(res.body).toMatchObject({ acceptedShadow: { id: `${RUN_B}/work`, tipSha: tip } });
@@ -1842,11 +1850,11 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
 
     it('[ac:ac-drugi-z-dwoch-cieni-ustawiajacych-app] the second of two Run shadows setting `applied: true` in the same entry plan is accepted after the first one', async () => {
       const base = await planBase();
-      const tipA = await planRun(RUN, base, PLAN_INPUT, () => {
+      const tipA = await planRun(RUN, base, PLAN_TASK, () => {
         write('pages/a.md', '# A\n\nA by run A\n');
         write(PLAN, planFile(FLIPPED));
       });
-      const tipB = await planRun(RUN_B, base, PLAN_INPUT, () => {
+      const tipB = await planRun(RUN_B, base, PLAN_TASK, () => {
         write('pages/b.md', '# B\n\nB by run B\n');
         write(PLAN, planFile(FLIPPED));
       });
@@ -1872,7 +1880,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
 
     it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-8] a Run shadow setting `applied: true` in its entry plan which the master deleted since the base → 409 ACCEPT_CONFLICTS — the flag is exempted, the trial merge conflicts', async () => {
       const base = await planBase();
-      tip = await planRun(RUN, base, PLAN_INPUT, () => write(PLAN, planFile(FLIPPED)));
+      tip = await planRun(RUN, base, PLAN_TASK, () => write(PLAN, planFile(FLIPPED)));
       fs.rmSync(path.join(dir, PLAN));
       headSha = await commitAll('master deletes the plan');
       const before = await repoState();
@@ -1897,7 +1905,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     });
 
     it('[ac:ac-cien-ustawiajacy-applied-false-w-plan] a Run shadow setting `applied: false` in its entry plan → 409 ACCEPT_OUTSIDE_SPEC', async () => {
-      await runFromBase(() => write(PLAN, planFile(HEADER)), PLAN_INPUT, FLIPPED);
+      await runFromBase(() => write(PLAN, planFile(HEADER)), PLAN_TASK, FLIPPED);
       await expectOutside([PLAN]);
     });
 
@@ -1924,7 +1932,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await fileVersions.recordVersion('p.md', 'create', 'user', undefined, artifactSerializers.get('plans'), 'plans');
       const planRows = () => db.prepare(`SELECT id FROM file_version WHERE rootId = 'plans' AND path = 'p.md'`).all();
       const rowsBefore = planRows();
-      tip = await planRun(RUN, base, PLAN_INPUT, () => {
+      tip = await planRun(RUN, base, PLAN_TASK, () => {
         write('pages/a.md', '# A\n\nA shadow\n');
         write(PLAN, planFile(HEADER, BODY.replace('Line 2.', 'Line 2, rewritten by the Run.')));
       });
@@ -1939,7 +1947,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await fileVersions.recordVersion('p.md', 'create', 'user', undefined, artifactSerializers.get('plans'), 'plans');
       const planRows = () => db.prepare(`SELECT id FROM file_version WHERE rootId = 'plans' AND path = 'p.md'`).all();
       const rowsBefore = planRows();
-      tip = await planRun(RUN, base, PLAN_INPUT, () => {
+      tip = await planRun(RUN, base, PLAN_TASK, () => {
         write('pages/a.md', '# A\n\nA shadow\n');
         write(PLAN, planFile('type: plan\ntitle: P renamed\napplied: false'));
       });
@@ -1966,7 +1974,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       write(RUN_FILE, JSON.stringify({ id: 'wf-0001', workflow: 'plan-execution', steps: [], done: true }) + '\n');
       write(
         `.claude4spec/runs/${RUN}/run.json`,
-        JSON.stringify({ runId: RUN, input: PLAN_INPUT, outcome: 'done' }) + '\n',
+        JSON.stringify({ runId: RUN, task: PLAN_TASK, outcome: 'done' }) + '\n',
       );
       tip = await commitAll(`run ${RUN}: done`);
       await git(['update-ref', `refs/runs/${RUN}/work`, tip], dir);
@@ -2027,8 +2035,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await expectOutside([`other/${PLANS}/new.md`]);
     });
 
-    it('[section:qiujabss] a Run shadow changing `applied` of a plan other than its entry plan stays outside the specification — also with a `prompt` input whose chain carries no entry plan', async () => {
-      await runFromBase(() => write(PLAN, planFile(FLIPPED)), PROMPT_INPUT);
+    it('[section:qiujabss] a Run shadow changing `applied` of a plan other than its entry plan stays outside the specification — also with a `task` without an artifact, whose chain carries no entry plan', async () => {
+      await runFromBase(() => write(PLAN, planFile(FLIPPED)), NO_ARTIFACT_TASK);
       await expectOutside([PLAN]);
     });
 
@@ -2200,7 +2208,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     });
 
     it('[entity:accept-shadow] [section:88o6tt2w] the exemption needs the CURRENT project: the same flag change of an entry plan of another project of the workspace is ACCEPT_OUTSIDE_SPEC', async () => {
-      await runFromBase(() => write(PLAN, planFile(FLIPPED)), { kind: 'plan', projectId: 'other-spec', path: 'p.md' });
+      await runFromBase(() => write(PLAN, planFile(FLIPPED)), planTask('other-spec'));
       await expectOutside([PLAN]);
     });
   });
