@@ -29,7 +29,6 @@ import {
 import { manifest } from '../src/manifest.js';
 import { acEntity } from '../src/entity/ac/index.js';
 import { acData, acSlugPattern } from '../src/entity/ac/schema.js';
-import { AcAnalysisService } from '../src/entity/ac/backend/analysis.service.js';
 
 type Field = Record<string, unknown> & {
   type: string;
@@ -135,26 +134,6 @@ describe('ac envelope — on a real host', () => {
     expect(long.body.data.slug.length).toBeLessThanOrEqual(40);
   });
 
-  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-3] the envelope brings backend.service, the AcAnalysisService domain helper, registered for ac', () => {
-    expect(typeof acEntity.backend?.service).toBe('function');
-    const service = t.host.getEntityService('ac');
-    expect(service).toBeInstanceOf(AcAnalysisService);
-    expect(typeof (service as unknown as AcAnalysisService).analyze).toBe('function');
-    // A domain helper, not a second write door.
-    for (const verb of ['create', 'update', 'delete', 'upsert']) {
-      expect((service as unknown as Record<string, unknown>)[verb]).toBeUndefined();
-    }
-  });
-
-  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-4] the envelope brings the ac-tools server with the analyze_ac_against_entities tool', async () => {
-    expect(typeof acEntity.backend?.mcpServer).toBe('function');
-    expect(t.host.buildMcpServers().map((s) => s.name)).toContain('ac-tools');
-    expect(t.host.listTypeTools('ac').map((tool) => tool.name)).toEqual(['analyze_ac_against_entities']);
-    const listed = await request(t.app).get(`${t.baseUrl}/entities/ac/tools`);
-    expect(listed.status).toBe(200);
-    expect(JSON.stringify(listed.body)).toContain('analyze_ac_against_entities');
-  });
-
   it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-7] the count predicate reaches the host: the entity count of ac includes active criteria only', async () => {
     const a = await post({ title: 'Active one' });
     const d = await post({ title: 'Deprecated one', status: 'deprecated' });
@@ -166,8 +145,8 @@ describe('ac envelope — on a real host', () => {
   });
 
   it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-8] the host generates CRUD for ac: create, get, list, update and delete answer with no CRUD code in the envelope', async () => {
-    // No CRUD in the envelope: no router, no CRUD schemas.
-    expect(acEntity.backend?.routes).toBeUndefined();
+    // No CRUD in the envelope: no backend at all (2.1.119), no CRUD schemas.
+    expect(acEntity).not.toHaveProperty('backend');
     for (const key of HAND_WRITTEN_CRUD) expect(acEntity).not.toHaveProperty(key);
 
     const created = await post({ title: 'CRUD works' });
@@ -183,6 +162,22 @@ describe('ac envelope — on a real host', () => {
     expect(deleted.status).toBe(200);
     expect(deleted.body.deleted).toBe(true);
     expect((await request(t.app).get(`${t.baseUrl}/acs/${slug}`)).status).toBe(404);
+  });
+
+  it('[ac:ac-describe-entity-type-ac-nie-zwraca-cu] ac declares no type-specific operation: no custom tools line for describe_entity_type, no tools on the REST proxy', async () => {
+    // `describe_entity_type` renders `customToolsLine` from this very slot.
+    expect(acEntity.systemPrompt).not.toHaveProperty('mcpToolsLine');
+    expect(t.host.getEntity('ac')?.systemPrompt).not.toHaveProperty('mcpToolsLine');
+    expect(t.host.listTypeTools('ac')).toEqual([]);
+    expect(t.host.buildMcpServers().map((s) => s.name)).not.toContain('ac-tools');
+
+    const listed = await request(t.app).get(`${t.baseUrl}/entities/ac/tools`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.tools).toEqual([]);
+    const proxied = await request(t.app)
+      .post(`${t.baseUrl}/entities/ac/tools/analyze_ac_against_entities`)
+      .send({});
+    expect(proxied.status).toBe(404);
   });
 
   it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-15] the host generates the projection of ac from data.schema, with no projection code in the envelope', async () => {
@@ -264,7 +259,7 @@ describe('ac envelope — deactivated through config.entities', () => {
   });
   afterEach(() => t.cleanup());
 
-  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-9] deactivating ac withdraws the type contributions of its envelope: schema, CRUD routes, service, ac-tools, system prompt, count', async () => {
+  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-9] deactivating ac withdraws the type contributions of its envelope: schema, CRUD routes, system prompt, count', async () => {
     // ASSUMPTION:dev-0004 — the package-axis contributions (`/ac` command,
     // `ac-audit` subagent) stay by M13 m13plset; everything the TYPE brings goes.
     expect(t.host.getAvailable('ac')).not.toBeNull();
@@ -275,11 +270,6 @@ describe('ac envelope — deactivated through config.entities', () => {
     // CRUD routes are not mounted.
     expect((await request(t.app).get(`${t.baseUrl}/acs`)).status).toBe(404);
     expect((await request(t.app).post(`${t.baseUrl}/acs`).send({ title: 'No' })).status).toBe(404);
-
-    // The domain service and the ac-tools server are gone.
-    expect(t.host.getEntityService('ac')).toBeNull();
-    expect(t.host.listTypeTools('ac')).toEqual([]);
-    expect(t.host.buildMcpServers().map((s) => s.name)).not.toContain('ac-tools');
 
     // No count entry, no system-prompt contribution.
     const counts = await request(t.app).get(`${t.baseUrl}/entities/counts`);
@@ -293,6 +283,5 @@ describe('ac envelope — deactivated through config.entities', () => {
       currentPageBody: null,
     } as never);
     expect(prompt).not.toContain(acEntity.systemPrompt?.narrativeBlock ?? '<none>');
-    expect(prompt).not.toContain('analyze_ac_against_entities');
   });
 });

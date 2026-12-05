@@ -208,7 +208,7 @@ export interface MountContext {
   host: ProjectPluginHost;
   /**
    * 0.2.24 — the M39 read core, for a plugin that needs to READ an entity of
-   * some OTHER type (`ac-tools`' semantic audit reads what each AC verifies).
+   * some OTHER type.
    *
    * A thunk, because `mountBackend` runs before the context assembles its core:
    * the core is built over the plugin registry, which is what mounting fills.
@@ -273,7 +273,7 @@ export interface MountContext {
    * 0.2.79 — the execution scope of an LLM turn, already resolved by the host.
    *
    * An envelope may run an adapter turn itself (`c4s-plugin-ac`'s semantic
-   * audit does), but it must not resolve the SCOPE of one: that reads the
+   * audit did until 2.1.119), but it must not resolve the SCOPE of one: that reads the
    * project's `config.json` and `.claude/settings.json`, and a plugin
    * reproducing it would drift from the chat turn the moment either changed.
    * Worse, a plugin that simply omitted it would run unscoped — the library's
@@ -286,7 +286,7 @@ export interface MountContext {
    * exactly as it does for the chat turn.
    */
   agentScope(opts?: { planMode?: boolean }): AgentTurnScope;
-  /** Project root — needed by plugins that run an LLM adapter (e.g. ac-tools analyze). */
+  /** Project root — needed by plugins that run an LLM adapter. */
   cwd: string;
   /**
    * 0.2.8 (A19): the project's effective page roots. Plugins that run an LLM adapter need

@@ -139,7 +139,6 @@ function escapes(pkg: string, files: string[]): string[] {
  * its package, and an entry that stops leaving it must be dropped from here.
  */
 const HOST_SOURCE_IMPORTS_PENDING = new Set([
-  'plugins/c4s-plugin-ac/test/ac-analysis.test.ts',
   'plugins/c4s-plugin-ac/test/ac-audit.test.ts',
   'plugins/c4s-plugin-ac/test/frontend/ac-detail-and-list.render.test.ts',
   'plugins/c4s-plugin-ac/test/projection-golden.test.ts',

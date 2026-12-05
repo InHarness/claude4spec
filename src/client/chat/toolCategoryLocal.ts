@@ -14,7 +14,7 @@ export function localToolCategory(toolName: string | undefined): LocalToolCatego
   if (typeof toolName !== 'string' || toolName === '') return 'other';
   // M13: CRUD for every entity type is now one generic server, parametrized by
   // `input.type` — replaces the old per-type mcp-endpoint/mcp-dto/mcp-database
-  // categories. Surviving custom servers (endpoint-tools, ac-tools,
+  // categories. Surviving custom servers (endpoint-tools,
   // diagram-tools — non-CRUD tools only) fall through to the generic 'other'
   // bucket, same as before.
   if (toolName.startsWith('mcp__entity-tools__')) return 'mcp-entity';

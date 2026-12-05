@@ -17,9 +17,8 @@ export const acSystemPrompt: SystemPromptContribution = {
    * wants the rest asks for it: `filters: { status: ['active','deprecated'] }`.
    */
   defaultPredicate: { field: 'status', in: ['active'] },
-  // M13: CRUD moved to the generic entity-tools server (composed by the host);
-  // this line now covers ONLY ac's custom semantic-audit tool.
-  mcpToolsLine: 'ac-tools: analyze_ac_against_entities',
+  // 2.1.119 — no `mcpToolsLine`: CRUD is the host's generic entity-tools server,
+  // and the type has no tools of its own since the semantic audit was retired.
   /**
    * 0.2.50 — the tagging convention (`mNN` / `mNN-edge` / `entity-{type}` / `lN`)
    * used to ride here, on the argument that an agent which has to read a page to

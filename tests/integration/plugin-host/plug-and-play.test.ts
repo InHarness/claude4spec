@@ -246,7 +246,9 @@ describe('item 63 — a type that declares only its data is a first-class type',
       // "the host invents a server per type".
       expect(names).not.toContain('sprocket-tools');
       // ...and the ones that DID declare one still have theirs.
-      expect(names).toContain('ac-tools');
+      expect(names).toContain('endpoint-tools');
+      // 2.1.119 — `ac` no longer declares a backend, so it has no server either.
+      expect(names).not.toContain('ac-tools');
     } finally {
       t.cleanup();
     }

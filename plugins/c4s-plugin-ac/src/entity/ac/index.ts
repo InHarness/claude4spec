@@ -1,4 +1,4 @@
-import type { EntityContribution, MountContext } from '@c4s/plugin-runtime';
+import type { EntityContribution } from '@c4s/plugin-runtime';
 import {
   AC_LABEL,
   AC_LABEL_PLURAL,
@@ -8,9 +8,6 @@ import {
 import { acSerialization } from './serializer.js';
 import { acSystemPrompt } from './system-prompt.js';
 import { acData, acSlugPattern } from './schema.js';
-import { createAcToolsServer } from './backend/mcp.js';
-import { AcAnalysisService } from './backend/analysis.service.js';
-import type { AcMountContext } from '../../host-kit/host-types.js';
 
 /**
  * The `ac` contribution.
@@ -22,11 +19,12 @@ import type { AcMountContext } from '../../host-kit/host-types.js';
  * became `systemPrompt.defaultPredicate`, which applies to every transport at
  * once rather than to one service's list method.
  *
- * The server stays ONE-TOOL. `find_ac_conflicts` was considered and rejected:
- * AC↔AC comparison is quadratic and the narrowing that makes it affordable is a
- * judgement, not a filter over a schema field. That gap is closed by the
- * `ac-audit` subagent this envelope also contributes — which is precisely why
- * the two ship as one unit.
+ * 2.1.119 — no `backend` either. The LLM semantic audit (`AcAnalysisService`
+ * on `backend.service`, the `ac-tools` MCP server with its one tool
+ * `analyze_ac_against_entities` on `backend.mcpServer`) is retired: the type
+ * has only the host-generated CRUD and no type-specific operations. Judging
+ * criteria is the `ac-audit` subagent's, which this envelope also contributes —
+ * which is precisely why the two ship as one unit.
  *
  * No `dependsOn`. `verifies[].slug` carries `ref: '$type'`, a POLYMORPHIC ref
  * whose target type is whatever the sibling `type` field says, so there is no
@@ -58,27 +56,4 @@ export const acEntity: EntityContribution = {
   pathPrefix: AC_PATH_PREFIX,
   ...acSerialization,
   systemPrompt: acSystemPrompt,
-  backend: {
-    /**
-     * 2.1.118 (`ac-ac-koperta-wnosi-pelen-vertical-slice-3`) — the type's DOMAIN
-     * helper, on the slot the Host API keeps for exactly that: the LLM audit
-     * `AcAnalysisService`, built once per `ProjectContext`, registered under
-     * `getEntityService('ac')`, and handed to `mcpServer` below. It holds no
-     * write door — CRUD stays the host's.
-     */
-    service: (ctx: MountContext) => new AcAnalysisService(ctx as unknown as AcMountContext),
-    /**
-     * The context is passed WHOLE, narrowed only by the local type.
-     *
-     * `AcMountContext` names the four read operations, the registry view, the
-     * project root and `agentScope` — and deliberately omits `reader` and
-     * `discovery`, which the real `MountContext` still carries. Reaching for
-     * either from this package is a compile error rather than a review comment.
-     */
-    mcpServer: (service: unknown, ctx: MountContext) =>
-      createAcToolsServer(
-        ctx as unknown as AcMountContext,
-        service instanceof AcAnalysisService ? service : undefined,
-      ),
-  },
 };

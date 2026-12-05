@@ -169,7 +169,7 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     // guard is a property of the profile, so no channel can route around it.
     // 2.1.78 (M44) — `read` here also admits the tools of base-layer plugin
     // servers DECLARED `operationClass: 'read'` (`get_range`, `get_overview`,
-    // `analyze_ac_against_entities`, `audit_ui_kit_components`), in every
+    // `audit_ui_kit_components`), in every
     // channel; undeclared and project-local plugin tools are `write`.
     operationClasses: new Set<OperationClass>(['read', 'plan']),
     requiresExplicitBriefTarget: false,

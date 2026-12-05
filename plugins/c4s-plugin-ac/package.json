@@ -31,7 +31,6 @@
   },
   "peerDependencies": {
     "@c4s/plugin-runtime": "*",
-    "@inharness-ai/agent-adapters": "*",
     "@tanstack/react-query": "^5.0.0",
     "@tanstack/react-router": "^1.0.0",
     "@tiptap/core": "^2.0.0",
@@ -43,9 +42,6 @@
   },
   "peerDependenciesMeta": {
     "@c4s/plugin-runtime": {
-      "optional": true
-    },
-    "@inharness-ai/agent-adapters": {
       "optional": true
     },
     "@tanstack/react-query": {

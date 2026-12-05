@@ -78,7 +78,6 @@ const ENVELOPE_CLASSES: Record<string, 'read' | 'write'> = {
   set_range: 'write',
   link_dto: 'write',
   unlink_dto: 'write',
-  analyze_ac_against_entities: 'read',
   audit_ui_kit_components: 'read',
 };
 

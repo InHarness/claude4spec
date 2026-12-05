@@ -86,7 +86,7 @@ export const acFixtureSlugPattern: SlugPattern = [
 export const acFixtureSystemPrompt = {
   roleNoun: 'Acceptance criteria',
   defaultPredicate: { field: 'status', in: ['active'] },
-  mcpToolsLine: 'ac-tools: analyze_ac_against_entities',
+  // 2.1.119 — no `mcpToolsLine`: the type has only the host's generic CRUD.
 } as const;
 
 export const acFixtureModule = {

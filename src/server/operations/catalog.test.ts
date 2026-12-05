@@ -673,8 +673,8 @@ describe('the profile gate', () => {
   });
 
   it('derives plugin server names the same way the host mounts them', () => {
-    expect([...pluginServerNamesFor(['spreadsheet', 'ac'])].sort()).toEqual([
-      'ac-tools',
+    expect([...pluginServerNamesFor(['spreadsheet', 'endpoint'])].sort()).toEqual([
+      'endpoint-tools',
       'spreadsheet-tools',
     ]);
   });
@@ -1867,7 +1867,8 @@ describe("the catalogue against the window's 80 records", () => {
     'release-tools': ['src/server/mcp/release-tools/index.ts'],
     'endpoint-tools': ['plugins/c4s-plugin-api-contracts/src/entity/endpoint/backend/mcp.ts'],
     'spreadsheet-tools': ['plugins/c4s-plugin-spreadsheets/src/entity/spreadsheet/mcp.ts'],
-    'ac-tools': ['plugins/c4s-plugin-ac/src/entity/ac/backend/mcp.ts'],
+    // 2.1.119 — no `ac-tools`: `c4s-plugin-ac` declares no backend, so the type
+    // has only the host's generic CRUD and no server of its own.
     // The server and tool names are constants in the package's `identity.ts`
     // (`UI_KIT_TOOLS_SERVER`, `UI_KIT_AUDIT_TOOL`), which `mcp.ts` registers by name.
     'ui-kit-component-tools': [
@@ -1878,7 +1879,7 @@ describe("the catalogue against the window's 80 records", () => {
   /** The plugin `${type}-tools` servers whose tools the record-less plugin rows name. */
   // 2.1.63 — no `diagram-tools`: it ships in the prebuilt `diagrams` envelope,
   // and the host catalog declares none of its tools.
-  const PLUGIN_TYPE_SERVERS = ['endpoint-tools', 'spreadsheet-tools', 'ac-tools', 'ui-kit-component-tools'];
+  const PLUGIN_TYPE_SERVERS = ['endpoint-tools', 'spreadsheet-tools', 'ui-kit-component-tools'];
   const sourceOf = (server: string): string | undefined => {
     const files = SERVER_SOURCES[server];
     return files?.map((f) => fs.readFileSync(path.join(repoRoot, f), 'utf-8')).join('\n');

@@ -12,11 +12,11 @@ import type { SessionConfigSnapshot } from './session-config.js';
 /**
  * 0.2.8 (A19): the ONE place that composes an agent turn's filesystem scope from
  * config. Every `adapter.execute` call site in the server goes through here — the chat
- * turn (`routes/agent-turn.ts`) and the AC analysis turn, which since 0.2.79 runs
- * from the `c4s-plugin-ac` envelope and reaches this module through
- * `MountContext.agentScope` — so the implicit artifact deny-set can never
- * again be present on one path and absent on the other, and cannot be dropped by
- * an envelope re-deriving the scope for itself.
+ * turn (`routes/agent-turn.ts`), and any envelope that runs a turn of its own reaches
+ * it through `MountContext.agentScope` (2.1.119: the AC analysis turn of
+ * `c4s-plugin-ac`, the one such caller, is retired) — so the implicit artifact
+ * deny-set can never be present on one path and absent on another, and cannot be
+ * dropped by an envelope re-deriving the scope for itself.
  *
  * Config is read **per call** (`readConfig` is a pure disk read, no cache), so editing
  * `.claude4spec/config.json` takes effect on the next NEW thread without a process

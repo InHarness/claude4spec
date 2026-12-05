@@ -2490,9 +2490,9 @@ export function registerCoreOperations(): void {
    */
 
   /**
-   * 2.1.78 (M44, M13 `sxzegart`) — no rows for `spreadsheet`'s eight operations,
-   * `ac`'s `analyze_ac_against_entities` or `ui-kit-component`'s
-   * `audit_ui_kit_components`. Their class comes from the plugin's own
+   * 2.1.78 (M44, M13 `sxzegart`) — no rows for `spreadsheet`'s eight operations
+   * or `ui-kit-component`'s `audit_ui_kit_components` (2.1.119: `ac` has no
+   * type-specific operation left at all). Their class comes from the plugin's own
    * declaration (`mcpTool(..., operationClass)`), which the profile gate reads
    * off the mounted server — not from this catalog. The rows existed only to
    * classify those tools for the gate; the window carries no `spec-operation`

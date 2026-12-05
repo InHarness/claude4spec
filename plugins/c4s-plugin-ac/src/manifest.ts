@@ -20,7 +20,7 @@ import { acCommands } from './capabilities/commands.js';
  * carried `'^1.0.0'` right up to the move. The loader's version gate `continue`s
  * BEFORE `registerPlugin`, so a stale range does not fail loudly — the type is
  * simply NOT THERE: no sidebar tab, no `/acs` routes, no serializer, no
- * `ac-tools` MCP server, no `ac-audit`, and a `PLUGIN_HOST_API_MISMATCH` line in
+ * `ac-audit`, and a `PLUGIN_HOST_API_MISMATCH` line in
  * the log as the only evidence, while the entity files sit on disk with nothing
  * able to read them. `core/plugin-host/register-builtins.ts` records this happening once already, to
  * `database-table`, and it went unnoticed for two releases.
@@ -33,27 +33,26 @@ import { acCommands } from './capabilities/commands.js';
  *    collection with its `ref` / `onMissing` / `onDelete` flags — and the L9
  *    serialization contract derived from it;
  * 3. the renderer and detail-panel slot signatures;
- * 4. the `backend.mcpServer` slot, the `McpServerFactory` facade type, and the
- *    `createMcpServer` / `mcpTool` builder signatures;
- * 5. the read-core operations bound through `MountContext` — this envelope reads
- *    the entities `verifies[]` aims at with them, and gets back a SERIALIZED
- *    RECORD, never a raw projection row.
  *
- * NOT covered, and changeable without a bump: `AcAnalysisService` and the shape
- * of its verdict, the scope of `ac-audit`'s work, the text of the system-prompt
- * block, and the layout of the list screen and detail panel.
+ * 2.1.119 — the envelope declares no `backend`: the `backend.service` /
+ * `backend.mcpServer` slots and the read-core operations of `MountContext` are
+ * no longer part of what it occupies (the semantic audit and its `ac-tools`
+ * MCP server are retired).
+ *
+ * NOT covered, and changeable without a bump: the scope of `ac-audit`'s work,
+ * the text of the system-prompt block, and the layout of the list screen and
+ * detail panel.
  *
  * Unregistration is the HOST's: `registry.unregisterPlugin(name)` fans out over
  * `contributedTypes[]`, and because every consumer reads by PULL, the ELEMENTS
  * sidebar entry, the slash command, the system-prompt contribution (`roleNoun` /
  * `narrativeBlock`) and `subagentsFor()`'s view of `ac-audit` all go with it. The
- * routes and the MCP server factory come down separately, on the
- * `ProjectContext` rebuild.
+ * generated routes come down separately, on the `ProjectContext` rebuild.
  *
  * So this envelope declares NO `onUnregister`, matching the other five. The slot
  * exists for a plugin's OWN resources — a timer, a watcher, an open connection,
  * allocatable only in an imperative `backend.mount` — and this package holds
- * none: its one imperative act is constructing an MCP server the rebuild owns.
+ * none, and since 2.1.119 performs no imperative act at all.
  * Unwiring the type here would duplicate the host's work.
  *
  * That teardown is per-ENVELOPE, which is the registration axis. It is not the
