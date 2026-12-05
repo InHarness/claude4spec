@@ -1504,8 +1504,6 @@ async function buildInner(
   // 2.1.110 (M28 dadc3w49 → M56): the shadow list admits a plan/prompt Run shadow of this project by
   // the plan files the acceptance admits — the rule and the plans roots are the comparison's.
   gitService.setShadowPlanAdmission((shadow, rootPath) => releaseService.shadowListAdmitsByPlans(shadow, rootPath));
-  // 2.1.111 (M55): the result of a Run implementing a brief is on no project's shadow list.
-  gitService.setShadowListExclusion((shadow, rootPath) => releaseService.shadowListExcludesBriefRun(shadow, rootPath));
   // 2.1.100 (M56 → M31): the workspace's projects — where a shadow's entry `plan` may lie.
   releaseService.setWorkspaceProjects(() =>
     listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),
@@ -2778,7 +2776,8 @@ async function buildInner(
     readExposedSkill,
     // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
-    runProject: { projectId, git: gitService },
+    // 2.1.116 (M55 `x3t8r0bg`): without `pages` the project lists no Remote Run's result.
+    runProject: { projectId, git: gitService, hasPages },
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
     ...(hasBriefs

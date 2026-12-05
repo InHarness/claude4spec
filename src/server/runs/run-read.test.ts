@@ -3,17 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService } from '../services/git.js';
 import {
   cancelRun,
+  FILTER_NO_PAGES,
   FILTER_NO_RELEASE_CHANGE,
   getRun,
   PLAN_HINT,
   RUN_HOST_WITHOUT_RUNS_MESSAGE,
   RUN_REASON_HINTS,
+  RUN_RECORD_UNREADABLE_MESSAGE,
   RUN_UNKNOWN_MESSAGE,
   RUN_UNTRACEABLE_MESSAGE,
   RunReadError,
   type RunReadDeps,
 } from './run-read.js';
-import { runInputLocator } from './remote-run-registry.js';
+import { readRemoteRunTask } from './remote-run-registry.js';
 import {
   deadUrl,
   host,
@@ -33,6 +35,9 @@ import {
 const RUN = '01jb3k9x7q2m4n5p6r8s0t1v2w';
 const HOST_ID = 'h_a';
 
+/** 2.1.116 (dto `remote-run-task`): the task of the order, echoed by `run` and carried by the record. */
+const TASK = { version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } };
+
 /** `c4s-runner` dto `run`, finished. */
 function runBody(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -47,7 +52,7 @@ function runBody(over: Record<string, unknown> = {}): Record<string, unknown> {
     repo: 'github.com/acme/workspace',
     home: 'ws',
     baseSha: '3f2a9c1e7b4d6f8a0c2e4b6d8f1a3c5e7b9d0f2a',
-    input: { kind: 'plan', path: 'app/plans/p1.md' },
+    task: TASK,
     resultRef: `refs/runs/${RUN}/work`,
     agent: { name: 'shadow', version: '1' },
     model: 'opus',
@@ -68,7 +73,7 @@ function record(over: Record<string, unknown> = {}): Record<string, unknown> {
     baseSha: '3f2a9c1e7b4d6f8a0c2e4b6d8f1a3c5e7b9d0f2a',
     resultRef: `refs/runs/${RUN}/work`,
     agent: { name: 'shadow', version: '1' },
-    input: { kind: 'plan', path: 'app/plans/p1.md' },
+    task: TASK,
     model: 'opus',
     startedAt: '2026-10-30T10:00:02Z',
     finishedAt: '2026-10-30T10:41:05Z',
@@ -169,13 +174,12 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     it('[entity:get-run] (2.1.110) get_run gives no plan-marking hint when the accepted shadow carried the input plan\'s flag of execution, and gives it when the shadow left the plan unmarked', async () => {
       register();
       const base = await fx.upstreamTip();
-      const input = { kind: 'plan', projectId: 'app', path: 'p1.md' };
-      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', input, baseSha: base }), {
+      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', baseSha: base }), {
         'ws/app/pages/run.md': '# by the Run\n',
         'ws/app/plans/p1.md': '---\ntype: plan\ntitle: P1\napplied: true\n---\n# P1\n',
       });
       await fx.acceptShadow(RUN);
-      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, input, baseSha: base }) });
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, baseSha: base }) });
       const carried = await getRun(deps, { runId: RUN });
       expect(carried.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
       expect(carried.hint).toBeNull();
@@ -184,10 +188,9 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
     it('[entity:get-run] (2.1.110) get_run of a done Run whose accepted shadow did not carry the input plan\'s flag still hints at marking the plan', async () => {
       register();
       const base = await fx.upstreamTip();
-      const input = { kind: 'plan', projectId: 'app', path: 'p1.md' };
-      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', input, baseSha: base }), { 'ws/app/pages/run.md': '# by the Run\n' });
+      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'done', baseSha: base }), { 'ws/app/pages/run.md': '# by the Run\n' });
       await fx.acceptShadow(RUN);
-      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, input, baseSha: base }) });
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, baseSha: base }) });
       const unmarked = await getRun(deps, { runId: RUN });
       expect(unmarked.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
       expect(unmarked.hint).toBe(PLAN_HINT);
@@ -203,32 +206,105 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect((await getRun(deps, { runId: RUN })).reason).toBe('timeout');
     });
 
-    it('[ac:ac-odczyt-runu-zakonczonego-powodem-trus] reading a Run finished with `trust-path-mismatch` gives the reason verbatim together with the hint to approve again', async () => {
+    it('[entity:get-run] 2.1.116 (`361n2mqb`): `prepare-failed` goes verbatim with the hint pointing at the host\'s log and a new runId — from the host and from the record', async () => {
       register();
-      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'trust-path-mismatch', handoff: undefined }) });
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'prepare-failed', handoff: undefined }) });
       const result = await getRun(deps, { runId: RUN });
       expect(result.outcome).toBe('failed');
-      // Verbatim: the runner's value, not rewritten.
-      expect(result.reason).toBe('trust-path-mismatch');
-      // And the master's hint next to it: approve the current path, then a new Run with a new runId.
-      expect(result.reasonHint).toBe(RUN_REASON_HINTS['trust-path-mismatch']);
-      expect(result.reasonHint).toMatch(/approve the current path/);
+      expect(result.reason).toBe('prepare-failed');
+      expect(result.reasonHint).toBe(RUN_REASON_HINTS['prepare-failed']);
+      expect(result.reasonHint).toMatch(/log with the host's operator/);
       expect(result.reasonHint).toMatch(/new runId/);
 
       // The same from the Run record in git (the runner no longer knows the Run).
       stub.reply = () => apiError(404, 'run_not_found');
-      await fx.pushRunRecord(RUN, record({ outcome: 'failed', reason: 'trust-path-mismatch', handoff: undefined }));
+      await fx.pushRunRecord(RUN, record({ outcome: 'failed', reason: 'prepare-failed', handoff: undefined }));
       const fromRecord = await getRun(deps, { runId: RUN });
-      expect(fromRecord).toMatchObject({ source: 'record', reason: 'trust-path-mismatch', reasonHint: RUN_REASON_HINTS['trust-path-mismatch'] });
+      expect(fromRecord).toMatchObject({ source: 'record', reason: 'prepare-failed', reasonHint: RUN_REASON_HINTS['prepare-failed'] });
     });
 
-    it('[entity:get-run] the hint goes only with a reason of the table: `c4s-failed` gets its own, any other reason (known or not) none', async () => {
+    it('[entity:get-run] 2.1.116 (`361n2mqb`): the reason table lost `c4s-failed` and `trust-path-mismatch` — a reason outside it goes without a hint', async () => {
+      expect(RUN_REASON_HINTS).not.toHaveProperty('c4s-failed');
+      expect(RUN_REASON_HINTS).not.toHaveProperty('trust-path-mismatch');
       register();
-      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'c4s-failed', handoff: undefined }) });
-      const c4s = await getRun(deps, { runId: RUN });
-      expect(c4s.reason).toBe('c4s-failed');
-      expect(c4s.reasonHint).toBe(RUN_REASON_HINTS['c4s-failed']);
-      expect(c4s.reasonHint).toMatch(/c4sVersion/);
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'trust-path-mismatch', handoff: undefined }) });
+      expect(await getRun(deps, { runId: RUN })).not.toHaveProperty('reasonHint');
+    });
+
+    it('[ac:ac-get-run-remote-runu-zakonczonego-rapo] get_run of a Remote Run finished with a `failed` report gives the report\'s code and message — from the host and from the record', async () => {
+      register();
+      const failedReport = {
+        outcome: 'failed',
+        id: 'wr_01',
+        code: 'WORKFLOW_INPUT_INVALID',
+        message: 'the plan p1.md is not in the plans root',
+        summary: 'Workflow run failed.',
+        decisions: [],
+        conflicts: [],
+        commits: [],
+      };
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'handoff-failed', handoff: failedReport }) });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result.reason).toBe('handoff-failed');
+      expect(result.reasonHint).toBe(RUN_REASON_HINTS['handoff-failed']);
+      expect(result.handoff).toEqual({
+        summary: 'Workflow run failed.',
+        decisions: [],
+        conflicts: [],
+        commits: [],
+        code: 'WORKFLOW_INPUT_INVALID',
+        message: 'the plan p1.md is not in the plans root',
+      });
+
+      stub.reply = () => apiError(404, 'run_not_found');
+      await fx.pushRunRecord(RUN, record({ outcome: 'failed', reason: 'handoff-failed', handoff: failedReport }));
+      const fromRecord = await getRun(deps, { runId: RUN });
+      expect(fromRecord.handoff).toMatchObject({ code: 'WORKFLOW_INPUT_INVALID', message: 'the plan p1.md is not in the plans root' });
+    });
+
+    it('[entity:get-run] a report that is not `failed` gives no code and no message, even when it carries them', async () => {
+      register();
+      stub.reply = () => ({
+        status: 200,
+        body: runBody({ handoff: { outcome: 'partial', code: 'X', message: 'y', summary: 'S.', decisions: [], conflicts: [], commits: [] } }),
+      });
+      expect((await getRun(deps, { runId: RUN })).handoff).toEqual({ summary: 'S.', decisions: [], conflicts: [], commits: [] });
+    });
+
+    it('[ac:ac-get-run-remote-runu-anulowanego-ktore] get_run of a Remote Run cancelled whose run ended in the grace period gives `stopSignal: "cancel"` — from the host and from the record; without a signal the field is absent', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'partial', stopSignal: 'cancel' }) });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result).toMatchObject({ source: 'host', outcome: 'partial', stopSignal: 'cancel' });
+
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'aborted', reason: 'timeout', stopSignal: 'deadline', handoff: undefined }) });
+      expect((await getRun(deps, { runId: RUN })).stopSignal).toBe('deadline');
+
+      stub.reply = () => ({ status: 200, body: runBody() });
+      expect(await getRun(deps, { runId: RUN })).not.toHaveProperty('stopSignal');
+
+      stub.reply = () => apiError(404, 'run_not_found');
+      await fx.pushRunRecord(RUN, record({ outcome: 'partial', stopSignal: 'cancel' }));
+      expect(await getRun(deps, { runId: RUN })).toMatchObject({ source: 'record', outcome: 'partial', stopSignal: 'cancel' });
+    });
+
+    it('[ac:ac-get-run-z-odpowiedzia-run-ktorej-mast] get_run with a `run` answer the master cannot read ends with RUN_RECORD_UNREADABLE; cancel_run keeps RUN_HOST_ERROR for it', async () => {
+      register();
+      for (const body of [{ runId: RUN }, runBody({ state: 7 }), runBody({ task: 'plan-execution p1.md' }), runBody({ task: { ...TASK, version: 99 } })]) {
+        stub.reply = () => ({ status: 200, body });
+        const err = await refusal(getRun(deps, { runId: RUN }));
+        expect(err.code, JSON.stringify(body)).toBe('RUN_RECORD_UNREADABLE');
+        expect(err.message).toBe(RUN_RECORD_UNREADABLE_MESSAGE);
+        expect((await refusal(cancelRun(deps, { runId: RUN }))).code).toBe('RUN_HOST_ERROR');
+      }
+    });
+
+    it('[entity:get-run] the hint goes only with a reason of the table: `prepare-failed` gets its own, any other reason (known or not) none', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'prepare-failed', handoff: undefined }) });
+      const prepare = await getRun(deps, { runId: RUN });
+      expect(prepare.reason).toBe('prepare-failed');
+      expect(prepare.reasonHint).toBe(RUN_REASON_HINTS['prepare-failed']);
 
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'agent-failed', handoff: undefined }) });
       const other = await getRun(deps, { runId: RUN });
@@ -283,10 +359,69 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(again).toEqual(first);
     });
 
-    it('[entity:cancel-run] cancel_run of a running Run returns the host\'s current Run (202)', async () => {
+    it('[entity:cancel-run] cancel_run of a running Run returns the host\'s current Run (202) — still `running`, no "cancelling" field, no failure', async () => {
       register();
       stub.reply = () => ({ status: 202, body: runBody({ state: 'running', outcome: undefined, handoff: undefined }) });
-      expect(await cancelRun(deps, { runId: RUN })).toEqual({ runId: RUN, source: 'host', state: 'running', resultRef: `refs/runs/${RUN}/work` });
+      const first = await cancelRun(deps, { runId: RUN });
+      expect(first).toEqual({ runId: RUN, source: 'host', state: 'running', resultRef: `refs/runs/${RUN}/work` });
+    });
+
+    it('[ac:ac-drugie-cancel-run-w-okresie-laski-kon] a second cancel_run in the grace period ends the Remote Run with `cancelled`, without a push — no record, no resultSha', async () => {
+      register();
+      let calls = 0;
+      stub.reply = () =>
+        ++calls === 1
+          ? { status: 202, body: runBody({ state: 'running', outcome: undefined, handoff: undefined, resultRef: undefined }) }
+          : { status: 200, body: runBody({ state: 'finished', outcome: 'cancelled', handoff: undefined, resultRef: undefined }) };
+      const first = await cancelRun(deps, { runId: RUN });
+      expect(first).toMatchObject({ source: 'host', state: 'running' });
+      expect(first).not.toHaveProperty('outcome');
+      const second = await cancelRun(deps, { runId: RUN });
+      expect(second).toEqual({ runId: RUN, source: 'host', state: 'finished', outcome: 'cancelled' });
+      expect(stub.requests.map((r) => `${r.method} ${r.url}`)).toEqual([`POST /runs/${RUN}/cancel`, `POST /runs/${RUN}/cancel`]);
+    });
+
+    it('[ac:ac-remote-run-anulowany-w-running-ktoreg] a Remote Run cancelled in `running` whose run ended in the grace period leaves a shadow with the commits of the closed steps — `partial`, `stopSignal: "cancel"`, the shadow listed', async () => {
+      register();
+      stub.reply = () => ({ status: 202, body: runBody({ state: 'running', outcome: undefined, handoff: undefined }) });
+      expect((await cancelRun(deps, { runId: RUN })).state).toBe('running');
+      // The run wrote a `partial` report in the grace period; the runner pushed the record and the closed steps' commits.
+      const sha = await fx.pushRunRecord(RUN, record({ outcome: 'partial', stopSignal: 'cancel' }), { 'ws/app/pages/step-1.md': '# closed step\n' });
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'partial', stopSignal: 'cancel', resultSha: sha }) });
+      const read = await getRun(deps, { runId: RUN });
+      expect(read).toMatchObject({ state: 'finished', outcome: 'partial', stopSignal: 'cancel' });
+      expect(read.shadow).toEqual({ id: `${RUN}/work`, accepted: false, projects: [{ projectId: 'app', visible: true }] });
+      // A cancel after the end returns the Remote Run unchanged.
+      expect(await cancelRun(deps, { runId: RUN })).toMatchObject({ state: 'finished', outcome: 'partial', stopSignal: 'cancel' });
+    });
+
+    it('[ac:ac-wynik-remote-runu-w-projekcie-bez-kor] get_run reports a project without a `pages` root as not showing the shadow, with its filter — its shadow list is not read', async () => {
+      register();
+      const sha = await fx.pushRunRecord(RUN, record(), { 'ws/app/pages/run.md': '# by the Run\n' });
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha }) });
+      const codeGit = { listShadows: vi.fn(async () => []), resolveShadow: vi.fn(async () => null) };
+      const result = await getRun(
+        { ...deps, projects: () => [{ projectId: 'app', git: fx.git }, { projectId: 'code', hasPages: false, git: codeGit }] },
+        { runId: RUN },
+      );
+      expect(result.shadow).toEqual({
+        id: `${RUN}/work`,
+        accepted: false,
+        projects: [
+          { projectId: 'app', visible: true },
+          { projectId: 'code', visible: false, filter: FILTER_NO_PAGES },
+        ],
+      });
+      expect(codeGit.listShadows).not.toHaveBeenCalled();
+    });
+
+    it('[ac:ac-cancel-run-remote-runu-na-hoscie-o-st] cancel_run of a Remote Run on a host of status `protocol-mismatch` ends with RUN_HOST_PROTOCOL_MISMATCH — the host is not asked', async () => {
+      register();
+      fx.hosts[0]!.status = 'protocol-mismatch';
+      const err = await refusal(cancelRun(deps, { runId: RUN }));
+      expect(err.code).toBe('RUN_HOST_PROTOCOL_MISMATCH');
+      expect(err.message).toContain('protocol-mismatch');
+      expect(stub.requests).toHaveLength(0);
     });
   });
 
@@ -556,23 +691,35 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(RUN_REASON_HINTS['parent-recipe-modified']).toMatch(/new Run from the upstream/);
     });
 
-    it('[entity:get-run] 2.1.109 (`361n2mqb`): `no-handoff` and `handoff-invalid` go verbatim with the master\'s hint for a command definition', async () => {
+    it('[entity:get-run] 2.1.116 (`361n2mqb`): `no-handoff`, `handoff-invalid` and `reserved-subject` go verbatim with the master\'s hint — `run-workflow` writes the result file', async () => {
       register();
-      for (const reason of ['no-handoff', 'handoff-invalid']) {
+      for (const reason of ['no-handoff', 'handoff-invalid', 'reserved-subject']) {
         stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason, handoff: undefined }) });
         const result = await getRun(deps, { runId: RUN });
         expect(result.reason).toBe(reason);
         expect(result.reasonHint).toBe(RUN_REASON_HINTS[reason]);
       }
-      expect(RUN_REASON_HINTS['no-handoff']).toMatch(/process writes the report/);
+      expect(RUN_REASON_HINTS['no-handoff']).toMatch(/run-workflow/);
       expect(RUN_REASON_HINTS['no-handoff']).toMatch(/log with the host's operator/);
+      expect(RUN_REASON_HINTS['no-handoff']).toMatch(/c4sVersion/);
       expect(RUN_REASON_HINTS['handoff-invalid']).toMatch(/handoff format/);
+      expect(RUN_REASON_HINTS['handoff-invalid']).toMatch(/model secret/);
       expect(RUN_REASON_HINTS['handoff-invalid']).toMatch(/c4sVersion/);
       expect(RUN_REASON_HINTS['reserved-subject']).toMatch(/process that made the commit/);
     });
+
+    it('[ac:ac-get-run-z-powodem-reserved-subject-ni] get_run with `reserved-subject` carries in `reasonHint` the hint to check the recipe\'s `c4sVersion` before ordering again', async () => {
+      register();
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'failed', reason: 'reserved-subject', handoff: undefined }) });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result.reason).toBe('reserved-subject');
+      expect(result.reasonHint).toMatch(/c4sVersion/);
+      expect(result.reasonHint).toMatch(/before ordering it again/);
+      expect(result.reasonHint).not.toMatch(/agent definition/);
+    });
   });
 
-  describe('2.1.73 — the row restored from the Run record: project and plan from its own input, no thread (database-table remote-run)', () => {
+  describe('2.1.116 — the row restored from the Remote Run record: workflow and artifact from the `task` of its own record, no thread (M55 `j8svkkoq`)', () => {
     const PARENT = '01jparent0000000000000000p';
 
     /** No registry row, the record on the remote: get_run restores the row. */
@@ -583,102 +730,116 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       return fx.fullRow(RUN);
     };
 
-    it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu] the restored row carries the project from the input of the Run\'s own record — also for a continuation Run', async () => {
-      // The parent's record names another project; the continuation's own record wins.
-      await fx.pushRunRecord(PARENT, record({ runId: PARENT, input: { kind: 'plan', projectId: 'parent-proj', path: 'parent.md' }, resultRef: `refs/runs/${PARENT}/work` }));
-      const row = await restore({ parentRunId: PARENT, input: { kind: 'plan', projectId: 'docs', path: 'q7.md' } });
-      expect(row).toMatchObject({ host_id: 'h_from_record', parent_run_id: PARENT, project_id: 'docs' });
-    });
+    /** As {@link restore}, for a record whose task get_run cannot read: the row is restored, the answer refused. */
+    const restoreUnreadable = async (over: Record<string, unknown>) => {
+      await fx.pushRunRecord(RUN, record(over), { 'ws/app/pages/run.md': '# by the Run\n' });
+      const err = await refusal(getRun(deps, { runId: RUN }));
+      expect(err.code).toBe('RUN_RECORD_UNREADABLE');
+      expect(err.message).toBe(RUN_RECORD_UNREADABLE_MESSAGE);
+      return fx.fullRow(RUN);
+    };
 
-    it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-4] the restored row carries the plan path from the input of the Run\'s own record', async () => {
-      const row = await restore({ input: { kind: 'plan', projectId: 'app', path: 'sub/p2.md' } });
-      expect(row).toMatchObject({ project_id: 'app', artifact_path: 'sub/p2.md' });
+    const EMPTY_TASK_COLUMNS = {
+      project_id: null,
+      workflow: null,
+      artifact_kind: null,
+      artifact_project_id: null,
+      artifact_path: null,
+      resume_id: null,
+      task_version: null,
+    };
+
+    it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-6] the restored row carries the workflow and the artifact from the `task` of the Remote Run\'s own record — also for a continuation, never the parent\'s', async () => {
+      await fx.pushRunRecord(
+        PARENT,
+        record({
+          runId: PARENT,
+          task: { version: 1, projectId: 'parent-proj', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'parent-proj', path: 'parent.md' } },
+          resultRef: `refs/runs/${PARENT}/work`,
+        }),
+      );
+      const row = await restore({
+        parentRunId: PARENT,
+        task: { version: 1, projectId: 'code', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' }, resumeId: 'wr_01' },
+      });
+      expect(row).toEqual({
+        run_id: RUN,
+        host_id: 'h_from_record',
+        parent_run_id: PARENT,
+        thread_id: null,
+        thread_project_id: null,
+        project_id: 'code',
+        workflow: 'brief-implementation',
+        artifact_kind: 'brief',
+        artifact_project_id: 'spec',
+        artifact_path: 'b1.md',
+        resume_id: 'wr_01',
+        task_version: 1,
+      });
     });
 
     it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-2] the restored row points at no thread', async () => {
-      const row = await restore({ input: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+      const row = await restore({});
       expect(row).toMatchObject({ thread_id: null, thread_project_id: null });
     });
 
-    it('a prompt with projectId gives the project and no plan; a missing or wrongly typed field is NULL for that field alone', async () => {
-      expect(await restore({ input: { kind: 'prompt', projectId: 'app' } })).toMatchObject({ project_id: 'app', artifact_path: null });
+    it('[entity:remote-run] a missing or wrongly typed field of a readable task is an empty column on its own (never \'\')', async () => {
+      const row = await restore({ task: { version: 1, projectId: 'app', workflow: 7, artifact: { kind: 'plan', projectId: '', path: 'p1.md' } } });
+      expect(row).toMatchObject({ project_id: 'app', workflow: null, artifact_kind: 'plan', artifact_project_id: null, artifact_path: 'p1.md', resume_id: null, task_version: 1 });
     });
 
-    it('a plan input with wrongly typed fields restores the row with NULL in each unreadable field (never \'\')', async () => {
-      expect(await restore({ input: { kind: 'plan', projectId: 7, path: '' } })).toMatchObject({ project_id: null, artifact_path: null });
+    it('[ac:ac-rekord-remote-runu-bez-task-odtwarza] a record without `task` restores the row with empty workflow and artifact columns, whatever get_run refuses', async () => {
+      const row = await restoreUnreadable({ task: undefined });
+      expect(row).toEqual({ run_id: RUN, host_id: 'h_from_record', parent_run_id: null, thread_id: null, thread_project_id: null, ...EMPTY_TASK_COLUMNS });
     });
 
-    it('2.1.75: a plan input with projectId but without a path keeps the project, the plan path IS NULL', async () => {
-      const row = (await restore({ input: { kind: 'plan', projectId: 'p1' } }))!;
-      expect(row.project_id).toBe('p1');
-      expect(row.artifact_path).toBeNull();
+    it('[ac:ac-get-run-remote-runu-ktorego-rekord-ni] get_run of a Remote Run whose record carries no `task` ends with RUN_RECORD_UNREADABLE — also when the record carries the old `input`', async () => {
+      const row = await restoreUnreadable({ task: undefined, input: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
+      expect(row).toMatchObject(EMPTY_TASK_COLUMNS);
     });
 
-    it('a record without any input restores the row with both NULL', async () => {
-      expect(await restore({ input: undefined })).toMatchObject({ project_id: null, artifact_path: null, thread_id: null });
+    it('[entity:get-run] a `task` the master cannot read (not an object, an unknown version) is the same as no task: empty columns and RUN_RECORD_UNREADABLE', async () => {
+      expect(await restoreUnreadable({ task: 'plan-execution p1.md' })).toMatchObject(EMPTY_TASK_COLUMNS);
     });
 
-    describe('2.1.77 — m55-runs#g9939pj0: the project only from a `plan` or `prompt` input', () => {
-      it('[section:m55-runs#g9939pj0] an input without `kind` carrying a readable projectId and path restores the row with an empty project and an empty plan — no refusal', async () => {
-        const row = (await restore({ input: { projectId: 'app', path: 'p1.md' } }))!;
-        expect(row).toMatchObject({ run_id: RUN, host_id: 'h_from_record', project_id: null, artifact_path: null });
-      });
+    it('[entity:cancel-run] cancel_run from a record without `task` answers from the record and restores the row with empty columns — no refusal', async () => {
+      await fx.pushRunRecord(RUN, record({ task: undefined }));
+      expect(await cancelRun(deps, { runId: RUN })).toMatchObject({ source: 'record', state: 'finished' });
+      expect(fx.fullRow(RUN)).toMatchObject({ host_id: 'h_from_record', ...EMPTY_TASK_COLUMNS });
+    });
 
-      it('[section:m55-runs#g9939pj0] an input whose `kind` is not a string (`{ kind: 1, projectId }`) restores the row with an empty project and an empty plan', async () => {
-        const row = (await restore({ input: { kind: 1, projectId: 'app' } }))!;
-        expect(row).toMatchObject({ run_id: RUN, project_id: null, artifact_path: null });
+    it('[entity:remote-run] readRemoteRunTask: the one reading rule — null for no task, a non-object or an unknown version; each field on its own otherwise', () => {
+      expect(readRemoteRunTask(TASK)).toEqual({
+        projectId: 'app',
+        workflow: 'plan-execution',
+        artifactKind: 'plan',
+        artifactProjectId: 'app',
+        artifactPath: 'p1.md',
+        resumeId: null,
+        taskVersion: 1,
       });
-
-      it('[section:m55-runs#g9939pj0] an unknown kind with a readable projectId and no path restores the row with an empty project — the projectId is not taken', async () => {
-        const row = (await restore({ input: { kind: 'recipe', projectId: 'app' } }))!;
-        expect(row.project_id).toBeNull();
-        expect(row.artifact_path).toBeNull();
-      });
-
-      it('[section:m55-runs#g9939pj0] a `plan` and a `prompt` input still give the project from input.projectId', async () => {
-        expect(await restore({ input: { kind: 'plan', projectId: 'app', path: 'p1.md' } })).toMatchObject({ project_id: 'app', artifact_path: 'p1.md' });
-      });
-
-      it('[entity:remote-run] runInputLocator: project only for kind plan/prompt; unknown kind, missing kind or missing input gives NULL project and NULL plan', () => {
-        expect(runInputLocator({ kind: 'plan', projectId: 'app', path: 'p.md' })).toEqual({ projectId: 'app', planPath: 'p.md' });
-        expect(runInputLocator({ kind: 'prompt', projectId: 'app', path: 'p.md' })).toEqual({ projectId: 'app', planPath: null });
-        expect(runInputLocator({ kind: 'recipe', projectId: 'app', path: 'p.md' })).toEqual({ projectId: null, planPath: null });
-        expect(runInputLocator({ projectId: 'app' })).toEqual({ projectId: null, planPath: null });
-        expect(runInputLocator({ kind: 'PLAN', projectId: 'app', path: 'p.md' })).toEqual({ projectId: null, planPath: null });
-        expect(runInputLocator(undefined)).toEqual({ projectId: null, planPath: null });
-        expect(runInputLocator(null)).toEqual({ projectId: null, planPath: null });
-        expect(runInputLocator(['plan'])).toEqual({ projectId: null, planPath: null });
+      for (const unreadable of [undefined, null, 'x', ['plan'], { ...TASK, version: 2 }, { ...TASK, version: '1' }]) {
+        expect(readRemoteRunTask(unreadable), JSON.stringify(unreadable)).toBeNull();
+      }
+      expect(readRemoteRunTask({ projectId: 'app', artifact: 'p1.md' })).toEqual({
+        projectId: 'app',
+        workflow: null,
+        artifactKind: null,
+        artifactProjectId: null,
+        artifactPath: null,
+        resumeId: null,
+        taskVersion: null,
       });
     });
 
-    describe('m55-edge', () => {
-      it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-3] a restored row of a record with a `prompt` input without projectId has an empty project — no refusal', async () => {
-        const row = await restore({ input: { kind: 'prompt' } });
-        expect(row).toMatchObject({ project_id: null, artifact_path: null, thread_id: null, thread_project_id: null });
-      });
-
-      it('[ac:ac-rekord-runu-z-nieznanym-rodzajem-wejs] a record with an unknown input kind restores the row without a project and without a plan', async () => {
-        const row = await restore({ input: { kind: 'recipe', projectId: 'app', path: 'p1.md' } });
-        expect(row).toMatchObject({ run_id: RUN, host_id: 'h_from_record', project_id: null, artifact_path: null });
-      });
-
-      it('[ac:ac-rekord-runu-z-wejsciem-prompt-niosacy] a record with a `prompt` input carrying a `path` restores the row without a plan', async () => {
-        const row = (await restore({ input: { kind: 'prompt', projectId: 'p1', path: 'plans/x.md' } }))!;
-        expect(row.project_id).toBe('p1');
-        expect(row.artifact_path).toBeNull();
-      });
-
-      it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-5] a row restored from a record with a `plan` input without projectId carries no plan path', async () => {
-        const row = (await restore({ input: { kind: 'plan', path: 'plans/x.md' } }))!;
-        expect(row.project_id).toBeNull();
-        expect(row.artifact_path).toBeNull();
-      });
-
-      it('[ac:ac-wiersz-rejestru-odtworzony-z-rekordu-5] an empty projectId (\'\') is not a readable projectId — the row carries neither project nor plan path', async () => {
-        const row = (await restore({ input: { kind: 'plan', projectId: '', path: 'plans/x.md' } }))!;
-        expect(row.project_id).toBeNull();
-        expect(row.artifact_path).toBeNull();
-      });
+    it('[entity:get-run] the plan hint goes only for an artifact of kind `plan` in the task', async () => {
+      const brief = { version: 1, projectId: 'app', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' } };
+      await fx.pushRunRecord(RUN, record({ outcome: 'done', task: brief }), { 'ws/app/pages/run.md': '# by the Run\n' });
+      await fx.acceptShadow(RUN);
+      const result = await getRun(deps, { runId: RUN });
+      expect(result).toMatchObject({ source: 'record', outcome: 'done', shadow: { accepted: true } });
+      expect(result.hint).toBeNull();
     });
   });
+
 });

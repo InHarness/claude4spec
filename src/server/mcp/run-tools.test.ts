@@ -6,7 +6,7 @@ import { RESULT_FILE_MARKER, TRUST_WARNING_PLUGINS, type RunRemoteDeps } from '.
 import { pluginTrustExportOf } from '../workspace/trust-transfer.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
 import type { RunReadDeps } from '../runs/run-read.js';
-import { RUN_READ_ERROR_CODES, RUN_REASON_HINTS } from '../runs/run-read.js';
+import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES, RUN_REASON_HINTS } from '../runs/run-read.js';
 import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { CATALOG } from '../operations/catalog.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
@@ -110,6 +110,9 @@ function connectTo(deps: RunRemoteDeps, readDeps: RunReadDeps, threadId: string 
 
 /** 2.1.116: the first order of the plan `p1.md` by `plan-execution`. */
 const PLAN = { workflow: 'plan-execution', artifact: 'p1.md' } as const;
+
+/** 2.1.116 (dto `remote-run-task`): the task of that order, as a record carries it and `run` echoes it. */
+const PLAN_TASK = { version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } };
 
 async function call(client: Client, args: Record<string, unknown>, name = 'run_remote') {
   const res = await client.callTool({ name, arguments: args });
@@ -389,7 +392,7 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
   it('[entity:run-tools-get-run] get_run returns resultSha and parentRunId as the runner gives them (the record\'s `returns`), next to the shadow', async () => {
     const PARENT = '01jparent0000000000000000p';
     fx.registry.insert({ runId: RUN, hostId: 'h_a', parentRunId: PARENT });
-    const sha = await fx.pushRunRecord(RUN, { runId: RUN, hostId: 'h_a', outcome: 'partial', parentRunId: PARENT, input: { kind: 'plan', projectId: 'app', path: 'p1.md' } }, {
+    const sha = await fx.pushRunRecord(RUN, { runId: RUN, hostId: 'h_a', outcome: 'partial', parentRunId: PARENT, task: PLAN_TASK }, {
       'ws/app/pages/run.md': '# by the Run\n',
     });
     stub.reply = () => ({
@@ -426,13 +429,49 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     expect(body.reasonHint).toMatch(/again with a new runId/);
   });
 
-  it('[ac:ac-get-run-z-powodem-reserved-subject-ni] get_run with the reason `reserved-subject` carries in `reasonHint` the hint to fix the agent definition before ordering the Run again', async () => {
+  it('[ac:ac-get-run-z-powodem-reserved-subject-ni] get_run with the reason `reserved-subject` carries in `reasonHint` the hint to check the recipe\'s `c4sVersion` before ordering again', async () => {
     const body = await getRunWithReason('reserved-subject');
     expect(body.reasonHint).toBe(RUN_REASON_HINTS['reserved-subject']);
-    // The hint (M55 `361n2mqb`): the reserved subject left no result; fix the agent definition first, then again with a new runId.
+    // The hint (2.1.116, M55 `361n2mqb`): the reserved subject left no result; check `c4sVersion` and the process first, then again with a new runId.
     expect(body.reasonHint).toMatch(/subject reserved for the record commit/);
-    expect(body.reasonHint).toMatch(/fix the agent definition before ordering the Run again/);
-    expect(body.reasonHint).toMatch(/new runId/);
+    expect(body.reasonHint).toMatch(/c4sVersion/);
+    expect(body.reasonHint).toMatch(/before ordering it again with a new runId/);
+    expect(body.reasonHint).not.toMatch(/agent definition/);
+  });
+
+  it('[ac:ac-get-run-remote-runu-zakonczonego-rapo] get_run of a Remote Run finished with a `failed` report gives the report\'s code (and message) on the agent\'s channel', async () => {
+    fx.registry.insert({ runId: RUN, hostId: 'h_a' });
+    const report = { outcome: 'failed', id: 'wr_01', code: 'WORKFLOW_INPUT_INVALID', message: 'no such plan', summary: 'Failed.', decisions: [], conflicts: [], commits: [] };
+    stub.reply = () => ({
+      status: 200,
+      body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'failed', reason: 'handoff-failed', task: PLAN_TASK, handoff: report },
+    });
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    const res = await call(client, { runId: RUN }, 'get_run');
+    expect(res.isError).toBe(false);
+    expect(res.body).toMatchObject({ reason: 'handoff-failed', reasonHint: RUN_REASON_HINTS['handoff-failed'] });
+    expect(res.body.handoff).toMatchObject({ code: 'WORKFLOW_INPUT_INVALID', message: 'no such plan' });
+  });
+
+  it('[ac:ac-get-run-remote-runu-anulowanego-ktore] get_run of a cancelled Remote Run whose run ended in the grace period gives `stopSignal: "cancel"` on the agent\'s channel', async () => {
+    fx.registry.insert({ runId: RUN, hostId: 'h_a' });
+    stub.reply = () => ({
+      status: 200,
+      body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'partial', stopSignal: 'cancel', task: PLAN_TASK, resultRef: `refs/runs/${RUN}/work` },
+    });
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    const res = await call(client, { runId: RUN }, 'get_run');
+    expect(res.isError).toBe(false);
+    expect(res.body).toMatchObject({ outcome: 'partial', stopSignal: 'cancel' });
+  });
+
+  it('[ac:ac-get-run-z-odpowiedzia-run-ktorej-mast] get_run with a `run` answer the master cannot read ends with RUN_RECORD_UNREADABLE on the agent\'s channel', async () => {
+    fx.registry.insert({ runId: RUN, hostId: 'h_a' });
+    stub.reply = () => ({ status: 200, body: { runId: RUN, hostId: 'h_a', state: 'running', task: ['plan-execution'] } });
+    const { client } = await connectTo(fx.deps(), fx.readDeps())();
+    const res = await call(client, { runId: RUN }, 'get_run');
+    expect(res.isError).toBe(true);
+    expect(res.body.code).toBe('RUN_RECORD_UNREADABLE');
   });
 
   it('[ac:ac-get-run-z-powodem-reserved-subject-po] get_run with the reason `reserved-subject` gives the reason verbatim, not as the general outcome', async () => {
@@ -504,7 +543,7 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
       runId: RUN,
       hostId: 'h_a',
       outcome: 'partial',
-      input: { kind: 'plan', projectId: 'app', path: 'p1.md' },
+      task: PLAN_TASK,
       handoff,
     });
     const fromRecord = await call(client, { runId: RUN }, 'get_run');
@@ -544,10 +583,10 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
   });
 });
 
-const GET_RUN_CHANNEL_REASON = 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił';
-// 2.1.111: cancel_run has the REST channel of the Codebase window too (`post-api-runs-run-id-cancel`).
+const GET_RUN_CHANNEL_REASON = 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił';
+// 2.1.111: cancel_run has the REST channel of the project window too (`post-api-runs-run-id-cancel`).
 const CANCEL_RUN_CHANNEL_REASON =
-  'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu';
+  'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu';
 
 const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | null): OperationRecord => ({
   nazwa,
@@ -561,13 +600,18 @@ const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | 
   },
   // 2.1.82 — get_run declares `none` (`brak`) (rebuilding the derived registry row is no state change); cancel_run keeps `db`.
   efekty: nazwa === 'get_run' ? ['none'] : ['db'],
-  idempotencja: true,
+  // 2.1.116 (M55 `92k7635u`): the two-phase cancel is `warunkowa`.
+  idempotencja: nazwa === 'get_run' ? true : 'conditional',
   opisTresci: undefined,
   kodyBledow: [
     'RUN_UNKNOWN',
     'RUN_UNTRACEABLE',
+    // 2.1.116: a code of `get-run` only.
+    ...(nazwa === 'get_run' ? ['RUN_RECORD_UNREADABLE'] : []),
     'RUN_HOST_WITHOUT_RUNS',
     'RUN_HOST_NOT_FOUND',
+    // 2.1.116 (M55 `g9939pj0`): a code of `cancel-run` only.
+    ...(nazwa === 'cancel_run' ? ['RUN_HOST_PROTOCOL_MISMATCH'] : []),
     'RUN_HOST_UNAUTHENTICATED',
     'RUN_HOST_ERROR',
     'RUN_HOST_UNREACHABLE',
@@ -577,27 +621,33 @@ const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | 
 });
 
 describe('the catalog rows get_run and cancel_run (spec-operations get-run, cancel-run)', () => {
-  it('[entity:get-run] get_run: workspace, direct, internal direct rendered by run-tools.get_run, cli/mcp/rest n/a with the record\'s reasons, effect none (2.1.82), idempotent, the record\'s 8 codes, rules error-code-once/echo-free/explicit-addressing', () => {
+  it('[entity:get-run] get_run: workspace, direct, internal direct rendered by run-tools.get_run, cli/mcp/rest n/a with the record\'s reasons, effect none (2.1.82), idempotent, the record\'s 9 codes (2.1.116: RUN_RECORD_UNREADABLE), rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
       READ_ROW(
         'get_run',
         'run-tools-get-run',
-        'stan Runu briefu badge przy briefie bierze z listy przebiegów workflow razem z Runami, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
+        'badge przy briefie bierze stan z listy przebiegów workflow razem z Remote Runami, więc osobna trasa nie miałaby konsumenta; inne Remote Runy czyta agent',
       ),
       RUN_TOOL_RECORDS,
     );
-    expect(op.summary).toBe('Podaje zwięzły stan Runu zleconego wcześniej i drogę do jego cienia w Releases → Shadows.');
+    expect(op.summary).toBe('Podaje zwięzły stan Remote Runu zleconego wcześniej i drogę do jego cienia w Releases → Shadows.');
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     expect(Object.keys(op.inputSchema)).toEqual(['runId']);
-    expect([...op.errorCodes]).toEqual([...RUN_READ_ERROR_CODES]);
+    expect([...op.errorCodes]).toEqual([...GET_RUN_ERROR_CODES]);
+    const cancelOnly = RUN_READ_ERROR_CODES.filter((c) => c !== 'RUN_HOST_PROTOCOL_MISMATCH');
+    expect([...op.errorCodes]).toEqual([...cancelOnly.slice(0, 2), 'RUN_RECORD_UNREADABLE', ...cancelOnly.slice(2)]);
   });
 
-  it('[entity:cancel-run] cancel_run: workspace, direct, internal direct rendered by run-tools.cancel_run, rest direct (2.1.111, POST /api/runs/:runId/cancel), cli/mcp n/a with the record\'s reasons, effect db, idempotent, the record\'s 8 codes, rules error-code-once/echo-free/explicit-addressing', () => {
+  it('[entity:cancel-run] cancel_run: workspace, direct, internal direct rendered by run-tools.cancel_run, rest direct (2.1.111, POST /api/runs/:runId/cancel), cli/mcp n/a with the record\'s reasons, effect db, conditionally idempotent (2.1.116), the record\'s 9 codes (2.1.116: RUN_HOST_PROTOCOL_MISMATCH), rules error-code-once/echo-free/explicit-addressing', () => {
     const op = expectOperationMatchesRecord(
       READ_ROW('cancel_run', 'run-tools-cancel-run', null),
       RUN_TOOL_RECORDS,
     );
-    expect(op.summary).toBe('Anuluje Run zlecony wcześniej; Run już zakończony wraca bez zmian.');
+    expect(op.summary).toBe(
+      'Anuluje Remote Run zlecony wcześniej; w toku przebiegu najpierw zatrzymuje go z okresem łaski, a Remote Run zakończony zwraca bez zmian.',
+    );
+    expect(op.idempotent).toBe('conditional');
+    expect([...op.errorCodes]).toEqual([...RUN_READ_ERROR_CODES]);
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     expect(Object.keys(op.inputSchema)).toEqual(['runId']);
   });

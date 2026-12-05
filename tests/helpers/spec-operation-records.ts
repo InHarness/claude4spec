@@ -1541,10 +1541,10 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     mcp: 'n/a',
     rest: 'n/a',
     powody: {
-      mcp: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
-      cli: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił',
+      mcp: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił',
+      cli: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił',
       // 2.1.111: the record's new `powody.rest`; 2.1.115: the badge reads the workflow-runs list.
-      rest: 'stan Runu briefu badge przy briefie bierze z listy przebiegów workflow razem z Runami, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent',
+      rest: 'badge przy briefie bierze stan z listy przebiegów workflow razem z Remote Runami, więc osobna trasa nie miałaby konsumenta; inne Remote Runy czyta agent',
     },
     efekty: ['brak'], // 2.1.82 — was ['db']: restoring the registry row rebuilds a derived index
     idempotencja: 'tak',
@@ -1553,6 +1553,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     kodyBledow: [
       'RUN_UNKNOWN',
       'RUN_UNTRACEABLE',
+      // 2.1.116 (M55 `j8svkkoq`): a record or a `run` answer the master cannot read.
+      'RUN_RECORD_UNREADABLE',
       'RUN_HOST_WITHOUT_RUNS',
       'RUN_HOST_NOT_FOUND',
       'RUN_HOST_UNAUTHENTICATED',
@@ -1570,14 +1572,15 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     internal: 'direct',
     cli: 'n/a',
     mcp: 'n/a',
-    // 2.1.111 (endpoint `post-api-runs-run-id-cancel`): rest is direct — the Codebase window cancels a brief Run.
+    // 2.1.111 (endpoint `post-api-runs-run-id-cancel`): rest is direct; 2.1.116: for any Remote Run of the route's project.
     rest: 'direct',
     powody: {
-      mcp: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu',
-      cli: 'operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu',
+      mcp: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu',
+      cli: 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu',
     },
     efekty: ['db'],
-    idempotencja: 'tak',
+    // 2.1.116 (M55 `92k7635u`): the two-phase cancel — a second call in `running` escalates to a hard stop.
+    idempotencja: 'warunkowa',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
     kodyBledow: [
@@ -1585,6 +1588,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'RUN_UNTRACEABLE',
       'RUN_HOST_WITHOUT_RUNS',
       'RUN_HOST_NOT_FOUND',
+      // 2.1.116 (M55 `g9939pj0`): a host of status `protocol-mismatch` is not asked.
+      'RUN_HOST_PROTOCOL_MISMATCH',
       'RUN_HOST_UNAUTHENTICATED',
       'RUN_HOST_ERROR',
       'RUN_HOST_UNREACHABLE',

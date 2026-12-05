@@ -9,7 +9,7 @@ import express from 'express';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService } from '../services/git.js';
-import { shadowAdmittedByPlans, shadowIsBriefRun, type ShadowDiffScope } from '../services/release-shadow-diff.js';
+import { shadowAdmittedByPlans, type ShadowDiffScope } from '../services/release-shadow-diff.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import type { WsGateway } from '../ws/gateway.js';
 import { gitRouter } from './git.js';
@@ -634,8 +634,6 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       ],
     };
     svc.setShadowPlanAdmission((s, rootPath) => shadowAdmittedByPlans(svc, s, scope, rootPath));
-    // 2.1.111 (M55): wired as the project context wires it (`ReleaseService.shadowListExcludesBriefRun`).
-    svc.setShadowListExclusion((s, rootPath) => shadowIsBriefRun(svc, s, scope.workspaceHome, rootPath));
     return svc;
   }
   const runRecord = (runId: string, input: unknown, extra: Record<string, unknown> = {}): string =>
@@ -701,22 +699,30 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     expect(ids((await request(appFor(serviceFor('other-spec'))).get('/api/git/shadows')).body)).toEqual([]);
   });
 
-  it('[ac:ac-wynik-runu-z-wejsciem-brief-nie-pojaw] the result of a Run with a `brief` input is on no project\'s shadow list, also when it changes the release roots; a prompt Run changing them is listed', async () => {
-    const BRIEF_INPUT = { kind: 'brief', projectId: 'app-spec', specProjectId: 'other-spec', path: 'b.md' };
+  it('[ac:ac-wynik-remote-runu-w-projekcie-bez-kor] the result of a Remote Run is on no shadow list of a project without a `pages` root, whatever it changes and whatever its workflow; a project with `pages` lists it', async () => {
     await shadow('run-brief-0002/work', first, {
-      [recordPath('run-brief-0002')]: runRecord('run-brief-0002', BRIEF_INPUT),
+      [recordPath('run-brief-0002')]: runRecord('run-brief-0002', { kind: 'brief', projectId: 'app-spec', path: 'b.md' }),
       'pages/spec.md': '# spec (by a brief Run)\n',
-      'other/.claude4spec/plans/new.md': '---\ntitle: New\n---\n# New\n',
     });
     await shadow('run-prmt-0002/work', first, {
       [recordPath('run-prmt-0002')]: runRecord('run-prmt-0002', PROMPT_APP),
       'pages/spec.md': '# spec (by a prompt Run)\n',
+      '.claude4spec/plans/own.md': '---\ntitle: Own\n---\n# Own\n',
     });
-    for (const projectId of ['app-spec', 'other-spec']) {
-      const res = await request(appFor(serviceFor(projectId))).get('/api/git/shadows');
-      expect(res.status).toBe(200);
-      expect(ids(res.body), projectId).toEqual(['run-prmt-0002/work']);
-    }
+    // A project with `pages`: the rule does not depend on the workflow — 2.1.116 no brief exclusion.
+    const withPages = await request(appFor(service())).get('/api/git/shadows');
+    expect(withPages.status).toBe(200);
+    expect(ids(withPages.body)).toEqual(['run-brief-0002/work', 'run-prmt-0002/work']);
+    // A project without `pages` (e.g. Codebase): the refs stay in the repository, the list shows none.
+    const codebase = new GitService(work, [], undefined, null, null, { sourceRootDirs: [work], hasPages: false });
+    codebase.setShadowPlanAdmission(async () => true);
+    const res = await request(appFor(codebase)).get('/api/git/shadows');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ shadows: [] });
+    expect((await git(['for-each-ref', '--format=%(refname)', 'refs/runs/'], work)).trim().split('\n')).toEqual([
+      'refs/runs/run-brief-0002/work',
+      'refs/runs/run-prmt-0002/work',
+    ]);
   });
 
   it('[entity:get-api-git-shadows] the plan admission holds only for a Run with an input of kind `plan` or `prompt` and a readable own record in the tip, under a workspace home', async () => {

@@ -254,8 +254,9 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
  * 2.1.111 — M55: `POST /api/runs/:runId/cancel` (endpoint
  * `post-api-runs-run-id-cancel`), the REST channel of `cancel_run`, over the
  * real operation, the real Runs registry and a stub of the runner's Runs API.
- * Mounted as the project context mounts it — behind the prefix of the Codebase
- * project `app`.
+ * Mounted as the project context mounts it — behind the prefix of the project
+ * `app`. 2.1.116 (M55 `92k7635u`): any Remote Run of the route's project; the
+ * cancel is two-phase on the runner's side and the route maps it verbatim.
  */
 describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', () => {
   let fx: RunRemoteFixture;
@@ -278,14 +279,48 @@ describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', 
   const registerBriefRun = (projectId = 'app') =>
     fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
 
-  it('[ac:ac-post-api-runs-runid-cancel-na-runie-b] [entity:post-api-runs-run-id-cancel] [entity:run-cancel-response] [entity:cancel-run] a brief Run of the route\'s project in a non-terminal state comes back cancelled — 200 { data: RunCancelResponse }, the runner\'s fields verbatim', async () => {
+  it('[ac:ac-post-api-runs-runid-cancel-na-runie-b] [entity:post-api-runs-run-id-cancel] [entity:run-cancel-response] [entity:cancel-run] a Remote Run of the route\'s project in `queued` or `preparing` ends at once with `cancelled` — 200 { data: RunCancelResponse }, the runner\'s fields verbatim', async () => {
     registerBriefRun();
-    stub.reply = () => ({ status: 202, body: { runId: RUN, hostId: 'h_a', state: 'cancelled', logs: ['x'] } });
+    stub.reply = () => ({ status: 200, body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'cancelled', logs: ['x'] } });
     const res = await cancel(RUN);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ data: { runId: RUN, state: 'cancelled' } });
+    expect(res.body).toEqual({ data: { runId: RUN, state: 'finished', outcome: 'cancelled' } });
     expect(stub.requests.map((r) => `${r.method} ${r.url}`)).toEqual([`POST /runs/${RUN}/cancel`]);
     expect(stub.requests[0]!.authorization).toBe('Bearer c4sr_token_a');
+  });
+
+  it('[ac:ac-pierwsze-post-api-runs-runid-cancel-n] [entity:post-api-runs-run-id-cancel] the first call on a Remote Run in `running` returns it still `running` (the grace period, no "cancelling" field); the second stops it hard with `cancelled`', async () => {
+    registerBriefRun();
+    let calls = 0;
+    stub.reply = () =>
+      ++calls === 1
+        ? { status: 202, body: { runId: RUN, hostId: 'h_a', state: 'running' } }
+        : { status: 200, body: { runId: RUN, hostId: 'h_a', state: 'finished', outcome: 'cancelled' } };
+    const first = await cancel(RUN);
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({ data: { runId: RUN, state: 'running' } });
+    const second = await cancel(RUN);
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual({ data: { runId: RUN, state: 'finished', outcome: 'cancelled' } });
+    expect(stub.requests.map((r) => `${r.method} ${r.url}`)).toEqual([`POST /runs/${RUN}/cancel`, `POST /runs/${RUN}/cancel`]);
+  });
+
+  it('[entity:post-api-runs-run-id-cancel] any Remote Run of the route\'s project is cancelled, whatever its workflow and artifact — a plan Run too', async () => {
+    fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId: 'app', workflow: 'plan-execution', artifactKind: 'plan', artifactProjectId: 'app', artifactPath: 'p1.md' });
+    stub.reply = () => ({ status: 202, body: { runId: RUN, hostId: 'h_a', state: 'running' } });
+    const res = await cancel(RUN);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ data: { runId: RUN, state: 'running' } });
+    expect(stub.requests).toHaveLength(1);
+  });
+
+  it('[entity:post-api-runs-run-id-cancel] a Remote Run on a host of status `protocol-mismatch` is 409 RUN_HOST_PROTOCOL_MISMATCH, the host never asked', async () => {
+    registerBriefRun();
+    fx.hosts[0] = { ...fx.hosts[0]!, status: 'protocol-mismatch' };
+    const res = await cancel(RUN);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('RUN_HOST_PROTOCOL_MISMATCH');
+    expect(stub.requests).toHaveLength(0);
   });
 
   it('[entity:post-api-runs-run-id-cancel] a repeated call and a call on a finished Run answer 200 with the Run unchanged, its outcome and reason included', async () => {
@@ -299,19 +334,13 @@ describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', 
     expect(again.body).toEqual(first.body);
   });
 
-  it('[ac:ac-post-api-runs-runid-cancel-na-runie-k] [entity:post-api-runs-run-id-cancel] a Run that is not a brief Run of the route\'s project — a plan Run, a brief Run of another project, a Run without a row — is 404 RUN_UNKNOWN, the host never asked', async () => {
+  it('[entity:post-api-runs-run-id-cancel] a Remote Run of another project and a Remote Run without a row are 404 RUN_UNKNOWN, the host never asked', async () => {
     // No row at all.
     const none = await cancel(RUN);
     expect(none.status).toBe(404);
     expect(none.body.error).toMatchObject({ code: 'RUN_UNKNOWN', message: RUN_UNKNOWN_MESSAGE });
 
-    // A plan Run of the same project.
-    fx.registry.insert({ runId: RUN, hostId: 'h_a', projectId: 'app', artifactKind: 'plan', artifactProjectId: 'app', artifactPath: 'p1.md' });
-    const plan = await cancel(RUN);
-    expect(plan.status).toBe(404);
-    expect(plan.body.error.code).toBe('RUN_UNKNOWN');
-
-    // A brief Run of another project.
+    // A Remote Run of another project.
     const OTHER = '01jb3k9x7q2m4n5p6r8s0t1v2x';
     fx.registry.insert({ runId: OTHER, hostId: 'h_a', projectId: 'code', artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
     const foreign = await cancel(OTHER);
@@ -326,7 +355,7 @@ describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', 
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:post-api-runs-run-id-cancel] without a workspace home there is no brief Run to cancel: 404 RUN_UNKNOWN', async () => {
+  it('[entity:post-api-runs-run-id-cancel] without a workspace home there is no Remote Run to cancel: 404 RUN_UNKNOWN', async () => {
     const homeless = express().use('/api/runs', runsRouter(fx.deps({ homeless: true }), fx.readDeps({ homeless: true })));
     const res = await request(homeless).post(`/api/runs/${RUN}/cancel`);
     expect(res.status).toBe(404);
@@ -352,11 +381,12 @@ describe('POST /api/runs/:runId/cancel (endpoint post-api-runs-run-id-cancel)', 
     expect(noHost.body.error.code).toBe('RUN_HOST_NOT_FOUND');
   });
 
-  it('[entity:post-api-runs-run-id-cancel] every code of cancel_run has the endpoint\'s status: 400 GIT_UNAVAILABLE, 404 RUN_UNKNOWN / RUN_UNTRACEABLE / RUN_HOST_NOT_FOUND, 500 the host\'s errors', () => {
+  it('[entity:post-api-runs-run-id-cancel] every code of cancel_run has the endpoint\'s status: 400 GIT_UNAVAILABLE, 404 RUN_UNKNOWN / RUN_UNTRACEABLE / RUN_HOST_NOT_FOUND, 409 RUN_HOST_PROTOCOL_MISMATCH, 500 the host\'s errors', () => {
     for (const code of RUN_READ_ERROR_CODES) {
       const status = RUN_CANCEL_REST_STATUS[code];
       if (code === 'GIT_UNAVAILABLE') expect(status, code).toBe(400);
       else if (['RUN_UNKNOWN', 'RUN_UNTRACEABLE', 'RUN_HOST_NOT_FOUND'].includes(code)) expect(status, code).toBe(404);
+      else if (code === 'RUN_HOST_PROTOCOL_MISMATCH') expect(status, code).toBe(409);
       else expect(status, code).toBe(500);
     }
   });

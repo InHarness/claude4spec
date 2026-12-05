@@ -871,9 +871,11 @@ export interface GitServiceScope {
    */
   sourceRootDirs?: string[];
   /**
-   * Does the project have the `pages` capability? 2.1.111 (M28): no longer
-   * read — every gate of the service is a detected repository, with or
-   * without pages. Kept so existing call sites compile.
+   * Does the project have the `pages` capability? 2.1.111 (M28): no gate of
+   * the service reads it — every gate is a detected repository, with or
+   * without pages. 2.1.116 (M55 `x3t8r0bg`): read by the shadow list only —
+   * a Remote Run's result is a shadow to accept only in a project with a
+   * `pages` root, so without one `listShadows()` lists none. Default `true`.
    */
   hasPages?: boolean;
 }
@@ -922,20 +924,12 @@ export class GitService {
   }
 
   /**
-   * 2.1.111 (M55, ac `ac-wynik-runu-z-wejsciem-brief-nie-pojaw`): the exclusion
-   * of the shadow list — is `shadow` the result of a Run implementing a brief
-   * (its own Run's record in the tip has an input of kind `brief`)? Such a
-   * result is code a human merges, not a shadow, so it is on no project's list
-   * whatever it changes. The record's place (the workspace home) is known to
-   * the project context, which wires it in
-   * (`ReleaseService.shadowListExcludesBriefRun`). Unwired: nothing is
-   * excluded. A rejection reads as `false`.
+   * 2.1.116 (M55 `x3t8r0bg`): does the project have a `pages` root? Reviewing
+   * and accepting a shadow needs the `pages` capability, so without it the
+   * shadow list shows no Remote Run's result — whatever its workflow (the
+   * 2.1.111 exclusion of a Run with a `brief` input is gone with it).
    */
-  private shadowListExclusion: (shadow: { id: string; tipSha: string }, rootPath: string) => Promise<boolean> = async () =>
-    false;
-  setShadowListExclusion(excludes: (shadow: { id: string; tipSha: string }, rootPath: string) => Promise<boolean>): void {
-    this.shadowListExclusion = excludes;
-  }
+  private readonly hasPages: boolean;
 
   /**
    * @param cwd               project root (holds `.claude4spec/config.json`).
@@ -967,6 +961,7 @@ export class GitService {
     scope: GitServiceScope = {},
   ) {
     this.pageRootDirs = pageRootDirs.map((d) => path.resolve(cwd, d));
+    this.hasPages = scope.hasPages ?? true;
     this.detectRootDirs = [
       ...new Set([...this.pageRootDirs, ...(scope.sourceRootDirs ?? []).map((d) => path.resolve(cwd, d))]),
     ];
@@ -3678,7 +3673,9 @@ export class GitService {
    *     record does not let the shadow in. (The 2.1.106 admission by a record
    *     carrying plan proposals is gone.)
    * No rejection or hiding beyond that; no `current` field. Gate:
-   * a detected repository, else `null`. No repository
+   * a detected repository, else `null`. 2.1.116 (M55 `x3t8r0bg`): a project
+   * without a `pages` root lists no shadow (`[]`) — the result of a Remote Run
+   * stays a ref a human merges or deletes with git. No repository
    * lock (a read, like the status read). Never throws. One `for-each-ref
    * --no-merged=<HEAD>` for the namespace (drops the ancestors of HEAD in the
    * same subprocess), then — per remaining ref, at most
@@ -3696,6 +3693,8 @@ export class GitService {
       .then((r) => r.stdout.trim())
       .catch(() => '');
     if (!headSha) return []; // unborn HEAD — no ref can share an ancestor with it
+    // 2.1.116 (M55 `x3t8r0bg`): without a `pages` root no shadow can be reviewed or accepted here.
+    if (!this.hasPages) return [];
     const listed = await this.filteredShadowsAt(root, headSha);
     const superseded = await this.shadowSupersession(root, listed);
     return listed.map((s) => {
@@ -3725,8 +3724,6 @@ export class GitService {
         console.warn(`[git] shadow ${shadow.id} has no common ancestor with HEAD — not listed`);
         return null;
       }
-      // 2.1.111 (M55): the result of a Run implementing a brief is never a shadow.
-      if (await this.shadowExcludedFromList(root, shadow)) return null;
       if (pathspecs.length > 0 && (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id))) return shadow;
       // 2.1.110 (M28 dadc3w49): a shadow that changes no release content is still listed when it is a
       // plan/prompt Run shadow of this project carrying plan files the acceptance admits.
@@ -3740,15 +3737,6 @@ export class GitService {
    * release content (`setShadowPlanAdmission`). Any failure → `false`, with a
    * warning. Never throws.
    */
-  private async shadowExcludedFromList(root: string, shadow: GitShadow): Promise<boolean> {
-    try {
-      return await this.shadowListExclusion({ id: shadow.id, tipSha: shadow.tipSha }, root);
-    } catch (err) {
-      console.warn(`[git] shadow ${shadow.id}: the brief-Run exclusion failed — not excluded:`, errMessage(err));
-      return false;
-    }
-  }
-
   private async shadowAdmittedByPlans(root: string, shadow: GitShadow & { baseSha: string }): Promise<boolean> {
     try {
       return await this.shadowPlanAdmission({ id: shadow.id, tipSha: shadow.tipSha, baseSha: shadow.baseSha }, root);

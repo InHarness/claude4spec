@@ -68,7 +68,6 @@ import {
   gitUnavailable,
   requireShadowRef,
   shadowAdmittedByPlans,
-  shadowIsBriefRun,
   type ShadowDiffScope,
   type ShadowPlanRoot,
 } from './release-shadow-diff.js';
@@ -1503,17 +1502,6 @@ export class ReleaseService {
     const gitService = this.gitService;
     if (!gitService) return false;
     return shadowAdmittedByPlans(gitService, shadow, this.resolveShadowDiffScope(), rootPath);
-  }
-
-  /**
-   * 2.1.111 (M55, wired into `GitService.setShadowListExclusion`): is the shadow
-   * the result of a Run implementing a brief (`shadowIsBriefRun`)? Such a result
-   * is on no project's shadow list. `false` without a git service.
-   */
-  async shadowListExcludesBriefRun(shadow: { id: string; tipSha: string }, rootPath: string): Promise<boolean> {
-    const gitService = this.gitService;
-    if (!gitService) return false;
-    return shadowIsBriefRun(gitService, shadow, this.workspaceHome(), rootPath);
   }
 
   /**

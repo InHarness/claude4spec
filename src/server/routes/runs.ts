@@ -60,17 +60,21 @@ export const RUN_REMOTE_REST_STATUS: Record<RunRemoteErrorCode, 400 | 404 | 409 
  * of `cancel_run` on the REST channel: `400` for `GIT_UNAVAILABLE`, `404` for
  * `RUN_UNKNOWN`, `RUN_UNTRACEABLE` and `RUN_HOST_NOT_FOUND`, `500` for the
  * host's errors (`RUN_HOST_ERROR`, `RUN_HOST_UNREACHABLE`,
- * `RUN_HOST_UNAUTHENTICATED`, `RUN_HOST_WITHOUT_RUNS`).
+ * `RUN_HOST_UNAUTHENTICATED`, `RUN_HOST_WITHOUT_RUNS`). 2.1.116: `409` for
+ * `RUN_HOST_PROTOCOL_MISMATCH`.
  */
-export const RUN_CANCEL_REST_STATUS: Record<RunReadErrorCode, 400 | 404 | 500> = {
+export const RUN_CANCEL_REST_STATUS: Record<RunReadErrorCode, 400 | 404 | 409 | 500> = {
   GIT_UNAVAILABLE: 400,
   RUN_UNKNOWN: 404,
   RUN_UNTRACEABLE: 404,
   RUN_HOST_NOT_FOUND: 404,
+  RUN_HOST_PROTOCOL_MISMATCH: 409,
   RUN_HOST_ERROR: 500,
   RUN_HOST_UNREACHABLE: 500,
   RUN_HOST_UNAUTHENTICATED: 500,
   RUN_HOST_WITHOUT_RUNS: 500,
+  // 2.1.116: a code of `get-run` only — `cancel_run` never refuses with it; kept for the shared type.
+  RUN_RECORD_UNREADABLE: 500,
 };
 
 /** A refusal of the request's shape, before the operation runs. */
@@ -136,17 +140,14 @@ function refuseCancel(res: express.Response, code: RunReadErrorCode, message: st
 }
 
 /**
- * 2.1.111 (`cancel-run`, channel `rest`): is `runId` a Run this route may
- * cancel — a registry row with a `brief` input whose Run's project is the
- * Codebase project of the route? Without a workspace home there is no
- * registry, so no such Run.
+ * 2.1.116 (`cancel-run`, channel `rest`, M55 `92k7635u`): is `runId` a Remote
+ * Run this route may cancel — a registry row whose Remote Run's project is the
+ * project of the route, whatever its workflow and artifact? Without a
+ * workspace home there is no registry, so no such Remote Run.
  */
-function isProjectBriefRun(projectId: string, read: RunReadDeps, runId: string): boolean {
+function isProjectRemoteRun(projectId: string, read: RunReadDeps, runId: string): boolean {
   if (read.workspace().home === undefined || !RUN_ID_PATTERN.test(runId)) return false;
-  return read
-    .registry()
-    .listArtifactRuns(projectId)
-    .some((row) => row.runId === runId && row.artifactKind === 'brief');
+  return read.registry().get(runId)?.projectId === projectId;
 }
 
 /**
@@ -172,11 +173,13 @@ function isProjectBriefRun(projectId: string, read: RunReadDeps, runId: string):
  * definition is named. The answer carries the trust `warnings`.
  *
  * 2.1.111 (endpoint `post-api-runs-run-id-cancel`, given `readDeps`) —
- * `POST /:runId/cancel`, the REST channel of `cancel_run`: only a Run whose
- * registry row has a `brief` input and the route's project as the Run's
- * project; any other Run, and a Run without a row, is `404 RUN_UNKNOWN`. No
- * body. `200 { data: RunCancelResponse }` — also when repeated and for a Run
- * already finished (the Run unchanged).
+ * `POST /:runId/cancel`, the REST channel of `cancel_run`. 2.1.116: any
+ * Remote Run whose registry row has the route's project as the Remote Run's
+ * project; a Remote Run of another project, and one without a row, is
+ * `404 RUN_UNKNOWN`. No body. `200 { data: RunCancelResponse }`: the first
+ * call in `running` returns the Remote Run still `running` (the grace
+ * period), a second one stops it hard; a finished Remote Run comes back
+ * unchanged.
  */
 export function runsRouter(
   deps: RunRemoteDeps | (() => RunRemoteDeps),
@@ -191,7 +194,7 @@ export function runsRouter(
       const runId = req.params.runId;
       try {
         const read = resolveReadDeps();
-        if (!isProjectBriefRun(resolveDeps().projectId, read, runId)) {
+        if (!isProjectRemoteRun(resolveDeps().projectId, read, runId)) {
           return refuseCancel(res, 'RUN_UNKNOWN', RUN_UNKNOWN_MESSAGE);
         }
         const view = await cancelRun(read, { runId });

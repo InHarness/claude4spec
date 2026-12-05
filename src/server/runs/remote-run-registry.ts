@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import type { RemoteRunTask } from '../../shared/runs.js';
+import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask } from '../../shared/runs.js';
 
 /**
  * M55 `gsw1z1h3` — the write-API of the Runs registry (`remote_run`, workspace
@@ -107,6 +107,55 @@ export function remoteRunTaskColumns(task: RemoteRunTask): Required<RemoteRunTas
     artifactPath: orNull(task.artifact?.path),
     resumeId: orNull(task.resumeId),
     taskVersion: versionOrNull(task.version),
+  };
+}
+
+/** The task columns of a row without a readable task: every one NULL. */
+export const EMPTY_REMOTE_RUN_TASK_COLUMNS: Readonly<Required<RemoteRunTaskColumns>> = Object.freeze({
+  projectId: null,
+  workflow: null,
+  artifactKind: null,
+  artifactProjectId: null,
+  artifactPath: null,
+  resumeId: null,
+  taskVersion: null,
+});
+
+/**
+ * 2.1.116 (M55 `j8svkkoq`, dto `remote-run-task`) — THE one rule reading the
+ * `task` of a Remote Run record (`c4s-runner` dto `run-record`, field `task`)
+ * or of the runner's `run` answer, which echoes it. Everything that needs the
+ * workflow or the artifact of a Remote Run from a record reads it here: the
+ * registry row restored from the record (`get_run`, `cancel_run`), the plan
+ * hint of `get_run`, and — M56 `1kvkuthm`, M28 `88mvpxhp` — the kind and the
+ * project of the artifact for the shadow acceptance and the shadow list.
+ *
+ *  - `null` — the task is UNREADABLE: absent, not an object, or of a `version`
+ *    this master does not know. The restored row then has empty workflow and
+ *    artifact columns ({@link EMPTY_REMOTE_RUN_TASK_COLUMNS}) and the read
+ *    operation refuses `RUN_RECORD_UNREADABLE`. Older record shapes (the
+ *    `input` of a Run before 2.1.116) are not read.
+ *  - otherwise the task's columns, each field on its own: a missing or wrongly
+ *    typed field (an `artifact` that is no object included) is an empty
+ *    column, never a refusal and never a default.
+ *
+ * Never throws.
+ */
+export function readRemoteRunTask(task: unknown): Required<RemoteRunTaskColumns> | null {
+  if (task === null || typeof task !== 'object' || Array.isArray(task)) return null;
+  const t = task as Record<string, unknown>;
+  if (t.version !== undefined && t.version !== REMOTE_RUN_TASK_VERSION) return null;
+  const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+  const artifact =
+    t.artifact !== null && typeof t.artifact === 'object' && !Array.isArray(t.artifact) ? (t.artifact as Record<string, unknown>) : {};
+  return {
+    projectId: str(t.projectId),
+    workflow: str(t.workflow),
+    artifactKind: str(artifact.kind),
+    artifactProjectId: str(artifact.projectId),
+    artifactPath: str(artifact.path),
+    resumeId: str(t.resumeId),
+    taskVersion: t.version === REMOTE_RUN_TASK_VERSION ? REMOTE_RUN_TASK_VERSION : null,
   };
 }
 

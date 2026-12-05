@@ -63,7 +63,7 @@ import { HUMAN_DECISION_OPERATIONS } from './human-decision.js';
 import { OPERATION_RULES } from './operation-rules.js';
 import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
 import { RUN_REMOTE_INPUT_SCHEMA, RUN_REMOTE_SUMMARY } from '../runs/run-remote-schema.js';
-import { RUN_READ_ERROR_CODES } from '../runs/run-read.js';
+import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES } from '../runs/run-read.js';
 import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../runs/run-read-schema.js';
 import * as CODE from '../code-root/code-tools-schema.js';
 import {
@@ -3323,15 +3323,16 @@ export function registerCoreOperations(): void {
     mediation: 'direct',
     opClass: 'turn',
     inputSchema: RUN_ID_INPUT_SCHEMA,
-    errorCodes: [...RUN_READ_ERROR_CODES],
+    // 2.1.116: `RUN_RECORD_UNREADABLE` joins the codes of `get-run` only.
+    errorCodes: [...GET_RUN_ERROR_CODES],
     sideEffects: ['none'],
     idempotent: true,
     channels: {
       internal: direct(),
-      cli: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
-      mcp: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Run zlecił'),
+      cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił'),
+      mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił'),
       // 2.1.111: the reason is the record's new `powody.rest`; 2.1.115: the badge reads the workflow-runs list.
-      rest: na('stan Runu briefu badge przy briefie bierze z listy przebiegów workflow razem z Runami, więc osobna trasa nie miałaby konsumenta; inne Runy czyta agent'),
+      rest: na('badge przy briefie bierze stan z listy przebiegów workflow razem z Remote Runami, więc osobna trasa nie miałaby konsumenta; inne Remote Runy czyta agent'),
     },
     renderings: { internal: ['run-tools.get_run'] },
   });
@@ -3343,8 +3344,11 @@ export function registerCoreOperations(): void {
    * direct mediation, effect `db` (the registry row restored from the
    * record), idempotent. The `n/a` reasons are the record's `powody`, verbatim.
    * 2.1.111 (endpoint `post-api-runs-run-id-cancel`): also `rest` direct —
-   * `POST /api/runs/:runId/cancel`, for a Run implementing a brief of the
-   * route's Codebase project only (the window has no agent to cancel it).
+   * `POST /api/runs/:runId/cancel`. 2.1.116 (M55 `92k7635u`): for any Remote
+   * Run of the route's project. The cancel is two-phase, so `idempotencja` is
+   * `warunkowa` (`'conditional'`): outside `running` a repeat returns the
+   * Remote Run unchanged, in `running` a second call escalates to a hard stop.
+   * `RUN_HOST_PROTOCOL_MISMATCH` joins the codes (`g9939pj0`).
    */
   registerRow({
     name: 'cancel_run',
@@ -3355,11 +3359,11 @@ export function registerCoreOperations(): void {
     inputSchema: RUN_ID_INPUT_SCHEMA,
     errorCodes: [...RUN_READ_ERROR_CODES],
     sideEffects: ['db'],
-    idempotent: true,
+    idempotent: 'conditional',
     channels: {
       internal: direct(),
-      cli: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu'),
-      mcp: na('operacje Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu Codebase dla Runu briefu'),
+      cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu'),
+      mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu'),
       rest: direct(),
     },
     renderings: { internal: ['run-tools.cancel_run'] },

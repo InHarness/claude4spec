@@ -16,7 +16,8 @@ export const CANCEL_RUN_DESCRIPTION =
   'Cancels a Run ordered earlier with run_remote. Use it only when the user asks to stop the Run. Cancelling a Run that has already finished changes nothing and reports the Run as it is.';
 
 /** spec-operation `get-run`, `podsumowanie`. */
-export const GET_RUN_SUMMARY = 'Podaje zwięzły stan Runu zleconego wcześniej i drogę do jego cienia w Releases → Shadows.';
+export const GET_RUN_SUMMARY = 'Podaje zwięzły stan Remote Runu zleconego wcześniej i drogę do jego cienia w Releases → Shadows.';
 
 /** spec-operation `cancel-run`, `podsumowanie`. */
-export const CANCEL_RUN_SUMMARY = 'Anuluje Run zlecony wcześniej; Run już zakończony wraca bez zmian.';
+export const CANCEL_RUN_SUMMARY =
+  'Anuluje Remote Run zlecony wcześniej; w toku przebiegu najpierw zatrzymuje go z okresem łaski, a Remote Run zakończony zwraca bez zmian.';

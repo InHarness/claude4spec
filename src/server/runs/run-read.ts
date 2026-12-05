@@ -3,7 +3,12 @@ import matter from 'gray-matter';
 import type { GitShadow } from '../../shared/git.js';
 import type { GitRepoRoot } from '../services/git.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
-import { runInputLocator, type RemoteRunRegistry } from './remote-run-registry.js';
+import {
+  EMPTY_REMOTE_RUN_TASK_COLUMNS,
+  readRemoteRunTask,
+  type RemoteRunRegistry,
+  type RemoteRunTaskColumns,
+} from './remote-run-registry.js';
 import type { RunRemoteHost } from './run-remote.js';
 import { RUN_ID_PATTERN } from './run-id.js';
 import { RUN_RECORD_FILE } from './run-record-proposals.js';
@@ -60,24 +65,57 @@ import {
  * unaccepted) binds any automatic deletion that comes later. 2.1.97: a human
  * rejecting a shadow (M56 `reject_shadow`) is outside that rule — it deletes
  * the refs of the rejected chain on the human's decision.
+ *
+ * 2.1.116 (M55 `d8r8kkrd`, `361n2mqb`, `j8svkkoq`): the workflow and the
+ * artifact of a Remote Run come from the `task` of its record (or of the
+ * runner's `run`, which echoes it) by the one reading rule
+ * {@link readRemoteRunTask}. A record without a readable `task` restores a
+ * row with empty workflow and artifact columns, and `get_run` then refuses
+ * `RUN_RECORD_UNREADABLE` — as it does for a `run` answer it cannot read.
+ * The answer carries `stopSignal` (`deadline` / `cancel`) and, for a `failed`
+ * report, the report's `code` and `message`. The reason table gains
+ * `prepare-failed` and `handoff-failed` and loses `c4s-failed` and
+ * `trust-path-mismatch`.
  */
 
 export type RunReadErrorCode =
   | 'RUN_UNKNOWN'
   | 'RUN_UNTRACEABLE'
+  | 'RUN_RECORD_UNREADABLE'
   | 'RUN_HOST_WITHOUT_RUNS'
   | 'RUN_HOST_NOT_FOUND'
+  | 'RUN_HOST_PROTOCOL_MISMATCH'
   | 'RUN_HOST_UNAUTHENTICATED'
   | 'RUN_HOST_ERROR'
   | 'RUN_HOST_UNREACHABLE'
   | 'GIT_UNAVAILABLE';
 
-/** `kodyBledow` of `get-run` and of `cancel-run` — the same eight codes, in the records' order. */
+/**
+ * `kodyBledow` of `get-run`, in the record's order. 2.1.116: `RUN_RECORD_UNREADABLE`
+ * — a `run` answer or a record (one without `task` included) the master cannot read.
+ */
+export const GET_RUN_ERROR_CODES: readonly RunReadErrorCode[] = [
+  'RUN_UNKNOWN',
+  'RUN_UNTRACEABLE',
+  'RUN_RECORD_UNREADABLE',
+  'RUN_HOST_WITHOUT_RUNS',
+  'RUN_HOST_NOT_FOUND',
+  'RUN_HOST_UNAUTHENTICATED',
+  'RUN_HOST_ERROR',
+  'RUN_HOST_UNREACHABLE',
+  'GIT_UNAVAILABLE',
+];
+
+/**
+ * `kodyBledow` of `cancel-run`, in the record's order (`cancel_run` answers from any record, readable task or not).
+ * 2.1.116 (`g9939pj0`): `RUN_HOST_PROTOCOL_MISMATCH` — the Remote Run's host has the status `protocol-mismatch`.
+ */
 export const RUN_READ_ERROR_CODES: readonly RunReadErrorCode[] = [
   'RUN_UNKNOWN',
   'RUN_UNTRACEABLE',
   'RUN_HOST_WITHOUT_RUNS',
   'RUN_HOST_NOT_FOUND',
+  'RUN_HOST_PROTOCOL_MISMATCH',
   'RUN_HOST_UNAUTHENTICATED',
   'RUN_HOST_ERROR',
   'RUN_HOST_UNREACHABLE',
@@ -99,6 +137,9 @@ export class RunReadError extends Error {
 export const RUN_UNTRACEABLE_MESSAGE =
   'Runner już nie zna tego Runu, a Run nie zostawił wyniku w gicie. Mógł zostać anulowany, przerwany albo odrzucony w przygotowaniu. Mógł też skończyć się awarią środowiska albo odrzuconym pushem. Host mógł go również usunąć po okresie retencji.';
 export const RUN_UNKNOWN_MESSAGE = 'Master nie zna hosta tego Runu, a w gicie nie ma jego rekordu.';
+/** 2.1.116 (`j8svkkoq`, `get-run` `zachowanie`): the refusal of a record or a `run` answer the master cannot read. */
+export const RUN_RECORD_UNREADABLE_MESSAGE =
+  'Master nie umie odczytać danych tego Remote Runu: rekord albo odpowiedź hosta nie niesie czytelnego zadania (`task`) w kształcie, który master obsługuje.';
 export const RUN_HOST_WITHOUT_RUNS_MESSAGE =
   'Host tego Runu nie ma już API Runów (np. po restarcie bez Dockera), a Run nie zostawił wyniku w gicie. Brak rekordu nie znaczy, że Runu nie było: mógł zostać anulowany, przerwany albo odrzucony w przygotowaniu, skończyć się awarią środowiska albo odrzuconym pushem.';
 
@@ -128,6 +169,8 @@ export const KNOWN_RUN_REASONS: ReadonlySet<string> = new Set([
   'reserved-subject',
   'timeout',
   'runner-restart',
+  // 2.1.116 — the run ended with a `failed` report (M55 `361n2mqb`, M66 `6eai970x`).
+  'handoff-failed',
 ]);
 
 /**
@@ -143,10 +186,9 @@ export const KNOWN_RUN_REASONS: ReadonlySet<string> = new Set([
  * outside this table goes without a hint.
  */
 export const RUN_REASON_HINTS: Readonly<Record<string, string>> = {
-  'c4s-failed':
-    "Check the recipe's `c4sVersion` against the minimal c4s version of a Remote Run, and the Run's log with the host's operator.",
-  'trust-path-mismatch':
-    "The local approval is for another path than the project's path at the base sha; approve the current path on this machine, then order a new Run with a new runId.",
+  // 2.1.116 (`361n2mqb`): `c4s-failed` and `trust-path-mismatch` left the table; `prepare-failed` joined it.
+  'prepare-failed':
+    "The machine did not meet the readiness conditions; the cause is in the Remote Run's log with the host's operator, the master does not carry it. Order the Remote Run again with a new runId once the environment recipe or the repository is fixed.",
   'parent-not-found':
     'This parent cannot be continued; order a new Run from the upstream, or a continuation of another Run of the chain.',
   'parent-mismatch':
@@ -154,13 +196,15 @@ export const RUN_REASON_HINTS: Readonly<Record<string, string>> = {
   'parent-recipe-modified': 'The parent changed the environment recipe; order a new Run from the upstream.',
   'environment-failed':
     "The Run's environment failed on the host; the cause is in the Run's log with the host's operator. Order the Run again with a new runId once the failure was transient or the operator has fixed it.",
-  // 2.1.109 (`361n2mqb`) — with a command definition the process writes the report (M55 `0e8792bl`).
+  // 2.1.116 (`361n2mqb`): the report is written by `run-workflow`; its `failed` code and message go beside the reason.
+  'handoff-failed':
+    "The run ended with a `failed` report; its cause is given by the report's code and message, reported beside the reason.",
   'no-handoff':
-    "The Run left no report; with a command definition the process writes the report, so the cause is in the Run's log with the host's operator.",
+    "The Remote Run left no result file; `run-workflow` writes it, so the cause is in the Remote Run's log with the host's operator. Also check the recipe's `c4sVersion` against the minimal c4s version.",
   'handoff-invalid':
-    "The report does not match the handoff format; with a command definition check the definition's version against the recipe's `c4sVersion`.",
+    "The result file does not match the handoff format or carries the value of the model secret; check the recipe's `c4sVersion` against the minimal c4s version.",
   'reserved-subject':
-    "The Run made a commit with the subject reserved for the record commit, so it left no result; fix the agent definition before ordering the Run again, with a new runId — with a command definition, fix the process that made the commit.",
+    "The Remote Run made a commit with the subject reserved for the record commit, so it left no result; check the recipe's `c4sVersion` and the process that made the commit before ordering it again with a new runId.",
 };
 
 /**
@@ -190,6 +234,16 @@ export interface RunHandoff {
   commits: string[];
 }
 
+/**
+ * 2.1.116 (`get-run` `zachowanie`, M66 `6eai970x`): the handoff as `get_run`
+ * reports it — for a report with `outcome: failed` also its `code` and
+ * `message`, as the report gives them.
+ */
+export interface RunHandoffView extends RunHandoff {
+  code?: string;
+  message?: string;
+}
+
 /** The Run as both operations report it — no logs, no other runner field. */
 export interface RunView {
   runId: string;
@@ -204,7 +258,9 @@ export interface RunView {
   reason?: string;
   /** The master's hint to `reason` (`361n2mqb`, {@link RUN_REASON_HINTS}); present only for a reason of that table. */
   reasonHint?: string;
-  handoff?: RunHandoff;
+  /** 2.1.116 (`d8r8kkrd`): what stopped the run — `deadline` or `cancel`, verbatim; absent when no signal went. */
+  stopSignal?: string;
+  handoff?: RunHandoffView;
   resultRef?: string;
 }
 
@@ -263,6 +319,11 @@ export interface RunReadGit {
 /** One project of the workspace, with its own shadow list (its own release-flag roots). */
 export interface RunReadProject {
   projectId: string;
+  /**
+   * 2.1.116 (M55 `x3t8r0bg`): `false` for a project without a `pages` root — its
+   * shadow list shows no Remote Run's result. Absent: the project has one.
+   */
+  hasPages?: boolean;
   git: {
     listShadows(): Promise<GitShadow[] | null>;
     resolveShadow(id: string): Promise<unknown | null>;
@@ -295,6 +356,8 @@ export const PLAN_HINT =
 /** Shadow-list filter conditions (M28 `dadc3w49`), as reported per project. */
 export const FILTER_NO_COMMON_ANCESTOR = 'no common ancestor with HEAD';
 export const FILTER_NO_RELEASE_CHANGE = 'changes no release-flag root of this project';
+/** 2.1.116 (M55 `x3t8r0bg`): a project without a `pages` root lists no Remote Run's result. */
+export const FILTER_NO_PAGES = 'the project has no pages root, so its shadow list shows no Remote Run result';
 
 const fail = (code: RunReadErrorCode, message: string, hint?: string): never => {
   throw new RunReadError(code, message, hint);
@@ -308,7 +371,8 @@ interface RunRecord {
   reason?: string;
   handoff?: RunHandoff;
   resultRef?: string;
-  input?: { kind?: unknown; projectId?: unknown; path?: unknown };
+  /** 2.1.116: the order's task (dto `remote-run-task`), read only by {@link readRemoteRunTask}. */
+  task?: unknown;
   parentRunId?: unknown;
 }
 
@@ -316,16 +380,22 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }
 
-function pickHandoff(v: unknown): RunHandoff | undefined {
+function pickHandoff(v: unknown): RunHandoffView | undefined {
   if (!isObject(v) || typeof v.summary !== 'string') return undefined;
   const strings = (a: unknown): string[] => (Array.isArray(a) ? a.filter((x): x is string => typeof x === 'string') : []);
   // 2.1.110 (M55 `0e8792bl`): a `planProposals` field of the handoff is not reported.
-  return {
+  const handoff: RunHandoffView = {
     summary: v.summary,
     decisions: strings(v.decisions),
     conflicts: strings(v.conflicts),
     commits: strings(v.commits),
   };
+  // 2.1.116 (`get-run` `zachowanie`): a `failed` report also gives its code and message.
+  if (v.outcome === 'failed') {
+    if (typeof v.code === 'string' && v.code !== '') handoff.code = v.code;
+    if (typeof v.message === 'string' && v.message !== '') handoff.message = v.message;
+  }
+  return handoff;
 }
 
 /** `h6qxem12`: an unknown reason is reported as the general outcome — the reason is left out. */
@@ -340,6 +410,8 @@ function viewOf(runId: string, source: RunView['source'], fields: Record<string,
   const reason = knownReason(fields.reason);
   if (reason !== undefined) view.reason = reason;
   if (reason !== undefined && Object.hasOwn(RUN_REASON_HINTS, reason)) view.reasonHint = RUN_REASON_HINTS[reason];
+  // 2.1.116 (`d8r8kkrd`): the stop signal as the source gives it; absent when no signal went.
+  if (typeof fields.stopSignal === 'string' && fields.stopSignal !== '') view.stopSignal = fields.stopSignal;
   const handoff = pickHandoff(fields.handoff);
   if (handoff) view.handoff = handoff;
   if (typeof fields.resultRef === 'string') view.resultRef = fields.resultRef;
@@ -450,17 +522,15 @@ async function recordPath(deps: RunReadDeps, runId: string, trigger: RecordTrigg
     // 2.1.68 (`gsw1z1h3`): a row restored from the record takes `parent_run_id` from its `parentRunId`.
     // 2.1.73: and `project_id` / `plan_path` from the input of the Run's OWN record (also for a
     // continuation — never the parent's); the record knows no thread, so `thread_*` stay NULL.
-    // 2.1.116: the plan path fills the artifact columns (kind `plan`, the Run's project); the workflow
-    // and the task's version stay NULL — the record's `input` does not name them.
-    const { projectId, planPath } = runInputLocator(found.record.input);
+    // 2.1.116 (`j8svkkoq`): the workflow and the artifact from the `task` of the OWN record, by the one
+    // reading rule; a record without a readable task gives empty columns — never a refused restoration.
     registry.insert({
       runId,
       hostId: found.record.hostId,
       parentRunId: parentOf(found.record),
       threadId: null,
       threadProjectId: null,
-      projectId,
-      ...(planPath !== null ? { artifactKind: 'plan', artifactProjectId: projectId, artifactPath: planPath } : {}),
+      ...(readRemoteRunTask(found.record.task) ?? EMPTY_REMOTE_RUN_TASK_COLUMNS),
     });
   }
   return found;
@@ -485,14 +555,34 @@ function recordView(runId: string, record: RunRecord): RunView {
   return viewOf(runId, 'record', record as unknown as Record<string, unknown>, 'finished');
 }
 
-type HostAnswer = { kind: 'run'; body: Record<string, unknown> } | { kind: 'record'; trigger: RecordTrigger };
+type HostAnswer =
+  | { kind: 'run'; body: Record<string, unknown> }
+  | { kind: 'record'; trigger: RecordTrigger }
+  /** A `2xx` answer that is no readable `run`; `message` names the host. */
+  | { kind: 'unreadable'; message: string };
 
-/** Ask the registered host; the three record-path situations come back as `record`. */
-async function askHost(deps: RunReadDeps, runId: string, call: RunnerRunCall): Promise<HostAnswer> {
+/** 2.1.116 (`g9939pj0`, `cancel-run` `zachowanie`): the refusal of a host whose protocol this master does not speak. */
+export const RUN_HOST_PROTOCOL_MISMATCH_MESSAGE = (hostName: string): string =>
+  `runner host '${hostName}' has the status protocol-mismatch: this master does not ask it about the Remote Run`;
+
+/**
+ * Ask the registered host; the three record-path situations come back as `record`.
+ * 2.1.116 (`g9939pj0`): with `refuseProtocolMismatch` (`cancel_run`) a host of status
+ * `protocol-mismatch` is not asked — the call refuses `RUN_HOST_PROTOCOL_MISMATCH`.
+ */
+async function askHost(
+  deps: RunReadDeps,
+  runId: string,
+  call: RunnerRunCall,
+  opts: { refuseProtocolMismatch?: boolean } = {},
+): Promise<HostAnswer> {
   const hostId = registeredHost(deps, runId);
   if (hostId === null) return { kind: 'record', trigger: 'no-row' };
   const host = deps.hosts().find((h) => h.hostId === hostId);
   if (!host) return fail('RUN_HOST_NOT_FOUND', `no runner host record has hostId '${hostId}', the host of Run ${runId}`);
+  if (opts.refuseProtocolMismatch && host.status === 'protocol-mismatch') {
+    return fail('RUN_HOST_PROTOCOL_MISMATCH', RUN_HOST_PROTOCOL_MISMATCH_MESSAGE(host.name ?? host.id));
+  }
   if (host.token === null) {
     // ASSUMPTION:dev-0007 — a host whose token cannot be read is refused as unauthenticated: no request can carry it.
     return fail('RUN_HOST_UNAUTHENTICATED', `the token of runner host '${host.id}' cannot be read`);
@@ -506,7 +596,11 @@ async function askHost(deps: RunReadDeps, runId: string, call: RunnerRunCall): P
     return fail(mapRunnerApiCode(code), message ?? `runner host answered HTTP ${outcome.status}${code ? ` ${code}` : ''}`);
   }
   if (!isObject(outcome.body) || typeof outcome.body.state !== 'string') {
-    return fail('RUN_HOST_ERROR', `runner host '${host.id}' answered HTTP ${outcome.status} without a Run`);
+    return { kind: 'unreadable', message: `runner host '${host.id}' answered HTTP ${outcome.status} without a Run` };
+  }
+  // 2.1.116 (`d8r8kkrd`): a `run` echoing a task the master cannot read is no readable answer.
+  if (Object.hasOwn(outcome.body, 'task') && readRemoteRunTask(outcome.body.task) === null) {
+    return { kind: 'unreadable', message: `runner host '${host.id}' answered with a Run whose task this master cannot read` };
   }
   return { kind: 'run', body: outcome.body };
 }
@@ -523,6 +617,11 @@ async function readShadow(deps: RunReadDeps, runId: string, tip: string, recordA
   // 2.1.68 (`zozdbd1a`): the list of every project reports a superseded shadow with `supersededBy`.
   const supersededBy = new Set<string>();
   for (const project of deps.projects()) {
+    // 2.1.116 (M55 `x3t8r0bg`): no review nor acceptance without `pages` — the ref stays for git tools.
+    if (project.hasPages === false) {
+      projects.push({ projectId: project.projectId, visible: false, filter: FILTER_NO_PAGES });
+      continue;
+    }
     const listed = await project.git.listShadows();
     if (listed === null) continue; // git off for that project — it has no shadow list
     const entry = listed.find((s) => s.id === id);
@@ -561,16 +660,20 @@ function planApplied(text: string | null): boolean {
   }
 }
 
+/** The artifact of a Remote Run as the plan hint reads it: the task columns of {@link readRemoteRunTask} or of the registry row. */
+type RunArtifact = Pick<RemoteRunTaskColumns, 'artifactKind' | 'artifactProjectId' | 'artifactPath'>;
+
 /**
  * 2.1.110 (`get-run` `zachowanie`, M63 `6nyj9gs2`): did the shadow carry the
- * input plan's flag of execution? The Run's input names a plan (`kind: plan`,
- * read by `runInputLocator`); its file has `applied: true` at the shadow's tip
+ * input plan's flag of execution? The Remote Run's artifact is a plan (2.1.116:
+ * kind `plan` in its `task`); its file has `applied: true` at the shadow's tip
  * `tip` and not at the Run's `baseSha` (when the source gives one). A plan
  * whose file cannot be located, or a source without `planFile`, carried none.
  */
-async function shadowCarriedPlanFlag(deps: RunReadDeps, input: unknown, tip: string, baseSha: unknown): Promise<boolean> {
+async function shadowCarriedPlanFlag(deps: RunReadDeps, artifact: RunArtifact, tip: string, baseSha: unknown): Promise<boolean> {
   if (!deps.planFile) return false;
-  const { projectId, planPath } = runInputLocator(input);
+  const projectId = artifact.artifactProjectId ?? null;
+  const planPath = artifact.artifactPath ?? null;
   if (projectId === null || planPath === null) return false;
   const abs = deps.planFile(projectId, planPath);
   if (abs === null) return false;
@@ -588,21 +691,34 @@ async function planHint(
   deps: RunReadDeps,
   view: RunView,
   shadow: RunShadowView | null,
-  fields: { input?: unknown; baseSha?: unknown },
+  artifact: RunArtifact | null,
+  baseSha: unknown,
   tip: string,
 ): Promise<string | null> {
   // 2.1.68: no hint for a superseded shadow.
   if (view.outcome !== 'done' || !shadow?.accepted || shadow.supersededBy) return null;
-  const input = fields.input;
-  if (isObject(input) && input.kind !== undefined && input.kind !== 'plan') return null;
+  // 2.1.116 (`get-run` `zachowanie`): only for an artifact of kind `plan` in the task.
+  if (artifact?.artifactKind !== 'plan') return null;
   // 2.1.110: no hint when the shadow carried the input plan's flag — accepting it marked the plan.
-  if (await shadowCarriedPlanFlag(deps, input, tip, fields.baseSha)) return null;
+  if (await shadowCarriedPlanFlag(deps, artifact, tip, baseSha)) return null;
   return PLAN_HINT;
+}
+
+/**
+ * The artifact of a host's `run` answer: its echoed `task` when it carries one
+ * (`askHost` already refused an unreadable one), else the registry row's
+ * artifact columns.
+ */
+function hostAnswerArtifact(deps: RunReadDeps, runId: string, body: Record<string, unknown>): RunArtifact | null {
+  if (Object.hasOwn(body, 'task')) return readRemoteRunTask(body.task);
+  return deps.registry().get(runId);
 }
 
 export async function getRun(deps: RunReadDeps, input: { runId: string }): Promise<GetRunResult> {
   const { runId } = input;
   const answer = await askHost(deps, runId, deps.getRun ?? getRunOverHttp);
+  // 2.1.116 (`d8r8kkrd`): a `run` answer the master cannot read.
+  if (answer.kind === 'unreadable') return fail('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE, answer.message);
   if (answer.kind === 'run') {
     const view = viewOf(runId, 'host', answer.body, answer.body.state as string);
     let shadow: RunShadowView | null = null;
@@ -613,10 +729,14 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
       }
       // ASSUMPTION:dev-0007 — git unavailable: the host's state is still reported, with `shadow: null`.
     }
-    const hint = await planHint(deps, view, shadow, answer.body, answer.body.resultSha as string);
+    const artifact = hostAnswerArtifact(deps, runId, answer.body);
+    const hint = await planHint(deps, view, shadow, artifact, answer.body.baseSha, answer.body.resultSha as string);
     return { ...view, ...lineageOf(answer.body), shadow, hint };
   }
+  // The row is restored from the record before the refusal of an unreadable task (`j8svkkoq`).
   const found = await recordPath(deps, runId, answer.trigger);
+  const task = readRemoteRunTask(found.record.task);
+  if (task === null) return fail('RUN_RECORD_UNREADABLE', RUN_RECORD_UNREADABLE_MESSAGE);
   const view = recordView(runId, found.record);
   const shadow =
     found.from === 'head'
@@ -634,7 +754,7 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
     ...view,
     ...lineageOf(recordFields),
     shadow,
-    hint: await planHint(deps, view, shadow, recordFields, tip),
+    hint: await planHint(deps, view, shadow, task, recordFields.baseSha, tip),
   };
 }
 
@@ -656,6 +776,7 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
 export async function getRunState(deps: RunReadDeps, input: { runId: string }): Promise<{ state: string; outcome?: string }> {
   const { runId } = input;
   const answer = await askHost(deps, runId, deps.getRun ?? getRunOverHttp);
+  if (answer.kind === 'unreadable') return fail('RUN_HOST_ERROR', answer.message);
   if (answer.kind === 'run') {
     const state = answer.body.state as string;
     return typeof answer.body.outcome === 'string' ? { state, outcome: answer.body.outcome } : { state };
@@ -677,9 +798,21 @@ export async function getRunState(deps: RunReadDeps, input: { runId: string }): 
   return { state: 'finished', outcome: record.outcome };
 }
 
+/**
+ * `cancel_run` (spec-operation `cancel-run`). 2.1.116 (M55 `92k7635u`): the
+ * cancel is two-phase on the runner's side and the master maps it verbatim —
+ * before the run starts (`queued`, `preparing`) the Remote Run ends `cancelled`
+ * at once; the first call in `running` asks the runner to stop the run with a
+ * grace period and returns the Remote Run still `running` (no "cancelling"
+ * field, not a failure); a second call in the grace period stops it hard
+ * (`cancelled`, no record, no push). A finished Remote Run comes back
+ * unchanged. A host of status `protocol-mismatch` is not asked (`g9939pj0`).
+ */
 export async function cancelRun(deps: RunReadDeps, input: { runId: string }): Promise<CancelRunResult> {
   const { runId } = input;
-  const answer = await askHost(deps, runId, deps.cancelRun ?? cancelRunOverHttp);
+  const answer = await askHost(deps, runId, deps.cancelRun ?? cancelRunOverHttp, { refuseProtocolMismatch: true });
+  // `RUN_RECORD_UNREADABLE` is not a code of `cancel-run`: an unreadable answer stays the host's error.
+  if (answer.kind === 'unreadable') return fail('RUN_HOST_ERROR', answer.message);
   if (answer.kind === 'run') return viewOf(runId, 'host', answer.body, answer.body.state as string);
   // With a record the Run is finished and stays unchanged.
   const found = await recordPath(deps, runId, answer.trigger);
