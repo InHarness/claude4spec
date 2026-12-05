@@ -14,8 +14,8 @@ import type { ChatContextType } from '../../shared/entities.js';
 
 /**
  * 2.1.88 (M53 `m05seedthr`) — a thread the UI opens without a type (a plain new
- * conversation, a seeded thread: `startSeededThread`, the AC list's "Analyze
- * consistency") is founded server side on the first `POST /api/chat` with no
+ * conversation, a seeded thread: `startSeededThread`, e.g. GitSyncRecover's
+ * "Fix it with Agent") is founded server side on the first `POST /api/chat` with no
  * `threadId`, with the PROJECT registry's `Wejście: domyślny` value.
  */
 const turn = vi.hoisted(() => ({ threads: [] as Array<{ id: string; contextType: string }> }));

@@ -19,13 +19,13 @@ import { chromium, type Browser, type Page } from 'playwright';
  * difference. Hence the test navigates by clicking `Briefs`, not by asserting
  * the item is visible.
  *
- * The venue is `/acs`, not the plan page the brief describes. Both render an
- * `ActionBar` and the stacking question is identical, but the AC list renders
- * its bar UNCONDITIONALLY while `PlanPage` gates its own on a non-empty plan
- * body — so on the plan page this test would silently pass against a page with
- * nothing to stack against whenever the environment has no seeded plan. (The
- * `demo-c4s` seed has exactly that gap today: zero plans, which is also why
- * `plan-footer.test.ts` fails there.)
+ * The venue is `/acs`. Until 2.1.119 the AC list rendered an `ActionBar`
+ * unconditionally and this test proved the click through the bar's band. Since
+ * 2.1.119 the list mounts no action bar (`ac-lista-ac-nie-montuje-paska-akcji`),
+ * and the only remaining `ActionBar` — the plan page's footer — is gated on a
+ * non-empty plan body, so no seeded environment offers an unconditional bar.
+ * What stays asserted is the primitive's tier (1100, above the bar's 900) and
+ * a real click on the menu's last item.
  */
 const BASE = process.env.C4S_E2E_BASE_URL?.replace(/\/$/, '');
 
@@ -72,15 +72,13 @@ describe.skipIf(!BASE)('sidebar OTHERS side menu', () => {
     });
 
     await page.goto(`${BASE}/p/${project.id}/acs`, { waitUntil: 'networkidle' });
-    // The bar this must stack above.
-    await expect
-      .poll(() => page.getByRole('button', { name: 'Analyze consistency' }).count())
-      .toBe(1);
+    // The AC list is on the screen.
+    await expect.poll(() => page.getByRole('button', { name: 'New AC' }).count()).toBe(1);
     await page.getByRole('button', { name: 'OTHERS' }).click();
     return { consoleErrors, badResponses };
   }
 
-  it('renders above the ActionBar, so its lower items are clickable', async () => {
+  it('renders on the popover tier above the ActionBar\'s, so its lower items are clickable', async () => {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
     const { consoleErrors, badResponses } = await openMenu(page);
 
@@ -92,37 +90,10 @@ describe.skipIf(!BASE)('sidebar OTHERS side menu', () => {
     const z = await menu.evaluate((el) => getComputedStyle(el.closest('[role="dialog"]')!).zIndex);
     expect(z).toBe('1100');
 
-    // The LAST menu item is the one genuinely buried in the action bar's band
-    // (the one above it only clips the bar by a few px, so its CENTRE — the
-    // point Playwright clicks — stays clear and would pass even on the broken
-    // build). Since 0.2.110 (M50) the order is … Tags → Links → Briefs, so the
-    // last item is `Briefs`.
+    // The LAST menu item — since 0.2.110 (M50) the order is … Tags → Links →
+    // Briefs — takes a real click that navigates.
     const item = menu.getByRole('menuitem', { name: 'Briefs' });
-    const itemBox = await item.boundingBox();
-    const barBox = await page.evaluate(() => {
-      for (const el of document.querySelectorAll('div')) {
-        const s = getComputedStyle(el);
-        if (s.position === 'sticky' && s.zIndex === '900') {
-          const r = el.getBoundingClientRect();
-          return { y: r.y, height: r.height };
-        }
-      }
-      return null;
-    });
-
-    // Assert the test's own premise. If a layout change ever lifts the menu
-    // clear of the bar, the click below stops proving anything — and a test
-    // that silently goes vacuous is worse than one that fails.
-    expect(itemBox, 'Briefs item must be laid out').not.toBeNull();
-    expect(barBox, 'the AC list page must render an ActionBar').not.toBeNull();
-    const centre = itemBox!.y + itemBox!.height / 2;
-    expect(
-      centre,
-      "Briefs' centre must fall inside the ActionBar band, or this test is vacuous",
-    ).toBeGreaterThan(barBox!.y);
-
-    // The real proof: on the broken build the bar paints over this point and
-    // Playwright fails the click as intercepted.
+    expect(await item.boundingBox(), 'Briefs item must be laid out').not.toBeNull();
     await item.click();
     await expect.poll(() => new URL(page.url()).pathname).toContain('/briefs');
 

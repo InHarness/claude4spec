@@ -58,8 +58,8 @@ const PUBLISHED_PLUGIN_RUNTIME_NAMES = [
   'useReferences',
   'useReleases',
   'useRefLookup',
-  // 0.2.80 — the published equivalent of the host-only chat facade, added with
-  // `c4s-plugin-ac`, whose list screen is specified to seed a thread.
+  // 0.2.80 — the published equivalent of the host-only chat facade (M05
+  // `m05l11sc`). Since 2.1.119 no shipped plugin consumes it; the surface stays.
   'startSeededThread',
   'lineDiffHunks',
   // 2.1.20 (M50 `tbeatf5z`) — the shell's four window facades.

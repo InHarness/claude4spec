@@ -393,7 +393,7 @@ describe('implementation-tools — the reads (mcp-tool records)', () => {
     w = world();
   });
 
-  it('[entity:implementation-tools-get-brief] get_brief: the record\'s name, description, no params, readOnly + idempotent hints — the brief of the pinned run's `input` (projectId + path), returned as its body with `fromRelease` / `toRelease`; planner only; without the consent the read is refused like the code project\'s own read', async () => {
+  it('[entity:implementation-tools-get-brief] get_brief: the record\'s name, description, no params, readOnly + idempotent hints — the brief of the pinned run\'s `input` (projectId + path), returned as its body with `fromRelease` / `toRelease`; planner only; without the consent the read is refused like the code project\'s own read', async () => {
     const { client, server } = await connect(w, { role: 'planner' });
     expectToolMatchesToolRecord(declared(server, 'get_brief'), RECORDS['implementation-tools-get-brief']!);
 

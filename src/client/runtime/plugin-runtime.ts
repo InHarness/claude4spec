@@ -78,9 +78,9 @@ export type { RefLookupEntry } from '../host-ui-kit/actions/EntityRefValue.js';
  * `startSeededThread` opens the chat overlay on a fresh thread and seeds it. It
  * lives over the M53 chat store, which is a Zustand singleton rather than a
  * window event — so unlike `toast`, an envelope cannot re-create it by
- * dispatching. `c4s-plugin-ac`'s list screen needs exactly it: the "Analyze
- * consistency" action is specified as `startSeededThread(SEED_PROMPT,
- * {autoSubmit: true})`, and it left the host with the rest of the AC vertical.
+ * dispatching. It was published for `c4s-plugin-ac`'s list screen; since
+ * 2.1.119 that list mounts no action bar and seeds no thread, so no shipped
+ * plugin consumes it — it stays part of the published surface (M05 `m05l11sc`).
  *
  * Published the same way `openPopover` / `toast.*` became `Popover` / `useToast`
  * when the host-only versions turned out to be things plugins legitimately

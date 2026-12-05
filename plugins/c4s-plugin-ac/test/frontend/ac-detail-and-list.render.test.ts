@@ -39,8 +39,6 @@ const state = vi.hoisted(() => ({
   emptyStates: [] as Array<{ title: string; hint?: unknown; action?: unknown }>,
   loadingStates: 0,
   confirms: [] as Array<{ kind: string; title: string; body: string }>,
-  /** Calls of the host's `startSeededThread` (M53 `m05seedthr`). */
-  seeded: [] as unknown[][],
 }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -72,9 +70,6 @@ vi.mock('@c4s/plugin-runtime', async () => {
     },
     useTags: () => ({ data: [] }),
     useReferences: () => ({ data: [] }),
-    startSeededThread: (...args: unknown[]) => {
-      state.seeded.push(args);
-    },
     EditorBridgeProvider: ({ children }: { children: ReactNode }) => children,
     // 2.1.118 — the edit popover (`openAcEditPopover`) mounts its form under the
     // host's query client; a real one, so the popover can render here.
@@ -106,7 +101,7 @@ vi.mock('../../../../src/client/host-ui-kit/actions/Badge.js', async (importOrig
 
 vi.mock('@c4s/plugin-runtime/ui', async () => {
   const { createElement: h } = await import('react');
-  const [enumMod, grpMod, tagMod, badgeMod, rowMod, gridMod, btnMod, barMod, segMod, hdrMod, layoutMod, emptyMod, loadMod, listRowMod, tagBarMod, popMod] =
+  const [enumMod, grpMod, tagMod, badgeMod, rowMod, gridMod, btnMod, segMod, hdrMod, layoutMod, emptyMod, loadMod, listRowMod, tagBarMod, popMod] =
     await Promise.all([
       import('../../../../src/client/host-ui-kit/pickers/EnumBadgePicker.js'),
       import('../../../../src/client/host-ui-kit/pickers/GroupedRelationPicker.js'),
@@ -115,7 +110,6 @@ vi.mock('@c4s/plugin-runtime/ui', async () => {
       import('../../../../src/client/host-ui-kit/core/FieldRow.js'),
       import('../../../../src/client/host-ui-kit/core/FieldGrid.js'),
       import('../../../../src/client/host-ui-kit/actions/ActionButton.js'),
-      import('../../../../src/client/host-ui-kit/actions/ActionBar.js'),
       import('../../../../src/client/host-ui-kit/detail/SegmentedControlTabs.js'),
       import('../../../../src/client/host-ui-kit/core/EntityListHeader.js'),
       import('../../../../src/client/host-ui-kit/list/EntityListLayout.js'),
@@ -141,7 +135,6 @@ vi.mock('@c4s/plugin-runtime/ui', async () => {
     FieldRow: rowMod.FieldRow,
     FieldGrid: gridMod.FieldGrid,
     ActionButton: btnMod.ActionButton,
-    ActionBar: barMod.ActionBar,
     SegmentedControlTabs: segMod.SegmentedControlTabs,
     EntityListHeader: spy(hdrMod.EntityListHeader, (p) => state.headers.push(p as never)),
     EntityListLayout: layoutMod.EntityListLayout,
@@ -284,7 +277,6 @@ beforeEach(() => {
   state.ac = sampleAc();
   state.acs = [];
   state.acsLoading = false;
-  state.seeded = [];
   state.params = { slug: 'ac-sample' };
   state.search = {};
   state.navigate = [];
@@ -565,7 +557,7 @@ describe('[entity:ac-list] /acs', () => {
     expect(container.textContent).not.toMatch(/clear filters|reset/i);
   });
 
-  it('[entity:ac-list] 2.1.28 composition — rows are kit EntityListRows whose kind badge and deprecated-only status badge render through Badge and whose tag chips render through TagChip (2.1.39); the Analyze consistency action sits in the kit ActionBar', async () => {
+  it('[entity:ac-list] 2.1.28 composition — rows are kit EntityListRows whose kind badge and deprecated-only status badge render through Badge and whose tag chips render through TagChip (2.1.39)', async () => {
     state.acs = [
       sampleAc({ slug: 'ac-one', title: 'Active one.', kind: 'requirement', tags: ['m07'] }),
       sampleAc({ slug: 'ac-old', title: 'Old one.', kind: 'edge-case', status: 'deprecated', tags: [] }),
@@ -600,8 +592,6 @@ describe('[entity:ac-list] /acs', () => {
     expect(rowBadges).toHaveLength(2);
     expect(rowBadges[0]!.textContent).not.toContain('deprecated');
     expect(rowBadges[1]!.textContent).toContain('deprecated');
-    // ActionBar with the one action
-    expect(buttonByText('Analyze consistency', container)).toBeDefined();
   });
 
   it('[ac:ac-wiersz-na-liscie-ac-pokazuje-title-be] a row on the AC list shows the title without the ~40-character cut', async () => {
@@ -638,7 +628,8 @@ describe('[entity:ac-list] /acs', () => {
     expect(container.textContent).not.toMatch(/\+\d+ more/);
   });
 
-  it('[entity:ac-list] Analyze consistency opens a seeded thread through the host action with no context type of its own — the server founds it with the registry\'s `Wejście: domyślny` value — and auto-sends the prompt that calls analyze_ac_against_entities with no arguments', async () => {
+  it('[ac:ac-lista-ac-nie-montuje-paska-akcji] the AC list mounts no action bar — no Analyze consistency button, no sticky bottom bar, no ActionBar import', async () => {
+    // An active criterion is listed — the state in which the old bar showed an enabled button.
     state.acs = [sampleAc({ slug: 'ac-one', title: 'Active one.', kind: 'requirement', tags: ['m07'] })];
     await render(
       createElement(AcsList, {
@@ -649,34 +640,16 @@ describe('[entity:ac-list] /acs', () => {
         onSelect: () => undefined,
       }),
     );
-    const btn = buttonByText('Analyze consistency', container)!;
-    expect(btn.disabled).toBe(false);
-    await act(async () => {
-      btn.click();
-    });
-    expect(state.seeded).toHaveLength(1);
-    const [prompt, opts] = state.seeded[0] as [string, Record<string, unknown>];
-    expect(prompt).toContain('`analyze_ac_against_entities` tool with no arguments');
-    expect(prompt).not.toContain('scope_tag');
-    // Only `autoSubmit`: no context type, no thread — the thread value is the registry default.
-    expect(opts).toEqual({ autoSubmit: true });
-  });
-
-  it('[entity:ac-list] with no active AC the Analyze consistency action is disabled with the "No active AC to analyze" tooltip', async () => {
-    state.acs = [];
-    await render(
-      createElement(AcsList, {
-        search: '',
-        tagFilter: [],
-        onSearchChange: () => undefined,
-        onTagToggle: () => undefined,
-        onSelect: () => undefined,
-      }),
+    expect(container.textContent).toContain('Active one.');
+    expect(buttonByText('Analyze consistency', container)).toBeUndefined();
+    // The kit ActionBar draws a sticky bottom bar; none is on the screen.
+    const stickyBars = Array.from(container.querySelectorAll<HTMLElement>('div')).filter(
+      (el) => el.style.position === 'sticky' && el.style.bottom === '0px',
     );
-    const btn = buttonByText('Analyze consistency', container)!;
-    expect(btn).toBeDefined();
-    expect(btn.disabled).toBe(true);
-    expect(btn.title).toBe('No active AC to analyze');
+    expect(stickyBars).toHaveLength(0);
+    const listSrc = readFileSync(join(FRONTEND_SRC, 'list-page.tsx'), 'utf-8');
+    expect(listSrc).not.toMatch(/\bActionBar\b/);
+    expect(listSrc).not.toMatch(/\bstartSeededThread\b/);
   });
 });
 
@@ -798,7 +771,6 @@ describe('[section:yrzqclyz] Host UI Kit slice', () => {
         'LoadingState',
         'EmptyState',
         'Badge',
-        'ActionBar',
         'SegmentedControlTabs',
         'FieldGrid',
         'FieldRow',

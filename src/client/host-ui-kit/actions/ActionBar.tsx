@@ -12,7 +12,8 @@ import { ActionButton, type ActionButtonVariant } from './ActionButton.js';
  * value is a hard-coded number (record `action-bar`, anatomy, 2.1.33).
  *
  * Promoted out of L5-B into the catalog in 0.1.144: it has more than one
- * consumer (the `ac` list and M10's plan footer), so the host-local gate —
+ * consumer (then the `ac` list and M10's plan footer; the `ac` list dropped its
+ * bar in 2.1.119), so the host-local gate —
  * which requires a single use site — does not admit it. The buttons delegate to
  * `ActionButton`; this owns only the sticky-bar layout and the status slot.
  */
