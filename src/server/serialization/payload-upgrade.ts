@@ -30,8 +30,14 @@
  *      the next read short-circuits. No bookkeeping table, nothing to get out of
  *      sync.
  *
- *   3. A payload the chain cannot honestly produce is SKIPPED, loudly, not
- *      guessed at. See {@link classifyGap}.
+ *   3. A payload the chain cannot honestly produce is REFUSED, not guessed at.
+ *      See {@link classifyGap}. Since 2.1.118 the refusal is a value of the
+ *      chain ({@link runUpgradeChain}, {@link StepRefusal}) naming the step that
+ *      refused; what to do with it belongs to the consumer — the entity store
+ *      keeps the file unchanged and registers the refusal (M29 `ou3zx7q8`).
+ *      Property 2 holds for the SUCCESS path; after a refusal the next attempt
+ *      waits for a change of the file or of the chain, and that lifecycle is
+ *      the store's (`upgrade-refusals.ts`).
  */
 
 import type { FieldNode } from '../../shared/plugin-host/data-schema.js';
@@ -81,16 +87,57 @@ export function stripPayloadVersion(data: SnapshotData): SnapshotData {
   return rest;
 }
 
+/**
+ * 2.1.118 (M47 `fuox677w`, condition 2) — a REFUSED step, as a value.
+ *
+ * A contradiction is not a second degradation mechanism next to "gap → warn":
+ * it is a refusal of one step `N → N+1`, and the refusal is a RESULT of the
+ * chain rather than an exception escaping it. Its content is fixed by the file
+ * and the chain alone (no clock, no counter), so the same file under the same
+ * chain is refused the same way every time — which is what lets the entity
+ * store key a refusal register on it (M29 `ou3zx7q8`).
+ */
+export interface StepRefusal {
+  type: string;
+  /** The version the payload was written under. */
+  from: number;
+  /** The version the chain was asked to reach. */
+  to: number;
+  /** The one step that refused: `step.from → step.from + 1`. */
+  step: { from: number; to: number };
+  reason: string;
+}
+
+/**
+ * The refusal as the one sentence the specification asks for: type, slug, the
+ * step `N→N+1` and the reason. `slug` is the consumer's knowledge — the chain
+ * runs on a payload, the store and the release read know which entity it is.
+ */
+export function refusalSentence(refusal: StepRefusal, slug: string): string {
+  return (
+    `${refusal.type}/${slug}: payload upgrade step v${refusal.step.from}→v${refusal.step.to} ` +
+    `refused — ${refusal.reason}`
+  );
+}
+
 /** A payload that cannot be brought to the current shape. The entity is skipped, not guessed. */
 export class PayloadUpgradeError extends Error {
+  /** The refused step; the whole span `from → to` when the caller did not give one. */
+  readonly step: { from: number; to: number };
   constructor(
     readonly type: string,
     readonly from: number,
     readonly to: number,
-    reason: string,
+    readonly reason: string,
+    step?: { from: number; to: number },
   ) {
     super(`${type}: payload v${from} → v${to} cannot be upgraded — ${reason}`);
     this.name = 'PayloadUpgradeError';
+    this.step = step ?? { from, to };
+  }
+
+  toRefusal(): StepRefusal {
+    return { type: this.type, from: this.from, to: this.to, step: this.step, reason: this.reason };
   }
 }
 
@@ -203,8 +250,32 @@ export function upgradePayload(
   data: SnapshotData,
   from: number,
 ): UpgradeResult {
+  const outcome = runUpgradeChain(module, data, from);
+  if (!outcome.ok) {
+    const r = outcome.refusal;
+    throw new PayloadUpgradeError(r.type, r.from, r.to, r.reason, r.step);
+  }
+  return { data: outcome.data, upgraded: outcome.upgraded, warnings: outcome.warnings };
+}
+
+/** What one run of the chain ends in: the upgraded payload, or the refusal of one step. */
+export type ChainOutcome = ({ ok: true } & UpgradeResult) | { ok: false; refusal: StepRefusal };
+
+/**
+ * 2.1.118 — the chain with its refusal as a RESULT (M47 `fuox677w`, condition 2).
+ *
+ * `upgradePayload` is this plus a throw, kept for the callers that want one. A
+ * consumer that has to DO something with a refusal (the entity store's refusal
+ * register, a release read's marker) reads the value instead of parsing a
+ * message: which step refused, from and to which version, and why.
+ */
+export function runUpgradeChain(
+  module: UpgradableModule,
+  data: SnapshotData,
+  from: number,
+): ChainOutcome {
   const target = module.payloadVersion;
-  if (from === target) return { data, upgraded: false, warnings: [] };
+  if (from === target) return { ok: true, data, upgraded: false, warnings: [] };
   if (from > target) {
     /**
      * A payload from the FUTURE is read as-is, loudly, and the file is NOT
@@ -224,6 +295,7 @@ export function upgradePayload(
      * destroy the newer data for the teammate who wrote it.
      */
     return {
+      ok: true,
       data,
       upgraded: false,
       warnings: [
@@ -249,7 +321,16 @@ export function upgradePayload(
     try {
       payload = step(payload);
     } catch (err) {
-      throw new PayloadUpgradeError(module.type, from, target, `step v${v} threw: ${(err as Error).message}`);
+      return {
+        ok: false,
+        refusal: {
+          type: module.type,
+          from,
+          to: target,
+          step: { from: v, to: v + 1 },
+          reason: `step v${v} threw: ${(err as Error).message}`,
+        },
+      };
     }
   }
 
@@ -259,12 +340,25 @@ export function upgradePayload(
       schema,
       payload as Record<string, unknown>,
     );
-    if (contradiction) throw new PayloadUpgradeError(module.type, from, target, contradiction);
+    if (contradiction) {
+      // The declaration is checked once the last step has run, so a
+      // contradiction is the refusal of the step INTO the current version.
+      return {
+        ok: false,
+        refusal: {
+          type: module.type,
+          from,
+          to: target,
+          step: { from: target - 1, to: target },
+          reason: contradiction,
+        },
+      };
+    }
     payload = filled;
     warnings.push(...gapWarnings);
   }
 
-  return { data: payload, upgraded: true, warnings };
+  return { ok: true, data: payload, upgraded: true, warnings };
 }
 
 
@@ -290,14 +384,22 @@ export function upgradeCapture(
   module: UpgradableModule | null | undefined,
   data: SnapshotData,
   from: number,
-): { data: SnapshotData; ok: boolean; warnings: string[] } {
+  /**
+   * 2.1.118 — the captured entity's slug, when the caller knows it. A refusal
+   * is then reported as the refusal sentence (type, slug, step, reason — M47
+   * `fuox677w`) rather than the chain's slug-less message.
+   */
+  slug?: string,
+): { data: SnapshotData; ok: boolean; warnings: string[]; refusal?: StepRefusal } {
   if (!module) return { data, ok: true, warnings: [] };
-  try {
-    const result = upgradePayload(module, data, from);
-    return { data: result.data, ok: true, warnings: result.warnings };
-  } catch (err) {
-    return { data, ok: false, warnings: [(err as Error).message] };
-  }
+  const outcome = runUpgradeChain(module, data, from);
+  if (outcome.ok) return { data: outcome.data, ok: true, warnings: outcome.warnings };
+  const r = outcome.refusal;
+  const message =
+    slug !== undefined
+      ? refusalSentence(r, slug)
+      : new PayloadUpgradeError(r.type, r.from, r.to, r.reason, r.step).message;
+  return { data, ok: false, warnings: [message], refusal: r };
 }
 
 

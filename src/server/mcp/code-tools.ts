@@ -7,8 +7,8 @@
  * 2.1.95 (M62 `hi30kf0r`): the host builds the server from every catalog
  * record whose `internal` rendering is a `code-tools-…` tool — a rendering
  * `code-tools.<tool>` in the catalog ({@link codeToolsOperations}): the eight
- * code-root reads of `m62l3ops` and the three spec-project reads of M64
- * `ygpbjnpf`. Removed: the server built from the code-root records alone. It
+ * code-root reads of `m62l3ops` and the four spec-project reads of M64
+ * `ygpbjnpf` (2.1.118 adds `spec_project_release_show`). Removed: the server built from the code-root records alone. It
  * is registered OUTSIDE the pool — no value whose row takes `pula` gets it; it
  * is a position of the `code_reader` row (M44 `7q3ny9bb`). The registration
  * exists only in a project with the `code-root` capability
@@ -38,16 +38,19 @@ import {
   GET_SPEC_PROJECT_BRIEF_DESCRIPTION,
   LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION,
   SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION,
+  SPEC_PROJECT_RELEASE_SHOW_DESCRIPTION,
 } from '../code-root/code-tools-schema.js';
 import {
   getSpecProjectBrief,
   listSpecProjectBriefs,
   specProjectReleaseDiff,
+  specProjectReleaseShow,
   SpecProjectReadError,
   type GetSpecProjectBriefArgs,
   type ListSpecProjectBriefsArgs,
   type SpecProjectReadsDeps,
   type SpecProjectReleaseDiffArgs,
+  type SpecProjectReleaseShowArgs,
 } from '../code-spec-projects/spec-project-reads.js';
 
 import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
@@ -138,6 +141,11 @@ const ADAPTERS: Record<string, CodeToolAdapter> = {
   spec_project_release_diff: {
     description: SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION,
     call: (o, a) => specProjectReleaseDiff(o.specProjects, a as unknown as SpecProjectReleaseDiffArgs),
+  },
+  // 2.1.118 (M64 `ygpbjnpf`): the state of a declared spec project's pages and entities.
+  spec_project_release_show: {
+    description: SPEC_PROJECT_RELEASE_SHOW_DESCRIPTION,
+    call: (o, a) => specProjectReleaseShow(o.specProjects, a as unknown as SpecProjectReleaseShowArgs),
   },
 };
 

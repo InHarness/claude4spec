@@ -69,7 +69,7 @@ describe('the manifest as a whole', () => {
     expect(manifest.hostApiVersion).toBe('^2.0.0');
   });
 
-  it('declares NO onUnregister — teardown of its capability is the host\'s', () => {
+  it('[ac:ac-odpiecie-koperty-c4s-plugin-frontend-mockups-8] the c4s-plugin-frontend-mockups envelope does not declare onUnregister', () => {
     // 0.2.29 inverted this. The slot is optional and exists solely for a
     // plugin's OWN resources — a timer, a watcher, a connection, allocatable
     // only in the imperative `backend.mount`. This package is purely
@@ -77,6 +77,8 @@ describe('the manifest as a whole', () => {
     // unwiring the sidebar entries, commands and system-prompt contributions
     // belongs to `registry.unregisterPlugin()` plus the ProjectContext rebuild,
     // and duplicating that work here is explicitly a bug.
+    expect(manifest.name).toBe('c4s-plugin-frontend-mockups');
     expect(manifest.onUnregister).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(manifest, 'onUnregister')).toBe(false);
   });
 });

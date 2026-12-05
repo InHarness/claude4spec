@@ -18,6 +18,7 @@ import type { WsEmitter } from '../ws/project-emitter.js';
 import type { SelfWriteSuppressor } from '../fs/sources.js';
 import type { RawEntityReader } from '../discovery/raw-entity-reader.js';
 import { PROJECTION_IDS, ProjectionStatusRegistry } from './projection-status.js';
+import { jsonAdapter } from '../fs/record-adapters.js';
 
 let db: Database.Database;
 let warn: ReturnType<typeof vi.spyOn>;
@@ -47,6 +48,21 @@ function makeIndexer(host: PluginHost, store: Partial<EntityStore> = {}, project
     isTagsFile: () => false,
     parseRelPath: () => null,
     read: () => ({}),
+    // As the real store: the path is `<type>/<slug>.json`, and the hash is the
+    // JSON adapter's digest of the file's bytes (here: the canonical bytes of
+    // what `read` answers), null when there is no file.
+    relPathFor: (type: string, slug: string) => `${type}/${slug}.json`,
+    hashOf: (type: string, slug: string): string | null => {
+      let snap: unknown;
+      try {
+        snap = fullStore.read(type, slug);
+      } catch (err) {
+        const e = err as NodeJS.ErrnoException;
+        if (e.code === 'ENOENT' || e.message === 'ENOENT') return null;
+        throw err;
+      }
+      return jsonAdapter.hash(jsonAdapter.serialize(snap));
+    },
     ...store,
   } as unknown as EntityStore;
   const ws = { broadcast: vi.fn() } as unknown as WsEmitter;

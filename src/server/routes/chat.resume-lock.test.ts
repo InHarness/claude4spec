@@ -135,14 +135,26 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
    * mid-thread hands the model shell access after it has already read the
    * transcript.
    */
-  it('does NOT lock plan mode on a resumed thread — the toggle stays live', async () => {
+  it('[ac:ac-plan-mode-pozostaje-przelaczalny-per] turning Plan Mode ON on a thread with last_session_id != null goes through without 409 RESUME_CONFIG_LOCKED', async () => {
     thread = makeThread({ lastSessionId: 'sess-1', planMode: false });
     snapshot = JSON.stringify({ model: 'opus-5.5', architectureConfig: {} });
 
     const res = await post({ model: 'opus-5.5', planMode: true });
 
     expect(res.status).not.toBe(409);
-    expect(runAgentTurnMock).toHaveBeenCalled();
+    expect(res.body?.error?.code).not.toBe('RESUME_CONFIG_LOCKED');
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('[ac:ac-plan-mode-pozostaje-przelaczalny-per-2] turning Plan Mode OFF on a thread with last_session_id != null goes through without 409 RESUME_CONFIG_LOCKED', async () => {
+    thread = makeThread({ lastSessionId: 'sess-1', planMode: true });
+    snapshot = JSON.stringify({ model: 'opus-5.5', architectureConfig: {} });
+
+    const res = await post({ model: 'opus-5.5', planMode: false });
+
+    expect(res.status).not.toBe(409);
+    expect(res.body?.error?.code).not.toBe('RESUME_CONFIG_LOCKED');
+    expect(runAgentTurnMock).toHaveBeenCalledTimes(1);
   });
 
   /**

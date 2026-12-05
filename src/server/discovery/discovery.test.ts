@@ -26,6 +26,7 @@ import {
 } from './index.js';
 import { DEFAULT_BUDGET_CHARS, MAX_HUNK_CHARS, MAX_PATTERN_CHARS } from './budget.js';
 import { RawEntityReader } from './raw-entity-reader.js';
+import { hostDefaultFields } from './search/fields.js';
 import { RootRegistry } from '../roots/registry.js';
 import { PagesService } from '../services/pages.js';
 import { PROJECTION_IDS, ProjectionStatusRegistry } from '../services/projection-status.js';
@@ -517,7 +518,7 @@ describe('discovery core', () => {
       db.prepare(`INSERT INTO widget (slug, format, source) VALUES ('flow', 'mermaid', 'graph TD')`).run();
     });
 
-    it('a field outside the schema yields nothing, but searchedFields reveals the scope', () => {
+    it('[ac:ac-search-entities-zakres-z-jednego-zrodla-4] an explicit `fields` replaces the derived scope: a field outside the schema yields nothing, and searchedFields reveals the scope', () => {
       const c = core([pagesRoot()]);
       const result = c.searchEntities({ type: 'widget', query: 'mermaid', fields: ['nope.not_a_field'] });
       // 0.2.95 — `map` is the default rung now, and `searchedFields` is in the
@@ -529,12 +530,76 @@ describe('discovery core', () => {
       expect(result.searchedFields).toEqual(['nope.not_a_field']);
     });
 
-    it('with no fields argument, the host default covers the schema text paths', () => {
+    it('[ac:ac-search-entities-zakres-z-jednego-zrodla-3] with no fields argument, the scope is the text paths derived from the type\'s data.schema', () => {
       const c = core([pagesRoot()]);
       const result = c.searchEntities({ type: 'widget', query: 'mermaid' });
       if (result.mode !== 'map') throw new Error('expected map mode');
-      expect(result.searchedFields).toEqual(expect.arrayContaining(['format', 'source']));
+      // Exactly the derivation — the schema's text leaves plus the host's
+      // identity paths — not a list any declaration supplied.
+      expect(result.searchedFields).toEqual(hostDefaultFields(widgetModule()).map((f) => f.path));
+      expect(result.searchedFields).toEqual(expect.arrayContaining(['title', 'format', 'source']));
       expect(result.items.map((i) => i.slug)).toEqual(['flow']);
+      // A value held only in `source` is found too: the derived scope is what was searched.
+      const bySource = c.searchEntities({ type: 'widget', query: 'graph TD' });
+      if (bySource.mode !== 'map') throw new Error('expected map mode');
+      expect(bySource.items.map((i) => i.slug)).toEqual(['flow']);
+    });
+
+    it('[ac:ac-search-entities-zakres-z-jednego-zrodla-4] an explicit `fields` wins over the derived scope — a value outside the named field is not found', () => {
+      const c = core([pagesRoot()]);
+      const derived = c.searchEntities({ type: 'widget', query: 'graph TD' });
+      const narrowed = c.searchEntities({ type: 'widget', query: 'graph TD', fields: ['format'] });
+      if (derived.mode !== 'map' || narrowed.mode !== 'map') throw new Error('expected map mode');
+      expect(derived.items.map((i) => i.slug)).toEqual(['flow']);
+      expect(narrowed.searchedFields).toEqual(['format']);
+      expect(narrowed.items).toEqual([]);
+    });
+
+    it('[ac:ac-search-entities-zakres-z-jednego-zrodla-2] searchedFields comes back in every mode — count, map and hits — with or without a match', () => {
+      const c = core([pagesRoot()]);
+      for (const mode of ['count', 'map', 'hits'] as const) {
+        for (const query of ['mermaid', 'no-such-text']) {
+          const result = c.searchEntities({ type: 'widget', query, mode });
+          expect(result.mode).toBe(mode);
+          expect(result.searchedFields).toEqual(expect.arrayContaining(['source']));
+        }
+        const byRegex = c.searchEntities({ type: 'widget', regex: 'merm.id', mode, fields: ['format'] });
+        expect(byRegex.searchedFields).toEqual(['format']);
+      }
+    });
+
+    it('[ac:ac-search-entities-zakres-z-jednego-zrodla-5] every active entity type answers with a non-empty searchedFields', () => {
+      /**
+       * Three shapes, one of which derives no text path from its own fields
+       * beyond the reserved `title` — the guarantee is per type, so it is
+       * asserted for each type the host lists as active, not for one.
+       */
+      const tally: BackendModule = {
+        ...widgetModule(),
+        type: 'tally',
+        label: 'Tally',
+        labelPlural: 'Tallies',
+        pathPrefix: '/tallies',
+        slugPattern: [{ op: 'slugify', field: 'title' }],
+        data: {
+          schema: {
+            title: { type: 'string', required: true, maxLength: 200, default: 'Untitled' },
+            count: { type: 'number', default: 0 },
+            done: { type: 'boolean', default: false },
+          },
+        },
+      };
+      const modules = [widgetModule(), tally, acBackendModule];
+      applyProjection(db, [tally, acBackendModule]);
+      const c = core([pagesRoot()], modules);
+      const active = host(modules).listEntities().map((m) => m.type);
+      expect(active).toEqual(['widget', 'tally', 'ac']);
+      for (const type of active) {
+        for (const mode of ['count', 'map'] as const) {
+          const result = c.searchEntities({ type, query: 'anything', mode });
+          expect(result.searchedFields.length, `${type} (${mode})`).toBeGreaterThan(0);
+        }
+      }
     });
   });
 
@@ -3039,6 +3104,68 @@ describe('discovery core', () => {
       expect(alpha.hunks!.join('\n')).toContain('needle');
       // Same identity as the map row would carry, plus the prose.
       expect(alpha).toMatchObject({ kind: 'section', path: 'a.md', matchCount: 2 });
+    });
+
+    // ── 2.1.118 — the atomized mode criteria, one `it` each ──────────────────
+
+    it('[ac:ac-trzy-tryby-search-pages-odpowiadaja-n] without a `mode` parameter search_pages answers in `map` mode', async () => {
+      const c = await threeSectionPage();
+      const implicit = await c.searchPages({ query: 'needle' });
+      const explicit = await c.searchPages({ query: 'needle', mode: 'map' });
+      expect(implicit.mode).toBe('map');
+      // The very answer an explicit `map` gives — not a fourth default shape.
+      expect(implicit).toEqual(explicit);
+    });
+
+    it('[ac:ac-trzy-tryby-search-pages-odpowiadaja-n-2] `count` returns the number of sections with a hit and the total number of matches', async () => {
+      const c = await threeSectionPage();
+      const result = await c.searchPages({ query: 'needle', mode: 'count' });
+      // Exactly the two numbers: no rows, no paging.
+      expect(result).toEqual({ mode: 'count', total: 2, matches: 3 });
+      // Alpha holds two matching lines, Beta one: 2 sections, 3 matches.
+    });
+
+    it('[ac:ac-trzy-tryby-search-pages-odpowiadaja-n-3] `map` returns rows { rootId, path, anchor, heading, headingPath, matchCount } without a single character of content', async () => {
+      const c = await threeSectionPage();
+      const result = await c.searchPages({ query: 'needle', mode: 'map' });
+      if (result.mode !== 'map') throw new Error('expected map mode');
+      expect(result.items).toEqual([
+        { kind: 'section', rootId: 'pages', path: 'a.md', anchor: 'aaaaaa11', heading: 'Alpha', headingPath: ['Alpha'], matchCount: 2 },
+        { kind: 'section', rootId: 'pages', path: 'a.md', anchor: 'bbbbbb22', heading: 'Beta', headingPath: ['Beta'], matchCount: 1 },
+      ]);
+      // ASSUMPTION:dev-0019 — `kind` rides on every row as the section/page
+      // discriminator; it carries no content. Nothing else does either.
+      for (const row of result.items) {
+        expect(Object.keys(row).sort()).toEqual(['anchor', 'heading', 'headingPath', 'kind', 'matchCount', 'path', 'rootId']);
+        expect(row).not.toHaveProperty('hunks');
+        expect(row).not.toHaveProperty('omittedChars');
+        // Not one character of the matched prose anywhere in the row.
+        const serialized = JSON.stringify(row);
+        for (const prose of ['needle here', 'and needle again', 'a needle in beta', 'needle']) {
+          expect(serialized).not.toContain(prose);
+        }
+      }
+    });
+
+    it('[ac:ac-trzy-tryby-search-pages-odpowiadaja-n-4] `hits` adds `hunks[]` and `omittedChars` to the row', async () => {
+      const c = await threeSectionPage();
+      const map = await c.searchPages({ query: 'needle', mode: 'map' });
+      const hits = await c.searchPages({ query: 'needle', mode: 'hits' });
+      if (map.mode !== 'map' || hits.mode !== 'hits') throw new Error('expected map and hits');
+      expect(hits.items).toHaveLength(map.items.length);
+      hits.items.forEach((hit, i) => {
+        const { hunks, omittedChars, ...identity } = hit;
+        // The map row, unchanged …
+        expect(identity).toEqual(map.items[i]);
+        // … plus the two fields.
+        expect(Array.isArray(hunks)).toBe(true);
+        expect(hunks!.length).toBeGreaterThan(0);
+        expect(hunks!.join('\n')).toContain('needle');
+        expect(typeof omittedChars).toBe('number');
+      });
+      expect(Object.keys(hits.items[0]!).sort()).toEqual([
+        'anchor', 'heading', 'headingPath', 'hunks', 'kind', 'matchCount', 'omittedChars', 'path', 'rootId',
+      ]);
     });
   });
 

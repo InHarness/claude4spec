@@ -28,10 +28,12 @@ import { createC4sReaderServer } from '../mcp/c4s-reader.js';
 import { createReferenceToolsServer, type ReferenceToolsDeps } from '../mcp/reference-tools.js';
 import { buildEntityTools, type EntityToolsDeps } from '../mcp/entity-tools.js';
 import { READ_TOOL_RECORDS } from '../../../tests/helpers/read-tool-records.js';
+import { CONSISTENCY_RULE_IDS } from '../discovery/ops/consistency.js';
 import { WRITE_TOOL_RECORDS } from '../../../tests/helpers/write-tool-records.js';
 import { expectOperationMatchesRecord } from '../../../tests/helpers/operation-records.js';
 import { TAG_TOOL_RECORDS } from '../../../tests/helpers/tag-tool-records.js';
 import { CATALOGUE_TOOL_RECORDS, SPEC_OPERATION_RECORDS } from '../../../tests/helpers/spec-operation-records.js';
+import { RELEASE_TOOL_RECORDS } from '../../../tests/helpers/release-tool-records.js';
 import { createEndpointToolsServer } from '../../../plugins/c4s-plugin-api-contracts/src/entity/endpoint/backend/mcp.js';
 import { createPageToolsServer, type PageToolsDeps } from '../mcp/page-tools.js';
 import type { LinkDtoDeps } from '../../../plugins/c4s-plugin-api-contracts/src/entity/endpoint/backend/link-dto.js';
@@ -836,6 +838,14 @@ describe('the M39 read rows as their 2.1.26 records declare them', () => {
       kodyBledow: ['INVALID_ARGUMENT'],
       narzedzia: { internal: ['reference-tools-check-consistency'], mcp: ['c4s-reader-check-consistency'] },
     });
+  });
+
+  it('[entity:check-consistency] 2.1.118 — the pass covers 17 rules: the operation\'s rule catalogue is 1–17, and its `rule` input takes 17', () => {
+    // `zachowanie`: "Przebieg pokrywa 17 reguł" — rule 17 being the payload-upgrade refusals.
+    expect(CONSISTENCY_RULE_IDS).toEqual(Array.from({ length: 17 }, (_, i) => i + 1));
+    const input = z.object(CATALOG.require('check_consistency').inputSchema);
+    expect(input.safeParse({ rule: 17 }).success).toBe(true);
+    expect(input.safeParse({ rule: 'rejected-payload' }).success).toBe(true);
   });
 
   it('[entity:describe-types] describe_types: project, direct, channels internal direct/cli direct/mcp direct/rest direct, no effects, idempotent, codes INVALID_TYPE', () => {
@@ -1890,9 +1900,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 98 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(98);
-    expect(byName.size).toBe(98);
+  it('every one of the 99 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(99);
+    expect(byName.size).toBe(99);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2826,8 +2836,8 @@ describe('2.1.93 — M64 list_code_spec_projects', () => {
 });
 
 /**
- * 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over its
- * declared spec projects. Each row answers for its `spec-operation` record field
+ * 2.1.95 (M64 `ygpbjnpf`) — the reads of the code project's agent over its
+ * declared spec projects (three; 2.1.118 adds `spec_project_release_show`). Each row answers for its `spec-operation` record field
  * by field: name, summary (`podsumowanie`), project scope, direct mediation,
  * class `read`, `internal` direct on `code-tools` (the record's `internalTools`),
  * `cli` / `mcp` / `rest` `n/a` with the record's `powody`, effect none,
@@ -2869,6 +2879,13 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
         'sectionOffset',
         'sectionLimit',
       ],
+      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+    },
+    // 2.1.118 — the fourth agent read.
+    {
+      slug: 'spec-project-release-show',
+      summary: 'Stan stron i encji zadeklarowanego projektu specyfikacji w wydaniu albo w stanie bieżącym.',
+      params: ['specProject', 'releaseName', 'include', 'entityTypes', 'slugs', 'paths', 'projection', 'limit', 'offset'],
       rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
     },
   ];
@@ -2956,5 +2973,111 @@ describe('2.1.99 — M22 save_external_skills_locally', () => {
     // The ZIP and `c4s install-skills` are not catalog operations (M22 `m22mcp00`).
     expect(CATALOG.has('install_skills')).toBe(false);
     expect(CATALOG.has('get_external_skills_bundle')).toBe(false);
+  });
+});
+
+/**
+ * 2.1.118 — the `release_diff` row of M17 as its `spec-operation` record
+ * declares it: the row's fields one by one, and the record's new `zachowanie`
+ * (the filters narrow what is read and each file is read, parsed and migrated
+ * once per side; a refused entity comes back marked `rejected`, not skipped).
+ */
+describe('the 2.1.118 release_diff row', () => {
+  it('[entity:release-diff] release_diff: project, direct, channels internal/cli/mcp/rest direct, no effects, idempotent, no content input, the record\'s eleven codes, rendered by release-tools · release_diff on internal and mcp, addressed by the from / to pair; the summary states the read narrowed by the filters, one read per side and the `rejected` row', () => {
+    const D = { kind: 'direct' } as const;
+    const op = expectOperationMatchesRecord(
+      {
+        nazwa: 'release_diff',
+        zasieg: 'project',
+        mediacja: 'direct',
+        channels: { internal: D, cli: D, mcp: D, rest: D },
+        efekty: ['none'],
+        idempotencja: true,
+        opisTresci: 'n/a',
+        kodyBledow: [
+          'VALIDATION',
+          'RELEASE_NOT_FOUND',
+          'INVALID_INCLUDE_FILTER',
+          'INVALID_ENTITY_TYPES_FILTER',
+          'CONFLICTING_FILTERS',
+          'INVALID_PAGINATION',
+          'INVALID_DIFF_RANGE',
+          'INVALID_PATHS_FILTER',
+          'INVALID_ROOTS_FILTER',
+          'INVALID_SLUGS_FILTER',
+          'RELEASE_CONTENT_UNAVAILABLE',
+        ],
+        narzedzia: { internal: ['release-tools-release-diff'], mcp: ['release-tools-release-diff'] },
+      },
+      RELEASE_TOOL_RECORDS,
+    );
+    expect(op.opClass).toBe('read');
+    // `adresowanie`: the from / to pair.
+    expect(Object.keys(op.inputSchema)).toEqual(expect.arrayContaining(['fromReleaseName', 'toReleaseName']));
+    // `zachowanie` 2.1.118.
+    expect(op.summary).toContain('The filters narrow what is read, not only the answer');
+    expect(op.summary).toContain('read, parsed and migrated at most once per side of the window');
+    expect(op.summary).toContain('`rejected: { fromVersion, toVersion, reason }` — never skipped');
+    expect(op.summary).toContain('between a release and the uncommitted working tree');
+    expect((op.inputSchema.slugs as z.ZodTypeAny).description).toContain('narrows what is read, not only the response');
+    // A side whose release marker is in no ref's history: 409.
+    expect(httpStatusForCode('RELEASE_CONTENT_UNAVAILABLE')).toBe(409);
+  });
+});
+
+/**
+ * 2.1.118 — the `release_show` row of M17 as its `spec-operation` record
+ * declares it: the row's fields one by one, the record's two new codes
+ * (`INVALID_PATHS_FILTER`, `INVALID_SLUGS_FILTER`) next to
+ * `RELEASE_CONTENT_UNAVAILABLE`, and the new `zachowanie` (the filters `paths`
+ * and `slugs` as in `release_diff`, the presence projection, `rejected` on
+ * every entity row, a cache keyed by the resolved SHA).
+ */
+describe('the 2.1.118 release_show row', () => {
+  it('[entity:release-show] release_show: project, direct, channels internal/cli/mcp/rest direct, no effects, idempotent, no content input, the record\'s nine codes, rendered by release-tools · release_show on internal and mcp, addressed by releaseName; the input takes paths, slugs and projection, and the summary states the filters, the presence projection, the `rejected` row and the SHA-keyed cache', () => {
+    const D = { kind: 'direct' } as const;
+    const op = expectOperationMatchesRecord(
+      {
+        nazwa: 'release_show',
+        zasieg: 'project',
+        mediacja: 'direct',
+        channels: { internal: D, cli: D, mcp: D, rest: D },
+        efekty: ['none'],
+        idempotencja: true,
+        opisTresci: 'n/a',
+        kodyBledow: [
+          'VALIDATION',
+          'RELEASE_NOT_FOUND',
+          'INVALID_INCLUDE_FILTER',
+          'INVALID_ENTITY_TYPES_FILTER',
+          'CONFLICTING_FILTERS',
+          'INVALID_PAGINATION',
+          'RELEASE_CONTENT_UNAVAILABLE',
+          'INVALID_PATHS_FILTER',
+          'INVALID_SLUGS_FILTER',
+        ],
+        narzedzia: { internal: ['release-tools-release-show'], mcp: ['release-tools-release-show'] },
+      },
+      RELEASE_TOOL_RECORDS,
+    );
+    expect(op.opClass).toBe('read');
+    // `adresowanie`: `releaseName`.
+    expect(Object.keys(op.inputSchema).sort()).toEqual(
+      ['entityTypes', 'include', 'limit', 'offset', 'paths', 'projection', 'releaseName', 'slugs'],
+    );
+    const projection = op.inputSchema.projection as unknown as z.ZodTypeAny;
+    expect(projection.safeParse('presence').success).toBe(true);
+    expect(projection.safeParse('content').success).toBe(false);
+    expect(projection.isOptional()).toBe(true);
+    // `zachowanie` 2.1.118.
+    expect(op.summary).toContain('`paths` and `slugs` follow the same rules as in `release_diff`');
+    expect(op.summary).toContain('the filters narrow what is read, not only the answer');
+    expect(op.summary).toContain('comes back `exists: false`');
+    expect(op.summary).toContain('marked `rejected: { fromVersion, toVersion, reason }`, in either projection');
+    expect(op.summary).toContain('keyed by the resolved SHA');
+    expect((op.inputSchema.slugs as z.ZodTypeAny).description).toContain('narrows what is read, not only the response');
+    expect(httpStatusForCode('INVALID_PATHS_FILTER')).toBe(400);
+    expect(httpStatusForCode('INVALID_SLUGS_FILTER')).toBe(400);
+    expect(httpStatusForCode('RELEASE_CONTENT_UNAVAILABLE')).toBe(409);
   });
 });

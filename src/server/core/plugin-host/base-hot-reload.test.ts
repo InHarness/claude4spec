@@ -19,6 +19,7 @@ import { reloadBasePackages, type PluginReloadedEvent } from './base-reload.js';
 import { FileWatchRuntime } from '../../fs/watcher.js';
 import { PLUGINS_BASE_SOURCE } from '../../fs/sources.js';
 import { PluginRegistryImpl } from './registry.js';
+import { basePackageLocator } from './workspace-packages.js';
 
 const NAME = '@c4s-fixture/esm-only-plugin';
 
@@ -95,6 +96,47 @@ describe('M33 — base hot-reload of an ESM-only package', () => {
 
     expect(records[0]).toMatchObject({ status: 'loaded', manifestName: NAME, manifestVersion: '1.0.0' });
     expect(registry.listPluginRecords()[0]?.version).toBe('1.0.0');
+  });
+
+  it('[ac:ac-hot-reload-skladu-puli-done-definition-7] the base (workspace) pool watcher detects a change of an ESM-only package whose exports has only the import condition', async () => {
+    // The package installed in a workspace `node_modules`, found by the REAL base
+    // locator — the resolution `startServer` derives the watched directory from
+    // (`path.dirname(baseLocator.resolveEntry(pkg))`).
+    const nodeModules = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-esm-only-nm-'));
+    try {
+      const installed = path.join(nodeModules, ...NAME.split('/'));
+      fs.mkdirSync(path.dirname(installed), { recursive: true });
+      fs.cpSync(pkgDir, installed, { recursive: true });
+      const pkg = JSON.parse(fs.readFileSync(path.join(installed, 'package.json'), 'utf8'));
+      expect(pkg.exports).toEqual({ '.': { import: './dist/index.js' } });
+
+      const locator = basePackageLocator(nodeModules);
+      const resolved = locator.resolveEntry(NAME);
+      expect(resolved).toBe(path.join(installed, 'dist', 'index.js'));
+      const watchedDir = path.dirname(resolved!);
+
+      const seen: string[] = [];
+      watcher = new FileWatchRuntime();
+      watcher.mountSource({ source: PLUGINS_BASE_SOURCE, dir: watchedDir, scope: 'process' });
+      watcher.subscribe(
+        PLUGINS_BASE_SOURCE,
+        {
+          onChange: (_scope: unknown, _source: string, relPath: string) => {
+            seen.push(relPath);
+          },
+          onUnlink: () => {},
+        },
+        { id: 'm33-base-reload', phase: 'reload', scope: 'process' },
+      );
+      await new Promise((r) => setTimeout(r, 150)); // let the fs provider finish its first listing
+      const baseline = seen.length;
+
+      fs.writeFileSync(path.join(watchedDir, 'index.js'), moduleSource('2.0.0'));
+
+      expect(await until(() => seen.slice(baseline).includes('index.js'))).toBe(true);
+    } finally {
+      fs.rmSync(nodeModules, { recursive: true, force: true });
+    }
   });
 
   it('[ac:ac-pakiet-plugin-bazy-z-exports-deklaruja-2] (b) editing its dist triggers the base reload pipeline (no restart, no CJS condition)', async () => {

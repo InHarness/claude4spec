@@ -81,7 +81,9 @@ vi.mock('@c4s/plugin-runtime', async () => {
     useTags: () => ({ data: [] }),
     useReferences: () => ({ data: [] }),
     EditorBridgeProvider: ({ children }: { children: ReactNode }) => children,
-    queryClient: null,
+    // 2.1.118 — the edit popover (`openEndpointEditPopover`) mounts its form under the
+    // host's query client; a real one, so the popover can render here.
+    queryClient: new (await import('@tanstack/react-query')).QueryClient(),
   };
 });
 
@@ -212,6 +214,10 @@ import { deleteEndpointBody } from '../../src/entity/endpoint/frontend/delete-co
 import { ApiError } from '../../../../src/client/lib/api-core.js';
 import { EndpointDetail } from '../../src/entity/endpoint/frontend/detail-panel.js';
 import { checkSlotShapes } from '../../../../src/client/core/plugin-host/slot-rules.js';
+import { composeElementsSlot } from '../../../../src/client/core/plugin-host/elements-menu.js';
+import type { FrontendModule } from '../../../../src/client/core/plugin-host/types.js';
+import { ENDPOINT_EDIT_POPOVER_KIND } from '../../src/entity/endpoint/frontend/edit-popover.js';
+import { ENDPOINT_PATH_PREFIX } from '../../src/identity.js';
 
 const REPO = join(import.meta.dirname, '../../../..');
 const FRONTEND_SRC = join(import.meta.dirname, '../../src/entity/endpoint/frontend');
@@ -835,5 +841,122 @@ describe('[section:dhh869qt] endpoint Host UI Kit slice', () => {
     for (const name of ['EntityListHeader', 'EntityListLayout', 'LoadingState', 'EmptyState']) {
       expect(list).toMatch(new RegExp(`<${name}\\b`));
     }
+  });
+});
+
+/**
+ * 2.1.118 — the frontend contributions of the `endpoint` envelope, one criterion
+ * each (the former composite `ac-endpoint-koperta-wnosi-pelen-vertical`).
+ */
+describe('endpoint envelope — frontend contributions', () => {
+  type SlotFC = FC<{ slug: string; entity: Endpoint; onOpen: () => void }>;
+
+  it('[ac:ac-endpoint-koperta-wnosi-pelen-vertical-6] the envelope brings the type\'s frontend routes: /endpoints (list), /endpoints/$slug (detail) and /endpoints/$slug/history (history)', async () => {
+    expect(endpointFrontendModule.routes).toBe(endpointRoutes);
+    expect(endpointFrontendModule.pathPrefix).toBe(ENDPOINT_PATH_PREFIX);
+    const routes = routeTable();
+    expect([...routes.keys()].sort()).toEqual(['/endpoints', '/endpoints/$slug', '/endpoints/$slug/history']);
+    // Each route renders the type's own screen.
+    state.endpoints = [sampleEndpoint()];
+    const list = routes.get('/endpoints');
+    const detail = routes.get('/endpoints/$slug');
+    const history = routes.get('/endpoints/$slug/history');
+    expect(list).toBeDefined();
+    expect(detail).toBeDefined();
+    expect(history).toBeDefined();
+    if (!list || !detail || !history) throw new Error('a route of the type is missing');
+    await render(createElement(list.component));
+    expect(state.headers.length).toBeGreaterThan(0);
+    await render(createElement(detail.component));
+    expect(container.textContent).toContain('/api/users');
+    await render(createElement(history.component));
+    expect(state.historyViews.length).toBeGreaterThan(0);
+  });
+
+  it('[ac:ac-endpoint-koperta-wnosi-pelen-vertical-7] the envelope brings an ELEMENTS menu entry: the Endpoints sidebar tab the host composes into the slot', () => {
+    const tab = endpointFrontendModule.sidebarTab;
+    expect(tab).toBeDefined();
+    expect(tab?.label).toBe('Endpoints');
+    expect(tab?.icon).toBeDefined();
+    expect(typeof tab?.order).toBe('number');
+    const slot = composeElementsSlot([endpointFrontendModule as unknown as FrontendModule], undefined);
+    expect(slot).toHaveLength(1);
+    const entry = slot[0];
+    expect(entry).toMatchObject({ kind: 'type' });
+    if (entry?.kind !== 'type') throw new Error('the ELEMENTS slot entry is not a type entry');
+    expect(entry.module.type).toBe('endpoint');
+  });
+
+  it('[ac:ac-endpoint-koperta-wnosi-pelen-vertical-8] the envelope brings chip, card and list-row renderers that render a live endpoint and open it on click', async () => {
+    const entity = sampleEndpoint({ path: '/api/chip-card-row', tags: [] });
+    const Chip = endpointFrontendModule.renderChip as unknown as SlotFC;
+    const Card = endpointFrontendModule.renderCard as unknown as SlotFC;
+    const Row = endpointFrontendModule.renderRow as unknown as FC<{
+      entity: Endpoint;
+      active: boolean;
+      onOpen: () => void;
+      tagLookup: Map<string, { name: string; color: string | null }>;
+    }>;
+    expect(typeof Chip).toBe('function');
+    expect(typeof Card).toBe('function');
+    expect(typeof Row).toBe('function');
+    const opened: string[] = [];
+    await render(
+      createElement('div', null,
+        createElement('div', { 'data-slot': 'chip' }, createElement(Chip, { slug: entity.slug, entity, onOpen: () => opened.push('chip') })),
+        createElement('div', { 'data-slot': 'card' }, createElement(Card, { slug: entity.slug, entity, onOpen: () => opened.push('card') })),
+        createElement('div', { 'data-slot': 'row' }, createElement(Row, { entity, active: false, onOpen: () => opened.push('row'), tagLookup: new Map() })),
+      ),
+    );
+    for (const slot of ['chip', 'card', 'row']) {
+      const el = container.querySelector<HTMLElement>(`[data-slot="${slot}"] button`);
+      expect(el, slot).not.toBeNull();
+      expect(el?.textContent).toContain('/api/chip-card-row');
+      expect(el?.textContent).toContain('GET');
+      await act(async () => el?.click());
+    }
+    expect(opened).toEqual(['chip', 'card', 'row']);
+  });
+
+  it('[ac:ac-endpoint-koperta-wnosi-pelen-vertical-9] the envelope brings the edit popover: Alt+click on a chip opens endpoint-edit with the endpoint\'s values, and Save writes them', async () => {
+    const entity = sampleEndpoint({ path: '/api/edit-me', summary: 'Edit me', tags: ['m07'] });
+    state.endpoint = entity;
+    const Chip = endpointFrontendModule.renderChip as unknown as SlotFC;
+    const opened: string[] = [];
+    await render(createElement(Chip, { slug: entity.slug, entity, onOpen: () => opened.push('chip') }));
+    const chip = container.querySelector<HTMLButtonElement>('button');
+    expect(chip).not.toBeNull();
+    await act(async () => {
+      chip?.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }));
+    });
+    // The popover's async mount (dynamic imports) settles.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // Alt+click edits; it does not open the entity.
+    expect(opened).toEqual([]);
+    const host = document.querySelector<HTMLElement>(`[data-plugin="${ENDPOINT_EDIT_POPOVER_KIND}"]`);
+    expect(host).not.toBeNull();
+    if (!host) throw new Error('no endpoint-edit popover');
+    expect(ENDPOINT_EDIT_POPOVER_KIND).toBe('endpoint-edit');
+    // Every field filled with the current value.
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Method"]')?.value).toBe('GET');
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Path"]')?.value).toBe('/api/edit-me');
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Summary"]')?.value).toBe('Edit me');
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Tags"]')?.value).toBe('m07');
+    expect(buttonByText('Remove', host)).toBeDefined();
+
+    // Save sends the edited values through the type's update.
+    const save = buttonByText('Save', host);
+    expect(save).toBeDefined();
+    await act(async () => save?.click());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(state.updates).toEqual([
+      { slug: entity.slug, input: { method: 'GET', path: '/api/edit-me', summary: 'Edit me', tags: ['m07'] } },
+    ]);
+    // The popover closes after the save.
+    expect(document.querySelector(`[data-plugin="${ENDPOINT_EDIT_POPOVER_KIND}"]`)).toBeNull();
   });
 });

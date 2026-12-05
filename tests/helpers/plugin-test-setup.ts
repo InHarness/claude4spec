@@ -66,6 +66,16 @@ import type { WsGateway } from '../../src/server/ws/gateway.js';
 // and its bare `@c4s/plugin-runtime` import has to resolve by then.
 installPluginRuntimeResolver();
 
+/**
+ * 2.1.118 — host functions an envelope test asserts its declarations against:
+ * the host's slug evaluator, the generated projection's table naming and the
+ * system-prompt assembly. Re-exported here so an envelope test reaches them
+ * through the internal setup alias, never by a relative path out of its package.
+ */
+export { evaluateSlugPattern } from '../../src/shared/plugin-host/slug-pattern.js';
+export { mainTableOf } from '../../src/server/db/projection.js';
+export { buildSystemPrompt } from '../../src/server/services/chat-context.js';
+
 /** Workspace name of every harness registry — each instance has its own home. */
 const HARNESS_WORKSPACE = 'plugin-test';
 

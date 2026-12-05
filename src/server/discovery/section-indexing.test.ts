@@ -262,9 +262,9 @@ describe('discovery core over the real section indexer', () => {
       expect(report.summary.errors).toBe(0);
     });
 
-    it('rule accepts 1–16; anything else is INVALID_ARGUMENT naming the catalogue', async () => {
-      await expect(core.checkConsistency({ rule: 17 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-      for (let r = 1; r <= 16; r++) await expect(core.checkConsistency({ rule: r })).resolves.toBeTruthy();
+    it('rule accepts 1–17; anything else is INVALID_ARGUMENT naming the catalogue', async () => {
+      await expect(core.checkConsistency({ rule: 18 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      for (let r = 1; r <= 17; r++) await expect(core.checkConsistency({ rule: r })).resolves.toBeTruthy();
     });
   });
 

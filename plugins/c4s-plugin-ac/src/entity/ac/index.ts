@@ -9,14 +9,15 @@ import { acSerialization } from './serializer.js';
 import { acSystemPrompt } from './system-prompt.js';
 import { acData, acSlugPattern } from './schema.js';
 import { createAcToolsServer } from './backend/mcp.js';
+import { AcAnalysisService } from './backend/analysis.service.js';
 import type { AcMountContext } from '../../host-kit/host-types.js';
 
 /**
  * The `ac` contribution.
  *
  * The generated `/api/acs` router serves every CRUD verb from `data` below;
- * there is no `backend.routes` and no `backend.service`, because `AcService` was
- * deleted in tier K and nothing it held was CRUD-shaped. Of what it did hold,
+ * there is no `backend.routes`, and no CRUD service: `AcService` was deleted in
+ * tier K and nothing it held was CRUD-shaped. Of what it did hold,
  * `classifyVerifies` became a free function and the `status = 'active'` default
  * became `systemPrompt.defaultPredicate`, which applies to every transport at
  * once rather than to one service's list method.
@@ -59,6 +60,14 @@ export const acEntity: EntityContribution = {
   systemPrompt: acSystemPrompt,
   backend: {
     /**
+     * 2.1.118 (`ac-ac-koperta-wnosi-pelen-vertical-slice-3`) — the type's DOMAIN
+     * helper, on the slot the Host API keeps for exactly that: the LLM audit
+     * `AcAnalysisService`, built once per `ProjectContext`, registered under
+     * `getEntityService('ac')`, and handed to `mcpServer` below. It holds no
+     * write door — CRUD stays the host's.
+     */
+    service: (ctx: MountContext) => new AcAnalysisService(ctx as unknown as AcMountContext),
+    /**
      * The context is passed WHOLE, narrowed only by the local type.
      *
      * `AcMountContext` names the four read operations, the registry view, the
@@ -66,7 +75,10 @@ export const acEntity: EntityContribution = {
      * `discovery`, which the real `MountContext` still carries. Reaching for
      * either from this package is a compile error rather than a review comment.
      */
-    mcpServer: (_service: unknown, ctx: MountContext) =>
-      createAcToolsServer(ctx as unknown as AcMountContext),
+    mcpServer: (service: unknown, ctx: MountContext) =>
+      createAcToolsServer(
+        ctx as unknown as AcMountContext,
+        service instanceof AcAnalysisService ? service : undefined,
+      ),
   },
 };

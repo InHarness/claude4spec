@@ -4,7 +4,8 @@
  * The engine (M66) knows no specification project, so the declaration reaches
  * it through this port: the brief's window and flag (`get-spec-project-brief`),
  * the reads the plan validator checks a unit's `read` against
- * (`spec-project-release-diff` at the brief's `toRelease`), the deviation
+ * (`spec-project-release-show`, presence, at the brief's `toRelease` or the
+ * current state — 2.1.118), the deviation
  * patch (`create-patch`, M23) and the closing mark (`mark-brief-implemented`,
  * M21). Every call goes through the code project's consented read of its
  * declared spec projects (M64): without the consent there is no brief
@@ -42,8 +43,12 @@ export interface BriefWindow {
 export interface BriefImplementationSpec {
   /** The brief's window and flag. Refuses as the M64 read does (`SPEC_PROJECT_NOT_CONFIRMED`, …). */
   readBrief(ref: BriefRef): Promise<BriefWindow>;
-  /** What the plan validator checks `read` against, at `toRelease` of the brief. */
-  planReads(ref: BriefRef & { toRelease: string }): PlanReadResolver;
+  /**
+   * What the plan validator checks `read` against: the presence read at
+   * `toRelease` of the brief, or — `null`, a brief without `to_release` — at
+   * the current state of the brief's project.
+   */
+  planReads(ref: BriefRef & { toRelease: string | null }): PlanReadResolver;
   /** `create-patch` at the brief; answers the patch's path. */
   createPatch(ref: BriefRef, input: { kind: ImplementationDeviationKind; desc: string; body: string }): Promise<{ path: string }>;
   /** `mark-brief-implemented` on the brief. */

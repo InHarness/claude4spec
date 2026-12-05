@@ -164,6 +164,12 @@ export class ProjectPluginHostImpl implements ProjectPluginHost {
     return this.overlayModules.get(type) ?? this.registry.getAvailable(type) ?? null;
   }
 
+  packageVersionOf(type: string): string | null {
+    // An overlay module shadows the base one, and carries no package record.
+    if (this.overlayModules.has(type)) return null;
+    return this.registry.listPluginRecords().find((r) => r.contributedTypes.includes(type))?.version ?? null;
+  }
+
   isActive(type: string): boolean {
     if (!this.getAvailable(type)) return false;
     if (this.activeTypes == null) return true;

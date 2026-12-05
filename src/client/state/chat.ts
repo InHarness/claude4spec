@@ -40,7 +40,7 @@ export const isChatThinking = (v: unknown): v is ChatThinking =>
 
 // M05 0.1.61: derive the UI thinking level from a stored turn-1 architectureConfig
 // snapshot (written by the server's recipe), so a session-locked thread displays its
-// own value. 'enabled'+24000 → 'high' (a non-adaptive model never stores 'max').
+// own value. 'enabled'+24000 → 'high' unless the snapshot records `claude_effort` (2.1.118).
 // 'disabled' (explicit off) and no thinking field → 'off'.
 export function configToThinking(cfg: Record<string, unknown>): ChatThinking {
   const t = cfg.claude_thinking;
@@ -49,6 +49,12 @@ export function configToThinking(cfg: Record<string, unknown>): ChatThinking {
     return e === 'low' || e === 'medium' || e === 'high' || e === 'max' ? e : 'medium';
   }
   if (t === 'enabled') {
+    // 2.1.118: the recipe now records `claude_effort` in this branch too — the level
+    // itself, except `max`, which a non-adaptive model does not declare and the server
+    // sends as `high` (same budget), so it reads back as `high`. Older snapshots carry
+    // only the budget.
+    const e = cfg.claude_effort;
+    if (e === 'low' || e === 'medium' || e === 'high' || e === 'max') return e;
     const b = cfg.claude_thinking_budget;
     if (b === 2048) return 'low';
     if (b === 8192) return 'medium';

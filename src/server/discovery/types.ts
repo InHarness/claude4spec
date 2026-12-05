@@ -1,4 +1,5 @@
 import type { ProjectionStatusRegistry } from '../services/projection-status.js';
+import type { UpgradeRefusalEntry } from '../services/upgrade-refusals.js';
 /**
  * M39 — the discovery core's contract.
  *
@@ -93,6 +94,14 @@ export interface DiscoveryDeps {
    * Absent ⇒ entities present.
    */
   entities?: boolean;
+  /**
+   * 2.1.118 (M19 `jvbx0hru`, M29 `ou3zx7q8`) — the entity store's register of
+   * payload-upgrade refusals, read by `check_consistency` rule 17. The rule has
+   * no scan of its own and never runs the chain: it reports what the register
+   * holds (the entity indexer's `listUpgradeRefusals`). Absent ⇒ a rig without
+   * an indexer, and `rejectedPayloads` is empty.
+   */
+  upgradeRefusals?: { listUpgradeRefusals(): UpgradeRefusalEntry[] };
 }
 
 // ── Meta ────────────────────────────────────────────────────────────────────

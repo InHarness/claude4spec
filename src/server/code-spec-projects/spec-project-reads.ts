@@ -4,7 +4,9 @@
  * `list-spec-project-briefs`, `get-spec-project-brief`, `spec-project-release-diff`,
  * M64 `ygpbjnpf`). Class `read`, channel `internal` (the `code-tools` server,
  * `mcp/code-tools.ts`), effect none: none of them writes, activates or builds
- * anything, and none expands an embed.
+ * anything, and none expands an embed. 2.1.118 adds the fourth agent read,
+ * `spec-project-release-show` (the state of the spec project's pages and
+ * entities at a release, or its current state), through the same gate.
  *
  * ## Declared (all three)
  *
@@ -36,17 +38,53 @@ import path from 'node:path';
 import type { CodeSpecProjectRow, CodeSpecProjectStatus } from '../../shared/code-spec-projects.js';
 import type { Brief } from '../../shared/entities.js';
 import type { BriefListItem, BriefService } from '../services/brief.js';
-import { releaseDiffOperation, type ReleaseDiffParams, type ReleaseOperationDeps } from '../services/release-operations.js';
-import type { MCPReleaseDiff } from '../mcp/release-tools/types.js';
-import { DEFAULT_LIMITS, paginate } from '../discovery/pagination.js';
+import {
+  releaseDiffOperation,
+  releaseShowOperation,
+  validateReleaseShowParams,
+  type ReleaseDiffParams,
+  type ReleaseOperationDeps,
+  type ReleaseShowParams,
+} from '../services/release-operations.js';
+import type {
+  CurrentStatePresence,
+  CurrentStateSnapshot,
+  MCPReleaseDiff,
+  MCPSpecSnapshot,
+  ReleasePresence,
+} from '../mcp/release-tools/types.js';
+import { projectCurrentStatePresence, projectCurrentStateShow } from '../mcp/release-tools/projection.js';
+import {
+  canonicalPageRelPath,
+  pageStateSections,
+  type ReleaseStateEntityRow,
+  type ReleaseStatePageRow,
+  type ReleaseStateRead,
+  type ReleaseStateSection,
+} from '../services/release-read.js';
+import type { DiscoveryCore } from '../discovery/types.js';
+import { isDiscoveryError } from '../discovery/errors.js';
+import { listEntitiesAll } from '../discovery/index.js';
+import { PageSource } from '../discovery/page-source.js';
+import { DEFAULT_LIMITS, MAX_LIMIT, paginate } from '../discovery/pagination.js';
+import { mapBounded } from '../services/git.js';
+import { DELTA_READ_CONCURRENCY } from '../services/git-two-state-delta.js';
+import { PROJECTION_IDS, type ProjectionStatusRegistry } from '../services/projection-status.js';
+import type { Root } from '../../shared/types.js';
 import { DomainError } from '../services/tags.js';
 import { ProjectContextReleasedError, type ProjectBuildState, type ReleasedCall } from '../workspace/context-cache.js';
 import { listCodeSpecProjects, type ListCodeSpecProjectsInput } from './list-code-spec-projects.js';
 
-/** What the reads take from a spec project's released context: its briefs and its release delta. */
+/** What the reads take from a spec project's released context: its briefs, its releases and its current state. */
 export interface SpecProjectReadSource {
   briefs: Pick<BriefService, 'getBrief' | 'listBriefs' | 'rootDir'>;
   release: ReleaseOperationDeps;
+  /**
+   * 2.1.118 (M64 `ygpbjnpf`, `m64-requires-m39`) — the spec project's current
+   * state, read by its M39 read core: what `spec_project_release_show` answers
+   * without a release.
+   */
+  current: SpecProjectCurrentSource;
   /**
    * 2.1.103 (M65 `q1eqh2kp`, `g6kq8zug`) — the two writes the brief
    * implementation loop of a Codebase project calls in the brief's project:
@@ -55,6 +93,29 @@ export interface SpecProjectReadSource {
    * hand-built sources.
    */
   writes?: SpecProjectWriteSource;
+}
+
+/**
+ * 2.1.118 — the spec project's files on disk as its M39 read core reads them
+ * (M39 `fksou2gj`), through that core's fail-closed freshness gate
+ * (`fli9lrpr`: a marked projection refuses with `INDEX_STALE`). No cache.
+ */
+export interface SpecProjectCurrentSource {
+  /** The spec project's read core (`createDiscoveryCore`), gate included. */
+  discovery: DiscoveryCore;
+  /**
+   * Every section of one page as it is on disk, without the agent's response
+   * budget (`get_page_outline` cuts a long page or one with a large frontmatter
+   * to a prefix): the rows `pageStateSections` builds from the page's text, as
+   * `release_show` does at a release. Passes the core's freshness gate for
+   * sections first (`INDEX_STALE`), as `get_page_outline` does; a page that is
+   * gone refuses with `PAGE_NOT_FOUND`. See `currentPageSections`.
+   */
+  pageSections: (rootId: string, relPath: string) => Promise<ReleaseStateSection[]>;
+  /** The spec project's active entity types — the default of `entityTypes`. */
+  entityTypes: () => readonly string[];
+  /** The UTF-8 byte length of an entity's file on disk; `null` when there is no file. */
+  entityFileSize: (type: string, slug: string) => Promise<number | null>;
 }
 
 /** The spec project's own operations, as the loop calls them in that project. */
@@ -107,6 +168,7 @@ export class SpecProjectReadError extends DomainError {
 export const LIST_SPEC_PROJECT_BRIEFS = 'list_spec_project_briefs';
 export const GET_SPEC_PROJECT_BRIEF = 'get_spec_project_brief';
 export const SPEC_PROJECT_RELEASE_DIFF = 'spec_project_release_diff';
+export const SPEC_PROJECT_RELEASE_SHOW = 'spec_project_release_show';
 
 // --- the gate --------------------------------------------------------------------
 
@@ -428,6 +490,182 @@ export async function specProjectReleaseDiff(
     ...diff,
     truncationHint: `${diff.truncationHint} (Call ${SPEC_PROJECT_RELEASE_DIFF} with specProject: "${specProject}" and the same parameters.)`,
   };
+}
+
+// --- spec_project_release_show -------------------------------------------------------
+
+export interface SpecProjectReleaseShowArgs extends Omit<ReleaseShowParams, 'releaseName'> {
+  specProject: string;
+  /** A release of the spec project; omitted (or `null`) = its current state. */
+  releaseName?: string | null;
+}
+
+export type SpecProjectReleaseShowResult = MCPSpecSnapshot | ReleasePresence | CurrentStateSnapshot | CurrentStatePresence;
+
+/**
+ * 2.1.118 (M64 `ygpbjnpf`, spec-operation `spec-project-release-show`) —
+ * `spec_project_release_show`: the state of the pages and entities of a
+ * declared spec project, through the same gate as the other agent reads.
+ *
+ *  - With `releaseName`: `release_show` in the spec project's context
+ *    (`releaseShowOperation`) — its filters, projections and refusals.
+ *  - Without it: the spec project's CURRENT state, its files on disk as its
+ *    editor shows them (uncommitted edits included), read by its M39 read core
+ *    and not by `release_show`; `release: null`, rows of the same shape, the
+ *    same filter refusals, and — this branch only — `INDEX_STALE` from the
+ *    core's freshness gate.
+ *
+ * `truncationHint` adds this tool's name and `specProject`.
+ */
+export async function specProjectReleaseShow(
+  deps: SpecProjectReadsDeps,
+  args: SpecProjectReleaseShowArgs,
+): Promise<SpecProjectReleaseShowResult> {
+  const { specProject, releaseName, ...params } = args;
+  if (releaseName !== undefined && releaseName !== null && typeof releaseName !== 'string') {
+    throw new DomainError('VALIDATION', '`releaseName` must be a release name, or omitted for the current state');
+  }
+  // ASSUMPTION:dev-0025 — the same gate as the other agent reads, its
+  // confirmation step (SPEC_PROJECT_NOT_CONFIRMED) included, although the
+  // record's error codes do not list that code.
+  gate(deps, specProject);
+  const shown = await overReleased(deps, specProject, async (source) =>
+    typeof releaseName === 'string'
+      ? releaseShowOperation(source.release, { ...params, releaseName })
+      : currentStateShow(source, params),
+  );
+  if (shown.truncationHint === undefined) return shown;
+  return {
+    ...shown,
+    truncationHint: `${shown.truncationHint} (Call ${SPEC_PROJECT_RELEASE_SHOW} with specProject: "${specProject}" and the same parameters, with that \`offset\`.)`,
+  };
+}
+
+/** The no-release branch: validate as `release_show` does, read the current state, project it. */
+async function currentStateShow(
+  source: SpecProjectReadSource,
+  params: Omit<ReleaseShowParams, 'releaseName'>,
+): Promise<CurrentStateSnapshot | CurrentStatePresence> {
+  const { opts, limit, offset } = validateReleaseShowParams(source.release, params);
+  // Identification names pages only: no section read (and no page body) unless presence asks for sections.
+  const state = await readCurrentState(source.current, source.release.roots(), opts, params.projection === 'presence');
+  return params.projection === 'presence'
+    ? projectCurrentStatePresence(state, opts, { limit, offset })
+    : projectCurrentStateShow(state, opts, { limit, offset });
+}
+
+/** Safety stop of the page loop below, as `collectAll` in `discovery/index.ts`: a loop that never ends is a bug. */
+const MAX_PAGES = 1000;
+
+/**
+ * Every page of one root from `list_pages`, page by page (`hasMore`), never past
+ * a page that yields nothing nor past `MAX_PAGES` — the `collectAll` loop of
+ * `discovery/index.ts`, asynchronous because `list_pages` is.
+ */
+async function listPagesAll(
+  discovery: Pick<DiscoveryCore, 'listPages'>,
+  rootId: string,
+): Promise<Array<{ path: string; size: number }>> {
+  const out: Array<{ path: string; size: number }> = [];
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const listed = await discovery.listPages({ rootId, limit: MAX_LIMIT, offset: out.length });
+    out.push(...listed.items);
+    if (!listed.hasMore || listed.items.length === 0) return out;
+  }
+  return out;
+}
+
+/**
+ * 2.1.118 — `SpecProjectCurrentSource.pageSections` over a project's page roots
+ * on disk: the core's freshness gate for sections on the page's key (the gate
+ * `get_page_outline` passes, `discovery/index.ts` `gated`), then the page's raw
+ * text through the core's `PageSource` (`PAGE_NOT_FOUND` when it is gone) and
+ * its rows from `pageStateSections` — every section, no response budget.
+ */
+export function currentPageSections(deps: {
+  projectDir: string;
+  roots: readonly Root[];
+  projectionStatus?: Pick<ProjectionStatusRegistry, 'assertFresh'>;
+}): SpecProjectCurrentSource['pageSections'] {
+  const pages = new PageSource(deps.projectDir, deps.roots);
+  return async (rootId, relPath) => {
+    deps.projectionStatus?.assertFresh(PROJECTION_IDS.sections, `${rootId}:${relPath}`);
+    return pageStateSections(await pages.read(rootId, relPath));
+  };
+}
+
+/**
+ * The current state of a spec project as its M39 read core answers it, in the
+ * rows of `release_show`'s state read and over the same filters: pages from
+ * `list_pages` (the files on disk, with their size); under the presence
+ * projection each page's sections from `pageSections` — every heading of the
+ * page with the size of its own body, the rows `release_show` builds at a
+ * release, without the agent budget that cuts `get_page_outline`, through the
+ * core's freshness gate for sections; entities from `list_entities` per type
+ * (`listEntitiesAll`) with the size of their file. Identification names pages
+ * only, so it reads no sections (`sections: []`). `list_entities` passes the
+ * core's freshness gate too, so a projection marked stale ends the read with
+ * `INDEX_STALE`. An entity the payload upgrade chain refuses is not in
+ * `list_entities`, so it has no row here (`exists: false` under presence), as
+ * in the list of entities.
+ * ASSUMPTION:dev-0028 — the section rows are `release_show`'s (every heading,
+ * `anchor: null` without an anchor, dev-0022; frontmatter and preamble are no
+ * rows), unbudgeted; identification reads no sections.
+ * ASSUMPTION:dev-0027 — an entity's `size` is its file's byte length on disk
+ * and its `name` the row's `title` of `list_entities`.
+ */
+async function readCurrentState(
+  current: SpecProjectCurrentSource,
+  pageRoots: ReadonlyArray<{ id: string }>,
+  opts: { include: readonly string[]; entityTypes?: readonly string[]; slugs?: readonly string[]; paths?: readonly string[] },
+  withSections: boolean,
+): Promise<Omit<ReleaseStateRead, 'release'>> {
+  const pages: ReleaseStatePageRow[] = [];
+  if (opts.include.includes('pages')) {
+    // `paths` (already checked: each names a page root) narrows the read to its pages.
+    const wanted = opts.paths?.map((key) => {
+      const slash = key.indexOf('/');
+      const rootId = key.slice(0, slash);
+      return { rootId, path: canonicalPageRelPath(key.slice(slash + 1)) };
+    });
+    const rootIds = wanted ? [...new Set(wanted.map((w) => w.rootId))] : pageRoots.map((r) => r.id);
+    const listed: Array<{ rootId: string; path: string; size: number }> = [];
+    for (const rootId of rootIds) {
+      for (const item of await listPagesAll(current.discovery, rootId)) {
+        if (wanted && !wanted.some((w) => w.rootId === rootId && w.path === item.path)) continue;
+        listed.push({ rootId, path: item.path, size: item.size });
+      }
+    }
+    const rows = await mapBounded(listed, DELTA_READ_CONCURRENCY, async (item): Promise<ReleaseStatePageRow | null> => {
+      if (!withSections) return { ...item, sections: [] };
+      try {
+        return { ...item, sections: await current.pageSections(item.rootId, item.path) };
+      } catch (err) {
+        // Gone between the listing and its read: no longer in the current state.
+        if (isDiscoveryError(err) && err.code === 'PAGE_NOT_FOUND') return null;
+        throw err;
+      }
+    });
+    for (const row of rows) if (row) pages.push(row);
+    pages.sort((a, b) => a.path.localeCompare(b.path) || a.rootId.localeCompare(b.rootId));
+  }
+
+  const entities: ReleaseStateEntityRow[] = [];
+  if (opts.include.includes('entities')) {
+    const active = current.entityTypes();
+    // A type that is not active has no files to read — no rows, as in `release_show`.
+    const types = opts.entityTypes ? opts.entityTypes.filter((t) => active.includes(t)) : [...active];
+    for (const type of types) {
+      for (const row of listEntitiesAll(current.discovery, { type })) {
+        if (opts.slugs && !opts.slugs.includes(row.slug)) continue;
+        const size = await current.entityFileSize(type, row.slug);
+        if (size === null) continue;
+        entities.push({ type, slug: row.slug, name: row.title, size });
+      }
+    }
+    entities.sort((a, b) => a.type.localeCompare(b.type) || a.slug.localeCompare(b.slug));
+  }
+  return { entities, pages };
 }
 
 // --- the loop's writes (M65) -------------------------------------------------------

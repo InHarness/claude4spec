@@ -85,6 +85,22 @@ import {
 import { parseShadowRejectRequest, rejectGitUnavailable, rejectShadow as rejectShadowImpl } from './release-reject-shadow.js';
 import { releaseMutexFor } from './release-mutex.js';
 import { indexReleaseFile, unindexReleaseFile } from './release-indexer.js';
+import {
+  chainIdentityKey,
+  canonicalPageRelPath,
+  entityPathspecs,
+  newReleaseReadSides,
+  readEntityFile,
+  rejectedMarkerOf,
+  ReleaseReadLog,
+  utf8Size,
+  pageStateSections,
+  type ReleaseReadSides,
+  type ReleaseStateEntityRow,
+  type ReleaseStatePageRow,
+  type ReleaseStateRead,
+} from './release-read.js';
+import { extractEntityName } from '../mcp/release-tools/projection.js';
 
 /**
  * A workspace project as the release service reads it (M31 `t97gncju`): its
@@ -229,6 +245,12 @@ interface EntityVersionRow {
  * page keys `<rootId>/<relPath>`, each addressing exactly one page file. The
  * caller (`release_diff`) validates both and never passes them together; the
  * engine only drops what is not a `pages` root.
+ *
+ * 2.1.118 (M17 `y6gh55n5`) — the entity filters and the dimensions become
+ * pathspecs too: `entityTypes` / `slugs` narrow the ENTITIES dimension before
+ * git is read (`entityPathspecs`), and a dimension left out of `include`
+ * contributes no root at all. Every filter of a release read narrows what is
+ * READ, not only what is answered.
  */
 export interface PageScopeOpts {
   roots?: string[];
@@ -238,7 +260,37 @@ export interface PageScopeOpts {
    * `release_diff`): no entity file is listed or read. Absent = included.
    */
   includeEntities?: boolean;
+  /** `false` leaves every page root out (an entities-only read). Absent = included. */
+  includePages?: boolean;
+  /** 2.1.118 — the directory of each named type in the `entities` root. */
+  entityTypes?: string[];
+  /** 2.1.118 — the file of each named entity of the ONE type in `entityTypes`. */
+  slugs?: string[];
 }
+
+/** 2.1.118 — the scope of a release read: every filter that becomes a pathspec. */
+export type ReleaseReadScope = PageScopeOpts;
+
+/**
+ * 2.1.118 — one `release_diff` read: the delta and the two side states the
+ * projection needs, all from ONE pass over the files in scope (M17 `87eua06x`).
+ * `fromSnap` is `null` for the empty state; `toSnap.release.id === 0` for `current`.
+ */
+export interface ReleaseDiffRead {
+  raw: RawDelta;
+  fromSnap: SpecSnapshot | null;
+  toSnap: SpecSnapshot;
+}
+
+/** The content of one diff pass — what the cache holds (no release meta: that is always the current row's). */
+interface DiffPass {
+  entities: RawDelta['entities'];
+  pages: RawDelta['pages'];
+  sides: ReleaseReadSides;
+}
+
+/** Diff passes kept in memory (M17 `76xptain`): a process-local, size-limited, derived cache. */
+const DIFF_CACHE_MAX = 8;
 
 /**
  * Which rows a snapshot must carry. A diff's projection reads the snapshot rows
@@ -1302,7 +1354,11 @@ export class ReleaseService {
    * core's classification and per-file diffs, so both paths classify and diff a
    * changed file the same way. `refA` is a reign boundary, or git's empty tree.
    */
-  private async diffAgainstWorkingTree(refA: string, opts?: PageScopeOpts): Promise<Pick<RawDelta, 'entities' | 'pages'>> {
+  private async diffAgainstWorkingTree(
+    refA: string,
+    opts?: PageScopeOpts,
+    read: { sides?: ReleaseReadSides; log?: ReleaseReadLog } = {},
+  ): Promise<Pick<RawDelta, 'entities' | 'pages'>> {
     const { git } = this.requireGitTrack();
     const roots = this.resolveGitDiffScope(opts);
     // Probed ONCE (`probeRepo`: a single `rev-parse`), shared by the file list
@@ -1319,8 +1375,8 @@ export class ReleaseService {
     const readOld = (absPath: string): Promise<string | null> => reader.read(refA, absPath);
     try {
       return {
-        entities: await diffChangedEntities(entities, readOld, readWorkingTreeFile, this.host),
-        pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'getUnreleasedDiff'),
+        entities: await diffChangedEntities(entities, readOld, readWorkingTreeFile, this.host, undefined, read),
+        pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'getUnreleasedDiff', read),
       };
     } finally {
       reader.close();
@@ -1548,11 +1604,22 @@ export class ReleaseService {
     // The release-flag roots that are NOT page roots (the `entities` root): the
     // `roots`/`paths` filters narrow pages only, so these always go in whole.
     const pageDirs = new Set(this.pagesKindRootDirs.map((d) => nodePath.resolve(d)));
+    // 2.1.118 (M17 `y6gh55n5`): `entityTypes` / `slugs` replace the whole
+    // `entities` root with the directories of those types / the files of those
+    // entities — the read covers exactly what the filter names.
+    const entityStore0 = this.entityStore;
+    const narrowedEntities = entityPathspecs(
+      entitiesAbs,
+      opts?.entityTypes,
+      opts?.slugs,
+      typeof entityStore0?.relPathFor === 'function' ? (type, slug) => entityStore0.relPathFor(type, slug) : undefined,
+    );
     const otherReleaseDirs = opts?.includeEntities === false
       ? []
-      : this.releaseFlagRootDirs
+      : (this.releaseFlagRootDirs
         ? this.releaseFlagRootDirs.filter((d) => !pageDirs.has(nodePath.resolve(d))).map(realpathOrSelf)
-        : [entitiesAbs];
+        : [entitiesAbs]
+      ).flatMap((d) => (d === entitiesAbs ? narrowedEntities : [d]));
     const entityStore = this.entityStore;
     const entities: DeltaRoots['entities'] = {
       dir: entitiesAbs,
@@ -1560,6 +1627,10 @@ export class ReleaseService {
     };
     const withFixed = (pagePathspecs: string[]): string[] => [...pagePathspecs, ...otherReleaseDirs, releasesAbs];
 
+    // 2.1.118: `include` without 'pages' brings no page root into the read.
+    if (opts?.includePages === false) {
+      return { pathspecs: withFixed([]), pageRoots: new Map(), entities, excluded };
+    }
     const pageFilter = this.pagesKindPageKeys(opts?.paths);
     if (pageFilter) {
       const rootIds = [...new Set(pageFilter.map((k) => k.rootId))];
@@ -1679,6 +1750,301 @@ export class ReleaseService {
     };
   }
 
+  /**
+   * 2.1.118 (M17 `87eua06x`, `76xptain`) — the read behind `release_diff`: the
+   * delta AND both side states the projection needs, in ONE pass.
+   *
+   *   - The scope is the request's filters as pathspecs (`resolveGitDiffScope`):
+   *     git lists, and the reader reads, only the files they name.
+   *   - Each listed file is read at most once per side, parsed and upgraded once
+   *     (`diffChangedEntities` / `diffChangedPages` with `sides`); the snapshot
+   *     rows of the answer come from that same pass — no separate full read of
+   *     either state, with or without migration.
+   *   - A refused upgrade keeps its row with `rejected`; the refusals of the
+   *     call are logged at most once per entity type, when the pass ends.
+   *   - `toId === null` is `current`, the uncommitted working tree: never cached.
+   *     Otherwise the pass is cached under the resolved SHAs of both reign ends
+   *     (`initial` for the empty state), the pathspecs, the page serializer's
+   *     version and the identity of the active types' upgrade chains — never
+   *     under a release name, so the latest release (reign = HEAD) gets a new
+   *     key with every commit. The cache only spares repeats: the first call
+   *     pays one pass.
+   *
+   * Same refusals as `getReleaseDiff` / `getUnreleasedDiff`: `RELEASE_NOT_FOUND`
+   * for an id without a row, `RELEASE_CONTENT_UNAVAILABLE` for a missing marker.
+   */
+  async readReleaseDiff(fromId: number | null, toId: number | null, scope: ReleaseReadScope = {}): Promise<ReleaseDiffRead> {
+    const toRow = toId === null ? null : this.findReleaseRowById(toId);
+    if (toId !== null && !toRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${toId} not found`);
+    const fromRow = fromId === null ? null : this.findReleaseRowById(fromId);
+    if (fromId !== null && !fromRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
+
+    // One side after the other, the left first: the refusal names the side
+    // whose content is missing, deterministically.
+    const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
+    const refB = toRow ? await this.resolveReignRef(toRow) : null;
+    const roots = this.resolveGitDiffScope(scope);
+
+    let pass: DiffPass;
+    if (refB === null) {
+      pass = await this.readDiffPass(refA, null, roots, scope);
+    } else {
+      const cached = await this.diffCacheKey(refA, refB, roots.pathspecs);
+      if (cached === null) {
+        pass = await this.readDiffPass(refA, refB, roots, scope);
+      } else {
+        const { key } = cached;
+        let pending = this.diffCache.get(key);
+        if (pending) {
+          // Refresh the entry's place in the LRU order.
+          this.diffCache.delete(key);
+        } else {
+          // Read at the SHAs the key names, never at the moving refs (HEAD):
+          // a commit between resolving the key and the git reads must not put
+          // the new content under the old SHA's key.
+          pending = this.readDiffPass(cached.shaA, cached.shaB, roots, scope);
+          pending.catch(() => this.diffCache.delete(key));
+        }
+        this.diffCache.set(key, pending);
+        while (this.diffCache.size > DIFF_CACHE_MAX) {
+          this.diffCache.delete(this.diffCache.keys().next().value!);
+        }
+        pass = await pending;
+      }
+    }
+
+    const toRelease = toRow
+      ? this.toRelease(toRow)
+      : { id: 0, name: CURRENT_RELEASE_NAME, description: '', createdBy: 'user' as const, createdAt: '' };
+    const raw: RawDelta = this.pagesOnlyUnlessEntities({
+      from: fromRow ? { id: fromRow.id, name: fromRow.name } : null,
+      to: toRow ? { id: toRow.id, name: toRow.name } : { id: 0, name: CURRENT_RELEASE_NAME },
+      entities: [...pass.entities],
+      pages: [...pass.pages],
+    });
+    return {
+      raw,
+      fromSnap: fromRow ? this.sideSnapshot(this.toRelease(fromRow), pass.sides, 'from') : null,
+      toSnap: this.sideSnapshot(toRelease, pass.sides, 'to'),
+    };
+  }
+
+  /** `readReleaseDiff`'s passes by `diffCacheKey`, least recently used first. */
+  private readonly diffCache = new Map<string, Promise<DiffPass>>();
+
+  /**
+   * The cache key of a pass between two commit-ishes (M17 `76xptain`), with
+   * the SHAs it was resolved to — the pass cached under the key reads at them
+   * (`EMPTY_TREE` stays `EMPTY_TREE`) — or `null` when a side does not resolve
+   * to a SHA (then nothing is cached).
+   */
+  private async diffCacheKey(
+    refA: string,
+    refB: string,
+    pathspecs: readonly string[],
+  ): Promise<{ key: string; shaA: string; shaB: string } | null> {
+    const { git } = this.requireGitTrack();
+    const repo = await git.probeRepo();
+    if (!repo) return null;
+    const shaA = refA === EMPTY_TREE ? EMPTY_TREE : await git.resolveCommitSha(refA, repo);
+    const shaB = await git.resolveCommitSha(refB, repo);
+    if (!shaA || !shaB) return null;
+    const key = JSON.stringify([
+      shaA === EMPTY_TREE ? 'initial' : shaA,
+      shaB,
+      [...pathspecs].sort(),
+      this.pageSerializer.version,
+      chainIdentityKey(this.host),
+      this.hasEntities,
+    ]);
+    return { key, shaA, shaB };
+  }
+
+  /**
+   * One read pass of `readReleaseDiff`: the delta of `refA` against `refB`
+   * (`null` = the working tree) over `roots`, collecting both sides' states
+   * and the refusals; the refusals are logged here, once per type.
+   */
+  private async readDiffPass(
+    refA: string,
+    refB: string | null,
+    roots: DeltaRoots,
+    scope: ReleaseReadScope,
+  ): Promise<DiffPass> {
+    const sides = newReleaseReadSides();
+    const log = new ReleaseReadLog();
+    try {
+      if (refB === null) {
+        const delta = await this.diffAgainstWorkingTree(refA, scope, { sides, log });
+        return { entities: delta.entities, pages: delta.pages, sides };
+      }
+      const { git } = this.requireGitTrack();
+      const delta = await computeTwoStateDelta(
+        { git, pageSerializer: this.pageSerializer, host: this.host },
+        refA,
+        refB,
+        roots,
+        { sides, log },
+      );
+      if (!delta) throw new Error(`[release] reading the diff between '${refA}' and '${refB}' from git failed`);
+      return { entities: delta.entities, pages: delta.pages, sides };
+    } finally {
+      log.flush('release_diff');
+    }
+  }
+
+  /**
+   * One side of a pass as a `SpecSnapshot` — the rows the projection looks up.
+   * As a release snapshot (`readSnapshot`), it names only the ACTIVE types, and
+   * no entity at all without the `entities` capability.
+   */
+  private sideSnapshot(release: Release, sides: ReleaseReadSides, side: 'from' | 'to'): SpecSnapshot {
+    const activeTypes = new Set(this.hasEntities ? this.host.listEntities().map((m) => m.type) : []);
+    const entities: SpecSnapshotEntityRow[] = [];
+    for (const [key, data] of sides.entities[side]) {
+      const sep = key.indexOf('|');
+      const type = key.slice(0, sep);
+      if (!activeTypes.has(type)) continue;
+      entities.push({ type, slug: key.slice(sep + 1), op: 'create', data });
+    }
+    const pages: SpecSnapshotPageRow[] = [...sides.pages[side]].map(([path, data]) => ({ path, op: 'create', data }));
+    return {
+      release,
+      serializer_versions: this.snapshotSerializerVersions(),
+      entities: entities.sort((a, b) => a.type.localeCompare(b.type) || a.slug.localeCompare(b.slug)),
+      pages: pages.sort((a, b) => a.path.localeCompare(b.path)),
+    };
+  }
+
+  /**
+   * 2.1.118 (M17, spec-operation `release-show`) — the read behind
+   * `release_show`, in both projections: the state at the end of the release's
+   * reign (`resolveReignRef`), read from git over the SAME pathspecs as
+   * `release_diff` (`resolveGitDiffScope`: `paths`, `entityTypes`, `slugs` and
+   * the dimensions of `include` narrow what is listed and read, not only what is
+   * answered). Each entity file is parsed and run through the upgrade chain
+   * once (`readEntityFile`): a refused step keeps the row and marks it
+   * `rejected`; refusals are logged at most once per type per read
+   * (`ReleaseReadLog`). No content leaves this method — a row carries its
+   * identity, its size and, for a page, its section map.
+   *
+   * The read is cached under the resolved SHA of the reign's end — never under
+   * the release name — plus the pathspecs, the page serializer's version, the
+   * identity of the active types' upgrade chains and the entities capability
+   * (M17 `76xptain`). The latest release's reign ends at HEAD, so a commit gives
+   * it a new key: it answers with the state of the new HEAD.
+   *
+   * `RELEASE_NOT_FOUND` for an id without a row; `RELEASE_CONTENT_UNAVAILABLE`
+   * when its marker (or its successor's) is in no ref's history.
+   */
+  async readReleaseState(releaseId: number, scope: ReleaseReadScope = {}): Promise<ReleaseStateRead> {
+    const row = this.findReleaseRowById(releaseId);
+    if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);
+    const ref = await this.resolveReignRef(row);
+    const release = this.toRelease(row);
+    const roots = this.resolveGitDiffScope(scope);
+    const { git } = this.requireGitTrack();
+    const repo = await git.probeRepo();
+    if (!repo) throw new Error('[release] no git repository was detected for the project — its release state cannot be read');
+    const sha = await git.resolveCommitSha(ref, repo);
+    if (!sha) return { release, ...(await this.readStatePass(ref, roots)) };
+    const key = JSON.stringify([
+      sha,
+      [...roots.pathspecs].sort(),
+      this.pageSerializer.version,
+      chainIdentityKey(this.host),
+      this.hasEntities,
+    ]);
+    let pending = this.stateCache.get(key);
+    if (pending) {
+      // Refresh the entry's place in the LRU order.
+      this.stateCache.delete(key);
+    } else {
+      // Read at the SHA the key names, never at the moving ref (HEAD).
+      pending = this.readStatePass(sha, roots);
+      pending.catch(() => this.stateCache.delete(key));
+    }
+    this.stateCache.set(key, pending);
+    while (this.stateCache.size > DIFF_CACHE_MAX) {
+      this.stateCache.delete(this.stateCache.keys().next().value!);
+    }
+    // The cached rows are shared — the release meta is always the current row's.
+    return { release, ...(await pending) };
+  }
+
+  /** `readReleaseState`'s passes, least recently used first. */
+  private readonly stateCache = new Map<string, Promise<Omit<ReleaseStateRead, 'release'>>>();
+
+  /** One read pass of `readReleaseState` at `state` (a commit-ish) over `roots`. */
+  private async readStatePass(state: string, roots: DeltaRoots): Promise<Omit<ReleaseStateRead, 'release'>> {
+    const { git } = this.requireGitTrack();
+    const repo = await git.probeRepo();
+    if (!repo) throw new Error('[release] no git repository was detected for the project — its release state cannot be read');
+    const listed = await git.diffRefs(EMPTY_TREE, state, roots.pathspecs, repo);
+    if (!listed) throw new Error(`[release] listing the files of '${state}' from git failed`);
+    const classified = classifyChangedFiles(listed.files, roots);
+    const activeTypes = new Set(this.hasEntities ? this.host.listEntities().map((m) => m.type) : []);
+    const entities = classified.entities.filter((c) => activeTypes.has(c.type));
+    const reader = git.openBlobReader(repo);
+    const log = new ReleaseReadLog();
+    let entityRows: Array<ReleaseStateEntityRow | null>;
+    let pageRows: Array<ReleaseStatePageRow | null>;
+    try {
+      entityRows = await mapBounded(entities, DELTA_READ_CONCURRENCY, async (c): Promise<ReleaseStateEntityRow | null> => {
+        const text = await reader.read(state, c.absPath);
+        if (text === null) {
+          console.warn(`[release] release_show: could not read entity file ${c.type}/${c.slug} — left out`);
+          return null;
+        }
+        try {
+          const read = readEntityFile(this.host.getEntity(c.type), text);
+          log.record(c.type, c.slug, read);
+          return {
+            type: c.type,
+            slug: c.slug,
+            name: extractEntityName(read.snapshot as Record<string, unknown>, c.slug),
+            size: utf8Size(text),
+            ...(read.refusal ? { rejected: rejectedMarkerOf(read.refusal) } : {}),
+          };
+        } catch (err) {
+          // The file exists at the release: the row stays, with its size and
+          // without a name — presence answers `exists: true`, identification
+          // leaves it out (`projectReleaseShow`).
+          console.warn(`[release] release_show: entity file ${c.type}/${c.slug} does not parse — no name:`, err instanceof Error ? err.message : String(err));
+          return { type: c.type, slug: c.slug, size: utf8Size(text) };
+        }
+      });
+      pageRows = await mapBounded(classified.pages, DELTA_READ_CONCURRENCY, async (c): Promise<ReleaseStatePageRow | null> => {
+        const text = await reader.read(state, c.absPath);
+        if (text === null) {
+          console.warn(`[release] release_show: could not read page '${c.rootId}/${c.relPath}' — left out`);
+          return null;
+        }
+        try {
+          // ASSUMPTION:dev-0022 — every heading is a section row (`anchor: null`
+          // without an anchor); frontmatter and preamble are no rows, they count
+          // in the page's `size` only (`pageStateSections`).
+          return { rootId: c.rootId, path: c.relPath, size: utf8Size(text), sections: pageStateSections(text) };
+        } catch (err) {
+          // As for an entity: the page exists, so the row stays without sections.
+          console.warn(`[release] release_show: page '${c.rootId}/${c.relPath}' does not parse — no section map:`, err instanceof Error ? err.message : String(err));
+          return { rootId: c.rootId, path: c.relPath, size: utf8Size(text) };
+        }
+      });
+    } finally {
+      reader.close();
+      log.flush('release_show');
+    }
+    return {
+      entities: entityRows
+        .filter((r): r is ReleaseStateEntityRow => r !== null)
+        .sort((a, b) => a.type.localeCompare(b.type) || a.slug.localeCompare(b.slug)),
+      pages: pageRows
+        .filter((r): r is ReleaseStatePageRow => r !== null)
+        .sort((a, b) => a.path.localeCompare(b.path) || a.rootId.localeCompare(b.rootId)),
+    };
+  }
+
   // ─── Restore (M17 Phase 6) ───────────────────────────────────────────────
 
   /**
@@ -1708,11 +2074,15 @@ export class ReleaseService {
     type: string,
     data: SnapshotData,
     serializerVersion: string | null | undefined,
+    slug?: string,
   ): { data: SnapshotData; ok: boolean; warnings: string[] } {
+    // 2.1.118 — with the slug, a refused step is reported as the refusal
+    // sentence (type, slug, step N→N+1, reason — M47 `fuox677w`, condition 2).
     const result = upgradeCapture(
       this.host.getEntity(type),
       data,
       payloadVersionOfCapture(serializerVersion),
+      slug,
     );
     for (const warning of result.warnings) console.warn(`[release] ${type}: ${warning}`);
     return result;
@@ -1750,9 +2120,14 @@ export class ReleaseService {
       input.type,
       safeJsonParse(targetRow.data),
       targetRow.serializer_version,
+      input.slug,
     );
     /**
      * A capture that cannot be upgraded is a restore that must NOT happen.
+     *
+     * 2.1.118 (M47 `l9snap001`) — a contradiction is the explicit refusal of
+     * one step, and the entity is skipped: the warning below carries the
+     * refusal sentence, the result is a noop, the live entity is untouched.
      *
      * Degrading to the un-upgraded payload looked harmless and was the worst
      * option available. `restoreFromSchema` copies only keys matching DECLARED
@@ -2187,14 +2562,24 @@ export class ReleaseService {
    * well-formed keys of `pages` roots (the tool has already refused anything
    * else — this is the engine's own backstop, never a silent widening). `null`
    * when no `paths` filter was given.
+   *
+   * 2.1.118: each `relPath` is canonicalised here, once (`canonicalPageRelPath`),
+   * so the pathspec and `acceptsPage` are built from the SAME string: two
+   * spellings of one page (`a.md`, `./a.md`, `x/../a.md`, `/a.md`) give the same
+   * pathspecs AND the same accepted pages — equal cache keys mean equal passes
+   * (M17 `76xptain`). A key that leaves its root (`..`) names no page of it and
+   * is dropped.
    */
   private pagesKindPageKeys(paths: string[] | undefined): Array<{ rootId: string; relPath: string }> | null {
     if (paths === undefined) return null;
-    return paths
-      .map(splitPageKey)
-      .filter((k): k is { rootId: string; relPath: string } =>
-        k !== null && this.pagesKindRootIds.includes(k.rootId),
-      );
+    const keys: Array<{ rootId: string; relPath: string }> = [];
+    for (const key of paths) {
+      const k = splitPageKey(key);
+      if (k === null || !this.pagesKindRootIds.includes(k.rootId)) continue;
+      const relPath = canonicalPageRelPath(k.relPath);
+      if (relPath !== null) keys.push({ rootId: k.rootId, relPath });
+    }
+    return keys;
   }
 
 }

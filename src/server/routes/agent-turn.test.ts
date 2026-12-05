@@ -117,6 +117,9 @@ import {
   AdapterInitError,
   AdapterTimeoutError,
   AdapterToolPolicyError,
+  PLAN_MODE_DENY_GROUPS,
+  probeToolGating,
+  type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { abortChildTurns, runAgentTurn, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from './agent-turn.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
@@ -132,6 +135,8 @@ import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
 import {
   BACKGROUND_WAKEUP_GRACE_MS,
+  buildClaudeCodeToolPolicy,
+  claudeCodeKnownBuiltins,
   CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS,
   CLAUDE_CODE_TASK_TRACKING_TOOLS,
 } from '@inharness-ai/agent-adapters/claude-code';
@@ -670,6 +675,119 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
     expect(snapshot.disableDirectFilesystemAccess).toBe(true);
     expect(snapshot).not.toHaveProperty('disallowedToolGroups');
     expect(snapshot).not.toHaveProperty('planMode');
+  });
+
+  /**
+   * 2.1.118 (M05 `z9g82hug`): the turn-1 snapshot of a thread leaves the denied tool
+   * groups out even when that first turn ran WITH groups denied (plan mode on, the
+   * flag off, so the groups are plan mode's alone) — adding them would make every later
+   * plan-mode flip a 409.
+   */
+  it('[ac:ac-plan-mode-pozostaje-przelaczalny-per-3] the turn-1 config snapshot of a thread does not contain disallowedToolGroups', async () => {
+    settle();
+    hoisted.agent = { disableDirectFilesystemAccess: false };
+    const { deps, snapshots } = makeDeps();
+    const input = makeInput();
+    (input.thread as { planMode: boolean }).planMode = true;
+
+    await runAgentTurn(deps, input);
+
+    // The turn itself ran with groups denied…
+    expect((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[]).not.toEqual([]);
+    // …and the one snapshot it recorded with the session carries none of them.
+    expect(snapshots).toHaveLength(1);
+    const snapshot = snapshots[0] as Record<string, unknown>;
+    expect(snapshot).not.toHaveProperty('disallowedToolGroups');
+    expect(snapshot.architectureConfig as Record<string, unknown>).not.toHaveProperty('disallowedToolGroups');
+    expect(JSON.stringify(snapshot)).not.toContain('disallowedToolGroups');
+  });
+});
+
+/**
+ * 2.1.118 (M37) — where the native `Skill` tool is and is not in reach.
+ *
+ * The main turn's tool catalog is what the adapter derives from the
+ * `adapter.execute` params: `disallowedToolGroups` ∪ the plan-mode preset when
+ * `planMode` is set, turned into `options.tools` by `buildClaudeCodeToolPolicy`
+ * (the adapter's own function; `undefined` = no `options.tools`, the SDK's full
+ * catalog). `Skill` rides the `shell` group: denying `shell` drops it.
+ */
+describe('runAgentTurn — the native Skill tool in the main turn and in a native subagent (M37)', () => {
+  const settle = () => {
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+  };
+
+  /** The built-ins the adapter hands the SDK for the main turn of `exec`. */
+  function mainTurnCatalog(exec: Record<string, unknown> | null): string[] {
+    const groups = new Set<ToolGroup>((exec?.disallowedToolGroups ?? []) as ToolGroup[]);
+    if (exec?.planMode === true) for (const g of PLAN_MODE_DENY_GROUPS) groups.add(g);
+    const policy = buildClaudeCodeToolPolicy([...groups]);
+    return policy
+      ? policy.allow
+      : claudeCodeKnownBuiltins().filter((t: string) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t));
+  }
+
+  async function runTurn(planMode: boolean, disableDirectFilesystemAccess: boolean): Promise<Record<string, unknown> | null> {
+    settle();
+    hoisted.agent = { disableDirectFilesystemAccess };
+    const { deps } = makeDeps();
+    const input = makeInput();
+    (input.thread as { planMode: boolean }).planMode = planMode;
+    await runAgentTurn(deps, input);
+    return hoisted.lastExecute;
+  }
+
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni] under the planMode preset the native Skill tool is absent from the main turn\'s tool catalog', async () => {
+    // The preset carries `shell`, the group that suppresses `Skill`.
+    expect(PLAN_MODE_DENY_GROUPS).toContain('shell');
+    for (const flag of [false, true]) {
+      const exec = await runTurn(true, flag);
+      expect(exec?.planMode, `flag=${flag}`).toBe(true);
+      const catalog = mainTurnCatalog(exec);
+      expect(catalog.length, `flag=${flag}`).toBeGreaterThan(0);
+      expect(catalog, `flag=${flag}`).not.toContain('Skill');
+      // Absent from the catalog, not merely discouraged: the catalog is an
+      // explicit list (web stays, and reads too while the project allows them)
+      // and only the gated families — `Skill` with the shell — are gone.
+      expect(catalog, `flag=${flag}`).toContain('WebFetch');
+      if (!flag) expect(catalog, `flag=${flag}`).toContain('Read');
+      expect(catalog, `flag=${flag}`).not.toContain('Bash');
+    }
+  });
+
+  /**
+   * ASSUMPTION:dev-0015 — "outside plan mode" with the project's
+   * `disableDirectFilesystemAccess` off: that setting (default on) denies `shell`
+   * for the whole thread, which drops `Skill` with it, plan mode or not.
+   */
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-2] outside plan mode the native Skill tool is present in the main turn\'s tool catalog', async () => {
+    const exec = await runTurn(false, false);
+    expect(exec?.planMode).toBe(false);
+    expect(exec?.disallowedToolGroups ?? []).toEqual([]);
+    // No denied group → the adapter leaves `options.tools` unset: the full catalog.
+    expect(buildClaudeCodeToolPolicy([])).toBeUndefined();
+    expect(mainTurnCatalog(exec)).toContain('Skill');
+    // No per-name block of `Skill` either: the policy for any non-shell group keeps it.
+    const nonShell = buildClaudeCodeToolPolicy(['web']);
+    expect(nonShell?.allow).toContain('Skill');
+    expect(nonShell?.deny).not.toContain('Skill');
+  });
+
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] in a native Agent/Task subagent the Skill tool stays reachable both in plan mode and outside it', async () => {
+    for (const planMode of [true, false]) {
+      const exec = await runTurn(planMode, false);
+      const catalog = mainTurnCatalog(exec);
+      // The main turn can spawn a native subagent in both modes: `delegation`
+      // is not in the plan-mode preset.
+      expect(PLAN_MODE_DENY_GROUPS).not.toContain('delegation');
+      expect(catalog, `planMode=${planMode}`).toEqual(expect.arrayContaining(['Agent', 'Task']));
+      // The deny that removes `Skill` (the `shell` group) does not reach a
+      // subagent type the SDK spawns on its own — the probe names it as the
+      // shell group's escape surface, so `Skill` remains reachable there.
+      const [shell] = probeToolGating('claude-code', ['shell']);
+      expect(shell?.strength).toBe('soft');
+      expect(shell?.escapeSurfaces.some((s: string) => /subagent/i.test(s))).toBe(true);
+    }
   });
 });
 
@@ -1640,11 +1758,12 @@ describe('POST /api/chat — the SSE stream of a turn (M05)', () => {
     return frames;
   };
 
-  const postChat = async (): Promise<Frame[]> => {
+  const postChat = async (setup?: (deps: AgentTurnDeps) => void): Promise<Frame[]> => {
     const { default: express } = await import('express');
     const { default: request } = await import('supertest');
     const { chatRouter } = await import('./chat.js');
     const { deps } = makeDeps();
+    setup?.(deps);
     const thread = makeInput().thread;
     const cs = deps.chatService as unknown as Record<string, unknown>;
     cs.getThreadMeta = (id: string) => (id === thread.id ? thread : null);
@@ -1712,6 +1831,40 @@ describe('POST /api/chat — the SSE stream of a turn (M05)', () => {
     expect(names.filter((n) => n === 'done')).toHaveLength(1);
     expect(names.lastIndexOf('result')).toBeLessThan(names.indexOf('done'));
     expect(generatorExhausted).toBe(true);
+  });
+
+  it('[ac:ac-po-evencie-result-z-niepusta-kolejka-ser-4] the merged prompt from the queue runs the next adapter.execute iteration with resumeSessionId, in the same SSE response', async () => {
+    const FIRST = [{ type: 'text_delta', text: 'first answer' }, { type: 'result', sessionId: 's-first', usage: USAGE }];
+    const MERGED = [{ type: 'text_delta', text: 'merged answer' }, { type: 'result', sessionId: 's-merged', usage: USAGE }];
+    hoisted.onExecute = (opts) => {
+      hoisted.events = opts.prompt === 'queued one\n\n---\n\nqueued two' ? MERGED : FIRST;
+    };
+    hoisted.events = FIRST;
+
+    const frames = await postChat((deps) => {
+      let drained = false;
+      (deps.chatService as unknown as { popAllQueued: () => Array<{ prompt: string }> }).popAllQueued = () => {
+        if (drained) return [];
+        drained = true;
+        return [{ prompt: 'queued one' }, { prompt: 'queued two' }];
+      };
+    });
+
+    // A second adapter.execute, fed the merged prompt and resuming the first iteration's session.
+    expect(hoisted.executes).toHaveLength(2);
+    expect(hoisted.executes[1]!.prompt).toBe('queued one\n\n---\n\nqueued two');
+    expect(hoisted.executes[1]!.resumeSessionId).toBe('s-first');
+    // Both iterations travel in ONE response: the merged turn's frames come
+    // before the single `done` that closes it.
+    const names = frames.map((f) => f.event);
+    const firstText = frames.findIndex((f) => f.event === 'text_delta' && f.data.text === 'first answer');
+    const mergedStart = frames.findIndex((f) => f.event === 'turn_start' && f.data.prompt === 'queued one\n\n---\n\nqueued two');
+    const mergedText = frames.findIndex((f) => f.event === 'text_delta' && f.data.text === 'merged answer');
+    expect(firstText).toBeGreaterThanOrEqual(0);
+    expect(mergedStart).toBeGreaterThan(firstText);
+    expect(mergedText).toBeGreaterThan(mergedStart);
+    expect(names.filter((n) => n === 'done')).toEqual(['done']);
+    expect(names.indexOf('done')).toBeGreaterThan(mergedText);
   });
 });
 
@@ -5993,5 +6146,325 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
         expect(turn.prompt, role).not.toContain(tag);
       }
     }
+  });
+});
+
+/**
+ * 2.1.118 (M05, unit ac-m05-stream) — a path-scope degradation signal. The
+ * adapter reports it as a `warning` event (the library side is proven in
+ * `services/agent-adapter-stream.contract.test.ts`); here, what the runtime
+ * does with it: a log line, the soft `<agent_path_scope>` layer kept, and the
+ * event handled like any other wherever it lands on the stream.
+ */
+describe('runAgentTurn — path-scope degradation warning (2.1.118)', () => {
+  const DEGRADED =
+    'opencode adapter: allowedPaths/disallowedPaths are not supported — the OpenCode SDK has no filesystem path sandbox. The run proceeds UNSCOPED.';
+
+  /** The replay buffer dies with the turn, so read it when the warning row is written. */
+  const captureReplayAtWarning = (deps: AgentTurnDeps): { events: Array<Record<string, unknown>> } => {
+    const captured = { events: [] as Array<Record<string, unknown>> };
+    const chatService = deps.chatService as unknown as { addMessage: (...a: unknown[]) => unknown };
+    const addMessage = chatService.addMessage.bind(chatService);
+    chatService.addMessage = (...args: unknown[]) => {
+      const result = addMessage(...args);
+      if (args[1] === 'warning') {
+        const active = (deps.activeAdapters as Map<string, { replay: { events: Array<Record<string, unknown>> } }>).get('t1');
+        captured.events = [...(active?.replay.events ?? [])];
+      }
+      return result;
+    };
+    return captured;
+  };
+
+  it('[ac:ac-adapter-bez-natywnego-sandboxa-opencode-2] the runtime records a path-scope degradation signal as a warning in the log', async () => {
+    hoisted.events = [
+      { type: 'warning', message: DEGRADED },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps } = makeDeps();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await runAgentTurn(deps, makeInput());
+      expect(warn).toHaveBeenCalledWith('[agent warning]', DEGRADED);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-adapter-bez-natywnego-sandboxa-opencode-3] on a path-scope degradation the turn still gets the <agent_path_scope> block in its system prompt', async () => {
+    // An architecture without a native sandbox (the static signal) AND the
+    // in-stream warning — the base is not on the deny-list, so the turn runs.
+    hoisted.pathScopeCapability = false;
+    hoisted.events = [
+      { type: 'warning', message: DEGRADED },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps } = makeDeps();
+
+    await expect(runAgentTurn(deps, makeInput())).resolves.toMatchObject({ answer: 'answer' });
+
+    expect(hoisted.executes).toHaveLength(1);
+    const systemPrompt = String(hoisted.executes[0]!.systemPrompt);
+    expect(systemPrompt).toContain('<agent_path_scope>');
+    expect(systemPrompt).toContain('</agent_path_scope>');
+  });
+
+  it('[ac:ac-adapter-bez-natywnego-sandboxa-opencode-4] a path-scope degradation warning arriving before the first content is handled like any other stream event (accepted, persisted, rendered)', async () => {
+    hoisted.events = [
+      { type: 'warning', message: DEGRADED },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps, messages } = makeDeps();
+    const replayed = captureReplayAtWarning(deps);
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = makeInput();
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    // Accepted: the turn resolves, no error.
+    await expect(runAgentTurn(deps, input)).resolves.toMatchObject({ answer: 'answer' });
+    expect(emitted.filter((e) => e.type === 'error')).toHaveLength(0);
+    // Persisted: its own `warning` row, before the answer it preceded.
+    expect(messages.map((m) => m.role)).toEqual(['user', 'warning', 'assistant']);
+    // Rendered: forwarded to the client ahead of the first content, and kept for a joiner's replay.
+    const types = emitted.map((e) => e.type);
+    expect(emitted.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: DEGRADED }]);
+    expect(types.indexOf('warning')).toBeLessThan(types.indexOf('text_delta'));
+    expect(replayed.events.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: DEGRADED }]);
+  });
+
+  it('[ac:ac-adapter-bez-natywnego-sandboxa-opencode-5] a path-scope degradation warning arriving after the last result is handled like any other stream event (accepted, persisted, rendered)', async () => {
+    hoisted.events = [
+      { type: 'text_delta', text: 'answer' },
+      { type: 'result', sessionId: 's1' },
+      { type: 'warning', message: DEGRADED },
+    ];
+    const { deps, messages } = makeDeps();
+    const replayed = captureReplayAtWarning(deps);
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = makeInput();
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    // Accepted: no protocol error for the late event, and not a second end of turn.
+    await expect(runAgentTurn(deps, input)).resolves.toMatchObject({ answer: 'answer' });
+    expect(emitted.filter((e) => e.type === 'error')).toHaveLength(0);
+    // Persisted: its own `warning` row, after the answer.
+    expect(messages.map((m) => m.role)).toEqual(['user', 'assistant', 'warning']);
+    // Rendered: forwarded after the result and before the single `done`, and kept for replay.
+    const types = emitted.map((e) => e.type);
+    expect(emitted.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: DEGRADED }]);
+    expect(types.indexOf('warning')).toBeGreaterThan(types.indexOf('result'));
+    expect(types.filter((t) => t === 'done')).toHaveLength(1);
+    expect(types.indexOf('warning')).toBeLessThan(types.indexOf('done'));
+    expect(replayed.events.filter((e) => e.type === 'warning')).toEqual([{ type: 'warning', message: DEGRADED }]);
+  });
+});
+
+/**
+ * 2.1.118 (M05, unit ac-m05-stream) — the refusal the adapter delivers for an
+ * unenforceable deny group, as the turn handles it. The adapter side (first
+ * `next()` is `{ type: 'error', phase: 'init' }`, the iterator does not throw,
+ * the stream is `error` + `done`) is proven against the real library in
+ * `services/agent-adapter-stream.contract.test.ts`; the script below is that
+ * stream, with the `adapter_ready` the turn must drop.
+ */
+describe('runAgentTurn — unenforceable deny group delivered by the adapter (2.1.118)', () => {
+  const refusalStream = (): Array<Record<string, unknown>> => [
+    { type: 'adapter_ready', adapter: 'claude-code', sdkConfig: {} },
+    {
+      type: 'error',
+      error: new AdapterToolPolicyError('claude-code', { unenforceable: ['shell'], unknownGroups: [], enforceable: [] }),
+      phase: 'init',
+    },
+  ];
+
+  it('[ac:ac-grupa-deny-nieegzekwowalna-na-archite-4] a turn with an unenforceable deny group ends with the refusal-to-start error envelope, not a turn failure', async () => {
+    hoisted.events = refusalStream();
+    const { deps } = makeDeps();
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = makeInput();
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    const err = await runAgentTurn(deps, input).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    // The typed refusal, not the generic turn failure.
+    expect(err).toBeInstanceOf(AgentTurnError);
+    expect((err as AgentTurnError).code).toBe('TOOL_POLICY_REFUSED');
+    expect((err as AgentTurnError).code).not.toBe('AGENT_ERROR');
+    // Its envelope status is the refusal's 422, not the failure's 500.
+    const { STATUS_FOR_TURN_ERROR } = await import('../operations/error-codes.js');
+    expect(STATUS_FOR_TURN_ERROR.TOOL_POLICY_REFUSED).toBe(422);
+    expect(STATUS_FOR_TURN_ERROR.AGENT_ERROR).toBe(500);
+    // The wire carries the same envelope: one `error` with the refusal code, then `done`.
+    expect(emitted.filter((e) => e.type === 'error')).toEqual([
+      expect.objectContaining({ type: 'error', code: 'TOOL_POLICY_REFUSED' }),
+    ]);
+    expect(emitted.map((e) => e.type).slice(-2)).toEqual(['error', 'done']);
+  });
+
+  it('[ac:ac-grupa-deny-nieegzekwowalna-na-archite-5] after a refusal to start on an unenforceable deny group the thread has no persisted assistant message and no content event', async () => {
+    hoisted.events = refusalStream();
+    const { deps, messages } = makeDeps();
+    const emitted: Array<Record<string, unknown>> = [];
+    const input = makeInput();
+    input.onEvent = (e) => emitted.push(e as Record<string, unknown>);
+
+    await expect(runAgentTurn(deps, input)).rejects.toMatchObject({ code: 'TOOL_POLICY_REFUSED' });
+
+    // Nothing but the user's own prompt was written to the thread.
+    expect(messages.filter((m) => m.role !== 'user')).toEqual([]);
+    expect(messages.some((m) => m.role === 'assistant')).toBe(false);
+    // No content event reached the client either.
+    const CONTENT = ['text_delta', 'thinking', 'assistant_message', 'tool_use', 'tool_result', 'result', 'warning'];
+    expect(emitted.filter((e) => CONTENT.includes(String(e.type)))).toEqual([]);
+  });
+});
+
+/**
+ * 2.1.118 (M05, unit ac-m05-stream) — the after-turn queue check, driven
+ * through the REAL `chat_queued_message` statements: the decision point is the
+ * exhaustion of the adapter generator, never a `result` event.
+ */
+describe('runAgentTurn — queue checked after generator exhaustion (2.1.118)', () => {
+  let db: Database.Database;
+  let real: ChatService;
+  let threadId: string;
+  let otherThreadId: string;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    runMigrations(db);
+    real = new ChatService(db);
+    threadId = real.createThread('t').id;
+    otherThreadId = real.createThread('other').id;
+  });
+  afterEach(() => db.close());
+
+  /** The stub rig, with the queue routed to the real service; `pops` logs each check. */
+  const rig = () => {
+    const { deps, messages } = makeDeps();
+    const pops: number[] = [];
+    const cs = deps.chatService as unknown as Record<string, unknown>;
+    cs.popAllQueued = (id: string) => {
+      const batch = real.popAllQueued(id);
+      pops.push(batch.length);
+      return batch;
+    };
+    const input = makeInput();
+    input.thread = { ...input.thread, id: threadId } as AgentTurnInput['thread'];
+    return { deps, messages, input, pops };
+  };
+
+  it('[ac:ac-po-evencie-result-z-niepusta-kolejka-ser] the server checks the thread\'s queue after the adapter generator is exhausted, not after the result event', async () => {
+    real.enqueueQueued(threadId, 'queued while running');
+    const { deps, input, pops } = rig();
+    // The first iteration yields a `result` and then keeps going; what the
+    // queue looked like at each later event is recorded.
+    const atTail: Array<{ pops: number; queued: number }> = [];
+    let iteration = 0;
+    hoisted.onExecute = () => {
+      iteration += 1;
+      hoisted.events =
+        iteration === 1
+          ? [
+              { type: 'text_delta', text: 'answer' },
+              { type: 'result', sessionId: 's1' },
+              { type: 'text_delta', text: ' tail after result' },
+            ]
+          : [{ type: 'text_delta', text: 'merged' }, { type: 'result', sessionId: 's2' }];
+    };
+    hoisted.beforeEvent = (event) => {
+      if (iteration === 1 && event.type === 'text_delta' && event.text === ' tail after result') {
+        atTail.push({ pops: pops.length, queued: real.countQueued(threadId) });
+      }
+    };
+
+    await runAgentTurn(deps, input);
+
+    // After the `result`, while the generator was still yielding: no check yet.
+    expect(atTail).toEqual([{ pops: 0, queued: 1 }]);
+    // The check came once the generator was exhausted, and found the message.
+    expect(pops[0]).toBe(1);
+    expect(hoisted.executes).toHaveLength(2);
+  });
+
+  it('[ac:ac-po-evencie-result-z-niepusta-kolejka-ser-2] with a non-empty queue after the generator is exhausted the server removes every chat_queued_message row of the thread', async () => {
+    real.enqueueQueued(threadId, 'one');
+    real.enqueueQueued(threadId, 'two');
+    real.enqueueQueued(threadId, 'three');
+    real.enqueueQueued(otherThreadId, 'someone else');
+    const { deps, input } = rig();
+    hoisted.events = [{ type: 'text_delta', text: 'answer' }, { type: 'result', sessionId: 's1' }];
+
+    await runAgentTurn(deps, input);
+
+    const left = db
+      .prepare(`SELECT thread_id, prompt FROM chat_queued_message ORDER BY id`)
+      .all() as Array<{ thread_id: string; prompt: string }>;
+    // Every row of THIS thread is gone; another thread's queue is untouched.
+    expect(left.filter((r) => r.thread_id === threadId)).toEqual([]);
+    expect(left).toEqual([{ thread_id: otherThreadId, prompt: 'someone else' }]);
+  });
+
+  it('[ac:ac-po-evencie-result-z-niepusta-kolejka-ser-3] the removed queue messages reach the model as one prompt, their blocks split by a separator', async () => {
+    real.enqueueQueued(threadId, 'first block');
+    real.enqueueQueued(threadId, 'second block');
+    real.enqueueQueued(threadId, 'third block');
+    const { deps, messages, input } = rig();
+    hoisted.events = [{ type: 'text_delta', text: 'answer' }, { type: 'result', sessionId: 's1' }];
+
+    await runAgentTurn(deps, input);
+
+    // ONE extra execute for all three rows — not one per row.
+    expect(hoisted.executes).toHaveLength(2);
+    expect(hoisted.executes[1]!.prompt).toBe('first block\n\n---\n\nsecond block\n\n---\n\nthird block');
+    // The thread records the same single merged user message.
+    const users = messages.filter((m) => m.role === 'user').map((m) => m.text);
+    expect(users.at(-1)).toBe('first block\n\n---\n\nsecond block\n\n---\n\nthird block');
+  });
+
+  it('[ac:ac-po-evencie-result-z-niepusta-kolejka-ser-5] a result carrying non-empty backgroundTasks does not trigger the queue check', async () => {
+    real.enqueueQueued(threadId, 'queued during the hold');
+    const { deps, input, pops } = rig();
+    const afterHeld: Array<{ pops: number; queued: number }> = [];
+    let iteration = 0;
+    hoisted.onExecute = () => {
+      iteration += 1;
+      hoisted.events =
+        iteration === 1
+          ? [
+              { type: 'text_delta', text: 'Backgrounding. ' },
+              { type: 'background_task_started', taskId: 'bg1', taskType: 'shell', description: 'npm run build' },
+              { type: 'result', sessionId: 's-held', backgroundTasks: [{ taskId: 'bg1', taskType: 'shell' }] },
+              { type: 'background_task_completed', taskId: 'bg1', taskType: 'shell', status: 'success' },
+              { type: 'text_delta', text: 'Continuation.' },
+              { type: 'result', sessionId: 's-final' },
+            ]
+          : [{ type: 'text_delta', text: 'merged' }, { type: 'result', sessionId: 's-merged' }];
+    };
+    hoisted.beforeEvent = (event) => {
+      if (iteration !== 1) return;
+      if (event.type === 'background_task_completed' || (event.type === 'text_delta' && event.text === 'Continuation.')) {
+        afterHeld.push({ pops: pops.length, queued: real.countQueued(threadId) });
+      }
+    };
+
+    await runAgentTurn(deps, input);
+
+    // Between the held result and the end of the generator the queue was never
+    // checked and its row stayed in place.
+    expect(afterHeld).toEqual([
+      { pops: 0, queued: 1 },
+      { pops: 0, queued: 1 },
+    ]);
+    // The continuation ran inside the first execute; the queue was delivered only after it.
+    expect(hoisted.executes).toHaveLength(2);
+    expect(hoisted.executes[1]!.prompt).toBe('queued during the hold');
+    expect(hoisted.executes[1]!.resumeSessionId).toBe('s-final');
   });
 });

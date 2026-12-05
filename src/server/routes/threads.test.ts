@@ -13,6 +13,7 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { CONTEXT_TYPE_ROWS, defaultContextType } from '../services/context-types/registry.js';
 import { normalizeResumePathScope, resolveAgentExecutionScope } from '../services/agent-execution-scope.js';
+import { reasoningToArchitectureConfig } from './reasoning.js';
 
 // 0.1.107: threads.ts's `POST /:id/ask` now branches on model adaptivity (mirrors
 // the client's `thinkingToConfig`) instead of only setting `claude_effort`.
@@ -92,45 +93,64 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
 
   const lastArchitectureConfig = () => runAgentTurnMock.mock.calls.at(-1)?.[1].architectureConfig;
 
-  it("adaptive model (opus-5.5) + effort -> claude_thinking: 'adaptive', no budget", async () => {
-    const res = await request(app())
-      .post(`/threads/${thread.id}/ask`)
-      .send({ message: 'hi', model: 'opus-5.5', effort: 'high' });
-    expect(res.status).toBe(200);
-    expect(lastArchitectureConfig()).toMatchObject({ claude_effort: 'high', claude_thinking: 'adaptive' });
-    expect(lastArchitectureConfig()).not.toHaveProperty('claude_thinking_budget');
+  // 2.1.118 (M05, atomized `ac-pole-askrequest-effort-jest-pass-throu`): each model-class
+  // branch sets `claude_effort` next to its thinking fields, so it is there on every class.
+  it('[ac:ac-pole-askrequest-effort-jest-pass-throu] a /ask turn with effort carries claude_effort equal to the level, whatever the model class', async () => {
+    for (const model of ['opus-5.5', 'fable-5.1', 'sonnet-5', 'haiku-4.5']) {
+      for (const effort of ['low', 'medium', 'high'] as const) {
+        const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'hi', model, effort });
+        expect(res.status, `${model}/${effort}`).toBe(200);
+        expect(lastArchitectureConfig()?.claude_effort, `${model}/${effort}`).toBe(effort);
+      }
+    }
   });
 
-  it("adaptive model (fable-5.1) + effort -> claude_thinking: 'adaptive', no budget", async () => {
-    const res = await request(app())
-      .post(`/threads/${thread.id}/ask`)
-      .send({ message: 'hi', model: 'fable-5.1', effort: 'low' });
-    expect(res.status).toBe(200);
-    expect(lastArchitectureConfig()).toMatchObject({ claude_effort: 'low', claude_thinking: 'adaptive' });
-    expect(lastArchitectureConfig()).not.toHaveProperty('claude_thinking_budget');
+  // The adaptive-only aliases of the selectable list (`fable-5.1`, `opus-5.5`, `sonnet-5`)
+  // and the default model when none is asked for (`DEFAULT_MODEL` = `opus-5.5`).
+  it("[ac:ac-pole-askrequest-effort-jest-pass-throu-2] a /ask turn with effort on an adaptive model (also the default one) has claude_thinking = 'adaptive'", async () => {
+    for (const model of ['fable-5.1', 'sonnet-5', 'opus-5.5', undefined]) {
+      const res = await request(app())
+        .post(`/threads/${thread.id}/ask`)
+        .send({ message: 'hi', effort: 'low', ...(model ? { model } : {}) });
+      expect(res.status, String(model)).toBe(200);
+      expect(runAgentTurnMock.mock.calls.at(-1)?.[1] as unknown as { model: string }).toMatchObject({ model: model ?? 'opus-5.5' });
+      expect(lastArchitectureConfig()?.claude_thinking, String(model)).toBe('adaptive');
+      expect(lastArchitectureConfig(), String(model)).not.toHaveProperty('claude_thinking_budget');
+    }
   });
 
-  // 2.1.108 (M05 `72e4sljl`): one recipe with `POST /api/chat` — a non-adaptive model
-  // gets the budget of the level's row and no `claude_effort`.
+  it("[ac:ac-pole-askrequest-effort-jest-pass-throu-3] a /ask turn with effort on a non-adaptive model (haiku-4.5) has claude_thinking = 'enabled'", async () => {
+    for (const effort of ['low', 'medium', 'high'] as const) {
+      const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'hi', model: 'haiku-4.5', effort });
+      expect(res.status).toBe(200);
+      expect(lastArchitectureConfig()?.claude_thinking, effort).toBe('enabled');
+    }
+  });
+
   it.each([
     ['low', 2048],
     ['medium', 8192],
     ['high', 24000],
-    ['max', 24000],
   ] as const)(
-    "non-adaptive model (haiku-4.5) + effort '%s' -> claude_thinking: 'enabled', budget %i",
+    "[ac:ac-pole-askrequest-effort-jest-pass-throu-4] a /ask turn with effort '%s' on a non-adaptive model has claude_thinking_budget %i",
     async (effort, budget) => {
       const res = await request(app())
         .post(`/threads/${thread.id}/ask`)
         .send({ message: 'hi', model: 'haiku-4.5', effort });
       expect(res.status).toBe(200);
-      expect(lastArchitectureConfig()).toMatchObject({
-        claude_thinking: 'enabled',
-        claude_thinking_budget: budget,
-      });
-      expect(lastArchitectureConfig()).not.toHaveProperty('claude_effort');
+      expect(lastArchitectureConfig()?.claude_thinking_budget).toBe(budget);
     },
   );
+
+  // `max` is outside the criterion's levels and outside the effort values a non-adaptive
+  // model declares (low/medium/high): it shares the `high` row of the budget table and is
+  // sent as `claude_effort: 'high'`.
+  it("non-adaptive model (haiku-4.5) + effort 'max' -> budget 24000, claude_effort 'high'", async () => {
+    const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'hi', model: 'haiku-4.5', effort: 'max' });
+    expect(res.status).toBe(200);
+    expect(lastArchitectureConfig()).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 24000, claude_effort: 'high' });
+    expect(lastArchitectureConfig()?.claude_effort).not.toBe('max');
+  });
 
   it("[ac:ac-zadanie-z-poziomem-off-dla-modelu-kto] non-adaptive model (haiku-4.5) + effort 'off' -> a turn without thinking", async () => {
     const res = await request(app())
@@ -171,8 +191,8 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
       });
     expect(res.status).toBe(200);
     const cfg = lastArchitectureConfig();
-    expect(cfg).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 2048, claude_usePreset: false });
-    expect(cfg).not.toHaveProperty('claude_effort');
+    // The client's `claude_effort: 'high'` is dropped; the server's comes from `effort: 'low'`.
+    expect(cfg).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 2048, claude_effort: 'low', claude_usePreset: false });
   });
 
   it("adaptive model (sonnet-5) + effort -> claude_thinking: 'adaptive', no budget", async () => {
@@ -216,8 +236,7 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
     const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'hi', model: 'haiku-4.5' });
     expect(res.status).toBe(200);
     const cfg = lastArchitectureConfig();
-    expect(cfg).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 8192 });
-    expect(cfg).not.toHaveProperty('claude_effort');
+    expect(cfg).toMatchObject({ claude_thinking: 'enabled', claude_thinking_budget: 8192, claude_effort: 'medium' });
   });
 
   it('[ac:ac-pierwsza-tura-watku-bez-podanego-mode] first turn without model and effort runs on the default model at medium', async () => {
@@ -254,6 +273,25 @@ describe('POST /:id/ask — server-side reasoning resolution (0.1.107)', () => {
       expect(res.body.error.code).toBe('RESUME_CONFIG_LOCKED');
       expect(res.body.error.violations.length).toBeGreaterThan(0);
       expect(runAgentTurnMock).not.toHaveBeenCalled();
+    });
+
+    it('[ac:ac-pole-askrequest-effort-jest-pass-throu-5] a resuming /ask turn with an effort different from turn 1 ends 409 RESUME_CONFIG_LOCKED', async () => {
+      // Turn 1 as the recipe records it, on both model classes.
+      for (const [model, turn1] of [
+        ['opus-5.5', reasoningToArchitectureConfig('low', 'opus-5.5')],
+        ['haiku-4.5', reasoningToArchitectureConfig('low', 'haiku-4.5')],
+      ] as const) {
+        runAgentTurnMock.mockClear();
+        initialArchitectureConfigSnapshot = JSON.stringify({ model, architectureConfig: turn1 });
+        const res = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'hi', model, effort: 'high' });
+        expect(res.status, model).toBe(409);
+        expect(res.body.error.code).toBe('RESUME_CONFIG_LOCKED');
+        expect(res.body.error.violations.map((v: { path: string }) => v.path).join(' '), model).toContain('claude_effort');
+        expect(runAgentTurnMock).not.toHaveBeenCalled();
+        // The same level as turn 1 goes through.
+        const same = await request(app()).post(`/threads/${thread.id}/ask`).send({ message: 'hi', model, effort: 'low' });
+        expect(same.status, model).toBe(200);
+      }
     });
 
     // 2.1.53 — the lock covers the model too, not only the reasoning level.

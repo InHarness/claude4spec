@@ -40,31 +40,37 @@ import { WorkspaceRegistry } from '../../../server/workspace/registry.js';
 import { __resetDelegateTargets } from '../delegate.js';
 import { runGetPage } from './get-page.js';
 import { runGetSections } from './get-sections.js';
-import { runListPages } from './list-pages.js';
+import { listPagesCommand, runListPages } from './list-pages.js';
 import { runGetPageOutline } from './get-page-outline.js';
-import { runSearchPages } from './search-pages.js';
-import { runSearchEntities } from './search-entities.js';
-import { runResolveIdentity } from './resolve-identity.js';
-import { runCheckConsistency } from './check-consistency.js';
-import { runListEntities } from './list-entities.js';
+import { runSearchPages, searchPagesCommand } from './search-pages.js';
+import { runSearchEntities, searchEntitiesCommand } from './search-entities.js';
+import { resolveIdentityCommand, runResolveIdentity } from './resolve-identity.js';
+import { checkConsistencyCommand, runCheckConsistency } from './check-consistency.js';
+import { listEntitiesCommand, runListEntities } from './list-entities.js';
 import { runGetEntities } from './get-entities.js';
 import { runFindReferences } from './find-references.js';
 import { runTaggedList } from './tagged-list.js';
-import { runCatalog } from './catalog.js';
-import { runDescribe } from './describe.js';
-import { runListTags } from './list-tags.js';
+import { catalogCommand, runCatalog } from './catalog.js';
+import { describeCommand, runDescribe } from './describe.js';
+import { listTagsCommand, runListTags } from './list-tags.js';
+import type { CliCommandContribution } from '../registry.js';
+import { metaRouter } from '../../../server/routes/meta.js';
+import { describeTypes as coreDescribeTypes } from '../../../server/discovery/ops/meta.js';
+import { SerializationEngine } from '../../../server/core/plugin-host/serialization-engine.js';
+import type { BackendModule, ProjectPluginHost } from '../../../server/core/plugin-host/types.js';
+import type { DescribeTypesInput, DiscoveryCore, DiscoveryDeps } from '../../../server/discovery/types.js';
+import type { ExpansionContext } from '../../../core/references/types.js';
 import { runInlineMention } from './inline-mention.js';
 import { runSingleElement } from './single-element.js';
 import { runDetail } from './detail.js';
 import { runElementList } from './element-list.js';
-import { CliError } from '../errors.js';
+import { CliError, codeToExit } from '../errors.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { RootRegistry } from '../../../server/roots/registry.js';
 import { createC4sReaderServer } from '../../../server/mcp/c4s-reader.js';
 import { crossRootPagesRouter } from '../../../server/routes/pages.js';
 import { errorHandler } from '../../../server/routes/errors.js';
 import express from 'express';
-import type { DiscoveryCore } from '../../../server/discovery/types.js';
 import { getPage as coreGetPage } from '../../../server/discovery/ops/pages.js';
 import { PageSource } from '../../../server/discovery/page-source.js';
 import { RootSet } from '../../../server/discovery/roots.js';
@@ -179,7 +185,7 @@ describe('discovery commands on the CLI', () => {
   };
 
   describe('each command calls its operation, and prints what came back', () => {
-    it('[ac:ac-komendy-discovery-c4s-catalog-c4s] catalog → overview; describe → types; list-tags → the CORE tag projection', async () => {
+    it('catalog → overview; describe → types; list-tags → the CORE tag projection', async () => {
       reply = { types: {}, roots: [], tagCount: 0, claude4spec: '0.0.0' };
       await runCatalog(args('catalog'));
       expect(called()).toBe('/_meta/overview');
@@ -836,6 +842,305 @@ describe('discovery commands on the CLI', () => {
       expect(outlineAt).toBeGreaterThan(-1);
       expect(refusal.message.indexOf('get_sections')).toBeGreaterThan(outlineAt);
       expect(stdout).toBe('');
+    });
+  });
+
+  /**
+   * 2.1.118 — the discovery criteria, one per command and one per property.
+   *
+   * Each `server-delegating` criterion is asserted in three parts: the command's
+   * contribution names the M39 operation and the mode, the run makes exactly one
+   * request to that operation's route (or calls the operation by name over the
+   * MCP mount), and it prints the operation's answer. `c4s describe` is asserted
+   * against the REAL `describe_types` core function behind the REAL `/_meta`
+   * router, so the envelope, the one-element `types` and `INVALID_TYPE` for an
+   * unknown or deactivated type are the core's own answers.
+   */
+  describe('the discovery commands, one criterion each (2.1.118)', () => {
+    const delegates = (command: CliCommandContribution, name: string, operation: string) => {
+      expect(command.name).toBe(name);
+      expect(command.operation).toBe(operation);
+      expect(command.executionMode).toBe('server-delegating');
+    };
+
+    const refusalOf = async (run: () => Promise<void>): Promise<CliError> => {
+      try {
+        await run();
+      } catch (err) {
+        expect(err).toBeInstanceOf(CliError);
+        return err as CliError;
+      }
+      throw new Error('expected the command to be refused');
+    };
+
+    const typeModule = (type: string, label: string): BackendModule =>
+      ({
+        type,
+        label,
+        labelPlural: `${label}s`,
+        pathPrefix: `/${type}s`,
+        payloadVersion: 3,
+        data: {
+          schema: {
+            title: { type: 'string', required: true, maxLength: 200 },
+            status: { type: 'enum', values: ['draft', 'active'], required: true, default: 'draft' },
+          },
+        },
+        slugPattern: [{ op: 'slugify', field: 'title' }],
+        systemPrompt: { roleNoun: `${label}s` },
+        backend: {},
+      }) as unknown as BackendModule;
+
+    /** The real `describe_types` behind the real `/_meta` router and error handler. */
+    const serveRealDescribeTypes = (active: BackendModule[], available: BackendModule[] = active): void => {
+      const byType = new Map(available.map((m) => [m.type, m]));
+      const on = new Set(active.map((m) => m.type));
+      const host = {
+        listAvailable: () => available,
+        listEntities: () => active,
+        getEntity: (t: string) => (on.has(t) ? (byType.get(t) ?? null) : null),
+        getAvailable: (t: string) => byType.get(t) ?? null,
+        isActive: (t: string) => on.has(t),
+      } as unknown as ProjectPluginHost;
+      const deps = { host, serialization: new SerializationEngine(host) } as unknown as DiscoveryDeps;
+      const core = {
+        describeTypes: (input?: DescribeTypesInput) => coreDescribeTypes(deps, input),
+      } as unknown as DiscoveryCore;
+      const app = express();
+      app.use('/api/projects/:projectId/_meta', metaRouter(core, {} as ExpansionContext));
+      app.use(errorHandler);
+      passThrough = app;
+    };
+
+    /**
+     * ASSUMPTION:dev-0013 — the criterion names the field `version`; the core
+     * operation has always emitted it as `payloadVersion` (as `overview` does),
+     * and the CLI prints the operation's envelope unchanged.
+     */
+    it('[ac:ac-c4s-describe-type-t-view-v-z] c4s describe --type <t> prints the describe_types envelope { types: [ { type, label, version, schemas, constraints, contentFields, selectableFields, searchableFields } ] }', async () => {
+      serveRealDescribeTypes([typeModule('widget', 'Widget'), typeModule('gadget', 'Gadget')]);
+      await runDescribe(args('describe', '--type', 'widget'));
+      expect(called()).toBe('/_meta/types?type=widget');
+
+      const out = printed();
+      expect(Object.keys(out)).toEqual(['types']);
+      const types = out.types as Array<Record<string, unknown>>;
+      const entry = types[0];
+      expect(entry).toBeDefined();
+      if (!entry) throw new Error('no entry');
+      expect(Object.keys(entry).sort()).toEqual(
+        ['constraints', 'contentFields', 'label', 'payloadVersion', 'schemas', 'searchableFields', 'selectableFields', 'type'].sort(),
+      );
+      expect(entry.type).toBe('widget');
+      expect(entry.label).toBe('Widget');
+      expect(entry.payloadVersion).toBe(3);
+      expect(entry.schemas).toEqual({ record: expect.objectContaining({ type: 'object' }) });
+      expect(Array.isArray(entry.selectableFields)).toBe(true);
+      expect(entry.searchableFields).toEqual(expect.arrayContaining(['title']));
+    });
+
+    it('[ac:ac-c4s-describe-type-t-view-v-z-2] c4s describe without --type is refused as an input error, before any request', async () => {
+      const refusal = await refusalOf(() => runDescribe(args('describe')));
+      expect(refusal.code).toBe('INVALID_ARGS');
+      expect(refusal.message).toContain('--type');
+      expect(codeToExit(refusal.code)).toBe(4);
+      expect(seen).toEqual([]);
+      expect(stdout).toBe('');
+    });
+
+    it('[ac:ac-c4s-describe-type-t-view-v-z-3] the c4s describe --type <t> envelope has exactly one element in types', async () => {
+      // Three active types: an answer that fell back to "every type" would have three.
+      serveRealDescribeTypes([typeModule('widget', 'Widget'), typeModule('gadget', 'Gadget'), typeModule('gizmo', 'Gizmo')]);
+      await runDescribe(args('describe', '--type', 'gadget'));
+      const types = printed().types as Array<Record<string, unknown>>;
+      expect(types).toHaveLength(1);
+      expect(types[0]?.type).toBe('gadget');
+    });
+
+    it('[ac:ac-c4s-describe-type-t-view-v-z-4] c4s describe --type <t> for an unknown type ends in INVALID_TYPE', async () => {
+      serveRealDescribeTypes([typeModule('widget', 'Widget')]);
+      const refusal = await refusalOf(() => runDescribe(args('describe', '--type', 'nope')));
+      expect(refusal.code).toBe('INVALID_TYPE');
+      expect(codeToExit(refusal.code)).toBe(4);
+      // The request reached the operation: it is the core that does not know the type.
+      expect(called()).toBe('/_meta/types?type=nope');
+      expect(stdout).toBe('');
+    });
+
+    it('[ac:ac-c4s-describe-type-t-view-v-z-5] c4s describe --type <t> for a deactivated type ends in INVALID_TYPE', async () => {
+      // `ghost` is installed (available) but not active in config.entities.
+      serveRealDescribeTypes([typeModule('widget', 'Widget')], [typeModule('widget', 'Widget'), typeModule('ghost', 'Ghost')]);
+      const refusal = await refusalOf(() => runDescribe(args('describe', '--type', 'ghost')));
+      expect(refusal.code).toBe('INVALID_TYPE');
+      expect(codeToExit(refusal.code)).toBe(4);
+      expect(called()).toBe('/_meta/types?type=ghost');
+      expect(stdout).toBe('');
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s] c4s catalog runs the M39 overview operation through the server (server-delegating)', async () => {
+      delegates(catalogCommand, 'catalog', 'overview');
+      reply = { roots: [], types: { ac: { count: 2 } }, tagCount: 1, claude4spec: '0.0.0' };
+      await runCatalog(args('catalog'));
+      expect(called()).toBe('/_meta/overview');
+      expect(seen[0]?.method).toBe('GET');
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-2] c4s describe --type <t> runs the M39 describe_types operation through the server (server-delegating)', async () => {
+      delegates(describeCommand, 'describe', 'describe_types');
+      reply = { types: [{ type: 'ac' }] };
+      await runDescribe(args('describe', '--type', 'ac'));
+      expect(called()).toBe('/_meta/types?type=ac');
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-3] c4s list-tags runs the M39 list_tags operation through the server (server-delegating)', async () => {
+      delegates(listTagsCommand, 'list-tags', 'list_tags');
+      reply = { items: [{ tag: 'cli' }], total: 1, hasMore: false };
+      await runListTags(args('list-tags', '--with-counts'));
+      // The core projection `/tags/list`, not the UI's `/tags`.
+      expect(called()).toMatch(/^\/tags\/list\?withCounts=true/);
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-4] c4s list-entities --type <t> [--tags] runs the M39 list_entities operation through the server (server-delegating)', async () => {
+      delegates(listEntitiesCommand, 'list-entities', 'list_entities');
+      reply = { items: [], total: 0, hasMore: false };
+      await runListEntities(args('list-entities', '--type', 'ac'));
+      expect(called()).toBe('/entities/ac/list');
+
+      seen = [];
+      stdout = '';
+      await runListEntities(args('list-entities', '--type', 'ac', '--tags', 'cli,m11'));
+      expect(called()).toBe('/entities/ac/list?tags=cli%2Cm11');
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-5] c4s list-pages runs the M39 list_pages operation through the server (server-delegating)', async () => {
+      delegates(listPagesCommand, 'list-pages', 'list_pages');
+      reply = { items: [{ path: 'a.md' }], total: 1, hasMore: false };
+      await runListPages(args('list-pages', '--root-id', 'pages'));
+      // The operation BY NAME over the project's MCP mount on the server.
+      expect(toolCalls).toEqual([{ op: 'list_pages', input: expect.objectContaining({ rootId: 'pages' }) }]);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((r) => /^\/api\/projects\/[^/]+\/mcp/.test(r.url))).toBe(true);
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-6] c4s search-pages runs the M39 search_pages operation through the server (server-delegating)', async () => {
+      delegates(searchPagesCommand, 'search-pages', 'search_pages');
+      reply = { items: [], total: 0, hasMore: false };
+      await runSearchPages(args('search-pages', '--query', 'budget'));
+      expect(called()).toBe('/pages/search?q=budget');
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-7] c4s search-entities runs the M39 search_entities operation through the server (server-delegating)', async () => {
+      delegates(searchEntitiesCommand, 'search-entities', 'search_entities');
+      reply = { searchedFields: ['title'], items: [], total: 0, hasMore: false };
+      await runSearchEntities(args('search-entities', '--type', 'ac', '--query', 'x'));
+      expect(called()).toBe('/entities/ac/search?q=x');
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-8] c4s resolve-identity runs the M39 resolve_identity operation through the server (server-delegating)', async () => {
+      delegates(resolveIdentityCommand, 'resolve-identity', 'resolve_identity');
+      reply = { candidates: [{ type: 'ac', slug: 'alpha' }] };
+      await runResolveIdentity(args('resolve-identity', '--query', 'alph'));
+      expect(called()).toBe('/_meta/identities?q=alph');
+      expect(printed()).toEqual(reply);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-9] c4s check-consistency runs the M39 check_consistency operation through the server (server-delegating)', async () => {
+      delegates(checkConsistencyCommand, 'check-consistency', 'check_consistency');
+      reply = { summary: { total: 0 }, findings: [] };
+      await runCheckConsistency(args('check-consistency'));
+      expect(called()).toBe('/_meta/consistency');
+      expect(printed()).toEqual(reply);
+    });
+
+    /**
+     * No pagination semantics of the CLI's own: `--limit`/`--offset` go onto the
+     * wire as given, an absent one is not defaulted, and the page the operation
+     * answers — its `items`, `total`, `hasMore` — is printed as it came, not
+     * re-sliced, re-counted or followed to the next page. A command whose
+     * operation does not paginate refuses the flags instead of emulating them.
+     */
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-10] the c4s discovery commands paginate exactly as the M39 operations do, with no pagination semantics of their own', async () => {
+      // The operation answers MORE rows than asked and a hasMore the CLI must not act on.
+      const page = { items: [{ slug: 'a' }, { slug: 'b' }, { slug: 'c' }], total: 40, hasMore: true };
+      const runs: Array<[() => Promise<void>, string]> = [
+        [() => runListEntities(args('list-entities', '--type', 'ac', '--limit', '2', '--offset', '7')), '/entities/ac/list?limit=2&offset=7'],
+        [() => runListTags(args('list-tags', '--limit', '2', '--offset', '7')), '/tags/list?limit=2&offset=7'],
+        [() => runSearchPages(args('search-pages', '--query', 'q', '--limit', '2', '--offset', '7')), '/pages/search?q=q&limit=2&offset=7'],
+        [() => runSearchEntities(args('search-entities', '--type', 'ac', '--query', 'q', '--limit', '2', '--offset', '7')), '/entities/ac/search?q=q&limit=2&offset=7'],
+      ];
+      for (const [run, url] of runs) {
+        seen = [];
+        stdout = '';
+        reply = page;
+        await run();
+        expect(called()).toBe(url);
+        expect(printed()).toEqual(page);
+      }
+
+      // list-pages: the operation's own `limit`/`offset` inputs, by name.
+      seen = [];
+      stdout = '';
+      toolCalls = [];
+      reply = page;
+      await runListPages(args('list-pages', '--root-id', 'pages', '--limit', '2', '--offset', '7'));
+      expect(toolCalls).toEqual([{ op: 'list_pages', input: expect.objectContaining({ limit: 2, offset: 7 }) }]);
+      expect(printed()).toEqual(page);
+
+      // No flag, no default injected by the transport: the core's default applies.
+      seen = [];
+      stdout = '';
+      reply = page;
+      await runListEntities(args('list-entities', '--type', 'ac'));
+      expect(called()).toBe('/entities/ac/list');
+
+      // Operations that do not paginate: the flags are refused, not emulated.
+      seen = [];
+      await expect(runCatalog(args('catalog', '--limit', '1'))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(runDescribe(args('describe', '--type', 'ac', '--offset', '1'))).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+      await expect(runCheckConsistency(args('check-consistency', '--offset', '1'))).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+      await expect(runResolveIdentity(args('resolve-identity', '--query', 'x', '--offset', '1'))).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+      expect(seen).toEqual([]);
+    });
+
+    it('[ac:ac-komendy-discovery-c4s-catalog-c4s-11] the c4s discovery commands return the M39 operation\'s answer shape unchanged', async () => {
+      // Keys in a non-alphabetical order, nested values and a field the CLI has
+      // never heard of: printed back identical, key order included.
+      const answer = { zeta: 1, items: [{ b: 2, a: 1 }], total: 1, hasMore: false, extra: { nested: [null, 'x'] } };
+      const runs: Array<() => Promise<void>> = [
+        () => runCatalog(args('catalog')),
+        () => runDescribe(args('describe', '--type', 'ac')),
+        () => runListTags(args('list-tags')),
+        () => runListEntities(args('list-entities', '--type', 'ac')),
+        () => runListPages(args('list-pages', '--root-id', 'pages')),
+        () => runSearchPages(args('search-pages', '--query', 'q')),
+        () => runSearchEntities(args('search-entities', '--type', 'ac', '--query', 'q')),
+        () => runResolveIdentity(args('resolve-identity', '--query', 'q')),
+        () => runCheckConsistency(args('check-consistency')),
+      ];
+      for (const run of runs) {
+        seen = [];
+        stdout = '';
+        toolCalls = [];
+        reply = answer;
+        await run();
+        const out = printed();
+        expect(out).toEqual(answer);
+        expect(Object.keys(out)).toEqual(Object.keys(answer));
+        expect(Object.keys((out.items as Array<Record<string, unknown>>)[0] ?? {})).toEqual(['b', 'a']);
+      }
     });
   });
 

@@ -145,3 +145,33 @@ describe('M51 — unknown JSX regions', () => {
     expect(await seen(body, 'live', 'next')).toEqual(['live', 'next']);
   });
 });
+
+describe('M19 — unknown JSX in an .mdx page (parity with the editor)', () => {
+  it('[ac:m19-code-ranges-jsx-exclusion-parity-2] find_references does not return a reference inside an unknown JSX tag in an .mdx page', async () => {
+    const body = [
+      '# Page',
+      '',
+      '<Callout>',
+      '',
+      tag('target'),
+      '',
+      '</Callout>',
+      '',
+      `Inline <ui.Badge>${tag('target')}</ui.Badge> and <Embed code='${tag('target')}'/> here.`,
+      '',
+      `Live: ${tag('target')}`,
+      '',
+    ].join('\n');
+    const deps: FindReferencesDeps = {
+      pages: { listPages: async () => [{ rootId: 'pages', path: 'p.mdx', body }] },
+      host: { entityExists: () => true },
+      getEntityTagSlugs: () => [],
+    };
+
+    const hits = await findReferences(deps, 'ac', 'target');
+
+    // Three copies sit inside JSX (paired block, paired inline, self-closing);
+    // only the one in plain prose is a reference.
+    expect(hits.map((h) => ({ pagePath: h.pagePath, line: h.line }))).toEqual([{ pagePath: 'p.mdx', line: 11 }]);
+  });
+});

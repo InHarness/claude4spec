@@ -129,6 +129,7 @@ describe('project without the capability `entities` (2.1.77)', () => {
       'entitiesWithoutAcCoverage',
       'modulesWithoutAc',
       'tagsWithoutConsumer',
+      'rejectedPayloads',
     ]) {
       expect(report, field).not.toHaveProperty(field);
     }

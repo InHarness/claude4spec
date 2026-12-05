@@ -22,6 +22,7 @@ import type { TagsService } from '../services/tags.js';
 import type { PagesService } from '../services/pages.js';
 import { ReleaseFileStore } from '../services/release-store.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
+import { LEGACY_REASON, releaseRejectedRig } from '../../../tests/helpers/release-rejected-rig.js';
 
 // 0.1.122: this route never has real entity/page rows to diff — it only
 // exercises the `:to === 'current'` dispatch ahead of the name lookup
@@ -237,29 +238,32 @@ describe('GET /api/releases/:from/diff/:to?view=operation — the floor of the s
     const snap = (id: number) => ({ release: release(id, `v${id}`), serializer_versions: {}, entities: [], pages: [] });
     const stub = {
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: async (id: string) => snap(id === 'v1' ? 1 : 2),
-      getWorkingTreeSnapshot: async () => snap(0),
       pageRootIds: () => ['pages'],
-      getReleaseDiff: async () => ({
-        from: { id: 1, name: 'v1' },
-        to: { id: 2, name: 'v2' },
-        entities: [],
-        pages: [
-          {
-            rootId: 'pages',
-            path: 'big.md',
-            op: 'modified',
-            added_sections: [
-              { kind: 'section', anchor: 's0000000', heading: 'S0', level: 2, parent: null, headingPath: [], content: 'q'.repeat(400_000) },
-              { kind: 'section', anchor: 's0000001', heading: 'S1', level: 2, parent: null, headingPath: [], content: 'small' },
-            ],
-            removed_sections: [],
-            modified_sections: [],
-            moved_sections: [],
-            frontmatter_diff: null,
-            xml_refs_diff: null,
-          },
-        ],
+      // 2.1.118: the operation reads the delta and both sides in one pass.
+      readReleaseDiff: async (from: string, to: string) => ({
+        fromSnap: snap(from === 'v1' ? 1 : 2),
+        toSnap: snap(to === 'v1' ? 1 : 2),
+        raw: {
+          from: { id: 1, name: 'v1' },
+          to: { id: 2, name: 'v2' },
+          entities: [],
+          pages: [
+            {
+              rootId: 'pages',
+              path: 'big.md',
+              op: 'modified',
+              added_sections: [
+                { kind: 'section', anchor: 's0000000', heading: 'S0', level: 2, parent: null, headingPath: [], content: 'q'.repeat(400_000) },
+                { kind: 'section', anchor: 's0000001', heading: 'S1', level: 2, parent: null, headingPath: [], content: 'small' },
+              ],
+              removed_sections: [],
+              modified_sections: [],
+              moved_sections: [],
+              frontmatter_diff: null,
+              xml_refs_diff: null,
+            },
+          ],
+        },
       }),
     } as unknown as ReleaseService;
     const app = express().use(express.json()).use('/api/releases', releasesRouter(stub)).use(errorHandler);
@@ -295,29 +299,32 @@ describe('GET /api/releases/:from/diff/:to?view=operation — a section cut by a
     });
     const stub = {
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: async (id: string) => snap(id === 'v1' ? 1 : 2),
-      getWorkingTreeSnapshot: async () => snap(0),
       pageRootIds: () => ['pages'],
-      getReleaseDiff: async () => ({
-        from: { id: 1, name: 'v1' },
-        to: { id: 2, name: 'v2' },
-        entities: [{ type: 'endpoint', slug: 'e1', op: 'updated', changes: [] }],
-        pages: [
-          {
-            rootId: 'pages',
-            path: 'big.md',
-            op: 'modified',
-            added_sections: [
-              { kind: 'section', anchor: 's0000000', heading: 'S0', level: 2, parent: null, headingPath: [], content: 'q'.repeat(Math.floor(DEFAULT_BUDGET_CHARS * 0.7)) },
-              { kind: 'section', anchor: 's0000001', heading: 'S1', level: 2, parent: null, headingPath: [], content: 'small' },
-            ],
-            removed_sections: [],
-            modified_sections: [],
-            moved_sections: [],
-            frontmatter_diff: null,
-            xml_refs_diff: null,
-          },
-        ],
+      // 2.1.118: the operation reads the delta and both sides in one pass.
+      readReleaseDiff: async (from: string, to: string) => ({
+        fromSnap: snap(from === 'v1' ? 1 : 2),
+        toSnap: snap(to === 'v1' ? 1 : 2),
+        raw: {
+          from: { id: 1, name: 'v1' },
+          to: { id: 2, name: 'v2' },
+          entities: [{ type: 'endpoint', slug: 'e1', op: 'updated', changes: [] }],
+          pages: [
+            {
+              rootId: 'pages',
+              path: 'big.md',
+              op: 'modified',
+              added_sections: [
+                { kind: 'section', anchor: 's0000000', heading: 'S0', level: 2, parent: null, headingPath: [], content: 'q'.repeat(Math.floor(DEFAULT_BUDGET_CHARS * 0.7)) },
+                { kind: 'section', anchor: 's0000001', heading: 'S1', level: 2, parent: null, headingPath: [], content: 'small' },
+              ],
+              removed_sections: [],
+              modified_sections: [],
+              moved_sections: [],
+              frontmatter_diff: null,
+              xml_refs_diff: null,
+            },
+          ],
+        },
       }),
     } as unknown as ReleaseService;
     const app = express().use(express.json()).use('/api/releases', releasesRouter(stub)).use(errorHandler);
@@ -1499,6 +1506,145 @@ describe('release routes — view=operation (2.1.11)', () => {
     } finally {
       cloneDb.close();
       fs.rmSync(clone, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * 2.1.118 (dto `raw-delta`, M17 `87eua06x`) — the raw L2 shape the raw route
+ * answers, over a REAL service whose `endpoint` / `dto` files are partly refused
+ * by the payload upgrade chain (`tests/helpers/release-rejected-rig.ts`).
+ */
+describe('GET /api/releases/:from/diff/:to — RawDelta with refused entities (2.1.118)', () => {
+  it('[entity:raw-delta] the answered body has exactly from, to, entities, pages; an entity row is { type, slug, op, changes, _serializerVersionMismatch?, rejected? } and a refused one carries rejected { fromVersion, toVersion, reason }', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const app = express().use(express.json()).use('/api/releases', releasesRouter(rig.releaseService)).use(errorHandler);
+      const res = await request(app).get('/api/releases/v1/diff/v2');
+      expect(res.status).toBe(200);
+      expect(Object.keys(res.body).sort()).toEqual(['entities', 'from', 'pages', 'to']);
+      expect(res.body.from).toEqual({ id: rig.v1Id, name: 'v1' });
+      expect(res.body.to).toEqual({ id: rig.v2Id, name: 'v2' });
+
+      type Row = Record<string, unknown> & { slug: string };
+      const rows = [...(res.body.entities as Row[])].sort((a, b) => a.slug.localeCompare(b.slug));
+      expect(rows.map((r) => r.slug)).toEqual(['d-legacy', 'ep-legacy-a', 'ep-legacy-b', 'ep-ok']);
+      const allowed = new Set(['type', 'slug', 'op', 'changes', '_serializerVersionMismatch', 'rejected']);
+      for (const row of rows) {
+        for (const key of Object.keys(row)) expect(allowed.has(key), key).toBe(true);
+        expect(row.op).toBe('updated');
+        expect(Array.isArray(row.changes)).toBe(true);
+      }
+      expect(Object.keys(rows[3]!).sort()).toEqual(['changes', 'op', 'slug', 'type']);
+      // The refused entity is not skipped; its marker names the versions and the reason.
+      expect(rows[1]).toEqual({
+        type: 'endpoint',
+        slug: 'ep-legacy-a',
+        op: 'updated',
+        changes: [],
+        rejected: { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` },
+      });
+      expect(rows[0]!.rejected).toEqual({ fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.dto}` });
+      expect((res.body.pages as Array<{ path: string }>).map((p) => p.path)).toEqual(['a.md']);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+});
+
+/**
+ * 2.1.118 (endpoint `get-api-releases-nameorid-snapshot`) — the snapshot route's
+ * new view: `view=presence` answers `{ data: <release_show with the presence
+ * projection> }`; both operation views take `include`, `entityTypes`, `paths`,
+ * `slugs`, `limit`, `offset`; `projection` is not a route parameter.
+ */
+describe('GET /api/releases/:name/snapshot — view=presence and the filters of release_show (2.1.118)', () => {
+  it('[entity:get-api-releases-nameorid-snapshot] view=presence answers { data: ReleasePresence } — the operation\'s presence payload for the same query; both views take paths and slugs; an operation parameter without a view, an unknown view and `projection` are 400 INVALID_ARGUMENT naming both views', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const app = express().use(express.json()).use('/api/releases', releasesRouter(rig.releaseService)).use(errorHandler);
+      const deps = { releaseService: rig.releaseService, roots: rig.roots };
+
+      const presence = await request(app).get(
+        '/api/releases/v2/snapshot?view=presence&entityTypes=endpoint&slugs=ep-legacy-a&slugs=ep-gone&paths=pages%2Fa.md&paths=pages%2Fgone.md',
+      );
+      expect(presence.status).toBe(200);
+      expect(Object.keys(presence.body)).toEqual(['data']);
+      expect(presence.body.data).toEqual(
+        await releaseShowOperation(deps, {
+          releaseName: 'v2',
+          entityTypes: ['endpoint'],
+          slugs: ['ep-legacy-a', 'ep-gone'],
+          paths: ['pages/a.md', 'pages/gone.md'],
+          projection: 'presence',
+        }),
+      );
+      // release-presence rows: an absent filter item is `exists: false`, a refused entity carries `rejected`.
+      expect(presence.body.data.total).toEqual({ entities: 2, pages: 2 });
+      expect(presence.body.data.entities[0]).toEqual({ type: 'endpoint', slug: 'ep-gone', exists: false });
+      expect(presence.body.data.entities[1]).toMatchObject({
+        type: 'endpoint',
+        slug: 'ep-legacy-a',
+        exists: true,
+        rejected: { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` },
+      });
+      expect(presence.body.data.pages).toEqual([
+        { rootId: 'pages', path: 'a.md', exists: true, size: 12, sections: [{ anchor: null, heading: 'A', level: 1, size: 8 }] },
+        { rootId: 'pages', path: 'gone.md', exists: false },
+      ]);
+
+      // view=operation takes the same filters and answers MCPSpecSnapshot.
+      const op = await request(app).get('/api/releases/v2/snapshot?view=operation&include=entities&entityTypes=endpoint&slugs=ep-legacy-a&slugs=ep-gone');
+      expect(op.status).toBe(200);
+      expect(op.body.data.entities).toEqual([
+        { type: 'endpoint', slug: 'ep-legacy-a', name: 'A 2', rejected: { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` } },
+      ]);
+
+      // The window and the filter refusals are the operation's, in both views.
+      const windowed = await request(app).get('/api/releases/v2/snapshot?view=presence&limit=1&offset=1');
+      expect(windowed.status).toBe(200);
+      expect(windowed.body.data.total).toEqual({ entities: 5, pages: 2 });
+      expect(windowed.body.data.pages.map((p: { path: string }) => p.path)).toEqual(['b.md']);
+      for (const [query, code] of [
+        ['view=presence&paths=a.md', 'INVALID_PATHS_FILTER'],
+        ['view=presence&slugs=a', 'CONFLICTING_FILTERS'],
+        ['view=operation&entityTypes=dto&slugs=', 'INVALID_SLUGS_FILTER'],
+        ['view=presence&include=entities&paths=pages%2Fa.md', 'CONFLICTING_FILTERS'],
+        ['view=presence&limit=-1', 'INVALID_PAGINATION'],
+      ] as const) {
+        const res = await request(app).get(`/api/releases/v2/snapshot?${query}`);
+        expect(res.status, query).toBe(400);
+        expect(res.body.error.code, query).toBe(code);
+      }
+
+      for (const stray of ['paths=pages%2Fa.md', 'slugs=a', 'limit=2']) {
+        const res = await request(app).get(`/api/releases/v2/snapshot?${stray}`);
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_ARGUMENT');
+        expect(JSON.stringify(res.body.error)).toContain('view=operation');
+        expect(JSON.stringify(res.body.error)).toContain('view=presence');
+      }
+      const bogus = await request(app).get('/api/releases/v2/snapshot?view=bogus');
+      expect(bogus.status).toBe(400);
+      expect(bogus.body.error.code).toBe('INVALID_ARGUMENT');
+      expect(JSON.stringify(bogus.body.error)).toContain('presence');
+      for (const query of ['projection=presence', 'view=operation&projection=presence']) {
+        const res = await request(app).get(`/api/releases/v2/snapshot?${query}`);
+        expect(res.status, query).toBe(400);
+        expect(res.body.error.code).toBe('INVALID_ARGUMENT');
+        expect(JSON.stringify(res.body.error)).toContain('view=presence');
+      }
+
+      // A literal in the segment: 404 in the presence view too.
+      const literal = await request(app).get('/api/releases/current/snapshot?view=presence');
+      expect(literal.status).toBe(404);
+      expect(literal.body.error.code).toBe('RELEASE_NOT_FOUND');
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
     }
   });
 });

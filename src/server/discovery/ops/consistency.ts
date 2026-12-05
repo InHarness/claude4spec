@@ -65,6 +65,21 @@ interface BrokenReferenceRow {
   reason: BrokenReferenceReason;
 }
 
+/**
+ * 2.1.118 (M19 `jvbx0hru`) — rule 17: an entity file on disk whose payload
+ * upgrade step refused (M47 `x9wf2ani`), so the entity never reached the index.
+ * A warning; it blocks no write.
+ */
+interface RejectedPayloadRow {
+  type: string;
+  slug: string;
+  /** The file, relative to the `entities` root (`<type>/<slug>.json`). */
+  path: string;
+  fromVersion: number;
+  toVersion: number;
+  reason: string;
+}
+
 interface RuleDef {
   id: number;
   bucket: string;
@@ -73,7 +88,7 @@ interface RuleDef {
 }
 
 /**
- * The rule catalogue (2.0.0: 1–16), as data. `rule` accepts the number or any
+ * The rule catalogue (2.0.0: 1–16; 2.1.118: 17), as data. `rule` accepts the number or any
  * of the names below, so an agent that read the report can filter by what it
  * saw without a lookup table of its own. Pre-2.0.0 names stay accepted as
  * aliases of the rule they now belong to.
@@ -108,11 +123,19 @@ const RULES: Record<string, RuleDef> = {
   'tag-without-consumer': { id: 14, bucket: 'tagsWithoutConsumer' },
   'anchor-line-in-code': { id: 15, bucket: 'anchorLinesInCode' },
   'unclosed-code-block': { id: 16, bucket: 'unclosedCodeBlocks' },
+  'rejected-payload': { id: 17, bucket: 'rejectedPayloads' },
 };
+
+/** The rule numbers the operation runs, ascending (2.1.118: 1–17). */
+export const CONSISTENCY_RULE_IDS: readonly number[] = [...new Set(Object.values(RULES).map((def) => def.id))].sort(
+  (a, b) => a - b,
+);
 
 /**
  * 2.1.77 (M19 `wjjr1oc0`) — the buckets of the rules that need the capability
  * `entities` (1–6, 9–12, 14): references to entities, tags and criteria.
+ * 2.1.118 — and rule 17: without `entities` there are no entity files to refuse,
+ * and the report keeps only rules 7, 8, 13, 15 and 16.
  */
 const ENTITY_RULE_BUCKETS = [
   'brokenReferences',
@@ -123,6 +146,7 @@ const ENTITY_RULE_BUCKETS = [
   'entitiesWithoutAcCoverage',
   'modulesWithoutAc',
   'tagsWithoutConsumer',
+  'rejectedPayloads',
 ] as const;
 
 /** Buckets whose every row is an error, regardless of configuration. */
@@ -163,7 +187,7 @@ function rulesFor(rule: string | number | undefined): RuleDef[] | null {
     for (const [name, def] of Object.entries(RULES)) byId.set(def.id, [...(byId.get(def.id) ?? []), name]);
     throw invalidArgument(
       `unknown rule '${String(rule)}'`,
-      `rule accepts a number 1–16 or a name: ${[...byId]
+      `rule accepts a number ${CONSISTENCY_RULE_IDS[0]}–${CONSISTENCY_RULE_IDS[CONSISTENCY_RULE_IDS.length - 1]} or a name: ${[...byId]
         .sort((a, b) => a[0] - b[0])
         .map(([id, names]) => `${id} (${names.join(' | ')})`)
         .join(', ')}`,
@@ -596,6 +620,21 @@ export async function checkConsistency(
     orphanedEntityTags.push({ entityType: row.entity_type, entitySlug: row.entity_slug, tagSlug: row.tag_slug });
   }
 
+  /**
+   * Rule 17 (2.1.118, M19 `jvbx0hru`) — no scan of its own and no run of the
+   * chain: the rows are the entity store's register of refusals (M29
+   * `ou3zx7q8`), which describes the files on disk now. A refusal met in the
+   * release history never enters the register, so it never enters the report.
+   */
+  const rejectedPayloads: RejectedPayloadRow[] = (deps.upgradeRefusals?.listUpgradeRefusals() ?? []).map((entry) => ({
+    type: entry.type,
+    slug: entry.slug,
+    path: entry.path,
+    fromVersion: entry.from,
+    toVersion: entry.to,
+    reason: entry.reason,
+  }));
+
   const duplicateAnchors = [...anchorOccurrences.entries()]
     .filter(([, occurrences]) => occurrences.length > 1)
     .map(([anchor, occurrences]) => ({ anchor, occurrences }))
@@ -615,6 +654,7 @@ export async function checkConsistency(
     entitiesWithoutAcCoverage,
     modulesWithoutAc,
     tagsWithoutConsumer,
+    rejectedPayloads,
   };
 
   /**
@@ -650,6 +690,7 @@ export async function checkConsistency(
     acErrors +
     tagsWithoutConsumer.filter((t) => t.severity === 'error').length;
   // Rules 2, 7, 15, 16 are informational: warnings, never blocking a write.
+  // Rule 17 is a warning too (2.1.118): a refused file blocks no write.
   const warnings =
     unreferencedEntities.length +
     orphanedEntityTags.length +
@@ -657,7 +698,8 @@ export async function checkConsistency(
     structure.anchorLinesInCode.length +
     structure.unclosedCodeBlocks.length +
     acWarnings +
-    tagsWithoutConsumer.filter((t) => t.severity === 'warn').length;
+    tagsWithoutConsumer.filter((t) => t.severity === 'warn').length +
+    rejectedPayloads.length;
 
   const report: ConsistencyReport = {
     brokenReferenceCounts: countBy(brokenReferences, (r) => r.reason),

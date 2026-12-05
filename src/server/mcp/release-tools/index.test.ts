@@ -21,10 +21,14 @@ import type { FileVersionService } from '../../services/file-version.js';
 import type { RawEntityReader } from '../../discovery/raw-entity-reader.js';
 import type { TagsService } from '../../services/tags.js';
 import type { PagesService } from '../../services/pages.js';
+import type { SnapshotData } from '../../serialization/types.js';
+import { entityPathspecs } from '../../services/release-read.js';
 import { RELEASE_TOOL_RECORDS } from '../../../../tests/helpers/release-tool-records.js';
 import { expectToolMatchesToolRecord } from '../../../../tests/helpers/write-tool-records.js';
 import { expectOperationMatchesRecord } from '../../../../tests/helpers/operation-records.js';
 import { DEFAULT_BUDGET_CHARS } from '../../discovery/budget.js';
+import { recordBlobReads } from '../../../../tests/helpers/record-blob-reads.js';
+import { LEGACY_REASON, releaseRejectedRig } from '../../../../tests/helpers/release-rejected-rig.js';
 
 /**
  * `release_diff`'s SECOND ENGINE — `toReleaseName: "current"`.
@@ -103,6 +107,13 @@ const RELEASE_DELTA: RawDelta = {
 // releasable; system roots such as `plans` are not page roots).
 const ROOTS = [{ id: 'pages' }, { id: 'plugins' }];
 
+/**
+ * What the operation asked the service for. 2.1.118: ONE read per call
+ * (`readReleaseDiff`); `getReleaseDiff` / `getUnreleasedDiff` record which branch
+ * that read was (two releases, or a release against `current`) and with which
+ * scope. `getReleaseSnapshot` / `getWorkingTreeSnapshot` record a SEPARATE
+ * state read — which the operation no longer makes (M17 `87eua06x`).
+ */
 interface Calls {
   getReleaseDiff: Array<[unknown, unknown]>;
   releaseOpts: unknown[];
@@ -122,15 +133,16 @@ function harness() {
     getWorkingTreeSnapshot: 0,
   };
   const releaseService = {
-    getReleaseDiff: async (from: unknown, to: unknown, opts: unknown) => {
+    // 2.1.118: the operation's one read — the delta and both sides' states.
+    readReleaseDiff: async (from: unknown, to: unknown, opts: unknown) => {
+      if (to === null) {
+        calls.getUnreleasedDiff.push(from);
+        calls.unreleasedOpts.push(opts);
+        return { raw: UNRELEASED_DELTA, fromSnap: from === null ? null : V1_SNAPSHOT, toSnap: CURRENT_SNAPSHOT };
+      }
       calls.getReleaseDiff.push([from, to]);
       calls.releaseOpts.push(opts);
-      return RELEASE_DELTA;
-    },
-    getUnreleasedDiff: async (from: unknown, opts: unknown) => {
-      calls.getUnreleasedDiff.push(from);
-      calls.unreleasedOpts.push(opts);
-      return UNRELEASED_DELTA;
+      return { raw: RELEASE_DELTA, fromSnap: from === null ? null : V1_SNAPSHOT, toSnap: V1_SNAPSHOT };
     },
     // 2.1.11: the operation resolves each name to an id before the id-taking
     // readers run. The stand-in id IS the name, so the recorded calls read as names.
@@ -178,7 +190,8 @@ describe('release_diff — the "current" branch', () => {
     expect(res.isError).toBe(false);
     expect(calls.getUnreleasedDiff).toEqual(['v1']);
     expect(calls.getReleaseDiff).toEqual([]);
-    expect(calls.getWorkingTreeSnapshot).toBe(1);
+    // 2.1.118: the working tree is read in the same pass — no separate state read.
+    expect(calls.getWorkingTreeSnapshot).toBe(0);
   });
 
   /**
@@ -191,8 +204,10 @@ describe('release_diff — the "current" branch', () => {
     const res = await call({ fromReleaseName: 'v1', toReleaseName: 'current' });
 
     expect(res.body.to).toEqual({ id: null, name: 'current' });
-    // `from` is still resolved by name; `current` never is.
-    expect(calls.getReleaseSnapshot).toEqual(['v1']);
+    // `from` is still resolved by name; `current` never is — the release named
+    // `current` is never read, and (2.1.118) no state is read apart from the one pass.
+    expect(calls.getUnreleasedDiff).toEqual(['v1']);
+    expect(calls.getReleaseSnapshot).toEqual([]);
   });
 
   it('reports `to.id: null` — the only signal that the after side is not frozen', async () => {
@@ -443,10 +458,12 @@ describe('release_diff — the floor of the section ladder (2.1.78)', () => {
       ] as unknown as FileDiff['added_sections'],
     };
     const releaseService = {
-      getReleaseDiff: async () => ({ from: { id: 1, name: 'v1' }, to: { id: 2, name: 'v2' }, entities: [], pages: [big] }),
+      readReleaseDiff: async () => ({
+        raw: { from: { id: 1, name: 'v1' }, to: { id: 2, name: 'v2' }, entities: [], pages: [big] },
+        fromSnap: V1_SNAPSHOT,
+        toSnap: V1_SNAPSHOT,
+      }),
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: async () => V1_SNAPSHOT,
-      getWorkingTreeSnapshot: async () => CURRENT_SNAPSHOT,
     } as unknown as ReleaseService;
     const server = createReleaseToolsServer({
       releaseService,
@@ -495,15 +512,17 @@ describe('release_diff — a section cut by a budget shared with entity rows (2.
       entities: [{ type: 'endpoint', slug: 'e1', op: 'update', data: { name, blob: 'z'.repeat(Math.floor(DEFAULT_BUDGET_CHARS / 4)) } }],
     });
     const releaseService = {
-      getReleaseDiff: async () => ({
-        from: { id: 1, name: 'v1' },
-        to: { id: 2, name: 'v2' },
-        entities: [{ type: 'endpoint', slug: 'e1', op: 'updated', changes: [] }],
-        pages: [big],
+      readReleaseDiff: async (from: string, to: string) => ({
+        raw: {
+          from: { id: 1, name: 'v1' },
+          to: { id: 2, name: 'v2' },
+          entities: [{ type: 'endpoint', slug: 'e1', op: 'updated', changes: [] }],
+          pages: [big],
+        },
+        fromSnap: withEntity(from),
+        toSnap: withEntity(to),
       }),
       resolveReleaseId: (name: string) => name,
-      getReleaseSnapshot: async (name: string) => withEntity(name),
-      getWorkingTreeSnapshot: async () => CURRENT_SNAPSHOT,
     } as unknown as ReleaseService;
     const server = createReleaseToolsServer({
       releaseService,
@@ -584,8 +603,8 @@ describe('release_diff — 2.1.11 literal matrix', () => {
       const res = await call({ fromReleaseName: from, toReleaseName: 'v2' });
       expect(res.isError).toBe(false);
       expect(calls.getReleaseDiff).toEqual([[null, 'v2']]);
-      // No left snapshot is resolved for the empty state.
-      expect(calls.getReleaseSnapshot).toEqual(['v2']);
+      // No left side is resolved for the empty state, and no separate state read runs (2.1.118).
+      expect(calls.getReleaseSnapshot).toEqual([]);
     }
   });
 
@@ -886,7 +905,7 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     ]);
   });
 
-  it('[entity:release-tools-release-show] release_show: releaseName required, include as enum(pages, entities)[], entityTypes, limit, offset as the record states them, no hints; filter refusals, RELEASE_NOT_FOUND for an unknown name or a literal, identity-only rows windowed by one window per list', async () => {
+  it('[entity:release-tools-release-show] release_show: releaseName required, include as enum(pages, entities)[], entityTypes, paths, slugs, projection as enum(presence), limit, offset as the record states them, no hints; filter refusals (the same as release_diff), RELEASE_NOT_FOUND for an unknown name or a literal, identity-only rows windowed by one window per list', async () => {
     const tool = toolOf('release_show');
     expectToolMatchesToolRecord(tool, RELEASE_TOOL_RECORDS['release-tools-release-show']!);
 
@@ -897,10 +916,22 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
       expect(r.body.code).toBe('RELEASE_NOT_FOUND');
     }
 
+    // 2.1.118: the operation's one read is `readReleaseState` — rows without content.
+    const scopes: unknown[] = [];
     const server = createReleaseToolsServer({
       releaseService: {
         resolveReleaseId: (name: string) => name,
-        getReleaseSnapshot: () => V1_SNAPSHOT,
+        readReleaseState: async (_id: unknown, scope: unknown) => {
+          scopes.push(scope);
+          return {
+            release: V1_SNAPSHOT.release,
+            entities: [
+              { type: 'endpoint', slug: 'ep-kept', name: 'Kept (old)', size: 10 },
+              { type: 'dto', slug: 'dto-gone', name: 'Gone', size: 20 },
+            ],
+            pages: [{ rootId: 'pages', path: 'pages/gone.md', size: 0, sections: [] }],
+          };
+        },
       } as unknown as ReleaseService,
       gitService: {} as GitService,
       ws: { broadcast: () => {} } as unknown as WsEmitter,
@@ -917,10 +948,23 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
       [{ include: ['pages'], entityTypes: ['dto'] }, 'CONFLICTING_FILTERS'],
       [{ limit: -1 }, 'INVALID_PAGINATION'],
       [{ offset: -2 }, 'INVALID_PAGINATION'],
+      // 2.1.118 — `paths` / `slugs` with release_diff's rules and refusals.
+      [{ paths: [] }, 'INVALID_PATHS_FILTER'],
+      [{ paths: ['a.md'] }, 'INVALID_PATHS_FILTER'],
+      [{ paths: ['plans/a.md'] }, 'INVALID_PATHS_FILTER'],
+      [{ entityTypes: ['dto'], slugs: [] }, 'INVALID_SLUGS_FILTER'],
+      [{ entityTypes: ['dto'], slugs: ['a', ''] }, 'INVALID_SLUGS_FILTER'],
+      [{ slugs: [] }, 'INVALID_SLUGS_FILTER'],
+      [{ slugs: ['a'] }, 'CONFLICTING_FILTERS'],
+      [{ entityTypes: ['dto', 'endpoint'], slugs: ['a'] }, 'CONFLICTING_FILTERS'],
+      [{ include: ['pages'], slugs: ['a'] }, 'CONFLICTING_FILTERS'],
+      [{ include: ['entities'], paths: ['pages/a.md'] }, 'CONFLICTING_FILTERS'],
     ] as Array<[Record<string, unknown>, string]>) {
       const r = await call({ releaseName: 'v1', ...args });
-      expect(r.body.code).toBe(code);
+      expect(r.body.code, JSON.stringify(args)).toBe(code);
     }
+    // A refusal is decided before anything is read.
+    expect(scopes).toEqual([]);
 
     const full = await call({ releaseName: 'v1' });
     expect(full.body.release).toEqual({
@@ -947,6 +991,15 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     const pagesOnly = await call({ releaseName: 'v1', include: ['pages'] });
     expect(pagesOnly.body.total).toEqual({ pages: 1 });
     expect(pagesOnly.body).not.toHaveProperty('entities');
+    // 2.1.118 — the filters reach the read as its scope (the pathspecs), and a
+    // dimension outside `include` brings no root into it.
+    scopes.length = 0;
+    await call({ releaseName: 'v1', include: ['entities'], entityTypes: ['dto'], slugs: ['dto-gone'] });
+    await call({ releaseName: 'v1', include: ['pages'], paths: ['pages/pages/gone.md'] });
+    expect(scopes).toEqual([
+      { paths: undefined, entityTypes: ['dto'], slugs: ['dto-gone'], includePages: false },
+      { paths: ['pages/pages/gone.md'], entityTypes: undefined, slugs: undefined, includeEntities: false },
+    ]);
   });
 
   it('[entity:release-tools-release-show] release_show: the release details of a release that accepted a shadow carry `accepted_shadow` `{ id, tipSha }` (a live release created by the acceptance variant)', async () => {
@@ -1260,7 +1313,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
     expect(Object.keys(op.inputSchema).sort()).toEqual(['description', 'name']);
   });
 
-  it('[entity:release-diff] release_diff: project, direct, all four channels direct, no effects, idempotent, codes VALIDATION, RELEASE_NOT_FOUND and the eight filter / range codes, rendered by release-tools · release_diff, addressed by the from / to pair', () => {
+  it('[entity:release-diff] release_diff: project, direct, all four channels direct, no effects, idempotent, codes VALIDATION, RELEASE_NOT_FOUND, the eight filter / range codes and RELEASE_CONTENT_UNAVAILABLE, rendered by release-tools · release_diff, addressed by the from / to pair', () => {
     const op = expectOperationMatchesRecord(
       {
         nazwa: 'release_diff',
@@ -1279,6 +1332,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
           'INVALID_PATHS_FILTER',
           'INVALID_ROOTS_FILTER',
           'INVALID_SLUGS_FILTER',
+          'RELEASE_CONTENT_UNAVAILABLE',
         ],
         narzedzia: rendered('release-tools-release-diff'),
       },
@@ -1306,7 +1360,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
     expect(Object.keys(op.inputSchema).sort()).toEqual(['limit', 'offset']);
   });
 
-  it('[entity:release-show] release_show: project, direct, all four channels direct, no effects, idempotent, codes VALIDATION, RELEASE_NOT_FOUND, INVALID_INCLUDE_FILTER, INVALID_ENTITY_TYPES_FILTER, CONFLICTING_FILTERS, INVALID_PAGINATION, rendered by release-tools · release_show, addressed by releaseName', () => {
+  it('[entity:release-show] release_show: project, direct, all four channels direct, no effects, idempotent, codes VALIDATION, RELEASE_NOT_FOUND, INVALID_INCLUDE_FILTER, INVALID_ENTITY_TYPES_FILTER, CONFLICTING_FILTERS, INVALID_PAGINATION, RELEASE_CONTENT_UNAVAILABLE, INVALID_PATHS_FILTER, INVALID_SLUGS_FILTER, rendered by release-tools · release_show, addressed by releaseName', () => {
     const op = expectOperationMatchesRecord(
       {
         nazwa: 'release_show',
@@ -1321,6 +1375,9 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
           'INVALID_ENTITY_TYPES_FILTER',
           'CONFLICTING_FILTERS',
           'INVALID_PAGINATION',
+          'RELEASE_CONTENT_UNAVAILABLE',
+          'INVALID_PATHS_FILTER',
+          'INVALID_SLUGS_FILTER',
         ],
         narzedzia: rendered('release-tools-release-show'),
       },
@@ -1407,6 +1464,1067 @@ describe('release_create — the commit-on-release hook is the channel\'s (2.1.4
       expect(res.body.gitSync).toEqual({ status: 'committed', branch: 'main' });
     } finally {
       error.mockRestore();
+    }
+  });
+});
+
+// ─── 2.1.118 — a release read narrowed by its filters, read once, refusals kept ───
+
+/**
+ * M17 `y6gh55n5` / `87eua06x` / `76xptain` through the MCP tool, over a REAL
+ * `ReleaseService` (`tests/helpers/release-rejected-rig.ts`): two releases whose
+ * `endpoint` and `dto` files partly carry a payload the upgrade chain refuses.
+ */
+describe('release_diff — refused payloads, filters as pathspecs, one read pass (2.1.118)', () => {
+  type Row = Record<string, unknown> & { type: string; slug: string };
+
+  function toolOver(rig: ReturnType<typeof releaseRejectedRig>) {
+    const server = createReleaseToolsServer({
+      releaseService: rig.releaseService,
+      gitService: rig.gitService,
+      ws: { broadcast: () => {} } as unknown as WsEmitter,
+      roots: rig.roots,
+    });
+    const tool = server.tools.find((t) => t.name === 'release_diff')!;
+    return async (args: Record<string, unknown>) => {
+      const res = (await tool.handler(args, {} as never)) as { isError?: boolean; content: Array<{ text: string }> };
+      return { isError: res.isError === true, body: JSON.parse(res.content[0]!.text) as any };
+    };
+  }
+
+  const bySlug = (rows: Row[]): Row[] => [...rows].sort((a, b) => a.slug.localeCompare(b.slug));
+  const refusalLines = (warn: { mock: { calls: unknown[][] } }, type: string): string[] =>
+    warn.mock.calls
+      .map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => line.includes(`: ${type}: `) && line.includes('payload upgrade refusal'));
+
+  const ENDPOINT_REJECTED = { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` };
+  const DTO_REJECTED = { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.dto}` };
+
+  it('[ac:ac-release-diff-zwraca-encje-odmowiona-p] release_diff returns an entity refused by the payload upgrade with the `rejected` marker and its reason', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const call = toolOver(rig);
+      const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      expect(res.isError).toBe(false);
+      const rows = bySlug(res.body.entities as Row[]);
+      // Not skipped: every changed entity is a row, the refused ones included.
+      expect(rows.map((r) => `${r.type}/${r.slug}:${r.op}`)).toEqual([
+        'dto/d-legacy:update',
+        'endpoint/ep-legacy-a:update',
+        'endpoint/ep-legacy-b:update',
+        'endpoint/ep-ok:update',
+      ]);
+      const [dLegacy, legacyA, legacyB, ok] = rows as [Row, Row, Row, Row];
+      // The marker: source version, target version and the reason of the refusal.
+      expect(legacyA.rejected).toEqual(ENDPOINT_REJECTED);
+      expect(legacyB.rejected).toEqual(ENDPOINT_REJECTED);
+      expect(dLegacy.rejected).toEqual(DTO_REJECTED);
+      // The refused sides carry the payload in the shape of the file.
+      expect(legacyA.before).toEqual({ slug: 'ep-legacy-a', name: 'A', legacy: true });
+      expect(legacyA.after).toEqual({ slug: 'ep-legacy-a', name: 'A 2', legacy: true });
+      // An entity the chain upgraded carries no marker and the upgraded shape.
+      expect(ok).not.toHaveProperty('rejected');
+      expect(ok.after).toEqual({ slug: 'ep-ok', name: 'OK 2', summary: 'upgraded' });
+
+      // The light map keeps the marker: same shape, same condition.
+      const light = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'], summaryOnly: true });
+      const lightRows = bySlug(light.body.entities as Row[]);
+      expect(lightRows.find((r) => r.slug === 'ep-legacy-a')).toEqual({
+        type: 'endpoint',
+        slug: 'ep-legacy-a',
+        name: 'A 2',
+        op: 'update',
+        rejected: ENDPOINT_REJECTED,
+      });
+      expect(lightRows.find((r) => r.slug === 'ep-ok')).toEqual({ type: 'endpoint', slug: 'ep-ok', name: 'OK 2', op: 'update' });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-odczyt-wydania-loguje-odmowy-najwyzej] a release read logs its refusals in at most one summary line per entity type per call', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const call = toolOver(rig);
+      // One call meets four endpoint refusals (two files, each on both sides of
+      // the window) and two dto refusals — one line per type.
+      await call({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+      const endpointLines = refusalLines(warn, 'endpoint');
+      const dtoLines = refusalLines(warn, 'dto');
+      expect(endpointLines).toHaveLength(1);
+      expect(dtoLines).toHaveLength(1);
+      expect(endpointLines[0]).toContain('4 payload upgrade refusal(s)');
+      expect(endpointLines[0]).toMatch(
+        /endpoint\/ep-legacy-[ab]: payload upgrade step v1→v2 refused — step v1 threw: legacy endpoint payload has no summary \(\+3 more\)/,
+      );
+      expect(dtoLines[0]).toContain('2 payload upgrade refusal(s)');
+      // Nothing else mentions a refused entity: no per-entity line.
+      const all = warn.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(all.filter((line: string) => line.includes('ep-legacy'))).toHaveLength(1);
+
+      // Per call: a second call that reads again (the working tree is never
+      // cached) logs its own single line per type.
+      warn.mockClear();
+      await call({ fromReleaseName: 'v1', toReleaseName: 'current' });
+      expect(refusalLines(warn, 'endpoint')).toHaveLength(1);
+      expect(refusalLines(warn, 'dto')).toHaveLength(1);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-release-diff-z-entitytypes-t-nie-logu] release_diff with entityTypes: [t] does not log the refusals of entities of other types', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { reads } = recordBlobReads(rig.gitService);
+    try {
+      const call = toolOver(rig);
+      const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', entityTypes: ['dto'] });
+      expect(res.isError).toBe(false);
+      expect((res.body.entities as Row[]).map((r) => r.slug)).toEqual(['d-legacy']);
+      // The dto refusal is logged; nothing about endpoint is.
+      expect(refusalLines(warn, 'dto')).toHaveLength(1);
+      expect(refusalLines(warn, 'endpoint')).toEqual([]);
+      expect(warn.mock.calls.some((c: unknown[]) => String(c[0]).includes('endpoint'))).toBe(false);
+      // Because no endpoint file was read at all: the filter is a pathspec.
+      expect(reads.some(([, p]) => p.includes(`${path.sep}endpoint${path.sep}`))).toBe(false);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('reads each file in scope at most once per side, and answers a repeated call from the cache without reading', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { reads, openBlobReader } = recordBlobReads(rig.gitService);
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    try {
+      const call = toolOver(rig);
+      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+      expect(first.isError).toBe(false);
+      // One pass: no (state, file) pair is read twice — no separate state read
+      // after the delta — and no file outside the delta is read.
+      const pairs = reads.map(([state, p]) => `${state}\u0000${p}`);
+      expect(new Set(pairs).size).toBe(pairs.length);
+      expect(reads.some(([, p]) => p.endsWith('b.md') || p.endsWith('d-same.json'))).toBe(false);
+      expect(openBlobReader).toHaveBeenCalledTimes(1);
+
+      // The same call again: the cache answers, nothing is listed or read.
+      reads.length = 0;
+      diffRefs.mockClear();
+      const again = await call({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+      expect(again.body).toEqual(first.body);
+      expect(reads).toEqual([]);
+      expect(diffRefs).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  // ─── M17 `76xptain` — what the diff cache must never serve stale ───
+
+  const entityRow = (body: { entities?: Row[] }, slug: string): Row | undefined =>
+    (body.entities ?? []).find((r: Row) => r.slug === slug);
+
+  it('cache: `toReleaseName: "current"` is never cached — a working-tree change between two calls is seen', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefToWorkingTree = vi.spyOn(rig.gitService, 'diffRefToWorkingTree');
+    try {
+      const call = toolOver(rig);
+      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'current', include: ['entities'] });
+      expect(first.isError).toBe(false);
+      expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
+
+      rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
+      diffRefToWorkingTree.mockClear();
+      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'current', include: ['entities'] });
+      expect(second.isError).toBe(false);
+      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 3');
+      expect(diffRefToWorkingTree).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: a new commit on HEAD gives the latest release\'s diff a new key', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    try {
+      const call = toolOver(rig);
+      // v2 is the latest release: its reign runs to HEAD.
+      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
+
+      rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
+      rig.git('add', '-A');
+      rig.git('commit', '-q', '-m', 'after v2');
+      diffRefs.mockClear();
+      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 3');
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: a change in the chain identity misses — a type\'s payloadVersion, its package version, a type deactivated', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] };
+    try {
+      const call = toolOver(rig);
+      const first = await call(args);
+      expect(entityRow(first.body, 'ep-ok')!.after).toEqual({ slug: 'ep-ok', name: 'OK 2', summary: 'upgraded' });
+      diffRefs.mockClear();
+      await call(args);
+      expect(diffRefs).not.toHaveBeenCalled(); // the baseline: an unchanged chain hits
+
+      // `payloadVersion` 2 → 3, one more step: the read runs the new chain.
+      const endpoint = rig.active.find((m) => m.type === 'endpoint')!;
+      endpoint.payloadVersion = 3;
+      endpoint.payloadUpgrades.push((payload: SnapshotData) => ({ ...(payload as Record<string, unknown>), extra: 'v3' }));
+      const bumped = await call(args);
+      expect(diffRefs).toHaveBeenCalled();
+      expect(entityRow(bumped.body, 'ep-ok')!.after).toEqual({ slug: 'ep-ok', name: 'OK 2', summary: 'upgraded', extra: 'v3' });
+
+      // The package contributing a type changes version.
+      diffRefs.mockClear();
+      rig.packageVersions.set('endpoint', '9.9.9');
+      await call(args);
+      expect(diffRefs).toHaveBeenCalled();
+
+      // A type deactivated: its chain no longer refuses `d-legacy`.
+      diffRefs.mockClear();
+      expect(entityRow(bumped.body, 'd-legacy')!.rejected).toEqual(DTO_REJECTED);
+      rig.active.splice(rig.active.findIndex((m) => m.type === 'dto'), 1);
+      const deactivated = await call(args);
+      expect(diffRefs).toHaveBeenCalled();
+      expect(entityRow(deactivated.body, 'd-legacy')?.rejected).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: different filters do not share an entry', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    try {
+      const call = toolOver(rig);
+      const dto = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', entityTypes: ['dto'] });
+      expect((dto.body.entities as Row[]).map((r) => r.slug)).toEqual(['d-legacy']);
+
+      diffRefs.mockClear();
+      const endpoint = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', entityTypes: ['endpoint'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect(bySlug(endpoint.body.entities as Row[]).map((r) => r.slug)).toEqual(['ep-legacy-a', 'ep-legacy-b', 'ep-ok']);
+
+      diffRefs.mockClear();
+      const oneSlug = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', entityTypes: ['endpoint'], slugs: ['ep-ok'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect((oneSlug.body.entities as Row[]).map((r) => r.slug)).toEqual(['ep-ok']);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: two spellings of one page in `paths` share a key only with the same pass — the non-canonical one first, the canonical one after it answers the page', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    const pageOps = (body: { pages?: Array<Record<string, unknown>> }): string[] =>
+      (body.pages ?? []).map((p: Record<string, unknown>) => `${String(p.rootId)}/${String(p.path)}:${String(p.op)}`);
+    try {
+      const call = toolOver(rig);
+      // The non-canonical spelling first: its pass reads and accepts `a.md`.
+      const first = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['pages'], paths: ['pages/./a.md'] });
+      expect(first.isError).toBe(false);
+      expect(pageOps(first.body)).toEqual(['pages/a.md:update']);
+
+      // The canonical spelling: the same key, answered from the cache — with the page.
+      diffRefs.mockClear();
+      const second = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['pages'], paths: ['pages/a.md'] });
+      expect(second.isError).toBe(false);
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(pageOps(second.body)).toEqual(['pages/a.md:update']);
+      expect(second.body.total.pages).toBe(1);
+
+      // Every other spelling of the same page answers the same.
+      for (const spelling of ['pages/x/../a.md', 'pages//a.md']) {
+        const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['pages'], paths: [spelling] });
+        expect(pageOps(res.body), spelling).toEqual(['pages/a.md:update']);
+      }
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: HEAD moving between the key and the read does not cache the new content under the old key', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resolveOriginal = rig.gitService.resolveCommitSha.bind(rig.gitService);
+    let moved = false;
+    // A commit lands right after the key resolved HEAD, before the git reads.
+    vi.spyOn(rig.gitService, 'resolveCommitSha').mockImplementation(async (rev, repo) => {
+      const sha = await resolveOriginal(rev, repo);
+      if (rev === 'HEAD' && !moved) {
+        moved = true;
+        rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
+        rig.git('add', '-A');
+        rig.git('commit', '-q', '-m', 'during the read');
+      }
+      return sha;
+    });
+    try {
+      const call = toolOver(rig);
+      const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] };
+      // Read at the SHA the key names: the content of v2's commit.
+      const first = await call(args);
+      expect(moved).toBe(true);
+      expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
+      // The new HEAD is its own key, with its own content.
+      const second = await call(args);
+      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 3');
+      // Back at the old commit, the old key answers the old content.
+      rig.git('reset', '-q', '--hard', 'HEAD~1');
+      const third = await call(args);
+      expect((entityRow(third.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('entity filters become literal pathspecs that never leave the type directory', async () => {
+    const rig = releaseRejectedRig();
+    try {
+      const { entitiesDir } = rig;
+      // A type or slug that is not one path segment matches nothing.
+      expect(entityPathspecs(entitiesDir, ['endpoint'], ['../dto/d-legacy', '..', 'ep-ok'])).toEqual([
+        path.join(entitiesDir, 'endpoint', 'ep-ok.json'),
+      ]);
+      expect(entityPathspecs(entitiesDir, ['../../pages', 'dto', '.'], undefined)).toEqual([path.join(entitiesDir, 'dto')]);
+      expect(entityPathspecs(entitiesDir, ['..'], ['a.md'])).toEqual([]);
+
+      // Git reads the pathspecs literally: a glob character widens nothing.
+      const repo = await rig.gitService.probeRepo();
+      expect(repo).not.toBeNull();
+      const exact = await rig.gitService.diffRefs('HEAD~1', 'HEAD', [path.join(entitiesDir, 'endpoint', 'ep-ok.json')], repo!);
+      expect(exact!.files.map((f: { path: string }) => path.basename(f.path))).toEqual(['ep-ok.json']);
+      const glob = await rig.gitService.diffRefs('HEAD~1', 'HEAD', [path.join(entitiesDir, 'endpoint', 'ep-*.json')], repo!);
+      expect(glob).toEqual({ files: [] });
+      const bracket = await rig.gitService.diffRefToWorkingTree('HEAD~1', [path.join(entitiesDir, 'endpoint', 'ep-[o]k.json')], repo!);
+      expect(bracket).toEqual({ files: [] });
+    } finally {
+      rig.cleanup();
+    }
+  });
+
+  it('translates `slugs` and the dimensions into pathspecs: one entity file, no page root without `pages`', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    try {
+      const call = toolOver(rig);
+      const res = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', entityTypes: ['endpoint'], slugs: ['ep-ok'], include: ['entities'] });
+      expect((res.body.entities as Row[]).map((r) => r.slug)).toEqual(['ep-ok']);
+      expect(res.body.pages).toBeUndefined();
+      const specs = diffRefs.mock.calls.flatMap((c: unknown[]) => c[2] as string[]);
+      expect(specs).toContain(path.join(rig.entitiesDir, 'endpoint', 'ep-ok.json'));
+      expect(specs).not.toContain(rig.entitiesDir);
+      expect(specs.some((s: string) => s.startsWith(rig.pagesDir))).toBe(false);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[entity:release-tools-release-diff] 2.1.118 — the record\'s description and parameters (filters narrow what is read, `current` is the uncommitted working tree), and one call answers the returns shape with `rejected` on a refused entity', async () => {
+    expectToolMatchesToolRecord(toolOf('release_diff'), RELEASE_TOOL_RECORDS['release-tools-release-diff']!);
+    const tool = toolOf('release_diff')!;
+    const schema = tool.inputSchema as Record<string, { description?: string }>;
+    expect(schema.entityTypes?.description).toContain("only these types' entity files are read");
+    expect(schema.slugs?.description).toContain('only these entity files are read');
+
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await toolOver(rig)({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+      expect(res.isError).toBe(false);
+      // `{ from, to, total?, entities?, pages?, truncationHint? }` — nothing was cut, so no hint.
+      expect(Object.keys(res.body).sort()).toEqual(['entities', 'from', 'pages', 'to', 'total']);
+      expect(res.body.from).toEqual({ id: rig.v1Id, name: 'v1' });
+      expect(res.body.to).toEqual({ id: rig.v2Id, name: 'v2' });
+      expect(res.body.total).toEqual({ entities: 4, pages: 1 });
+      // Heavy entity `{ type, slug, name, op, before?, after?, truncated?, rejected? }`.
+      const legacyA = (res.body.entities as Row[]).find((r) => r.slug === 'ep-legacy-a')!;
+      expect(Object.keys(legacyA).sort()).toEqual(['after', 'before', 'name', 'op', 'rejected', 'slug', 'type']);
+      // Page `{ rootId, path, op, sections[], frontmatter?, xmlRefs? }`.
+      const [page] = res.body.pages as Array<Record<string, unknown>>;
+      expect(page).toMatchObject({ rootId: 'pages', path: 'a.md', op: 'update' });
+      expect(Array.isArray(page!.sections)).toBe(true);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[entity:mcp-entity-delta] an answered entity row has exactly the DTO\'s fields — type, slug, name, op, before?, after?, truncated?, rejected? — and `rejected` is { fromVersion, toVersion, reason }', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await toolOver(rig)({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
+      const allowed = new Set(['type', 'slug', 'name', 'op', 'before', 'after', 'truncated', 'rejected']);
+      for (const row of res.body.entities as Row[]) {
+        for (const key of Object.keys(row)) expect(allowed.has(key), key).toBe(true);
+        for (const key of ['type', 'slug', 'name', 'op']) expect(row).toHaveProperty(key);
+      }
+      const rows = bySlug(res.body.entities as Row[]);
+      expect(Object.keys(rows.find((r) => r.slug === 'ep-ok')!).sort()).toEqual(['after', 'before', 'name', 'op', 'slug', 'type']);
+      const rejected = rows.find((r) => r.slug === 'd-legacy')!.rejected as Record<string, unknown>;
+      expect(Object.keys(rejected).sort()).toEqual(['fromVersion', 'reason', 'toVersion']);
+      expect(typeof rejected.reason).toBe('string');
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[entity:mcp-release-diff] the answered body has exactly the DTO\'s fields; light entity rows are { type, slug, name, op, rejected? }', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const call = toolOver(rig);
+      const allowed = new Set(['from', 'to', 'total', 'entities', 'pages', 'truncationHint']);
+      const heavy = await call({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+      for (const key of Object.keys(heavy.body)) expect(allowed.has(key), key).toBe(true);
+      expect(heavy.body).toHaveProperty('to');
+
+      const light = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', summaryOnly: true });
+      for (const key of Object.keys(light.body)) expect(allowed.has(key), key).toBe(true);
+      const rows = bySlug(light.body.entities as Row[]);
+      expect(rows.map((r) => Object.keys(r).sort())).toEqual([
+        ['name', 'op', 'rejected', 'slug', 'type'],
+        ['name', 'op', 'rejected', 'slug', 'type'],
+        ['name', 'op', 'rejected', 'slug', 'type'],
+        ['name', 'op', 'slug', 'type'],
+      ]);
+      expect(rows[0]!.rejected).toEqual(DTO_REJECTED);
+      // Light page rows `{ rootId, path, op, sections, size, sectionMap? }`.
+      expect(Object.keys((light.body.pages as Array<Record<string, unknown>>)[0]!).sort()).toEqual(
+        ['op', 'path', 'rootId', 'sections', 'size'],
+      );
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+});
+
+/**
+ * 2.1.118 (M17, spec-operation `release-show`) — `release_show` takes `paths`
+ * and `slugs` with `release_diff`'s rules, reads only what its filters name,
+ * answers a presence projection (existence and sizes, no content) and marks an
+ * entity refused by the payload upgrade with `rejected` in every projection.
+ * Against a real `ReleaseService` over a temporary git repository
+ * (`releaseRejectedRig`): `v2` is the latest release, so its reign runs to HEAD.
+ */
+describe('release_show — filters, presence projection, refused payloads (2.1.118)', () => {
+  type Row = Record<string, unknown> & { type: string; slug: string };
+  type PageRow = Record<string, unknown> & { rootId: string; path: string };
+
+  function showOver(rig: ReturnType<typeof releaseRejectedRig>) {
+    const server = createReleaseToolsServer({
+      releaseService: rig.releaseService,
+      gitService: rig.gitService,
+      ws: { broadcast: () => {} } as unknown as WsEmitter,
+      roots: rig.roots,
+    });
+    const tool = server.tools.find((t) => t.name === 'release_show')!;
+    return async (args: Record<string, unknown>) => {
+      const res = (await tool.handler(args, {} as never)) as { isError?: boolean; content: Array<{ text: string }> };
+      return { isError: res.isError === true, body: JSON.parse(res.content[0]!.text) as any };
+    };
+  }
+
+  const ENDPOINT_REJECTED = { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` };
+  const DTO_REJECTED = { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.dto}` };
+  /** The UTF-8 byte length of an entity file as it stands in the working tree (= HEAD here). */
+  const fileSize = (rig: ReturnType<typeof releaseRejectedRig>, type: string, slug: string): number =>
+    fs.statSync(path.join(rig.entitiesDir, type, `${slug}.json`)).size;
+
+  it('[ac:ac-release-show-bez-projekcji-oznacza-encj] release_show without a projection marks an entity refused by the payload upgrade with `rejected`', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await showOver(rig)({ releaseName: 'v2', include: ['entities'], limit: 10 });
+      expect(res.isError).toBe(false);
+      const rows = res.body.entities as Row[];
+      // Every entity of the release is a row — the refused ones are not skipped.
+      expect(rows.map((r) => `${r.type}/${r.slug}`)).toEqual([
+        'dto/d-legacy',
+        'dto/d-same',
+        'endpoint/ep-legacy-a',
+        'endpoint/ep-legacy-b',
+        'endpoint/ep-ok',
+      ]);
+      // The refused ones carry the marker; `name` comes from the payload in the shape of the file.
+      expect(rows.find((r) => r.slug === 'ep-legacy-a')).toEqual({
+        type: 'endpoint',
+        slug: 'ep-legacy-a',
+        name: 'A 2',
+        rejected: ENDPOINT_REJECTED,
+      });
+      expect(rows.find((r) => r.slug === 'd-legacy')).toEqual({ type: 'dto', slug: 'd-legacy', name: 'D 2', rejected: DTO_REJECTED });
+      // An entity the chain upgraded has no marker.
+      expect(rows.find((r) => r.slug === 'ep-ok')).toEqual({ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-release-show-z-projekcja-obecnosci-oz] release_show with the presence projection marks an entity refused by the payload upgrade with `rejected`', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await showOver(rig)({ releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], projection: 'presence' });
+      expect(res.isError).toBe(false);
+      const rows = res.body.entities as Row[];
+      // A refused entity exists — `exists: true`, its size — and carries the marker.
+      expect(rows.find((r) => r.slug === 'ep-legacy-a')).toEqual({
+        type: 'endpoint',
+        slug: 'ep-legacy-a',
+        exists: true,
+        size: fileSize(rig, 'endpoint', 'ep-legacy-a'),
+        rejected: ENDPOINT_REJECTED,
+      });
+      expect(rows.find((r) => r.slug === 'ep-legacy-b')!.rejected).toEqual(ENDPOINT_REJECTED);
+      expect(rows.find((r) => r.slug === 'ep-ok')).toEqual({
+        type: 'endpoint',
+        slug: 'ep-ok',
+        exists: true,
+        size: fileSize(rig, 'endpoint', 'ep-ok'),
+      });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-release-show-z-projekcja-obecnosci-ni] release_show with the presence projection returns neither page content nor entity payloads', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await showOver(rig)({ releaseName: 'v2', projection: 'presence', limit: 10 });
+      expect(res.isError).toBe(false);
+      expect(res.body.total).toEqual({ entities: 5, pages: 2 });
+      // Page rows: identity, existence, size and the section map — no content field.
+      for (const page of res.body.pages as PageRow[]) {
+        expect(Object.keys(page).sort()).toEqual(['exists', 'path', 'rootId', 'sections', 'size']);
+        for (const section of page.sections as Array<Record<string, unknown>>) {
+          expect(Object.keys(section).sort()).toEqual(['anchor', 'heading', 'level', 'size']);
+        }
+      }
+      // Entity rows: identity, existence, size (and `rejected`) — no payload, not even a name.
+      for (const row of res.body.entities as Row[]) {
+        for (const key of Object.keys(row)) expect(['type', 'slug', 'exists', 'size', 'rejected'], key).toContain(key);
+      }
+      // Nothing of the pages' text or the entities' payloads is in any presence
+      // row (page rows with their sections, entity rows). The `release` meta is
+      // left out: it carries the release's own `name` (`v2`), which is no entity payload.
+      const text = JSON.stringify({ pages: res.body.pages, entities: res.body.entities });
+      // Page bodies (`second` in a.md at v2, `untouched` in b.md), entity payloads
+      // (the names `OK 2`, `A 2`, `B 2`, `D 2`, `Same`, the refused payloads'
+      // `"legacy":true`, the upgraded payloads' `upgraded`), and no `name`,
+      // `content` or `data` key. (`legacy` alone is in two slugs and in the
+      // `rejected` reasons; only the payload's `"legacy":true` must not be.)
+      for (const fragment of [
+        'second',
+        'untouched',
+        'OK 2',
+        'A 2',
+        'B 2',
+        'D 2',
+        'Same',
+        '"legacy":true',
+        'upgraded',
+        '"name"',
+        '"content"',
+        '"data"',
+      ]) {
+        expect(text, fragment).not.toContain(fragment);
+      }
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-release-show-z-paths-i-projekcja-obec] release_show with `paths` and the presence projection returns the page\'s section map with the size of each section', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      // A page with frontmatter, two anchored sections (one nested) and multi-byte text,
+      // committed after v2: v2 is the latest release, its reign runs to HEAD.
+      const text =
+        '---\ntitle: P\n---\n<!-- anchor: top00001 -->\n# Top\n\nZażółć\n\n<!-- anchor: sub00001 -->\n## Sub\n\nab\n';
+      fs.writeFileSync(path.join(rig.pagesDir, 'map.md'), text);
+      rig.git('add', '-A');
+      rig.git('commit', '-q', '-m', 'map page');
+
+      const res = await showOver(rig)({ releaseName: 'v2', paths: ['pages/map.md'], projection: 'presence' });
+      expect(res.isError).toBe(false);
+      expect(res.body.total).toEqual({ entities: 5, pages: 1 });
+      expect(res.body.pages).toEqual([
+        {
+          rootId: 'pages',
+          path: 'map.md',
+          exists: true,
+          // The UTF-8 bytes of the page file (`Zażółć` is 10 bytes, 6 characters).
+          size: Buffer.byteLength(text, 'utf8'),
+          sections: [
+            // Each section's OWN body: below its heading, up to the next section's anchor line.
+            { anchor: 'top00001', heading: 'Top', level: 1, size: Buffer.byteLength('\nZażółć\n', 'utf8') },
+            { anchor: 'sub00001', heading: 'Sub', level: 2, size: Buffer.byteLength('\nab\n', 'utf8') },
+          ],
+        },
+      ]);
+      expect(Buffer.byteLength(text, 'utf8')).toBe(99);
+      expect(res.body.pages[0].sections.map((s: { size: number }) => s.size)).toEqual([12, 4]);
+      // A path absent in the release is a row `exists: false`, without size or sections.
+      const missing = await showOver(rig)({
+        releaseName: 'v2',
+        include: ['pages'],
+        paths: ['pages/map.md', 'pages/nope.md'],
+        projection: 'presence',
+      });
+      expect(missing.body.total).toEqual({ pages: 2 });
+      expect(missing.body.pages[1]).toEqual({ rootId: 'pages', path: 'nope.md', exists: false });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-release-show-z-slugs-i-projekcja-obec] release_show with `slugs` and the presence projection returns `exists: false` for a slug absent in the release', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await showOver(rig)({
+        releaseName: 'v2',
+        include: ['entities'],
+        entityTypes: ['endpoint'],
+        slugs: ['ep-ok', 'ep-missing'],
+        projection: 'presence',
+      });
+      expect(res.isError).toBe(false);
+      // Not an error: the absent slug is a row of its own, counted in `total`.
+      expect(res.body.total).toEqual({ entities: 2 });
+      expect(res.body.entities).toEqual([
+        { type: 'endpoint', slug: 'ep-missing', exists: false },
+        { type: 'endpoint', slug: 'ep-ok', exists: true, size: fileSize(rig, 'endpoint', 'ep-ok') },
+      ]);
+      // Without the projection the absent slug simply has no row.
+      const ident = await showOver(rig)({ releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-ok', 'ep-missing'] });
+      expect(ident.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+      expect(ident.body.total).toEqual({ entities: 1 });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[ac:ac-po-commicie-release-show-najnowszego] after a commit, release_show of the latest release returns the state of the new HEAD', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    try {
+      const call = showOver(rig);
+      const args = { releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-ok'] };
+      const first = await call(args);
+      expect(first.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+      // The same call again, nothing committed: the read is answered from the cache.
+      diffRefs.mockClear();
+      expect((await call(args)).body).toEqual(first.body);
+      expect(diffRefs).not.toHaveBeenCalled();
+
+      rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3 after the release' });
+      rig.git('add', '-A');
+      rig.git('commit', '-q', '-m', 'after v2');
+      const second = await call(args);
+      // A new HEAD is a new key: the state is read again, at the new commit.
+      expect(diffRefs).toHaveBeenCalled();
+      expect(second.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 3 after the release' }]);
+      const presence = await call({ ...args, projection: 'presence' });
+      expect(presence.body.entities).toEqual([
+        { type: 'endpoint', slug: 'ep-ok', exists: true, size: fileSize(rig, 'endpoint', 'ep-ok') },
+      ]);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  // ─── M17 `76xptain` — what the state cache must never serve stale or wrong ───
+
+  /** `a.md` at v2 (`# A\n\nsecond\n`) as a presence row. */
+  const A_PRESENCE = {
+    rootId: 'pages',
+    path: 'a.md',
+    exists: true,
+    size: 12,
+    sections: [{ anchor: null, heading: 'A', level: 1, size: 8 }],
+  };
+
+  it('cache: two spellings of one page in `paths` — the non-canonical one first — read the same pass, and the canonical one answers the page the release holds', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    try {
+      const call = showOver(rig);
+      const first = await call({ releaseName: 'v2', include: ['pages'], paths: ['pages/./a.md'], projection: 'presence' });
+      expect(first.isError).toBe(false);
+      expect(first.body.pages).toEqual([A_PRESENCE]);
+
+      // The canonical spelling: the same key, served from the entry the first call filled —
+      // and that entry holds the page, so it is `exists: true`, never a false `exists: false`.
+      diffRefs.mockClear();
+      const second = await call({ releaseName: 'v2', include: ['pages'], paths: ['pages/a.md'], projection: 'presence' });
+      expect(second.isError).toBe(false);
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(second.body.pages).toEqual([A_PRESENCE]);
+      expect(second.body.total).toEqual({ pages: 1 });
+      // Identification of the same entry answers the page too.
+      const ident = await call({ releaseName: 'v2', include: ['pages'], paths: ['pages/a.md'] });
+      expect(ident.body.pages).toEqual([{ path: 'a.md' }]);
+
+      for (const spelling of ['pages/x/../a.md', 'pages//a.md']) {
+        const res = await call({ releaseName: 'v2', include: ['pages'], paths: [spelling], projection: 'presence' });
+        expect(res.body.pages, spelling).toEqual([A_PRESENCE]);
+      }
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('presence: an entity file that exists at the release but does not parse is `exists: true` with its size — identification leaves it out', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const broken = '{ not json';
+      fs.writeFileSync(path.join(rig.entitiesDir, 'endpoint', 'ep-broken.json'), broken);
+      rig.git('add', '-A');
+      rig.git('commit', '-q', '-m', 'a file that does not parse');
+
+      const call = showOver(rig);
+      const args = { releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-broken', 'ep-ok'] };
+      const presence = await call({ ...args, projection: 'presence' });
+      expect(presence.isError).toBe(false);
+      // The file is there: a row `exists: true` with the file's size, no name — not `exists: false`.
+      expect(presence.body.entities).toEqual([
+        { type: 'endpoint', slug: 'ep-broken', exists: true, size: Buffer.byteLength(broken, 'utf8') },
+        { type: 'endpoint', slug: 'ep-ok', exists: true, size: fileSize(rig, 'endpoint', 'ep-ok') },
+      ]);
+      expect(presence.body.total).toEqual({ entities: 2 });
+
+      // Identification keeps its behaviour: no row for a file without a name.
+      const ident = await call(args);
+      expect(ident.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+      expect(ident.body.total).toEqual({ entities: 1 });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: HEAD moving between resolving the reign\'s SHA and the read does not cache the new state under the old key', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resolveOriginal = rig.gitService.resolveCommitSha.bind(rig.gitService);
+    let moved = false;
+    // A commit lands right after the read resolved HEAD, before the git reads.
+    vi.spyOn(rig.gitService, 'resolveCommitSha').mockImplementation(async (rev, repo) => {
+      const sha = await resolveOriginal(rev, repo);
+      if (rev === 'HEAD' && !moved) {
+        moved = true;
+        rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
+        rig.git('add', '-A');
+        rig.git('commit', '-q', '-m', 'during the read');
+      }
+      return sha;
+    });
+    try {
+      const call = showOver(rig);
+      const args = { releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-ok'] };
+      // Read at the SHA the key names: the state of v2's commit.
+      const first = await call(args);
+      expect(moved).toBe(true);
+      expect(first.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+      // The new HEAD is its own key, with its own state.
+      const second = await call(args);
+      expect(second.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 3' }]);
+      // Back at the old commit, the old key answers the old state.
+      rig.git('reset', '-q', '--hard', 'HEAD~1');
+      const third = await call(args);
+      expect(third.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: a change in the chain identity misses — a type\'s payloadVersion, its package version, a type deactivated', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    const args = { releaseName: 'v2', include: ['entities'], limit: 10 };
+    const nameOf = (body: { entities?: Row[] }, slug: string): unknown => (body.entities ?? []).find((r: Row) => r.slug === slug)?.name;
+    try {
+      const call = showOver(rig);
+      const first = await call(args);
+      expect(nameOf(first.body, 'ep-ok')).toBe('OK 2');
+      diffRefs.mockClear();
+      await call(args);
+      expect(diffRefs).not.toHaveBeenCalled(); // the baseline: an unchanged chain hits
+
+      // `payloadVersion` 2 → 3, one more step that renames: the read runs the new chain.
+      const endpoint = rig.active.find((m) => m.type === 'endpoint')!;
+      endpoint.payloadVersion = 3;
+      endpoint.payloadUpgrades.push((payload: SnapshotData) => {
+        const p = payload as Record<string, unknown>;
+        return { ...p, name: `${String(p.name)} v3` };
+      });
+      const bumped = await call(args);
+      expect(diffRefs).toHaveBeenCalled();
+      expect(nameOf(bumped.body, 'ep-ok')).toBe('OK 2 v3');
+
+      // The package contributing a type changes version.
+      diffRefs.mockClear();
+      rig.packageVersions.set('endpoint', '9.9.9');
+      await call(args);
+      expect(diffRefs).toHaveBeenCalled();
+
+      // A type deactivated: its entities are no rows of the state any more.
+      diffRefs.mockClear();
+      expect((bumped.body.entities as Row[]).find((r) => r.slug === 'd-legacy')!.rejected).toEqual(DTO_REJECTED);
+      rig.active.splice(rig.active.findIndex((m) => m.type === 'dto'), 1);
+      const deactivated = await call(args);
+      expect(diffRefs).toHaveBeenCalled();
+      expect((deactivated.body.entities as Row[]).map((r) => r.slug)).toEqual(['ep-legacy-a', 'ep-legacy-b', 'ep-ok']);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('cache: different filters do not share an entry, and each projection answers its own rows from the one state read', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
+    const slugsOf = (body: { entities?: Row[] }): string[] => (body.entities ?? []).map((r: Row) => r.slug);
+    try {
+      const call = showOver(rig);
+      const dto = await call({ releaseName: 'v2', include: ['entities'], entityTypes: ['dto'] });
+      expect(slugsOf(dto.body)).toEqual(['d-legacy', 'd-same']);
+
+      diffRefs.mockClear();
+      const endpoint = await call({ releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect(slugsOf(endpoint.body)).toEqual(['ep-legacy-a', 'ep-legacy-b', 'ep-ok']);
+
+      diffRefs.mockClear();
+      const oneSlug = await call({ releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-ok'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect(oneSlug.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+
+      diffRefs.mockClear();
+      const pagesOnly = await call({ releaseName: 'v2', include: ['pages'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect(pagesOnly.body.entities).toBeUndefined();
+      expect(pagesOnly.body.pages).toEqual([{ path: 'a.md' }, { path: 'b.md' }]);
+
+      diffRefs.mockClear();
+      const onePage = await call({ releaseName: 'v2', include: ['pages'], paths: ['pages/b.md'] });
+      expect(diffRefs).toHaveBeenCalled();
+      expect(onePage.body.pages).toEqual([{ path: 'b.md' }]);
+
+      // The same filters under the other projection: the same state, its own rows.
+      diffRefs.mockClear();
+      const presence = await call({
+        releaseName: 'v2',
+        include: ['entities'],
+        entityTypes: ['endpoint'],
+        slugs: ['ep-ok'],
+        projection: 'presence',
+      });
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(presence.body.entities).toEqual([
+        { type: 'endpoint', slug: 'ep-ok', exists: true, size: fileSize(rig, 'endpoint', 'ep-ok') },
+      ]);
+      const identAgain = await call({ releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-ok'] });
+      expect(identAgain.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('`entityTypes` / `slugs` / `paths` narrow what is read: no file outside the filters is read, and refusals of other types are not logged', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { reads } = recordBlobReads(rig.gitService);
+    try {
+      const res = await showOver(rig)({
+        releaseName: 'v2',
+        entityTypes: ['dto'],
+        slugs: ['d-legacy'],
+        paths: ['pages/b.md'],
+        projection: 'presence',
+      });
+      expect(res.isError).toBe(false);
+      expect((res.body.entities as Row[]).map((r) => r.slug)).toEqual(['d-legacy']);
+      expect((res.body.pages as PageRow[]).map((p) => p.path)).toEqual(['b.md']);
+      const readPaths = reads.map(([, p]) => p);
+      expect(readPaths.some((p) => p.includes(`${path.sep}endpoint${path.sep}`))).toBe(false);
+      expect(readPaths.some((p) => p.endsWith('d-same.json') || p.endsWith('a.md'))).toBe(false);
+      // One summary line for the dto refusal; nothing about endpoint.
+      const lines = warn.mock.calls.map((c: unknown[]) => String(c[0]));
+      expect(lines.filter((l: string) => l.includes('release_show: dto: ') && l.includes('payload upgrade refusal'))).toHaveLength(1);
+      expect(lines.some((l: string) => l.includes('endpoint'))).toBe(false);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[entity:release-tools-release-show] 2.1.118 — the record\'s description and parameters (paths, slugs, projection), and one call per projection answers the returns shape with `rejected` on a refused entity', async () => {
+    expectToolMatchesToolRecord(toolOf('release_show'), RELEASE_TOOL_RECORDS['release-tools-release-show']!);
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const call = showOver(rig);
+      // `{ release, total, entities?, pages?, truncationHint? }` — nothing was cut, so no hint.
+      const ident = await call({ releaseName: 'v2', limit: 10 });
+      expect(ident.isError).toBe(false);
+      expect(Object.keys(ident.body).sort()).toEqual(['entities', 'pages', 'release', 'total']);
+      expect(Object.keys(ident.body.release).sort()).toEqual(
+        ['accepted_shadow', 'created_at', 'created_by', 'description', 'id', 'name'],
+      );
+      expect(ident.body.release).toMatchObject({ id: rig.v2Id, name: 'v2', accepted_shadow: null });
+      expect(ident.body.total).toEqual({ entities: 5, pages: 2 });
+      // Without `projection`: entity `{ type, slug, name, rejected? }`, page `{ path }`.
+      expect(Object.keys((ident.body.entities as Row[]).find((r) => r.slug === 'ep-legacy-b')!).sort()).toEqual(
+        ['name', 'rejected', 'slug', 'type'],
+      );
+      expect(ident.body.pages).toEqual([{ path: 'a.md' }, { path: 'b.md' }]);
+
+      // With `projection: "presence"`: page `{ rootId, path, exists, size?, sections? }`, entity `{ type, slug, exists, size?, rejected? }`.
+      const presence = await call({ releaseName: 'v2', projection: 'presence', limit: 10 });
+      expect(Object.keys(presence.body).sort()).toEqual(['entities', 'pages', 'release', 'total']);
+      expect(presence.body.pages[0]).toEqual({
+        rootId: 'pages',
+        path: 'a.md',
+        exists: true,
+        size: 12,
+        sections: [{ anchor: null, heading: 'A', level: 1, size: 8 }],
+      });
+      expect(Object.keys((presence.body.entities as Row[]).find((r) => r.slug === 'd-legacy')!).sort()).toEqual(
+        ['exists', 'rejected', 'size', 'slug', 'type'],
+      );
+      // The window cuts both lists, `total` before it.
+      const windowed = await call({ releaseName: 'v2', projection: 'presence', limit: 1, offset: 1 });
+      expect(windowed.body.total).toEqual({ entities: 5, pages: 2 });
+      expect((windowed.body.entities as Row[]).map((r) => r.slug)).toEqual(['d-same']);
+      expect((windowed.body.pages as PageRow[]).map((p) => p.path)).toEqual(['b.md']);
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[entity:release-presence] the presence payload has exactly the DTO\'s fields — release, total, pages?, entities?, truncationHint? — and its rows have exactly theirs', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const res = await showOver(rig)({
+        releaseName: 'v2',
+        entityTypes: ['endpoint'],
+        slugs: ['ep-legacy-a', 'ep-ok', 'ep-gone'],
+        paths: ['pages/a.md', 'pages/gone.md'],
+        projection: 'presence',
+      });
+      expect(res.isError).toBe(false);
+      const allowed = new Set(['release', 'total', 'pages', 'entities', 'truncationHint']);
+      for (const key of Object.keys(res.body)) expect(allowed.has(key), key).toBe(true);
+      // release: `{ id, name, description, created_by, created_at, accepted_shadow }`.
+      expect(Object.keys(res.body.release).sort()).toEqual(
+        ['accepted_shadow', 'created_at', 'created_by', 'description', 'id', 'name'],
+      );
+      // total: after the filters, before the window, `exists: false` rows included.
+      expect(res.body.total).toEqual({ entities: 3, pages: 2 });
+      const pages = res.body.pages as PageRow[];
+      expect(pages.map((p) => Object.keys(p).sort())).toEqual([
+        ['exists', 'path', 'rootId', 'sections', 'size'],
+        ['exists', 'path', 'rootId'],
+      ]);
+      expect(pages[1]).toEqual({ rootId: 'pages', path: 'gone.md', exists: false });
+      const entities = res.body.entities as Row[];
+      expect(entities.map((e) => [e.slug, Object.keys(e).sort()])).toEqual([
+        ['ep-gone', ['exists', 'slug', 'type']],
+        ['ep-legacy-a', ['exists', 'rejected', 'size', 'slug', 'type']],
+        ['ep-ok', ['exists', 'size', 'slug', 'type']],
+      ]);
+      expect(Object.keys(entities[1]!.rejected as object).sort()).toEqual(['fromVersion', 'reason', 'toVersion']);
+      expect(typeof entities[1]!.size).toBe('number');
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
+    }
+  });
+
+  it('[entity:mcp-spec-snapshot] the identification payload has exactly the DTO\'s fields — release, total, entities?, pages? (and truncationHint?) — entity rows `{ type, slug, name, rejected? }`, page rows `{ path }`', async () => {
+    const rig = releaseRejectedRig();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const call = showOver(rig);
+      const res = await call({ releaseName: 'v2', limit: 10 });
+      const allowed = new Set(['release', 'total', 'entities', 'pages', 'truncationHint']);
+      for (const key of Object.keys(res.body)) expect(allowed.has(key), key).toBe(true);
+      expect(Object.keys(res.body.total).sort()).toEqual(['entities', 'pages']);
+      const rows = res.body.entities as Row[];
+      expect(rows.map((r) => [r.slug, Object.keys(r).sort()])).toEqual([
+        ['d-legacy', ['name', 'rejected', 'slug', 'type']],
+        ['d-same', ['name', 'slug', 'type']],
+        ['ep-legacy-a', ['name', 'rejected', 'slug', 'type']],
+        ['ep-legacy-b', ['name', 'rejected', 'slug', 'type']],
+        ['ep-ok', ['name', 'slug', 'type']],
+      ]);
+      expect(rows[0]!.rejected).toEqual(DTO_REJECTED);
+      for (const page of res.body.pages as PageRow[]) expect(Object.keys(page)).toEqual(['path']);
+      // `total` and the lists follow `include`.
+      const pagesOnly = await call({ releaseName: 'v2', include: ['pages'] });
+      expect(Object.keys(pagesOnly.body).sort()).toEqual(['pages', 'release', 'total']);
+      expect(pagesOnly.body.total).toEqual({ pages: 2 });
+    } finally {
+      warn.mockRestore();
+      rig.cleanup();
     }
   });
 });

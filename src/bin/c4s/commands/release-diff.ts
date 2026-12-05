@@ -30,6 +30,11 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  * refusal is an unknown or missing flag (`INVALID_ARGUMENT`, nothing sent).
  * When the budget cut the answer, `truncationHint` comes back in flag form —
  * runnable as the next `c4s release-diff` call.
+ *
+ * 2.1.118 — `--entity-types` / `--slugs` (like every filter) narrow what the
+ * server READS, not only what it answers: an absent slug is an empty list, not
+ * an error (unlike `--slugs` of `get-entities`). A refused payload upgrade
+ * arrives as an entity row with `rejected` and is printed as received.
  */
 export async function runReleaseDiff(args: ParsedArgs): Promise<void> {
   assertFlagSet(args, 'release-diff', {

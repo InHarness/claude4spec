@@ -9,7 +9,7 @@ import { buildCodeToolsServer } from '../mcp/code-tools.js';
 import { buildBriefToolsServer } from '../mcp/brief-tools.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
 import { BriefService, type BriefServiceDeps } from '../services/brief.js';
-import { releaseDiffOperation } from '../services/release-operations.js';
+import { releaseDiffOperation, releaseShowOperation } from '../services/release-operations.js';
 import { ProjectContextCache } from '../workspace/context-cache.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
@@ -21,9 +21,27 @@ import type { ReleaseService } from '../services/release.js';
 import type { GitService } from '../services/git.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import type { RawDelta, SpecSnapshot } from '../../shared/entities.js';
-import { SpecProjectReadError, type SpecProjectReadSource, type SpecProjectReadsDeps } from './spec-project-reads.js';
+import {
+  currentPageSections,
+  SpecProjectReadError,
+  type SpecProjectReadSource,
+  type SpecProjectReadsDeps,
+} from './spec-project-reads.js';
+import { execFileSync } from 'node:child_process';
+import type Database from 'better-sqlite3';
+import { createTestDb } from '../../../tests/helpers/test-db.js';
+import { createDiscoveryCore } from '../discovery/index.js';
+import { RawEntityReader } from '../discovery/raw-entity-reader.js';
+import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
+import { PROJECTION_IDS, ProjectionStatusRegistry } from '../services/projection-status.js';
+import type { ProjectPluginHost } from '../core/plugin-host/types.js';
+import { pageStateSections, type ReleaseStateRead } from '../services/release-read.js';
+import type { Root } from '../../shared/types.js';
 import { BRIEF_PATCH_CREATED_BY as PATCH_CREATED_BY } from '../implementations/brief-spec.js';
 import { briefImplementationSpec as specProjectPort } from '../implementations/brief-spec-reads.js';
+import { registerBriefImplementationSpec, unregisterBriefImplementationSpec } from '../implementations/brief-spec.js';
+import { validateBriefPlan } from '../implementations/workflow.js';
+import type { WorkflowStartContext } from '../workflows/declaration.js';
 
 /**
  * 2.1.95 — M64 `ygpbjnpf`, `2okosg8t`, `nom564wa`, `x55i1srr`: the three reads
@@ -43,8 +61,10 @@ import { briefImplementationSpec as specProjectPort } from '../implementations/b
 
 const tmpDirs: string[] = [];
 const caches: ProjectContextCache[] = [];
+const dbs: Database.Database[] = [];
 afterEach(async () => {
   for (const c of caches.splice(0)) await c.disposeAll();
+  for (const db of dbs.splice(0)) db.close();
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -116,21 +136,71 @@ const DELTA: RawDelta = {
   pages: [],
 };
 
-/** The spec project's release service double; `diffCalls` records what the delta was asked for. */
+/** The state `release_show` reads at the release `v2` (2.1.118): one page, no entity. */
+const V2_STATE: Omit<ReleaseStateRead, 'release'> = {
+  entities: [],
+  pages: [{ rootId: 'pages', path: 'kept.md', size: 42, sections: [{ anchor: 'aaaa1111', heading: 'Kept', level: 1, size: 30 }] }],
+};
+
+/** The spec project's release service double; `diffCalls` records what the delta was asked for, `showCalls` the state reads. */
 function releasesOf() {
   const diffCalls: unknown[] = [];
+  const showCalls: unknown[] = [];
   const releaseService = {
-    resolveReleaseId: (name: string) => name,
-    getReleaseDiff: async (from: unknown, to: unknown, opts: unknown) => {
-      diffCalls.push({ from, to, opts });
-      return DELTA;
+    // 2.1.118 (`release_show`): one state read at the release, recorded.
+    readReleaseState: async (id: unknown, scope: unknown) => {
+      showCalls.push({ id, scope });
+      if (id !== 'v2') throw new SpecProjectReadError('RELEASE_NOT_FOUND', `release '${String(id)}' not found`, undefined);
+      return { release: release(2, 'v2'), ...V2_STATE };
     },
-    getUnreleasedDiff: async () => DELTA,
+    resolveReleaseId: (name: string) => name,
+    // 2.1.118: `release_diff` reads the delta and both sides' states in one pass.
+    readReleaseDiff: async (from: unknown, to: unknown, opts: unknown) => {
+      if (to !== null) diffCalls.push({ from, to, opts });
+      return { raw: DELTA, fromSnap: from === null ? null : from === 'v1' ? V1 : V2, toSnap: to === 'v1' ? V1 : V2 };
+    },
     // 2.1.111: snapshots are read from git, asynchronously; `getCurrentSnapshot` is gone.
     getReleaseSnapshot: async (id: unknown) => (id === 'v1' ? V1 : V2),
-    getWorkingTreeSnapshot: async () => V2,
   } as unknown as ReleaseService;
-  return { releaseService, diffCalls, roots: () => [{ id: 'pages' }] };
+  return { releaseService, diffCalls, showCalls, roots: () => [{ id: 'pages' }] };
+}
+
+/** A host with no entity type — the spec projects of this file carry pages only. */
+const PAGES_ONLY_HOST = {
+  listEntities: () => [],
+  listAvailable: () => [],
+  getEntity: () => null,
+  getAvailable: () => null,
+  isActive: () => false,
+  entityExists: () => false,
+  getEntityService: () => null,
+} as unknown as ProjectPluginHost;
+
+const PAGES_ROOT: Root = { id: 'pages', name: 'Pages', dir: 'pages', builtin: true };
+
+/**
+ * 2.1.118 (M64 `ygpbjnpf`, `m64-requires-m39`) — the spec project's current
+ * state as its context gives it: a REAL M39 read core over the project's
+ * directory (its `pages` root on disk), with its projection-status registry,
+ * so the freshness gate is the core's own.
+ */
+function currentOf(projectDir: string) {
+  fs.mkdirSync(path.join(projectDir, 'pages'), { recursive: true });
+  const db = createTestDb();
+  dbs.push(db);
+  const status = new ProjectionStatusRegistry();
+  const discovery = createDiscoveryCore({
+    reader: new RawEntityReader(db, PAGES_ONLY_HOST),
+    db,
+    host: PAGES_ONLY_HOST,
+    serialization: new SerializationEngine(PAGES_ONLY_HOST),
+    roots: [PAGES_ROOT],
+    projectDir,
+    packageVersion: 'test',
+    projectionStatus: status,
+  });
+  const pageSections = currentPageSections({ projectDir, roots: [PAGES_ROOT], projectionStatus: status });
+  return { current: { discovery, pageSections, entityTypes: () => [], entityFileSize: async () => null }, status };
 }
 
 type Outcome = 'ready' | 'needs-activation' | 'failed' | 'building';
@@ -150,13 +220,25 @@ async function world(opts: { specProjects?: string[] } = {}) {
     'spec-q': 'building',
   };
   const composition = [{ id: 'code', projectType: 'codebase' }, ...Object.keys(outcomes).map((id) => ({ id }))];
-  const sources = new Map<string, SpecProjectReadSource & { dir: string; diffCalls: unknown[]; writeCalls: unknown[][] }>();
+  const sources = new Map<
+    string,
+    SpecProjectReadSource & {
+      dir: string;
+      projectDir: string;
+      diffCalls: unknown[];
+      showCalls: unknown[];
+      writeCalls: unknown[][];
+      status: ProjectionStatusRegistry;
+    }
+  >();
   for (const id of Object.keys(outcomes)) {
-    const dir = path.join(tmp(`c4s-${id}-`), '.claude4spec', 'briefs');
+    const projectDir = tmp(`c4s-${id}-`);
+    const dir = path.join(projectDir, '.claude4spec', 'briefs');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'v1-to-v2.md'), briefFile('v1', 'v2', false, `# Brief v1 → v2 of ${id}\n\nWhat to build.\n`));
     fs.writeFileSync(path.join(dir, 'initial-v1.md'), briefFile(null, 'v1', true, `# First brief of ${id}\n`));
-    const { releaseService, diffCalls, roots } = releasesOf();
+    const { releaseService, diffCalls, showCalls, roots } = releasesOf();
+    const { current, status } = currentOf(projectDir);
     const writeCalls: unknown[][] = [];
     // 2.1.103 (M65): the spec project's own two operations the loop calls, recorded.
     const writes = {
@@ -168,7 +250,18 @@ async function world(opts: { specProjects?: string[] } = {}) {
         writeCalls.push(['markBriefImplemented', briefPath]);
       },
     };
-    sources.set(id, { briefs: briefsOver(dir), release: { releaseService, roots }, writes, dir, diffCalls, writeCalls });
+    sources.set(id, {
+      briefs: briefsOver(dir),
+      release: { releaseService, roots },
+      current,
+      writes,
+      dir,
+      projectDir,
+      diffCalls,
+      showCalls,
+      writeCalls,
+      status,
+    });
   }
   const started: string[] = [];
   const activated: string[] = [];
@@ -605,6 +698,204 @@ describe('M64 — spec_project_release_diff (2.1.95)', () => {
   });
 });
 
+// --- spec_project_release_show -------------------------------------------------------
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf-8',
+    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' },
+  });
+}
+
+/**
+ * The spec project `spec-a` as a git repository: `pages/kept.md` and
+ * `pages/gone.md` committed, then — not committed — `gone.md` deleted and
+ * `new.md` saved. The uncommitted state is asserted, so the reads below answer
+ * about files that are on disk and not in any commit.
+ */
+function uncommittedEdits(projectDir: string): void {
+  const pages = path.join(projectDir, 'pages');
+  fs.writeFileSync(path.join(pages, 'kept.md'), '# Kept\n\nCommitted and still here.\n');
+  fs.writeFileSync(path.join(pages, 'gone.md'), '# Gone\n\nCommitted, then deleted.\n');
+  git(projectDir, 'init', '-q', '-b', 'main');
+  git(projectDir, 'add', 'pages');
+  git(projectDir, 'commit', '-q', '-m', 'release state');
+  fs.rmSync(path.join(pages, 'gone.md'));
+  fs.writeFileSync(path.join(pages, 'new.md'), '# New\n\nSaved, never committed.\n');
+  const status = git(projectDir, 'status', '--porcelain', '--untracked-files=all', 'pages').split('\n').filter(Boolean).sort();
+  expect(status).toEqual([' D pages/gone.md', '?? pages/new.md']);
+}
+
+const SHOW_PATHS = ['pages/gone.md', 'pages/kept.md', 'pages/new.md'];
+
+describe('M64 — spec_project_release_show (2.1.118)', () => {
+  it('[ac:m64-agent-show-current-deleted-page] without a release returns `exists: false` for a page deleted and not committed', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    uncommittedEdits(a.projectDir);
+    const res = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: SHOW_PATHS, projection: 'presence' });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    // The current state, not a release: no release meta, and `release_show` was not asked.
+    expect(res.body.release).toBeNull();
+    expect(a.showCalls).toEqual([]);
+    const gone = (res.body.pages as Array<Record<string, unknown>>).find((p) => p.path === 'gone.md');
+    // Still in the last commit, gone from disk: absent from the current state.
+    expect(git(a.projectDir, 'ls-files', 'pages/gone.md').trim()).toBe('pages/gone.md');
+    expect(gone).toEqual({ rootId: 'pages', path: 'gone.md', exists: false });
+    expect(res.body.total).toEqual({ pages: 3 });
+  });
+
+  it('[ac:m64-agent-show-current-uncommitted-page] without a release returns `exists: true` for a page saved and not committed', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    uncommittedEdits(a.projectDir);
+    const res = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: SHOW_PATHS, projection: 'presence' });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    expect(res.body.release).toBeNull();
+    const rows = res.body.pages as Array<Record<string, unknown>>;
+    const fresh = rows.find((p) => p.path === 'new.md')!;
+    // In no commit, on disk: present in the current state, with the size of the file as saved.
+    expect(git(a.projectDir, 'ls-files', 'pages/new.md').trim()).toBe('');
+    expect(fresh.exists).toBe(true);
+    expect(fresh.rootId).toBe('pages');
+    expect(fresh.size).toBe(Buffer.byteLength('# New\n\nSaved, never committed.\n', 'utf8'));
+    expect(Array.isArray(fresh.sections)).toBe(true);
+    expect(rows.find((p) => p.path === 'kept.md')!.exists).toBe(true);
+    // Identification rows of the same state: the saved page is listed, the deleted one is not.
+    const ids = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: SHOW_PATHS });
+    expect(ids.body).toEqual({ release: null, total: { pages: 2 }, pages: [{ path: 'kept.md' }, { path: 'new.md' }] });
+  });
+
+  it('[ac:m64-agent-show-not-declared] for a project that is not declared ends with SPEC_PROJECT_NOT_DECLARED', async () => {
+    const w = await world({ specProjects: ['spec-b'] });
+    w.confirm('spec-a', 'spec-b');
+    for (const args of [{}, { releaseName: 'v2' }]) {
+      const res = await w.call('spec_project_release_show', { specProject: 'spec-a', ...args });
+      expect(res.isError).toBe(true);
+      expect(res.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+      expect(res.body.declaredSpecProjects).toEqual(['spec-b']);
+    }
+    // Refused before any read of the spec project.
+    expect(w.sources.get('spec-a')!.showCalls).toEqual([]);
+  });
+
+  it('[entity:spec-project-release-show] with `releaseName` it is `release_show` in the spec project\'s context, and `truncationHint`-free answers pass as they are', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    const args = { releaseName: 'v2', include: ['pages'] as Array<'pages' | 'entities'>, paths: ['pages/kept.md', 'pages/none.md'], projection: 'presence' as const };
+    const ours = await w.call('spec_project_release_show', { specProject: 'spec-a', ...args });
+    expect(ours.isError, JSON.stringify(ours.body)).toBe(false);
+    const theirs = await releaseShowOperation(a.release, args);
+    expect(ours.body).toEqual(JSON.parse(JSON.stringify(theirs)));
+    expect(ours.body.release.name).toBe('v2');
+    expect(ours.body.pages).toEqual([
+      { rootId: 'pages', path: 'kept.md', exists: true, size: 42, sections: [{ anchor: 'aaaa1111', heading: 'Kept', level: 1, size: 30 }] },
+      { rootId: 'pages', path: 'none.md', exists: false },
+    ]);
+  });
+
+  it('[section:ygpbjnpf] the same filter refusals in both branches, and only the branch without a release refuses with INDEX_STALE', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    for (const releaseName of [undefined, 'v2']) {
+      const bad = await w.call('spec_project_release_show', { specProject: 'spec-a', releaseName, slugs: ['x'] });
+      expect(bad.body.code, String(releaseName)).toBe('CONFLICTING_FILTERS');
+      const root = await w.call('spec_project_release_show', { specProject: 'spec-a', releaseName, paths: ['plans/a.md'] });
+      expect(root.body.code, String(releaseName)).toBe('INVALID_PATHS_FILTER');
+    }
+    fs.writeFileSync(path.join(a.projectDir, 'pages', 'kept.md'), '# Kept\n');
+    a.status.markStale(PROJECTION_IDS.sections);
+    const stale = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], projection: 'presence' });
+    expect(stale.isError).toBe(true);
+    expect(stale.body.code).toBe('INDEX_STALE');
+    const atRelease = await w.call('spec_project_release_show', { specProject: 'spec-a', releaseName: 'v2', include: ['pages'] });
+    expect(atRelease.isError, JSON.stringify(atRelease.body)).toBe(false);
+    expect(atRelease.body.pages).toEqual([{ path: 'kept.md' }]);
+  });
+
+  it('[section:ygpbjnpf] without a release, presence lists every section of a page whose outline exceeds the agent budget, with the sizes `release_show` reports', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    // 400 anchored sections with long headings: their outline rows alone are far over DEFAULT_BUDGET_CHARS.
+    const count = 400;
+    const heading = (i: number) => `Section ${i} ${'h'.repeat(120)}`;
+    const text = Array.from({ length: count }, (_, i) => `<!-- anchor: sec${String(i).padStart(5, '0')} -->\n## ${heading(i)}\n\nBody ${i}.\n`).join('\n');
+    fs.writeFileSync(path.join(a.projectDir, 'pages', 'long.md'), text);
+    const expected = Array.from({ length: count }, (_, i) => ({
+      anchor: `sec${String(i).padStart(5, '0')}`,
+      heading: heading(i),
+      level: 2,
+      // The own body: the blank line under the heading, the text, the blank line before the next anchor.
+      size: Buffer.byteLength(`\nBody ${i}.\n`, 'utf8'),
+    }));
+    expect(JSON.stringify(expected).length).toBeGreaterThan(DEFAULT_BUDGET_CHARS);
+    const res = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: ['pages/long.md'], projection: 'presence' });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    const row = (res.body.pages as Array<Record<string, any>>)[0]!;
+    expect(row.exists).toBe(true);
+    expect(row.size).toBe(Buffer.byteLength(text, 'utf8'));
+    // Every section, none cut by the budget, and the rows `release_show` builds at a release for the same text.
+    expect(row.sections).toHaveLength(count);
+    expect(row.sections).toEqual(expected);
+    expect(row.sections).toEqual(pageStateSections(text));
+  });
+
+  it('[section:ygpbjnpf] without a release, presence lists every section of a page whose frontmatter alone exceeds the agent budget', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    const text = `---\nnotes: "${'n'.repeat(DEFAULT_BUDGET_CHARS + 100)}"\n---\n<!-- anchor: fmbig001 -->\n# First\n\nOne.\n\n## Second\n\nTwo.\n`;
+    fs.writeFileSync(path.join(a.projectDir, 'pages', 'fm.md'), text);
+    // The agent's outline of this page has no room for a section beside its frontmatter.
+    const outline = await a.current.discovery.getPageOutline({ rootId: 'pages', path: 'fm.md' });
+    expect(outline.truncated).toBe(true);
+    expect(outline.sections).toEqual([]);
+    const res = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], paths: ['pages/fm.md'], projection: 'presence' });
+    expect(res.isError, JSON.stringify(res.body)).toBe(false);
+    const row = (res.body.pages as Array<Record<string, any>>)[0]!;
+    expect(row.exists).toBe(true);
+    expect(row.sections).toEqual([
+      { anchor: 'fmbig001', heading: 'First', level: 1, size: Buffer.byteLength('\nOne.\n', 'utf8') },
+      { anchor: null, heading: 'Second', level: 2, size: Buffer.byteLength('\nTwo.\n', 'utf8') },
+    ]);
+    expect(row.sections).toEqual(pageStateSections(text));
+  });
+
+  it('[section:ygpbjnpf] without a release, identification reads no section of a page; presence reads them through the freshness gate', async () => {
+    const w = await world();
+    w.confirm('spec-a');
+    const a = w.sources.get('spec-a')!;
+    fs.writeFileSync(path.join(a.projectDir, 'pages', 'kept.md'), '# Kept\n');
+    const reads: string[] = [];
+    const pageSections = a.current.pageSections;
+    a.current.pageSections = async (rootId, relPath) => {
+      reads.push(`${rootId}/${relPath}`);
+      return pageSections(rootId, relPath);
+    };
+    const ids = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'] });
+    expect(ids.body).toEqual({ release: null, total: { pages: 1 }, pages: [{ path: 'kept.md' }] });
+    expect(reads).toEqual([]);
+    const presence = await w.call('spec_project_release_show', { specProject: 'spec-a', include: ['pages'], projection: 'presence' });
+    expect(presence.isError, JSON.stringify(presence.body)).toBe(false);
+    expect(reads).toEqual(['pages/kept.md']);
+  });
+
+  it('[section:ygpbjnpf] on a confirmed project in state `needs-activation` ends with SPEC_PROJECT_UNAVAILABLE, without activating it', async () => {
+    const w = await world();
+    w.confirm('spec-n');
+    const res = await w.call('spec_project_release_show', { specProject: 'spec-n' });
+    expect(res.body.code).toBe('SPEC_PROJECT_UNAVAILABLE');
+    expect(res.body.status).toBe('needs-activation');
+    expect(w.activated).toEqual([]);
+  });
+});
+
 // --- no activation ------------------------------------------------------------
 
 describe('M64 — the reads of the code project\'s agent have no effects (2.1.95, nom564wa)', () => {
@@ -655,5 +946,105 @@ describe('M65 — the workflow brief-implementation reads and writes the brief p
     w.confirm('spec-a');
     expect(await port.readBrief({ projectId: 'spec-a', path: 'v1-to-v2.md' })).toEqual({ fromRelease: 'v1', toRelease: 'v2', implemented: false });
     expect(await port.readBrief({ projectId: 'spec-a', path: 'initial-v1.md' })).toEqual({ fromRelease: null, toRelease: 'v1', implemented: true });
+  });
+});
+
+/**
+ * 2.1.118 — M65 `yh3s05bw` (`Walidator planu`), `u8q0d4zj` ("Obecność zamiast
+ * delty"): the plan validator of `brief-implementation` checks a unit's `read`
+ * with a presence read of the brief's project (`spec_project_release_show`,
+ * M64) at the brief's `to_release`, or at its current state when the brief has
+ * none — through the real port over the M64 gate, registered for a code
+ * project as its context registers it.
+ */
+describe('M65 — the plan validator reads the brief project by presence (2.1.118, yh3s05bw)', () => {
+  const CODE_DIR = '/tmp/m65-plan-validator-presence';
+  afterEach(() => unregisterBriefImplementationSpec(CODE_DIR));
+
+  async function validator(briefPath: string) {
+    const w = await world();
+    w.confirm('spec-a');
+    registerBriefImplementationSpec(CODE_DIR, specProjectPort(w.deps));
+    const ctx = {
+      projectId: 'code',
+      projectDir: CODE_DIR,
+      repoRoot: CODE_DIR,
+      input: { kind: 'brief', projectId: 'spec-a', path: briefPath },
+    } as unknown as WorkflowStartContext;
+    const validate = (read: unknown[]) =>
+      validateBriefPlan(ctx, {
+        waves: [{ id: 'w1', title: 'Wave', units: [{ id: 'u1', title: 'Unit', goal: 'g', dependsOn: [], read, portions: [{ id: 'p1', scope: 's' }] }] }],
+      });
+    return { w, a: w.sources.get('spec-a')!, validate };
+  }
+
+  it('[ac:ac-walidator-planu-brief-implementation-4] refuses a unit whose read names a page, a section or an entity absent from the brief\'s to_release state', async () => {
+    const { a, validate } = await validator('v1-to-v2.md');
+    // At `v2` the project holds `pages/kept.md` with the section `aaaa1111`, and no entity.
+    expect(await validate([{ kind: 'page', path: 'pages/kept.md', sections: ['#aaaa1111'] }])).toEqual([]);
+    const problems = await validate([
+      { kind: 'page', path: 'pages/nope.md', sections: [] },
+      { kind: 'page', path: 'pages/kept.md', sections: ['zzzz1111'] },
+      { kind: 'entity', type: 'endpoint', slugs: ['ep-kept'] },
+    ]);
+    expect(problems.map((p) => p.path)).toEqual([
+      'result.waves[0].units[0].read[0].path',
+      'result.waves[0].units[0].read[1].sections[0]',
+      'result.waves[0].units[0].read[2].slugs[0]',
+    ]);
+    // Presence reads at the brief's `to_release`, not the release delta.
+    expect(a.diffCalls).toEqual([]);
+    expect(a.showCalls.length).toBeGreaterThan(0);
+    expect(a.showCalls.every((c) => (c as { id: unknown }).id === 'v2')).toBe(true);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-7] refuses a unit whose read names an entity refused by the payload upgrade', async () => {
+    const { a, validate } = await validator('v1-to-v2.md');
+    // At `v2`: `ac-ok` upgrades, `ac-refused` exists but the payload upgrade chain refused it.
+    (a.release.releaseService as unknown as { readReleaseState: unknown }).readReleaseState = async () => ({
+      release: release(2, 'v2'),
+      pages: [],
+      entities: [
+        { type: 'ac', slug: 'ac-ok', name: 'Ok', size: 12 },
+        { type: 'ac', slug: 'ac-refused', name: 'Refused', size: 12, rejected: { fromVersion: 3, toVersion: 2, reason: 'no step down from v3' } },
+      ],
+    });
+    const problems = await validate([{ kind: 'entity', type: 'ac', slugs: ['ac-ok', 'ac-refused'] }]);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.path).toBe('result.waves[0].units[0].read[0].slugs[1]');
+    expect(problems[0]!.message).toMatch(/refused by the payload upgrade \(no step down from v3\)/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-8] a brief with from_release and no to_release does not end with INVALID_DIFF_RANGE', async () => {
+    const { a, validate } = await validator('v1-to-next.md');
+    fs.writeFileSync(path.join(a.dir, 'v1-to-next.md'), briefFile('v1', null, false, '# Brief v1 → next\n'));
+    fs.writeFileSync(path.join(a.projectDir, 'pages', 'kept.md'), '<!-- anchor: keptsec1 -->\n# Kept\n\nOn disk.\n');
+    let problems: unknown;
+    let refusal: unknown = null;
+    try {
+      problems = await validate([{ kind: 'page', path: 'pages/kept.md', sections: ['keptsec1'] }]);
+    } catch (err) {
+      refusal = err;
+    }
+    expect((refusal as { code?: unknown } | null)?.code).not.toBe('INVALID_DIFF_RANGE');
+    expect(refusal).toBeNull();
+    expect(problems).toEqual([]);
+    // No release range is formed: neither the delta nor a release state is read.
+    expect(a.diffCalls).toEqual([]);
+    expect(a.showCalls).toEqual([]);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-9] a brief with no to_release accepts a read of a page saved and not committed', async () => {
+    const { a, validate } = await validator('v1-to-next.md');
+    fs.writeFileSync(path.join(a.dir, 'v1-to-next.md'), briefFile('v1', null, false, '# Brief v1 → next\n'));
+    uncommittedEdits(a.projectDir);
+    // `pages/new.md` is on disk and in no commit.
+    expect(git(a.projectDir, 'ls-files', 'pages/new.md').trim()).toBe('');
+    expect(await validate([{ kind: 'page', path: 'pages/new.md', sections: [] }])).toEqual([]);
+    // The current state, not the last commit: a page deleted and not committed is absent.
+    expect((await validate([{ kind: 'page', path: 'pages/gone.md', sections: [] }])).map((p) => p.path)).toEqual([
+      'result.waves[0].units[0].read[0].path',
+    ]);
+    expect(a.showCalls).toEqual([]);
   });
 });

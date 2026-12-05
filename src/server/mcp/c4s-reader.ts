@@ -504,12 +504,15 @@ export function createC4sReaderServer(deps: C4sReaderDeps): CapturedMcpServer {
       } as Parameters<DiscoveryCore['findReferences']>[0]),
   );
 
+  // ASSUMPTION:dev-0020 — 2.1.118 (rule 17): the description follows the record
+  // (17 rules, `rejectedPayloads`), keeping the rule-16 wording the code already
+  // carried (a block may also end with its list item or block quote).
   const checkConsistency = op(
     'check_consistency',
-    'Run the 16 consistency rules over every reference-validated root and every active type: broken embeds in ONE `brokenReferences` list with `reason` missing | inactive | unknown (rules 1/5/6/12), orphaned entity_tag rows, unreferenced entities, invalid tag references, unanchored headings, broken section refs, broken AC verifies, coverage rules, duplicate anchors (rule 13 — one anchor comment on two headings; the row lists every location), tags no embed consumes (rule 14 — config-flagged), anchor lines inside code blocks (rule 15 — `anchorLinesInCode`) and code blocks nothing closes (rule 16 — `unclosedCodeBlocks`: a fence or multi-line HTML comment open to the end of the page, or ended only by the list item or block quote it was opened in; only the text up to that end is hidden, text after the container is still read); 15 and 16 are informational. Filter with `severity` ("error" | "warning"), `rule` (number or name) or `limit` (a per-section cap) — `summary` always carries the FULL counts, so a filtered report still says what it hid. This is also the right home for disk-versus-index drift; that is not a mode of a page-listing tool.',
+    'Run the 17 consistency rules over every reference-validated root and every active type: broken embeds in ONE `brokenReferences` list with `reason` missing | inactive | unknown (rules 1/5/6/12), orphaned entity_tag rows, unreferenced entities, invalid tag references, unanchored headings, broken section refs, broken AC verifies, coverage rules, duplicate anchors (rule 13 — one anchor comment on two headings; the row lists every location), tags no embed consumes (rule 14 — config-flagged), anchor lines inside code blocks (rule 15 — `anchorLinesInCode`), code blocks nothing closes (rule 16 — `unclosedCodeBlocks`: a fence or multi-line HTML comment open to the end of the page, or ended only by the list item or block quote it was opened in; only the text up to that end is hidden, text after the container is still read) and entity files whose payload upgrade step refused (rule 17 — `rejectedPayloads`: type, slug, path, from/to version, reason; current state on disk only, a warning); 15 and 16 are informational. Filter with `severity` ("error" | "warning"), `rule` (number or name) or `limit` (a per-section cap) — `summary` always carries the FULL counts, so a filtered report still says what it hid. This is also the right home for disk-versus-index drift; that is not a mode of a page-listing tool.',
     {
       severity: z.enum(['error', 'warning']).optional().describe('Keep only rows of this severity'),
-      rule: z.union([z.string(), z.number()]).optional().describe('Rule number or name, 1 to 16'),
+      rule: z.union([z.string(), z.number()]).optional().describe('Rule number or name, 1 to 17'),
       limit: z.number().int().positive().optional().describe('Per-section cap; summary still counts everything'),
     },
     (discovery, args) =>

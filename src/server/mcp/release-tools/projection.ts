@@ -34,7 +34,13 @@ import type {
   MCPSectionMapRow,
   MCPSpecSnapshot,
   ProjectionOpts,
+  ReleasePresence,
+  ReleasePresenceEntity,
+  ReleasePresencePage,
+  CurrentStatePresence,
+  CurrentStateSnapshot,
 } from './types.js';
+import { canonicalPageRelPath, type ReleaseStateRead } from '../../services/release-read.js';
 
 type RawEntityOp = RawDeltaEntityChange['op'];
 type RawPageOp = FileDiff['op'];
@@ -533,7 +539,8 @@ function sliceToJsonLength(text: string, max: number): string {
 
 /** Strip a heavy entity delta to its light identifier form (`summaryOnly: true`). */
 function toEntityLight(e: MCPEntityDelta): MCPEntityDeltaLight {
-  return { type: e.type, slug: e.slug, name: e.name, op: e.op };
+  // 2.1.118 — `rejected` travels in the light row too: same shape, same condition.
+  return { type: e.type, slug: e.slug, name: e.name, op: e.op, ...(e.rejected ? { rejected: e.rejected } : {}) };
 }
 
 /**
@@ -603,6 +610,9 @@ function projectEntities(
       op,
       ...(before !== undefined ? { before } : {}),
       ...(after !== undefined ? { after } : {}),
+      // 2.1.118 (M17 `87eua06x`) — a refused upgrade is a row with its marker,
+      // never a missing row; the refused side's snapshot is the file's shape.
+      ...(e.rejected ? { rejected: e.rejected } : {}),
     });
   }
   return out;
@@ -752,19 +762,173 @@ export function projectSpecSnapshot(
   opts: ProjectionOpts,
   pagination?: { limit?: number; offset?: number },
 ): MCPSpecSnapshot {
+  const entities = raw.entities
+    .filter((e) => e.op !== 'delete')
+    .map((e) => ({ type: e.type, slug: e.slug, name: extractEntityName(e.data as EntitySnapshot, e.slug) }));
+  const pages = raw.pages.filter((p) => p.op !== 'delete').map((p) => ({ path: p.path }));
+  return windowedReleaseShow(releaseMeta(raw.release), opts, pagination, entities, pages);
+}
+
+/**
+ * 2.1.118 — `release_show`'s identification rows from one state read
+ * (`ReleaseService.readReleaseState`): entity `{ type, slug, name, rejected? }`
+ * — the marker IFF the upgrade chain refused a step for its file, the row never
+ * skipped — and page `{ path }`. Filters already narrowed the read; they are
+ * applied here too, so the projection answers the same for any state it is
+ * handed.
+ */
+export function projectReleaseShow(
+  state: ReleaseStateRead,
+  opts: ProjectionOpts,
+  pagination?: { limit?: number; offset?: number },
+): MCPSpecSnapshot {
+  const { entities, pages } = identificationRows(state, opts);
+  return windowedReleaseShow(releaseMeta(state.release), opts, pagination, entities, pages);
+}
+
+/** The identification rows of one state read (`projectReleaseShow`), before the window. */
+function identificationRows(state: Omit<ReleaseStateRead, 'release'>, opts: ProjectionOpts) {
+  // A file that exists but does not parse (no `name` / no `sections`) has no
+  // identification row — only the presence projection answers it.
+  const entities = state.entities
+    .filter((e): e is typeof e & { name: string } => e.name !== undefined && keepsEntity(e, opts))
+    .map((e) => ({ type: e.type, slug: e.slug, name: e.name, ...(e.rejected ? { rejected: e.rejected } : {}) }));
+  const pages = state.pages.filter((p) => p.sections !== undefined && keepsPage(p, opts)).map((p) => ({ path: p.path }));
+  return { entities, pages };
+}
+
+/**
+ * 2.1.118 (dto `release-presence`) — `release_show` with `projection:
+ * "presence"`: per page `{ rootId, path, exists, size, sections }`, per entity
+ * `{ type, slug, exists, size, rejected? }`, no content and no payload. Each
+ * item the `paths` / `slugs` filter names but the release does not hold is a
+ * row `exists: false` (no `size`, no `sections`), counted in `total` and placed
+ * in the sort order like any other row.
+ */
+export function projectReleasePresence(
+  state: ReleaseStateRead,
+  opts: ProjectionOpts,
+  pagination?: { limit?: number; offset?: number },
+): ReleasePresence {
+  const { entities, pages } = presenceRows(state, opts);
+  return windowedReleaseShow(releaseMeta(state.release), opts, pagination, entities, pages);
+}
+
+/**
+ * 2.1.118 (M64 `ygpbjnpf`, spec-operation `spec-project-release-show`) — the
+ * same two projections over a CURRENT state (the spec project's files on disk,
+ * read by its M39 read core): `release: null`, the rows of the same shape in
+ * either projection, the same filters, window and budget.
+ */
+export function projectCurrentStateShow(
+  state: Omit<ReleaseStateRead, 'release'>,
+  opts: ProjectionOpts,
+  pagination?: { limit?: number; offset?: number },
+): CurrentStateSnapshot {
+  const { entities, pages } = identificationRows(state, opts);
+  return windowedReleaseShow(null, opts, pagination, entities, pages);
+}
+
+export function projectCurrentStatePresence(
+  state: Omit<ReleaseStateRead, 'release'>,
+  opts: ProjectionOpts,
+  pagination?: { limit?: number; offset?: number },
+): CurrentStatePresence {
+  const { entities, pages } = presenceRows(state, opts);
+  return windowedReleaseShow(null, opts, pagination, entities, pages);
+}
+
+/** The presence rows of one state read (`projectReleasePresence`), before the window. */
+function presenceRows(
+  state: Omit<ReleaseStateRead, 'release'>,
+  opts: ProjectionOpts,
+): { entities: ReleasePresenceEntity[]; pages: ReleasePresencePage[] } {
+  const entities: ReleasePresenceEntity[] = state.entities
+    .filter((e) => keepsEntity(e, opts))
+    .map((e) => ({ type: e.type, slug: e.slug, exists: true, size: e.size, ...(e.rejected ? { rejected: e.rejected } : {}) }));
+  const onlyType = opts.entityTypes?.length === 1 ? opts.entityTypes[0]! : undefined;
+  if (opts.slugs && onlyType !== undefined) {
+    const present = new Set(entities.map((e) => e.slug));
+    for (const slug of new Set(opts.slugs)) {
+      if (!present.has(slug)) entities.push({ type: onlyType, slug, exists: false });
+    }
+    entities.sort((a, b) => a.type.localeCompare(b.type) || a.slug.localeCompare(b.slug));
+  }
+  const pages: ReleasePresencePage[] = state.pages
+    .filter((p) => keepsPage(p, opts))
+    .map((p) => ({
+      rootId: p.rootId,
+      path: p.path,
+      exists: true,
+      size: p.size,
+      // A page that does not parse exists, with its size and no section map.
+      ...(p.sections ? { sections: p.sections.map((s) => ({ ...s })) } : {}),
+    }));
+  if (opts.paths) {
+    const present = new Set(pages.map((p) => `${p.rootId}/${p.path}`));
+    for (const key of new Set(opts.paths.map(canonicalPageKey))) {
+      if (present.has(key)) continue;
+      present.add(key);
+      const slash = key.indexOf('/');
+      pages.push({ rootId: key.slice(0, slash), path: key.slice(slash + 1), exists: false });
+    }
+    pages.sort((a, b) => a.path.localeCompare(b.path) || a.rootId.localeCompare(b.rootId));
+  }
+  return { entities, pages };
+}
+
+function keepsEntity(e: { type: string; slug: string }, opts: ProjectionOpts): boolean {
+  if (opts.entityTypes && !opts.entityTypes.includes(e.type as EntityTypeFilter)) return false;
+  return !opts.slugs || opts.slugs.includes(e.slug);
+}
+
+function keepsPage(p: { rootId: string; path: string }, opts: ProjectionOpts): boolean {
+  return !opts.paths || opts.paths.some((key) => canonicalPageKey(key) === `${p.rootId}/${p.path}`);
+}
+
+/**
+ * 2.1.118 — a `paths` element in the spelling the read uses
+ * (`canonicalPageRelPath`): `pages/./a.md` names the page `pages/a.md`, as it
+ * does in the pathspec the read was narrowed by. A key whose path leaves its
+ * root stays as given (it names no page).
+ * ASSUMPTION:dev-0024 — a non-canonical `paths` element matches its canonical page.
+ */
+function canonicalPageKey(key: string): string {
+  const slash = key.indexOf('/');
+  if (slash <= 0) return key;
+  const relPath = canonicalPageRelPath(key.slice(slash + 1));
+  return relPath === null ? key : `${key.slice(0, slash)}/${relPath}`;
+}
+
+function releaseMeta(release: SpecSnapshot['release']): MCPSpecSnapshot['release'] {
+  return {
+    id: release.id,
+    name: release.name,
+    description: release.description,
+    created_by: release.createdBy,
+    created_at: release.createdAt,
+    // 2.1.49 (mcp-tool `release-tools-release-show`): the accepted shadow,
+    // `null` for a release that did not accept one.
+    accepted_shadow: release.acceptedShadow ?? null,
+  };
+}
+
+/**
+ * The envelope of every `release_show` projection: `release`, `total` after
+ * the filters and before the window, each included list windowed by the same
+ * `limit` / `offset`, and `truncationHint` when the budget cut a window short.
+ */
+function windowedReleaseShow<R, E, P>(
+  release: R,
+  opts: ProjectionOpts,
+  pagination: { limit?: number; offset?: number } | undefined,
+  entities: readonly E[],
+  pages: readonly P[],
+): { release: R; total: { entities?: number; pages?: number }; entities?: E[]; pages?: P[]; truncationHint?: string } {
   const limit = pagination?.limit ?? DEFAULT_PAGE_LIMIT;
   const offset = pagination?.offset ?? 0;
-  const out: MCPSpecSnapshot = {
-    release: {
-      id: raw.release.id,
-      name: raw.release.name,
-      description: raw.release.description,
-      created_by: raw.release.createdBy,
-      created_at: raw.release.createdAt,
-      // 2.1.49 (mcp-tool `release-tools-release-show`): the accepted shadow,
-      // `null` for a release that did not accept one.
-      accepted_shadow: raw.release.acceptedShadow ?? null,
-    },
+  const out: { release: R; total: { entities?: number; pages?: number }; entities?: E[]; pages?: P[]; truncationHint?: string } = {
+    release,
     total: {},
   };
   /*
@@ -773,9 +937,9 @@ export function projectSpecSnapshot(
    *
    * 0.2.40 — and the response BUDGET applies on top, spent across both lists in
    * order, exactly as in `projectReleaseDiff`. Degradation here can only ever be
-   * a narrower window: a row is already nothing but identity, so there is no
-   * heavy half to shed and no per-row marker that would mean anything. What the
-   * caller needs is the cursor, which is what `truncationHint` carries.
+   * a narrower window: a row carries no content, so there is no heavy half to
+   * shed and no per-row marker that would mean anything. What the caller needs
+   * is the cursor, which is what `truncationHint` carries.
    */
   const hints: string[] = [];
   let spent = 0;
@@ -795,19 +959,11 @@ export function projectSpecSnapshot(
   };
 
   if (opts.include.includes('entities')) {
-    const entities = raw.entities
-      .filter((e) => e.op !== 'delete')
-      .filter((e) => !opts.entityTypes || opts.entityTypes.includes(e.type as EntityTypeFilter))
-      .map((e) => ({
-        type: e.type,
-        slug: e.slug,
-        name: extractEntityName(e.data as EntitySnapshot, e.slug),
-      }));
-    out.total.entities = entities.length;
-    out.entities = windowOf(entities, 'entities');
+    const kept = entities.filter((e) => !opts.entityTypes || opts.entityTypes.includes((e as { type: string }).type));
+    out.total.entities = kept.length;
+    out.entities = windowOf(kept, 'entities');
   }
   if (opts.include.includes('pages')) {
-    const pages = raw.pages.filter((p) => p.op !== 'delete').map((p) => ({ path: p.path }));
     out.total.pages = pages.length;
     out.pages = windowOf(pages, 'pages');
   }

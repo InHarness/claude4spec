@@ -32,6 +32,8 @@ interface FakeSpec extends BriefImplementationSpec {
   marked: number;
   failPatchAt: number | null;
   notConfirmed: boolean;
+  /** The `toRelease` each plan read was asked at. */
+  readAt: Array<string | null>;
 }
 
 function fakeSpec(): FakeSpec {
@@ -40,17 +42,25 @@ function fakeSpec(): FakeSpec {
     marked: 0,
     failPatchAt: null,
     notConfirmed: false,
+    readAt: [],
     readBrief: async () => {
       if (spec.notConfirmed) throw Object.assign(new Error('spec project not confirmed'), { code: SPEC_PROJECT_NOT_CONFIRMED });
       return { fromRelease: '2.1.114', toRelease: '2.1.115', implemented: false };
     },
-    planReads: () => ({
-      page: async (key) =>
-        key === 'pages/modules/m65.md'
-          ? { sections: [{ anchor: 'aaaaaaaa', size: 100 }, { anchor: 'bbbbbbbb', size: PACKET_KB * 1024 * 3 }] }
-          : null,
-      entities: async (_type, slugs) => new Map(slugs.filter((s) => s !== 'missing').map((s) => [s, 10])),
-    }),
+    planReads: (ref) => {
+      spec.readAt.push(ref.toRelease);
+      return {
+        page: async (key) =>
+          key === 'pages/modules/m65.md'
+            ? { sections: [{ anchor: 'aaaaaaaa', size: 100 }, { anchor: 'bbbbbbbb', size: PACKET_KB * 1024 * 3 }] }
+            : null,
+        // `refused` exists, but its payload upgrade was refused (the presence row's `rejected`).
+        entities: async (_type, slugs) =>
+          new Map<string, number | { rejected: string }>(
+            slugs.filter((s) => s !== 'missing').map((s) => [s, s === 'refused' ? { rejected: 'no upgrade step from v3' } : 10]),
+          ),
+      };
+    },
     createPatch: async (_ref, input) => {
       if (spec.failPatchAt !== null && spec.patches.length === spec.failPatchAt) throw new Error('spec project unavailable');
       spec.patches.push(input);
@@ -216,17 +226,43 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     if (!v.ok) expect(v.problems.some((x) => x.message.includes('at least one portion'))).toBe(true);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-4] a read outside the brief project is refused', async () => {
+  it('[ac:ac-walidator-planu-brief-implementation-4] a unit whose read names a page, a section or an entity absent from the brief\'s to_release state is refused', async () => {
     const v = await validateWorkflowResult(
       BRIEF_IMPLEMENTATION_WORKFLOW,
       role('planner'),
-      plan({ read: [{ kind: 'page', path: 'pages/nope.md', sections: [] }, { kind: 'entity', type: 'ac', slugs: ['missing'] }] }),
+      plan({
+        read: [
+          { kind: 'page', path: 'pages/nope.md', sections: [] },
+          { kind: 'page', path: 'pages/modules/m65.md', sections: ['#zzzzzzzz'] },
+          { kind: 'entity', type: 'ac', slugs: ['missing'] },
+        ],
+      }),
+      ctx,
+    );
+    // The reads are made at the brief's `to_release`.
+    expect(spec.readAt).toEqual(['2.1.115']);
+    expect(v.ok).toBe(false);
+    if (!v.ok) {
+      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[0].path')).toBe(true);
+      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[1].sections[0]')).toBe(true);
+      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[2].slugs[0]')).toBe(true);
+    }
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-7] a unit whose read names an entity refused by the payload upgrade is refused', async () => {
+    const v = await validateWorkflowResult(
+      BRIEF_IMPLEMENTATION_WORKFLOW,
+      role('planner'),
+      plan({ read: [{ kind: 'entity', type: 'ac', slugs: ['ac-one', 'refused'] }] }),
       ctx,
     );
     expect(v.ok).toBe(false);
     if (!v.ok) {
-      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[0].path')).toBe(true);
-      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[1].slugs[0]')).toBe(true);
+      const refused = v.problems.filter((x) => x.path === 'result.waves[0].units[0].read[0].slugs[1]');
+      expect(refused).toHaveLength(1);
+      expect(refused[0]!.message).toMatch(/refused by the payload upgrade/);
+      // The entity that exists and was not refused is no problem.
+      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[0].slugs[0]')).toBe(false);
     }
   });
 

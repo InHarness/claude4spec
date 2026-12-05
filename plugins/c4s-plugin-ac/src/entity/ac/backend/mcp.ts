@@ -23,7 +23,12 @@ import type { AcMountContext } from '../../../host-kit/host-types.js';
  */
 export type AcToolsDeps = AcMountContext;
 
-export function createAcToolsServer(deps: AcToolsDeps): McpServerFactory {
+export function createAcToolsServer(
+  deps: AcToolsDeps,
+  // 2.1.118 — the envelope's `backend.service` instance when the host mounted
+  // one; a direct caller (a test, a script) still gets its own.
+  analysisService: AcAnalysisService = new AcAnalysisService(deps),
+): McpServerFactory {
   const ok = (payload: unknown) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
   });
@@ -38,7 +43,6 @@ export function createAcToolsServer(deps: AcToolsDeps): McpServerFactory {
 
   // The service takes the SAME context, not a re-packed subset — there is
   // nothing left to narrow, and re-listing the fields is how the two drift.
-  const analysisService = new AcAnalysisService(deps);
 
   const analyzeAcAgainstEntities = mcpTool(
     'analyze_ac_against_entities',

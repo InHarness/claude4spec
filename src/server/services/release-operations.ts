@@ -15,19 +15,22 @@
  */
 
 import { DomainError } from './tags.js';
-import { splitPageKey, type ReleaseService, type SnapshotScope } from './release.js';
+import { splitPageKey, type ReleaseReadScope, type ReleaseService } from './release.js';
 import { CURRENT_RELEASE_NAME, type Release } from '../../shared/entities.js';
 import type { Root } from '../../shared/types.js';
 import {
   DEFAULT_PAGE_LIMIT,
   projectReleaseDiff,
-  projectSpecSnapshot,
+  projectReleasePresence,
+  projectReleaseShow,
 } from '../mcp/release-tools/projection.js';
 import type {
   EntityTypeFilter,
   IncludeFilter,
   MCPReleaseDiff,
   MCPSpecSnapshot,
+  ReleasePresence,
+  ReleaseShowProjection,
 } from '../mcp/release-tools/types.js';
 
 export interface ReleaseOperationDeps {
@@ -60,6 +63,12 @@ export interface ReleaseShowParams {
   releaseName: string;
   include?: IncludeFilter[];
   entityTypes?: EntityTypeFilter[];
+  /** 2.1.118 — full page keys `<rootId>/<relPath>`; same rules as in `release_diff`. */
+  paths?: string[];
+  /** 2.1.118 — bare slugs of the ONE type in `entityTypes`; same rules as in `release_diff`. */
+  slugs?: string[];
+  /** 2.1.118 — `presence` answers presence rows (`ReleasePresence`) instead of identification. */
+  projection?: ReleaseShowProjection;
   limit?: number;
   offset?: number;
 }
@@ -88,17 +97,80 @@ export function releaseListOperation(
   return { releases: all.slice(offset, offset + limit), total: all.length };
 }
 
+/**
+ * `release_show`, step by step (2.1.118, spec-operation `release-show`):
+ *   1. validation — the SAME filter rules and refusals as `release_diff`
+ *      (`validateDiffFilters`: every single-filter refusal — `include`,
+ *      `entityTypes`, `slugs`, `paths` — before any `CONFLICTING_FILTERS`),
+ *      then the window;
+ *   2. the name resolves to its release (`RELEASE_NOT_FOUND` for a literal);
+ *   3. the read — ONE pass at the end of the release's reign over the same
+ *      pathspecs as `release_diff`: `paths`, `entityTypes`, `slugs` and the
+ *      dimensions of `include` narrow what is READ (`readReleaseState`);
+ *   4. the projection — identification (default) or presence; entity rows carry
+ *      `rejected` in both; then `total`, the window and the budget.
+ * An item a filter names but the release does not hold is no error: no row in
+ * identification, a row `exists: false` in presence.
+ */
+export async function releaseShowOperation(
+  deps: ReleaseOperationDeps,
+  params: ReleaseShowParams & { projection: ReleaseShowProjection },
+): Promise<ReleasePresence>;
+export async function releaseShowOperation(
+  deps: ReleaseOperationDeps,
+  params: ReleaseShowParams & { projection?: undefined },
+): Promise<MCPSpecSnapshot>;
 export async function releaseShowOperation(
   deps: ReleaseOperationDeps,
   params: ReleaseShowParams,
-): Promise<MCPSpecSnapshot> {
-  validateFilters(params.include, params.entityTypes);
-  const { limit, offset } = resolvePagination(params.limit, params.offset);
-  const include = params.include ?? DEFAULT_INCLUDE;
+): Promise<MCPSpecSnapshot | ReleasePresence>;
+export async function releaseShowOperation(
+  deps: ReleaseOperationDeps,
+  params: ReleaseShowParams,
+): Promise<MCPSpecSnapshot | ReleasePresence> {
+  const { projection } = params;
+  const { opts, limit, offset } = validateReleaseShowParams(deps, params);
+  const { include, entityTypes, slugs, paths } = opts;
+  const includeEntities = include.includes('entities');
+  const includePages = include.includes('pages');
+  const scope: ReleaseReadScope = {
+    paths,
+    entityTypes,
+    slugs,
+    ...(includeEntities ? {} : { includeEntities: false }),
+    ...(includePages ? {} : { includePages: false }),
+  };
   // 2.1.111: the release's content comes from git (end of its reign);
   // RELEASE_CONTENT_UNAVAILABLE when its marker is in no ref's history.
-  const raw = await deps.releaseService.getReleaseSnapshot(deps.releaseService.resolveReleaseId(params.releaseName));
-  return projectSpecSnapshot(raw, { include, entityTypes: params.entityTypes }, { limit, offset });
+  const state = await deps.releaseService.readReleaseState(deps.releaseService.resolveReleaseId(params.releaseName), scope);
+  return projection === 'presence'
+    ? projectReleasePresence(state, opts, { limit, offset })
+    : projectReleaseShow(state, opts, { limit, offset });
+}
+
+/**
+ * Step 1 of `release_show` — the filter refusals, the window and the
+ * projection — as ONE function, so a read of the same filters over another
+ * state (2.1.118, `spec_project_release_show` without a release: the current
+ * state of a spec project, M64 `ygpbjnpf`) refuses exactly what `release_show`
+ * refuses, in the same order.
+ */
+export function validateReleaseShowParams(
+  deps: Pick<ReleaseOperationDeps, 'roots'>,
+  params: Omit<ReleaseShowParams, 'releaseName'>,
+): {
+  opts: { include: IncludeFilter[]; entityTypes?: EntityTypeFilter[]; slugs?: string[]; paths?: string[] };
+  limit: number;
+  offset: number;
+} {
+  const { entityTypes, slugs, paths, projection } = params;
+  validateDiffFilters({ include: params.include, entityTypes, slugs, paths }, deps.roots(), false);
+  const { limit, offset } = resolvePagination(params.limit, params.offset);
+  if (projection !== undefined && projection !== 'presence') {
+    throw new DomainError('VALIDATION', `projection: unknown value '${String(projection)}' — expected presence, or omit it`);
+  }
+  const include = params.include ?? DEFAULT_INCLUDE;
+  return { opts: { include, entityTypes, slugs, paths }, limit, offset };
 }
 
 /**
@@ -108,7 +180,10 @@ export async function releaseShowOperation(
  *      the combinations, then the literals of both sides;
  *   2. literals — `initial` / `null` on the left, `current` on the right,
  *      otherwise a release; `from === to` is an empty diff;
- *   3. the delta — `getUnreleasedDiff` for `current`, `getReleaseDiff` otherwise;
+ *   3. the read — ONE pass (`readReleaseDiff`, 2.1.118 M17 `87eua06x`): every
+ *      filter becomes a pathspec, so only the files the filters name are read,
+ *      each at most once per side, and the delta and both side states come from
+ *      that pass; a refused upgrade comes back as a row with `rejected`;
  *   4–7. projection, `slugs` narrowing before `total`, windows, budget + hint
  *      (all inside `projectReleaseDiff`).
  */
@@ -138,26 +213,22 @@ export async function releaseDiffOperation(
   const isCurrent = to === CURRENT_RELEASE_NAME;
   const toId = isCurrent ? null : deps.releaseService.resolveReleaseId(to);
   const fromId = from === null ? null : deps.releaseService.resolveReleaseId(from);
-  // A pages-only diff leaves the entity root out of the delta: no entity file
-  // is listed or read.
+  // 2.1.118 (M17 `y6gh55n5`): the filters narrow what is READ. A dimension
+  // outside `include` brings no root into the read; `entityTypes` / `slugs`
+  // narrow the entity root to those types' directories / those entities' files.
   const includeEntities = include.includes('entities');
-  const scopeOpts = { roots, paths, ...(includeEntities ? {} : { includeEntities: false }) };
-  const raw = toId === null
-    ? await deps.releaseService.getUnreleasedDiff(fromId, scopeOpts)
-    : await deps.releaseService.getReleaseDiff(fromId, toId, scopeOpts);
-  // 2.1.111: both sides' states from git — the working tree for `current`.
-  // The projection reads the snapshot rows of the delta's own entities and
-  // pages only, so only those are read — not every file of the specification.
-  const scope: SnapshotScope = {
-    entities: new Set(
-      includeEntities ? raw.entities.filter((e) => e.op !== 'noop').map((e) => `${e.type}|${e.slug}`) : [],
-    ),
-    pages: new Set(include.includes('pages') ? raw.pages.filter((pg) => pg.op !== 'noop').map((pg) => pg.path) : []),
+  const includePages = include.includes('pages');
+  const scope: ReleaseReadScope = {
+    roots,
+    paths,
+    entityTypes,
+    slugs,
+    ...(includeEntities ? {} : { includeEntities: false }),
+    ...(includePages ? {} : { includePages: false }),
   };
-  const toSnap = toId === null
-    ? await deps.releaseService.getWorkingTreeSnapshot(scope)
-    : await deps.releaseService.getReleaseSnapshot(toId, scope);
-  const fromSnap = fromId === null ? null : await deps.releaseService.getReleaseSnapshot(fromId, scope);
+  // One pass: the delta and both sides' states (the working tree for
+  // `current`) — no second read of either state.
+  const { raw, fromSnap, toSnap } = await deps.releaseService.readReleaseDiff(fromId, toId, scope);
 
   return projectReleaseDiff(raw, fromSnap, toSnap, { include, entityTypes, slugs }, {
     summaryOnly,
@@ -240,18 +311,6 @@ export function resolveSectionWindow(
   return { ...(o !== undefined ? { sectionOffset: o } : {}), ...(l !== undefined ? { sectionLimit: l } : {}) };
 }
 
-function validateFilters(include: IncludeFilter[] | undefined, entityTypes: EntityTypeFilter[] | undefined): void {
-  if (include !== undefined && include.length === 0) {
-    throw new DomainError('INVALID_INCLUDE_FILTER', 'include must not be an empty array');
-  }
-  if (entityTypes !== undefined && entityTypes.length === 0) {
-    throw new DomainError('INVALID_ENTITY_TYPES_FILTER', 'entityTypes must not be an empty array');
-  }
-  if (entityTypes !== undefined && !(include ?? DEFAULT_INCLUDE).includes('entities')) {
-    throw new DomainError('CONFLICTING_FILTERS', "entityTypes filter requires 'entities' in include");
-  }
-}
-
 interface DiffFilters {
   include?: IncludeFilter[];
   entityTypes?: EntityTypeFilter[];
@@ -276,7 +335,10 @@ export function refuseNonPageRoots(roots: readonly string[], pageRootIds: readon
 }
 
 /**
- * `release_diff`'s filter validation. 2.1.11 order: EVERY single-filter refusal
+ * The filter validation of `release_diff` — and, 2.1.118 (M17 `eg8ik5jc`,
+ * `0l9ybcaf`), of `release_show`, which takes the same `include` /
+ * `entityTypes` / `slugs` / `paths` with the same rules and refusals (it has no
+ * `roots` and no section window). 2.1.11 order: EVERY single-filter refusal
  * (`INVALID_*_FILTER`, root and path checks included) before ANY combination
  * refusal (`CONFLICTING_FILTERS`) — a caller told its filters conflict fixes the
  * combination and then trips over the filter that was malformed all along.

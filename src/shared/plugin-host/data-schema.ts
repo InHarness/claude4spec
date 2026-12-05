@@ -203,8 +203,10 @@ export interface ScalarNode extends FieldFlags {
    *
    * DECLARING OR NARROWING one over existing longer values is a breaking change
    * and must go through a `payloadUpgrades` step that either truncates
-   * explicitly or refuses and names the offending slugs. Never silently, and
-   * never as a validation error on some later unrelated write.
+   * explicitly or refuses — and the refused entities are reported by the
+   * consistency report (2.1.118, M13 `6zdii8o9`: `check_consistency` rule 17,
+   * `rejectedPayloads`). Never silently, and never as a validation error on some
+   * later unrelated write.
    */
   maxLength?: number;
   /**

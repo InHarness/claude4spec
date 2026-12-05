@@ -2874,19 +2874,45 @@ export function registerCoreOperations(): void {
   };
 
   releaseOp('release_list', 'Releases newest-first, paginated. Answers `{ releases, total }` where `total` precedes limit/offset.', 'read', { ...paging }, ['none'], ['INVALID_PAGINATION']);
+  /**
+   * 2.1.118 (`zachowanie`): `release_show` takes `paths` and `slugs` with the
+   * same rules, refusals and pathspec translation as `release_diff` — the
+   * filters narrow what is READ — and a `projection: "presence"` that answers
+   * existence and sizes without content, a filter item absent in the release
+   * being a row `exists: false`. Entity rows of either projection carry
+   * `rejected` when the payload upgrade refuses a step. The read may be cached,
+   * keyed by the resolved SHA of the reign's end, never by the release name.
+   */
   releaseOp(
     'release_show',
-    'One release by name (2.1.11: the only input identifier; a literal `current` / `initial` / `null` is RELEASE_NOT_FOUND): its identification surface (entity slugs and page paths present at the release), windowed per dimension.',
+    'One release by name (2.1.11: the only input identifier; a literal `current` / `initial` / `null` is RELEASE_NOT_FOUND): its identification surface (entity slugs and page paths present at the release), windowed per dimension. The state is read from git at the end of the release\'s reign; a cache, if any, is keyed by the resolved SHA, so after a commit the latest release answers with the new HEAD. `paths` and `slugs` follow the same rules as in `release_diff`: the filters narrow what is read, not only the answer, and an item they name but the release does not hold is not an error. With `projection: "presence"` the rows are presence rows — a page with its size and section map, an entity with its size, no content and no payload — and a filter item absent in the release comes back `exists: false`. An entity whose payload upgrade is refused keeps its row, marked `rejected: { fromVersion, toVersion, reason }`, in either projection.',
     'read',
     {
       releaseName: z.string(),
       include: z.array(z.enum(['pages', 'entities'])).optional(),
       entityTypes: z.array(z.string()).optional(),
+      paths: z
+        .array(z.string())
+        .optional()
+        .describe("2.1.118 — single pages by FULL key `<rootId>/<relPath>`; requires 'pages' in `include`; narrows what is read, not only the response."),
+      slugs: z
+        .array(z.string())
+        .optional()
+        .describe('2.1.118 — bare slugs of the ONE type in `entityTypes`; narrows what is read, not only the response.'),
+      projection: z.enum(['presence']).optional().describe('2.1.118 — `presence`: existence and sizes instead of identification, no content.'),
       limit: z.number().optional(),
       offset: z.number().optional(),
     },
     ['none'],
-    ['INVALID_INCLUDE_FILTER', 'INVALID_ENTITY_TYPES_FILTER', 'CONFLICTING_FILTERS', 'INVALID_PAGINATION'],
+    [
+      'INVALID_INCLUDE_FILTER',
+      'INVALID_ENTITY_TYPES_FILTER',
+      'CONFLICTING_FILTERS',
+      'INVALID_PAGINATION',
+      'RELEASE_CONTENT_UNAVAILABLE',
+      'INVALID_PATHS_FILTER',
+      'INVALID_SLUGS_FILTER',
+    ],
   );
   /**
    * 0.2.86 — the row names the parameters the renderings actually take and the
@@ -2899,10 +2925,16 @@ export function registerCoreOperations(): void {
    * 2.1.5: the sections of ONE page are addressed positionally by the section
    * window `sectionOffset` / `sectionLimit`, not by anchor — legal only with
    * exactly one element in `paths`, otherwise refused.
+   * 2.1.118 (`zachowanie`): the filters narrow what is READ, not only the answer
+   * (they become the git pathspecs), each file in scope is read, parsed and
+   * migrated at most once per side of the window, and an entity whose payload
+   * upgrade is refused comes back as a row marked `rejected`, never skipped.
+   * `RELEASE_CONTENT_UNAVAILABLE` (a side whose release marker is in no ref's
+   * history) is one of the record's codes.
    */
   releaseOp(
     'release_diff',
-    'What changed between two releases — or, with `toReleaseName: "current"`, between a release and the live not-yet-released state — per entity type and page root; a page entry carries `rootId` next to `path`. `paths` narrows the pages to single pages by full key `<rootId>/<relPath>`; with exactly one path, the sections of that page are addressed positionally by the section window `sectionOffset` / `sectionLimit`, not by anchor (a window without exactly one path is refused). The light map (`summaryOnly`) carries `sections` and `size` per page. An item cut by the response budget comes back `truncated: true` (an entity without `before`/`after`, a section with `content` cut as text) and the envelope carries `truncationHint`.',
+    'What changed between two releases — or, with `toReleaseName: "current"`, between a release and the uncommitted working tree — per entity type and page root; a page entry carries `rootId` next to `path`. The filters narrow what is read, not only the answer: they become the git pathspecs, and each file in that scope is read, parsed and migrated at most once per side of the window. `paths` narrows the pages to single pages by full key `<rootId>/<relPath>`; with exactly one path, the sections of that page are addressed positionally by the section window `sectionOffset` / `sectionLimit`, not by anchor (a window without exactly one path is refused). The light map (`summaryOnly`) carries `sections` and `size` per page. An entity whose payload upgrade is refused comes back with its file-shaped payload and `rejected: { fromVersion, toVersion, reason }` — never skipped. An item cut by the response budget comes back `truncated: true` (an entity without `before`/`after`, a section with `content` cut as text) and the envelope carries `truncationHint`.',
     'read',
     {
       fromReleaseName: z.union([z.string(), z.null()]),
@@ -2912,7 +2944,7 @@ export function registerCoreOperations(): void {
       slugs: z
         .array(z.string())
         .optional()
-        .describe('2.1.11 — bare slugs of the ONE type in `entityTypes`; narrows the entities dimension (the response, not the computation).'),
+        .describe('2.1.11 — bare slugs of the ONE type in `entityTypes`; narrows the entities dimension. 2.1.118: narrows what is read, not only the response — only these entity files are read.'),
       roots: z.array(z.string()).optional().describe('Narrows the pages dimension only; never entities.'),
       paths: z
         .array(z.string())
@@ -2936,6 +2968,7 @@ export function registerCoreOperations(): void {
       'INVALID_DIFF_RANGE',
       'INVALID_PATHS_FILTER',
       'INVALID_ROOTS_FILTER',
+      'RELEASE_CONTENT_UNAVAILABLE',
     ],
   );
   releaseOp(
@@ -3475,6 +3508,22 @@ function registerCodeSpecProjectsOperations(): void {
     CODE.SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA,
     CODE.SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES,
     { cli: DIFF_ELSEWHERE, mcp: DIFF_ELSEWHERE, rest: DIFF_ELSEWHERE },
+  );
+  /**
+   * 2.1.118 (M64 `ygpbjnpf`, spec-operation `spec-project-release-show`) — the
+   * fourth agent read: `release_show` in the spec project's context, or its
+   * current state through its M39 read core without a release. Same row shape
+   * as the other three; the `n/a` reasons are the record's `powody`, verbatim
+   * (its `<inline_mention>` of `release-show` read as the canonical name).
+   */
+  const SHOW_ELSEWHERE =
+    'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta stan w projekcie specyfikacji operacją release_show albo odczytem stron i encji';
+  agentRead(
+    'spec_project_release_show',
+    CODE.SPEC_PROJECT_RELEASE_SHOW_SUMMARY,
+    CODE.SPEC_PROJECT_RELEASE_SHOW_INPUT_SCHEMA,
+    CODE.SPEC_PROJECT_RELEASE_SHOW_ERROR_CODES,
+    { cli: SHOW_ELSEWHERE, mcp: SHOW_ELSEWHERE, rest: SHOW_ELSEWHERE },
   );
 }
 

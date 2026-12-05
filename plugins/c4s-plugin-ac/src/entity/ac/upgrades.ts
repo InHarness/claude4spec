@@ -39,21 +39,21 @@ export function acPayloadV1ToV2(payload: SnapshotData): SnapshotData {
  * the only surviving text, and the assertion would have been quietly shortened.
  *
  * THIS STEP REFUSES. `text` carried no bound, `title` carries 500, and M13
- * allows a narrowing migration either to truncate or to refuse with the
- * offending slugs. Truncating here would cut a sentence in half in the one field
- * that states what the software must do — an AC reading "the request is rejected
- * when the token is" is worse than an AC that is loudly missing. So a `text`
- * past 500 characters throws, and the refusal is not free: `entity-indexer`
- * degrades a failed upgrade to "skip this entity", which means the file stays on
- * disk and the entity drops out of `list_entities`, `search_entities` and
- * `get_entities` with only a backend `warn` to say so.
+ * allows a narrowing migration either to truncate or to refuse, the refused
+ * entities being reported by the consistency report. Truncating here would cut
+ * a sentence in half in the one field that states what the software must do —
+ * an AC reading "the request is rejected when the token is" is worse than an AC
+ * that is loudly missing. So a `text` past 500 characters throws: the file
+ * stays on disk unchanged and the entity drops out of `list_entities`,
+ * `search_entities` and `get_entities` (M29 `m29upg001`).
  *
- * WHICH MAKES THIS RELEASE CONDITIONAL, and the condition belongs to the DATA,
- * not the code: raising `payloadVersion` to 3 is safe exactly when no AC in the
- * project has text longer than 500 characters. Shipping it over a non-empty set
- * is a silent loss of those entities, not a loud error. The error message below
- * names the slug and the length precisely so the fix is "shorten or split these
- * N criteria", not "something failed during indexing".
+ * 2.1.118 — THE REFUSAL IS VISIBLE, NOT A SILENT LOSS. The store's register of
+ * refusals (M29 `ou3zx7q8`) keeps the entry, and `check_consistency` rule 17
+ * (M19 `jvbx0hru`) reports it as a `rejectedPayloads` row — type, slug, path,
+ * versions and the reason below — until someone splits the criterion. Until
+ * then references to it dangle and the report lists them as broken too. The
+ * reason names the slug, the length and the bound so the row says what to do:
+ * "shorten or split this criterion", not "something failed during indexing".
  *
  * `description` is dropped without inspection. It was optional prose beside the
  * criterion, the type now has one authored field, and there is nowhere for the

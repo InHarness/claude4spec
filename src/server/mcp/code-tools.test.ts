@@ -17,7 +17,9 @@ import { bindRegistryReactions, mountRegistryRoots } from '../workspace/root-reg
 import { registerCoreReactions, type CoreReactionContext } from '../workspace/core-reactions.js';
 import { SERVER_MOUNT_CONDITIONS, turnServerNames } from '../services/turn-mcp-servers.js';
 import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
-import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import type { SpecProjectReadSource, SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import type { ReleaseService } from '../services/release.js';
+import type { ReleaseStateRead } from '../services/release-read.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
 import type { PageNode, Root, WsEvent } from '../../shared/types.js';
 
@@ -1081,6 +1083,25 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
     ],
     hints: HINTS,
   },
+  // 2.1.118 (M64 `ygpbjnpf`) — the fourth agent read, verbatim from its record.
+  'code-tools-spec-project-release-show': {
+    server: 'code-tools',
+    name: 'spec_project_release_show',
+    description:
+      "Read the state of a declared spec project's pages and entities — at one of its releases, or in its current state when `releaseName` is omitted. Use it to check that the pages, sections and entities a brief points at exist, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). For a brief whose `to_release` is set, pass that release as `releaseName`; for a brief with `to_release: null`, omit `releaseName` — the answer is then the project's files on disk as its editor shows them, uncommitted edits included. An item absent from the state is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected` at a release, and `exists: false` in the current state. INDEX_STALE (only without `releaseName`) means the project's index is catching up: retry. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.",
+    params: [
+      { name: "specProject", type: "string", required: true, description: "`id` of the declared spec project whose state is read." },
+      { name: "releaseName", type: "string", required: false, description: "Release name of the spec project. Omit to read its current state — the files on disk, uncommitted edits included. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND." },
+      { name: "include", type: "enum(pages, entities)[]", required: false, description: "Dimensions. Default ['pages','entities']. Empty array is refused." },
+      { name: "entityTypes", type: "string[]", required: false, description: "Entity types. Default: every active type. Requires 'entities' in `include`; empty array is refused." },
+      { name: "slugs", type: "string[]", required: false, description: "Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused. A slug absent from the state yields a row `exists: false` with `projection: \"presence\"`." },
+      { name: "paths", type: "string[]", required: false, description: "Full page keys `<rootId>/<relPath>`, one page file each. Requires 'pages' in `include`. Empty array, an element without a root prefix or a root that is not a page root is refused. A key absent from the state yields a row `exists: false` with `projection: \"presence\"`." },
+      { name: "projection", type: "enum(presence)", required: false, description: "`\"presence\"` returns presence rows: per page `{ rootId, path, exists, size, sections[] }` with each section `{ anchor, heading, level, size }`, per entity `{ type, slug, exists, size, rejected? }`. No page content and no entity payload. `size` is the UTF-8 byte length of the item's own content. Omitted: identification rows." },
+      { name: "limit", type: "number", required: false, description: "Window size over entities and pages, independently. Default 5." },
+      { name: "offset", type: "number", required: false, description: "Window offset over entities and pages, independently. Default 0." },
+    ],
+    hints: HINTS,
+  },
 };
 
 /** The spec-project sources of a code project with nothing declared — enough to list the tools. */
@@ -1105,7 +1126,7 @@ async function connectWithSpecProjects(reader: CodeRootReader) {
   return { client, server };
 }
 
-describe('code-tools — the three reads of the declared spec projects (M64 ygpbjnpf, 2.1.95)', () => {
+describe('code-tools — the reads of the declared spec projects (M64 ygpbjnpf, 2.1.95; the fourth since 2.1.118)', () => {
   it('[entity:code-tools-list-spec-project-briefs] [entity:code-tools-get-spec-project-brief] [entity:code-tools-spec-project-release-diff] with M64 the server `code-tools` registers the three tools beside the eight code-root reads', async () => {
     const { reader } = project();
     const { client, server } = await connectWithSpecProjects(reader);
@@ -1149,4 +1170,79 @@ describe('code-tools — the three reads of the declared spec projects (M64 ygpb
       );
     });
   }
+});
+
+/**
+ * 2.1.118 (M64 `ygpbjnpf`) — `spec_project_release_show` called once through
+ * the server, over one declared, confirmed, ready spec project whose context
+ * answers `release_show` from a release-service double: the returns shape of
+ * the record (`{ release, total, entities?, pages? }`, presence rows).
+ */
+describe('code-tools — spec_project_release_show (M64 ygpbjnpf, 2.1.118)', () => {
+  const STATE: ReleaseStateRead = {
+    release: { id: 12, name: '0.2.33', description: 'Kontrakty wire jako encje', createdBy: 'user', createdAt: '2026-08-19T09:14:02.000Z' },
+    entities: [],
+    pages: [{ rootId: 'pages', path: 'modules/m03-items.md', size: 5120, sections: [{ anchor: 'ab12cd34', heading: 'Domain', level: 2, size: 1840 }] }],
+  };
+  const source = {
+    briefs: {} as SpecProjectReadSource['briefs'],
+    release: {
+      releaseService: { resolveReleaseId: (name: string) => name, readReleaseState: async () => STATE } as unknown as ReleaseService,
+      roots: () => [{ id: 'pages' }],
+    },
+    current: {
+      discovery: {} as SpecProjectReadSource['current']['discovery'],
+      pageSections: async () => [],
+      entityTypes: () => [],
+      entityFileSize: async () => null,
+    },
+  } satisfies SpecProjectReadSource;
+  const ONE_READY: SpecProjectReadsDeps = {
+    ...NO_SPEC_PROJECTS,
+    readSpecProjects: () => ['spec-a'],
+    workspaceProjects: () => [{ id: 'spec-a' }],
+    states: () => new Map([['spec-a', 'ready' as const]]),
+    readyName: () => 'Spec A',
+    capabilitiesOfCopy: () => new Set(['briefs']) as never,
+    confirmedSpecProjects: () => [{ id: 'spec-a', path: 'specs/spec-a' }],
+    currentPath: () => 'specs/spec-a',
+    withReleasedSource: async <T,>(_id: string, call: (s: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) => ({
+      state: 'ready' as const,
+      value: await call(source, new AbortController().signal),
+    }),
+  };
+
+  it('[entity:code-tools-spec-project-release-show] the tool is listed as its record declares it, and one call answers the record\'s returns shape', async () => {
+    const { reader } = project();
+    const server = buildCodeToolsServer({ reader, projectId: 'p1', specProjects: ONE_READY });
+    const record = SPEC_PROJECT_RECORDS['code-tools-spec-project-release-show']!;
+    expectToolMatchesToolRecord(server.tools.find((t) => t.name === 'spec_project_release_show'), record);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const listed = (await client.listTools()).tools.find((t) => t.name === 'spec_project_release_show');
+    expect(listed?.annotations).toEqual({ readOnlyHint: true });
+    expect(listed?.inputSchema.required).toEqual(['specProject']);
+    const res = await client.callTool({
+      name: 'spec_project_release_show',
+      arguments: { specProject: 'spec-a', releaseName: '0.2.33', include: ['pages'], paths: ['pages/modules/m03-items.md'], projection: 'presence' },
+    });
+    expect(res.isError ?? false).toBe(false);
+    const body = JSON.parse((res.content as Array<{ text: string }>)[0]!.text) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(['pages', 'release', 'total']);
+    expect(body.release).toEqual({
+      id: 12,
+      name: '0.2.33',
+      description: 'Kontrakty wire jako encje',
+      created_by: 'user',
+      created_at: '2026-08-19T09:14:02.000Z',
+      accepted_shadow: null,
+    });
+    expect(body.total).toEqual({ pages: 1 });
+    expect(body.pages).toEqual([
+      { rootId: 'pages', path: 'modules/m03-items.md', exists: true, size: 5120, sections: [{ anchor: 'ab12cd34', heading: 'Domain', level: 2, size: 1840 }] },
+    ]);
+    await client.close();
+  });
 });

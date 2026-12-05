@@ -328,3 +328,63 @@ export const SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES = [
   'INVALID_ROOTS_FILTER',
   'INVALID_SLUGS_FILTER',
 ] as const;
+
+// --- spec_project_release_show (2.1.118) -------------------------------------
+// M64 `ygpbjnpf`: mcp-tool `code-tools-spec-project-release-show`, spec-operation
+// `spec-project-release-show`, verbatim from the records.
+
+export const SPEC_PROJECT_RELEASE_SHOW_DESCRIPTION =
+  "Read the state of a declared spec project's pages and entities — at one of its releases, or in its current state when `releaseName` is omitted. Use it to check that the pages, sections and entities a brief points at exist, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). For a brief whose `to_release` is set, pass that release as `releaseName`; for a brief with `to_release: null`, omit `releaseName` — the answer is then the project's files on disk as its editor shows them, uncommitted edits included. An item absent from the state is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected` at a release, and `exists: false` in the current state. INDEX_STALE (only without `releaseName`) means the project's index is catching up: retry. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.";
+
+export const SPEC_PROJECT_RELEASE_SHOW_INPUT_SCHEMA = {
+  specProject: z.string().describe("`id` of the declared spec project whose state is read."),
+  releaseName: z
+    .string()
+    .optional()
+    .describe(
+      "Release name of the spec project. Omit to read its current state — the files on disk, uncommitted edits included. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND.",
+    ),
+  include: z.array(z.enum(['pages', 'entities'])).optional().describe("Dimensions. Default ['pages','entities']. Empty array is refused."),
+  entityTypes: z
+    .array(z.string())
+    .optional()
+    .describe("Entity types. Default: every active type. Requires 'entities' in `include`; empty array is refused."),
+  slugs: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused. A slug absent from the state yields a row `exists: false` with `projection: \"presence\"`.",
+    ),
+  paths: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Full page keys `<rootId>/<relPath>`, one page file each. Requires 'pages' in `include`. Empty array, an element without a root prefix or a root that is not a page root is refused. A key absent from the state yields a row `exists: false` with `projection: \"presence\"`.",
+    ),
+  projection: z
+    .enum(['presence'])
+    .optional()
+    .describe(
+      "`\"presence\"` returns presence rows: per page `{ rootId, path, exists, size, sections[] }` with each section `{ anchor, heading, level, size }`, per entity `{ type, slug, exists, size, rejected? }`. No page content and no entity payload. `size` is the UTF-8 byte length of the item's own content. Omitted: identification rows.",
+    ),
+  limit: z.number().optional().describe("Window size over entities and pages, independently. Default 5."),
+  offset: z.number().optional().describe("Window offset over entities and pages, independently. Default 0."),
+};
+
+export const SPEC_PROJECT_RELEASE_SHOW_SUMMARY =
+  "Stan stron i encji zadeklarowanego projektu specyfikacji w wydaniu albo w stanie bieżącym.";
+
+export const SPEC_PROJECT_RELEASE_SHOW_ERROR_CODES = [
+  'SPEC_PROJECT_NOT_DECLARED',
+  'SPEC_PROJECT_UNAVAILABLE',
+  'VALIDATION',
+  'RELEASE_NOT_FOUND',
+  'INVALID_INCLUDE_FILTER',
+  'INVALID_ENTITY_TYPES_FILTER',
+  'CONFLICTING_FILTERS',
+  'INVALID_PAGINATION',
+  'RELEASE_CONTENT_UNAVAILABLE',
+  'INVALID_PATHS_FILTER',
+  'INVALID_SLUGS_FILTER',
+  'INDEX_STALE',
+] as const;

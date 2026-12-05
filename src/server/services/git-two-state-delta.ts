@@ -36,11 +36,18 @@ import type { RawDeltaEntityChange } from '../../shared/entities.js';
 import type { GitRefDiff } from '../../shared/git.js';
 import { hasDotSegment } from '../../shared/page-files.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
-import { readPayloadVersion, stripFileEnvelope, upgradeCapture } from '../serialization/payload-upgrade.js';
 import { toRawDeltaEntityChange } from '../serialization/snapshot.js';
 import type { SnapshotData } from '../serialization/types.js';
 import type { FileDiff, FileSerializer } from './file-serializer.js';
 import { mapBounded, type GitRepoRoot, type GitService } from './git.js';
+import {
+  entitySideKey,
+  readEntityFile,
+  rejectedMarkerOf,
+  ReleaseReadLog,
+  type EntityFileRead,
+  type ReleaseReadSides,
+} from './release-read.js';
 
 /** A commit-ish or a tree SHA — anything `git diff <a> <b>` and `git show <state>:<path>` accept. */
 export type RepoState = string;
@@ -117,6 +124,24 @@ export interface TwoStateDeltaOptions {
    * entity diff reads it — the same `git show`, no second read.
    */
   deletedBefore?: DeletedEntityPayloads;
+  /**
+   * 2.1.118 (M17 `87eua06x`) — collect both sides' states while the diffs read
+   * them: a caller projecting the delta takes its rows from here instead of
+   * reading the states a second time.
+   */
+  sides?: ReleaseReadSides;
+  /**
+   * 2.1.118 — the read's log: refusals are collected here and the CALLER
+   * flushes it once per call. Absent → the core keeps its own and flushes it
+   * when the entity diff ends.
+   */
+  log?: ReleaseReadLog;
+}
+
+/** What the per-file diffs take besides the files: where to collect sides and refusals. */
+export interface DiffReadOptions {
+  sides?: ReleaseReadSides;
+  log?: ReleaseReadLog;
 }
 
 export interface EntityCandidate {
@@ -188,6 +213,7 @@ export async function diffChangedPages(
   readNew: SideReader,
   pageSerializer: DeltaDeps['pageSerializer'],
   logLabel: string,
+  read: DiffReadOptions = {},
 ): Promise<FileDiff[]> {
   const degraded = (c: PageCandidate, op: FileDiff['op']): FileDiff => ({
     rootId: c.rootId,
@@ -210,14 +236,30 @@ export async function diffChangedPages(
         wantOld ? readOld(c.absPath) : Promise.resolve(null),
         wantNew ? readNew(c.absPath) : Promise.resolve(null),
       ]);
+      // Each side is parsed on its own and collected right after its parse,
+      // the way entities are: a side that reads back and parses keeps its row
+      // in `read.sides` even when the other side cannot be read or parsed.
+      let failure: { err: unknown } | null = null;
+      const snap = (content: string | null, side: 'from' | 'to') => {
+        if (content == null) return null;
+        try {
+          const snapshot = pageSerializer.snapshotFromContent(c.relPath, content);
+          read.sides?.pages[side].set(c.relPath, snapshot);
+          return snapshot;
+        } catch (err) {
+          failure ??= { err };
+          return null;
+        }
+      };
+      const a = snap(oldContent, 'from');
+      const b = snap(newContent, 'to');
       if ((wantOld && oldContent == null) || (wantNew && newContent == null)) {
         console.error(
           `[release] ${logLabel}: could not read content for page '${c.relPath}' (status ${c.status}) — degrading to file-level status only`,
         );
         return degraded(c, op);
       }
-      const a = oldContent != null ? pageSerializer.snapshotFromContent(c.relPath, oldContent) : null;
-      const b = newContent != null ? pageSerializer.snapshotFromContent(c.relPath, newContent) : null;
+      if (failure !== null) throw (failure as { err: unknown }).err;
       const diff = pageSerializer.diff(a, b, c.relPath, c.rootId);
       return diff.op === 'noop' ? null : diff;
     } catch (err) {
@@ -234,13 +276,21 @@ export async function diffChangedPages(
 /**
  * The host entity diff of each changed entity on both sides' payloads.
  *
- * Each side's file is parsed, stripped of its envelope (`createdAt`/`updatedAt`
- * and the `payloadVersion` marker — system fields, not content) and brought to
- * the type's current shape, exactly as the SQLite track does with a capture; the
- * host then diffs the two payloads. A change in system fields alone is therefore
- * a `noop` and yields no entry. A side that should exist but cannot be read or
- * parsed keeps the change, file-level (`changes: []`): reporting a change that
- * turns out cosmetic is the safe direction, hiding one is not.
+ * Each side's file is parsed and brought to the type's current shape ONCE
+ * (`readEntityFile`), exactly as the SQLite track does with a capture; the
+ * envelope (`createdAt`/`updatedAt` and the `payloadVersion` marker — system
+ * fields, not content) is left out of what the host diffs. A change in system
+ * fields alone is therefore a `noop` and yields no entry. A side that should
+ * exist but cannot be read or parsed keeps the change, file-level
+ * (`changes: []`): reporting a change that turns out cosmetic is the safe
+ * direction, hiding one is not.
+ *
+ * 2.1.118 (M17 `87eua06x`) — a side whose upgrade chain REFUSES a step is
+ * neither skipped nor an exception: the diff runs on that side's payload in the
+ * shape of the file and the row carries `rejected` (the right side's refusal
+ * when both refuse). The refusal goes to `read.log`, which writes at most one
+ * line per type (the core's own log, flushed here, when the caller gives none).
+ * `read.sides` collects each side's snapshot row from the same parse.
  */
 export async function diffChangedEntities(
   candidates: readonly EntityCandidate[],
@@ -248,13 +298,13 @@ export async function diffChangedEntities(
   readNew: SideReader,
   host: DeltaDeps['host'],
   deletedBefore?: DeletedEntityPayloads,
+  read: DiffReadOptions = {},
 ): Promise<RawDeltaEntityChange[]> {
-  const payloadOf = (type: string, text: string): { data: SnapshotData; version: number } => {
-    const raw = JSON.parse(text) as unknown;
-    const version = readPayloadVersion(raw);
-    const upgraded = upgradeCapture(host.getEntity(type), stripFileEnvelope(raw) as SnapshotData, version);
-    for (const warning of upgraded.warnings) console.warn(`[release] ${type}: ${warning}`);
-    return { data: upgraded.data, version };
+  const log = read.log ?? new ReleaseReadLog();
+  const sideOf = (c: EntityCandidate, text: string): EntityFileRead => {
+    const side = readEntityFile(host.getEntity(c.type), text);
+    log.record(c.type, c.slug, side);
+    return side;
   };
 
   const changes = await mapBounded(candidates, DELTA_READ_CONCURRENCY, async (c): Promise<RawDeltaEntityChange | null> => {
@@ -265,20 +315,44 @@ export async function diffChangedEntities(
       wantOld ? readOld(c.absPath) : Promise.resolve(null),
       wantNew ? readNew(c.absPath) : Promise.resolve(null),
     ]);
-    if ((wantOld && oldText === null) || (wantNew && newText === null)) return fileLevel;
+    // Each side is parsed and upgraded once, on its own: a side that reads
+    // back is collected even when the other one does not.
+    const parse = (text: string | null): EntityFileRead | null | undefined => {
+      if (text === null) return null;
+      try {
+        return sideOf(c, text);
+      } catch {
+        return undefined; // does not parse
+      }
+    };
+    const a = parse(oldText);
+    const b = parse(newText);
+    if (read.sides) {
+      const key = entitySideKey(c.type, c.slug);
+      if (a) read.sides.entities.from.set(key, a.snapshot);
+      if (b) read.sides.entities.to.set(key, b.snapshot);
+    }
+    // ASSUMPTION:dev-0021 — both sides refused: the marker is the right side's
+    // refusal (the state the window ends in); its versions are the chain's
+    // `from` → `to` (the file's version → the type's), not the refused step.
+    const refusal = b?.refusal ?? a?.refusal;
+    const marked = (change: RawDeltaEntityChange): RawDeltaEntityChange =>
+      refusal ? { ...change, rejected: rejectedMarkerOf(refusal) } : change;
+    // Unreadable or unparseable on a side that should exist — report the change
+    // rather than hide it.
+    if ((wantOld && !a) || (wantNew && !b)) return marked(fileLevel);
     try {
-      const a = oldText !== null ? payloadOf(c.type, oldText) : null;
-      const b = newText !== null ? payloadOf(c.type, newText) : null;
-      const diff = host.diff(c.type, a?.data ?? null, b?.data ?? null);
+      const diff = host.diff(c.type, a?.payload ?? null, b?.payload ?? null);
       if (diff.op === 'noop') return null;
-      if (deletedBefore && diff.op === 'deleted' && a) (deletedBefore[c.type] ??= {})[c.slug] = a.data;
+      if (deletedBefore && diff.op === 'deleted' && a) (deletedBefore[c.type] ??= {})[c.slug] = a.payload;
       const mismatch =
         a && b && a.version !== b.version ? { type: c.type, from: String(a.version), to: String(b.version) } : null;
-      return toRawDeltaEntityChange(c.type, c.slug, diff, mismatch);
+      return marked(toRawDeltaEntityChange(c.type, c.slug, diff, mismatch));
     } catch {
-      return fileLevel; // unparseable on either side — report it rather than hide it
+      return marked(fileLevel);
     }
   });
+  if (!read.log) log.flush('entity diff');
   return changes.filter((c): c is RawDeltaEntityChange => c !== null);
 }
 
@@ -318,8 +392,9 @@ export async function computeTwoStateDelta(
   try {
     // One after the other, not side by side: each is bounded on its own, and in
     // parallel the two bounds would add up.
-    const entityChanges = await diffChangedEntities(entities, readA, readB, deps.host, opts.deletedBefore);
-    const pageChanges = await diffChangedPages(pages, readA, readB, deps.pageSerializer, 'two-state delta');
+    const read: DiffReadOptions = { sides: opts.sides, log: opts.log };
+    const entityChanges = await diffChangedEntities(entities, readA, readB, deps.host, opts.deletedBefore, read);
+    const pageChanges = await diffChangedPages(pages, readA, readB, deps.pageSerializer, 'two-state delta', read);
     return { entities: entityChanges, pages: pageChanges };
   } finally {
     reader?.close();

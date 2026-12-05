@@ -212,8 +212,9 @@ Discovery (through the server's operations — see "Server required" below):
   resolve-identity --query <q> [--types <t1,t2>] [--limit <n>]
                                     the only cross-type command: "what is this called?"
   check-consistency [--severity error|warning] [--rule <r>] [--limit <n>]
-                                    the 16 rules: broken references (one list, by reason),
-                                    unanchored headings, code blocks, drift between disk and index
+                                    the 17 rules: broken references (one list, by reason),
+                                    unanchored headings, code blocks, refused payload upgrades,
+                                    drift between disk and index
 
 Pages and sections (a page is (rootId, path); an anchor is globally unique):
   list-pages --root-id <id> [--prefix <p>] [--sort path|modified]
@@ -247,14 +248,22 @@ same payload the MCP tool returns, through GET /api/releases…?view=operation):
   release-list [--limit N] [--offset N]
                                     { releases, total }, newest first
   release-show --release <name> [--include pages,entities] [--entity-types <t1,t2>]
-               [--limit N] [--offset N]
-                                    what the release holds: entity slugs and page paths
+               [--slugs …] [--paths <p> …] [--projection presence] [--limit N] [--offset N]
+                                    what the release holds: entity slugs and page paths;
+                                    --paths / --slugs narrow what the server reads (same
+                                    rules as release-diff). --projection presence answers
+                                    presence rows instead: exists and size per page (with
+                                    its section map) and per entity, no content; a named
+                                    page or slug absent in the release is exists: false
   release-diff --from <name|initial|null> --to <name|current>
                [--include …] [--entity-types …] [--slugs …] [--roots …] [--paths <p> …]
                [--summary-only] [--section-offset N] [--section-limit N] [--limit N] [--offset N]
                                     what changed between two releases, or a release and the
                                     current state; --slugs (with exactly one --entity-types)
-                                    narrows to single entities, --paths repeats
+                                    narrows to single entities, --paths repeats. The filters
+                                    narrow what the server reads, not only the reply: an absent
+                                    slug gives an empty list, not an error. An entity whose
+                                    payload upgrade is refused comes back with rejected
                                     Flags are the operation's parameters in kebab-case
                                     (fromReleaseName → --from, toReleaseName → --to,
                                     releaseName → --release). Lists are comma-separated and sent

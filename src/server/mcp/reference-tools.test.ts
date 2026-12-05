@@ -240,6 +240,185 @@ describe('check_consistency — rule 12 (hidden entity types)', () => {
     );
   });
 
+  /**
+   * M19 — parity with the editor in an `.mdx` page: a reference inside an
+   * unknown JSX region (component-shaped name — capitalised or dotted — outside
+   * the dispatch allowlist) is an example, not validated; one inside lowercase
+   * HTML or written as an allowlist tag is validated exactly as in `.md`. Every
+   * slug below is missing, so "validated" shows as a `missing` row.
+   */
+  describe('unknown JSX in an .mdx page', () => {
+    const ref = (slug: string) => `<single_element type="diagram" slug="${slug}" caption="x"/>`;
+    const mention = (slug: string) => `<inline_mention type="diagram" slug="${slug}"/>`;
+    const brokenSlugs = (result: { brokenReferences: Array<{ type: string; slug: string; reason: string }> }) =>
+      result.brokenReferences.filter((r) => r.type === 'diagram' && r.reason === 'missing').map((r) => r.slug).sort();
+
+    it('[ac:m19-code-ranges-jsx-exclusion-parity] check_consistency does not validate a reference inside an unknown JSX tag (capitalised or dotted name) in an .mdx page', async () => {
+      await pagesService.write('page.mdx', {
+        body: [
+          '# Page',
+          '',
+          '<Callout>',
+          '',
+          ref('in-capitalised'),
+          '',
+          '</Callout>',
+          '',
+          '<ui.Card>',
+          '',
+          ref('in-dotted'),
+          '',
+          '</ui.Card>',
+          '',
+          ref('outside'),
+          '',
+        ].join('\n'),
+      });
+      const client = await connectClient(deps());
+
+      const result = await checkConsistency(client);
+
+      expect(brokenSlugs(result)).toEqual(['outside']);
+    });
+
+    it('[ac:m19-code-ranges-jsx-exclusion-parity-4] a reference inside a self-closing unknown JSX tag in an .mdx page is excluded from validation', async () => {
+      await pagesService.write('page.mdx', {
+        body: [
+          '# Page',
+          '',
+          `See <Embed code='${mention('in-inline-self-closing')}'/> here, then ${mention('outside-inline')}.`,
+          '',
+          `<ui.Embed code='${ref('in-block-self-closing')}'/>`,
+          '',
+          ref('outside-block'),
+          '',
+        ].join('\n'),
+      });
+      const client = await connectClient(deps());
+
+      const result = await checkConsistency(client);
+
+      expect(brokenSlugs(result)).toEqual(['outside-block', 'outside-inline']);
+    });
+
+    it('[ac:m19-code-ranges-jsx-exclusion-parity-5] a reference inside a lowercase HTML tag in an .mdx page is validated', async () => {
+      await pagesService.write('page.mdx', {
+        body: [
+          '# Page',
+          '',
+          '<div>',
+          ref('in-div-block'),
+          '</div>',
+          '',
+          `Text <strong>bold ${mention('in-strong')}</strong> end.`,
+          '',
+          `<div class="note">${mention('in-div-inline')}</div>`,
+          '',
+        ].join('\n'),
+      });
+      const client = await connectClient(deps());
+
+      const result = await checkConsistency(client);
+
+      expect(brokenSlugs(result)).toEqual(['in-div-block', 'in-div-inline', 'in-strong']);
+    });
+
+    it('[ac:m19-code-ranges-jsx-exclusion-parity-6] an allowlist reference in an .mdx page is validated as in an .md page', async () => {
+      const body = (suffix: string) =>
+        [
+          '# Page',
+          '',
+          `Prose with ${mention(`mention-${suffix}`)} inline.`,
+          '',
+          ref(`element-${suffix}`),
+          '',
+          `<element_list type="diagram" slugs="list-${suffix}"/>`,
+          '',
+        ].join('\n');
+      await pagesService.write('page.md', { body: body('md') });
+      await pagesService.write('page.mdx', { body: body('mdx') });
+      const client = await connectClient(deps());
+
+      const result = await checkConsistency(client);
+
+      const rows = result.brokenReferences as Array<{ type: string; slug: string; reason: string; pagePath?: string }>;
+      const of = (ext: string) =>
+        rows
+          .filter((r) => r.type === 'diagram' && r.slug.endsWith(`-${ext}`))
+          .map((r) => ({ slug: r.slug.replace(/-mdx?$/, ''), reason: r.reason, pagePath: r.pagePath }))
+          .sort((a, b) => a.slug.localeCompare(b.slug));
+      // The same three references, the same verdict, each on its own page.
+      expect(of('md')).toEqual([
+        { slug: 'element', reason: 'missing', pagePath: 'page.md' },
+        { slug: 'list', reason: 'missing', pagePath: 'page.md' },
+        { slug: 'mention', reason: 'missing', pagePath: 'page.md' },
+      ]);
+      expect(of('mdx')).toEqual([
+        { slug: 'element', reason: 'missing', pagePath: 'page.mdx' },
+        { slug: 'list', reason: 'missing', pagePath: 'page.mdx' },
+        { slug: 'mention', reason: 'missing', pagePath: 'page.mdx' },
+      ]);
+    });
+
+    it('[ac:m19-code-ranges-jsx-exclusion-parity-7] a reference inside a paired unknown JSX tag in an .mdx page is excluded from validation', async () => {
+      await pagesService.write('page.mdx', {
+        body: [
+          '# Page',
+          '',
+          '<Tabs>',
+          '',
+          ref('in-block-pair'),
+          '',
+          '</Tabs>',
+          '',
+          `A <Badge>${mention('in-inline-pair')}</Badge> then ${mention('outside')}.`,
+          '',
+        ].join('\n'),
+      });
+      const client = await connectClient(deps());
+
+      const result = await checkConsistency(client);
+
+      expect(brokenSlugs(result)).toEqual(['outside']);
+    });
+
+    it('[ac:m19-code-ranges-jsx-exclusion-parity-8] a paired unknown JSX region ends at the closing tag of the same name and the same nesting depth', async () => {
+      await pagesService.write('page.mdx', {
+        body: [
+          '# Page',
+          '',
+          // A nested same-name pair: its closing tag does not end the outer region.
+          '<Tabs>',
+          '<Tabs>',
+          'inner',
+          '</Tabs>',
+          '',
+          ref('after-inner-close'),
+          '',
+          // A closing tag of another name does not end it either.
+          '<Tab>',
+          'x',
+          '</Tab>',
+          '',
+          ref('after-other-close'),
+          '',
+          '</Tabs>',
+          '',
+          // The outer close at depth 0 does: what follows is content again.
+          ref('after-outer-close'),
+          '',
+          `Inline: <Badge>a <Badge>b</Badge> ${mention('inline-after-inner')} </Badge> ${mention('inline-after-outer')}.`,
+          '',
+        ].join('\n'),
+      });
+      const client = await connectClient(deps());
+
+      const result = await checkConsistency(client);
+
+      expect(brokenSlugs(result)).toEqual(['after-outer-close', 'inline-after-outer']);
+    });
+  });
+
   it('an unreferenced diagram entity is reported as unreferenced', async () => {
     db.prepare(`INSERT INTO diagram (slug, title) VALUES ('orphan', 'orphan')`).run();
     const client = await connectClient(deps());
@@ -831,6 +1010,10 @@ describe('check_consistency — rule 12 (hidden entity types)', () => {
       expect(params(tool)).toEqual(['limit', 'rule', 'severity']);
       expect((tool.inputSchema.properties!.severity as { enum?: string[] }).enum).toEqual(['error', 'warning']);
       expect(tool.description).toContain('carries the page key `rootId` + `pagePath`');
+      // 2.1.118 — 17 rules; rule 17 lands in `rejectedPayloads`.
+      expect(tool.description).toContain('— 17 rules.');
+      expect(tool.description).toContain('payload-upgrade refusals (17 — `rejectedPayloads`; files on disk only; warning)');
+      expect(tool.description).toContain('`rule` (1–17 or a name)');
 
       await pagesService.write('page.md', {
         body: '# Page\n\n<single_element type="diagram" slug="gone"/>\n\n```\nnever closed\n',
@@ -845,6 +1028,16 @@ describe('check_consistency — rule 12 (hidden entity types)', () => {
       expect(body.unanchoredHeadings).toEqual([
         expect.objectContaining({ rootId: 'pages', pagePath: 'page.md', line: 1, heading: 'Page' }),
       ]);
+      // The record's `returns`: every list, `rejectedPayloads` (rule 17) included —
+      // empty here, the rig's core has no register of refusals.
+      for (const list of [
+        'brokenReferences', 'duplicateAnchors', 'orphanedEntityTags', 'unanchoredHeadings', 'anchorLinesInCode',
+        'unclosedCodeBlocks', 'unreferencedEntities', 'invalidTagReferences', 'brokenExtensionReferences',
+        'brokenAcVerifies', 'entitiesWithoutAcCoverage', 'modulesWithoutAc', 'tagsWithoutConsumer', 'rejectedPayloads',
+      ]) {
+        expect(Array.isArray(body[list]), list).toBe(true);
+      }
+      expect(body.rejectedPayloads).toEqual([]);
 
       // In a root whose kind does not inject anchors the rows keep the same key
       // and carry no anchor; rule 7 (a finding only where anchors are minted) is silent.

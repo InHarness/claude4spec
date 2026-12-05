@@ -441,8 +441,32 @@ export interface RawDeltaEntityChange {
   type: string;
   slug: string;
   op: 'created' | 'deleted' | 'updated' | 'noop';
+  /**
+   * 2.1.118 — with `rejected` present, computed on the file-shaped payload of
+   * the refused side (the consumer tells that case by the marker).
+   */
   changes: DiffOp[];
+  /** A difference of payload versions between the sides — not a refusal. */
   _serializerVersionMismatch?: { type: string; from: string | null; to: string | null };
+  /**
+   * 2.1.118 (M17 `87eua06x`, dto `raw-delta`) — present IFF the payload upgrade
+   * chain refused a step for this entity's file on either side of the window.
+   * The entity is not skipped: the refused side's payload is kept in the
+   * shape of the file. Same shape and condition as `MCPEntityDelta.rejected`.
+   */
+  rejected?: RejectedPayloadMarker;
+}
+
+/**
+ * 2.1.118 (M17 `87eua06x`) — the refusal marker of a release-read row: the
+ * M47 chain's `StepRefusal` (`payload-upgrade.ts`) as the row carries it — the
+ * version the file was written under, the version the chain was asked to reach,
+ * and why it refused. Built by `rejectedMarkerOf` (`release-read.ts`).
+ */
+export interface RejectedPayloadMarker {
+  fromVersion: number;
+  toVersion: number;
+  reason: string;
 }
 
 /**

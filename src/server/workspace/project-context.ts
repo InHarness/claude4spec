@@ -165,6 +165,7 @@ import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import type { ProjectBuildState, ReleasedCall } from './context-cache.js';
 import {
+  currentPageSections,
   SpecProjectReadError,
   type SpecProjectReadSource,
   type SpecProjectReadsDeps,
@@ -463,8 +464,8 @@ export interface ProjectContext {
   markOrigin?: (absPaths: string[]) => void;
   /**
    * 2.1.95 (M64 `ygpbjnpf`): what a code project's agent reads of THIS project
-   * over its released context — its briefs and its release delta. Present only
-   * with `briefs`.
+   * over its released context — its briefs and its release delta; 2.1.118 also
+   * its current state of pages and entities. Present only with `briefs`.
    */
   specProjectReads?: SpecProjectReadSource;
   /** 2.1.16: `opts.reason` (from the invalidation) rides on the room's `project:disposed`. */
@@ -1371,6 +1372,8 @@ async function buildInner(
     projectionStatus,
     sections: sectionsService,
     entities: hasEntities,
+    // 2.1.118 (M19 rule 17): the store's register of payload-upgrade refusals.
+    upgradeRefusals: entityIndexer,
   });
   discoveryCore = discovery;
   /**
@@ -1402,6 +1405,7 @@ async function buildInner(
       projectionStatus,
       sections: sectionsService,
       entities: hasEntities,
+      upgradeRefusals: entityIndexer,
     });
   };
   // M13 `pmm7cm4c`: without `entities` the generic `entity-tools` server is not
@@ -2806,6 +2810,22 @@ async function buildInner(
           specProjectReads: {
             briefs: briefService,
             release: { releaseService, roots: () => rootRegistry.pages() },
+            // 2.1.118 (M64 `ygpbjnpf`, `m64-requires-m39`): the current state, read by
+            // this project's M39 core (its freshness gate included), entity sizes from their files.
+            current: {
+              discovery,
+              // Every section of a page, without the agent budget of `get_page_outline`,
+              // through the same freshness gate (`currentPageSections`).
+              pageSections: currentPageSections({ projectDir: cwd, roots: effectiveRoots, projectionStatus }),
+              entityTypes: () => (hasEntities ? pluginHost.listEntities().map((m) => m.type) : []),
+              entityFileSize: async (type: string, slug: string) => {
+                try {
+                  return (await fs.promises.stat(path.join(entityStore.root, entityStore.relPathFor(type, slug)))).size;
+                } catch {
+                  return null;
+                }
+              },
+            },
             // 2.1.103 (M65 `q1eqh2kp`): the loop of a Codebase project calls these two operations here.
             writes: {
               createPatch: (input) => createPatchOperation(patchWriteDeps, input, input.createdBy),

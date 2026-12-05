@@ -13,9 +13,12 @@
  *  - unique ids of waves, of units and of the portions of a unit;
  *  - `dependsOn` acyclic and pointing only backward in wave order;
  *  - the pages, sections and entities of `read` existing in the brief's project
- *    (at the brief's `toRelease`, through a {@link PlanReadResolver});
+ *    (at the brief's `toRelease`, through a {@link PlanReadResolver}; 2.1.118:
+ *    a presence read, the current state for a brief without `toRelease`, an
+ *    entity refused by the payload upgrade counting as absent);
  *  - at least one portion per unit;
- *  - the reading of a portion within the `packetKB` threshold ({@link PACKET_KB}).
+ *  - the reading of a portion within the `packetKB` threshold ({@link PACKET_KB}),
+ *    counted in the bytes of section content the presence read reports.
  *
  * 2.1.115 (M65 `yh3s05bw`): the validator is the `Walidator planu` of the
  * workflow `brief-implementation` (`./workflow.ts`). It is split in two: the
@@ -27,7 +30,7 @@ import type { ImplementationRead } from '../../shared/implementations.js';
 
 /**
  * `packetKB` — the packet constant (M65 `mn0svltc`, `bfkmw9v8`): the largest
- * reading of one portion, in KB (1 KB = 1024 characters of the read's content).
+ * reading of one portion, in KB (1 KB = 1024 bytes of the content the presence read reports).
  * ASSUMPTION:implementation-packet-kb — the specification names the constant
  * but not its value; 64 KB is the value used here.
  */
@@ -42,9 +45,10 @@ export const PLAN_VALIDATOR_RULES: readonly string[] = [
   'identyfikatory fal, unitów i porcji są unikalne',
   'zależności `dependsOn` nie tworzą cyklu',
   'unit zależy wyłącznie od unitów wcześniejszych w kolejności fal',
-  'każda strona, sekcja i encja z `read` istnieje w projekcie briefu',
+  'każda strona, sekcja i encja z `read` istnieje w stanie `to_release` briefu, a dla briefu bez `to_release` w stanie bieżącym projektu specyfikacji',
+  'encja z `read` odmówiona przez upgrade payloadu jest problemem tak samo jak nieistniejąca',
   'każdy unit ma co najmniej jedną porcję',
-  'lektura każdej porcji mieści się w progu `packetKB`, stałej paczki',
+  'lektura każdej porcji, liczona w bajtach treści sekcji z odczytu obecności, mieści się w progu `packetKB`, stałej paczki',
 ];
 
 /** One problem of a draft: where in the draft (`waves[0].units[1].portions`) and what. */
@@ -75,14 +79,25 @@ export interface PlanDraftWave {
 }
 
 /**
+ * 2.1.118 — an entity of `read` that exists in the brief's state but whose
+ * payload the upgrade chain refused (the presence row's `rejected`), with the
+ * chain's reason. The validator treats it as not existing.
+ */
+export interface PlanReadRejected {
+  rejected: string;
+}
+
+/**
  * What the validator reads of the brief's specification project. A page is
  * addressed by its full key `<rootId>/<path>`; `null` = no such page. An
- * entity read answers the slugs that exist, each with the size of its record.
- * Sizes are in characters of content.
+ * entity read answers the slugs that exist, each with the size of its record,
+ * or {@link PlanReadRejected} for one the payload upgrade refused. Sizes are
+ * the bytes of content the presence read reports (a section's own body, an
+ * entity's file).
  */
 export interface PlanReadResolver {
   page(key: string): Promise<{ sections: Array<{ anchor?: string; size: number }> } | null>;
-  entities(type: string, slugs: readonly string[]): Promise<Map<string, number>>;
+  entities(type: string, slugs: readonly string[]): Promise<Map<string, number | PlanReadRejected>>;
 }
 
 const WAVE_KEYS = ['id', 'title', 'units'];
@@ -222,7 +237,7 @@ async function checkRead(
   if (r.kind === 'page') {
     const page = await resolver.page(r.path);
     if (!page) {
-      add(`${path}.path`, `page '${r.path}' does not exist in the brief's project`);
+      add(`${path}.path`, `page '${r.path}' does not exist in the brief's state`);
       return 0;
     }
     if (r.sections.length === 0) return page.sections.reduce((n, s) => n + s.size, 0);
@@ -235,11 +250,16 @@ async function checkRead(
     return size;
   }
   const found = await resolver.entities(r.type, r.slugs);
+  // ASSUMPTION:dev-0029 — an entity read counts towards the portion's budget
+  // with its file's size from the presence read, beside the section bytes.
   let size = 0;
   r.slugs.forEach((slug, si) => {
     const s = found.get(slug);
-    if (s === undefined) add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' does not exist in the brief's project`);
-    else size += s;
+    if (s === undefined) add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' does not exist in the brief's state`);
+    else if (typeof s !== 'number') {
+      // 2.1.118: a payload the upgrade chain refused is a problem just like an absent entity.
+      add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' is refused by the payload upgrade (${s.rejected}) — it counts as not existing in the brief's state`);
+    } else size += s;
   });
   return size;
 }

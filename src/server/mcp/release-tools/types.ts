@@ -8,7 +8,7 @@
  * snapshots per entity and per modified section.
  */
 
-import type { AcceptedShadow } from '../../../shared/entities.js';
+import type { AcceptedShadow, RejectedPayloadMarker } from '../../../shared/entities.js';
 
 /** Per-type entity snapshot shape decided by plugin's serializer.snapshot(). */
 export type EntitySnapshot = Record<string, unknown>;
@@ -41,7 +41,8 @@ export interface MCPReleaseDiff {
    * Heavy variant (`summaryOnly !== true`): full `MCPEntityDelta` with
    * `before`/`after`, windowed by `limit`/`offset`.
    * Light variant (`summaryOnly === true`): `MCPEntityDeltaLight` identifiers
-   * only (full list, window ignored — the section window included).
+   * only (full list, window ignored — the section window included); 2.1.118:
+   * plus `rejected`, with the same shape and condition as in `MCPEntityDelta`.
    */
   entities?: MCPEntityDelta[] | MCPEntityDeltaLight[];
   pages?: MCPPageDelta[] | MCPPageDeltaLight[];
@@ -67,6 +68,8 @@ export interface MCPEntityDeltaLight {
   slug: string;
   name: string;
   op: 'create' | 'update' | 'delete';
+  /** 2.1.118 — same shape and same condition as `MCPEntityDelta.rejected`. */
+  rejected?: RejectedPayloadMarker;
 }
 
 /**
@@ -137,6 +140,14 @@ export interface MCPEntityDelta {
    * `after`. Check `truncated` first.
    */
   truncated?: true;
+  /**
+   * 2.1.118 (M17 `87eua06x`, dto `mcp-entity-delta`) — present IFF the payload
+   * upgrade chain refused a step for this entity's file on either side of the
+   * window: the source version, the target version and the reason. The
+   * snapshot of that side then carries the payload in the shape of the file.
+   * A refused entity is never left out of `entities[]`.
+   */
+  rejected?: RejectedPayloadMarker;
 }
 
 export interface MCPPageDelta {
@@ -233,7 +244,13 @@ export interface MCPSpecSnapshot {
    * is excluded. Lets a paginating consumer know how many items exist in total.
    */
   total: { entities?: number; pages?: number };
-  entities?: { type: string; slug: string; name: string }[];
+  /**
+   * 2.1.118 (dto `mcp-spec-snapshot`) — `rejected` is present IFF the payload
+   * upgrade chain refused a step for this entity's file in the release; the row
+   * is not skipped and `name` comes from the payload in the shape of the file.
+   * Same shape and condition as `MCPEntityDelta.rejected`.
+   */
+  entities?: { type: string; slug: string; name: string; rejected?: RejectedPayloadMarker }[];
   pages?: { path: string }[];
   /**
    * 0.2.40 — present IFF a dimension was cut short by the response budget.
@@ -248,6 +265,68 @@ export interface MCPSpecSnapshot {
    */
   truncationHint?: string;
 }
+
+/**
+ * 2.1.118 (dto `release-presence`) — the payload of `release_show` with
+ * `projection: "presence"` (REST: `view=presence`): do the pages, their
+ * sections and the entities exist in the release, and how large are they — no
+ * page content and no entity payload. An item named by the `paths` or `slugs`
+ * filter but absent in the release is a row `exists: false`, not an error.
+ * `size` is the UTF-8 byte length of the item's own content, without diff
+ * markers. The `limit` / `offset` window cuts pages and entities independently,
+ * under the same response budget as `MCPSpecSnapshot`.
+ */
+export interface ReleasePresence {
+  /** The release meta, as in `MCPSpecSnapshot`. */
+  release: MCPSpecSnapshot['release'];
+  /** Rows after the filters, before the window, `exists: false` rows included. Keys in lock-step with `include`. */
+  total: { entities?: number; pages?: number };
+  /** Omitted when `include` has no 'pages'. */
+  pages?: ReleasePresencePage[];
+  /** Omitted when `include` has no 'entities'. */
+  entities?: ReleasePresenceEntity[];
+  /** Present IFF the response budget cut a window short; names the next `offset`. */
+  truncationHint?: string;
+}
+
+/**
+ * 2.1.118 (M64 `ygpbjnpf`, mcp-tool `code-tools-spec-project-release-show`) —
+ * `spec_project_release_show` without `releaseName`: the spec project's CURRENT
+ * state (its files on disk), so `release` is `null`; the rows have the same
+ * shape as with a release, in either projection.
+ */
+export type CurrentStateSnapshot = Omit<MCPSpecSnapshot, 'release'> & { release: null };
+export type CurrentStatePresence = Omit<ReleasePresence, 'release'> & { release: null };
+
+/** A page row: `size` (the page file's UTF-8 bytes) and `sections` only with `exists: true`. */
+export interface ReleasePresencePage {
+  rootId: string;
+  path: string;
+  exists: boolean;
+  size?: number;
+  /** In document order; each section's `size` is its OWN body (subsections excluded). */
+  sections?: ReleasePresenceSection[];
+}
+
+export interface ReleasePresenceSection {
+  /** `null` for a heading without an anchor. */
+  anchor: string | null;
+  heading: string;
+  level: number;
+  size: number;
+}
+
+/** An entity row: `size` (the entity file's UTF-8 bytes) only with `exists: true`; a refused entity has `exists: true` and `rejected`. */
+export interface ReleasePresenceEntity {
+  type: string;
+  slug: string;
+  exists: boolean;
+  size?: number;
+  rejected?: RejectedPayloadMarker;
+}
+
+/** 2.1.118 — `release_show`'s projections: identification (default) or presence. */
+export type ReleaseShowProjection = 'presence';
 
 export type IncludeFilter = 'pages' | 'entities';
 /**
@@ -268,4 +347,10 @@ export interface ProjectionOpts {
    * shape). Applied before `total` is counted.
    */
   slugs?: string[];
+  /**
+   * 2.1.118 — `release_show` only: the page keys `<rootId>/<relPath>` the
+   * `paths` filter named; under the presence projection each one absent in the
+   * release becomes a row `exists: false`.
+   */
+  paths?: string[];
 }

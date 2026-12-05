@@ -281,3 +281,66 @@ describe('stripFileEnvelope', () => {
     });
   });
 });
+
+/**
+ * 2.1.118 (M47 `fuox677w`, condition 2) — a refusal is a RESULT of the chain,
+ * naming the step that refused, and the same payload under the same chain is
+ * refused the same way every time.
+ */
+describe('runUpgradeChain — the refusal as a value', () => {
+  it('names the refusing step N→N+1, not the whole span', async () => {
+    const { runUpgradeChain } = await import('./payload-upgrade.js');
+    const module = moduleAt(4, [
+      (p) => p,
+      () => {
+        throw new Error('the value does not fit');
+      },
+      (p) => p,
+    ]);
+    const outcome = runUpgradeChain(module, { name: 'x' }, 1);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.refusal).toEqual({
+      type: 'widget',
+      from: 1,
+      to: 4,
+      step: { from: 2, to: 3 },
+      reason: 'step v2 threw: the value does not fit',
+    });
+  });
+
+  it('reports a contradiction found after the last step as the refusal of the step into the current version', async () => {
+    const { runUpgradeChain } = await import('./payload-upgrade.js');
+    const outcome = runUpgradeChain(moduleAt(3, [(p) => p, (p) => p]), { note: 'no name' }, 1);
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.refusal.step).toEqual({ from: 2, to: 3 });
+    expect(outcome.refusal.reason).toMatch(/required field 'name'/);
+  });
+
+  it('is deterministic: the same payload under the same chain gives the same refusal', async () => {
+    const { runUpgradeChain } = await import('./payload-upgrade.js');
+    const module = moduleAt(2, [() => { throw new Error('nope'); }]);
+    expect(runUpgradeChain(module, { name: 'x' }, 1)).toEqual(runUpgradeChain(module, { name: 'x' }, 1));
+  });
+
+  it('spells the refusal as one sentence carrying type, slug, step and reason', async () => {
+    const { refusalSentence } = await import('./payload-upgrade.js');
+    const sentence = refusalSentence(
+      { type: 'widget', from: 1, to: 3, step: { from: 2, to: 3 }, reason: 'too long' },
+      'w-one',
+    );
+    expect(sentence).toBe('widget/w-one: payload upgrade step v2→v3 refused — too long');
+  });
+
+  it('keeps upgradePayload a throwing wrapper, carrying the refused step', () => {
+    const module = moduleAt(3, [(p) => p, () => { throw new Error('no'); }]);
+    try {
+      upgradePayload(module, { name: 'x' }, 1);
+      expect.unreachable('the chain refused');
+    } catch (err) {
+      expect(err).toBeInstanceOf(PayloadUpgradeError);
+      expect((err as PayloadUpgradeError).step).toEqual({ from: 2, to: 3 });
+    }
+  });
+});

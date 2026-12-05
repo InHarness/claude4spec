@@ -80,6 +80,27 @@ describe('renderers', () => {
     expect(outputs['c4s-refactor']).not.toContain('runTransagent');
     expect(outputs['c4s-refactor']).not.toMatch(/--ct chat/);
   });
+
+  /** 2.1.118 (M22): Path 2 never attaches a turn to a brief by path. */
+  it('[ac:ac-c4s-refactor-path-2-code-fix-routuje-4] the c4s-refactor skill does not use attach-mode `c4s agent --ct brief --brief <path>` in Path 2', () => {
+    const body = renderRefactorSkill(FIXTURE_CTX);
+    const start = body.indexOf('### 6. Path 2');
+    const end = body.indexOf('### 7.', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const path2 = body.slice(start, end);
+    // Path 2 saves the brief itself…
+    expect(path2).toContain('c4s create-brief --body-file');
+    // …and no command line, in Path 2 or anywhere in the skill, attaches an
+    // agent turn to a brief.
+    for (const line of body.split('\n')) {
+      expect(line).not.toMatch(/c4s agent\b[^\n]*--brief\b/);
+    }
+    expect(body).not.toMatch(/--brief <path>/);
+    expect(body).not.toContain('--ct brief');
+    // The prohibition is stated, not just absent.
+    expect(path2).toMatch(/not create, not attach/);
+  });
 });
 
 /**

@@ -1,5 +1,5 @@
 /**
- * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`), as `release-diff --from
+ * 2.1.26 — the window's 78 `spec-operation` records (79 since 2.1.46 added `shadow-diff`, 80 since 2.1.47 added `accept-shadow`; 2.1.48 changed `get-plan`'s `powody.cli`; 77 since 2.1.55 deleted `push-release`, `list-release-pushes` and `get-release-push`; 80 since 2.1.64 added `run-remote`, `get-run` and `cancel-run`; 88 since 2.1.89 added the eight M62 code-root reads; 89 since 2.1.93 added `list-code-spec-projects`; 92 since 2.1.95 added `list-spec-project-briefs`, `get-spec-project-brief` and `spec-project-release-diff`; 93 since 2.1.97 added `reject-shadow`; 94 since 2.1.98 added `shadow-conflict`; 95 since 2.1.99 added `save-external-skills-locally`; 96 since 2.1.106 added `shadow-file-diff`; 98 since 2.1.114 added `run-workflow` and `stop-workflow`; 99 since 2.1.118 added `spec-project-release-show`), as `release-diff --from
  * initial --to 2.1.26` returns them, in the fields a catalog row answers for:
  * `nazwa`, scope, mediation, the four channel values with the channel entries of
  * `powody`, `efekty`, `idempotencja`, `opisTresci`, `reguly`, `kodyBledow` and
@@ -1014,7 +1014,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'INVALID_INCLUDE_FILTER', 'INVALID_ENTITY_TYPES_FILTER', 'CONFLICTING_FILTERS', 'INVALID_PAGINATION', 'INVALID_DIFF_RANGE', 'INVALID_PATHS_FILTER', 'INVALID_ROOTS_FILTER', 'INVALID_SLUGS_FILTER'],
+    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'INVALID_INCLUDE_FILTER', 'INVALID_ENTITY_TYPES_FILTER', 'CONFLICTING_FILTERS', 'INVALID_PAGINATION', 'INVALID_DIFF_RANGE', 'INVALID_PATHS_FILTER', 'INVALID_ROOTS_FILTER', 'INVALID_SLUGS_FILTER', 'RELEASE_CONTENT_UNAVAILABLE'],
     narzedzia: { internal: ['release-tools-release-diff'], mcp: ['release-tools-release-diff'] },
   },
   {
@@ -1065,7 +1065,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'tak',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free', wykluczenie: 'nie mutuje' }],
-    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'INVALID_INCLUDE_FILTER', 'INVALID_ENTITY_TYPES_FILTER', 'CONFLICTING_FILTERS', 'INVALID_PAGINATION'],
+    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'INVALID_INCLUDE_FILTER', 'INVALID_ENTITY_TYPES_FILTER', 'CONFLICTING_FILTERS', 'INVALID_PAGINATION', 'RELEASE_CONTENT_UNAVAILABLE', 'INVALID_PATHS_FILTER', 'INVALID_SLUGS_FILTER'],
     narzedzia: { internal: ['release-tools-release-show'], mcp: ['release-tools-release-show'] },
   },
   {
@@ -1887,6 +1887,41 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     ],
     narzedzia: { internal: ['code-tools-spec-project-release-diff'] },
   },
+  // 2.1.118 (M64 `ygpbjnpf`) — the fourth agent read.
+  {
+    slug: 'spec-project-release-show',
+    nazwa: 'spec_project_release_show',
+    zasieg: 'project',
+    mediacja: 'direct',
+    internal: 'direct',
+    cli: 'n/a',
+    mcp: 'n/a',
+    rest: 'n/a',
+    powody: {
+      cli: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta stan w projekcie specyfikacji operacją release_show albo odczytem stron i encji',
+      mcp: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta stan w projekcie specyfikacji operacją release_show albo odczytem stron i encji',
+      rest: 'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta stan w projekcie specyfikacji operacją release_show albo odczytem stron i encji',
+    },
+    efekty: ['brak'],
+    idempotencja: 'tak',
+    opisTresci: 'n/d',
+    reguly: [{ id: 'echo-free', wykluczenie: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+    kodyBledow: [
+      'SPEC_PROJECT_NOT_DECLARED',
+      'SPEC_PROJECT_UNAVAILABLE',
+      'VALIDATION',
+      'RELEASE_NOT_FOUND',
+      'INVALID_INCLUDE_FILTER',
+      'INVALID_ENTITY_TYPES_FILTER',
+      'CONFLICTING_FILTERS',
+      'INVALID_PAGINATION',
+      'RELEASE_CONTENT_UNAVAILABLE',
+      'INVALID_PATHS_FILTER',
+      'INVALID_SLUGS_FILTER',
+      'INDEX_STALE',
+    ],
+    narzedzia: { internal: ['code-tools-spec-project-release-show'] },
+  },
   // 2.1.99 (M22 `m22mcp00`) — the local save of the rendered external skills.
   {
     slug: 'save-external-skills-locally',
@@ -1940,4 +1975,5 @@ export const CATALOGUE_TOOL_RECORDS: Readonly<Record<string, { server: string; n
   'code-tools-list-spec-project-briefs': { server: 'code-tools', name: 'list_spec_project_briefs' },
   'code-tools-get-spec-project-brief': { server: 'code-tools', name: 'get_spec_project_brief' },
   'code-tools-spec-project-release-diff': { server: 'code-tools', name: 'spec_project_release_diff' },
+  'code-tools-spec-project-release-show': { server: 'code-tools', name: 'spec_project_release_show' },
 };

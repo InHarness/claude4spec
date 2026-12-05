@@ -188,8 +188,10 @@ export function briefPlanSkeleton(result: Record<string, unknown>): unknown {
  * `Walidator planu` over the planner's result: the read-free rules are the
  * planner's `Schemat wyniku` ({@link roleResultSchemaProblems}); here the brief
  * is read for its `toRelease`, and every page, section and entity of a unit's
- * `read` is looked up in the brief's project at that release, with the
- * `packetKB` threshold of every portion. A draft that does not fit the schema
+ * `read` is looked up by a presence read of the brief's project at that
+ * release (its current state when the brief has none), an entity refused by
+ * the payload upgrade counting as absent, with the `packetKB` threshold of
+ * every portion counted in the presence read's section bytes. A draft that does not fit the schema
  * is not read (its problems are already reported).
  */
 export async function validateBriefPlan(ctx: WorkflowStartContext, result: Record<string, unknown>): Promise<WorkflowResultProblem[]> {
@@ -198,9 +200,10 @@ export async function validateBriefPlan(ctx: WorkflowStartContext, result: Recor
   const spec = briefImplementationSpecFor(ctx.projectDir);
   const brief = briefOf(ctx);
   const window = await spec.readBrief(brief);
-  // A brief with no `to_release` reads the live state of its project.
-  const toRelease = window.toRelease ?? 'current';
-  const problems = await checkPlanReads(shape.waves, spec.planReads({ ...brief, toRelease }));
+  // 2.1.118: a presence read at the brief's `to_release`; a brief with none
+  // (`null`) reads the current state of its project — no release range, so
+  // `from_release` alone never makes `INVALID_DIFF_RANGE`.
+  const problems = await checkPlanReads(shape.waves, spec.planReads({ ...brief, toRelease: window.toRelease }));
   return problems.map((p) => ({ path: `result.${p.path}`, message: p.message }));
 }
 

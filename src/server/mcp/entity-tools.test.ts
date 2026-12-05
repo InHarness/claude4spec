@@ -1,8 +1,14 @@
 import { FIXTURE_DATA, FIXTURE_SLUG_PATTERN } from '../../../tests/helpers/fixture-module.js';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import crypto from 'node:crypto';
 import { buildEntityTools, type EntityToolsDeps } from './entity-tools.js';
+import { hostDefaultFields } from '../discovery/search/fields.js';
+import type { EntityCrudService } from '../core/plugin-host/entity-crud-service.js';
+import {
+  databaseTableData,
+  databaseTableSlugPattern,
+} from '../../../plugins/c4s-plugin-database-tables/src/entity/database-table/schema.js';
 import { createTestDb } from '../../../tests/helpers/test-db.js';
 import { applyProjection } from '../db/projection.js';
 import { RawEntityReader } from '../discovery/raw-entity-reader.js';
@@ -462,14 +468,19 @@ describe('entity-tools: filters (list_entities/search_entities)', () => {
  * page-2 request against a `total` with no `hasMore` to say whether one exists.
  */
 describe('entity-tools: search_entities requires one type', () => {
-  it('a call with no `type` is refused rather than searching everything', async () => {
+  it('[ac:ac-search-entities-zakres-z-jednego-zrodla] a call with no `type` is refused rather than searching everything — there is no cross-type mode', async () => {
     const { deps } = fakeDeps();
+    // The SDK half: `type` is a required key of the input shape.
+    const schema = tool(deps, 'search_entities').inputSchema as Record<string, { isOptional?: () => boolean }>;
+    expect(schema.type!.isOptional?.()).toBe(false);
     // The zod schema makes `type` required, so the SDK refuses the call before
     // the handler runs. Asserting through the handler covers the other half:
     // that nothing here treats an absent type as "all types" any more.
     const result = await tool(deps, 'search_entities').handler({ query: 'a' });
     expect(result.isError).toBe(true);
     expect(parse(result)).toMatchObject({ code: 'INVALID_TYPE' });
+    // Refused before the core is asked — nothing was searched under any type.
+    expect(deps.discovery.searchEntities).not.toHaveBeenCalled();
   });
 
   it('the schema declares `type` required', () => {
@@ -1535,3 +1546,240 @@ describe('entity-tools — the 2.1.57 entity operation guards', () => {
     ]);
   });
 });
+
+/**
+ * 2.1.118 — the M13 criteria of `describe_entity_type` and of the agent-facing
+ * CRUD surface, one sentence per test.
+ *
+ * `memo` carries every shape the derivation has a rule for: a clearable string
+ * (the update tri-state), an enum, a number (`qty`), an object (dotted path), an
+ * embedded collection of strings and one of objects (the `[]` notation), and a
+ * host-stamped timestamp (never caller input, never searched).
+ */
+/** The handler of one tool, typed as these tests call it: one argument, a text result. */
+type ToolResult = { content: Array<{ type?: string; text: string }>; isError?: boolean };
+function call(deps: EntityToolsDeps, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const handler = tool(deps, name).handler as unknown as (a: Record<string, unknown>) => Promise<ToolResult>;
+  return handler(args);
+}
+
+describe('entity-tools — M13 describe_entity_type and the CRUD surface (2.1.118)', () => {
+  const memoModule = (overrides: Partial<BackendModule> = {}) =>
+    widgetModule({
+      type: 'memo',
+      label: 'Memo',
+      data: {
+        schema: {
+          title: { type: 'string', required: true, maxLength: 200, default: 'Untitled' },
+          note: { type: 'string', clearable: true },
+          size: { type: 'enum', values: ['s', 'm', 'l'], default: 'm' },
+          qty: { type: 'number' },
+          meta: { type: 'object', fields: { owner: { type: 'string' } } },
+          labels: { type: 'collection', collection: 'value', item: { type: 'string' } },
+          items: {
+            type: 'collection',
+            collection: 'value',
+            item: { type: 'object', fields: { text: { type: 'string' } } },
+          },
+          updatedAt: { type: 'string', column: 'updated_at', systemManaged: true, computedDefault: 'now' },
+        },
+      },
+      ...overrides,
+    });
+
+  type Described = {
+    type: string;
+    createSchema: { properties: Record<string, unknown>; required?: string[] };
+    updateSchema: { properties: Record<string, unknown>; required?: string[] };
+    searchableFields: string[];
+    crudSupported: boolean;
+    customToolsLine?: string;
+  };
+  const describeAll = async (deps: EntityToolsDeps): Promise<Described[]> =>
+    (parse(await call(deps, 'describe_entity_type', {})) as { types: Described[] }).types;
+  const describeOne = async (deps: EntityToolsDeps, type: string): Promise<Described> =>
+    (parse(await call(deps, 'describe_entity_type', { type })) as { types: Described[] }).types[0]!;
+
+  it('[ac:ac-describe-entity-type-zwraca-per-aktywn] createSchema of every active type is derived from its data.schema', async () => {
+    const { deps } = fakeDeps([memoModule()]);
+    const types = await describeAll(deps);
+    expect(types.map((t) => t.type).sort()).toEqual(['memo', 'no-crud', 'widget']);
+    for (const t of types) {
+      const declared = deps.host.getEntity(t.type)!.data!.schema;
+      // Every caller-supplied declared field is in the schema — and nothing the
+      // declaration does not name, except the two host fields every type has.
+      const expected = Object.entries(declared)
+        .filter(([, node]) => !node.systemManaged)
+        .map(([name]) => name);
+      expect(Object.keys(t.createSchema.properties).sort(), t.type).toEqual([...expected, 'slug', 'tags'].sort());
+    }
+    const memo = types.find((t) => t.type === 'memo')!;
+    // The field TYPES follow the declaration too, not just the names.
+    expect(memo.createSchema.properties.size).toMatchObject({ enum: ['s', 'm', 'l'] });
+    expect(memo.createSchema.properties.qty).toMatchObject({ type: 'number' });
+    expect(memo.createSchema.properties.labels).toMatchObject({ type: 'array', items: { type: 'string' } });
+    expect(memo.createSchema.properties.meta).toMatchObject({ type: 'object' });
+    expect(memo.createSchema.properties).not.toHaveProperty('updatedAt');
+  });
+
+  it('[ac:ac-describe-entity-type-zwraca-per-aktywn-2] updateSchema has the createSchema fields, all optional, with omit/null/value', async () => {
+    const { deps, db } = fakeDeps([memoModule()]);
+    const memo = await describeOne(deps, 'memo');
+    // The createSchema fields (less `slug`: a rename travels as `newSlug` beside `data`).
+    const createFields = Object.keys(memo.createSchema.properties).filter((f) => f !== 'slug').sort();
+    expect(Object.keys(memo.updateSchema.properties).sort()).toEqual(createFields);
+    // All optional: nothing is required on update.
+    expect(memo.updateSchema.required ?? []).toEqual([]);
+    // `null` is admitted where the declaration says the field may be cleared.
+    expect(JSON.stringify(memo.updateSchema.properties.note)).toContain('"null"');
+    expect(JSON.stringify(memo.updateSchema.properties.title)).not.toContain('"null"');
+
+    // The three states, through the write the schema describes.
+    await call(deps, 'create_entities', { type: 'memo', items: [{ title: 'm1', note: 'first' }] });
+    const note = () => (db.prepare(`SELECT note FROM memo WHERE slug = 'm1'`).get() as { note: string | null }).note;
+    const update = (data: Record<string, unknown>) =>
+      call(deps, 'update_entities', { type: 'memo', updates: [{ slug: 'm1', data }] });
+    await update({ size: 'l' }); // omitted → unchanged
+    expect(note()).toBe('first');
+    await update({ note: 'second' }); // value → replaced
+    expect(note()).toBe('second');
+    await update({ note: null }); // null → cleared
+    expect(note()).toBeNull();
+  });
+
+  it('[ac:ac-describe-entity-type-zwraca-per-aktywn-3] searchableFields uses dotted notation with [] for arrays', async () => {
+    const { deps } = fakeDeps([memoModule()]);
+    const memo = await describeOne(deps, 'memo');
+    expect(memo.searchableFields).toEqual(expect.arrayContaining(['title', 'note', 'size', 'meta.owner', 'labels[]', 'items[].text']));
+    // Not the non-text leaves, and never the host stamp.
+    expect(memo.searchableFields).not.toContain('qty');
+    expect(memo.searchableFields).not.toContain('updated_at');
+    expect(memo.searchableFields).not.toContain('updatedAt');
+    for (const path of memo.searchableFields) expect(path).toMatch(/^[A-Za-z_$][\w$]*(\[\])?(\.[A-Za-z_$][\w$]*(\[\])?)*$/);
+  });
+
+  it('[ac:ac-describe-entity-type-zwraca-per-aktywn-4] crudSupported is true for every active type, database-table included', async () => {
+    const databaseTable = widgetModule({
+      type: 'database-table',
+      label: 'Database Table',
+      data: databaseTableData as unknown as BackendModule['data'],
+      slugPattern: databaseTableSlugPattern as unknown as BackendModule['slugPattern'],
+      // As the real contribution: no service, no crud slot, no routes, no mcpServer.
+      backend: {},
+    });
+    const { deps } = fakeDeps([databaseTable]);
+    const types = await describeAll(deps);
+    expect(types.map((t) => t.type).sort()).toEqual(['database-table', 'no-crud', 'widget']);
+    for (const t of types) expect(t.crudSupported, t.type).toBe(true);
+    expect((await describeOne(deps, 'database-table')).crudSupported).toBe(true);
+  });
+
+  it('[ac:ac-describe-entity-type-zwraca-per-aktywn-5] the custom tools line comes back only for a type that contributes its own tools', async () => {
+    const toolful = memoModule({
+      type: 'toolful',
+      systemPrompt: { roleNoun: 'Toolfuls', mcpToolsLine: 'toolful-tools: frob_toolful' },
+      backend: { mcpServer: () => (() => ({})) as never },
+    });
+    const { deps } = fakeDeps([toolful]);
+    const types = await describeAll(deps);
+    expect(types.find((t) => t.type === 'toolful')!.customToolsLine).toBe('toolful-tools: frob_toolful');
+    for (const plain of ['widget', 'no-crud']) {
+      expect(types.find((t) => t.type === plain), plain).not.toHaveProperty('customToolsLine');
+    }
+  });
+
+  it('[ac:ac-describe-entity-type-zwraca-per-aktywn-6] searchableFields is computed by the M39 core from the schema, not copied from a manifest declaration', async () => {
+    // A manifest still carrying the retired declaration slot, and a core stub
+    // that answers its own `searchableFields` — neither may reach the output.
+    const declaring = memoModule({
+      backend: { crud: { searchableFields: ['declared.only'] } } as unknown as BackendModule['backend'],
+    });
+    const { deps } = fakeDeps([declaring]);
+    const memo = await describeOne(deps, 'memo');
+    expect(memo.searchableFields).toEqual(hostDefaultFields(declaring).map((f) => f.path));
+    expect(memo.searchableFields).not.toContain('declared.only');
+    expect(memo.searchableFields).not.toContain('memo.title');
+    // The same derivation the search itself uses when no `fields` is passed.
+    expect(memo.searchableFields).toEqual(expect.arrayContaining(['meta.owner', 'items[].text']));
+  });
+
+  it('[ac:ac-serwis-encji-wystawia-dwie-rozlaczne-za] entity-tools does create/get/update/delete/list per item through the host write door, with no per-type service', async () => {
+    // ASSUMPTION:dev-0003 — the "thin surface" is the host's generated per-item
+    // door (M13 7y01ncsg); no type contributes a CRUD service since tier K.
+    const { deps, rows } = fakeDeps();
+    const getEntityService = vi.spyOn(deps.host, 'getEntityService');
+    const names = buildEntityTools(deps).map((t) => t.name);
+    expect(names).toEqual(
+      expect.arrayContaining(['create_entities', 'get_entities', 'update_entities', 'delete_entities', 'list_entities']),
+    );
+
+    const created = parse(
+      await call(deps, 'create_entities', { type: 'widget', items: [{ title: 'a' }, { title: 'b' }] }),
+    ) as { results: unknown[] };
+    expect(created.results).toEqual([{ slug: 'a' }, { slug: 'b' }]);
+    const got = parse(await call(deps, 'get_entities', { type: 'widget', slugs: ['a'] })) as {
+      results: Array<{ slug: string; entity: { title: string } | null }>;
+    };
+    expect(got.results[0]).toMatchObject({ slug: 'a', entity: { title: 'a' } });
+    const updated = parse(
+      await call(deps, 'update_entities', { type: 'widget', updates: [{ slug: 'a', data: { title: 'a2' } }] }),
+    ) as { results: Array<{ slug: string }> };
+    expect(updated.results[0]).toMatchObject({ slug: 'a' });
+    expect(rows().find((w) => w.slug === 'a')?.title).toBe('a2');
+    const deleted = parse(await call(deps, 'delete_entities', { type: 'widget', slugs: ['b'] })) as {
+      results: unknown[];
+    };
+    expect(deleted.results).toEqual([{ deleted: true, brokenReferences: [] }]);
+    const listed = parse(await call(deps, 'list_entities', { type: 'widget' })) as { items: Array<{ slug: string }> };
+    expect(listed.items.map((i) => i.slug).sort()).toEqual(['a', 'widget-existing']);
+
+    // No per-type service was resolved for any of the five.
+    expect(getEntityService).not.toHaveBeenCalled();
+  });
+
+  it('[ac:ac-serwis-encji-wystawia-dwie-rozlaczne-za-6] CRUD through entity-tools writes with actor agent', async () => {
+    const { deps } = fakeDeps();
+    const capture = vi.spyOn(deps.versionService!, 'captureEntitySnapshot');
+    await call(deps, 'create_entities', { type: 'widget', items: [{ title: 'a' }] });
+    await call(deps, 'update_entities', { type: 'widget', updates: [{ slug: 'a', data: { title: 'a2' } }] });
+    await call(deps, 'delete_entities', { type: 'widget', slugs: ['a'] });
+
+    const calls = capture.mock.calls.map((call: unknown[]) => ({ slug: call[1], op: call[2], actor: call[3] }));
+    expect(calls.map((c: { op: unknown }) => c.op)).toEqual(['create', 'update', 'delete']);
+    for (const c of calls) expect(c).toMatchObject({ slug: 'a', actor: 'agent' });
+    const actors = db_actors(deps);
+    expect(actors.length).toBeGreaterThan(0);
+    expect(new Set(actors)).toEqual(new Set(['agent']));
+  });
+
+  it('[ac:ac-serwis-encji-wystawia-dwie-rozlaczne-za-7] the EntityCrudService surface takes no write options (opts)', async () => {
+    // The contract: one positional argument past the slug, and no third one.
+    expectTypeOf<Parameters<EntityCrudService['create']>>().toEqualTypeOf<[data: unknown]>();
+    expectTypeOf<Parameters<EntityCrudService['update']>>().toEqualTypeOf<[slug: string, data: unknown]>();
+    expectTypeOf<Parameters<EntityCrudService['delete']>>().toEqualTypeOf<[slug: string]>();
+
+    // And at the door agents reach: no write option is a parameter of any write tool.
+    const { deps } = fakeDeps();
+    const writeOptions = ['opts', 'capture', 'writeFile', 'stamp', 'actor'];
+    for (const name of ['create_entities', 'update_entities', 'delete_entities']) {
+      const keys = Object.keys(tool(deps, name).inputSchema ?? {});
+      for (const option of writeOptions) expect(keys, name).not.toContain(option);
+    }
+    // A caller who sends them anyway does not change the write: still captured, still as the agent.
+    const capture = vi.spyOn(deps.versionService!, 'captureEntitySnapshot');
+    await call(deps, 'create_entities', {
+      type: 'widget',
+      items: [{ title: 'x' }],
+      opts: { capture: false, writeFile: false },
+      actor: 'user',
+    });
+    expect(capture).toHaveBeenCalledWith('widget', 'x', 'create', 'agent', 'Created');
+  });
+});
+
+/** Every `changed_by` the version history holds — what the audit trail actually says. */
+function db_actors(deps: EntityToolsDeps): string[] {
+  return (deps.db.prepare(`SELECT changed_by FROM entity_version`).all() as Array<{ changed_by: string }>).map(
+    (r) => r.changed_by,
+  );
+}

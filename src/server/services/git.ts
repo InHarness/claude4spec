@@ -2664,6 +2664,9 @@ export class GitService {
    * `{files: []}` when none of `pathspecs` resolve inside the repo.
    * `precomputedStatus` (2.1.46): an already-taken probe (`probeRepo()`), so a
    * caller that also reads files does not pay for a second one.
+   * 2.1.118 (M17 `y6gh55n5`): the pathspecs are read literally
+   * (`--literal-pathspecs`) — they carry caller filters (entity types, slugs,
+   * page paths), and a glob character in one must not widen the read.
    */
   async diffRefs(
     shaA: string,
@@ -2685,7 +2688,7 @@ export class GitService {
       // comments are in Polish. The naive tab-split below needs raw UTF-8
       // paths to produce a usable `{path, status}` pair.
       const { stdout } = await this.git(
-        ['-c', 'core.quotePath=false', 'diff', '--name-status', shaA, shaB, '--', ...targets],
+        ['--literal-pathspecs', '-c', 'core.quotePath=false', 'diff', '--name-status', shaA, shaB, '--', ...targets],
         root,
       );
       return { files: this.parseNameStatus(stdout, root) };
@@ -2712,7 +2715,8 @@ export class GitService {
    * results in as `'A'` entries; no overlap with the tracked diff is
    * possible by construction (an untracked path can never also appear in
    * `git diff`'s tracked-only output). Same scoping/parsing/never-throws
-   * contract as `diffRefs` otherwise, `precomputedStatus` included.
+   * contract as `diffRefs` otherwise, `precomputedStatus` and the literal
+   * pathspecs included.
    */
   async diffRefToWorkingTree(
     sha: string,
@@ -2728,9 +2732,9 @@ export class GitService {
 
     try {
       const [trackedResult, untrackedResult] = await Promise.all([
-        this.git(['-c', 'core.quotePath=false', 'diff', '--name-status', sha, '--', ...targets], root),
+        this.git(['--literal-pathspecs', '-c', 'core.quotePath=false', 'diff', '--name-status', sha, '--', ...targets], root),
         this.git(
-          ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--', ...targets],
+          ['--literal-pathspecs', '-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--', ...targets],
           root,
         ),
       ]);

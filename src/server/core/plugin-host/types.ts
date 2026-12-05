@@ -658,6 +658,15 @@ export interface ProjectPluginHost {
   /** Lookup including inactive — used for broken-chip categorisation. */
   getAvailable(type: string): BackendModule | null;
 
+  /**
+   * 2.1.118 (M29 `ou3zx7q8`) — the version of the package that contributed
+   * `type`, or `null` when no package record names it (a project-local overlay
+   * type, a fixture). Part of the identity of the type's payload-upgrade chain:
+   * a refused entity file is tried again when it changes. Optional, so a
+   * hand-rolled host in a test needs no stub; absent reads as `null`.
+   */
+  packageVersionOf?(type: string): string | null;
+
   isActive(type: string): boolean;
 
   /** Activation snapshot — input for GET /_meta/entities. (Rename of `state()`.) */

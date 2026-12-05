@@ -17,6 +17,8 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   get_spec_project_brief: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   save_external_skills_locally: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   spec_project_release_diff: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+  // 2.1.118 (M64 `ygpbjnpf`) — the fourth agent read.
+  spec_project_release_show: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   // 2.1.89 (M62 `m62l3ops`) — the eight code-root reads.
   list_code_tree: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   get_code_file: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],

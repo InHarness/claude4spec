@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CapturedMcpServer } from '../plugin-runtime/index.js';
@@ -16,6 +16,10 @@ import type Database from 'better-sqlite3';
 import type { Root } from '../../shared/types.js';
 import { DiscoveryError } from '../discovery/errors.js';
 import { expectToolMatchesRecord } from '../../../tests/helpers/read-tool-records.js';
+import { createTestApp, type TestApp } from '../../../tests/helpers/test-app.js';
+import { EntityIndexerService } from '../services/entity-indexer.js';
+import { createDiscoveryCore } from '../discovery/index.js';
+import { SerializationEngine } from '../core/plugin-host/serialization-engine.js';
 
 /**
  * 2.1.8 — the contract of the `c4s-reader` page tools, as the tool list
@@ -475,5 +479,190 @@ describe('c4s-reader — the read tools as their 2.1.26 records declare them', (
       offset: 0,
     };
     await expectPassThroughAdapter('search_pages', 'searchPages', args, args);
+  });
+});
+
+/**
+ * 2.1.118 — `search_pages` takes exactly the three rungs of its ladder. The
+ * tool's input schema is the gate: a call with any other `mode` is refused
+ * before the core is reached.
+ */
+describe('c4s-reader — search_pages takes only count, map and hits (2.1.118)', () => {
+  let client: Client;
+  let seenModes: Array<string | undefined>;
+
+  beforeEach(async () => {
+    seenModes = [];
+    const discovery = {
+      searchPages: async (input: { mode?: string }) => {
+        seenModes.push(input.mode);
+        return input.mode === 'count'
+          ? { mode: 'count', total: 0, matches: 0 }
+          : { mode: input.mode ?? 'map', items: [], total: 0, hasMore: false, truncated: false };
+      },
+    } as unknown as DiscoveryCore;
+    const captured = createC4sReaderServer({
+      reader: {} as RawEntityReader,
+      discovery,
+      db: {} as Database.Database,
+      projectDir: os.tmpdir(),
+      packageVersion: 'test',
+    });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    client = new Client({ name: 'test-client', version: '0.0.0' });
+    await captured.server.connect(serverTransport);
+    await client.connect(clientTransport);
+  });
+
+  afterEach(async () => {
+    await client.close();
+  });
+
+  /** Refused = an error result, or a protocol error, whichever the SDK raises for a schema violation. */
+  async function refused(mode: string): Promise<boolean> {
+    try {
+      const res = await client.callTool({ name: 'search_pages', arguments: { query: 'needle', mode } });
+      return res.isError === true;
+    } catch {
+      return true;
+    }
+  }
+
+  it('[ac:ac-trzy-tryby-search-pages-odpowiadaja-n-5] search_pages refuses any mode other than count, map and hits — no full-section-bodies mode, no `pages` mode', async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === 'search_pages');
+    expect(tool).toBeDefined();
+    expect((tool!.inputSchema.properties!.mode as { enum?: string[] }).enum).toEqual(['count', 'map', 'hits']);
+
+    // `pages` (removed in 0.2.40) and the names a "whole section bodies" rung would take.
+    for (const mode of ['pages', 'sections', 'bodies', 'full', 'content']) {
+      expect(await refused(mode), mode).toBe(true);
+    }
+    // None of them reached the operation.
+    expect(seenModes).toEqual([]);
+
+    // The three rungs are accepted and reach it as given.
+    for (const mode of ['count', 'map', 'hits']) {
+      expect(await refused(mode), mode).toBe(false);
+    }
+    expect(seenModes).toEqual(['count', 'map', 'hits']);
+  });
+});
+
+/**
+ * 2.1.118 (M19 `jvbx0hru`) — the record's `returns` gains `rejectedPayloads`
+ * (rule 17). One call through a REAL discovery core, wired to a real entity
+ * indexer as `buildProjectContext` wires it, over a project holding one `ac`
+ * file its payload upgrade refuses.
+ */
+describe('c4s-reader — check_consistency reports rule 17 (2.1.118)', () => {
+  let t: TestApp;
+
+  beforeEach(async () => {
+    t = await createTestApp();
+  });
+  afterEach(() => {
+    t.cleanup();
+  });
+
+  it('[entity:c4s-reader-check-consistency] check_consistency: one call returns the record\'s report shape, rejectedPayloads included', async () => {
+    const tool = createC4sReaderServer({
+      reader: null,
+      discovery: null,
+      db: null,
+      projectDir: null,
+      packageVersion: 'test',
+    }).tools.find((x) => x.name === 'check_consistency');
+    expectToolMatchesRecord(tool, 'c4s-reader-check-consistency');
+    expect(tool!.description).toContain('Run the 17 consistency rules');
+    expect(tool!.description).toContain('(rule 17 — `rejectedPayloads`');
+
+    const slug = 'ac-refused-by-v3';
+    const file = path.join(t.entityStore.root, 'ac', `${slug}.json`);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        slug,
+        title: 'x'.repeat(200),
+        text: 'x'.repeat(600),
+        description: null,
+        kind: 'requirement',
+        status: 'active',
+        verifies: [],
+        tags: [],
+        payloadVersion: 2,
+        createdAt: '2020-01-02T03:04:05.678Z',
+        updatedAt: '2021-06-07T08:09:10.111Z',
+      }) + '\n',
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const indexer = new EntityIndexerService(
+      t.db,
+      t.entityStore,
+      { suppress: () => {} },
+      { broadcast: () => {} },
+      t.host,
+      t.tagsService,
+      t.rawReader,
+    );
+    await indexer.indexAll();
+    warn.mockRestore();
+    const discovery = createDiscoveryCore({
+      reader: t.rawReader,
+      db: t.db,
+      host: t.host,
+      serialization: new SerializationEngine(t.host),
+      roots: [],
+      projectDir: t.cwd,
+      packageVersion: 'test',
+      upgradeRefusals: indexer,
+    });
+    const server = createC4sReaderServer({
+      reader: t.rawReader,
+      discovery,
+      db: t.db,
+      projectDir: t.cwd,
+      packageVersion: 'test',
+    });
+    const handler = server.tools.find((x) => x.name === 'check_consistency')!.handler;
+    const res = (await handler({}, {})) as { content: Array<{ text: string }>; isError?: boolean };
+    expect(res.isError).not.toBe(true);
+    const body = JSON.parse(res.content[0]!.text) as Record<string, unknown>;
+
+    // The record's `returns`: summary, truncated, three counters and fourteen lists.
+    expect(Object.keys(body).sort()).toEqual(
+      [
+        'summary',
+        'truncated',
+        'brokenReferenceCounts',
+        'brokenExtensionReferenceCounts',
+        'brokenAcVerifyCounts',
+        'brokenReferences',
+        'duplicateAnchors',
+        'orphanedEntityTags',
+        'unanchoredHeadings',
+        'anchorLinesInCode',
+        'unclosedCodeBlocks',
+        'unreferencedEntities',
+        'invalidTagReferences',
+        'brokenExtensionReferences',
+        'brokenAcVerifies',
+        'entitiesWithoutAcCoverage',
+        'modulesWithoutAc',
+        'tagsWithoutConsumer',
+        'rejectedPayloads',
+      ].sort(),
+    );
+    expect(body.rejectedPayloads).toEqual([
+      {
+        type: 'ac',
+        slug,
+        path: `ac/${slug}.json`,
+        fromVersion: 2,
+        toVersion: 3,
+        reason: expect.stringMatching(/600 characters/),
+      },
+    ]);
   });
 });

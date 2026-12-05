@@ -6,6 +6,7 @@ import { buildSystemPrompt, KNOWN_CONTEXT_TYPES, type SystemPromptInput } from '
 import { SkillRegistry, SkillResolver } from '../../skill-registry.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { AVAILABLE_SKILLS_LINES } from './m37-skills.js';
+import type { AvailableSkillEntry } from '../types.js';
 import { HOST_API_CONTEXT_TYPES } from '../../../../shared/plugin-host/manifest.js';
 
 /**
@@ -75,6 +76,25 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
     const empty = block(build({ contextType: 'brief', brief: null, availableSkills: [] }));
     expect(empty).not.toContain('<skill ');
     expect(empty).toContain('load_skill_file("some-skill", "workflows/brief.md")');
+  });
+
+  /**
+   * 2.1.118 (M37): outside plan mode no per-name block of `Skill` exists, so the
+   * prohibition in the system prompt is the mechanism — in plan mode too, and
+   * whether the listing is empty or not.
+   */
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-3] the <available_skills> block of the system prompt forbids opening a skill with the native Skill()', () => {
+    const rule =
+      'Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.';
+    for (const contextType of ['chat', 'ask'] as const) {
+      for (const planMode of [false, true]) {
+        const listings: AvailableSkillEntry[][] = [[], [{ slug: 'mockups', description: 'author mockups', origin: 'plugin' }]];
+        for (const availableSkills of listings) {
+          const out = block(build({ contextType, planMode, availableSkills }));
+          expect(out, `${contextType} planMode=${planMode}`).toContain(rule);
+        }
+      }
+    }
   });
 
   describe('fed by the real resolver', () => {

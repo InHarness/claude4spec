@@ -58,6 +58,35 @@ describe('M33 — reloadPlugin (base hot-reload pipeline)', () => {
     expect(registry.getAvailable('thing')).not.toBeNull();
   });
 
+  it('[ac:ac-hot-reload-skladu-puli-done-definition-4] a reload calls the OLD version\'s onUnregister, when it declares one, before registry.unregisterPlugin(name)', async () => {
+    const registry = new PluginRegistryImpl();
+    const order: string[] = [];
+    registry.registerPlugin(pluginV('1.0.0', () => order.push('onUnregister(1.0.0)')));
+    const unregister = vi.spyOn(registry, 'unregisterPlugin').mockImplementation((name: string) => {
+      order.push(`unregisterPlugin(${name})`);
+      PluginRegistryImpl.prototype.unregisterPlugin.call(registry, name);
+    });
+    const register = vi.spyOn(registry, 'registerPlugin');
+
+    // The new version's hook must not be the one called: it has mounted nothing.
+    const newTeardown = vi.fn();
+    const rec = await reloadPlugin(registry, '@c4s/reloadable', seams({ manifest: pluginV('2.0.0', newTeardown) }));
+
+    expect(rec).toMatchObject({ status: 'loaded', manifestVersion: '2.0.0' });
+    expect(order).toEqual(['onUnregister(1.0.0)', 'unregisterPlugin(@c4s/reloadable)']);
+    expect(newTeardown).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(register.mock.invocationCallOrder[0]!).toBeGreaterThan(unregister.mock.invocationCallOrder[0]!);
+
+    // "If it declares one": an old version without the slot is still unregistered.
+    const bare = new PluginRegistryImpl();
+    bare.registerPlugin(pluginV('1.0.0', undefined));
+    const bareUnregister = vi.spyOn(bare, 'unregisterPlugin');
+    const bareRec = await reloadPlugin(bare, '@c4s/reloadable', seams({ manifest: pluginV('2.0.0', undefined) }));
+    expect(bareRec).toMatchObject({ status: 'loaded', manifestVersion: '2.0.0' });
+    expect(bareUnregister).toHaveBeenCalledWith('@c4s/reloadable');
+  });
+
   it('retains the old version on import failure (no teardown)', async () => {
     const registry = new PluginRegistryImpl();
     const oldTeardown = vi.fn();

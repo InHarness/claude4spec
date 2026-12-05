@@ -212,6 +212,31 @@ describe('GET/PATCH /config — agent.pathScopeStrength (0.1.103)', () => {
     expect(res.body.agent.toolGating.strength).not.toBe('hard');
     expect(res.body.agent.toolGating.escapeSurfaces.length).toBeGreaterThan(0);
   });
+
+  /**
+   * 2.1.118 (M37): `Skill` is suppressed together with the `shell` group, and a
+   * subagent the SDK spawns natively does not inherit that deny. The probe
+   * reports that residual reach as the shell group's escape surface, and the
+   * config response carries it.
+   */
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-5] the tool-gating probe reports Skill reachability in a native subagent as an escapeSurface', async () => {
+    const { probeToolGating } = await import('@inharness-ai/agent-adapters');
+    const { buildClaudeCodeToolPolicy } = await import('@inharness-ai/agent-adapters/claude-code');
+    // `shell` is the group whose deny takes `Skill` out of the catalog…
+    expect(buildClaudeCodeToolPolicy(['shell'])?.allow).not.toContain('Skill');
+    // …and its report names the native subagent as the bypass of that deny.
+    const [shell] = probeToolGating('claude-code', ['shell']);
+    expect(shell?.group).toBe('shell');
+    expect(shell?.strength).toBe('soft');
+    const subagentSurface = shell?.escapeSurfaces.find((s: string) => /subagent/i.test(s));
+    expect(subagentSurface).toBeDefined();
+
+    // The project posture (default: shell denied) surfaces it in GET /config.
+    const res = await request(app()).get('/config');
+    expect(res.status).toBe(200);
+    expect(res.body.agent.toolGating.strength).toBe('soft');
+    expect(res.body.agent.toolGating.escapeSurfaces).toContain(subagentSurface);
+  });
 });
 
 // 0.1.125 — commit-target validation. `commitTarget`/`switchAfterRelease`

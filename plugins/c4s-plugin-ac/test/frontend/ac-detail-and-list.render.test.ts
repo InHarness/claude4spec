@@ -76,7 +76,9 @@ vi.mock('@c4s/plugin-runtime', async () => {
       state.seeded.push(args);
     },
     EditorBridgeProvider: ({ children }: { children: ReactNode }) => children,
-    queryClient: null,
+    // 2.1.118 — the edit popover (`openAcEditPopover`) mounts its form under the
+    // host's query client; a real one, so the popover can render here.
+    queryClient: new (await import('@tanstack/react-query')).QueryClient(),
   };
 });
 
@@ -190,6 +192,10 @@ import { deleteAcBody } from '../../src/entity/ac/frontend/delete-confirm.js';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { checkSlotShapes } from '../../../../src/client/core/plugin-host/slot-rules.js';
+import { composeElementsSlot } from '../../../../src/client/core/plugin-host/elements-menu.js';
+import type { FrontendModule } from '../../../../src/client/core/plugin-host/types.js';
+import { AC_EDIT_POPOVER_KIND } from '../../src/entity/ac/frontend/edit-popover.js';
+import { AC_LABEL_PLURAL, AC_PATH_PREFIX, AC_SIDEBAR_ORDER } from '../../src/identity.js';
 
 const FRONTEND_SRC = join(import.meta.dirname, '../../src/entity/ac/frontend');
 const create = readFileSync(join(FRONTEND_SRC, 'create-dialog.tsx'), 'utf-8');
@@ -851,5 +857,88 @@ describe('[section:yrzqclyz] Host UI Kit slice', () => {
     for (const name of ['EntityListHeader', 'EntityListLayout', 'LoadingState', 'EmptyState']) {
       expect(list).toMatch(new RegExp(`<${name}\\b`));
     }
+  });
+});
+
+/**
+ * 2.1.118 — the frontend contributions of the `ac` envelope, one criterion each
+ * (the former composite `ac-ac-koperta-wnosi-pelen-vertical-slice`).
+ */
+describe('ac envelope — frontend contributions', () => {
+  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-5] the envelope brings the type\'s frontend routes: /acs (list), /acs/$slug (detail) and /acs/$slug/history (history)', async () => {
+    expect(acFrontendModule.routes).toBe(acRoutes);
+    expect(acFrontendModule.pathPrefix).toBe(AC_PATH_PREFIX);
+    const routes = routeTable();
+    expect([...routes.keys()].sort()).toEqual(['/acs', '/acs/$slug', '/acs/$slug/history']);
+    // Each route renders the type's own screen.
+    state.acs = [sampleAc()];
+    await render(createElement(routes.get('/acs')!.component));
+    expect(state.headers.length).toBeGreaterThan(0);
+    await render(createElement(routes.get('/acs/$slug')!.component));
+    expect(container.textContent).toContain('The endpoint answers 204 on success.');
+  });
+
+  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-11] the envelope brings an ELEMENTS menu entry: the sidebar tab the host composes into the slot', () => {
+    expect(acFrontendModule.sidebarTab).toMatchObject({ label: AC_LABEL_PLURAL, order: AC_SIDEBAR_ORDER });
+    expect(acFrontendModule.sidebarTab?.icon).toBeDefined();
+    const slot = composeElementsSlot([acFrontendModule as unknown as FrontendModule], undefined);
+    expect(slot).toHaveLength(1);
+    const entry = slot[0];
+    expect(entry).toMatchObject({ kind: 'type' });
+    if (entry?.kind !== 'type') throw new Error('the ELEMENTS slot entry is not a type entry');
+    expect(entry.module.type).toBe('ac');
+  });
+
+  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-12] the envelope brings chip, card and list-row renderers that render a live criterion and open it on click', async () => {
+    // No tags: the row's tag chips are asserted by the list cases above.
+    const entity = sampleAc({ title: 'Chip card and row render the criterion.', tags: [] });
+    const Chip = acFrontendModule.renderChip as unknown as FC<{ slug: string; entity: Ac; onOpen: () => void }>;
+    const Card = acFrontendModule.renderCard as unknown as FC<{ slug: string; entity: Ac; onOpen: () => void }>;
+    const Row = acFrontendModule.renderRow as unknown as FC<{
+      entity: Ac;
+      active: boolean;
+      onOpen: () => void;
+      tagLookup: Map<string, { name: string; color: string | null }>;
+    }>;
+    expect(typeof Chip).toBe('function');
+    expect(typeof Card).toBe('function');
+    expect(typeof Row).toBe('function');
+    const opened: string[] = [];
+    await render(
+      createElement('div', null,
+        createElement('div', { 'data-slot': 'chip' }, createElement(Chip, { slug: entity.slug, entity, onOpen: () => opened.push('chip') })),
+        createElement('div', { 'data-slot': 'card' }, createElement(Card, { slug: entity.slug, entity, onOpen: () => opened.push('card') })),
+        createElement('div', { 'data-slot': 'row' }, createElement(Row, { entity, active: false, onOpen: () => opened.push('row'), tagLookup: new Map() })),
+      ),
+    );
+    for (const slot of ['chip', 'card', 'row']) {
+      const el = container.querySelector<HTMLElement>(`[data-slot="${slot}"] button`);
+      expect(el, slot).not.toBeNull();
+      expect(el!.textContent).toContain('Chip card and row');
+      await act(async () => el!.click());
+    }
+    expect(opened).toEqual(['chip', 'card', 'row']);
+  });
+
+  it('[ac:ac-ac-koperta-wnosi-pelen-vertical-slice-13] the envelope brings the edit popover: Alt+click on a chip opens ac-edit with the criterion\'s values', async () => {
+    const entity = sampleAc({ title: 'Edit me in the popover.' });
+    const Chip = acFrontendModule.renderChip as unknown as FC<{ slug: string; entity: Ac; onOpen: () => void }>;
+    const opened: string[] = [];
+    await render(createElement(Chip, { slug: entity.slug, entity, onOpen: () => opened.push('chip') }));
+    const chip = container.querySelector<HTMLButtonElement>('button')!;
+    await act(async () => {
+      chip.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }));
+    });
+    // The popover's async mount (dynamic imports) settles.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // Alt+click edits; it does not open the entity.
+    expect(opened).toEqual([]);
+    const host = document.querySelector<HTMLElement>(`[data-plugin="${AC_EDIT_POPOVER_KIND}"]`);
+    expect(host).not.toBeNull();
+    const title = host!.querySelector('textarea');
+    expect(title?.value).toBe('Edit me in the popover.');
+    expect(buttonByText('Remove', host!)).toBeDefined();
   });
 });

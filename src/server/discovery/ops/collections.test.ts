@@ -14,7 +14,7 @@
  */
 
 import Database from 'better-sqlite3';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyProjection } from '../../db/projection.js';
 import { RawEntityReader } from '../raw-entity-reader.js';
 import type { ProjectPluginHost } from '../../core/plugin-host/types.js';
@@ -190,5 +190,35 @@ describe('collectionWindow', () => {
     // genuinely nothing to read, and 500ing a whole page over it is worse.
     db.exec('DROP TABLE grid_cells');
     expect(win(1, 1, 1, 2).items).toEqual([[{ value: null }, { value: null }]]);
+  });
+});
+
+/**
+ * 2.1.118 (M29 `m29upg001`, M47 `fuox677w` condition 4) — a partial read is not
+ * an encounter with the file. The window answers from the projection; the
+ * payload-upgrade chain belongs to load and rebuild, run at most once per file,
+ * never per read.
+ */
+describe('a partial read of an entity of an older payloadVersion', () => {
+  it('[ac:ac-odczyt-czesciowy-pliku-starszej-paylo] does not trigger the payloadUpgrades chain on a range window of a keyed collection', () => {
+    // The same `grid`, one shape later: its file `g1` (indexed above, never
+    // rewritten) is a v1 file under a v2 envelope, and the step v1 → v2 is a spy.
+    const step = vi.fn((payload: unknown) => payload);
+    const gridV2 = { ...grid, payloadVersion: 2, payloadUpgrades: [step] };
+    const olderDeps = {
+      db,
+      reader: new RawEntityReader(db, host([gridV2])),
+      host: host([gridV2]),
+    } as unknown as DiscoveryDeps;
+
+    const read = () =>
+      collectionWindow(olderDeps, { type: 'grid', slug: 'g1', field: 'cells', a1: 1, b1: 1, a2: 2, b2: 3 });
+    const first = read();
+    const second = read();
+
+    // The window was answered — twice — and the chain never ran.
+    expect(first.items[0]![0]).toEqual({ value: 'a' });
+    expect(second.items).toEqual(first.items);
+    expect(step).not.toHaveBeenCalled();
   });
 });

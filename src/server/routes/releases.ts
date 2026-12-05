@@ -37,7 +37,7 @@ export function releasesRouter(
    */
   router.get('/', (req, res, next) => {
     try {
-      if (readView(req, LIST_PARAMS)) {
+      if (readView(req, LIST_PARAMS) !== null) {
         res.json({ data: releaseListOperation(opDeps, { limit: intParam(req, 'limit'), offset: intParam(req, 'offset') }) });
         return;
       }
@@ -128,17 +128,39 @@ export function releasesRouter(
    * entities. Projekcja domyślna to surowy SpecSnapshot czytany z gita (koniec
    * reign wydania, 2.1.111); `view=operation` zwraca payload `release_show` w
    * `{ data }`. Wydanie bez commita-markera ⇒ 409 RELEASE_CONTENT_UNAVAILABLE.
+   *
+   * 2.1.118 (endpoint `get-api-releases-nameorid-snapshot`): `view=presence`
+   * zwraca `{ data }` z payloadem `release_show` w projekcji obecności
+   * (`ReleasePresence`). Oba widoki operacji przyjmują te same parametry
+   * (`include`, `entityTypes`, `paths`, `slugs`, `limit`, `offset`); projekcję
+   * wybiera wyłącznie `view` — `projection` nie jest parametrem trasy.
    */
   router.get('/:name/snapshot', async (req, res, next) => {
     try {
-      if (readView(req, SHOW_PARAMS)) {
-        const data = await releaseShowOperation(opDeps, {
+      // ASSUMPTION:dev-0023 — `projection` in the query is refused (400
+      // INVALID_ARGUMENT naming `view=presence`), not silently ignored.
+      if (req.query.projection !== undefined) {
+        throw new DomainError(
+          'INVALID_ARGUMENT',
+          '`projection` is not a parameter of this route — the projection is chosen by `view`',
+          'pass `view=presence` for presence rows, or `view=operation` for the identification payload',
+        );
+      }
+      const view = readView(req, SHOW_PARAMS, SHOW_VIEWS);
+      if (view !== null) {
+        const params = {
           releaseName: releaseNameParam(req.params.name),
           include: listParam(req, 'include') as IncludeFilter[] | undefined,
           entityTypes: listParam(req, 'entityTypes'),
+          paths: listParam(req, 'paths'),
+          slugs: listParam(req, 'slugs'),
           limit: intParam(req, 'limit'),
           offset: intParam(req, 'offset'),
-        });
+        };
+        const data =
+          view === 'presence'
+            ? await releaseShowOperation(opDeps, { ...params, projection: 'presence' })
+            : await releaseShowOperation(opDeps, params);
         res.json({ data });
         return;
       }
@@ -156,7 +178,7 @@ export function releasesRouter(
       // operation, so `initial → current` is a 400 here too, `view` or not.
       const fromSeg = req.params.from;
       const toSeg = req.params.to;
-      if (readView(req, DIFF_PARAMS)) {
+      if (readView(req, DIFF_PARAMS) !== null) {
         const data = await releaseDiffOperation(opDeps, {
           fromReleaseName: releaseNameParam(fromSeg),
           toReleaseName: releaseNameParam(toSeg),
@@ -243,7 +265,7 @@ function releaseNameParam(value: string | undefined): string {
 
 /** The query keys each operation route reads under `view=operation` — its operation's parameters. */
 const LIST_PARAMS = ['limit', 'offset'] as const;
-const SHOW_PARAMS = ['include', 'entityTypes', 'limit', 'offset'] as const;
+const SHOW_PARAMS = ['include', 'entityTypes', 'paths', 'slugs', 'limit', 'offset'] as const;
 const DIFF_PARAMS = [
   'include',
   'entityTypes',
@@ -256,33 +278,40 @@ const DIFF_PARAMS = [
   'sectionOffset',
   'sectionLimit',
 ] as const;
-const VIEWS = ['operation'] as const;
+const OPERATION_VIEWS = ['operation'] as const;
+/** 2.1.118 — the snapshot route has two views of `release_show`: identification and presence. */
+const SHOW_VIEWS = ['operation', 'presence'] as const;
 
 /**
  * The route's `view`, enforced both ways: an unknown value is a 400, and so is
- * an operation parameter given WITHOUT `view=operation` — answering it with the
- * default projection would silently ignore a filter the caller asked for.
- * Returns true for `view=operation`.
+ * an operation parameter given WITHOUT one of the route's views — answering it
+ * with the default projection would silently ignore a filter the caller asked
+ * for. Returns the view, or `null` for the default projection.
  */
-function readView(req: Request, operationParams: readonly string[]): boolean {
+function readView(
+  req: Request,
+  operationParams: readonly string[],
+  views: readonly string[] = OPERATION_VIEWS,
+): string | null {
   const view = req.query.view;
-  if (view !== undefined && (typeof view !== 'string' || !(VIEWS as readonly string[]).includes(view))) {
+  const named = views.map((v) => `\`view=${v}\``).join(' or ');
+  if (view !== undefined && (typeof view !== 'string' || !views.includes(view))) {
     throw new DomainError(
       'INVALID_ARGUMENT',
-      `unknown view '${String(view)}' — this route accepts: ${VIEWS.join(', ')}`,
-      'omit `view` for the default projection, or pass `view=operation` for the operation payload',
+      `unknown view '${String(view)}' — this route accepts: ${views.join(', ')}`,
+      `omit \`view\` for the default projection, or pass ${named} for the operation payload`,
     );
   }
-  if (view === 'operation') return true;
+  if (typeof view === 'string') return view;
   const stray = operationParams.filter((p) => req.query[p] !== undefined);
   if (stray.length > 0) {
     throw new DomainError(
       'INVALID_ARGUMENT',
-      `${stray.join(', ')} ${stray.length === 1 ? 'is a parameter' : 'are parameters'} of view=operation — the default projection takes none`,
-      `add \`view=operation\` to the query to get the operation payload with these parameters`,
+      `${stray.join(', ')} ${stray.length === 1 ? 'is a parameter' : 'are parameters'} of ${named} — the default projection takes none`,
+      `add ${named} to the query to get the operation payload with these parameters`,
     );
   }
-  return false;
+  return null;
 }
 
 /** A list parameter: the key repeated (`entityTypes=a&entityTypes=b`). Empty elements are kept and validated by the operation. */

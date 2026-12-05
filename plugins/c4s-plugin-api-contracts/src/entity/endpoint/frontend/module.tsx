@@ -14,6 +14,7 @@ import { Badge } from '@c4s/plugin-runtime/ui';
 import { EndpointDetail } from './detail-panel.js';
 import { endpointRoutes } from './routes.js';
 import { ENDPOINT_NO_SUMMARY } from './list-page.js';
+import { endpointEditGesture } from './edit-popover.js';
 
 /**
  * 2.1.16 (endpoint.md › Renderowanie, row in `element_list` / `tagged_list`):
@@ -59,7 +60,11 @@ function EndpointChip({ slug, entity, onOpen }: EntityChipProps<Endpoint>) {
   if (!entity) return <Badge variant="broken" label={slug} />;
   return (
     <button
-      onClick={onOpen}
+      onClick={(e) => {
+        // 2.1.118 — Alt+click edits (`endpoint-edit`); a plain click opens.
+        if (endpointEditGesture(entity, e)) return;
+        onOpen?.();
+      }}
       className="inline-flex items-center gap-1 align-middle rounded px-1 py-[1px] transition"
       style={{ border: '1px solid var(--c-hair)', background: 'var(--c-card)' }}
       onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--c-hair-strong)')}

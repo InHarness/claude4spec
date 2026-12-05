@@ -36,8 +36,18 @@ const THINKING_BUDGET: Record<Exclude<ReasoningLevel, 'off'>, number> = {
  *
  * - adaptive-only → `claude_thinking: 'adaptive'` and `claude_effort` equal to the
  *   level, with no fixed thinking budget at any level;
- * - any other model → `claude_thinking: 'enabled'` with the budget of the level's row;
- *   for `off` thinking is switched off (`claude_thinking: 'disabled'`).
+ * - any other model → `claude_thinking: 'enabled'` with the budget of the level's row,
+ *   and `claude_effort` equal to the level as well, except `max`, which such a model
+ *   does not declare: it is sent as `claude_effort: 'high'`, the level whose budget row
+ *   it already shares; for `off` thinking is switched off (`claude_thinking: 'disabled'`)
+ *   and no effort is set.
+ *
+ * 2.1.118 (M05 `ac-pole-askrequest-effort-jest-pass-throu`): every thinking level carries
+ * `claude_effort` whatever the model's class — each branch sets it next to its thinking
+ * fields (`off` sets none). ASSUMPTION:dev-0001 — the criterion and the
+ * `post-api-threads-id-ask` endpoint say "always"; M05 `72e4sljl` lists the effort only
+ * for the adaptive-only branch without forbidding it in the other. One recipe, so every
+ * route (chat, ask, server turn, banka) carries the same fields.
  *
  * `off` on an adaptive-only model has no mapping — {@link validateReasoningLevel}
  * refuses it before dispatch; reaching here with it is a programming error.
@@ -50,7 +60,10 @@ export function reasoningToArchitectureConfig(level: ReasoningLevel, model: stri
     return { claude_thinking: 'adaptive', claude_effort: level };
   }
   if (level === 'off') return { claude_thinking: 'disabled' };
-  return { claude_thinking: 'enabled', claude_thinking_budget: THINKING_BUDGET[level] };
+  // `max` is not an effort value a non-adaptive model declares (low/medium/high only);
+  // it shares the `high` budget row, so it is sent as `high`.
+  const effort = level === 'max' ? 'high' : level;
+  return { claude_effort: effort, claude_thinking: 'enabled', claude_thinking_budget: THINKING_BUDGET[level] };
 }
 
 /**

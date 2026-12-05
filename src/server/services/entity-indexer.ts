@@ -33,7 +33,7 @@ import type { WsEmitter } from '../ws/project-emitter.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
 import type { TagsService } from './tags.js';
 import type { RawEntityReader, RawEntityType } from '../discovery/raw-entity-reader.js';
-import type { RestoreContext } from '../serialization/types.js';
+import type { RestoreContext, SnapshotData } from '../serialization/types.js';
 import { topoSortModules } from '../core/plugin-host/entity-order.js';
 import { compositionOf } from '../../shared/plugin-host/composition.js';
 import { HostEntityWriter } from './entity-writer.js';
@@ -42,9 +42,16 @@ import { projectStamp, safeTable } from './system-stamp-projection.js';
 import { readSystemFields } from '../serialization/system-fields.js';
 import {
   readPayloadVersion,
+  refusalSentence,
+  runUpgradeChain,
   stripPayloadVersion,
-  upgradePayload,
 } from '../serialization/payload-upgrade.js';
+import {
+  UpgradeRefusalRegistry,
+  entryFromRefusal,
+  refusalKey,
+  type UpgradeRefusalEntry,
+} from './upgrade-refusals.js';
 import type { WatchSubscriber, WatchScope } from '../fs/watcher.js';
 
 /**
@@ -82,6 +89,20 @@ export class EntityIndexerService implements WatchSubscriber {
   private rebuild: Promise<void> | null = null;
   /** Set by {@link dispose}: a rebuild between its slices ends without a commit. */
   private disposed = false;
+  /**
+   * 2.1.118 (M29 `ou3zx7q8`) — the refusal register of THIS context's store:
+   * one entry per entity file whose payload-upgrade step refused. Process
+   * memory only; the full rebuild re-creates it from the files.
+   */
+  private readonly refusals = new UpgradeRefusalRegistry();
+  /**
+   * While a full rebuild runs: the NEW refusal entries it met, counted per type,
+   * so it can log one summary line per type instead of one line per entry.
+   * `null` outside a rebuild — a single load then logs its new entry itself.
+   */
+  private rebuildRefusals: Map<string, number> | null = null;
+  /** While a full rebuild runs: every entity path it read, for the register's sweep. */
+  private rebuildSeen: Set<string> | null = null;
 
   constructor(
     private db: Database.Database,
@@ -236,6 +257,20 @@ export class EntityIndexerService implements WatchSubscriber {
     this.disposed = true;
   }
 
+  /**
+   * 2.1.118 — the entity files whose payload-upgrade step refused, one entry per
+   * file (M29 `ou3zx7q8`). The consistency report's source for the slugs the
+   * log deliberately leaves out.
+   */
+  listUpgradeRefusals(): UpgradeRefusalEntry[] {
+    // A write under the slug of a refused file (M29 `m29edge1`) goes through the
+    // store's own write path — watcher suppressed, no chain — so the indexer
+    // never re-prepares the path. Expire, before answering, every entry whose
+    // file no longer holds the refused content.
+    this.refusals.expireChanged((entry) => this.store.hashOf(entry.type, entry.slug));
+    return this.refusals.list();
+  }
+
   private async runIndexAll(opts: { persistUpgrades?: boolean }): Promise<void> {
     const persistUpgrades = opts.persistUpgrades ?? true;
     const startedAt = performance.now();
@@ -271,6 +306,10 @@ export class EntityIndexerService implements WatchSubscriber {
      */
     const touched = new Set<string>();
     this.touchedDuringRebuild = touched;
+    const newRefusals = new Map<string, number>();
+    const seen = new Set<string>();
+    this.rebuildRefusals = newRefusals;
+    this.rebuildSeen = seen;
     let prepared: Map<string, Map<string, PreparedEntity | null>>;
     try {
       prepared = await this.readSliced(ordered);
@@ -282,13 +321,20 @@ export class EntityIndexerService implements WatchSubscriber {
         const parsed = this.store.parseRelPath(relPath);
         const forType = parsed ? prepared.get(parsed.type) : undefined;
         if (!parsed || !forType) continue; // not a type this rebuild refills
-        forType.set(
-          parsed.slug,
-          this.store.exists(parsed.type, parsed.slug) ? this.prepareEntity(parsed.type, parsed.slug) : null,
-        );
+        if (this.store.exists(parsed.type, parsed.slug)) {
+          forType.set(parsed.slug, this.prepareEntity(parsed.type, parsed.slug));
+        } else {
+          forType.set(parsed.slug, null);
+          seen.delete(this.store.relPathFor(parsed.type, parsed.slug));
+        }
       }
+      // The register describes the files as they are: an entry whose file this
+      // rebuild did not meet (removed, or of a type no longer rebuilt) goes.
+      this.refusals.retainOnly(seen);
     } finally {
       this.touchedDuringRebuild = null;
+      this.rebuildRefusals = null;
+      this.rebuildSeen = null;
     }
     this.db
       .transaction(() => {
@@ -397,6 +443,18 @@ export class EntityIndexerService implements WatchSubscriber {
     for (const type of skippedTypes) {
       this.projectionStatus?.markStale(PROJECTION_IDS.entities, type);
     }
+    /**
+     * 2.1.118 (M29 `ou3zx7q8`, point 7) — one summary line per type, counting
+     * only the entries THIS rebuild added. A rebuild meeting the same refused
+     * files again (same key) adds none and says nothing. No slugs: those are the
+     * consistency report's, not the log's.
+     */
+    for (const [type, n] of [...newRefusals.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+      console.warn(
+        `[entity-indexer] payload upgrade refused for ${n} ${type} file(s) — ` +
+          `the files stay unchanged and those entities are not indexed`,
+      );
+    }
     const ms = Math.round(performance.now() - startedAt);
     console.log(`[entity-indexer] indexed ${count} entities from ${this.store.root} in ${ms}ms`);
   }
@@ -457,6 +515,8 @@ export class EntityIndexerService implements WatchSubscriber {
     const parsed = this.store.parseRelPath(relPath);
     if (!parsed) return;
     const { type, slug } = parsed;
+    // 2.1.118 (M29 `ou3zx7q8`, point 4) — removing the file removes its refusal.
+    this.refusals.forget(this.store.relPathFor(type, slug));
     // `getAvailable`, not `getEntity`: a file removed while its type is
     // DEACTIVATED must still have its row dropped. Gating on active-only left the
     // row behind while still broadcasting a delete — and since the rebuild no
@@ -495,7 +555,30 @@ export class EntityIndexerService implements WatchSubscriber {
     if (!parsed) return;
     if (this.indexEntity(parsed.type, parsed.slug, true)) {
       // broadcast handled inside indexEntity when reindex succeeds
+      return;
     }
+    /**
+     * 2.1.118 (M29 `m29upg001`) — a refused step keeps the entity OUT of the
+     * index. A full rebuild gets that for free (it clears first); a single load
+     * of a file that was indexed before and now carries a refused older payload
+     * must drop the row it would otherwise leave behind.
+     */
+    if (this.refusals.has(this.store.relPathFor(parsed.type, parsed.slug)) && this.removeRow(parsed.type, parsed.slug)) {
+      this.ws.broadcast({ kind: 'entity:indexed', type: parsed.type, slug: parsed.slug, op: 'delete' });
+    }
+  }
+
+  /** Delete one entity's row (+ its tag assignments) if its table exists and holds it. */
+  private removeRow(type: string, slug: string): boolean {
+    const named = this.safeTable(compositionOf(this.host.getAvailable(type))?.mainTable, type);
+    if (!named || !this.tableExists(named)) return false;
+    let removed = 0;
+    this.db
+      .transaction(() => {
+        this.db.prepare(`DELETE FROM entity_tag WHERE entity_type = ? AND entity_slug = ?`).run(type, slug);
+        removed = this.db.prepare(`DELETE FROM ${named} WHERE slug = ?`).run(slug).changes;
+      })();
+    return removed > 0;
   }
 
   // ─── single-entity reindex ────────────────────────────────────────────────
@@ -513,6 +596,8 @@ export class EntityIndexerService implements WatchSubscriber {
    */
   private prepareEntity(type: RawEntityType, slug: string): PreparedEntity | null {
     if (!this.host.getEntity(type)) return null; // inactive type
+    const relPath = this.store.relPathFor(type, slug);
+    this.rebuildSeen?.add(relPath);
     let snap: unknown;
     try {
       snap = this.store.read(type, slug);
@@ -535,23 +620,69 @@ export class EntityIndexerService implements WatchSubscriber {
      * audit history.
      */
     let upgraded = false;
-    try {
-      const module = this.host.getEntity(type);
-      if (module) {
-        const result = upgradePayload(module, snap, readPayloadVersion(snap));
-        snap = stripPayloadVersion(result.data);
-        upgraded = result.upgraded;
-        for (const warning of result.warnings) {
-          console.warn(`[entity-indexer] ${type}/${slug}: ${warning}`);
-        }
-      } else {
-        snap = stripPayloadVersion(snap);
+    const module = this.host.getEntity(type);
+    if (!module) return null;
+    const from = readPayloadVersion(snap);
+
+    /**
+     * 2.1.118 (M29 `ou3zx7q8`) — the refusal register, consulted BEFORE the
+     * chain. Same path, same content, same chain → the refusal recorded last
+     * time stands and the chain is not run again; the entity stays out of the
+     * index without a word. Any change of the file or of the chain is a new key.
+     */
+    let key: string | null = null;
+    let fingerprint: string | null = null;
+    if (from < module.payloadVersion) {
+      try {
+        fingerprint = this.store.hashOf(type, slug);
+      } catch {
+        fingerprint = null; // unreadable for hashing: run the chain, register nothing
       }
+      if (fingerprint !== null) {
+        key = refusalKey(relPath, fingerprint, {
+          type,
+          payloadVersion: module.payloadVersion,
+          packageVersion: this.host.packageVersionOf?.(type) ?? null,
+        });
+        if (this.refusals.lookup(relPath, key)) return null;
+      }
+    }
+
+    let outcome: ReturnType<typeof runUpgradeChain>;
+    try {
+      outcome = runUpgradeChain(module, snap as SnapshotData, from);
     } catch (err) {
-      // A payload the chain cannot honestly produce is SKIPPED, not guessed at.
-      // One such entity must not abort the rebuild of its siblings.
+      // Not a refusal (the chain reports those as a value) but a defect around
+      // it: skip the entity, keep its siblings, as an unreadable file is.
       console.warn(`[entity-indexer] skip ${type}/${slug}: ${(err as Error).message}`);
       return null;
+    }
+    if (!outcome.ok) {
+      /**
+       * A refused step: the file stays on disk unchanged, the entity stays out
+       * of the index — and this is NOT a failed reindex, so nothing marks the
+       * type stale (`m29idx001`, Stan świeżości). One entity refused must not
+       * abort the rebuild of its siblings either.
+       */
+      const entry = entryFromRefusal(outcome.refusal, slug, relPath);
+      const isNew = key !== null ? this.refusals.record(relPath, key, entry, fingerprint) : true;
+      if (isNew) {
+        if (this.rebuildRefusals) {
+          this.rebuildRefusals.set(type, (this.rebuildRefusals.get(type) ?? 0) + 1);
+        } else {
+          console.warn(`[entity-indexer] ${refusalSentence(outcome.refusal, slug)}`);
+        }
+      }
+      return null;
+    }
+    // The chain went through, or had nothing to do (the file is at the current
+    // version — e.g. rewritten under its slug, the repair path of M29
+    // `m29edge1`): no refusal stands for this path any more.
+    this.refusals.forget(relPath);
+    snap = stripPayloadVersion(outcome.data);
+    upgraded = outcome.upgraded;
+    for (const warning of outcome.warnings) {
+      console.warn(`[entity-indexer] ${type}/${slug}: ${warning}`);
     }
     return { type, slug, snap, upgraded };
   }

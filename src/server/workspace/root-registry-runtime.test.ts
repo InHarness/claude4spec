@@ -728,3 +728,91 @@ describe('2.1.89 — the registry loop over the `sources` kind (page-root-runtim
     expect(dotRule.excludes('y.md')).toBe(false);
   });
 });
+
+/**
+ * 2.1.118 — the atomized M02 criteria on page and chat-artifact stores, one
+ * `it` per criterion. The build-time half (ProjectContext, FileVersionService)
+ * is in `tests/integration/api/m02-page-artifact-stores.test.ts`.
+ */
+describe('M02 page and chat-artifact stores, one criterion each (2.1.118)', () => {
+  it('[ac:ac-trzy-pary-pagesservice-pageswatcher] a PagesService facade over a MarkdownFileStore primitive and a mounted M40 watch source for every Page Root: the builtin `pages` and each config.roots[] entry', async () => {
+    const cwd = tmp();
+    const w = runtime().scoped('context:m02-base#1');
+    const registry = new RootRegistry(USER_ROOTS);
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots: USER_ROOTS, w });
+
+    for (const userRoot of USER_ROOTS) {
+      const rt = mounted.rootRuntimes.find((r) => r.root.id === userRoot.id);
+      expect(rt, userRoot.id).toBeDefined();
+      if (!rt) throw new Error(`no runtime for ${userRoot.id}`);
+      // The facade …
+      expect(rt.pages).toBeInstanceOf(PagesService);
+      expect(rt.root).toEqual(userRoot);
+      // … over the root's own MarkdownFileStore primitive, on the root's dir …
+      expect(rt.pages.store).toBeInstanceOf(MarkdownFileStore);
+      expect(rt.pages.store).not.toBeInstanceOf(PagesService);
+      expect(rt.pages.store).toBe(mounted.storeByRootId.get(userRoot.id));
+      expect(rt.pages.store.rootId).toBe(userRoot.id);
+      expect(rt.pages.store.root).toBe(path.join(cwd, userRoot.dir));
+      // … and the root's watch (D9 FSWatcher, an M40 source) mounted on that dir.
+      expect(rt.source).toBe(mounted.sourceByRootId.get(userRoot.id));
+      expect(w.isMounted(rt.source)).toBe(true);
+    }
+    // The builtin root and the user root are two pairs, not one shared.
+    const [builtin, adr] = USER_ROOTS.map((root) => mounted.rootRuntimes.find((r) => r.root.id === root.id)!);
+    expect(builtin!.root.builtin).toBe(true);
+    expect(builtin!.pages).not.toBe(adr!.pages);
+    expect(builtin!.pages.store).not.toBe(adr!.pages.store);
+    expect(builtin!.source).not.toBe(adr!.source);
+
+    // The watcher is live: a file written into each Page Root reaches that root's subscription.
+    const seen: Array<[string, string]> = [];
+    for (const userRoot of USER_ROOTS) {
+      const source = mounted.sourceByRootId.get(userRoot.id)!;
+      w.subscribe(
+        source,
+        { onChange: (_scope: string, _source: string, relPath: string) => void seen.push([userRoot.id, relPath]), onUnlink: () => {} },
+        { id: `m02-test-${userRoot.id}`, phase: 'projection' },
+      );
+      fs.writeFileSync(path.join(cwd, userRoot.dir, 'x.md'), '# X\n');
+      await w.flush(source, 'x.md');
+    }
+    expect(seen).toEqual([
+      ['pages', 'x.md'],
+      ['adr', 'x.md'],
+    ]);
+    await w.dispose();
+  });
+
+  it('[ac:ac-trzy-pary-pagesservice-pageswatcher-2] brief, patch and plan each get their own MarkdownFileStore and mounted watch source on their own dir, with no PagesService facade', async () => {
+    // ASSUMPTION:dev-0017 — since 2.1.8 the three artifact stores are mounted as
+    // system roots of the Root Registry (fixed dirs `.claude4spec/{briefs,patches,plans}`,
+    // no config keys), not outside it; what holds is three separate store + watcher pairs.
+    const cwd = tmp();
+    const w = runtime().scoped('context:m02-artifacts#1');
+    const registry = new RootRegistry(USER_ROOTS);
+    const mounted = await mountRegistryRoots({ cwd, registry, userRoots: USER_ROOTS, w });
+
+    expect([...mounted.artifactMounts.keys()].sort()).toEqual(['brief', 'patch', 'plan']);
+    const stores = [...mounted.artifactMounts.values()].map((m) => m.store);
+    expect(new Set(stores).size).toBe(3);
+    const sources = [...mounted.artifactMounts.values()].map((m) => m.source);
+    expect(new Set(sources).size).toBe(3);
+    const expectedDir: Record<string, string> = {
+      brief: '.claude4spec/briefs',
+      patch: '.claude4spec/patches',
+      plan: '.claude4spec/plans',
+    };
+    for (const m of mounted.artifactMounts.values()) {
+      expect(m.store, m.kind).toBeInstanceOf(MarkdownFileStore);
+      expect(m.store, m.kind).not.toBeInstanceOf(PagesService);
+      expect(m.store.root, m.kind).toBe(path.join(cwd, expectedDir[m.kind]!));
+      expect(w.isMounted(m.source), m.kind).toBe(true);
+      // No facade over an artifact store: no page runtime carries its root.
+      expect(mounted.rootRuntimes.some((rt) => rt.root.id === m.rootId), m.kind).toBe(false);
+      // None of them shares a store with a Page Root.
+      for (const rt of mounted.rootRuntimes) expect(rt.pages.store).not.toBe(m.store);
+    }
+    await w.dispose();
+  });
+});

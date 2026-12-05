@@ -15,8 +15,13 @@ import { WorkspaceRegistry } from '../../../server/workspace/registry.js';
 import { __resetDelegateTargets } from '../delegate.js';
 import { toCliHint } from '../release-hint.js';
 import { runReleaseList } from './release-list.js';
-import { runReleaseShow } from './release-show.js';
-import { runReleaseDiff } from './release-diff.js';
+import express from 'express';
+import { releaseShowCommand, runReleaseShow } from './release-show.js';
+import { releasesRouter } from '../../../server/routes/releases.js';
+import { errorHandler } from '../../../server/routes/errors.js';
+import { LEGACY_REASON, releaseRejectedRig } from '../../../../tests/helpers/release-rejected-rig.js';
+import { releaseDiffCommand, runReleaseDiff } from './release-diff.js';
+import { codeToExit } from '../errors.js';
 
 const CONFIG = { name: 'test-project', $schemaVersion: 4, configHash: 'sha256:test', roots: [], entitiesDir: 'entities', writingStyle: null, onboarding: {} };
 
@@ -30,6 +35,8 @@ describe('c4s release commands (2.1.11)', () => {
   let seen: string[];
   let status: number;
   let reply: unknown;
+  /** 2.1.118 — when set, requests go to this handler (the real release routes) instead of `reply`. */
+  let forward: http.RequestListener | null;
 
   beforeEach(async () => {
     registryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-rel-registry-'));
@@ -39,11 +46,13 @@ describe('c4s release commands (2.1.11)', () => {
     seen = [];
     status = 200;
     reply = {};
+    forward = null;
     server = http.createServer((req, res) => {
       const url = req.url ?? '';
       res.setHeader('content-type', 'application/json');
       if (url.endsWith('/config')) return res.end(JSON.stringify(CONFIG));
       seen.push(url);
+      if (forward) return forward(req, res);
       res.statusCode = status;
       res.end(JSON.stringify(reply));
     });
@@ -107,6 +116,103 @@ describe('c4s release commands (2.1.11)', () => {
         code: 'RELEASE_NOT_FOUND',
       });
     });
+
+    /**
+     * 2.1.118 — the `cli-command` record `release-show`: its flags (with
+     * `--paths`, `--slugs`, `--projection`), the delegated call, the printed
+     * return (the operation payload as received) and a local error code with its exit.
+     */
+    it('[entity:cli-command/release-show] declares the record\'s flags, delegates to the snapshot route under view=operation (view=presence with --projection presence) with --paths repeated and --slugs as a list, prints the payload as received, and refuses a missing --release with INVALID_ARGUMENT (exit 4)', async () => {
+      expect(releaseShowCommand.name).toBe('release-show');
+      expect(releaseShowCommand.operation).toBe('release_show');
+      expect(releaseShowCommand.executionMode).toBe('server-delegating');
+      for (const flag of ['release', 'include', 'entity-types', 'paths', 'slugs', 'projection']) {
+        expect(releaseShowCommand.flags, flag).toContain(flag);
+      }
+      expect(releaseShowCommand.errorCodes).toEqual(expect.arrayContaining(['INVALID_ARGUMENT', 'INVALID_ARGS']));
+
+      const identification = {
+        release: { id: 2, name: 'v2', description: 'v2', created_by: 'user', created_at: 'x', accepted_shadow: null },
+        total: { entities: 1 },
+        entities: [{ type: 'ac', slug: 'a', name: 'A', rejected: { fromVersion: 1, toVersion: 2, reason: 'refused' } }],
+      };
+      reply = { data: identification };
+      await runReleaseShow(args('release-show', '--release', 'v2', '--entity-types', 'ac', '--slugs', 'a,b', '--paths', 'pages/x.md', '--paths', 'pages/y.md'));
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatch(/\/releases\/v2\/snapshot\?/);
+      let q = query(seen[0]!);
+      expect(q.get('view')).toBe('operation');
+      expect(q.getAll('entityTypes')).toEqual(['ac']);
+      expect(q.getAll('slugs')).toEqual(['a', 'b']);
+      expect(q.getAll('paths')).toEqual(['pages/x.md', 'pages/y.md']);
+      expect(q.has('projection')).toBe(false);
+      expect(JSON.parse(stdout)).toEqual(identification);
+
+      seen = [];
+      stdout = '';
+      const presence = { release: identification.release, total: { pages: 1 }, pages: [{ rootId: 'pages', path: 'x.md', exists: false }] };
+      reply = { data: presence };
+      await runReleaseShow(args('release-show', '--release', 'v2', '--paths', 'pages/x.md', '--projection', 'presence'));
+      q = query(seen[0]!);
+      expect(q.get('view')).toBe('presence');
+      expect(q.has('projection')).toBe(false);
+      expect(JSON.parse(stdout)).toEqual(presence);
+
+      seen = [];
+      await expect(runReleaseShow(args('release-show', '--include', 'pages'))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      expect(codeToExit('INVALID_ARGUMENT')).toBe(4);
+      await expect(runReleaseShow(args('release-show', '--release', 'v2', '--projection', 'sizes'))).rejects.toMatchObject({
+        code: 'INVALID_ARGS',
+      });
+      expect(codeToExit('INVALID_ARGS')).toBe(4);
+      expect(seen).toEqual([]);
+    });
+
+    it('[ac:ac-c4s-release-show-z-projection-presenc] c4s release-show with --projection presence returns presence rows', async () => {
+      // The real release routes over a real release service, behind the test server.
+      const rig = releaseRejectedRig();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const app = express()
+          .use(express.json())
+          .use('/api/projects/:projectId/releases', releasesRouter(rig.releaseService))
+          .use(errorHandler);
+        forward = app as unknown as http.RequestListener;
+        await runReleaseShow(
+          args(
+            'release-show',
+            '--release', 'v2',
+            '--paths', 'pages/a.md',
+            '--paths', 'pages/gone.md',
+            '--entity-types', 'endpoint',
+            '--slugs', 'ep-legacy-a,ep-gone',
+            '--projection', 'presence',
+          ),
+        );
+        expect(query(seen[0]!).get('view')).toBe('presence');
+        const out = JSON.parse(stdout);
+        expect(out.release).toMatchObject({ id: rig.v2Id, name: 'v2' });
+        expect(out.total).toEqual({ entities: 2, pages: 2 });
+        // Presence rows: existence and sizes, a section map per page, no content, no payload.
+        expect(out.pages).toEqual([
+          { rootId: 'pages', path: 'a.md', exists: true, size: 12, sections: [{ anchor: null, heading: 'A', level: 1, size: 8 }] },
+          { rootId: 'pages', path: 'gone.md', exists: false },
+        ]);
+        expect(out.entities).toEqual([
+          { type: 'endpoint', slug: 'ep-gone', exists: false },
+          {
+            type: 'endpoint',
+            slug: 'ep-legacy-a',
+            exists: true,
+            size: fs.statSync(path.join(rig.entitiesDir, 'endpoint', 'ep-legacy-a.json')).size,
+            rejected: { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` },
+          },
+        ]);
+      } finally {
+        warn.mockRestore();
+        rig.cleanup();
+      }
+    });
   });
 
   describe('release-diff', () => {
@@ -138,6 +244,55 @@ describe('c4s release commands (2.1.11)', () => {
       expect(q.get('limit')).toBe('7');
       expect(q.has('offset')).toBe(false);
       expect(JSON.parse(stdout)).toEqual((reply as { data: unknown }).data);
+    });
+
+    /**
+     * 2.1.118 — the `cli-command` record `release-diff`: its flags, the delegated
+     * call, the printed return (the operation payload as received — a refused
+     * entity with `rejected` included), and a local error code with its exit.
+     */
+    it('[entity:cli-command/release-diff] declares the record\'s flags, delegates to the diff route under view=operation with --entity-types / --slugs as the read filters, prints the payload with `rejected` as received, and refuses a missing --from with INVALID_ARGUMENT (exit 4)', async () => {
+      expect(releaseDiffCommand.name).toBe('release-diff');
+      expect(releaseDiffCommand.operation).toBe('release_diff');
+      expect(releaseDiffCommand.executionMode).toBe('server-delegating');
+      for (const flag of ['from', 'to', 'include', 'entity-types', 'slugs', 'roots', 'paths', 'summary-only', 'section-offset', 'section-limit']) {
+        expect(releaseDiffCommand.flags, flag).toContain(flag);
+      }
+      expect(releaseDiffCommand.errorCodes).toEqual(expect.arrayContaining(['INVALID_ARGUMENT', 'INVALID_ARGS']));
+
+      reply = {
+        data: {
+          from: { id: 1, name: 'v1' },
+          to: { id: 2, name: 'v2' },
+          total: { entities: 1 },
+          entities: [
+            {
+              type: 'endpoint',
+              slug: 'ep-legacy',
+              name: 'Legacy',
+              op: 'update',
+              before: { name: 'Legacy', legacy: true },
+              after: { name: 'Legacy 2', legacy: true },
+              rejected: { fromVersion: 1, toVersion: 2, reason: 'step v1 threw: legacy payload' },
+            },
+          ],
+        },
+      };
+      await runReleaseDiff(args('release-diff', '--from', 'v1', '--to', 'v2', '--entity-types', 'endpoint', '--slugs', 'ep-legacy,ep-gone'));
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatch(/\/releases\/v1\/diff\/v2\?/);
+      const q = query(seen[0]!);
+      expect(q.get('view')).toBe('operation');
+      expect(q.getAll('entityTypes')).toEqual(['endpoint']);
+      // An absent slug is the server's to answer with an empty list — sent as given.
+      expect(q.getAll('slugs')).toEqual(['ep-legacy', 'ep-gone']);
+      expect(JSON.parse(stdout)).toEqual((reply as { data: unknown }).data);
+
+      seen = [];
+      const refused = runReleaseDiff(args('release-diff', '--to', 'v2'));
+      await expect(refused).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      expect(codeToExit('INVALID_ARGUMENT')).toBe(4);
+      expect(seen).toEqual([]);
     });
 
     it('repeats --paths', async () => {

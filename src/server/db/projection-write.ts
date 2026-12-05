@@ -87,8 +87,13 @@ export interface ProjectionWriteDeps {
    * FILE rather than the row (0.2.7's rule — see `resolveStampForUpdate`).
    * Optional only so a unit test need not stand one up; every production
    * construction site supplies it.
+   *
+   * 2.1.118 — `persist` is what `opts.writeFile: true` calls once the write has
+   * committed (`EntityStore.persist` derives the file from the row). Optional
+   * for the same reason: no caller in the host asks for it today, and a probe
+   * without it refuses a `writeFile` write rather than skipping the file.
    */
-  store?: EntityFileProbe;
+  store?: EntityFileProbe & { persist?(type: string, slug: string): void };
   versions: {
     captureEntitySnapshot(
       type: string,
@@ -194,6 +199,14 @@ export function upsertProjectionRow<T = Record<string, unknown>>(
     );
   }
   if (!slug.trim()) throw new DomainError('VALIDATION', 'slug resolves to empty');
+  // Refused BEFORE anything is written: a `writeFile` write that cannot write
+  // the file must not leave a committed row behind it.
+  if (opts.writeFile && !deps.store?.persist) {
+    throw new DomainError(
+      'INTERNAL',
+      `${module.type} '${slug}': writeFile requested, but this write was given no entity file store`,
+    );
+  }
 
   const payload = (input ?? {}) as Record<string, unknown>;
   const { db } = deps;
@@ -426,6 +439,18 @@ export function upsertProjectionRow<T = Record<string, unknown>>(
    * 'warn'` is documented as never blocking a write.
    */
   warnings.push(...danglingScalarRefs(deps.db, module, target, payload));
+
+  /**
+   * 2.1.118 (M13, `ac-serwis-encji-wystawia-dwie-rozlaczne-za-4`) — `writeFile`
+   * decides whether this write also persists the entity FILE.
+   *
+   * It was carried on every call and acted on by none: each caller passes
+   * `false` and writes the file itself (`genericCreate`/`genericUpdate` after
+   * their tag step, release restore once junctions are synced), so a `true`
+   * would have been silently ignored. After the commit, like those callers, so
+   * a rolled-back write never leaves a file behind.
+   */
+  if (opts.writeFile) deps.store!.persist!(module.type, target);
 
   // `slug` LAST: the payload may still carry `newSlug`, and a caller reading
   // `.slug` off the result must get the slug that was actually written —

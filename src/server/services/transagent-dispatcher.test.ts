@@ -151,6 +151,13 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
     expect(planModeOf(parentThreadId)).toBe(1);
     expect(planModeOf(threadId)).toBe(0);
     expect(turnThreads[0]?.planMode).toBe(false);
+
+    // …and the same under a parent with plan mode off: the child's value does not
+    // depend on the parent's.
+    const offParentId = seedParent(false);
+    const { threadId: offChildId } = await run({ parentThreadId: offParentId });
+    expect(planModeOf(offParentId)).toBe(0);
+    expect(planModeOf(offChildId)).toBe(0);
   });
 
   it('[ac:ac-planmode-jest-polem-top-level-inputu] reads planMode from the top level only — a payload key of the same name is not the posture', async () => {
