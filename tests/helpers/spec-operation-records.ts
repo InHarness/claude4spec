@@ -997,7 +997,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'nie',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }],
-    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'RELEASE_NAME_CONFLICT', 'RELEASE_NAME_RESERVED', 'RELEASE_DESCRIPTION_REQUIRED', 'RELEASE_DESCRIPTION_TOO_LONG'],
+    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'RELEASE_NAME_CONFLICT', 'RELEASE_NAME_RESERVED', 'RELEASE_DESCRIPTION_REQUIRED', 'RELEASE_DESCRIPTION_TOO_LONG', 'RELEASE_WORKFLOW_RUNNING'],
     narzedzia: { internal: ['release-tools-release-create'], mcp: ['release-tools-release-create'] },
   },
   {
@@ -1082,7 +1082,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     idempotencja: 'nie',
     opisTresci: 'n/d',
     reguly: [{ id: 'error-code-once' }, { id: 'echo-free' }],
-    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'RELEASE_FROZEN', 'RELEASE_NAME_CONFLICT', 'RELEASE_NAME_RESERVED', 'RELEASE_DESCRIPTION_REQUIRED', 'RELEASE_DESCRIPTION_TOO_LONG'],
+    kodyBledow: ['VALIDATION', 'RELEASE_NOT_FOUND', 'RELEASE_FROZEN', 'RELEASE_NAME_CONFLICT', 'RELEASE_NAME_RESERVED', 'RELEASE_DESCRIPTION_REQUIRED', 'RELEASE_DESCRIPTION_TOO_LONG', 'RELEASE_WORKFLOW_RUNNING'],
     narzedzia: { internal: ['release-tools-release-update'], mcp: ['release-tools-release-update'] },
   },
   // 2.1.97 — the window 2.1.96 → 2.1.97 adds the M56 shadow rejection.

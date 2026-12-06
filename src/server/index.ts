@@ -438,6 +438,13 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       onTurnFinished: () => cache.reapIdle(),
       runs: runSources,
       repoProjectRoots: () => liveGitServices().flatMap((git) => git.projectRegistryRoots()),
+      // 2.1.121 (M17 `wh8x023p`): the release services of the built projects — a shadow
+      // acceptance releases in every project whose release-flag roots the shadow changes.
+      repoReleaseServices: () =>
+        (registry.getWorkspace(workspace.name) ?? workspace).projects.flatMap((p) => {
+          const releases = cache.getLive(p.id)?.releaseService;
+          return releases ? [releases] : [];
+        }),
       // 2.1.95 (M64 `nom564wa`, M31 `m31ctx001`): the read of the workspace's
       // project states — not a request to any project: the queue order stays,
       // and a failed build past its window goes back to the END of the queue

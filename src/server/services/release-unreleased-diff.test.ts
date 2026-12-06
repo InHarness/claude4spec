@@ -496,7 +496,8 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
 
       const { count, data } = await counter('v2');
 
-      expect(data.total).toEqual({ entities: 3, pages: 2 });
+      // 2.1.121: the default `include` carries `files` — none here (no file-branch root).
+      expect(data.total).toEqual({ entities: 3, pages: 2, files: 0 });
       expect(count).toBe(5);
       // The light map is complete (windows ignored), so the counter is exactly its rows.
       expect(data.entities.map((e) => [e.slug, e.op]).sort()).toEqual([
@@ -533,7 +534,7 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       const { count, data } = await counter('v1');
 
       expect(count).toBe(0);
-      expect(data.total).toEqual({ entities: 0, pages: 0 });
+      expect(data.total).toEqual({ entities: 0, pages: 0, files: 0 });
       expect(data.entities).toEqual([]);
       expect(data.pages).toEqual([]);
     });

@@ -143,6 +143,7 @@ const DELTA: RawDelta = {
   to: { id: 2, name: 'v2' },
   entities: [{ type: 'endpoint', slug: 'ep-kept', op: 'updated', changes: [] }],
   pages: [],
+  files: [],
 };
 
 /** The state `release_show` reads at the release `v2` (2.1.118): one page, no entity. */

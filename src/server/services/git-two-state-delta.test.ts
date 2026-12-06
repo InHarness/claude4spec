@@ -294,8 +294,10 @@ describe('M17 two-state delta core (2.1.46)', () => {
     const { host } = makeHost();
     const delta = (await computeTwoStateDelta({ git: gitService, pageSerializer, host }, c1, c2, roots()))!;
 
-    // Only the two lists: which side is which release is the caller's to add.
-    expect(Object.keys(delta).sort()).toEqual(['entities', 'pages']);
+    // Only the lists (2.1.121: three — `files` empty without a file-branch root):
+    // which side is which release is the caller's to add.
+    expect(Object.keys(delta).sort()).toEqual(['entities', 'files', 'pages']);
+    expect(delta.files).toEqual([]);
     for (const e of delta.entities) {
       expect(Object.keys(e).sort()).toEqual(['changes', 'op', 'slug', 'type']);
       expect(Array.isArray(e.changes)).toBe(true);

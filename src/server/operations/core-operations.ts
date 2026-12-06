@@ -2977,7 +2977,13 @@ export function registerCoreOperations(): void {
     'write',
     { name: z.string(), description: z.string() },
     ['db', 'file', 'ui-notify'],
-    ['RELEASE_NAME_CONFLICT', 'RELEASE_NAME_RESERVED', 'RELEASE_DESCRIPTION_REQUIRED', 'RELEASE_DESCRIPTION_TOO_LONG'],
+    [
+      'RELEASE_NAME_CONFLICT',
+      'RELEASE_NAME_RESERVED',
+      'RELEASE_DESCRIPTION_REQUIRED',
+      'RELEASE_DESCRIPTION_TOO_LONG',
+      'RELEASE_WORKFLOW_RUNNING',
+    ],
   );
   releaseOp(
     'release_update',
@@ -2996,6 +3002,7 @@ export function registerCoreOperations(): void {
       'RELEASE_NAME_RESERVED',
       'RELEASE_DESCRIPTION_REQUIRED',
       'RELEASE_DESCRIPTION_TOO_LONG',
+      'RELEASE_WORKFLOW_RUNNING',
     ],
   );
 

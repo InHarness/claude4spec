@@ -94,6 +94,7 @@ const UNRELEASED_DELTA: RawDelta = {
     { type: 'dto', slug: 'dto-gone', op: 'deleted', changes: [] },
   ],
   pages: [emptyPage('pages/new.md', 'created'), emptyPage('pages/gone.md', 'deleted')],
+  files: [],
 };
 
 const RELEASE_DELTA: RawDelta = {
@@ -101,6 +102,7 @@ const RELEASE_DELTA: RawDelta = {
   to: { id: 2, name: 'v2' },
   entities: [{ type: 'endpoint', slug: 'ep-kept', op: 'updated', changes: [] }],
   pages: [],
+  files: [],
 };
 
 // 2.1.8: `deps.roots()` yields the PAGE roots of the registry (every page root is
@@ -246,7 +248,8 @@ describe('release_diff — the "current" branch', () => {
       summaryOnly: true,
       limit: 1,
     });
-    expect(res.body.total).toEqual({ entities: 3, pages: 2 });
+    // 2.1.121: the default `include` carries the `files` dimension too.
+    expect(res.body.total).toEqual({ entities: 3, pages: 2, files: 0 });
     expect(res.body.entities).toHaveLength(3);
     expect(res.body.pages).toHaveLength(2);
   });
@@ -1192,7 +1195,7 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     expect(res.isError).toBe(false);
     expect(calls.getUnreleasedDiff).toEqual(['v1']);
     expect(res.body.to).toEqual({ id: null, name: 'current' });
-    expect(res.body.total).toEqual({ entities: 3, pages: 2 });
+    expect(res.body.total).toEqual({ entities: 3, pages: 2, files: 0 });
     expect(res.body.entities).toHaveLength(1);
     expect(res.body.pages).toHaveLength(1);
 
@@ -1303,6 +1306,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
           'RELEASE_NAME_RESERVED',
           'RELEASE_DESCRIPTION_REQUIRED',
           'RELEASE_DESCRIPTION_TOO_LONG',
+          'RELEASE_WORKFLOW_RUNNING',
         ],
         narzedzia: rendered('release-tools-release-create'),
       },
@@ -1403,6 +1407,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
           'RELEASE_NAME_RESERVED',
           'RELEASE_DESCRIPTION_REQUIRED',
           'RELEASE_DESCRIPTION_TOO_LONG',
+          'RELEASE_WORKFLOW_RUNNING',
         ],
         narzedzia: rendered('release-tools-release-update'),
       },
@@ -1866,11 +1871,11 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     try {
       const res = await toolOver(rig)({ fromReleaseName: 'v1', toReleaseName: 'v2' });
       expect(res.isError).toBe(false);
-      // `{ from, to, total?, entities?, pages?, truncationHint? }` — nothing was cut, so no hint.
-      expect(Object.keys(res.body).sort()).toEqual(['entities', 'from', 'pages', 'to', 'total']);
+      // `{ from, to, total?, entities?, pages?, files?, truncationHint? }` — nothing was cut, so no hint.
+      expect(Object.keys(res.body).sort()).toEqual(['entities', 'files', 'from', 'pages', 'to', 'total']);
       expect(res.body.from).toEqual({ id: rig.v1Id, name: 'v1' });
       expect(res.body.to).toEqual({ id: rig.v2Id, name: 'v2' });
-      expect(res.body.total).toEqual({ entities: 4, pages: 1 });
+      expect(res.body.total).toEqual({ entities: 4, pages: 1, files: 0 });
       // Heavy entity `{ type, slug, name, op, before?, after?, truncated?, rejected? }`.
       const legacyA = (res.body.entities as Row[]).find((r) => r.slug === 'ep-legacy-a')!;
       expect(Object.keys(legacyA).sort()).toEqual(['after', 'before', 'name', 'op', 'rejected', 'slug', 'type']);
@@ -1910,7 +1915,7 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const call = toolOver(rig);
-      const allowed = new Set(['from', 'to', 'total', 'entities', 'pages', 'truncationHint']);
+      const allowed = new Set(['from', 'to', 'total', 'entities', 'pages', 'files', 'truncationHint']);
       const heavy = await call({ fromReleaseName: 'v1', toReleaseName: 'v2' });
       for (const key of Object.keys(heavy.body)) expect(allowed.has(key), key).toBe(true);
       expect(heavy.body).toHaveProperty('to');

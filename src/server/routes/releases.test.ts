@@ -1523,7 +1523,9 @@ describe('GET /api/releases/:from/diff/:to — RawDelta with refused entities (2
       const app = express().use(express.json()).use('/api/releases', releasesRouter(rig.releaseService)).use(errorHandler);
       const res = await request(app).get('/api/releases/v1/diff/v2');
       expect(res.status).toBe(200);
-      expect(Object.keys(res.body).sort()).toEqual(['entities', 'from', 'pages', 'to']);
+      // 2.1.121 (dto `raw-delta`): `files` too — empty without a file-branch root.
+      expect(Object.keys(res.body).sort()).toEqual(['entities', 'files', 'from', 'pages', 'to']);
+      expect(res.body.files).toEqual([]);
       expect(res.body.from).toEqual({ id: rig.v1Id, name: 'v1' });
       expect(res.body.to).toEqual({ id: rig.v2Id, name: 'v2' });
 

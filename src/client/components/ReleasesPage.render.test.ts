@@ -10,8 +10,8 @@
  * since last release” at N = 0 and does not block creation.
  *
  * The screen, its hooks and the shared counter query are real; only the
- * network (`fetch`), the router's `Link`/`useNavigate`, the briefs list and the
- * per-item diff cards are stubbed.
+ * network (`fetch`), the router's `Link`/`useNavigate` and the page/entity diff
+ * cards are stubbed (the file card of the Files section is real).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -33,8 +33,6 @@ vi.mock('@tanstack/react-router', async () => {
     },
   };
 });
-vi.mock('../hooks/useBriefs.js', () => ({ useBriefs: () => ({ data: [] }) }));
-vi.mock('./BriefsList.js', () => ({ ImplementedBadge: () => null }));
 vi.mock('../core/plugin-host/host.js', () => ({
   clientPluginHost: {
     listAvailable: () => [{ type: 'endpoint', label: 'Endpoint', labelPlural: 'Endpoints' }],
@@ -85,7 +83,7 @@ const pageChange = (path: string, op: 'created' | 'modified') => ({
 /** Newest first, as `GET /api/releases` answers. */
 let releaseList: Array<ReturnType<typeof release>>;
 /** `total` of the light map newest → current — what the counter sums. */
-let summaryTotal: { entities: number; pages: number };
+let summaryTotal: { entities: number; pages: number; files?: number };
 /** The raw delta the Compare tab renders, per `from` release name. */
 let rawDiffs: Record<string, unknown>;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -462,5 +460,60 @@ describe('/releases screen (M17 releases-list, 2.1.45)', () => {
     expect(counterRequests().at(-1)?.path).toBe('/api/releases/v2/diff/current?view=operation&summaryOnly=true');
     expect(qc.getQueryData(['release-diff', 'v2', 'current', { summaryOnly: true }])).toBe(0);
     expect(compareTab().textContent).toBe('Changes');
+  });
+});
+
+describe('/releases screen — 2.1.121: every project type, files dimension, no Briefs block', () => {
+  it('[ac:ac-licznik-niezreleasowanych-zmian-w-cod] the unreleased counter adds the `files` total of the light map to entities and pages', async () => {
+    summaryTotal = { entities: 0, pages: 0, files: 4 };
+    await mount();
+    expect(compareTab().textContent).toBe('Changes (4)');
+  });
+
+  it('[ac:ac-delta-wydania-w-codebase-niesie-zmien] Compare renders a Files section after Pages: a row per file with its label, a collapsed line diff, and sizes for a binary file; the global counter counts the files', async () => {
+    rawDiffs.v2 = {
+      from: { id: 2, name: 'v2' },
+      to: { id: 0, name: 'current' },
+      entities: [],
+      pages: [pageChange('a.md', 'modified')],
+      files: [
+        {
+          rootId: 'sources',
+          path: 'src/index.ts',
+          op: 'update',
+          line_diff: { lines: [{ op: 'removed', content: 'old line' }, { op: 'added', content: 'new line' }] },
+        },
+        { rootId: 'sources', path: 'logo.png', op: 'create', binary: { fromSize: null, toSize: 2048 } },
+      ],
+    };
+    await mount();
+    await click(compareTab());
+
+    expect(host.textContent).toContain('3 changes:');
+    expect(host.textContent).toContain('1 page, 2 files');
+    const text = host.textContent ?? '';
+    expect(text.indexOf('Pages (1)')).toBeGreaterThanOrEqual(0);
+    expect(text.indexOf('Files (2)')).toBeGreaterThan(text.indexOf('Pages (1)'));
+
+    const codeCard = host.querySelector<HTMLElement>('[data-diff-card="file:sources/src/index.ts"]')!;
+    expect(codeCard.textContent).toContain('modified');
+    expect(codeCard.textContent).toContain('▸');
+    expect(codeCard.textContent).not.toContain('new line');
+    await click(codeCard.querySelector('button')!);
+    expect(codeCard.textContent).toContain('▾');
+    expect(codeCard.textContent).toContain('new line');
+
+    const binCard = host.querySelector<HTMLElement>('[data-diff-card="file:sources/logo.png"]')!;
+    expect(binCard.textContent).toContain('added');
+    expect(binCard.querySelector('[data-testid="file-binary-sizes"]')?.textContent).toContain('2048 B');
+    expect(binCard.textContent).not.toContain('▸');
+  });
+
+  it('[entity:releases-list] a release card carries no Briefs block and the screen reads no briefs', async () => {
+    await mount();
+    const cards = Array.from(host.querySelectorAll('a[data-to="/releases/$name"]'));
+    expect(cards).toHaveLength(2);
+    for (const card of cards) expect(card.textContent).not.toContain('Briefs');
+    expect(paths().some((r) => r.path.includes('brief'))).toBe(false);
   });
 });

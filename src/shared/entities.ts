@@ -585,13 +585,35 @@ export function releaseDescriptionLength(description: string): number {
   return [...description.trim()].length;
 }
 
+/**
+ * 2.1.121 (dto `raw-delta`, M17 `87eua06x`) — one file of a release-flag root
+ * whose kind has no structural diff (neither `pages` nor `entities`; the code
+ * root, for instance). A text file carries `line_diff`; a binary one carries no
+ * `line_diff`, only the byte sizes of both sides (`null` on the side where the
+ * file is absent).
+ */
+export interface RawDeltaFileChange {
+  rootId: string;
+  /** Path relative to the root. */
+  path: string;
+  op: 'create' | 'update' | 'delete';
+  line_diff?: LineDiffLite;
+  binary?: { fromSize: number | null; toSize: number | null };
+}
+
 export interface RawDelta {
-  /** `null` = synthetic empty state (initial brief, comparing against "nothing"). */
+  /** `null` = synthetic empty state (comparing against "nothing"). */
   from: { id: number; name: string } | null;
   to: { id: number; name: string };
   entities: RawDeltaEntityChange[];
   /** 2.0.0 — one `FileDiff` per page. */
   pages: FileDiff[];
+  /**
+   * 2.1.121 — the `files` dimension, computed from git alone: one entry per
+   * changed file of a release-flag root without a structural diff. `[]` when the
+   * project has no such root.
+   */
+  files: RawDeltaFileChange[];
 }
 
 /**

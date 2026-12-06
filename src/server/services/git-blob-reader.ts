@@ -27,6 +27,12 @@ import path from 'node:path';
  */
 export interface BlobReader {
   read(state: string, absPath: string): Promise<string | null>;
+  /**
+   * 2.1.121 (M17 `87eua06x`) — the same read as bytes, for a file that may be
+   * binary (the `files` dimension of a release delta): its size is the blob's,
+   * not that of a UTF-8 decoding. Optional so a reader without it stays one.
+   */
+  readBytes?(state: string, absPath: string): Promise<Buffer | null>;
   /** Ends the batch process. Reads after `close()` use the fallback. */
   close(): void;
 }
@@ -36,7 +42,14 @@ type Fallback = (state: string, absPath: string) => Promise<string | null>;
 interface Pending {
   state: string;
   absPath: string;
-  resolve: (value: string | null) => void;
+  /** The body as bytes (`readBytes`), not as text. */
+  raw: boolean;
+  resolve: (value: string | Buffer | null) => void;
+}
+
+/** The fallback's answer as the pending read wants it. */
+function viaFallback(fallback: Fallback, p: Pick<Pending, 'state' | 'absPath' | 'raw'>): Promise<string | Buffer | null> {
+  return fallback(p.state, p.absPath).then((t) => (t === null || !p.raw ? t : Buffer.from(t, 'utf8')));
 }
 
 export function openBlobReader(rootPath: string, fallback: Fallback): BlobReader {
@@ -50,7 +63,7 @@ export function openBlobReader(rootPath: string, fallback: Fallback): BlobReader
     if (broken) return;
     broken = true;
     const stranded = queue.splice(0);
-    for (const p of stranded) void fallback(p.state, p.absPath).then(p.resolve, () => p.resolve(null));
+    for (const p of stranded) void viaFallback(fallback, p).then(p.resolve, () => p.resolve(null));
     try {
       child?.stdin.destroy();
       child?.kill();
@@ -83,7 +96,8 @@ export function openBlobReader(rootPath: string, fallback: Fallback): BlobReader
       if (buf.length < end + 1) return; // body (+ its trailing newline) not complete yet
       const body = buf.subarray(nl + 1, end);
       buf = buf.subarray(end + 1);
-      queue.shift()!.resolve(m[1] === 'blob' ? body.toString('utf8') : null);
+      const pending = queue.shift()!;
+      pending.resolve(m[1] === 'blob' ? (pending.raw ? Buffer.from(body) : body.toString('utf8')) : null);
     }
   };
 
@@ -123,18 +137,25 @@ export function openBlobReader(rootPath: string, fallback: Fallback): BlobReader
     return rel;
   };
 
+  const request = (state: string, absPath: string, raw: boolean): Promise<string | Buffer | null> => {
+    const rel = relOf(absPath);
+    if (rel === null) return Promise.resolve(null);
+    // A newline cannot be expressed on one batch line — take the old path.
+    if (rel.includes('\n') || state.includes('\n')) return viaFallback(fallback, { state, absPath, raw });
+    const c = closed ? null : start();
+    if (!c) return viaFallback(fallback, { state, absPath, raw });
+    return new Promise<string | Buffer | null>((resolve) => {
+      queue.push({ state, absPath, raw, resolve });
+      c.stdin.write(`${state}:${rel}\n`);
+    });
+  };
+
   return {
     read(state, absPath) {
-      const rel = relOf(absPath);
-      if (rel === null) return Promise.resolve(null);
-      // A newline cannot be expressed on one batch line — take the old path.
-      if (rel.includes('\n') || state.includes('\n')) return fallback(state, absPath);
-      const c = closed ? null : start();
-      if (!c) return fallback(state, absPath);
-      return new Promise<string | null>((resolve) => {
-        queue.push({ state, absPath, resolve });
-        c.stdin.write(`${state}:${rel}\n`);
-      });
+      return request(state, absPath, false) as Promise<string | null>;
+    },
+    readBytes(state, absPath) {
+      return request(state, absPath, true) as Promise<Buffer | null>;
     },
     close() {
       closed = true;

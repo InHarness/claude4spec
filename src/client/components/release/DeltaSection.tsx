@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import type { FileDiff, RawDeltaEntityChange, SpecSnapshot } from '../../../shared/entities.js';
+import type { FileDiff, RawDeltaEntityChange, RawDeltaFileChange, SpecSnapshot } from '../../../shared/entities.js';
 import { clientPluginHost } from '../../core/plugin-host/host.js';
 import { EntityDiffCard } from './EntityDiffCard.js';
 import { PageDiffCard } from './PageDiffCard.js';
+import { FileDiffCard } from './FileDiffCard.js';
 import type { ShadowCompare } from './ShadowCardParts.js';
 
 /**
@@ -40,12 +41,18 @@ export function registrySectionOrder(): Array<{
 export function DeltaSection({
   entityChanges,
   pageChanges,
+  fileChanges = [],
   fromSnapshot,
   emptyMessage = 'No changes between these two releases.',
   shadow,
 }: {
   entityChanges: RawDeltaEntityChange[];
   pageChanges: FileDiff[];
+  /**
+   * 2.1.121 (M17 `87eua06x`) — the delta's `files` dimension: files of release
+   * roots without a structural diff. Rendered as the Files section, after Pages.
+   */
+  fileChanges?: RawDeltaFileChange[];
   fromSnapshot?: SpecSnapshot;
   emptyMessage?: string;
   shadow?: ShadowCompare;
@@ -55,9 +62,9 @@ export function DeltaSection({
   const sectionOrder = registrySectionOrder();
 
   const counter = useMemo(
-    () => buildGlobalCounter(visiblePages.length, entitiesByType, sectionOrder),
+    () => buildGlobalCounter(visiblePages.length, fileChanges.length, entitiesByType, sectionOrder),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [visiblePages.length, entitiesByType],
+    [visiblePages.length, fileChanges.length, entitiesByType],
   );
 
   if (counter.total === 0) {
@@ -93,6 +100,18 @@ export function DeltaSection({
           <div className="space-y-2">
             {visiblePages.map((c) => (
               <PageDiffCard key={`${c.rootId}/${c.path}`} change={c} shadow={shadow !== undefined} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 2.1.121: Files after Pages — files of release roots without a structural diff. */}
+      {fileChanges.length > 0 && (
+        <section>
+          <SectionHeading label={`Files (${fileChanges.length})`} />
+          <div className="space-y-2">
+            {fileChanges.map((c) => (
+              <FileDiffCard key={`${c.rootId}/${c.path}`} change={c} />
             ))}
           </div>
         </section>
@@ -159,12 +178,14 @@ function groupByType(changes: RawDeltaEntityChange[]): Map<string, RawDeltaEntit
 
 function buildGlobalCounter(
   pagesCount: number,
+  filesCount: number,
   entitiesByType: Map<string, RawDeltaEntityChange[]>,
   sectionOrder: Array<{ type: string; singular: string; plural: string }>,
 ): { total: number; parts: string[] } {
   const parts: string[] = [];
   if (pagesCount > 0) parts.push(`${pagesCount} ${pagesCount === 1 ? 'page' : 'pages'}`);
-  let total = pagesCount;
+  if (filesCount > 0) parts.push(`${filesCount} ${filesCount === 1 ? 'file' : 'files'}`);
+  let total = pagesCount + filesCount;
   for (const { type, singular, plural } of sectionOrder) {
     const n = entitiesByType.get(type)?.length ?? 0;
     if (n === 0) continue;

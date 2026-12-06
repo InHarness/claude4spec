@@ -16,7 +16,7 @@ import { DeltaSection } from './release/DeltaSection.js';
 import { ReleaseSelect } from './release/ReleaseSelect.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
 import { CreateBriefDialog } from './CreateBriefDialog.js';
-import { useHasBriefs } from '../hooks/useConfig.js';
+import { useHasBriefs, useHasEntities, useHasPages } from '../hooks/useConfig.js';
 import { confirmDestructive, surfaceGitSync, toast } from '../ui/events.js';
 import { MAX_RELEASE_DESCRIPTION_LENGTH, releaseDescriptionLength } from '../../shared/entities.js';
 
@@ -34,6 +34,12 @@ export function ReleaseDetail({ name }: Props) {
   // 2.1.77 (M21 `dcagtfpe`): "Generate brief from this release" and its
   // `brief-generate` window exist only with the capability `briefs`.
   const hasBriefs = useHasBriefs();
+  // 2.1.121 (ui-view `release-detail`, M17 `tutwwt5x`): "Restore entire spec"
+  // exists only in a project that has pages or entities — the files of the
+  // Files section are never restored, so a Codebase project has nothing to restore.
+  const hasPages = useHasPages();
+  const hasEntities = useHasEntities();
+  const canRestore = hasPages || hasEntities;
 
   // 0.2.110 M17: the `release-restore` window through the shell's facade.
   async function restoreWholeSpec() {
@@ -343,6 +349,7 @@ export function ReleaseDetail({ name }: Props) {
                 <Plus size={13} />
                 Pull in unreleased changes
               </button>
+              {canRestore && (
               <button
                 onClick={() => {
                   setMenuOpen(false);
@@ -356,6 +363,7 @@ export function ReleaseDetail({ name }: Props) {
                 <RotateCcw size={13} />
                 Restore entire spec
               </button>
+              )}
             </div>
           )}
         </div>
@@ -417,6 +425,7 @@ export function ReleaseDetail({ name }: Props) {
             <DeltaSection
               entityChanges={diff.entities}
               pageChanges={diff.pages}
+              fileChanges={diff.files ?? []}
               fromSnapshot={fromSnapshot}
             />
           )}

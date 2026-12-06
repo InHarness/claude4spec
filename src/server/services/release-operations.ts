@@ -51,8 +51,16 @@ export interface ReleaseOperationDeps {
 export const INITIAL_RELEASE_LITERAL = 'initial';
 export const NULL_RELEASE_LITERAL = 'null';
 
+/** The dimensions of `release_show` — files have no snapshot, so no `'files'` here. */
 export const INCLUDE_VALUES = ['pages', 'entities'] as const;
 export const DEFAULT_INCLUDE: IncludeFilter[] = ['pages', 'entities'];
+/**
+ * 2.1.121 (M17 `y6gh55n5`, mcp-tool `release-tools-release-diff`) — the
+ * dimensions of `release_diff`: `'files'` brings the files of release-flag
+ * roots without a structural diff; the default is all three.
+ */
+export const DIFF_INCLUDE_VALUES = ['pages', 'entities', 'files'] as const;
+export const DEFAULT_DIFF_INCLUDE: IncludeFilter[] = ['pages', 'entities', 'files'];
 
 export interface ReleaseListParams {
   limit?: number;
@@ -200,7 +208,7 @@ export async function releaseDiffOperation(
     deps.roots(),
     sectionOffset !== undefined || sectionLimit !== undefined,
   );
-  const include = params.include ?? DEFAULT_INCLUDE;
+  const include = params.include ?? DEFAULT_DIFF_INCLUDE;
   const { from, to } = resolveDiffRange(params.fromReleaseName, params.toReleaseName);
 
   // The reserved literal is settled BEFORE anything resolves a name. Resolve
@@ -225,6 +233,9 @@ export async function releaseDiffOperation(
     slugs,
     ...(includeEntities ? {} : { includeEntities: false }),
     ...(includePages ? {} : { includePages: false }),
+    // 2.1.121: without 'files' the file-branch roots are neither read nor
+    // answered (the read defaults the dimension in, like the other two).
+    ...(include.includes('files') ? {} : { includeFiles: false }),
   };
   // One pass: the delta and both sides' states (the working tree for
   // `current`) — no second read of either state.

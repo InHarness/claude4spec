@@ -116,7 +116,7 @@ import { RootRegistry, rootDirAbs } from '../roots/registry.js';
 import { headChangeOriginMarker } from '../fs/head-change-origin.js';
 import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { mountRelPaths } from '../fs/mount-paths.js';
-import { kindSelects, type RegistryRoot, type RootKind } from '../../shared/root-kinds.js';
+import { kindSelects, PAGES_KIND, type RegistryRoot, type RootKind } from '../../shared/root-kinds.js';
 import { FileVersionCapture } from '../services/file-version-capture.js';
 import { EntityStore } from '../services/entity-store.js';
 import { EntityIndexerService } from '../services/entity-indexer.js';
@@ -350,6 +350,14 @@ export interface ProjectContextDeps {
    */
   repoProjectRoots?: () => ReadonlyArray<{ dir: string; kind: RootKind }>;
   /**
+   * 2.1.121 (M17 `wh8x023p`, `g4rsukyw`): the release services of the
+   * workspace's projects whose context is built — the projects a shadow
+   * acceptance releases in besides this one, when the shadow changes their
+   * release-flag roots. Read per call. Absent ⇒ the acceptance is this
+   * project's alone (hand-built rigs).
+   */
+  repoReleaseServices?: () => readonly ReleaseService[];
+  /**
    * 2.1.95 (M64 `nom564wa`, M31 `m31ctx001`): the workspace's project states —
    * the read of the workspace's project states (`readStates`: the queue order
    * kept, a failed build past its window put back at its end) — and the name
@@ -477,6 +485,13 @@ export interface ProjectContext {
    * Optional so hand-built test contexts need not supply it.
    */
   gitService?: GitService;
+  /**
+   * 2.1.121 (M17 `wh8x023p`): this context's release service — read by the
+   * shadow acceptance of another project of the repository, which releases in
+   * this one too when the shadow changes its release-flag roots. Optional so
+   * hand-built test contexts need not supply it.
+   */
+  releaseService?: ReleaseService;
   /**
    * 2.1.110 (M56 `spu71m1a`, M40 `j37qjvvh` / `kmsqgpvd`): label ABSOLUTE
    * paths lying on THIS context instance's mounts (its registry roots) as
@@ -1488,6 +1503,21 @@ async function buildInner(
   releaseService.setReleaseStore(releaseFileStore);
   // M17 m17reldiff: the git-anchored diff's pathspecs = release-flag roots + `releases`.
   releaseService.setReleaseFlagRootDirs(releaseFlagRootDirs);
+  // 2.1.121 (M17 `9vwvitnu`, `87eua06x`): the roots of the delta's `files`
+  // dimension — release-flag roots whose kind is neither `pages` nor
+  // `entities` (by flag and kind, never by id), each with its namespace, so
+  // the kind's exclusions (`.claude4spec`, `node_modules`, `.gitignore`) hold
+  // inside it as the registry states them.
+  releaseService.setFileRoots(
+    rootRegistry
+      .withFlag('release')
+      .filter((r) => r.kind !== PAGES_KIND && r.kind !== 'entities')
+      .map((r) => ({
+        rootId: r.id,
+        dir: rootDirAbs(cwd, r),
+        excludes: (relPath: string) => namespaceByRootId.get(r.id)?.namespace.excludes(relPath) ?? false,
+      })),
+  );
   // M28 Git Sync — best-effort mirroring of release create/push into the user's
   // git repo. `detect()` probes the roots of kind `pages` for a worktree; the
   // staging set (2.1.121, M28 `svbcdiz8`) is every registry root of THIS project
@@ -1534,6 +1564,12 @@ async function buildInner(
   if (deps.repoProjectRoots) {
     const repoProjectRoots = deps.repoProjectRoots;
     gitService.setRepoProjectRoots(() => repoProjectRoots());
+  }
+  // 2.1.121 (M17 `wh8x023p`): the release services of the workspace's built projects —
+  // an acceptance releases in each project whose release-flag roots the shadow changes.
+  if (deps.repoReleaseServices) {
+    const repoReleaseServices = deps.repoReleaseServices;
+    releaseService.setRepoReleaseServices(() => repoReleaseServices());
   }
   // 2.1.100 (M56 → M31): the workspace's projects — where a shadow's entry `plan` may lie.
   releaseService.setWorkspaceProjects(() =>
@@ -1588,7 +1624,8 @@ async function buildInner(
       }
     },
   });
-  if (hasPages) pluginHost.registerMcpServer('release-tools', () =>
+  // 2.1.121 (M17 `tutwwt5x`): the release operations exist in every project type, Codebase included.
+  pluginHost.registerMcpServer('release-tools', () =>
     createReleaseToolsServer({ releaseService, gitService, ws, roots: () => rootRegistry.pages() }),
   );
 
@@ -2169,8 +2206,8 @@ async function buildInner(
         ),
     }),
   );
-  // 2.1.89 (M17 `tutwwt5x`): the release operations' routes exist only with `pages`.
-  if (hasPages) router.use('/releases', releasesRouter(releaseService, ws, gitService, () => rootRegistry.pages()));
+  // 2.1.121 (M17 `tutwwt5x`): the release operations' routes exist in every project type — no `pages` gate.
+  router.use('/releases', releasesRouter(releaseService, ws, gitService, () => rootRegistry.pages()));
   // 2.1.46 (M17 m17api401): the shadow comparison — M17's second own router, its own prefix.
   if (mounted('M56')) router.use('/shadow-diff', shadowDiffRouter(releaseService));
   // 2.1.47 (M17 m17api401): the shadow acceptance — M17's third own router.
@@ -2824,6 +2861,7 @@ async function buildInner(
     // 2.1.116 (M55 `x3t8r0bg`): without `pages` the project lists no Remote Run's result.
     runProject: { projectId, git: gitService, hasPages },
     gitService,
+    releaseService,
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
     // 2.1.121 (M64 `d6q5w2hz`): a project with `pages` is a specification another

@@ -970,10 +970,11 @@ function PageRow({
  * the route is its own (or below it).
  */
 const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string; requires?: readonly string[] }> = [
-  // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), Releases (M17 `tutwwt5x`), TODOs
-  // (M08) and Links (M14) exist only with `pages`.
+  // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), TODOs (M08) and Links (M14) exist
+  // only with `pages`. 2.1.121 (M17 `tutwwt5x`): Releases work in every project
+  // type, a Codebase one included — the item requires no capability.
   { to: '/plans', icon: ClipboardList, label: 'Plans', requires: ['pages'] },
-  { to: '/releases', icon: GitCommit, label: 'Releases', requires: ['pages'] },
+  { to: '/releases', icon: GitCommit, label: 'Releases' },
   { to: '/todos', icon: StickyNote, label: 'TODOs', requires: ['pages'] },
   // 2.1.77 (M18 `rxlzqki1`): the "Tags" item inherits M18's requirement `entities`.
   { to: '/tags', icon: Tag, label: 'Tags', requires: ['entities'] },
@@ -982,7 +983,7 @@ const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string;
   { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
   // 2.1.121 (M64): the "Spec briefs" item is gone together with the view
   // `spec-briefs-list` and its route /spec-briefs; a Codebase project
-  // (capabilities `['code-root']`) has no OTHERS item, hence no OTHERS link.
+  // (capabilities `['code-root']`) keeps Releases as its OTHERS item.
 ];
 
 /**

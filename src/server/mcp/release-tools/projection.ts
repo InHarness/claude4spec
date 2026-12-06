@@ -27,6 +27,8 @@ import type {
   EntityTypeFilter,
   MCPEntityDelta,
   MCPEntityDeltaLight,
+  MCPFileDelta,
+  MCPFileDeltaLight,
   MCPPageDelta,
   MCPPageDeltaLight,
   MCPReleaseDiff,
@@ -250,7 +252,7 @@ export function projectReleaseDiff(
   let spent = 0;
   const remaining = (): number => Math.max(DEFAULT_BUDGET_CHARS - spent, 0);
   /** The light path's equal share — see the note on postponement above. */
-  const lightDims = opts.include.filter((d) => d === 'entities' || d === 'pages').length;
+  const lightDims = opts.include.filter((d) => d === 'entities' || d === 'pages' || d === 'files').length;
   const lightShare = Math.floor(DEFAULT_BUDGET_CHARS / Math.max(lightDims, 1));
   const charge = (value: unknown): void => {
     spent += JSON.stringify(value)?.length ?? 0;
@@ -369,8 +371,45 @@ export function projectReleaseDiff(
     }
     charge(out.pages);
   }
+  // 2.1.121 (dto `mcp-release-diff`) — the `files` dimension: its own window
+  // (the same `limit`/`offset`, cut independently), its own light map share.
+  if (opts.include.includes('files')) {
+    const full: MCPFileDelta[] = (raw.files ?? []).map((f) => ({
+      rootId: f.rootId,
+      path: f.path,
+      op: f.op,
+      ...(f.line_diff ? { line_diff: f.line_diff } : {}),
+      ...(f.binary ? { binary: f.binary } : {}),
+    }));
+    out.total!.files = full.length;
+    if (summaryOnly) {
+      const light = full.map(toFileLight);
+      const { items, hint } = budgetLightMap(light, offset, lightShare, 'files');
+      out.files = items;
+      if (hint) hints.push(hint);
+    } else {
+      const budgeted = applyItemBudget(full.slice(offset, offset + limit), degradeFile, HEAVY_RETRY_HINT, remaining());
+      out.files = budgeted.items;
+      if (budgeted.truncated) hints.push(HEAVY_RETRY_HINT, FILES_RETRY_HINT);
+    }
+    charge(out.files);
+  }
   if (hints.length > 0) out.truncationHint = [...new Set(hints)].join(' ');
   return out;
+}
+
+/** 2.1.121 — the retry pointer when file entries lost their `line_diff` to the budget. */
+const FILES_RETRY_HINT =
+  "files past the cut lost `line_diff` (`truncated: true`) — read them with `include: ['files']` and a smaller `limit`, advancing `offset`.";
+
+/** 2.1.121 — a file past the budget keeps its identity (and binary sizes), loses `line_diff`. */
+function degradeFile(f: MCPFileDelta): MCPFileDelta {
+  const { line_diff: _lineDiff, ...identity } = f;
+  return { ...identity, truncated: true };
+}
+
+function toFileLight(f: MCPFileDelta): MCPFileDeltaLight {
+  return { rootId: f.rootId, path: f.path, op: f.op };
 }
 
 /**
@@ -389,7 +428,7 @@ function budgetLightMap<T>(
   all: readonly T[],
   offset: number,
   budgetChars: number,
-  dimension: 'entities' | 'pages',
+  dimension: 'entities' | 'pages' | 'files',
 ): { items: T[]; hint?: string } {
   const window = all.slice(offset);
   const items = fitToBudget(window, budgetChars);

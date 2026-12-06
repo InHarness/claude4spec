@@ -1309,13 +1309,26 @@ export class GitService {
     message: string,
     operation: GitErrorRecovery['operation'],
     failureKind?: GitErrorRecovery['kind'],
-    opts: { noHooks?: boolean } = {},
+    opts: { noHooks?: boolean; alsoStage?: readonly string[] } = {},
   ): Promise<GitCommitResult> {
     if (!status.detected || !status.rootPath) return { status: 'skipped' };
     if (!status.branch) return { status: 'skipped', message: 'detached HEAD' };
     const root = status.rootPath;
 
     const targets = this.resolveStagingTargets(root);
+    // 2.1.121: extra dirs staged whole beside the staging set — only those inside the repository.
+    for (const p of opts.alsoStage ?? []) {
+      let real: string;
+      try {
+        real = fs.realpathSync(p);
+      } catch {
+        continue;
+      }
+      const rel = path.relative(root, real);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+      if (targets.some((t) => t.path === real)) continue;
+      targets.push({ path: real, excludes: [] });
+    }
     if (targets.length === 0) {
       return {
         status: 'skipped',
@@ -1393,13 +1406,17 @@ export class GitService {
    * repository lock (`lockHandle`) the commit does not wait for the lock: it
    * runs under the one its caller holds.
    */
-  async commit(opts: { name: string; description: string }, lockHandle?: GitLockHandle): Promise<GitCommitResult> {
+  async commit(
+    opts: { name: string; description: string },
+    lockHandle?: GitLockHandle,
+    extra: { alsoStage?: readonly string[] } = {},
+  ): Promise<GitCommitResult> {
     // 2.1.10 (M28 ezudoqef): a release commit WAITS for the repository lock —
     // a release never loses to a sidebar click.
     const lock = await this.repoLock();
     const body = async () => {
       const status = await this.detect();
-      return { result: await this.commitUnlocked(opts, status), headBranch: status.branch };
+      return { result: await this.commitUnlocked(opts, status, extra.alsoStage ?? []), headBranch: status.branch };
     };
     const { result, headBranch } = lock.holds(lockHandle) ? await body() : await lock.run(body);
     if (result.status === 'committed') {
@@ -1414,6 +1431,7 @@ export class GitService {
   private async commitUnlocked(
     opts: { name: string; description: string },
     status: GitRepoInfo,
+    alsoStage: readonly string[] = [],
   ): Promise<GitCommitResult> {
     // 2.1.14 (M28 aqys9dje): ONE message for every mode, computed once here —
     // `{name}\n\n{description}`, no `Release ` prefix; a bare `{name}` for an
@@ -1428,8 +1446,10 @@ export class GitService {
     // merge as a commit with two parents (HEAD + the merged shadow tip). A
     // temp-index `commit-tree -p <tip>` would lose the second parent. `branch`
     // = the current branch, never a switch; a failure is `merge-open`.
+    // 2.1.121 (M17 `wh8x023p`): `alsoStage` — the `releases` roots of the other
+    // projects the acceptance released in; their files ride in this one merge commit.
     if (status.detected && status.rootPath && (await this.mergeHeadOpen(status.rootPath))) {
-      return this.stageAndCommit(status, message, 'commit-on-release', 'merge-open');
+      return this.stageAndCommit(status, message, 'commit-on-release', 'merge-open', { alsoStage });
     }
 
     let result: GitCommitResult;
@@ -1851,6 +1871,7 @@ export class GitService {
   async commitOnRelease(
     release: { name: string; description: string },
     lockHandle?: GitLockHandle,
+    opts: { alsoStage?: readonly string[] } = {},
   ): Promise<GitCommitResult | null> {
     const status = await this.detect();
     if (!status.detected) return null;
@@ -1859,7 +1880,7 @@ export class GitService {
     if (mode === 'current' && !status.branch) return null;
     // 2.1.47 (M28 ezudoqef): with the caller's live lock handle the commit runs
     // under the held lock instead of waiting for it.
-    return this.commit(release, lockHandle);
+    return this.commit(release, lockHandle, opts);
   }
 
   /**

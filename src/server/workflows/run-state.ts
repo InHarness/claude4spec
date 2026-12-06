@@ -39,6 +39,15 @@ export function loopLockHolder(repoRoot: string): string | null {
 }
 
 /**
+ * 2.1.121 (M17 `1gm93tt7`): is any repository's loop lock held in this
+ * process? A cheap test before a caller resolves its repository root to ask
+ * {@link loopLockHolder}.
+ */
+export function anyLoopLockHeld(): boolean {
+  return loopLocks.size > 0;
+}
+
+/**
  * Takes the repository's loop lock for `runId`. `false` when another run —
  * or this one — already holds it: the start then refuses `409 WORKFLOW_RUNNING`.
  */

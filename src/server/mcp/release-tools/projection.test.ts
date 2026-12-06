@@ -119,6 +119,7 @@ function diffFixture(): { raw: RawDelta; from: SpecSnapshot; to: SpecSnapshot } 
       { type: 'dto', slug: 'dto-d', op: 'created', changes: [] },
     ],
     pages: [emptyPage('pages/new.md', 'created'), emptyPage('pages/gone.md', 'deleted', 'plugins')],
+    files: [],
   };
   const to: SpecSnapshot = {
     release: release(2, 'v2'),
@@ -256,7 +257,7 @@ describe('projectReleaseDiff — summaryOnly + pagination (0.1.71)', () => {
 
   it('empty diff (from === to) → total zeros + empty lists', () => {
     const { from, to } = diffFixture();
-    const emptyRaw: RawDelta = { from: { id: 2, name: 'v2' }, to: { id: 2, name: 'v2' }, entities: [], pages: [] };
+    const emptyRaw: RawDelta = { from: { id: 2, name: 'v2' }, to: { id: 2, name: 'v2' }, entities: [], pages: [], files: [] };
     const out = projectReleaseDiff(emptyRaw, from, to, DIFF_INCLUDE, { summaryOnly: true });
     expect(out.total).toEqual({ entities: 0, pages: 0 });
     expect(out.entities).toEqual([]);

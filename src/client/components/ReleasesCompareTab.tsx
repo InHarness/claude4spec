@@ -68,6 +68,7 @@ export function ReleasesCompareTab() {
           <DeltaSection
             entityChanges={diff.entities}
             pageChanges={diff.pages}
+            fileChanges={diff.files ?? []}
             fromSnapshot={fromSnapshot}
             emptyMessage={`No changes since ${activeName}.`}
           />

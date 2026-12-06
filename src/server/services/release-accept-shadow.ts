@@ -42,6 +42,17 @@
  *      carries the whole merge index, 2.1.110 (M28 `hx3ecmcl`) the plan files
  *      the acceptance exempted included, also those of other projects.
  *
+ * 2.1.121 (M17 `wh8x023p`, `g4rsukyw`): a shadow changing the release-flag
+ * roots of OTHER projects of the repository (`peers`) is accepted in all of
+ * them: their mutexes are taken with this project's, in the fixed order,
+ * before the lock (the set read off the preview, re-read under the lock —
+ * a project beyond it is `ACCEPT_STALE`); their paths are checked whole by the
+ * pending-changes test, exempted from `outsideSpecFiles`, suppressed and
+ * captured on their own runtimes; step 7 is the multi-project variant
+ * (`createReleases`), and step 8 stages their `releases` roots, so every
+ * release file lands in the one merge commit. A rollback cleans their version
+ * log up on their side.
+ *
  * 2.1.91 (M17 w6cocvik / g4rsukyw, M28 ezudoqef): the push of the merge
  * commit does not belong to the sequence — it starts after the repository
  * lock and the release mutex are released, takes the lock anew and waits for
@@ -149,6 +160,24 @@ export interface AcceptShadowEntities {
   payloadVersion(type: string): string | null;
 }
 
+/**
+ * 2.1.121 (M17 `wh8x023p`, `g4rsukyw`): ANOTHER project of the repository the
+ * acceptance may release in — the shadow changes a path in one of its
+ * release-flag roots. Its own runtime and entity index capture those paths,
+ * its own database holds their page versions, and its release is created by
+ * the multi-project acceptance variant together with this project's.
+ */
+export interface AcceptShadowPeer {
+  projectId: string;
+  db: Database.Database;
+  /** The ABSOLUTE, realpath'd dirs of the project's release-flag roots (its `releases` root excluded). */
+  releaseDirs: readonly string[];
+  /** The ABSOLUTE, realpath'd dir of the project's `releases` root — a shadow never changes it; the merge commit stages it. */
+  releasesDir: string;
+  runtime: AcceptShadowRuntime;
+  entities: AcceptShadowEntities;
+}
+
 /** `R` — the release the acceptance variant of `createRelease` returns. */
 export interface AcceptShadowDeps<R extends { name: string; description: string }> {
   db: Database.Database;
@@ -182,6 +211,30 @@ export interface AcceptShadowDeps<R extends { name: string; description: string 
   withReleaseMutex<T>(fn: () => Promise<T>): Promise<T>;
   /** Step 7 — the acceptance variant of `createRelease`; throws when the file, the cache or the transaction fails. */
   createRelease(input: { name: string; description: string }, variant: AcceptReleaseVariant): R;
+  /**
+   * 2.1.121: the other projects of the workspace the acceptance may release
+   * in, read per call. Unwired: none — the acceptance is one project's.
+   */
+  peers?: () => ReadonlyArray<AcceptShadowPeer>;
+  /**
+   * 2.1.121 (M17 `g4rsukyw`): the release mutexes of this project and of the
+   * projects `peerIds`, taken in the fixed order (ascending by the project
+   * directory's path), each waiting, all before `fn` takes the repository lock.
+   */
+  withReleaseMutexes?<T>(peerIds: readonly string[], fn: () => Promise<T>): Promise<T>;
+  /**
+   * 2.1.121 (M17 `wh8x023p`) — step 7 for several projects: the multi-project
+   * acceptance variant, this project's release and the releases of `peers`
+   * (each with its shadow entity versions) under one `acceptedShadow`. Returns
+   * this project's release. Throws as the variant does — before the point of
+   * no return everything is undone; after it `AcceptedReleasesPartialError` or
+   * `AcceptedReleaseCommittedError`.
+   */
+  createReleases?(
+    input: { name: string; description: string },
+    variant: AcceptReleaseVariant,
+    peers: ReadonlyArray<{ projectId: string; shadowEntityVersions: ShadowEntityVersion[] }>,
+  ): R;
 }
 
 /**
@@ -206,6 +259,27 @@ export class AcceptedReleaseCommittedError extends Error {
       `The release '${release.name}' was created, but reading it back failed: ${cause instanceof Error ? cause.message : String(cause)}`,
     );
     this.name = 'AcceptedReleaseCommittedError';
+  }
+}
+
+/**
+ * 2.1.121 (M17 `wh8x023p`): thrown by the multi-project acceptance variant
+ * when the commit of a LATER project's transaction fails after the first one
+ * committed (a refusal while the transactions run rolls them all back). The point of no return is behind: the committed releases and
+ * every project's release file stay, and the merge stays open — like a failed
+ * release commit; undoing it, and the "all or none" invariant, are M56's
+ * (`nk344dz5`).
+ */
+export class AcceptedReleasesPartialError extends Error {
+  constructor(
+    readonly committed: ReadonlyArray<{ name: string; description: string }>,
+    readonly failed: { name: string; description: string },
+    cause: unknown,
+  ) {
+    super(
+      `The release${committed.length === 1 ? '' : 's'} ${committed.map((r) => `'${r.name}'`).join(', ')} ${committed.length === 1 ? 'was' : 'were'} created, but the transaction of the release '${failed.name}' failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+    this.name = 'AcceptedReleasesPartialError';
   }
 }
 
@@ -288,6 +362,67 @@ function peerPlanPaths(
   return peers;
 }
 
+/**
+ * 2.1.121 (M17 `wh8x023p`): the shadow paths lying in a release-flag root (or
+ * the `releases` root) of ANOTHER project of the repository and in no root of
+ * this project's registry, grouped by that project — the projects the
+ * acceptance releases in besides this one. A path in the deepest matching
+ * project only (projects are never nested, M31 — a guard, not a rule).
+ */
+function peerReleasePaths(
+  scope: ShadowDiffScope,
+  peers: readonly AcceptShadowPeer[],
+  changedPaths: readonly string[],
+): Map<string, { peer: AcceptShadowPeer; paths: string[]; touchesReleases: boolean }> {
+  const out = new Map<string, { peer: AcceptShadowPeer; paths: string[]; touchesReleases: boolean }>();
+  for (const abs of changedPaths) {
+    if (scope.registryRoots.some((root) => isPathWithin(root.dir, abs))) continue;
+    let best: { peer: AcceptShadowPeer; depth: number; releases: boolean } | null = null;
+    for (const peer of peers) {
+      if (peer.projectId === scope.projectId) continue;
+      for (const dir of [...peer.releaseDirs, peer.releasesDir]) {
+        if (!isPathWithin(dir, abs)) continue;
+        if (!best || dir.length > best.depth) best = { peer, depth: dir.length, releases: dir === peer.releasesDir };
+      }
+    }
+    if (!best) continue;
+    const entry = out.get(best.peer.projectId) ?? { peer: best.peer, paths: [], touchesReleases: false };
+    entry.paths.push(abs);
+    if (best.releases) entry.touchesReleases = true;
+    out.set(best.peer.projectId, entry);
+  }
+  return out;
+}
+
+/**
+ * 2.1.121 (M17 `g4rsukyw`): the projects whose release mutexes the
+ * acceptance takes besides its own — read BEFORE the repository lock (the
+ * mutexes come first), off the previewed shadow. Read-only; any failure reads
+ * as none, and the guards under the lock then answer for the shadow. Under the
+ * lock the set is read again; a project outside the one read here is
+ * `ACCEPT_STALE` (`sequence`).
+ */
+async function peersToLock<R extends { name: string; description: string }>(
+  deps: AcceptShadowDeps<R>,
+  request: ShadowAcceptRequest,
+): Promise<string[]> {
+  const peers = deps.peers?.() ?? [];
+  if (peers.length === 0 || !deps.withReleaseMutexes || !deps.createReleases) return [];
+  try {
+    const gate = await deps.git.mergePrimitiveRoot();
+    if ('refusal' in gate) return [];
+    const repo = { detected: true, rootPath: gate.root };
+    const shadow = await deps.git.resolveShadow(request.ref, repo, { supersession: true });
+    if (!shadow || shadow.tipSha !== request.expectedTipSha) return [];
+    const changedPaths = await deps.git.shadowChangedPaths(shadow.baseSha, shadow.tipSha, repo);
+    if (!changedPaths) return [];
+    return [...peerReleasePaths(deps.scope(), peers, changedPaths).keys()];
+  } catch (err) {
+    console.warn('[accept-shadow] reading the projects of the shadow failed:', (err as Error).message);
+    return [];
+  }
+}
+
 /** `VALIDATION` unless the body carries the shadow id and both preview SHAs as non-empty strings. */
 export function parseShadowAcceptRequest(body: unknown): ShadowAcceptRequest {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -330,11 +465,18 @@ export async function acceptShadow<R extends { name: string; description: string
   const { name, description } = deps.validate(request.name, request.description);
 
   // 2. The release mutex (waits), then the repository lock (refuses).
-  return deps.withReleaseMutex(async () => {
-    const run = await deps.git.tryWithRepoLock((lock) => sequence(deps, request, { name, description }, lock));
+  // 2.1.121 (M17 `g4rsukyw`): with the mutexes of every project whose
+  // release-flag roots the shadow changes, in the fixed order, all before the lock.
+  const lockedPeers = await peersToLock(deps, request);
+  const underLock = async () => {
+    const run = await deps.git.tryWithRepoLock((lock) =>
+      sequence(deps, request, { name, description }, lock, new Set(lockedPeers)),
+    );
     if (run === null) throw busy();
     return run;
-  });
+  };
+  if (lockedPeers.length > 0 && deps.withReleaseMutexes) return deps.withReleaseMutexes(lockedPeers, underLock);
+  return deps.withReleaseMutex(underLock);
 }
 
 async function sequence<R extends { name: string; description: string }>(
@@ -342,6 +484,7 @@ async function sequence<R extends { name: string; description: string }>(
   request: ShadowAcceptRequest,
   input: { name: string; description: string },
   lock: GitLockHandle,
+  lockedPeers: ReadonlySet<string> = new Set(),
 ): Promise<R & AcceptedShadowGitResults> {
   const { git } = deps;
   // An agent turn running at the moment of the call is a refusal, not a wait.
@@ -393,10 +536,31 @@ async function sequence<R extends { name: string; description: string }>(
     throw new Error('Accepting the shadow failed: the pending-changes test failed (the files of the shadow could not be read).');
   }
   const scope = deps.scope();
+  // 2.1.121 (M17 `wh8x023p`): the other projects whose release-flag roots the
+  // shadow changes — each gets its release beside this one. Their mutexes were
+  // taken before the lock off the preview; a project beyond them means the
+  // shadow is not the previewed one any more.
+  const peerReleases: ReturnType<typeof peerReleasePaths> = deps.createReleases
+    ? peerReleasePaths(scope, deps.peers?.() ?? [], changedPaths)
+    : new Map();
+  for (const projectId of peerReleases.keys()) {
+    if (!lockedPeers.has(projectId)) {
+      throw refuse(
+        'ACCEPT_STALE',
+        'The shadow or the master moved since the preview was computed — refresh the preview and accept again.',
+      );
+    }
+  }
+  const peerList = [...peerReleases.values()];
+  const peerReleaseSet = new Set(peerList.flatMap((p) => p.paths));
+  // Their `releases` roots — staged into the merge commit beside this project's.
+  const peerReleaseDirs = peerList.map((p) => p.peer.releasesDir);
   // 2.1.110 (`qiujabss`, `vtilrlp4`): the set E of a Run shadow — read before the
   // pending-changes test, whose collisions it widens to the plans roots of E.
   const planSetE = await runPlanRoots(git, shadow, scope, repo);
-  const pending = await git.pendingChanges(pendingPathspecs(scope, changedPaths, planSetE), held);
+  // 2.1.121: the release content of the other projects is checked whole, as this project's.
+  const peerPathspecs = peerList.flatMap((p) => [...p.peer.releaseDirs, p.peer.releasesDir]);
+  const pending = await git.pendingChanges([...pendingPathspecs(scope, changedPaths, planSetE), ...peerPathspecs], held);
   if (pending.status === 'dirty') throw dirty(pending.paths);
   if (pending.status === 'busy') throw busy();
   if (pending.status !== 'clean') {
@@ -428,7 +592,11 @@ async function sequence<R extends { name: string; description: string }>(
     if (!shadowFiles) throw new Error('Accepting the shadow failed: the files of the shadow could not be read.');
     planPaths = (await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan, planSetE)).map((p) => p.abs);
   }
-  const flags = acceptanceFlags(changedPaths, scope.registryRoots, gate.root, exemptDirs, [...flagPaths, ...planPaths]);
+  const flags = acceptanceFlags(changedPaths, scope.registryRoots, gate.root, exemptDirs, [
+    ...flagPaths,
+    ...planPaths,
+    ...peerReleaseSet,
+  ]);
   if (flags.outsideSpecFiles.length > 0) {
     throw refuse(
       'ACCEPT_OUTSIDE_SPEC',
@@ -436,7 +604,7 @@ async function sequence<R extends { name: string; description: string }>(
       { details: flags.outsideSpecFiles },
     );
   }
-  if (flags.touchesReleases) {
+  if (flags.touchesReleases || peerList.some((p) => p.touchesReleases)) {
     throw refuse('ACCEPT_RELEASES_IN_SHADOW', 'The shadow changes the releases root — a release file is never accepted from a shadow.');
   }
   const trial = await git.mergeTree(shadow.headSha, shadow.tipSha, repo);
@@ -448,7 +616,7 @@ async function sequence<R extends { name: string; description: string }>(
   // project's capture — neither suppressed, nor run through a chain here, nor
   // cleaned up by the rollback; that project's watcher versions them.
   const peerPlans = peerPlanPaths(scope, planSetE, changedPaths);
-  const peerSet = new Set([...peerPlans.values()].flat());
+  const peerSet = new Set([...[...peerPlans.values()].flat(), ...peerReleaseSet]);
   const ownPaths = changedPaths.filter((p) => !peerSet.has(p));
   const labelPeers = async (): Promise<void> => {
     for (const [projectId, abs] of peerPlans) await deps.runtime.markPeerOrigin?.(projectId, abs);
@@ -458,9 +626,18 @@ async function sequence<R extends { name: string; description: string }>(
   // other projects' plan files instead; the high-water mark of the page versions.
   await labelPeers();
   const suppression = deps.runtime.suppressOperation(ownPaths);
+  // 2.1.121: the paths of the other projects' release-flag roots are suppressed
+  // on THEIR runtimes — captured there in-band, as this project's.
+  const peerSuppressions = peerList.map((p) => p.peer.runtime.suppressOperation(p.paths));
   try {
     const mark = (deps.db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM file_version`).get() as { id: number }).id;
-    const existedBefore = new Map(ownPaths.map((p) => [p, nodeFs.existsSync(p)]));
+    const peerMarks = new Map(
+      peerList.map((p) => [
+        p.peer.projectId,
+        (p.peer.db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM file_version`).get() as { id: number }).id,
+      ]),
+    );
+    const existedBefore = new Map([...ownPaths, ...peerReleaseSet].map((p) => [p, nodeFs.existsSync(p)]));
 
     // 5. The merge into the index of the PREVIEWED tip SHA.
     const merged = await git.mergeIntoIndex(request.expectedTipSha, changedPaths, held);
@@ -491,29 +668,54 @@ async function sequence<R extends { name: string; description: string }>(
       // 2.1.110: nor do the other projects' plan files (`spu71m1a`).
       const captured = paths.filter((p) => !peerSet.has(p) && !exemptDirs.some((dir) => isPathWithin(dir, p)));
       const shadowEntityVersions = await captureMerged(deps, captured, existedBefore);
+      // 2.1.121: the other projects' paths, on their own runtimes and indexes.
+      const peerVersions: Array<{ projectId: string; shadowEntityVersions: ShadowEntityVersion[] }> = [];
+      for (const p of peerList) {
+        const own = paths.filter((abs) => p.paths.includes(abs));
+        peerVersions.push({
+          projectId: p.peer.projectId,
+          shadowEntityVersions: await captureMerged({ runtime: p.peer.runtime, entities: p.peer.entities }, own, existedBefore),
+        });
+      }
       // 7. The release — acceptance variant; its transaction is the point of no return.
-      release = deps.createRelease(input, {
-        acceptedShadow: { id: shadow.id, tipSha: request.expectedTipSha },
-        shadowEntityVersions,
-      });
+      // 2.1.121 (`wh8x023p`): for a shadow changing several projects, the
+      // multi-project variant — the releases of all of them, one `acceptedShadow`.
+      const variant = { acceptedShadow: { id: shadow.id, tipSha: request.expectedTipSha }, shadowEntityVersions };
+      release =
+        peerVersions.length > 0 && deps.createReleases
+          ? deps.createReleases(input, variant, peerVersions)
+          : deps.createRelease(input, variant);
     } catch (err) {
       if (err instanceof AcceptedReleaseCommittedError) {
         // Past the point of no return: no rollback — the release exists, its
         // merge commit lands; the failure to read it back is reported.
-        const gitSync = await git.commitOnRelease(err.release, lock);
+        const gitSync = await git.commitOnRelease(err.release, lock, { alsoStage: peerReleaseDirs });
         if (gitSync?.status !== 'committed') git.notifyStatusChanged(false);
         err.gitSync = gitSync;
+        throw err;
+      }
+      if (err instanceof AcceptedReleasesPartialError) {
+        // Past the point of no return as well: no rollback — the merge stays
+        // open, as after a failed release commit (M17 `wh8x023p`).
+        git.notifyStatusChanged(false);
         throw err;
       }
       // The abort restores the other projects' plan files too: labelled again first.
       await labelPeers();
       await rollback(deps, paths, mark, held, peerSet);
+      // 2.1.121: the other projects' release-flag paths, restored by the abort —
+      // their chains and the clean-up of their version log on their side.
+      for (const p of peerList) {
+        await cleanUpPeer(p.peer, paths.filter((abs) => p.paths.includes(abs)), peerMarks.get(p.peer.projectId) ?? 0);
+      }
       throw refuse('ACCEPT_FAILED', `Accepting the shadow failed and was rolled back: ${(err as Error).message}`);
     }
 
     // 8. The merge commit under the held lock. A failure here is a git sync
     // result (`merge-open`), not a failure of the operation: the release exists.
-    const gitSync = await git.commitOnRelease(release, lock);
+    // 2.1.121 (`wh8x023p`): with the release files of the other projects — all
+    // of them in this one merge commit.
+    const gitSync = await git.commitOnRelease(release, lock, { alsoStage: peerReleaseDirs });
     if (gitSync?.status !== 'committed') git.notifyStatusChanged(false);
     // No push inside the sequence (M28 ezudoqef): it is released first; the
     // push of the merge commit runs after it, outside the mutex (M17 g4rsukyw).
@@ -522,6 +724,7 @@ async function sequence<R extends { name: string; description: string }>(
     // Lifted only after the rollback's clean-up, so a late watcher event cannot
     // write an empty deletion row for a page the shadow added.
     suppression.release();
+    for (const s of peerSuppressions) s.release();
   }
 }
 
@@ -563,6 +766,30 @@ async function captureMerged(
     versions.push({ type: e.type, slug: e.slug, op: prior ? 'update' : 'create', data: after, serializerVersion });
   }
   return versions;
+}
+
+/**
+ * 2.1.121 (`qi04ao7g`): the rollback's side of ANOTHER project whose
+ * release-flag paths the merge brought — after the abort restored them: their
+ * chains on that project's runtime, then its unreleased page versions above
+ * its own high-water mark, for those paths only.
+ */
+async function cleanUpPeer(peer: AcceptShadowPeer, paths: readonly string[], mark: number): Promise<void> {
+  for (const abs of paths) {
+    try {
+      await peer.runtime.runChain(abs, nodeFs.existsSync(abs) ? 'change' : 'unlink');
+    } catch (err) {
+      console.warn(`[accept-shadow] rollback chain of ${abs} (project ${peer.projectId}) failed:`, (err as Error).message);
+    }
+  }
+  const remove = peer.db.prepare(
+    `DELETE FROM file_version WHERE release_id IS NULL AND id > ? AND rootId = ? AND path = ?`,
+  );
+  peer.db.transaction(() => {
+    for (const abs of paths) {
+      for (const key of peer.runtime.pageKeys(abs)) remove.run(mark, key.rootId, key.relPath);
+    }
+  })();
 }
 
 /**

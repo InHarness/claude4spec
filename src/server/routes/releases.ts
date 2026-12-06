@@ -6,6 +6,7 @@ import { CURRENT_RELEASE_NAME, type CreateReleaseResponse } from '../../shared/e
 import type { Root } from '../../shared/types.js';
 import { DomainError } from '../services/tags.js';
 import {
+  DIFF_INCLUDE_VALUES,
   INCLUDE_VALUES,
   releaseDiffOperation,
   releaseListOperation,
@@ -52,7 +53,10 @@ export function releasesRouter(
       const body = (req.body ?? {}) as { name?: string; description?: string };
       // 2.1.47 (M17 g4rsukyw): the release mutex covers the transaction AND the
       // commit-on-release — a creation waits while a shadow acceptance (or
-      // another creation) holds it.
+      // another creation) holds it. 2.1.121 (M17 1gm93tt7): a workflow run
+      // `running` in the repository refuses 409 RELEASE_WORKFLOW_RUNNING first,
+      // before the mutex.
+      await releases.assertNoWorkflowRunning();
       const created = await releases.withReleaseMutex(async () => {
         const release = releases.createRelease(
           { name: body.name ?? '', description: body.description ?? '' },
@@ -182,7 +186,7 @@ export function releasesRouter(
         const data = await releaseDiffOperation(opDeps, {
           fromReleaseName: releaseNameParam(fromSeg),
           toReleaseName: releaseNameParam(toSeg),
-          include: listParam(req, 'include') as IncludeFilter[] | undefined,
+          include: listParam(req, 'include', DIFF_INCLUDE_VALUES) as IncludeFilter[] | undefined,
           entityTypes: listParam(req, 'entityTypes'),
           slugs: listParam(req, 'slugs'),
           roots: listParam(req, 'roots'),
@@ -314,8 +318,11 @@ function readView(
   return null;
 }
 
-/** A list parameter: the key repeated (`entityTypes=a&entityTypes=b`). Empty elements are kept and validated by the operation. */
-function listParam(req: Request, key: string): string[] | undefined {
+/**
+ * A list parameter: the key repeated (`entityTypes=a&entityTypes=b`). Empty elements are kept and validated by the operation.
+ * `includeValues` — the dimensions the route's operation knows (2.1.121: `release_diff` also takes `files`).
+ */
+function listParam(req: Request, key: string, includeValues: readonly string[] = INCLUDE_VALUES): string[] | undefined {
   const raw = req.query[key];
   if (raw === undefined) return undefined;
   const values = Array.isArray(raw) ? raw : [raw];
@@ -323,9 +330,9 @@ function listParam(req: Request, key: string): string[] | undefined {
     throw new DomainError('INVALID_ARGUMENT', `${key} must be a list of strings, given as the repeated key ${key}=a&${key}=b`);
   }
   if (key === 'include') {
-    const bad = values.filter((v) => !(INCLUDE_VALUES as readonly string[]).includes(v));
+    const bad = values.filter((v) => !includeValues.includes(v));
     if (bad.length > 0) {
-      throw new DomainError('INVALID_ARGUMENT', `include: unknown value(s) ${bad.join(', ')} — expected ${INCLUDE_VALUES.join(', ')}`);
+      throw new DomainError('INVALID_ARGUMENT', `include: unknown value(s) ${bad.join(', ')} — expected ${includeValues.join(', ')}`);
     }
   }
   return values;

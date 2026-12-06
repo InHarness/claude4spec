@@ -8,7 +8,7 @@
  * snapshots per entity and per modified section.
  */
 
-import type { AcceptedShadow, RejectedPayloadMarker } from '../../../shared/entities.js';
+import type { AcceptedShadow, LineDiffLite, RejectedPayloadMarker } from '../../../shared/entities.js';
 
 /** Per-type entity snapshot shape decided by plugin's serializer.snapshot(). */
 export type EntitySnapshot = Record<string, unknown>;
@@ -36,7 +36,7 @@ export interface MCPReleaseDiff {
    * section window is read whole once the windows covered positions 0 to
    * `sections`.
    */
-  total?: { entities?: number; pages?: number; sections?: number };
+  total?: { entities?: number; pages?: number; files?: number; sections?: number };
   /**
    * Heavy variant (`summaryOnly !== true`): full `MCPEntityDelta` with
    * `before`/`after`, windowed by `limit`/`offset`.
@@ -46,6 +46,14 @@ export interface MCPReleaseDiff {
    */
   entities?: MCPEntityDelta[] | MCPEntityDeltaLight[];
   pages?: MCPPageDelta[] | MCPPageDeltaLight[];
+  /**
+   * 2.1.121 (dto `mcp-release-diff`) — the `files` dimension: files of
+   * release-flag roots without a structural diff (the code root, for
+   * instance). Heavy: `line_diff`, or both sizes for a binary file, windowed by
+   * `limit`/`offset` independently of entities and pages. Light: identity and
+   * op. Omitted when `include` has no 'files'.
+   */
+  files?: MCPFileDelta[] | MCPFileDeltaLight[];
   /**
    * 0.2.40 — present IFF anything in this response degraded under the response
    * budget. A sentence saying HOW to retry — 2.1.5: a four-rung ladder down:
@@ -60,6 +68,28 @@ export interface MCPReleaseDiff {
    * applies to and invite them to drift apart.
    */
   truncationHint?: string;
+}
+
+/**
+ * 2.1.121 — one file of the `files` dimension (heavy). `line_diff` for a text
+ * file; `binary` (byte sizes, `null` on the absent side) for a binary one.
+ * Past the response budget the entry keeps its identity, loses `line_diff`
+ * and carries `truncated: true` — never dropped.
+ */
+export interface MCPFileDelta {
+  rootId: string;
+  path: string;
+  op: 'create' | 'update' | 'delete';
+  line_diff?: LineDiffLite;
+  binary?: { fromSize: number | null; toSize: number | null };
+  truncated?: true;
+}
+
+/** 2.1.121 — light delta-map entry of a file (`summaryOnly: true`): identity and op. */
+export interface MCPFileDeltaLight {
+  rootId: string;
+  path: string;
+  op: 'create' | 'update' | 'delete';
 }
 
 /** Light delta-map entry (`summaryOnly: true`) — identifier + op, no `before`/`after`. */
@@ -328,7 +358,11 @@ export interface ReleasePresenceEntity {
 /** 2.1.118 — `release_show`'s projections: identification (default) or presence. */
 export type ReleaseShowProjection = 'presence';
 
-export type IncludeFilter = 'pages' | 'entities';
+/**
+ * 2.1.121 — `'files'` is a dimension of `release_diff` only: files have no
+ * snapshot, so `release_show` keeps `pages` / `entities`.
+ */
+export type IncludeFilter = 'pages' | 'entities' | 'files';
 /**
  * An entity type id. 0.2.11: `string`, not a five-literal union.
  *

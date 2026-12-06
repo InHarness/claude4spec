@@ -115,8 +115,15 @@ describe('a project context without `pages` mounts no module that requires it (2
     };
     expect(names(none)).not.toContain('page-tools');
     expect(names(none)).not.toContain('reference-tools');
-    expect(names(none)).not.toContain('release-tools');
+    // 2.1.121 (M17 `tutwwt5x`): the release operations have no `pages` gate any more.
+    expect(names(none)).toContain('release-tools');
     expect(names(spec)).toEqual(expect.arrayContaining(['page-tools', 'reference-tools', 'release-tools']));
+  });
+
+  it('[ac:ac-get-api-releases-jest-montowane-w-pro] 2.1.121 (M17 `tutwwt5x`): `GET /releases` is mounted without `pages` too', async () => {
+    const res = await request(none.app).get(`${none.baseUrl}/releases`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ releases: [] });
   });
 
   it('[goal:pages-capability] M08/M14: their file-change reactions are not bound without `pages` — a page with a TODO raises no `todos:changed`', async () => {

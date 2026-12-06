@@ -31,6 +31,7 @@ import { DomainError } from '../../services/tags.js';
 import { MAX_RELEASE_DESCRIPTION_LENGTH, type Release } from '../../../shared/entities.js';
 import type { Root } from '../../../shared/types.js';
 import {
+  DIFF_INCLUDE_VALUES,
   INCLUDE_VALUES,
   releaseDiffOperation,
   releaseListOperation,
@@ -128,6 +129,9 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
       try {
         // 2.1.47 (M17 g4rsukyw): under the release mutex, from the transaction
         // to the end of the commit — waits while a shadow acceptance holds it.
+        // 2.1.121 (M17 1gm93tt7): a workflow run `running` in the repository
+        // refuses 409 RELEASE_WORKFLOW_RUNNING first, before the mutex.
+        await deps.releaseService.assertNoWorkflowRunning();
         const { release, gitSync } = await deps.releaseService.withReleaseMutex(async () => {
           const created = deps.releaseService.createRelease(
             { name: String(args.name), description: String(args.description) },
@@ -254,7 +258,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseDiff = mcpTool(
     'release_diff',
-    "Compute a self-contained structured diff between two releases, or between a release and the current unreleased state. Heavy mode (default) carries, per changed entity, the FULL `before`/`after` snapshots frozen at each release, and per changed page section the section text with inline `<before_change>`/`<after_change>` markers; compare the snapshots yourself. The payload already carries historical state, so do not drill into current files or the live entity graph to explain a past change. `toReleaseName: \"current\"` diffs against the uncommitted working tree (work not yet assigned to any release); that side is not frozen and does not reproduce later. Light mode (`summaryOnly: true`) returns a complete delta MAP, deletions included, windows ignored: `total` plus `{ type, slug, name, op }` per entity and `{ rootId, path, op, sections, size }` per page, where `size` is the length of the page's changed-section content in characters. With exactly one entry in `paths` it also returns that page's section map, with a `size` per section. Pattern: probe with `summaryOnly`, use `size` to partition into disjoint slices, then pull each slice by `entityTypes`, `paths` and the `limit`/`offset` page window. Read a large page with `paths` set to it and the `sectionOffset`/`sectionLimit` section window; `sectionLimit: 1` reads it section by section, by choice and not only after truncation. `limit` (default 5) and `offset` window entities and pages independently; `total` counts after filters, before the window, and with one path `total.sections` counts its changed sections. A window past the end returns an empty list with `total` present. `fromReleaseName: null` gives the initial diff (every entry `op: 'create'`); `from === to` gives an empty diff. Briefs and patches never appear. Read-only.",
+    "Compute a self-contained structured diff between two releases, or between a release and the current unreleased state. Heavy mode (default) carries, per changed entity, the FULL `before`/`after` snapshots frozen at each release, and per changed page section the section text with inline `<before_change>`/`<after_change>` markers; compare the snapshots yourself. Files of release roots that have no structural diff (code, for instance) come in `files`, each with a line diff, or both sizes for a binary file. The payload already carries historical state, so do not drill into current files or the live entity graph to explain a past change. `toReleaseName: \"current\"` diffs against the uncommitted working tree (work not yet assigned to any release); that side is not frozen and does not reproduce later. Light mode (`summaryOnly: true`) returns a complete delta MAP, deletions included, windows ignored: `total` plus `{ type, slug, name, op }` per entity, `{ rootId, path, op, sections, size }` per page and `{ rootId, path, op }` per file, where `size` is the length of the page's changed-section content in characters. With exactly one entry in `paths` it also returns that page's section map, with a `size` per section. Pattern: probe with `summaryOnly`, use `size` to partition into disjoint slices, then pull each slice by `entityTypes`, `paths` and the `limit`/`offset` page window. Read a large page with `paths` set to it and the `sectionOffset`/`sectionLimit` section window; `sectionLimit: 1` reads it section by section, by choice and not only after truncation. `limit` (default 5) and `offset` window entities, pages and files independently; `total` counts after filters, before the window, and with one path `total.sections` counts its changed sections. A window past the end returns an empty list with `total` present. `fromReleaseName: null` gives the initial diff (every entry `op: 'create'`); `from === to` gives an empty diff. Plans, briefs and patches never appear. Read-only.",
     {
       fromReleaseName: z
         .union([z.string(), z.null()])
@@ -267,10 +271,10 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
           'Later release name (a digit string is a name, never an id). The literal `"current"` compares against the uncommitted working tree — work not yet assigned to any release — instead of a release; it is resolved before the name lookup and is a reserved release name, so it can never be shadowed by a real one. The empty state (`null` / `"null"` / `"initial"`) on the left together with `"current"` → 400 INVALID_DIFF_RANGE; `"initial"` / `"null"` here → 400 INVALID_DIFF_RANGE.',
         ),
       include: z
-        .array(z.enum(INCLUDE_VALUES))
+        .array(z.enum(DIFF_INCLUDE_VALUES))
         .optional()
         .describe(
-          "Filter dimensions. Default ['pages','entities']. Empty array → 400 INVALID_INCLUDE_FILTER.",
+          "Filter dimensions. Default ['pages','entities','files']. 'files' covers files of release roots with no structural diff; without it they are neither read nor returned. Empty array → 400 INVALID_INCLUDE_FILTER.",
         ),
       entityTypes: z
         .array(z.string())
@@ -294,25 +298,25 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
         .array(z.string())
         .optional()
         .describe(
-          'Narrow the PAGES dimension to these page root ids (file_version.rootId). Default: every page root. Does not affect the entities dimension. Empty array, an unknown root id, or an id that is not a page root (e.g. plans, briefs, patches, entities, releases) → 400 INVALID_ROOTS_FILTER (never silently skipped; the refusal lists the page roots). Mutually exclusive with `paths`.',
+          'Narrow the PAGES dimension to these page root ids (file_version.rootId). Default: every page root. Does not affect the entities or files dimensions. Empty array, an unknown root id, or an id that is not a page root (e.g. plans, briefs, patches, entities, releases, a code root) → 400 INVALID_ROOTS_FILTER (never silently skipped; the refusal lists the page roots). Mutually exclusive with `paths`.',
         ),
       paths: z
         .array(z.string())
         .optional()
         .describe(
-          "Narrow the PAGES dimension to single pages. Each element is a page's FULL key `<rootId>/<relPath>` and addresses exactly one page file — a directory prefix is not accepted. Mutually exclusive with `roots`, and rejected when `include` does not carry 'pages'. An empty array, an element without a root prefix, an unknown root id, or a root that is not a page root is rejected. Does not affect the entities dimension. A well-formed key unchanged (or absent) on both sides is NOT an error — it yields no page entry and `total.pages: 0`. Errors: 400 INVALID_PATHS_FILTER, 400 CONFLICTING_FILTERS. Exactly one element enables the section window and, in light mode, the section map.",
+          "Narrow the PAGES dimension to single pages. Each element is a page's FULL key `<rootId>/<relPath>` and addresses exactly one page file — a directory prefix is not accepted. Mutually exclusive with `roots`, and rejected when `include` does not carry 'pages'. An empty array, an element without a root prefix, an unknown root id, or a root that is not a page root is rejected. Does not affect the entities or files dimensions. A well-formed key unchanged (or absent) on both sides is NOT an error — it yields no page entry and `total.pages: 0`. Errors: 400 INVALID_PATHS_FILTER, 400 CONFLICTING_FILTERS. Exactly one element enables the section window and, in light mode, the section map.",
         ),
       limit: z
         .number()
         .optional()
         .describe(
-          'Window size applied independently to entities[] and pages[] (heavy mode only). Default 5, no upper limit. Negative → 400 INVALID_PAGINATION.',
+          'Window size applied independently to entities[], pages[] and files[] (heavy mode only). Default 5, no upper limit. Negative → 400 INVALID_PAGINATION.',
         ),
       offset: z
         .number()
         .optional()
         .describe(
-          'Window offset applied independently to entities[] and pages[]. Default 0. Beyond total → empty list + total. Negative → 400 INVALID_PAGINATION. In light mode (`summaryOnly: true`) this is the resume cursor for an identity map that does not fit in one response.',
+          'Window offset applied independently to entities[], pages[] and files[]. Default 0. Beyond total → empty list + total. Negative → 400 INVALID_PAGINATION. In light mode (`summaryOnly: true`) this is the resume cursor for an identity map that does not fit in one response.',
         ),
       sectionOffset: z
         .number()

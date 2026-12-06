@@ -13,6 +13,7 @@ import nodeFs from 'node:fs';
 import nodePath from 'node:path';
 import type Database from 'better-sqlite3';
 import type {
+  AcceptedShadow,
   ChangedBy,
   RawDelta,
   Release,
@@ -54,13 +55,16 @@ import { projectStamp } from './system-stamp-projection.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { slugify } from '../../shared/slug.js';
 import { acceptedShadowFromRow, toReleaseFileData, type ReleaseFileStore } from './release-store.js';
-import { mapBounded, type GitService } from './git.js';
+import { mapBounded, projectlessGit, type GitService } from './git.js';
+import { anyLoopLockHeld, loopLockHolder } from '../workflows/run-state.js';
 import {
   classifyChangedFiles,
   computeTwoStateDelta,
   DELTA_READ_CONCURRENCY,
   diffChangedEntities,
+  diffChangedFiles,
   diffChangedPages,
+  type DeltaFileRoot,
   type DeltaRoots,
 } from './git-two-state-delta.js';
 import {
@@ -76,13 +80,17 @@ import { computeShadowFileDiff, requireOutsideSpecPath } from './release-shadow-
 import {
   acceptShadow as acceptShadowImpl,
   AcceptedReleaseCommittedError,
+  AcceptedReleasesPartialError,
   parseShadowAcceptRequest,
   type AcceptedShadowGitResults,
   type AcceptReleaseVariant,
+  type AcceptShadowEntities,
+  type AcceptShadowPeer,
   type AcceptShadowRuntime,
+  type ShadowEntityVersion,
 } from './release-accept-shadow.js';
 import { parseShadowRejectRequest, rejectGitUnavailable, rejectShadow as rejectShadowImpl } from './release-reject-shadow.js';
-import { releaseMutexFor } from './release-mutex.js';
+import { releaseMutexFor, releaseMutexOrder, withReleaseMutexes } from './release-mutex.js';
 import { indexReleaseFile, unindexReleaseFile } from './release-indexer.js';
 import {
   chainIdentityKey,
@@ -169,6 +177,18 @@ interface ReleaseRow {
 }
 
 /** `realpath` of `p`, or `p` itself when it does not resolve. */
+/**
+ * 2.1.121 (M17 `wh8x023p`): one project of the multi-project acceptance
+ * variant — its release service, the name and the description of its release
+ * and the shadow's entity versions prepared for it (M56 `mghvzn0w`).
+ */
+export interface AcceptingProjectRelease {
+  service: ReleaseService;
+  name: string;
+  description: string;
+  shadowEntityVersions: ShadowEntityVersion[];
+}
+
 function realpathOrSelf(p: string): string {
   try {
     return nodeFs.realpathSync(p);
@@ -261,6 +281,13 @@ export interface PageScopeOpts {
   includeEntities?: boolean;
   /** `false` leaves every page root out (an entities-only read). Absent = included. */
   includePages?: boolean;
+  /**
+   * 2.1.121 (M17 `y6gh55n5`) — the `files` dimension: the dirs of the file-branch
+   * roots join the pathspecs only with `true`. The deltas (`getReleaseDiff`,
+   * `getUnreleasedDiff`, `readReleaseDiff`) default it to `true`; a snapshot or a
+   * state read never asks for it — files have no snapshot.
+   */
+  includeFiles?: boolean;
   /** 2.1.118 — the directory of each named type in the `entities` root. */
   entityTypes?: string[];
   /** 2.1.118 — the file of each named entity of the ONE type in `entityTypes`. */
@@ -285,6 +312,7 @@ export interface ReleaseDiffRead {
 interface DiffPass {
   entities: RawDelta['entities'];
   pages: RawDelta['pages'];
+  files: RawDelta['files'];
   sides: ReleaseReadSides;
 }
 
@@ -512,6 +540,19 @@ export class ReleaseService {
   }
 
   /**
+   * 2.1.121 (M17 `9vwvitnu`): the roots of the `files` dimension — the
+   * release-flag roots whose kind is neither `pages` nor `entities` (the code
+   * root, for instance), each with its namespace's `excludes`. Chosen by the
+   * caller from the flag and the kind, never by a root id. Their dirs leave the
+   * entity-side pathspecs and join the delta only with `includeFiles`.
+   */
+  private fileRoots: DeltaFileRoot[] = [];
+
+  setFileRoots(roots: readonly DeltaFileRoot[]): void {
+    this.fileRoots = roots.map((r) => ({ ...r, dir: realpathOrSelf(r.dir) }));
+  }
+
+  /**
    * 2.1.8 (M17 m17errtx1): the ids the page filters (`roots`/`paths`) accept —
    * the roots of kind `pages`. A system root (`entities`, `releases`, plans,
    * briefs, patches) is not one; channels refuse it instead of skipping it.
@@ -602,6 +643,45 @@ export class ReleaseService {
   }
 
   /**
+   * 2.1.121 (M17 `g4rsukyw`): run `fn` under the release mutexes of every
+   * project in `services` — a multi-project operation (the acceptance of a
+   * shadow changing the roots of several projects). Taken ascending by the
+   * project directory's path, each waiting, all before the repository lock
+   * `fn` takes; released once `fn` settles.
+   */
+  static withReleaseMutexes<T>(services: readonly ReleaseService[], fn: () => Promise<T>): Promise<T> {
+    return withReleaseMutexes(
+      services.map((s) => s.cwd),
+      fn,
+    );
+  }
+
+  /**
+   * 2.1.121 (M17 `1gm93tt7`): `409 RELEASE_WORKFLOW_RUNNING` when a workflow
+   * run is `running` in the project's repository — its loop holds the
+   * repository's loop lock (M66 `wkck84tf`). Called by `createRelease`'s
+   * channels and by `updateRelease` with `assignUnreleased: true` BEFORE they
+   * take the release mutex, so the release neither waits for the repository
+   * lock the run holds nor absorbs its work in progress. A `waiting` or
+   * `interrupted` run holds no lock and so does not refuse. The same in every
+   * project type. The acceptance variant has no such refusal (M56).
+   */
+  async assertNoWorkflowRunning(): Promise<void> {
+    // No loop in this process — no repository to resolve.
+    if (!anyLoopLockHeld()) return;
+    const repo = await projectlessGit.repoRoot(this.cwd);
+    if (repo.status !== 'root') return;
+    const runId = loopLockHolder(repo.root);
+    if (runId) {
+      throw new DomainError(
+        'RELEASE_WORKFLOW_RUNNING',
+        `Workflow run ${runId} is running in this repository — a release now would absorb its work in progress.`,
+        'Create or update the release once the run is waiting, interrupted or done.',
+      );
+    }
+  }
+
+  /**
    * `createRelease`'s validation of the name and the description (`hybasevj`)
    * — trimmed name non-empty, not reserved, unique (also as a slug);
    * description non-empty and at most {@link MAX_RELEASE_DESCRIPTION_LENGTH}
@@ -660,7 +740,7 @@ export class ReleaseService {
     assertReleaseDescription(description);
 
     const slug = slugify(name);
-    if (variant) return this.createAcceptingRelease(name, slug, description, actor, variant);
+    if (variant) return this.createAcceptingRelease(name, description, actor, variant);
 
     const tx = this.db.transaction(() => {
       this.assertNameFree(name, slug);
@@ -711,73 +791,193 @@ export class ReleaseService {
   }
 
   /**
-   * 2.1.47 (M17 `wh8x023p`) — the acceptance variant, file → cache →
-   * transaction, the reverse of a plain release:
-   *   1. the release file with `acceptedShadow`, through the record primitive —
-   *      a failed write is a failure of the operation, not a log line;
-   *   2. its `spec_release` cache row rebuilt in-band from that file;
-   *   3. the transaction: the shadow's entity versions (`changed_by = 'agent'`)
-   *      and the assignment of the unreleased versions to the release.
-   * A refused transaction removes the file, and the removal takes the cache
-   * row with it. The commit of the transaction is the point of no return: a
-   * failure after it (reading the release back) leaves the release in place
-   * and throws {@link AcceptedReleaseCommittedError}.
+   * 2.1.47 (M17 `wh8x023p`) — the acceptance variant of ONE project: the
+   * multi-project variant ({@link ReleaseService.createAcceptingReleases})
+   * with a list of one.
    */
   private createAcceptingRelease(
     name: string,
-    slug: string,
     description: string,
     actor: ChangedBy,
     variant: AcceptReleaseVariant,
   ): ReleaseDetail {
-    const store = this.releaseStore;
-    if (!store) throw new Error('the release store is not wired (server misconfiguration)');
-    this.assertNameFree(name, slug);
-    const { acceptedShadow, shadowEntityVersions } = variant;
-    store.write(
-      slug,
-      toReleaseFileData(
-        {
+    const [release] = ReleaseService.createAcceptingReleases(
+      [{ service: this, name, description, shadowEntityVersions: variant.shadowEntityVersions }],
+      variant.acceptedShadow,
+      actor,
+    );
+    return release!;
+  }
+
+  /**
+   * 2.1.121 (M17 `wh8x023p`) — the acceptance variant for a LIST of projects,
+   * the projects whose release-flag roots the shadow changes, all sharing
+   * `acceptedShadow`. Files → cache → transactions, the reverse of a plain
+   * release:
+   *   1. the names and descriptions of all projects are validated;
+   *   2. the release files of all projects, through the record primitive, each
+   *      project's `spec_release` cache row rebuilt in-band — a failed write
+   *      is a failure of the operation (the files written so far are removed);
+   *   3. the transactions of all projects, in the fixed mutex order (ascending
+   *      by the project directory's path, `g4rsukyw`): the shadow's entity
+   *      versions and the assignment of the unreleased versions. All of them
+   *      run before the first one commits; then they commit in that order.
+   * A refusal before the FIRST transaction commits — any project's, the
+   * second one's included — rolls them all back and removes the files of all
+   * projects, and the removal takes their cache rows with it. The commit of
+   * the first transaction is the point of no return: a later project's failed
+   * commit throws {@link AcceptedReleasesPartialError} (the files stay, the
+   * merge stays open — its undoing is M56's), a failure reading a release
+   * back throws {@link AcceptedReleaseCommittedError}. The caller holds the
+   * mutexes ({@link ReleaseService.withReleaseMutexes}).
+   */
+  static createAcceptingReleases(
+    projects: readonly AcceptingProjectRelease[],
+    acceptedShadow: AcceptedShadow,
+    actor: ChangedBy,
+  ): ReleaseDetail[] {
+    if (projects.length === 0) throw new DomainError('VALIDATION', 'the acceptance variant needs at least one project');
+    const order = releaseMutexOrder(projects.map((p) => p.service.cwd));
+    if (order.length !== projects.length) {
+      throw new DomainError('VALIDATION', 'a project appears more than once in the acceptance variant');
+    }
+    // 1. Validation of every project, before anything is written.
+    const planned = projects
+      .map((p) => {
+        const store = p.service.releaseStore;
+        if (!store) throw new Error('the release store is not wired (server misconfiguration)');
+        const { name, description } = p.service.validateReleaseInput(p.name, p.description);
+        return {
+          service: p.service,
+          store,
           name,
           description,
-          created_at: nowIso(),
-          created_by: actor,
-          accepted_shadow_id: acceptedShadow.id,
-          accepted_shadow_sha: acceptedShadow.tipSha,
-        },
-        slug,
-        this.pagesKindRootIds,
-      ),
-    );
-    let releaseRow: ReleaseRow;
-    try {
-      if (!indexReleaseFile(this.db, store, slug)) throw new Error(`the release file '${slug}.json' could not be indexed`);
-      releaseRow = this.db.transaction(() => {
-        const row = this.db.prepare(`SELECT * FROM spec_release WHERE slug = ?`).get(slug) as ReleaseRow | undefined;
-        if (!row) throw new Error(`the release '${name}' is missing from the cache`);
-        // M56 `heqel0ut`: without `entities` only the page capture (the reaction chains) remains.
-        for (const v of this.hasEntities ? shadowEntityVersions : []) {
-          this.versions.createVersion(v.type, v.slug, v.data, 'agent', 'Accepted from a shadow', v.op, v.serializerVersion);
+          slug: slugify(name),
+          versions: p.shadowEntityVersions,
+          rank: order.indexOf(nodePath.resolve(p.service.cwd)),
+        };
+      })
+      .sort((a, b) => a.rank - b.rank);
+
+    // 2. The files of all projects, each with its cache row rebuilt in-band.
+    const written: typeof planned = [];
+    const removeWritten = (): void => {
+      for (const p of written) {
+        try {
+          p.store.remove(p.slug);
+        } catch (err) {
+          console.error(`[release] failed to remove the release file '${p.slug}.json' of a refused acceptance:`, err);
+        } finally {
+          unindexReleaseFile(p.service.db, p.slug);
         }
-        this.assignUnreleasedTo(row.id);
-        return row;
-      })();
-    } catch (err) {
-      try {
-        store.remove(slug);
-      } finally {
-        unindexReleaseFile(this.db, slug);
       }
+    };
+    const createdAt = nowIso();
+    try {
+      for (const p of planned) {
+        p.store.write(
+          p.slug,
+          toReleaseFileData(
+            {
+              name: p.name,
+              description: p.description,
+              created_at: createdAt,
+              created_by: actor,
+              accepted_shadow_id: acceptedShadow.id,
+              accepted_shadow_sha: acceptedShadow.tipSha,
+            },
+            p.slug,
+            p.service.pagesKindRootIds,
+          ),
+        );
+        written.push(p);
+        if (!indexReleaseFile(p.service.db, p.store, p.slug)) {
+          throw new Error(`the release file '${p.slug}.json' could not be indexed`);
+        }
+      }
+    } catch (err) {
+      removeWritten();
       throw err;
     }
-    // The transaction committed — the point of no return. A failure from here
-    // on never removes the release: it is reported as committed, so the
-    // acceptance lands its merge commit instead of rolling back.
+
+    // 3. The transactions, in the mutex order. Every project's transaction is
+    // opened and run before the first one commits, so a refusal of ANY of them
+    // (the second project's included) comes before the point of no return:
+    // all of them roll back and the files of all projects are removed.
+    const open: Database.Database[] = [];
+    const rollbackOpen = (from = 0): void => {
+      for (const db of open.slice(from)) {
+        try {
+          if (db.inTransaction) db.exec('ROLLBACK');
+        } catch (err) {
+          console.error('[release] failed to roll back the transaction of a refused acceptance:', err);
+        }
+      }
+    };
+    const ran: Array<{ p: (typeof planned)[number]; row: ReleaseRow }> = [];
     try {
-      return { ...this.toRelease(releaseRow), countBreakdown: this.computeCountBreakdown(releaseRow.id) };
+      for (const p of planned) {
+        if (!open.includes(p.service.db)) {
+          p.service.db.exec('BEGIN');
+          open.push(p.service.db);
+        }
+        // Inside the open transaction `db.transaction` runs as a savepoint.
+        ran.push({ p, row: p.service.runAcceptingTransaction(p.slug, p.name, p.versions) });
+      }
     } catch (err) {
-      throw new AcceptedReleaseCommittedError({ name, description }, err);
+      rollbackOpen();
+      removeWritten();
+      throw err;
     }
+    // The commits, in the same order. The first commit is the point of no
+    // return: a later failed commit leaves the committed releases in place
+    // and is reported as partial — the merge stays open (M56 undoes it).
+    for (let i = 0; i < open.length; i++) {
+      try {
+        open[i]!.exec('COMMIT');
+      } catch (err) {
+        rollbackOpen(i);
+        if (i === 0) {
+          removeWritten();
+          throw err;
+        }
+        const committedDbs = new Set(open.slice(0, i));
+        const failed = planned.find((p) => p.service.db === open[i])!;
+        throw new AcceptedReleasesPartialError(
+          planned.filter((p) => committedDbs.has(p.service.db)).map((p) => ({ name: p.name, description: p.description })),
+          { name: failed.name, description: failed.description },
+          err,
+        );
+      }
+    }
+    // The transactions committed — a failure from here on never removes a
+    // release: it is reported as committed, so the acceptance lands its merge
+    // commit instead of rolling back.
+    return ran.map(({ p, row }) => {
+      try {
+        return { ...p.service.toRelease(row), countBreakdown: p.service.computeCountBreakdown(row.id) };
+      } catch (err) {
+        throw new AcceptedReleaseCommittedError({ name: p.name, description: p.description }, err);
+      }
+    });
+  }
+
+  /**
+   * Step 3 of the acceptance variant for this project: the shadow's entity
+   * versions (`changed_by = 'agent'`) and the assignment of the unreleased
+   * versions to the release the cache row of `slug` holds.
+   */
+  private runAcceptingTransaction(slug: string, name: string, shadowEntityVersions: readonly ShadowEntityVersion[]): ReleaseRow {
+    return this.db.transaction(() => {
+      const row = this.db.prepare(`SELECT * FROM spec_release WHERE slug = ?`).get(slug) as ReleaseRow | undefined;
+      if (!row) throw new Error(`the release '${name}' is missing from the cache`);
+      // M56 `heqel0ut`: without `entities` only the page capture (the reaction chains) remains.
+      for (const v of this.hasEntities ? shadowEntityVersions : []) {
+        this.versions.createVersion(v.type, v.slug, v.data, 'agent', 'Accepted from a shadow', v.op, v.serializerVersion);
+      }
+      this.assignUnreleasedTo(row.id);
+      return row;
+    })();
   }
 
   // ─── Shadow acceptance ───────────────────────────────────────────────────
@@ -829,6 +1029,66 @@ export class ReleaseService {
   setAcceptShadowRuntime(runtime: AcceptShadowRuntime): void {
     this.acceptRuntime = runtime;
   }
+  /**
+   * 2.1.121 (M17 `wh8x023p`, `g4rsukyw`): the release services of the
+   * workspace's built projects, read per call — the projects a shadow
+   * acceptance may release in besides this one (those whose release-flag roots
+   * the shadow changes). Unwired: none, the acceptance is this project's alone.
+   */
+  private repoReleaseServices: () => readonly ReleaseService[] = () => [];
+  setRepoReleaseServices(read: () => readonly ReleaseService[]): void {
+    this.repoReleaseServices = read;
+  }
+
+  /**
+   * 2.1.121: this project as a peer of ANOTHER project's acceptance — `null`
+   * when it cannot take part (no project id, no release store, no runtime or
+   * entity store wired).
+   */
+  private acceptPeer(): AcceptShadowPeer | null {
+    const runtime = this.acceptRuntime;
+    const entityStore = this.entityStore;
+    if (this.projectId === null || !this.releaseStore || !runtime || !entityStore) return null;
+    const releasesDir = realpathOrSelf(this.releaseStore.root);
+    const releaseDirs = this.resolveGitDiffScope({ includeFiles: true }).pathspecs.filter((d) => d !== releasesDir);
+    return {
+      projectId: this.projectId,
+      db: this.db,
+      releaseDirs,
+      releasesDir,
+      runtime,
+      entities: this.acceptEntities(entityStore),
+    };
+  }
+
+  /** The entity side of the acceptance's capture over this project's index (M29). */
+  private acceptEntities(entityStore: import('./entity-store.js').EntityStore): AcceptShadowEntities {
+    return {
+      locate: (abs) => {
+        const rel = nodePath.relative(realpathOrSelf(entityStore.root), abs);
+        if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) return null;
+        const parsed = entityStore.parseRelPath(rel.split(nodePath.sep).join('/'));
+        return parsed && this.rawReader.hasTable(parsed.type) ? parsed : null;
+      },
+      snapshot: (type, slug) => {
+        const raw = this.rawReader.getEntity(type as RawEntityType, slug);
+        return raw ? this.host.snapshot(type, raw, this.rawReader) : null;
+      },
+      unchanged: (type, slug, snapshot) => {
+        const previous = this.versions.getLatestVersionForEntity(type, slug);
+        return (
+          !!previous &&
+          previous.op !== 'delete' &&
+          previous.data !== null &&
+          diffEntity(this.host, type, previous.data as SnapshotData, snapshot).op === 'noop'
+        );
+      },
+      payloadVersion: (type) => {
+        const version = this.host.getEntity(type)?.payloadVersion;
+        return version == null ? null : String(version);
+      },
+    };
+  }
 
   /**
    * 2.1.47 (M17 `aae2vgem`, spec-operation `accept-shadow`): accept the shadow
@@ -857,6 +1117,20 @@ export class ReleaseService {
     if (!runtime || !entityStore) {
       throw new Error('Accepting the shadow failed: the file-watch runtime is not wired (server misconfiguration).');
     }
+    // 2.1.121 (M17 `wh8x023p`): the other projects of the workspace that can take
+    // part, read once per call — the acceptance picks those the shadow touches.
+    const peerServices = new Map<string, ReleaseService>();
+    for (const service of this.repoReleaseServices()) {
+      if (service === this || service.projectId === null || service.projectId === this.projectId) continue;
+      if (nodePath.resolve(service.cwd) === nodePath.resolve(this.cwd)) continue;
+      peerServices.set(service.projectId, service);
+    }
+    const servicesOf = (peerIds: readonly string[]): ReleaseService[] =>
+      peerIds.map((id) => {
+        const service = peerServices.get(id);
+        if (!service) throw new Error(`the project '${id}' of the acceptance is not available`);
+        return service;
+      });
     const accepted = await acceptShadowImpl(
       {
         db: this.db,
@@ -867,30 +1141,23 @@ export class ReleaseService {
         validate: (name, description) => this.validateReleaseInput(name, description),
         withReleaseMutex: (fn) => this.withReleaseMutex(fn),
         createRelease: (input, variant) => this.createRelease(input, 'user', variant),
-        entities: {
-          locate: (abs) => {
-            const rel = nodePath.relative(realpathOrSelf(entityStore.root), abs);
-            if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) return null;
-            const parsed = entityStore.parseRelPath(rel.split(nodePath.sep).join('/'));
-            return parsed && this.rawReader.hasTable(parsed.type) ? parsed : null;
-          },
-          snapshot: (type, slug) => {
-            const raw = this.rawReader.getEntity(type as RawEntityType, slug);
-            return raw ? this.host.snapshot(type, raw, this.rawReader) : null;
-          },
-          unchanged: (type, slug, snapshot) => {
-            const previous = this.versions.getLatestVersionForEntity(type, slug);
-            return (
-              !!previous &&
-              previous.op !== 'delete' &&
-              previous.data !== null &&
-              diffEntity(this.host, type, previous.data as SnapshotData, snapshot).op === 'noop'
-            );
-          },
-          payloadVersion: (type) => {
-            const version = this.host.getEntity(type)?.payloadVersion;
-            return version == null ? null : String(version);
-          },
+        entities: this.acceptEntities(entityStore),
+        peers: () => [...peerServices.values()].flatMap((service) => service.acceptPeer() ?? []),
+        withReleaseMutexes: (peerIds, fn) => ReleaseService.withReleaseMutexes([this, ...servicesOf(peerIds)], fn),
+        createReleases: (input, variant, peers) => {
+          const projects: AcceptingProjectRelease[] = [
+            { service: this, name: input.name, description: input.description, shadowEntityVersions: variant.shadowEntityVersions },
+            ...peers.map((p) => ({
+              service: servicesOf([p.projectId])[0]!,
+              name: input.name,
+              description: input.description,
+              shadowEntityVersions: p.shadowEntityVersions,
+            })),
+          ];
+          const created = ReleaseService.createAcceptingReleases(projects, variant.acceptedShadow, 'user');
+          // The variant answers in the mutex order: this project's place in it.
+          const order = releaseMutexOrder(projects.map((p) => p.service.cwd));
+          return created[order.indexOf(nodePath.resolve(this.cwd))]!;
         },
       },
       body,
@@ -972,10 +1239,12 @@ export class ReleaseService {
    */
   async updateRelease(input: UpdateReleaseInput): Promise<UpdateReleaseResponse> {
     // 2.1.47 (M17 `g4rsukyw`): an update that assigns versions takes the release
-    // mutex — from its "pull" commit through the assignment.
-    return input.assignUnreleased === true
-      ? this.withReleaseMutex(() => this.updateReleaseUnlocked(input))
-      : this.updateReleaseUnlocked(input);
+    // mutex — from its "pull" commit through the assignment. 2.1.121 (M17
+    // `1gm93tt7`): it refuses RELEASE_WORKFLOW_RUNNING first — before the mutex
+    // and before the name/description write; an edit of those alone never does.
+    if (input.assignUnreleased !== true) return this.updateReleaseUnlocked(input);
+    await this.assertNoWorkflowRunning();
+    return this.withReleaseMutex(() => this.updateReleaseUnlocked(input));
   }
 
   private async updateReleaseUnlocked(input: UpdateReleaseInput): Promise<UpdateReleaseResponse> {
@@ -1357,7 +1626,7 @@ export class ReleaseService {
     refA: string,
     opts?: PageScopeOpts,
     read: { sides?: ReleaseReadSides; log?: ReleaseReadLog } = {},
-  ): Promise<Pick<RawDelta, 'entities' | 'pages'>> {
+  ): Promise<Pick<RawDelta, 'entities' | 'pages' | 'files'>> {
     const { git } = this.requireGitTrack();
     const roots = this.resolveGitDiffScope(opts);
     // Probed ONCE (`probeRepo`: a single `rev-parse`), shared by the file list
@@ -1368,14 +1637,20 @@ export class ReleaseService {
     const gitDiff = await git.diffRefToWorkingTree(refA, roots.pathspecs, repo);
     if (!gitDiff) throw new Error('[release] listing the working-tree changes from git failed');
 
-    const { entities, pages } = classifyChangedFiles(gitDiff.files, roots);
+    const { entities, pages, files } = classifyChangedFiles(gitDiff.files, roots);
     // The old side through ONE `git cat-file --batch` process, not one per file.
     const reader = git.openBlobReader(repo);
     const readOld = (absPath: string): Promise<string | null> => reader.read(refA, absPath);
+    const readOldBytes = async (absPath: string): Promise<Buffer | null> => {
+      if (reader.readBytes) return reader.readBytes(refA, absPath);
+      const text = await readOld(absPath);
+      return text === null ? null : Buffer.from(text, 'utf8');
+    };
     try {
       return {
         entities: await diffChangedEntities(entities, readOld, readWorkingTreeFile, this.host, undefined, read),
         pages: await diffChangedPages(pages, readOld, readWorkingTreeFile, this.pageSerializer, 'getUnreleasedDiff', read),
+        files: files.length > 0 ? await diffChangedFiles(files, readOldBytes, readWorkingTreeBytes) : [],
       };
     } finally {
       reader.close();
@@ -1603,10 +1878,16 @@ export class ReleaseService {
       opts?.slugs,
       typeof entityStore0?.relPathFor === 'function' ? (type, slug) => entityStore0.relPathFor(type, slug) : undefined,
     );
+    // 2.1.121 (M17 `9vwvitnu`): the file-branch roots are release-flag roots
+    // too, but they are the `files` dimension's — never part of the entity side.
+    const fileRootDirs = new Set(this.fileRoots.map((r) => r.dir));
     const otherReleaseDirs = opts?.includeEntities === false
       ? []
       : (this.releaseFlagRootDirs
-        ? this.releaseFlagRootDirs.filter((d) => !pageDirs.has(nodePath.resolve(d))).map(realpathOrSelf)
+        ? this.releaseFlagRootDirs
+          .filter((d) => !pageDirs.has(nodePath.resolve(d)))
+          .map(realpathOrSelf)
+          .filter((d) => !fileRootDirs.has(d))
         : [entitiesAbs]
       ).flatMap((d) => (d === entitiesAbs ? narrowedEntities : [d]));
     const entityStore = this.entityStore;
@@ -1614,11 +1895,32 @@ export class ReleaseService {
       dir: entitiesAbs,
       parseRelPath: (relPath) => entityStore?.parseRelPath(relPath) ?? null,
     };
-    const withFixed = (pagePathspecs: string[]): string[] => [...pagePathspecs, ...otherReleaseDirs, releasesAbs];
+    // 2.1.121 (`y6gh55n5`): `'files'` brings the file-branch roots' dirs. A
+    // file under a page root or the entities root is never the file branch's,
+    // whatever dimensions the read asks for — a root at `.` contains them.
+    const fileRoots: DeltaFileRoot[] = opts?.includeFiles === true
+      ? this.fileRoots.map((root) => {
+        const nested = [...rootDirsById.values(), entitiesAbs].filter((d) => d !== root.dir && isPathWithin(root.dir, d));
+        return {
+          ...root,
+          excludes: (relPath: string) => {
+            if (root.excludes?.(relPath)) return true;
+            const abs = nodePath.join(root.dir, relPath);
+            return nested.some((d) => abs === d || abs.startsWith(d + nodePath.sep));
+          },
+        };
+      })
+      : [];
+    const withFixed = (pagePathspecs: string[]): string[] => [
+      ...pagePathspecs,
+      ...otherReleaseDirs,
+      ...fileRoots.map((r) => r.dir),
+      releasesAbs,
+    ];
 
     // 2.1.118: `include` without 'pages' brings no page root into the read.
     if (opts?.includePages === false) {
-      return { pathspecs: withFixed([]), pageRoots: new Map(), entities, excluded };
+      return { pathspecs: withFixed([]), pageRoots: new Map(), entities, excluded, fileRoots };
     }
     const pageFilter = this.pagesKindPageKeys(opts?.paths);
     if (pageFilter) {
@@ -1630,6 +1932,7 @@ export class ReleaseService {
         entities,
         excluded,
         acceptsPage: (rootId, relPath) => pageKeys.has(pageIdentityKey(rootId, relPath)),
+        fileRoots,
       };
     }
     const rootIds = (opts?.roots ?? this.pagesKindRootIds).filter(
@@ -1640,7 +1943,13 @@ export class ReleaseService {
       pageRoots: new Map(rootIds.map((id) => [id, rootDirsById.get(id)!])),
       entities,
       excluded,
+      fileRoots,
     };
+  }
+
+  /** 2.1.121 — a delta reads the `files` dimension unless the caller leaves it out. */
+  private withFilesByDefault(opts?: PageScopeOpts): PageScopeOpts {
+    return { ...opts, includeFiles: opts?.includeFiles ?? true };
   }
 
   /**
@@ -1695,7 +2004,7 @@ export class ReleaseService {
       { git, pageSerializer: this.pageSerializer, host: this.host },
       refA,
       refB,
-      this.resolveGitDiffScope(opts),
+      this.resolveGitDiffScope(this.withFilesByDefault(opts)),
     );
     if (!delta) throw new Error(`[release] reading the diff between '${refA}' and '${refB}' from git failed`);
 
@@ -1704,6 +2013,7 @@ export class ReleaseService {
       to: { id: toRow.id, name: toRow.name },
       entities: delta.entities,
       pages: delta.pages,
+      files: delta.files,
     };
   }
 
@@ -1730,12 +2040,13 @@ export class ReleaseService {
     const fromRow = fromId === null ? null : this.findReleaseRowById(fromId);
     if (fromId !== null && !fromRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
     const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
-    const { entities, pages } = await this.diffAgainstWorkingTree(refA, opts);
+    const { entities, pages, files } = await this.diffAgainstWorkingTree(refA, this.withFilesByDefault(opts));
     return {
       from: fromRow ? { id: fromRow.id, name: fromRow.name } : null,
       to: { id: 0, name: CURRENT_RELEASE_NAME },
       entities,
       pages,
+      files,
     };
   }
 
@@ -1762,7 +2073,8 @@ export class ReleaseService {
    * Same refusals as `getReleaseDiff` / `getUnreleasedDiff`: `RELEASE_NOT_FOUND`
    * for an id without a row, `RELEASE_CONTENT_UNAVAILABLE` for a missing marker.
    */
-  async readReleaseDiff(fromId: number | null, toId: number | null, scope: ReleaseReadScope = {}): Promise<ReleaseDiffRead> {
+  async readReleaseDiff(fromId: number | null, toId: number | null, requested: ReleaseReadScope = {}): Promise<ReleaseDiffRead> {
+    const scope = this.withFilesByDefault(requested);
     const toRow = toId === null ? null : this.findReleaseRowById(toId);
     if (toId !== null && !toRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${toId} not found`);
     const fromRow = fromId === null ? null : this.findReleaseRowById(fromId);
@@ -1810,6 +2122,7 @@ export class ReleaseService {
       to: toRow ? { id: toRow.id, name: toRow.name } : { id: 0, name: CURRENT_RELEASE_NAME },
       entities: [...pass.entities],
       pages: [...pass.pages],
+      files: [...pass.files],
     });
     return {
       raw,
@@ -1865,7 +2178,7 @@ export class ReleaseService {
     try {
       if (refB === null) {
         const delta = await this.diffAgainstWorkingTree(refA, scope, { sides, log });
-        return { entities: delta.entities, pages: delta.pages, sides };
+        return { entities: delta.entities, pages: delta.pages, files: delta.files, sides };
       }
       const { git } = this.requireGitTrack();
       const delta = await computeTwoStateDelta(
@@ -1876,7 +2189,7 @@ export class ReleaseService {
         { sides, log },
       );
       if (!delta) throw new Error(`[release] reading the diff between '${refA}' and '${refB}' from git failed`);
-      return { entities: delta.entities, pages: delta.pages, sides };
+      return { entities: delta.entities, pages: delta.pages, files: delta.files, sides };
     } finally {
       log.flush('release_diff');
     }
@@ -2577,6 +2890,15 @@ export class ReleaseService {
 async function readWorkingTreeFile(absPath: string): Promise<string | null> {
   try {
     return await nodeFs.promises.readFile(absPath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** 2.1.121 — a working-tree file's bytes (the `files` dimension), `null` when absent or unreadable. */
+async function readWorkingTreeBytes(absPath: string): Promise<Buffer | null> {
+  try {
+    return await nodeFs.promises.readFile(absPath);
   } catch {
     return null;
   }

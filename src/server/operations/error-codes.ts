@@ -89,6 +89,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   RELEASE_FROZEN: 409,
   RELEASE_NAME_RESERVED: 400,
   /**
+   * 2.1.121 (M17 `1gm93tt7`) — `release_create`, and `release_update` with
+   * `assignUnreleased: true`, while a workflow run in the project's repository
+   * is `running`: the release would wait for the repository lock the run holds
+   * and then absorb its work in progress. A state of the server, hence 409.
+   */
+  RELEASE_WORKFLOW_RUNNING: 409,
+  /**
    * 2.1.111 (M17 `s7554pgt`) — `release_diff` / `release_show` on a release
    * whose content git cannot give: its marker (or the marker of the successor
    * the reign model needs) is in the history of no ref outside the shadow

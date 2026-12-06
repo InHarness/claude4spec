@@ -47,3 +47,27 @@ export function releaseMutexFor(cwd: string): ReleaseMutex {
   }
   return mutex;
 }
+
+/**
+ * 2.1.121 (M17 `g4rsukyw`): the fixed order of a multi-project operation's
+ * mutexes — the projects' directories, resolved, without duplicates,
+ * ascending by path. Two operations sharing a project take its mutex in the
+ * same place of the same order, so they never deadlock.
+ */
+export function releaseMutexOrder(cwds: readonly string[]): string[] {
+  return [...new Set(cwds.map((cwd) => nodePath.resolve(cwd)))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * 2.1.121 (M17 `g4rsukyw`): run `fn` under the release mutexes of every
+ * project in `cwds`, taken one after another in {@link releaseMutexOrder}
+ * (each waits), all of them before `fn` starts — so all of them before the
+ * repository lock `fn` takes. Released, in reverse order, once `fn` settles.
+ * A plain release takes one mutex and so never deadlocks with this either.
+ */
+export function withReleaseMutexes<T>(cwds: readonly string[], fn: () => Promise<T>): Promise<T> {
+  const order = releaseMutexOrder(cwds);
+  const take = (i: number): Promise<T> =>
+    i >= order.length ? fn() : releaseMutexFor(order[i]!).run(() => take(i + 1));
+  return take(0);
+}

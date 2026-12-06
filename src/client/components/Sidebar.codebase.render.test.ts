@@ -2,9 +2,9 @@
 /**
  * 2.1.89 (M50 `8h2a734u`, `0p15a2js`; M62 `uyjyjg68`, `ppy5esvs`) — the sidebar
  * of a Codebase project (capabilities `['code-root']`, the host registry's own
- * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, no
- * OTHERS link (2.1.121: the "Spec briefs" item left with the view
- * `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
+ * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, an
+ * OTHERS link carrying only Releases (2.1.121: releases work in every project
+ * type; the "Spec briefs" item left with the view `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
  * branch's files through the live-update socket, without a page reload.
  *
  * The accordion array is the registry's own (`codeRootsFor` + `accordionCase`,
@@ -247,12 +247,13 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(headers()).toContain('Pages');
   });
 
-  it('2.1.121 (M64): in a Codebase project the sidebar has no OTHERS link — no item, no link to /spec-briefs', async () => {
+  it('[ac:ac-wpis-releases-w-others-submenu-sidebar] 2.1.121: in a Codebase project the sidebar has the OTHERS link (its one item is Releases) and no link to /spec-briefs', async () => {
     await renderShell();
     const trigger = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')).find((b) =>
       b.textContent?.includes('OTHERS'),
     );
-    expect(trigger).toBeUndefined();
+    expect(trigger).toBeDefined();
+    expect(trigger!.getAttribute('title')).toBe('Others (Releases)');
     expect(host.querySelector('a[href="/spec-briefs"]')).toBeNull();
   });
 

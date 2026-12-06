@@ -22,8 +22,15 @@
  * sides' payloads; the `releases` root → not delta content. A file that differs
  * only in system fields yields no entry (M13 `m68m7s0o`).
  *
- * Result (`x2dmbhhk`): the entity and page lists, in the shape of the `entities`
- * and `pages` fields of `RawDelta`.
+ * 2.1.121 (M17 `87eua06x`): a release-flag root whose kind is neither `pages`
+ * nor `entities` (the code root, for instance) → the `files` dimension: one
+ * entry per file with a line diff, or both sides' sizes for a binary file. The
+ * branch is chosen by the release flag and the kind alone (the caller hands the
+ * roots in `fileRoots`), never by a root's id; the exclusions inside such a root
+ * are its namespace's (`excludes`), applied here as the registry states them.
+ *
+ * Result (`x2dmbhhk`): the entity, page and file lists, in the shape of the
+ * `entities`, `pages` and `files` fields of `RawDelta`.
  *
  * The classification and the two per-file diffs are exported on their own as
  * well: the unreleased-diff track (`:to = current`) compares a state with the
@@ -32,7 +39,8 @@
  */
 
 import nodePath from 'node:path';
-import type { RawDeltaEntityChange } from '../../shared/entities.js';
+import { diffLines } from 'diff';
+import type { LineDiffLite, RawDeltaEntityChange, RawDeltaFileChange } from '../../shared/entities.js';
 import type { GitRefDiff } from '../../shared/git.js';
 import { hasDotSegment } from '../../shared/page-files.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
@@ -76,7 +84,27 @@ const STATUS_TO_ENTITY_OP: Record<'A' | 'M' | 'D' | 'R', 'created' | 'updated' |
   R: 'created',
 };
 
+/** The same statuses in the vocabulary of the `files` dimension (`RawDelta.files[].op`). */
+const STATUS_TO_FILE_OP: Record<'A' | 'M' | 'D' | 'R', RawDeltaFileChange['op']> = {
+  A: 'create',
+  M: 'update',
+  D: 'delete',
+  R: 'create',
+};
+
 type FileStatus = GitRefDiff['files'][number]['status'];
+
+/**
+ * 2.1.121 (M17 `9vwvitnu`) — one root of the file branch: a release-flag root
+ * whose kind is neither `pages` nor `entities`. `dir` absolute and realpath'd;
+ * `excludes` is the root's namespace (its kind's exclusions, the root's
+ * `.gitignore`), asked with the path relative to `dir`.
+ */
+export interface DeltaFileRoot {
+  rootId: string;
+  dir: string;
+  excludes?: (relPath: string) => boolean;
+}
 
 /**
  * The roots the delta is computed over, resolved by the caller. All dirs are
@@ -94,6 +122,11 @@ export interface DeltaRoots {
   excluded: readonly string[];
   /** Narrowing to exact pages (`paths` filter): a pathspec is a prefix match for git. Absent = every page. */
   acceptsPage?: (rootId: string, relPath: string) => boolean;
+  /**
+   * 2.1.121 — the roots of the `files` dimension in scope. Absent or empty = no
+   * file enters that dimension (a snapshot, a read without `'files'`).
+   */
+  fileRoots?: readonly DeltaFileRoot[];
 }
 
 export interface DeltaDeps {
@@ -102,10 +135,12 @@ export interface DeltaDeps {
   host: Pick<PluginHost, 'diff' | 'getEntity'>;
 }
 
-/** The two lists of `RawDelta` — no `from`/`to`: what the sides are is the caller's to say. */
+/** The three lists of `RawDelta` — no `from`/`to`: what the sides are is the caller's to say. */
 export interface TwoStateDelta {
   entities: RawDeltaEntityChange[];
   pages: FileDiff[];
+  /** 2.1.121 — `[]` when `roots.fileRoots` names no root. */
+  files: RawDeltaFileChange[];
 }
 
 /**
@@ -158,21 +193,33 @@ export interface PageCandidate {
   status: FileStatus;
 }
 
+/** 2.1.121 — a changed file of the `files` dimension. */
+export type FileCandidate = PageCandidate;
+
 /** Reads one side of a changed file; `null` = absent in that state, or unreadable. */
 export type SideReader = (absPath: string) => Promise<string | null>;
+
+/** 2.1.121 — reads one side of a changed file as bytes (a binary file has no text); `null` = absent. */
+export type BytesReader = (absPath: string) => Promise<Buffer | null>;
 
 function isInside(parent: string, child: string): boolean {
   const rel = nodePath.relative(parent, child);
   return rel !== '' && !rel.startsWith('..') && !nodePath.isAbsolute(rel);
 }
 
-/** Splits the changed files by root (`87eua06x`); files of the excluded roots and of no root in scope fall out. */
+/**
+ * Splits the changed files by root (`87eua06x`); files of the excluded roots and
+ * of no root in scope fall out. A file a page root claims is a page; only a file
+ * no page root claims reaches the file roots (2.1.121), and there it must lie
+ * inside the root's namespace.
+ */
 export function classifyChangedFiles(
   files: GitRefDiff['files'],
   roots: DeltaRoots,
-): { entities: EntityCandidate[]; pages: PageCandidate[] } {
+): { entities: EntityCandidate[]; pages: PageCandidate[]; files: FileCandidate[] } {
   const entities: EntityCandidate[] = [];
   const pages: PageCandidate[] = [];
+  const fileCandidates: FileCandidate[] = [];
 
   for (const file of files) {
     if (roots.excluded.some((dir) => isInside(dir, file.path))) continue;
@@ -184,6 +231,7 @@ export function classifyChangedFiles(
       continue;
     }
 
+    let claimed = false;
     for (const [rootId, dir] of roots.pageRoots) {
       if (!isInside(dir, file.path)) continue;
       const relPath = nodePath.relative(dir, file.path).replaceAll(nodePath.sep, '/');
@@ -191,12 +239,100 @@ export function classifyChangedFiles(
       // page walker's convention. `continue`, not `break`: a MORE specific root
       // (e.g. one at `.docs`) may legitimately own that subtree.
       if (hasDotSegment(relPath)) continue;
+      claimed = true;
       if (roots.acceptsPage && !roots.acceptsPage(rootId, relPath)) break;
       pages.push({ rootId, relPath, absPath: file.path, status: file.status });
       break;
     }
+    if (claimed) continue;
+
+    for (const root of roots.fileRoots ?? []) {
+      if (!isInside(root.dir, file.path)) continue;
+      const relPath = nodePath.relative(root.dir, file.path).replaceAll(nodePath.sep, '/');
+      // Outside the root's namespace (its kind's exclusions, its `.gitignore`):
+      // the registry's rule, not a list kept here.
+      if (root.excludes?.(relPath)) continue;
+      fileCandidates.push({ rootId: root.rootId, relPath, absPath: file.path, status: file.status });
+      break;
+    }
   }
-  return { entities, pages };
+  return { entities, pages, files: fileCandidates };
+}
+
+/** How many leading bytes are probed for a NUL — git's own binary heuristic. */
+const BINARY_PROBE_BYTES = 8000;
+
+/** `true` when `bytes` is not text: a NUL in its head, or bytes that are not UTF-8. */
+export function isBinaryContent(bytes: Buffer): boolean {
+  if (bytes.subarray(0, BINARY_PROBE_BYTES).includes(0)) return true;
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * 2.1.121 (M17 `87eua06x`) — the line diff of a file of the `files` dimension,
+ * through the line-diff dictionary (`diff`'s `diffLines`): every line of both
+ * sides as `keep` / `added` / `removed`, in order. Unlike the page diff there is
+ * no noise filter — in code a blank line or an anchor-shaped comment is content.
+ */
+export function fileLineDiff(a: string, b: string): LineDiffLite {
+  const lines: LineDiffLite['lines'] = [];
+  for (const part of diffLines(a, b)) {
+    const op = part.added ? 'added' : part.removed ? 'removed' : 'keep';
+    const partLines = part.value.split('\n');
+    // A block ending in `\n` splits into a trailing empty string — not a line.
+    if (partLines.length > 0 && partLines[partLines.length - 1] === '') partLines.pop();
+    for (const content of partLines) lines.push({ op, content });
+  }
+  return { lines };
+}
+
+/**
+ * 2.1.121 (M17 `87eua06x`, dto `raw-delta`) — one entry of the `files`
+ * dimension per changed file: `op` follows git's status; a text file carries
+ * `line_diff`, a binary one (either side) carries the byte sizes of both sides
+ * instead (`null` on the side where the file is absent). Content identical on
+ * both sides (a mode change) yields no entry. A side that should exist but
+ * cannot be read keeps the entry, with no detail — reporting a change is the
+ * safe direction, hiding one is not.
+ */
+export async function diffChangedFiles(
+  candidates: readonly FileCandidate[],
+  readOld: BytesReader,
+  readNew: BytesReader,
+): Promise<RawDeltaFileChange[]> {
+  const changes = await mapBounded(candidates, DELTA_READ_CONCURRENCY, async (c): Promise<RawDeltaFileChange | null> => {
+    const op = STATUS_TO_FILE_OP[c.status];
+    const base: RawDeltaFileChange = { rootId: c.rootId, path: c.relPath, op };
+    const wantOld = op !== 'create';
+    const wantNew = op !== 'delete';
+    try {
+      const [a, b] = await Promise.all([
+        wantOld ? readOld(c.absPath) : Promise.resolve(null),
+        wantNew ? readNew(c.absPath) : Promise.resolve(null),
+      ]);
+      if ((wantOld && a === null) || (wantNew && b === null)) {
+        console.error(`[release] files: could not read '${c.rootId}/${c.relPath}' (status ${c.status}) — entry without detail`);
+        return base;
+      }
+      if (a && b && a.equals(b)) return null;
+      if ((a && isBinaryContent(a)) || (b && isBinaryContent(b))) {
+        return { ...base, binary: { fromSize: a ? a.length : null, toSize: b ? b.length : null } };
+      }
+      return { ...base, line_diff: fileLineDiff(a ? a.toString('utf8') : '', b ? b.toString('utf8') : '') };
+    } catch (err) {
+      console.error(
+        `[release] files: failed to diff '${c.rootId}/${c.relPath}' — entry without detail:`,
+        err instanceof Error ? err.message : String(err),
+      );
+      return base;
+    }
+  });
+  return changes.filter((c): c is RawDeltaFileChange => c !== null);
 }
 
 /**
@@ -378,7 +514,7 @@ export async function computeTwoStateDelta(
   const changed = await deps.git.diffRefs(stateA, stateB, roots.pathspecs, repo);
   if (!changed) return null;
 
-  const { entities, pages } = classifyChangedFiles(changed.files, roots);
+  const { entities, pages, files } = classifyChangedFiles(changed.files, roots);
   // Both sides through ONE `git cat-file --batch` process when the service
   // offers it — a delta can touch thousands of files, and a process per file
   // kept the server busy for minutes. `showFile` per file otherwise.
@@ -389,13 +525,23 @@ export async function computeTwoStateDelta(
   const readB: SideReader = reader
     ? (absPath) => reader.read(stateB, absPath)
     : (absPath) => deps.git.showFile(stateB, absPath, repo);
+  // A file of the `files` dimension is read as bytes: a binary one has no text.
+  const readBytes = reader?.readBytes?.bind(reader);
+  const bytesOf = (state: RepoState, text: SideReader): BytesReader =>
+    readBytes
+      ? (absPath) => readBytes(state, absPath)
+      : async (absPath) => {
+          const t = await text(absPath);
+          return t === null ? null : Buffer.from(t, 'utf8');
+        };
   try {
     // One after the other, not side by side: each is bounded on its own, and in
     // parallel the two bounds would add up.
     const read: DiffReadOptions = { sides: opts.sides, log: opts.log };
     const entityChanges = await diffChangedEntities(entities, readA, readB, deps.host, opts.deletedBefore, read);
     const pageChanges = await diffChangedPages(pages, readA, readB, deps.pageSerializer, 'two-state delta', read);
-    return { entities: entityChanges, pages: pageChanges };
+    const fileChanges = files.length > 0 ? await diffChangedFiles(files, bytesOf(stateA, readA), bytesOf(stateB, readB)) : [];
+    return { entities: entityChanges, pages: pageChanges, files: fileChanges };
   } finally {
     reader?.close();
   }
