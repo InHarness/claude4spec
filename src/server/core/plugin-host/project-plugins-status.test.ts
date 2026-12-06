@@ -6,9 +6,13 @@
  *
  *   - `loaded`;
  *   - `skipped` with a code (`PLUGIN_ENGINE_UNSATISFIED`, `PLUGIN_PROJECT_UNTRUSTED`, …);
- *   - `incompatible` with `migration` (a host-API mismatch with a repair path);
+ *   - `incompatible` + `PLUGIN_HOST_API_MISMATCH` with `migration` (a
+ *     `hostApiVersion` major other than the host's);
  *   - `failed` with a code (`PLUGIN_IMPORT_FAILED` — a thrown `import()` or no
  *     ESM entry —, `PLUGIN_INVALID_MANIFEST`, `PLUGIN_TYPE_CONFLICT`).
+ *
+ * 2.1.120: the envelope's `trust` is the project's decision; each overlay record
+ * carries its own `trust` (`trusted` / `untrusted`) beside its status.
  *
  * The overlay verdict is not a field of the route: the reader derives it with
  * `overlayLoadVerdict` — positive only when every overlay package is `loaded`.
@@ -182,6 +186,43 @@ describe('[section:854vqiup] per-project _meta/plugins — load status of every 
     });
     expect('trust' in meta).toBe(false);
     expect(overlayLoadVerdict(meta.packages)).toBe(false);
+  });
+
+  it('[ac:ac-per-projekt-api-projects-id-meta-plu] the project\'s trust decision rides the envelope; each overlay package carries its own trust state apart from its status — no combined `untrusted-skipped`', async () => {
+    const registry = new PluginRegistryImpl();
+    const basePackages = await baseLayer(registry);
+    const modules = layOutOverlay({ 'a-good': manifest('@local/good', ['glossary']) });
+
+    // Refused: the decision is `false`, the package is `untrusted` AND `skipped` + its code.
+    const refused = await loadOverlayLayer(cwd, false, vi.fn(importerOf(modules)));
+    const untrusted = await projectMeta(registry.consolidate(null), basePackages, refused.records, false);
+    expect(untrusted.trust).toBe(false);
+    expect(untrusted.packages.find((p) => p.package === 'a-good')).toMatchObject({
+      layer: 'overlay',
+      trust: 'untrusted',
+      status: 'skipped',
+      code: 'PLUGIN_PROJECT_UNTRUSTED',
+    });
+
+    // Granted: the decision is `true`, the package is `trusted` and `loaded`.
+    const overlay = await loadProjectOverlay(cwd, importerOf(modules));
+    const trusted = await projectMeta(registry.consolidate(null, overlay.overlay), basePackages, overlay.records, true);
+    expect(trusted.trust).toBe(true);
+    expect(trusted.packages.find((p) => p.package === 'a-good')).toMatchObject({
+      layer: 'overlay',
+      trust: 'trusted',
+      status: 'loaded',
+    });
+
+    for (const meta of [untrusted, trusted]) {
+      for (const p of meta.packages) {
+        // Trust is an overlay field only; the status never names trust.
+        if (p.layer === 'overlay') expect(['trusted', 'untrusted']).toContain(p.trust);
+        else expect('trust' in p, p.package).toBe(false);
+        expect(STATUSES).toContain(p.status);
+        expect(JSON.stringify(p)).not.toContain('untrusted-skipped');
+      }
+    }
   });
 
   it('the overlay verdict is positive when every overlay package is loaded — a failed BASE package does not count', async () => {

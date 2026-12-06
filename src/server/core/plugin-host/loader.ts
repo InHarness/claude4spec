@@ -14,8 +14,12 @@
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import semver from 'semver';
 import type { PluginManifest } from '../../../shared/plugin-host/manifest.js';
-import { HOST_API_VERSION } from '../../../shared/plugin-host/manifest.js';
-import { buildMigrationInfo, type PluginMigrationInfo } from '../../../shared/plugin-host/host-api.js';
+import { HOST_API_VERSION, parseMajor } from '../../../shared/plugin-host/manifest.js';
+import {
+  buildMigrationInfo,
+  rangeMajor,
+  type PluginMigrationInfo,
+} from '../../../shared/plugin-host/host-api.js';
 import { entryCacheBust } from './cache-bust.js';
 import { installPluginRuntimeResolver } from './plugin-runtime-resolver.js';
 import { discoverBuiltinEnvelopes } from './builtin-envelopes.js';
@@ -28,16 +32,19 @@ import type { BasePackageLocator } from './workspace-packages.js';
  * nakładki"):
  *   - `loaded`       — import, validation gate and registration all passed;
  *   - `skipped`      — none of the package's code ran: `PLUGIN_HOST_API_MISMATCH`
- *                      with no migration path, `PLUGIN_ENGINE_UNSATISFIED`,
- *                      `PLUGIN_NOT_INSTALLED` (base) or `PLUGIN_PROJECT_UNTRUSTED`
- *                      (overlay);
- *   - `incompatible` — a `hostApiVersion` mismatch WITH a migration path; the
- *                      record carries `migration`;
+ *                      (range unsatisfied within the host's Host API major, or a
+ *                      major that cannot be read off the range),
+ *                      `PLUGIN_ENGINE_UNSATISFIED`, `PLUGIN_NOT_INSTALLED` (base)
+ *                      or `PLUGIN_PROJECT_UNTRUSTED` (overlay);
+ *   - `incompatible` — `PLUGIN_HOST_API_MISMATCH` with a `hostApiVersion` major
+ *                      other than the host's; the record carries `migration`,
+ *                      also when its descriptor list is empty;
  *   - `failed`       — loading broke: `PLUGIN_IMPORT_FAILED` (a thrown `import()`
  *                      or no ESM entry), `PLUGIN_INVALID_MANIFEST` or
  *                      `PLUGIN_TYPE_CONFLICT` (a type collision within one layer).
  */
-export type PluginLoadStatus = 'loaded' | 'skipped' | 'incompatible' | 'failed';
+export const PLUGIN_LOAD_STATUSES = ['loaded', 'skipped', 'incompatible', 'failed'] as const;
+export type PluginLoadStatus = (typeof PLUGIN_LOAD_STATUSES)[number];
 
 export type PluginLoadCode =
   | 'PLUGIN_HOST_API_MISMATCH'
@@ -63,7 +70,7 @@ export interface PluginLoadRecord {
   /** Source identifier: the npm package name, or a synthetic id for built-ins. */
   package: string;
   status: PluginLoadStatus;
-  /** Machine code for skipped/failed packages. */
+  /** Machine code for skipped/incompatible/failed packages. */
   code?: PluginLoadCode;
   /** Human-readable explanation for skipped/failed packages. */
   reason?: string;
@@ -159,9 +166,9 @@ function enginesSatisfied(manifest: PluginManifest): boolean {
 
 /**
  * Outcome of the compatibility gate. `status` lets the caller record an
- * `incompatible` (major Host API mismatch — carries a `migration` repair path)
- * distinctly from a `skipped` (host-api same-major miss, or an `engines` miss —
- * environment problems with no migration path).
+ * `incompatible` (a `hostApiVersion` major other than the host's — carries a
+ * `migration` repair path) distinctly from a `skipped` (a host-api miss within
+ * the host's major or with an unreadable major, or an `engines` miss).
  */
 export interface GateResult {
   status: 'skipped' | 'incompatible';
@@ -173,18 +180,36 @@ export interface GateResult {
 /**
  * Compatibility gate shared by all layers: hostApiVersion range + engines.node.
  * Returns `null` when the manifest may register; otherwise the gate result.
- * A MAJOR Host API mismatch → `incompatible` + a migration descriptor; an
- * `engines` miss (or a same-major host-api miss) → `skipped`.
+ *
+ * An unsatisfied `hostApiVersion` range is classified by its MAJOR (M33
+ * `m33load01`, `mb89ks1x`): a major other than the host's Host API major →
+ * `incompatible` with `migration`; the host's own major (the range needs a
+ * newer minor or patch) or a major that cannot be read off the range →
+ * `skipped`. Both carry `PLUGIN_HOST_API_MISMATCH`. The status follows the
+ * majors alone — not whether any migration descriptor exists: an `incompatible`
+ * record carries `migration` even when its descriptor list is empty. An
+ * `engines` miss → `skipped`.
  */
 export function gateManifest(manifest: PluginManifest): GateResult | null {
   if (!semver.satisfies(HOST_API_VERSION, manifest.hostApiVersion)) {
-    const migration = buildMigrationInfo(manifest.hostApiVersion);
-    return {
-      status: migration ? 'incompatible' : 'skipped',
-      code: 'PLUGIN_HOST_API_MISMATCH',
-      reason: `host API ${HOST_API_VERSION} does not satisfy plugin requirement "${manifest.hostApiVersion}"`,
-      migration: migration ?? undefined,
-    };
+    const reason = `host API ${HOST_API_VERSION} does not satisfy plugin requirement "${manifest.hostApiVersion}"`;
+    const pluginMajor = rangeMajor(manifest.hostApiVersion);
+    const hostMajor = parseMajor(HOST_API_VERSION);
+    if (pluginMajor != null && hostMajor != null && pluginMajor !== hostMajor) {
+      return {
+        status: 'incompatible',
+        code: 'PLUGIN_HOST_API_MISMATCH',
+        reason,
+        // `buildMigrationInfo` reads the same two majors, so it answers here; the
+        // fallback only keeps the status independent of the descriptor lookup.
+        migration: buildMigrationInfo(manifest.hostApiVersion) ?? {
+          targetHostApiVersion: HOST_API_VERSION,
+          migrations: [],
+          shimAvailable: false,
+        },
+      };
+    }
+    return { status: 'skipped', code: 'PLUGIN_HOST_API_MISMATCH', reason };
   }
   if (!enginesSatisfied(manifest)) {
     return {
@@ -227,8 +252,8 @@ export async function loadWorkspacePlugins(
     let specifier = pkg;
     if (locator) {
       if (!locator.isInstalled(pkg)) {
-        // ASSUMPTION:dev-0301 — the diagnosis is `skipped` + PLUGIN_NOT_INSTALLED (an
-        // environment problem, like an `engines` miss), its reason naming the directory.
+        // M33 `854vqiup`: a listed base package absent from the workspace
+        // `node_modules` is `skipped` + PLUGIN_NOT_INSTALLED, its reason naming the directory.
         const reason = `package "${pkg}" is not installed in ${locator.nodeModulesDir} — install it there (npm install ${pkg}); the server never installs packages`;
         console.warn(`[plugin-loader] PLUGIN_NOT_INSTALLED ${pkg}: ${reason}`);
         records.push({ package: pkg, status: 'skipped', layer: 'base', code: 'PLUGIN_NOT_INSTALLED', reason });

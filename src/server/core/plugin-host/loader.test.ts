@@ -97,6 +97,49 @@ describe('loadWorkspacePlugins', () => {
     expect(registry.getAvailable('glossary')).toBeNull();
   });
 
+  it('[ac:ac-pakiet-z-niezgodnym-majorem-hostapivers-2] a package with a major other than the host\'s is `incompatible` + PLUGIN_HOST_API_MISMATCH, and the other packages still load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const registry = new PluginRegistryImpl();
+      const importer = fakeImporter({
+        'pkg-future': { manifest: manifest({ name: 'pkg-future', hostApiVersion: '^3.0.0' }) },
+        'pkg-ok': { manifest: manifest({ name: 'pkg-ok' }) },
+      });
+
+      const { records } = await loadWorkspacePlugins(registry, ['pkg-future', 'pkg-ok'], importer);
+
+      expect(records[0]).toMatchObject({ package: 'pkg-future', status: 'incompatible', code: 'PLUGIN_HOST_API_MISMATCH' });
+      expect(records[1]).toMatchObject({ package: 'pkg-ok', status: 'loaded' });
+      expect(registry.getAvailable('glossary')).not.toBeNull();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('[ac:ac-status-migracji-plugin-z-hostapiversio] `incompatible` follows the majors alone: a major with no changelog descriptor still carries `migration`, with an empty list', async () => {
+    const registry = new PluginRegistryImpl();
+    // No 2 → 3 crossing exists in the changelog: the record is `incompatible`
+    // anyway — the status is not "a migration path exists".
+    const importer = fakeImporter({ 'pkg-next': { manifest: manifest({ hostApiVersion: '^3.0.0' }) } });
+
+    const { records } = await loadWorkspacePlugins(registry, ['pkg-next'], importer);
+
+    expect(records[0]).toMatchObject({ status: 'incompatible', code: 'PLUGIN_HOST_API_MISMATCH' });
+    expect(records[0]?.migration).toMatchObject({ migrations: [], shimAvailable: false });
+    expect(typeof records[0]?.migration?.targetHostApiVersion).toBe('string');
+  });
+
+  it('skips a hostApiVersion range whose major cannot be read (no migration)', async () => {
+    const registry = new PluginRegistryImpl();
+    const importer = fakeImporter({ 'pkg-odd': { manifest: manifest({ hostApiVersion: 'latest' }) } });
+
+    const { records } = await loadWorkspacePlugins(registry, ['pkg-odd'], importer);
+
+    expect(records[0]).toMatchObject({ status: 'skipped', code: 'PLUGIN_HOST_API_MISMATCH' });
+    expect(records[0]?.migration).toBeUndefined();
+    expect(registry.getAvailable('glossary')).toBeNull();
+  });
+
   it('[ac:ac-pakiet-z-niespelnionym-engines-jest-po] skips a plugin whose engines.node is unsatisfied — with a PLUGIN_ENGINE_UNSATISFIED warning, no crash', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {

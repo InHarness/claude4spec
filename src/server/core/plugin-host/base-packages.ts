@@ -18,8 +18,9 @@ export const SYNTHETIC_BUILTIN_PACKAGE = '@c4s/builtin';
 /**
  * 2.1.63 (M13 `m13pool0` „Dwie osie raportowania”) — the TYPE axis of
  * `_meta/plugins`, reported beside (never mixed into) the package axis
- * (`packages[].status`: `loaded` / `skipped` / `incompatible` / `failed`, and
- * `untrusted-skipped` overlay records). One entry per type of the effective
+ * (`packages[].status`: `loaded` / `skipped` / `incompatible` / `failed`, an
+ * untrusted overlay package being `skipped` + `PLUGIN_PROJECT_UNTRUSTED` with
+ * its own `trust: 'untrusted'`). One entry per type of the effective
  * pool: `active` when one layer backs it, `shadowed` when a project overlay
  * module backs it in place of the base one. An overlay package is `loaded` and
  * the base type it shadows is `shadowed` — both at once.

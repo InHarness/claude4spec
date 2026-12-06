@@ -12,7 +12,8 @@ import { Router } from 'express';
 import { HOST_API_VERSION } from '../../../shared/plugin-host/manifest.js';
 import type { PluginHost } from './types.js';
 import type { PluginLoadRecord } from './loader.js';
-import { poolTypeStates, type PoolTypeState } from './base-packages.js';
+import { poolTypeStates } from './base-packages.js';
+import { toBaseMetaRecord, toOverlayMetaRecord, type ProjectPluginsMetaResponse } from './meta-plugins.js';
 import { overlayRefWarnings, withRefWarnings } from './ref-warnings.js';
 import type { WorkspaceRegistry } from '../../workspace/registry.js';
 import type { WorkspaceRecord } from '../../workspace/types.js';
@@ -30,16 +31,14 @@ import type { ContextInvalidation } from '../../../shared/types.js';
  * `migration` / `failed` + code) and its `layer`, base first, then overlay. The
  * overlay verdict is NOT a field here: a reader derives it from the overlay
  * statuses with `overlayLoadVerdict` (`base-packages.ts`).
+ *
+ * 2.1.120 (M33 `854vqiup`): the envelope's `trust` is the project's decision
+ * (absent when undecided); every overlay record carries its own `trust`
+ * (`trusted` / `untrusted`) beside its status — an untrusted package is
+ * `skipped` + `PLUGIN_PROJECT_UNTRUSTED`, never one combined state. The shape
+ * lives in `meta-plugins.ts` (express-free).
  */
-export interface ProjectPluginsMetaResponse {
-  hostApiVersion: string;
-  /** True when `<cwd>/.claude4spec/plugins/` ships at least one package. */
-  localPluginsPresent: boolean;
-  /** Machine-local trust decision: undefined = undecided (prompt). */
-  trust: boolean | undefined;
-  packages: PluginLoadRecord[];
-  types: PoolTypeState[];
-}
+export type { ProjectPluginsMetaResponse } from './meta-plugins.js';
 
 export interface PluginHostRouterDeps {
   host: PluginHost;
@@ -48,7 +47,7 @@ export interface PluginHostRouterDeps {
   projectId: string;
   /** Base-layer package records (synthetic builtin + workspace/npm). */
   basePackages: PluginLoadRecord[];
-  /** Overlay-layer package records for THIS project (loaded or untrusted-skipped). */
+  /** Overlay-layer package records for THIS project, each with its status and trust state. */
   overlayRecords: PluginLoadRecord[];
   localPluginsPresent: boolean;
   trust: boolean | undefined;
@@ -96,11 +95,12 @@ export function pluginHostRouter(deps: PluginHostRouterDeps): Router {
     const response: ProjectPluginsMetaResponse = {
       hostApiVersion: HOST_API_VERSION,
       localPluginsPresent,
-      trust,
+      // The project's decision; no key at all while it is undecided.
+      ...(typeof trust === 'boolean' ? { trust } : {}),
       // 2.1.41 — an overlay type's ref warnings are judged against base ∪ overlay.
       packages: [
-        ...basePackages.map((r) => ({ ...r, layer: r.layer ?? ('base' as const) })),
-        ...overlayWithWarnings().map((r) => ({ ...r, layer: r.layer ?? ('overlay' as const) })),
+        ...basePackages.map((r) => toBaseMetaRecord(r)),
+        ...overlayWithWarnings().map((r) => toOverlayMetaRecord(r)),
       ],
       types: poolTypeStates(host.listAvailable().map((m) => m.type), basePackages, {
         records: overlayRecords,

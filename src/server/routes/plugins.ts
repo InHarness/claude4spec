@@ -35,8 +35,14 @@ import { getRuntimeShim } from '../core/plugin-host/runtime-shims.js';
 // M33 phase 3: base-package assembly lives in a shared, express-free module so
 // the `c4s plugins` CLI reuses the SAME logic (no divergence). Re-exported here
 // for the existing `../routes/plugins.js` import sites (e.g. project-context).
-import { buildBasePluginPackages, poolTypeStates, type PoolTypeState } from '../core/plugin-host/base-packages.js';
+import { buildBasePluginPackages, poolTypeStates } from '../core/plugin-host/base-packages.js';
+import {
+  toBaseMetaRecord,
+  toBasePoolTypeStates,
+  type PluginsMetaResponse,
+} from '../core/plugin-host/meta-plugins.js';
 export { buildBasePluginPackages } from '../core/plugin-host/base-packages.js';
+export type { PluginsMetaResponse } from '../core/plugin-host/meta-plugins.js';
 
 /**
  * The process-level plugin routes' deps: the base frontend tier (the same
@@ -108,17 +114,6 @@ export async function sendPluginAsset(req: Request, res: Response, abs: string |
   res.status(200).end(body);
 }
 
-/**
- * Diagnostics response — the two axes of M13 `m13pool0`: the package axis
- * (`packages[]`, one load record each) and the type axis (`types[]`, one state
- * per type of the base pool — always `active` here: the base has no overlay).
- */
-export interface PluginsMetaResponse {
-  hostApiVersion: string;
-  packages: PluginLoadRecord[];
-  types: PoolTypeState[];
-}
-
 export function pluginsRouter(deps: PluginRoutesDeps): Router {
   const { pluginRegistry, pluginRecords } = deps;
   const router = Router();
@@ -156,14 +151,22 @@ export function pluginsRouter(deps: PluginRoutesDeps): Router {
     await sendPluginAsset(req, res, abs);
   });
 
+  // DTO `plugins-meta-response` (M33 `mb89ks1x`): the two axes of M13
+  // `m13pool0` — the package axis (one base record each, its status from the
+  // dictionary of four with its code, a listed package missing from the
+  // workspace `node_modules` included as `skipped` + PLUGIN_NOT_INSTALLED) and
+  // the type axis (always `active` here: the base has no overlay). No overlay
+  // record and no project trust decision: those are per project.
   router.get('/_meta/plugins', (_req, res) => {
     const packages = buildBasePluginPackages(pluginRegistry, pluginRecords);
     const response: PluginsMetaResponse = {
       hostApiVersion: HOST_API_VERSION,
-      packages,
-      types: poolTypeStates(
-        pluginRegistry.listAvailable().map((m) => m.type),
-        packages,
+      packages: packages.map(toBaseMetaRecord),
+      types: toBasePoolTypeStates(
+        poolTypeStates(
+          pluginRegistry.listAvailable().map((m) => m.type),
+          packages,
+        ),
       ),
     };
     res.json(response);
