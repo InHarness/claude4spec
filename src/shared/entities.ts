@@ -345,8 +345,14 @@ export interface CreateReleaseResponse extends ReleaseDetail {
  * one differing from the current state is `409 ACCEPT_STALE`. The request
  * never carries `acceptedShadow` nor the shadow's entity versions — only the
  * operation sets them.
+ * 2.1.121 (M56 `aae2vgem`, `22u3o5bx`): the shadow is accepted as new
+ * releases in every project of `releaseProjects`; `name` and `description`
+ * are shared by all of them and validated in each. The repository is named by
+ * `repoRoot` — the route lies outside the project prefix.
  */
 export interface ShadowAcceptRequest {
+  /** 2.1.121 (M56 `22u3o5bx`): the absolute root of the repository holding the shadow — as the shadow list names it. */
+  repoRoot: string;
   /** The shadow id — the ref name without `refs/runs/`, e.g. `<runId>/work`; in the body because it may contain `/`. */
   ref: string;
   name: string;
@@ -358,6 +364,22 @@ export interface ShadowAcceptRequest {
 }
 
 /**
+ * 2.1.121 (dto `shadow-accept-response`, M56 `aae2vgem`) — the `201` answer of
+ * `POST /api/shadow-accept`: the releases the acceptance created, one per
+ * project of `releaseProjects` in the order of the release mutexes (each with
+ * `acceptedShadow` set, without `gitSync`/`gitPush`), and the result of the ONE
+ * merge commit carrying all their markers and of the ONE push after it. A
+ * failed merge commit after the point of no return is no failure of the route:
+ * the releases exist, `gitSync.status: 'error'` carries `recovery.kind: 'merge-open'`.
+ */
+export interface ShadowAcceptResponse {
+  /** Never empty. */
+  releases: Array<{ projectId: string; projectName: string; release: ReleaseDetail }>;
+  gitSync?: GitSyncField<GitCommitStatus>;
+  gitPush?: GitPushField;
+}
+
+/**
  * 2.1.97 (dto `shadow-reject-request`, M56 `a6jfkb91`) — body of
  * `POST /api/shadow-reject`: reject a shadow together with the ancestors of
  * its chain. Both guards come from the preview (`ShadowDiffResponse`) and are
@@ -365,6 +387,8 @@ export interface ShadowAcceptRequest {
  * current rejection set (M56 `r1eeccsx`), is `409 REJECT_STALE` (`e1z9y2lb`).
  */
 export interface ShadowRejectRequest {
+  /** 2.1.121 (M56 `22u3o5bx`): the absolute root of the repository holding the shadow — as the shadow list names it. */
+  repoRoot: string;
   /** The shadow id — the ref name without `refs/runs/`, e.g. `<runId>/work`; in the body because it may contain `/`. */
   ref: string;
   /** The tip SHA of the rejected shadow the preview was computed on. */
@@ -655,23 +679,23 @@ export interface ShadowDiffResponse {
   plan?: { projectId: string; path: string };
   /**
    * 2.1.110 (dto `shadow-diff-response`, M56 `zafy2bde`): the plan files the
-   * plan exemptions cover — the entry plan (2.1.113: `entryPlan: true`, also
-   * when changed in its body or `title`, and `entryPlanFlag: true` when its
-   * change sets `applied` to `true`, `88o6tt2w`) and the plans of a Run shadow in the
-   * set E (`qiujabss`). `projectId` / `rootId` — the project and the root of
-   * kind `plans` holding the file; `path` — repository-relative, the form of
-   * `outsideSpecFiles` (it also addresses the file preview); `title` — the
-   * plan's title off the header on the tip side. Always present: `[]` for a
-   * shadow without plan changes. A function of `merge-base..tip` in both
-   * modes; it does not affect the forecast of a refused acceptance (a plan
-   * file that forecasts one is in `outsideSpecFiles`).
+   * shadow changes. 2.1.121: every plan file the shadow adds, modifies,
+   * deletes or moves in the roots of kind `plans` of the repository's
+   * projects — no exemptions; the list describes the preview and does not
+   * gate the acceptance. `entryPlan: true` on the entry plan's item (`plan`,
+   * M56 `1kvkuthm`), `entryPlanFlag: true` when its change sets `applied` to
+   * `true`. `projectId` / `rootId` — the project and the root of kind `plans`
+   * holding the file; `path` — repository-relative, the form of
+   * `outsideProjectFiles` (it also addresses the file preview); `title` — the
+   * plan's title off the header on the tip side (the base side for
+   * `deleted`). Always present: `[]` for a shadow without plan changes.
    */
   planFiles: Array<{
     projectId: string;
     rootId: string;
     path: string;
     title: string;
-    status: 'added' | 'modified';
+    status: 'added' | 'modified' | 'deleted' | 'renamed';
     entryPlan?: boolean;
     entryPlanFlag?: boolean;
   }>;
@@ -686,27 +710,67 @@ export interface ShadowDiffResponse {
   /** `false` when the trial merge is unavailable because git is older than 2.38 — `mode` is then `shadow-only`. */
   mergePreview: boolean;
   /**
-   * Paths (repository-relative) the shadow changes on `merge-base..tip` outside
-   * the set B (every registry root minus the roots of kind `plans`) and outside
-   * the exemptions: the Run record directories, the entry plan's flag of
-   * execution and (2.1.110 `qiujabss`) the plans of a Run shadow in the set E
-   * (M56 `n8q4uesw`, `nemiv2qh`; 2.1.106 `88o6tt2w`).
+   * 2.1.121 (dto `shadow-diff-response`, M56 `nemiv2qh`, L13 set R): paths
+   * (repository-relative, sorted) the shadow changes on `merge-base..tip`
+   * outside the roots of the repository's projects and outside the record
+   * directories of its own Remote Run and its ancestors. Non-empty forecasts
+   * `ACCEPT_OUTSIDE_PROJECTS`.
    */
-  outsideSpecFiles: string[];
-  /** Whether the shadow changes anything in the `releases` root on `merge-base..tip`. */
+  outsideProjectFiles: string[];
+  /**
+   * 2.1.121 (dto `shadow-diff-response`, M56 `nemiv2qh`): the projects of the
+   * repository the acceptance releases in — those whose release-flag roots
+   * the shadow changes. Without one: the Remote Run's project with
+   * `noContentChanges: true`; without a readable Remote Run record: `[]`,
+   * which forecasts `ACCEPT_NO_RELEASE_PROJECT`.
+   */
+  releaseProjects: ShadowReleaseProject[];
+  /** Whether the shadow changes anything in a root of kind `releases` of any project of the repository on `merge-base..tip`. */
   touchesReleases: boolean;
   /** The shadow's commits on `merge-base..tip` (newest first) — the raw material of a description hint. */
   commits: Array<{ sha: string; subject: string; body: string }>;
-  /** Entity deltas between the left and the right side, as `RawDelta.entities`. */
-  entities: RawDeltaEntityChange[];
-  /** One `FileDiff` per page, as `RawDelta.pages`. */
-  pages: FileDiff[];
   /**
-   * The "before" state of the deleted entities, read off the LEFT side of the
-   * delta (HEAD in `merge` mode, the base in `shadow-only`): `type → slug → the
-   * entity file's payload`.
+   * 2.1.121 (dto `shadow-diff-response`, M56 `jssreefn`): the delta grouped by
+   * the projects of the repository the shadow changes.
    */
-  before: Record<string, Record<string, Record<string, unknown>>>;
+  projects: ShadowDiffProject[];
+}
+
+/** 2.1.121 (dto `shadow-diff-response`, field `releaseProjects`): one project the acceptance releases in. */
+export interface ShadowReleaseProject {
+  projectId: string;
+  projectName: string;
+  /** `true` on the stand-in project (the Remote Run's) whose release carries no content change. */
+  noContentChanges?: boolean;
+}
+
+/** 2.1.121 (dto `shadow-diff-response`, field `projects[].files`): one changed file of a project with a code root. */
+export interface ShadowDiffFile {
+  /** Repository-relative; for `renamed` the target path. */
+  path: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  /** The source path — only for `renamed`. */
+  oldPath?: string;
+}
+
+/**
+ * 2.1.121 (dto `shadow-diff-response`, field `projects`): the delta group of
+ * one project of the repository. `kind: 'spec'` — a project with page and
+ * entity roots: `entities`, `pages` (as in `RawDelta`) and `before` (the
+ * "before" state of the deleted entities, read off the LEFT side of the
+ * delta: `type → slug → the entity file's payload`); a project changed only
+ * in roots without pages, entities and code (plans, patches) has a `spec`
+ * group with empty lists. `kind: 'files'` — a project with a root of kind
+ * `sources`: `files`, the list of the files with a difference.
+ */
+export interface ShadowDiffProject {
+  projectId: string;
+  projectName: string;
+  kind: 'spec' | 'files';
+  entities?: RawDeltaEntityChange[];
+  pages?: FileDiff[];
+  before?: Record<string, Record<string, Record<string, unknown>>>;
+  files?: ShadowDiffFile[];
 }
 
 /**
@@ -768,7 +832,7 @@ export interface ShadowFileDiffHunk {
  * that a shadow changes, between the merge-base and the shadow's tip.
  */
 export interface ShadowFileDiffResponse {
-  /** The file's path, as in the comparison's `outsideSpecFiles`; for `renamed`, the target path. */
+  /** The file's path, as in the comparison's `outsideProjectFiles` or `planFiles`; for `renamed`, the target path. */
   path: string;
   /** The source path — only for `status: 'renamed'`. */
   oldPath?: string;

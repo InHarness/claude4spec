@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import type { ShadowConflictHunk, ShadowConflictResponse, ShadowDiffResponse } from '../../../shared/entities.js';
 import type { GitConflictKind } from '../../../shared/git.js';
 import { useShadowConflict } from '../../hooks/useReleases.js';
+import { useShadowRepoRoot } from '../shadows/shadow-repo-context.js';
 
 /**
  * 2.1.98 (M56 L5 mom65nly) — the label of a conflict that carries no hunks
@@ -39,7 +40,8 @@ export const CONFLICT_PREVIEW_ERROR_PREFIX = 'The conflict preview failed:';
 export function ShadowConflictEntry({ diff, path }: { diff: ShadowDiffResponse; path: string }) {
   const [expanded, setExpanded] = useState(false);
   const [requested, setRequested] = useState(false);
-  const { data, error, isLoading, refetch } = useShadowConflict(diff, path, requested);
+  const repoRoot = useShadowRepoRoot();
+  const { data, error, isLoading, refetch } = useShadowConflict(repoRoot, diff, path, requested);
   // ASSUMPTION:dev-9801 — only the preview carries `entity`, so the `<type>/<slug>` label joins the header once it has loaded.
   const entity = data?.entity;
 

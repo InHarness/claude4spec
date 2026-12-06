@@ -30,10 +30,12 @@
  * 2.1.115 — `Granice zapisu wykonawcy` (`f7y5kxam`): locally the posture
  * enforces only two of the executor's write boundaries (a write in a root of
  * the kind `releases`, a change of the input plan's `applied`); the others
- * (briefs, `.gitignore`, `config.json`, removing or moving the input plan,
- * pages and entities of other projects) are a commitment of the executor's
- * template and nothing enforces them locally — in a Run the shadow's
- * acceptance (M56) guards them. `Cel` (`l4yoyjfp`): the plan is marked applied
+ * (`.gitignore`, `config.json`, removing or moving the input plan, any write
+ * in another project) are a commitment of the executor's template and nothing
+ * enforces them locally. 2.1.121 (`f7y5kxam`): in a Run the gate of the
+ * shadow's acceptance enforces only the write in a `releases` root (M56
+ * `n8q4uesw`); the others the human sees in the shadow preview grouped by
+ * project and decides by accepting or rejecting. `Cel` (`l4yoyjfp`): the plan is marked applied
  * after a finish with no `outOfScope` point, not after a clean review.
  */
 import fs from 'node:fs';

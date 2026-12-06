@@ -15,20 +15,23 @@ import { deadUrl, git, host, makeRunRemoteFixture, RunsApiStub, write, type RunR
  * with its upstream and a stub of the runner's Runs API. The route is mounted
  * as the project context mounts it — behind the prefix of the project `app` —
  * so the Remote Run's project is the project of the route. 2.1.116 (dto
- * `remote-run-request`): one shape of the order for every workflow.
+ * `remote-run-request`): one shape of the order for every workflow. 2.1.121
+ * (M55 `ffb3rhrs`, `7afo6tc0`): the artifact lies in the project of the route —
+ * the body names no artifact's project (`inputProjectId` is refused).
  */
 describe('POST /api/runs (endpoint post-api-runs)', () => {
   let fx: RunRemoteFixture;
   let stub: RunsApiStub;
-  const BRIEF = { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec', host: 'a' } as const;
+  const BRIEF = { workflow: 'brief-implementation', artifact: 'b1.md', host: 'a' } as const;
   const PLAN = { workflow: 'plan-execution', artifact: 'p1.md', host: 'a' } as const;
 
   beforeEach(async () => {
     fx = await makeRunRemoteFixture();
     stub = new RunsApiStub();
     fx.hosts.push(host('a', await stub.listen()));
-    fx.addSpecProject('spec');
-    await fx.pushAll('add specification project spec with brief b1.md');
+    // 2.1.121: the brief b1.md lies in the briefs of the route's project `app` (next to its plans).
+    write(fx.project, 'briefs/b1.md', '---\ntype: brief\nfrom_release: "1.0.0"\nto_release: "1.0.1"\n---\n# Brief b1\n');
+    await fx.pushAll('add brief b1.md to project app');
   });
 
   afterEach(async () => {
@@ -55,21 +58,32 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
       'run-workflow',
       'brief-implementation',
       'b1.md',
-      '--input-project',
-      'spec',
       '--wait',
       '--project',
       'app',
       '--handoff',
       RESULT_FILE_MARKER,
     ]);
-    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' } });
+    expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'app', path: 'b1.md' } });
     expect(body.private).toEqual({ version: 1, projects: [] });
     // `arzrwkiq` (2.1.116): without `timeoutMinutes` no field — the host's default.
     expect(body).not.toHaveProperty('timeoutMinutes');
     // The window has no thread: the registry row carries the task, no thread.
     expect(fx.fullRow(data.runId as string)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', workflow: 'brief-implementation' });
-    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md', taskVersion: 1 });
+    expect(fx.registry.get(data.runId as string)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'app', artifactPath: 'b1.md', taskVersion: 1 });
+  });
+
+  it('[ac:ac-post-api-runs-z-polem-inputprojectid] [entity:remote-run-request] a body with `inputProjectId` ends with 400 INVALID_ARGS — no push, no row, no PUT', async () => {
+    const before = await fx.upstreamTip();
+    for (const inputProjectId of ['app', 'spec', '']) {
+      const res = await post({ ...BRIEF, inputProjectId });
+      expect(res.status, inputProjectId).toBe(400);
+      expect(res.body.error.code, inputProjectId).toBe('INVALID_ARGS');
+      expect(res.body.error.message).toContain('`inputProjectId`');
+    }
+    expect(fx.rows()).toEqual([]);
+    expect(stub.requests).toHaveLength(0);
+    expect(await fx.upstreamTip()).toBe(before);
   });
 
   it('[entity:remote-run-request] a given `timeoutMinutes` passes unchanged; `new` goes to the command as `--new`', async () => {
@@ -158,11 +172,10 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
 
   it('[entity:remote-run-request] a missing or empty required field, a non-number timeout, a non-boolean `new`, a non-object or malformed body end with 400 INVALID_ARGS', async () => {
     const bodies: unknown[] = [
-      { artifact: 'b1.md', inputProjectId: 'spec', host: 'a' },
-      { workflow: 'brief-implementation', inputProjectId: 'spec', host: 'a' },
-      { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec' },
+      { artifact: 'b1.md', host: 'a' },
+      { workflow: 'brief-implementation', host: 'a' },
+      { workflow: 'brief-implementation', artifact: 'b1.md' },
       { ...BRIEF, workflow: '' },
-      { ...BRIEF, inputProjectId: '' },
       { ...BRIEF, timeoutMinutes: '30' },
       { ...BRIEF, new: 'yes' },
       [BRIEF],
@@ -180,15 +193,11 @@ describe('POST /api/runs (endpoint post-api-runs)', () => {
   });
 
   it('[entity:post-api-runs] the refusals carry the operation\'s code: 404 for *_NOT_FOUND, 400 WORKFLOW_INPUT_INVALID for an input the engine does not resolve', async () => {
-    const ghost = await post({ ...BRIEF, inputProjectId: 'ghost' });
-    expect(ghost.status).toBe(404);
-    expect(ghost.body.error.code).toBe('RUN_PROJECT_NOT_FOUND');
-
     const noHost = await post({ ...BRIEF, host: 'zzz' });
     expect(noHost.status).toBe(404);
     expect(noHost.body.error.code).toBe('RUN_HOST_NOT_FOUND');
 
-    for (const body of [{ ...BRIEF, artifact: 'nope.md' }, { ...BRIEF, workflow: 'no-such-workflow' }, { ...PLAN, inputProjectId: 'spec' }]) {
+    for (const body of [{ ...BRIEF, artifact: 'nope.md' }, { ...BRIEF, workflow: 'no-such-workflow' }, { ...PLAN, artifact: 'nope.md' }]) {
       const res = await post(body);
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect(res.body.error.code, JSON.stringify(body)).toBe('WORKFLOW_INPUT_INVALID');

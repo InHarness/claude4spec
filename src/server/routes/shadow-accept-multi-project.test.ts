@@ -4,7 +4,9 @@
  * the release mutexes of both, in the fixed order (ascending by the project
  * directory's path), before the repository lock; creates the releases of both
  * through the multi-project acceptance variant; and lands both release files
- * in its one merge commit.
+ * in its one merge commit. 2.1.121 (M56 `aae2vgem`, `spu71m1a`): the route is
+ * the repository's (`repoRoot`), the answer lists the releases per project, and
+ * every project suppresses and labels its own shadow paths on its own runtime.
  *
  * Runs against a real temporary repository holding two projects (`a/` and
  * `b/`), each with its own SQLite DB, release store and page capture standing
@@ -32,6 +34,7 @@ import { FileVersionCapture } from '../services/file-version-capture.js';
 import { GitService } from '../services/git.js';
 import type { MarkdownFileStore } from '../services/markdown-file-store.js';
 import type { PagesService } from '../services/pages.js';
+import type { ShadowAcceptResponse } from '../../shared/entities.js';
 import { ReleaseService } from '../services/release.js';
 import { releaseMutexFor } from '../services/release-mutex.js';
 import { ReleaseFileStore } from '../services/release-store.js';
@@ -41,6 +44,7 @@ import type { WsEvent } from '../../shared/types.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { errorHandler } from './errors.js';
 import { shadowAcceptRouter } from './shadow-accept.js';
+import { workspaceShadowRepos } from './shadow-repo.js';
 
 const pexec = promisify(execFile);
 
@@ -65,6 +69,9 @@ interface Project {
   pagesDir: string;
   db: Database.Database;
   service: ReleaseService;
+  /** The paths its runtime suppressed and labelled with the server's origin, call by call. */
+  suppressed: string[][];
+  labelled: string[][];
 }
 
 describe('M17 multi-project shadow acceptance (2.1.121)', () => {
@@ -133,8 +140,14 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
     service.setProjectId(id);
     if (withGit) service.setGitService(new GitService(cwd, [pagesDir], () => false, ws));
     const capture = new FileVersionCapture(fileVersions, new Map([['pages', serializer]]), () => 'agent');
+    const suppressed: string[][] = [];
+    const labelled: string[][] = [];
     service.setAcceptShadowRuntime({
-      suppressOperation: () => ({ release: () => {} }),
+      suppressOperation: (paths) => {
+        suppressed.push([...paths]);
+        return { release: () => {} };
+      },
+      markOrigin: (paths) => void labelled.push([...paths]),
       runChain: async (abs, event) => {
         const rel = path.relative(pagesDir, abs);
         if (rel.startsWith('..')) return;
@@ -147,7 +160,7 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
         return rel.startsWith('..') ? [] : [{ rootId: 'pages', relPath: rel }];
       },
     });
-    return { id, cwd, pagesDir, db, service };
+    return { id, cwd, pagesDir, db, service, suppressed, labelled };
   };
 
   beforeEach(async () => {
@@ -176,7 +189,16 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
 
     app = express();
     app.use(express.json());
-    app.use('/api/shadow-accept', shadowAcceptRouter(a.service, { broadcast: () => {} } as unknown as WsEmitter));
+    // 2.1.121 (M56 `2obw0p2u`): the process's route, addressed by `repoRoot` — project a (the one with a git service) runs it.
+    app.use(
+      '/api/shadow-accept',
+      shadowAcceptRouter(
+        workspaceShadowRepos(() => [
+          { dir: a.cwd, releases: a.service },
+          { dir: b.cwd, releases: b.service },
+        ]),
+      ),
+    );
     app.use(errorHandler);
   });
 
@@ -190,7 +212,7 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
   const accept = () =>
     request(app)
       .post('/api/shadow-accept')
-      .send({ ref: 'run-1/spec', name: 'v1', description: 'Accept run 1', expectedTipSha: tip, expectedHeadSha: headSha });
+      .send({ repoRoot: dir, ref: 'run-1/spec', name: 'v1', description: 'Accept run 1', expectedTipSha: tip, expectedHeadSha: headSha });
 
   const releaseRow = (p: Project) =>
     p.db.prepare(`SELECT id, name, accepted_shadow_id, accepted_shadow_sha FROM spec_release WHERE name = 'v1'`).get() as
@@ -200,7 +222,20 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
   it('[ac:ac-przyjecie-cienia-zmieniajacego-dwa-pr] accepting a shadow changing two projects creates a release in both and writes both release files in one merge commit', async () => {
     const res = await accept();
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ name: 'v1', acceptedShadow: { id: 'run-1/spec', tipSha: tip }, gitSync: { status: 'committed' } });
+    // 2.1.121 (dto `shadow-accept-response`): one release per project in the mutex order, one gitSync, one gitPush.
+    const body = res.body as ShadowAcceptResponse;
+    expect(body.releases.map((r) => r.projectId)).toEqual(['a', 'b']);
+    for (const r of body.releases) {
+      expect(r.release).toMatchObject({ name: 'v1', description: 'Accept run 1', acceptedShadow: { id: 'run-1/spec', tipSha: tip } });
+      expect(r.release).not.toHaveProperty('gitSync');
+    }
+    expect(body.gitSync).toMatchObject({ status: 'committed' });
+    expect(body.gitPush).toBeNull();
+    // Each project suppressed and labelled its OWN shadow path, on its own runtime, once.
+    expect(a.suppressed).toEqual([[path.join(a.pagesDir, 'x.md')]]);
+    expect(b.suppressed).toEqual([[path.join(b.pagesDir, 'y.md')]]);
+    expect(a.labelled).toEqual(a.suppressed);
+    expect(b.labelled).toEqual(b.suppressed);
 
     // A release in each project, sharing the accepted shadow.
     const relA = releaseRow(a);
@@ -252,13 +287,15 @@ describe('M17 multi-project shadow acceptance (2.1.121)', () => {
     expect(releaseRow(b)).toBeDefined();
   });
 
-  it('[section:wh8x023p] a refusal in the second project (its release name taken) rolls the acceptance back: no release, no release file in either project, the merge undone', async () => {
+  it('[entity:shadow-accept-request] [section:nk344dz5] the name taken in the second release project is refused before the repository is touched — 409 RELEASE_NAME_CONFLICT, no release, no release file in either project, no merge', async () => {
     b.service.createRelease({ name: 'v1', description: 'taken in b' }, 'user');
     fs.rmSync(path.join(b.cwd, '.claude4spec', 'releases', 'v1.json'), { force: true });
     const before = (await git(['rev-parse', 'HEAD'], dir)).trim();
     const res = await accept();
-    expect(res.status).toBe(500);
-    expect(res.body.error.code).toBe('ACCEPT_FAILED');
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('RELEASE_NAME_CONFLICT');
+    expect(a.suppressed).toEqual([]);
+    expect(b.suppressed).toEqual([]);
     expect(releaseRow(a)).toBeUndefined();
     expect(fs.existsSync(path.join(a.cwd, '.claude4spec', 'releases', 'v1.json'))).toBe(false);
     expect(fs.existsSync(path.join(b.cwd, '.claude4spec', 'releases', 'v1.json'))).toBe(false);

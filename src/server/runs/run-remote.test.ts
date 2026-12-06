@@ -51,15 +51,18 @@ const run = (deps: RunRemoteDeps, input: RunRemoteInput) =>
 const taskOf = (body: Record<string, unknown>) =>
   body.task as { version: number; projectId: string; workflow: string; artifact: { kind: string; projectId: string; path: string } };
 
-/** 2.1.116: a first order of the brief `b1.md` of the specification project `spec`. */
-const BRIEF_ORDER = { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec' } as const;
+/**
+ * A first order of the brief `b1.md` of the project `spec`. 2.1.121 (M55 `ffb3rhrs`): the brief lies in
+ * the Remote Run's project, named by `projectId` — there is no `inputProjectId`.
+ */
+const BRIEF_ORDER = { workflow: 'brief-implementation', artifact: 'b1.md', projectId: 'spec' } as const;
 
-/** 2.1.116 (dto `remote-run-task`): the task of a brief-implementation order of a brief of `spec`. */
-const briefTask = (briefPath = 'b1.md', projectId = 'app') => ({
+/** 2.1.116 (dto `remote-run-task`): the task of a brief-implementation order; 2.1.121: `artifact.projectId` equals `projectId`. */
+const briefTask = (briefPath = 'b1.md', projectId = 'spec') => ({
   version: 1,
   projectId,
   workflow: 'brief-implementation',
-  artifact: { kind: 'brief', projectId: 'spec', path: briefPath },
+  artifact: { kind: 'brief', projectId, path: briefPath },
 });
 
 /** The real git of the fixture behind a plain object, with some primitives replaced. */
@@ -193,7 +196,7 @@ describe('run_remote (M55)', () => {
       expect(body.task).toEqual({ version: 1, projectId: 'app', workflow: 'plan-execution', artifact: { kind: 'plan', projectId: 'app', path: 'p1.md' } });
     });
 
-    it('[ac:ac-zlecenie-remote-runu-z-new-niesie-new] `new` goes to the command as `--new`; the artifact\'s project given goes as `--input-project`', async () => {
+    it('[ac:ac-zlecenie-remote-runu-z-new-niesie-new] `new` goes to the command as `--new`; 2.1.121: no `--input-project` — the artifact lies in the project of `--project`', async () => {
       fx.addSpecProject('spec');
       await fx.pushAll('add specification project spec with brief b1.md');
       await run(fx.deps(), { ...BRIEF_ORDER, new: true });
@@ -202,12 +205,10 @@ describe('run_remote (M55)', () => {
         'run-workflow',
         'brief-implementation',
         'b1.md',
-        '--input-project',
-        'spec',
         '--new',
         '--wait',
         '--project',
-        'app',
+        'spec',
         '--handoff',
         RESULT_FILE_MARKER,
       ]);
@@ -315,7 +316,7 @@ describe('run_remote (M55)', () => {
   it('[ac:ac-run-remote-z-projectid-spoza-workspac] a projectId outside the workspace ends with RUN_PROJECT_NOT_FOUND — with a plan and with a brief — and leaves no row and no PUT', async () => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
-    for (const input of [{ projectId: 'ghost' }, { ...BRIEF_ORDER, projectId: 'ghost' }, { ...BRIEF_ORDER, inputProjectId: 'ghost' }]) {
+    for (const input of [{ projectId: 'ghost' }, { ...BRIEF_ORDER, projectId: 'ghost' }]) {
       const err = await refusal(run(fx.deps(), input));
       expect(err.code).toBe('RUN_PROJECT_NOT_FOUND');
       expect(err.message).toContain('ghost');
@@ -337,9 +338,7 @@ describe('run_remote (M55)', () => {
       // An artifact off the declaration's `Wejście`: not a markdown file, a path leaving the root.
       { artifact: 'p1.txt' },
       { artifact: '../p1.md' },
-      // plan-execution takes its plan from the current project, not from another one.
-      { inputProjectId: 'spec' },
-      // brief-implementation needs the artifact's project.
+      // 2.1.121: the brief is looked for in the Remote Run's project — `app` has no brief b1.md.
       { workflow: 'brief-implementation', artifact: 'b1.md' },
       // A resolved input whose file is not in the root of its kind.
       { artifact: 'nope.md' },
@@ -361,6 +360,8 @@ describe('run_remote (M55)', () => {
       { artifact: undefined },
       { workflow: '' },
       { artifact: ' ' },
+      // 2.1.121 (`ffb3rhrs`): `inputProjectId` is no field of any order.
+      { inputProjectId: 'spec' },
       { inputProjectId: '' },
       { agent: 'plan-execution' },
       { instruction: 'x' },
@@ -484,22 +485,25 @@ describe('run_remote (M55)', () => {
   });
 
   /**
-   * 2.1.116 (M55 `ffb3rhrs`, `co15xdon`, `e9ce6072`) — a workflow whose artifact lies in another
-   * project (`brief-implementation`), and the push of the current branch with the publication of the
-   * artifact's file before every first order (M28 `ejwze5r4`).
+   * 2.1.121 (M55 `ffb3rhrs`, `co15xdon`, `e9ce6072`) — a Remote Run of another project than the
+   * thread's (`projectId`): its artifact lies in that project (`artifact.projectId` equals
+   * `projectId`), the start commit takes that whole project, and the current branch is pushed
+   * before every first order (M28 `qq85qs6g`).
    */
-  describe('2.1.116 — an artifact of another project and the publication of the artifact file', () => {
+  describe('2.1.121 — a Remote Run of another project: its artifact, its start commit and the push', () => {
     const BRIEF = BRIEF_ORDER;
     beforeEach(async () => {
       fx.addSpecProject('spec');
       await fx.pushAll('add specification project spec with brief b1.md');
     });
 
-    it('[entity:run-remote] a brief order carries the specification project and the brief\'s path, the Codebase project as the Run\'s project, and runs brief-implementation', async () => {
+    it('[ac:ac-zadanie-remote-runu-niesie-artifact-p] [entity:remote-run-task] a brief order carries `artifact.projectId` equal to `projectId` — the Remote Run\'s project — and runs brief-implementation', async () => {
       // The window that orders a brief has no thread.
       const result = await runRemote(fx.deps(), { ...BRIEF, host: 'a', threadId: null });
       const { body } = put();
       expect(body.task).toEqual(briefTask());
+      expect(taskOf(body).artifact.projectId).toBe(taskOf(body).projectId);
+      expect(body.command).not.toContain('--input-project');
       expect(body).not.toHaveProperty('agent');
       expect(body).not.toHaveProperty('timeoutMinutes');
       // The base is the upstream tip, with the brief on it.
@@ -507,24 +511,24 @@ describe('run_remote (M55)', () => {
       expect(body).not.toHaveProperty('continuation');
       // The registry row: the brief pair, no thread, no plan.
       expect(fx.registry.get(result.runId)).toMatchObject({ parentRunId: null, artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b1.md' });
-      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'app', workflow: 'brief-implementation' });
+      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: null, thread_project_id: null, project_id: 'spec', workflow: 'brief-implementation' });
     });
 
-    it('a brief order names the Codebase project explicitly with projectId', async () => {
-      fx.addProject('code');
-      await fx.pushAll('add project code');
-      const result = await runRemote(fx.deps(), { ...BRIEF, projectId: 'code' });
-      expect(put().body.task).toEqual(briefTask('b1.md', 'code'));
-      expect(put().body.command).toEqual(expect.arrayContaining(['--project', 'code']));
-      expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', artifact_kind: 'brief', artifact_project_id: 'spec' });
+    it('[ac:ac-zadanie-remote-runu-niesie-artifact-p] the artifact is looked for in the Remote Run\'s project only — a brief of another project is no input of this one', async () => {
+      // `app` (the thread's project, the default `projectId`) has no brief b1.md; `spec` has.
+      const err = await refusal(run(fx.deps(), { workflow: 'brief-implementation', artifact: 'b1.md' }));
+      expect(err.code).toBe('WORKFLOW_INPUT_INVALID');
+      expect(err.message).toContain("project 'app'");
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
     });
 
-    it('[ac:ac-m55-commit-briefu-na-upstreamie-przed-zleceniem] 2.1.121: the start commit takes the Remote Run project, not the uncommitted files of another project of the repository; it is pushed before the order', async () => {
+    it('[ac:ac-zlecenie-bez-fromrunid-z-niezacommito] [ac:ac-commit-startu-zlecenia-bez-fromrunid] [ac:ac-commit-startu-przed-zleceniem-nie-nie] 2.1.121: the start commit takes the uncommitted files of the Remote Run\'s project — not those of another project of the repository — and is on the upstream before the order', async () => {
+      // An uncommitted brief b2 and an edited, uncommitted brief b1 of the Remote Run's project.
       write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b2.md', '---\ntype: brief\n---\n# Brief b2\n');
-      await git(['add', '--', 'ws/spec/.claude4spec/briefs/b2.md'], fx.repo);
-      await git(['commit', '-m', 'brief b2'], fx.repo);
-      write(fx.project, 'pages/index.md', '# index — local edit of the Remote Run project\n');
       write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b1.md', '---\ntype: brief\n---\n# Brief b1 — edited, uncommitted\n');
+      // An uncommitted file in a root of another project of the repository (the thread's).
+      write(fx.project, 'pages/index.md', '# index — local edit of another project\n');
       let tipAtPut: string | null = null;
       const reply = stub.reply;
       stub.reply = (req) => {
@@ -536,14 +540,35 @@ describe('run_remote (M55)', () => {
 
       const tip = await fx.upstreamTip();
       expect(await git(['log', '-1', '--format=%(trailers:key=C4s-Step,valueonly)', tip], fx.bare)).toBe('start');
-      expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/app/pages/index.md');
+      expect((await git(['show', '--name-only', '--format=', tip], fx.bare)).split('\n').sort()).toEqual([
+        'ws/spec/.claude4spec/briefs/b1.md',
+        'ws/spec/.claude4spec/briefs/b2.md',
+      ]);
       expect(await git(['show', `${tip}:ws/spec/.claude4spec/briefs/b2.md`], fx.bare)).toContain('# Brief b2');
       // The order went out after the commit was on the upstream, on top of it.
       expect(tipAtPut).toBe(tip);
       expect(put().body.task).toEqual(briefTask('b2.md'));
       expect(fx.registry.get(result.runId)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b2.md' });
       // The uncommitted file of the other project stays uncommitted.
-      expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/spec/.claude4spec/briefs/b1.md');
+      expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
+    });
+
+    it('[ac:ac-commit-startu-zlecenia-bez-fromrunid] a clean Remote Run project makes no start commit; the order still goes out on the upstream tip', async () => {
+      const before = await fx.upstreamTip();
+      await run(fx.deps(), { ...BRIEF });
+      expect(await fx.upstreamTip()).toBe(before);
+      expect(put().body.baseSha).toBe(before);
+    });
+
+    it('2.1.121: a Remote Run project without a git service in this process is refused before the commit and the push — no row, no PUT', async () => {
+      const before = await fx.upstreamTip();
+      const deps = fx.deps();
+      const err = await refusal(run({ ...deps, projectGit: () => null }, { ...BRIEF }));
+      expect(err.code).toBe('RUN_PUBLISH_FAILED');
+      expect(err.message).toContain("project 'spec'");
+      expect(await fx.upstreamTip()).toBe(before);
+      expect(fx.rows()).toEqual([]);
+      expect(stub.requests).toHaveLength(0);
     });
 
     it('[ac:ac-m55-brief-codebase-z-upstreamem-zwraca-runid] a brief order from a Codebase project in a repository with an upstream returns a runId and the host', async () => {
@@ -553,8 +578,7 @@ describe('run_remote (M55)', () => {
       expect(put().url).toBe(`/runs/${result.runId}`);
     });
 
-    it('an unknown artifact project ends with RUN_PROJECT_NOT_FOUND, a brief not in it with WORKFLOW_INPUT_INVALID — no row, no PUT', async () => {
-      expect((await refusal(run(fx.deps(), { ...BRIEF, inputProjectId: 'ghost' }))).code).toBe('RUN_PROJECT_NOT_FOUND');
+    it('an unknown Remote Run project ends with RUN_PROJECT_NOT_FOUND, a brief not in it with WORKFLOW_INPUT_INVALID — no row, no PUT', async () => {
       expect((await refusal(run(fx.deps(), { ...BRIEF, artifact: 'nope.md' }))).code).toBe('WORKFLOW_INPUT_INVALID');
       // A path leaving the briefs directory is no brief of the project.
       expect((await refusal(run(fx.deps(), { ...BRIEF, artifact: '../../../app/plans/p1.md' }))).code).toBe('WORKFLOW_INPUT_INVALID');
@@ -566,7 +590,7 @@ describe('run_remote (M55)', () => {
     it('[entity:run-remote] brief-implementation is ordered on the agent\'s channel like any workflow — no parent needed; the row carries the calling thread', async () => {
       const result = await run(fx.deps(), { ...BRIEF });
       expect(put().body.task).toEqual(briefTask());
-      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: 't1', thread_project_id: 'app', workflow: 'brief-implementation', artifact_kind: 'brief' });
+      expect(fx.fullRow(result.runId)).toMatchObject({ thread_id: 't1', thread_project_id: 'app', project_id: 'spec', workflow: 'brief-implementation', artifact_kind: 'brief' });
     });
 
     it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] `agent: brief-implementation` without fromRunId (and without a brief) ends with INVALID_ARGS — no push, no row, no PUT', async () => {
@@ -1311,7 +1335,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(put().body.command).toEqual(resumeCommand(undefined, 'docs'));
   });
 
-  it('[ac:ac-zlecenie-z-fromrunid-nie-publikuje-pl] the order with fromRunId does not publish the artifact\'s file — no commit, no push, no path check on the upstream — even with the plan edited locally', async () => {
+  it('[ac:ac-zlecenie-z-fromrunid-nie-tworzy-commi] the order with fromRunId makes no start commit — a resume is no start — and no path check on the upstream, even with the plan edited locally', async () => {
     await parentWithResult();
     write(fx.plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1 — edited after the parent\n');
     const tipBefore = await fx.upstreamTip();
@@ -1855,8 +1879,18 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     expect(stub.requests).toHaveLength(0);
   });
 
-  /** 2.1.116 (`1ebjftvg`): a parent `brief-implementation` Remote Run of the brief `b1.md` of `spec`, ordered in `app`. */
-  const briefParent = async (task: Record<string, unknown> = briefTask()) => {
+  /**
+   * 2.1.116 (`1ebjftvg`): the task of a parent `brief-implementation` Remote Run of the brief `b1.md` of
+   * `spec`, ordered in `app` — a record from before 2.1.121, whose artifact's project differs from the
+   * Remote Run's; a continuation copies the parent's task as it is.
+   */
+  const PARENT_BRIEF_TASK = {
+    version: 1,
+    projectId: 'app',
+    workflow: 'brief-implementation',
+    artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' },
+  };
+  const briefParent = async (task: Record<string, unknown> = PARENT_BRIEF_TASK) => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
     return parentWithResult({ task });
@@ -1871,7 +1905,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     const { body } = put();
     expect(body).not.toHaveProperty('agent');
     expect(body.command).toEqual(resumeCommand(answer));
-    expect(taskOf(body)).toEqual({ ...briefTask(), resumeId: RESUME });
+    expect(taskOf(body)).toEqual({ ...PARENT_BRIEF_TASK, resumeId: RESUME });
     // 2.1.116 (`e9ce6072`): the closed shape — `continuation` is `{ parentRunId }` alone.
     expect(body.continuation).toEqual({ parentRunId: PARENT });
     expect(body.baseSha).toBe(resultSha);
@@ -1898,7 +1932,7 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
   });
 
   it('[section:j8svkkoq] a brief parent whose `task` carries no artifact project ends with RUN_RECORD_UNREADABLE', async () => {
-    await briefParent({ ...briefTask(), artifact: { kind: 'brief', path: 'b1.md' } });
+    await briefParent({ ...PARENT_BRIEF_TASK, artifact: { kind: 'brief', path: 'b1.md' } });
     const err = await refusal(run(fx.deps(), { fromRunId: PARENT, instruction: 'yes' }));
     expect(err.code).toBe('RUN_RECORD_UNREADABLE');
     expect(stub.requests).toHaveLength(0);

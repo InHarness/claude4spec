@@ -28,6 +28,7 @@ import { TodosList } from './components/TodosList.js';
 import { PageLinksList } from './components/PageLinksList.js';
 import { PlanPage } from './components/PlanPage.js';
 import { RELEASES_TABS, ReleasesPage } from './components/ReleasesPage.js';
+import { WorkspaceShadowsPage } from './components/shadows/WorkspaceShadowsPage.js';
 import { PlansListPage } from './components/PlansListPage.js';
 import { ReleaseDetail } from './components/ReleaseDetail.js';
 import { BriefsList } from './components/BriefsList.js';
@@ -97,13 +98,20 @@ export interface RouterContext {
   queryClient: QueryClient;
 }
 
-// 2.1.46 (ui-view `releases-list` → params): `/releases?tab=list|compare|shadow&ref=<shadow id>`.
-// `tab` says which tab a visit lands on, `ref` presets the Shadows tab's shadow
-// (percent-encoded by the router — the id may contain `/`). An invalid value is
-// ignored, not an error. Clicks on the tabs stay screen state (`ReleasesPage`).
+// 2.1.46 (ui-view `releases-list` → params): `/releases?tab=list|compare`.
+// `tab` says which tab a visit lands on. An invalid value is ignored, not an
+// error. Clicks on the tabs stay screen state (`ReleasesPage`). 2.1.121: no
+// Shadows tab and no `ref` — shadows live on `/workspace/shadows`.
 const releasesSearch = z.object({
   tab: z.enum(RELEASES_TABS).optional().catch(undefined),
+});
+
+// 2.1.121 (ui-view `workspace-shadows` → params): `/workspace/shadows?ref=<shadow id>&repoRoot=<abs>`.
+// `ref` presets the picker (percent-encoded by the router — the id may contain
+// `/`); `repoRoot` names the repository, absent = the workspace's repository.
+const workspaceShadowsSearch = z.object({
   ref: z.string().min(1).optional().catch(undefined),
+  repoRoot: z.string().min(1).optional().catch(undefined),
 });
 
 /**
@@ -214,6 +222,17 @@ const workspaceSettingsRoute = createRoute({
   staticData: { routeKind: 'workspace' },
 });
 
+// M56 ui-view `workspace-shadows` (2.1.121): a WORKSPACE route — the shadows of
+// the workspace's repository, outside the project prefix, in the workspace
+// route frame (M50 `1bd92aq2`), which joins the event rooms of the projects.
+const workspaceShadowsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/shadows',
+  validateSearch: workspaceShadowsSearch,
+  component: WorkspaceShadowsRoute,
+  staticData: { routeKind: 'workspace' },
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
@@ -292,6 +311,7 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   welcomeRoute,
   createProjectRoute,
   workspaceSettingsRoute,
+  workspaceShadowsRoute,
   settingsRoute,
   releasesIndexRoute,
   releaseDetailRoute,
@@ -604,19 +624,29 @@ function LinksIndexRoute() {
 }
 
 function ReleasesIndexRoute() {
-  const { tab, ref } = useSearch({ from: '/releases' });
-  // Each history entry is a visit: a repeated header click on the same shadow
-  // pushes a new entry (GitStatusBadge), so the screen applies it again.
+  const { tab } = useSearch({ from: '/releases' });
+  // Each history entry is a visit: the screen applies its `tab` again.
   const visit = useLocation({ select: (l) => l.state.__TSR_key });
+  return (
+    <RoutePane>
+      <ReleasesPage tab={tab} visit={visit} />
+    </RoutePane>
+  );
+}
+
+function WorkspaceShadowsRoute() {
+  const { ref, repoRoot } = useSearch({ from: '/workspace/shadows' });
   const navigate = useNavigate();
   return (
     <RoutePane>
-      <ReleasesPage
-        tab={tab}
-        shadowRef={ref}
-        visit={visit}
-        // 2.1.97: a rejected shadow's `ref` leaves the URL (the entry is replaced, the tab stays).
-        onClearShadowRef={() => void navigate({ to: '/releases', search: { tab: 'shadow' }, replace: true })}
+      <WorkspaceShadowsPage
+        requestedRef={ref}
+        requestedRepoRoot={repoRoot}
+        // 2.1.121 (M56 mom65nly): an accepted shadow, and a rejected one with
+        // `deleted` / `local-only`, leaves the URL (the entry is replaced).
+        onClearShadowRef={() =>
+          void navigate({ to: '/workspace/shadows', search: repoRoot ? { repoRoot } : {}, replace: true })
+        }
       />
     </RoutePane>
   );

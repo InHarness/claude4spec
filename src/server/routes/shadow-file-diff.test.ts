@@ -37,6 +37,7 @@ import type { VersionService } from '../services/versions.js';
 import type { ShadowFileDiffResponse } from '../../shared/entities.js';
 import { errorHandler } from './errors.js';
 import { shadowFileDiffRouter } from './shadow-file-diff.js';
+import { workspaceShadowRepos } from './shadow-repo.js';
 
 const pexec = promisify(execFile);
 
@@ -94,7 +95,8 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     return commitAll('master');
   };
 
-  const get = (query: { ref?: string; path?: string }) => request(app).get('/api/shadow-file-diff').query(query);
+  /** 2.1.121 (M56 `22u3o5bx`): the route lies outside the project prefix — every request names the repository. */
+  const get = (query: { ref?: string; path?: string }) => request(app).get('/api/shadow-file-diff').query({ repoRoot: dir, ...query });
 
   /** `src/app.ts` at the merge-base: twenty lines. */
   const BASE_APP = lines(...nums(1, 20));
@@ -164,7 +166,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
     app = express();
     app.use(express.json());
-    app.use('/api/shadow-file-diff', shadowFileDiffRouter(releaseService));
+    app.use('/api/shadow-file-diff', shadowFileDiffRouter(workspaceShadowRepos(() => [{ dir, releases: releaseService }])));
     app.use(errorHandler);
 
     write('pages/a.md', 'A one\n');
@@ -194,7 +196,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     };
 
     const res = await request(app).get(
-      `/api/shadow-file-diff?ref=${encodeURIComponent('run-1/work')}&path=${encodeURIComponent('src/app.ts')}`,
+      `/api/shadow-file-diff?repoRoot=${encodeURIComponent(dir)}&ref=${encodeURIComponent('run-1/work')}&path=${encodeURIComponent('src/app.ts')}`,
     );
     expect(res.status).toBe(200);
     const body = res.body as ShadowFileDiffResponse;
@@ -249,7 +251,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
   // ── the diff (M56 pxj5amp1) ─────────────────────────────────────────────
 
-  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki] GET /api/shadow-file-diff for a path of `outsideSpecFiles` answers the file\'s diff between the merge-base and the tip', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-dla-sciezki] GET /api/shadow-file-diff for a path of `outsideProjectFiles` answers the file\'s diff between the merge-base and the tip', async () => {
     await scenario();
     // The master moves `src/app.ts` too, after the shadow branched: the preview still diffs merge-base..tip.
     await master(() => write('src/app.ts', lines(...nums(1, 19), 'l20 master')));
@@ -313,7 +315,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     expect(res.body.hunks).toEqual([
       { start: { base: 10, theirs: 10 }, contextBefore: ['m7', 'm8', 'm9'], base: ['m10'], theirs: ['m10 moved'], contextAfter: [] },
     ]);
-    // ASSUMPTION:dev-1062 — the source side of the move (also in outsideSpecFiles) previews the same rename.
+    // ASSUMPTION:dev-1062 — the source side of the move (also in outsideProjectFiles) previews the same rename.
     const source = await get({ ref: 'run-1/work', path: 'src/move-me.ts' });
     expect(source.status).toBe(200);
     expect(source.body).toEqual(res.body);
@@ -354,7 +356,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
   // ── refusals (M56 22u3o5bx, upfhq49v) ───────────────────────────────────
 
-  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideSpecFiles` (and outside the empty `planFiles` of a shadow that is not a Run\'s) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+  it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside `outsideProjectFiles` (and outside the empty `planFiles` of a shadow changing no plan) answers 404 SHADOW_FILE_NOT_FOUND', async () => {
     await scenario();
     // `pages/b.md` is changed by the shadow inside the specification; `src/untouched.ts` is not changed; `src/none.ts` does not exist.
     for (const p of ['pages/b.md', 'src/untouched.ts', 'src/none.ts']) {
@@ -362,7 +364,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       expect(res.status, p).toBe(404);
       expect(res.body.error.code, p).toBe('SHADOW_FILE_NOT_FOUND');
     }
-    // With an empty outsideSpecFiles every path is refused.
+    // With an empty outsideProjectFiles every path is refused.
     await shadow('run-2/work', c1, () => write('pages/a.md', 'A shadow\n'));
     for (const p of ['pages/a.md', 'src/app.ts']) {
       const res = await get({ ref: 'run-2/work', path: p });
@@ -383,7 +385,7 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
     for (const bad of [
       await get({ ref: 'run-1/work' }),
       await get({ ref: 'run-1/work', path: '' }),
-      await request(app).get('/api/shadow-file-diff?ref=run-1%2Fwork&path=a&path=b'),
+      await request(app).get(`/api/shadow-file-diff?repoRoot=${encodeURIComponent(dir)}&ref=run-1%2Fwork&path=a&path=b`),
     ]) {
       expect(bad.status).toBe(400);
       expect(bad.body.error.code).toBe('VALIDATION');
@@ -393,6 +395,10 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       expect(bad.status).toBe(400);
       expect(bad.body.error.code).toBe('VALIDATION');
     }
+    // 2.1.121 (M56 `22u3o5bx`): without `repoRoot` the same refusal.
+    const noRepoRoot = await request(app).get('/api/shadow-file-diff').query({ ref: 'run-1/work', path: 'src/app.ts' });
+    expect(noRepoRoot.status).toBe(400);
+    expect(noRepoRoot.body.error.code).toBe('VALIDATION');
   });
 
   it('[ac:ac-get-api-shadow-file-diff-bez-dostepu] GET /api/shadow-file-diff without access to git answers 400 GIT_UNAVAILABLE', async () => {
@@ -421,9 +427,9 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
       [pagesDir],
     );
     const bareApp = express();
-    bareApp.use('/api/shadow-file-diff', shadowFileDiffRouter(bare));
+    bareApp.use('/api/shadow-file-diff', shadowFileDiffRouter(workspaceShadowRepos(() => [{ dir, releases: bare }])));
     bareApp.use(errorHandler);
-    const none = await request(bareApp).get('/api/shadow-file-diff').query({ ref: 'run-1/work', path: 'src/app.ts' });
+    const none = await request(bareApp).get('/api/shadow-file-diff').query({ repoRoot: dir, ref: 'run-1/work', path: 'src/app.ts' });
     expect(none.status).toBe(400);
     expect(none.body.error.code).toBe('GIT_UNAVAILABLE');
   });
@@ -448,10 +454,11 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
 
     /**
      * A Remote Run shadow `<RUN>/work` (2.1.116: a record whose `task` of this project carries an
-     * artifact of kind `plan` — `entry.md`, untouched here — so the set E applies): it
-     * changes the body of `.claude4spec/plans/q.md` (no change of `applied`), adds a plan in the
-     * plans root of the workspace project `other` (`apps/other`, in the Run's repository) and changes
-     * `src/app.ts` (outside the specification). The workspace home is the repository root.
+     * artifact of kind `plan` — `entry.md`, untouched here): it changes the body of
+     * `.claude4spec/plans/q.md` (a plan of this project: 2.1.121 a `planFiles` item, no set E),
+     * adds a plan under the workspace project `other` (`apps/other` — its context is not built
+     * here, so its roots are not in R and the file is in `outsideProjectFiles`) and changes
+     * `src/app.ts` (outside the roots). The workspace home is the repository root.
      */
     const planScenario = async (): Promise<{ tip: string }> => {
       releaseService.setProjectId('test');
@@ -512,11 +519,11 @@ describe('M56 preview of a file outside the specification — GET /api/shadow-fi
         { start: { base: null, theirs: 1 }, contextBefore: [], base: [], theirs: ['---', 'title: New', '---', '# New'], contextAfter: [] },
       ]);
       expect([res.body.projectId, res.body.projectName]).toEqual(['other', 'Other project']);
-      // A path of outsideSpecFiles of the same shadow still previews.
+      // A path of outsideProjectFiles of the same shadow still previews.
       expect((await get({ ref: `${RUN}/work`, path: 'src/app.ts' })).status).toBe(200);
     });
 
-    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside both `outsideSpecFiles` and `planFiles` answers 404 SHADOW_FILE_NOT_FOUND', async () => {
+    it('[ac:ac-get-api-shadow-file-diff-ze-sciezka-s-2] GET /api/shadow-file-diff with a path outside both `outsideProjectFiles` and `planFiles` answers 404 SHADOW_FILE_NOT_FOUND', async () => {
       await planScenario();
       // A page changed inside the specification, a plan the shadow does not change, a path that does not exist.
       for (const p of ['pages/b.md', '.claude4spec/plans/untouched.md', '.claude4spec/plans/none.md']) {

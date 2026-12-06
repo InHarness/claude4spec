@@ -19,6 +19,7 @@ import {
 } from '../lib/git-results.js';
 import { setGitFlashToast, takeGitFlashToast } from '../lib/git-flash.js';
 import { reloadProjectRoute } from '../lib/project-reload.js';
+import { workspaceNavigation, workspaceShadowsHref } from '../lib/workspace-shadows.js';
 import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
 import { toast } from '../ui/events.js';
 
@@ -44,9 +45,11 @@ import { toast } from '../ui/events.js';
  * 2.1.46 (M28 8i5qf0xx / 846dmtbu): the dropdown has two sections — „Branches”
  * and, when the shadow list (`GET /api/git/shadows`) is not empty, „Shadows”:
  * set apart visually, never current, each item its id and the tip commit's
- * time (the subject in the tooltip). Picking a shadow ONLY navigates to
- * `/releases?tab=shadow&ref=<id>` (the router percent-encodes the id): no
+ * time (the subject in the tooltip). Picking a shadow ONLY navigates: no
  * checkout, no dirty/busy guard, no lock, HEAD and the disk untouched.
+ * 2.1.121 (M28 `8i5qf0xx`, M56): to the comparison of that shadow on the
+ * workspace screen `/workspace/shadows?ref=<id>&repoRoot=<root>` — a
+ * workspace route outside the project prefix, so a document load.
  *
  * 2.1.111 (M28 846dmtbu): the entry exists only with a detected repository —
  * no config switch gates it. 2.1.121 (M28 `9k88kd4v`, `4cp5vqa6`): with the
@@ -56,13 +59,6 @@ import { toast } from '../ui/events.js';
  * cannot be determined (`GET /api/git/branches` fails) the entry is read-only:
  * the list shows no branch to switch to, only a note that it is unavailable.
  */
-
-declare module '@tanstack/history' {
-  interface HistoryState {
-    /** The header Shadows section's per-click token: the current entry's + 1 (see `onOpenShadow`). */
-    shadowVisit?: number;
-  }
-}
 
 export function GitStatusBadge() {
   const { data: config } = useConfig();
@@ -129,16 +125,8 @@ export function GitStatusBadge() {
 
   function onOpenShadow(id: string) {
     setOpen(false);
-    // Every click is a new history entry, even onto the URL already shown —
-    // the router drops a navigation to the same href with the same state as a
-    // no-op. The token is derived from the CURRENT entry's state (it lives in
-    // the history, so it survives a page reload; a module-scoped counter would
-    // restart and collide): the next entry's token always differs from it.
-    navigate({
-      to: '/releases',
-      search: { tab: 'shadow', ref: id },
-      state: (current) => ({ shadowVisit: (current.shadowVisit ?? 0) + 1 }),
-    });
+    // 2.1.121: the workspace screen of the repository this project lies in.
+    workspaceNavigation.assign(workspaceShadowsHref(id, status?.rootPath ?? null));
   }
 
   function onFetch() {

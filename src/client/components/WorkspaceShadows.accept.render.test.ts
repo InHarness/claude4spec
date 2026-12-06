@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.47 (M17 `releases-list` → Shadows, L5 m17ui001) — accepting a shadow
- * from `/releases`: Accept in the Shadows header (active only without
- * conflicts, files outside the specification and a change in the releases
- * root), the `shadow-accept` window with the preview's payload, the request
- * with the preview's SHAs, the `shadow-accepting` state (spinner, picker and
- * tab switcher locked), the outcome toasts, the repair window for the two new
- * git kinds, the invalidations of a success, and the List card of a release
- * that accepted a shadow.
+ * 2.1.47 (M17 L5 m17ui001; 2.1.121: M56 mom65nly, ui-view `workspace-shadows`)
+ * — accepting a shadow from `/workspace/shadows`: Accept in the header (active
+ * only without conflicts, files outside the workspace projects, a change in
+ * the releases root, and with a non-empty `releaseProjects`), the
+ * `shadow-accept` window with the preview's payload, the request with the
+ * preview's SHAs and the repository root, the `shadow-accepting` state
+ * (spinner, picker locked), the outcome toasts, the repair window for the two
+ * new git kinds, the invalidations of a success, and the List card of a
+ * release that accepted a shadow (`/releases`).
  *
  * The screen, its hooks and `DeltaSection` are rendered; only the network
  * (`fetch`), the router's `Link`, the config, the entity registry and the
@@ -67,6 +68,7 @@ vi.mock('../lib/project-reload.js', () => ({
 }));
 
 import { ReleasesPage } from './ReleasesPage.js';
+import { WorkspaceShadowsPage } from './shadows/WorkspaceShadowsPage.js';
 import { UI_EVENTS, type ModalRequest } from '../ui/events.js';
 import { handleGitStatusChanged } from '../lib/git-ws.js';
 import { useGitOpsStore } from '../state/gitOps.js';
@@ -77,6 +79,8 @@ import { takeGitFlashToast } from '../lib/git-flash.js';
 const SHADOW = 'run-1/spec';
 const TIP = 'bbbbbbb2222222222222222222222222222222';
 const HEAD = 'ccccccc3333333333333333333333333333333';
+const REPO = '/repo';
+const RELEASE_PROJECTS = [{ projectId: 'app-spec', projectName: 'App spec' }];
 const COMMITS = [
   { sha: TIP, subject: 'Add the orders endpoint', body: 'Covers create and list.' },
   { sha: 'eeeeeee5555555555555555555555555555555', subject: 'Rename the order DTO', body: '' },
@@ -91,12 +95,21 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     masterAhead: 0,
     conflicts: [],
     mergePreview: true,
-    outsideSpecFiles: [],
+    outsideProjectFiles: [],
+    releaseProjects: RELEASE_PROJECTS,
+    planFiles: [],
     touchesReleases: false,
     commits: COMMITS,
-    entities: [{ type: 'endpoint', slug: 'get-orders', op: 'created', changes: [] }],
-    pages: [],
-    before: {},
+    projects: [
+      {
+        projectId: 'app-spec',
+        projectName: 'App spec',
+        kind: 'spec',
+        entities: [{ type: 'endpoint', slug: 'get-orders', op: 'created', changes: [] }],
+        pages: [],
+        before: {},
+      },
+    ],
     ...over,
   };
 }
@@ -112,6 +125,9 @@ const release = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** 2.1.121 (dto `shadow-accept-response`): the releases per project, the git results beside them. */
+const accepted = () => ({ releases: [{ projectId: 'app-spec', projectName: 'App spec', release: release() }] });
+
 let diffBody: unknown;
 /** The entries of `GET /api/git/shadows`. */
 let shadowList: unknown[];
@@ -120,6 +136,8 @@ let acceptAnswer: { status: number; body: unknown };
 /** When set, `POST /api/shadow-accept` answers only once it resolves (an acceptance in flight). */
 let acceptGate: Promise<void> | null;
 let acceptBodies: unknown[];
+/** How many times the screen dropped its `ref` (an acceptance lands there). */
+let clearedRef: number;
 let fetchMock: ReturnType<typeof vi.fn>;
 let toasts: Array<{ variant: string; message: string }>;
 let modals: ModalRequest[];
@@ -129,7 +147,13 @@ let qc: QueryClient;
 
 const onToast = (e: Event) => toasts.push((e as CustomEvent).detail);
 const onModal = (e: Event) => modals.push((e as CustomEvent).detail);
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
+/** The request path, without the project prefix and (2.1.121) without the trailing `repoRoot` of the shadow routes. */
+const normalize = (url: unknown) =>
+  String(url)
+    .replace(/^\/api\/projects\/[^/]+/, '/api')
+    .replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1')
+    .replace(/&repoRoot=[^&]*$/, '');
+const paths = () => fetchMock.mock.calls.map(([url]) => normalize(url));
 const count = (path: string) => paths().filter((p) => p === path).length;
 const diffCount = () => paths().filter((p) => p.startsWith('/api/shadow-diff')).length;
 
@@ -145,17 +169,36 @@ async function flush() {
   }
 }
 
-async function mount(props: { tab?: 'list' | 'compare' | 'shadow'; shadowRef?: string } = { tab: 'shadow', shadowRef: SHADOW }) {
+/** The workspace shadow screen with `ref` preset, as `/workspace/shadows?ref=<id>&repoRoot=/repo` opens it. */
+async function mount() {
   await act(async () => {
-    root.render(createElement(QueryClientProvider, { client: qc }, createElement(ReleasesPage, props)));
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(WorkspaceShadowsPage, {
+          requestedRef: SHADOW,
+          requestedRepoRoot: REPO,
+          onClearShadowRef: () => {
+            clearedRef += 1;
+          },
+        }),
+      ),
+    );
+  });
+  await flush();
+}
+
+/** The `/releases` list (its List tab). */
+async function mountList() {
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client: qc }, createElement(ReleasesPage, {})));
   });
   await flush();
 }
 
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
 const acceptButton = () => q<HTMLButtonElement>('[data-shadow-accept]');
-const tabs = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-const panel = (id: string) => host.querySelector<HTMLElement>(`[role="tabpanel"][data-tab-panel="${id}"]`);
 
 async function click(el: HTMLElement | null) {
   expect(el).not.toBeNull();
@@ -195,13 +238,14 @@ beforeEach(() => {
   diffBody = shadowDiff();
   shadowList = [{ id: SHADOW, tipSha: TIP, tipCommittedAt: '2026-10-23T10:00:00.000Z', tipSubject: 'Spec run' }];
   releases = [];
-  acceptAnswer = { status: 201, body: { ...release(), gitSync: { status: 'committed', sha: 'f'.repeat(40) } } };
+  acceptAnswer = { status: 201, body: { ...accepted(), gitSync: { status: 'committed', sha: 'f'.repeat(40) } } };
   acceptGate = null;
   acceptBodies = [];
+  clearedRef = 0;
   toasts = [];
   modals = [];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
+    const path = normalize(url);
     if (path === '/api/shadow-accept' && init?.method === 'POST') {
       acceptBodies.push(JSON.parse(String(init.body)));
       if (acceptGate) await acceptGate;
@@ -235,7 +279,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.47)', () => {
+describe('/workspace/shadows — accepting a shadow (M56 workspace-shadows, 2.1.47 / 2.1.121)', () => {
   it('[ac:ac-przycisk-accept-jest-nieaktywny-gdy-p] Accept is inactive when the preview returns a non-empty `conflicts` list — its hint names the conflicting files; with an empty list it is active', async () => {
     diffBody = shadowDiff({ mode: 'shadow-only', conflicts: ['pages/a.md', 'entities/dto/order.json'] });
     await mount();
@@ -255,12 +299,32 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     diffBody = shadowDiff();
     await mount();
     expect(acceptButton()!.disabled).toBe(false);
-    // An active Accept carries no reason hint: no reason marker, no title on its wrapper.
+    // An active Accept carries no reason; 2.1.121: its hint names the projects of `releaseProjects`.
     expect(q('[data-shadow-accept-reason]')).toBeNull();
-    expect(acceptButton()!.parentElement!.hasAttribute('title')).toBe(false);
+    expect(acceptButton()!.parentElement!.getAttribute('title')).toBe('Creates a release in: App spec');
   });
 
-  it('[ac:ac-accept-cienia-z-supersededby-jest-nie] [entity:releases-list] Accept of a shadow whose preview carries supersededBy is inactive, with the hint "Superseded by {id} — accept the end of the chain"; the same shadow without supersededBy is active', async () => {
+  it('[entity:workspace-shadows] 2.1.121: Accept is inactive with an empty `releaseProjects`, the hint "No project would get a release"; the active hint lists every project of `releaseProjects`', async () => {
+    diffBody = shadowDiff({ releaseProjects: [] });
+    await mount();
+    expect(acceptButton()!.disabled).toBe(true);
+    expect(q('[data-shadow-accept-reason]')!.getAttribute('title')).toBe('No project would get a release');
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    qc.clear();
+    diffBody = shadowDiff({
+      releaseProjects: [
+        { projectId: 'app-spec', projectName: 'App spec' },
+        { projectId: 'app', projectName: 'App code' },
+      ],
+    });
+    await mount();
+    expect(acceptButton()!.disabled).toBe(false);
+    expect(acceptButton()!.parentElement!.getAttribute('title')).toBe('Creates a release in: App spec, App code');
+  });
+
+  it('[ac:ac-accept-cienia-z-supersededby-jest-nie] [entity:workspace-shadows] Accept of a shadow whose preview carries supersededBy is inactive, with the hint "Superseded by {id} — accept the end of the chain"; the same shadow without supersededBy is active', async () => {
     diffBody = shadowDiff({ supersededBy: ['run-2/work'] });
     await mount();
     expect(acceptButton()).not.toBeNull();
@@ -279,7 +343,7 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     expect(acceptButton()!.disabled).toBe(false);
   });
 
-  it('[entity:releases-list] the picker marks a shadow listed with supersededBy as "superseded"; a shadow without it carries no mark', async () => {
+  it('[entity:workspace-shadows] the picker marks a shadow listed with supersededBy as "superseded"; a shadow without it carries no mark', async () => {
     shadowList = [
       { id: SHADOW, tipSha: TIP, tipCommittedAt: '2026-10-23T10:00:00.000Z', tipSubject: 'Spec run', supersededBy: ['run-2/work'] },
       { id: 'run-2/work', tipSha: 'd'.repeat(40), tipCommittedAt: '2026-10-24T10:00:00.000Z', tipSubject: 'Continuation' },
@@ -293,12 +357,12 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     ]);
   });
 
-  it('[entity:releases-list] Accept is inactive with files outside the specification or a change in the releases root, each with its reason; it stays active in "Shadows — no changes"', async () => {
-    diffBody = shadowDiff({ outsideSpecFiles: ['src/app.ts'] });
+  it('[entity:workspace-shadows] Accept is inactive with files outside the workspace projects or a change in the releases root, each with its reason; it stays active in "No changes"', async () => {
+    diffBody = shadowDiff({ outsideProjectFiles: ['src/app.ts'] });
     await mount();
     expect(acceptButton()!.disabled).toBe(true);
-    // 2.1.106: the reason lists the paths outside the specification.
-    expect(q('[data-shadow-accept-reason]')!.getAttribute('title')).toBe('The shadow changes files outside the specification:\nsrc/app.ts');
+    // 2.1.106: the reason lists the paths outside the workspace projects.
+    expect(q('[data-shadow-accept-reason]')!.getAttribute('title')).toBe('The shadow changes files outside the workspace projects:\nsrc/app.ts');
 
     act(() => root.unmount());
     root = createRoot(host);
@@ -311,46 +375,54 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     act(() => root.unmount());
     root = createRoot(host);
     qc.clear();
-    diffBody = shadowDiff({ entities: [], pages: [] });
+    diffBody = shadowDiff({
+      releaseProjects: [{ projectId: 'app-spec', projectName: 'App spec', noContentChanges: true }],
+      projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', entities: [], pages: [], before: {} }],
+    });
     await mount();
-    expect(host.textContent).toContain('Accepting this shadow would change nothing in the specification.');
+    expect(host.textContent).toContain('Accepting this shadow would change nothing in the release content of any project.');
     expect(acceptButton()!.disabled).toBe(false);
   });
 
-  it('[entity:releases-list] [section:m17ui001] Accept opens the shadow-accept window with the preview payload; "Accept & release" sends the preview SHAs, the screen is shadow-accepting meanwhile (spinner, picker and tab switcher locked); a success toasts, invalidates the release list, git-shadows and shadow-diff at once and lands on List', async () => {
+  it('[entity:workspace-shadows] [section:mom65nly] Accept opens the shadow-accept window with the preview payload; "Accept & release" sends the repository root and the preview SHAs, the screen is shadow-accepting meanwhile (spinner, picker locked); a success toasts, invalidates the release lists, git-shadows and shadow-diff at once and drops `ref`', async () => {
     let open!: () => void;
     acceptGate = new Promise<void>((r) => {
       open = r;
     });
     await mount();
-    const listBefore = count('/api/releases');
+    // The workspace screen observes no release list: a cached one (another project's) must be invalidated.
+    qc.setQueryData(['releases', 'other-project'], { releases: [] });
     const shadowsBefore = count('/api/git/shadows');
     const diffsBefore = diffCount();
 
     const request = await acceptWith({ name: 'v2', description: 'Accepted run 1' });
-    expect(request.props).toEqual({ shadowId: SHADOW, tipSha: TIP, headSha: HEAD, commits: COMMITS });
+    expect(request.props).toEqual({
+      repoRoot: REPO,
+      shadowId: SHADOW,
+      tipSha: TIP,
+      headSha: HEAD,
+      commits: COMMITS,
+      releaseProjects: RELEASE_PROJECTS,
+    });
     expect(acceptBodies).toEqual([
-      { ref: SHADOW, name: 'v2', description: 'Accepted run 1', expectedTipSha: TIP, expectedHeadSha: HEAD },
+      { repoRoot: REPO, ref: SHADOW, name: 'v2', description: 'Accepted run 1', expectedTipSha: TIP, expectedHeadSha: HEAD },
     ]);
+    // 2.1.121: outside the project prefix.
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/shadow-accept')).toBe(true);
 
-    // shadow-accepting: spinner, picker locked, the tab switcher locked.
+    // shadow-accepting: spinner, picker locked.
     expect(q('[data-shadow-state="accepting"]')?.textContent).toContain('Accepting the shadow…');
     expect(q<HTMLSelectElement>('[data-shadow-picker]')!.disabled).toBe(true);
-    expect(q('[data-tabs-locked]')).not.toBeNull();
-    await click(tabs()[1]!);
-    expect(panel('shadow')!.hidden).toBe(false);
-    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(clearedRef).toBe(0);
 
     await act(async () => open());
     await flush();
 
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
     expect(modals.filter((m) => m.kind === 'git-sync-recover')).toEqual([]);
-    expect(panel('list')!.hidden).toBe(false);
-    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(q('[data-tabs-locked]')).toBeNull();
+    expect(clearedRef).toBe(1);
     // Invalidated right after the answer — no WS event was played here.
-    expect(count('/api/releases')).toBeGreaterThan(listBefore);
+    expect(qc.getQueryState(['releases', 'other-project'])?.isInvalidated).toBe(true);
     expect(count('/api/git/shadows')).toBeGreaterThan(shadowsBefore);
     expect(diffCount()).toBeGreaterThan(diffsBefore);
   });
@@ -361,7 +433,8 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
       open = r;
     });
     await mount();
-    const listBefore = count('/api/releases');
+    // The workspace screen observes no release list: a cached one (another project's) must be invalidated.
+    qc.setQueryData(['releases', 'other-project'], { releases: [] });
     const shadowsBefore = count('/api/git/shadows');
 
     await acceptWith({ name: 'v2', description: 'Accepted run 1' });
@@ -378,10 +451,9 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     await flush();
 
     expect(reload.calls).toBe(0);
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
-    expect(panel('list')!.hidden).toBe(false);
-    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(count('/api/releases')).toBeGreaterThan(listBefore);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
+    expect(clearedRef).toBe(1);
+    expect(qc.getQueryState(['releases', 'other-project'])?.isInvalidated).toBe(true);
     // The own-operation mark is consumed by the answer.
     expect(useGitOpsStore.getState().ops).toEqual([]);
 
@@ -392,23 +464,23 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
 
   it('[section:m17ui001] [section:8i5qf0xx] the release commit\'s git:status-changed { headChanged: true } arriving AFTER the acceptance\'s answer does not reload the route: the success toast and the List tab survive; the next HEAD move (another client) reloads', async () => {
     await mount();
-    const listBefore = count('/api/releases');
+    // The workspace screen observes no release list: a cached one (another project's) must be invalidated.
+    qc.setQueryData(['releases', 'other-project'], { releases: [] });
 
     // The answer comes first: the release commit landed, its WS frame is still on the wire.
     await acceptWith({ name: 'v2', description: 'Accepted run 1' });
     expect(reload.calls).toBe(0);
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
-    expect(panel('list')!.hidden).toBe(false);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
+    expect(clearedRef).toBe(1);
     // The mark waits for the acceptance's own HEAD event.
     expect(useGitOpsStore.getState().ops).toEqual([{ op: 'accept', headSeen: false, answered: true }]);
 
     await gitStatusChanged(true);
     expect(reload.calls).toBe(0);
     expect(takeGitFlashToast()).toBeNull();
-    expect(panel('list')!.hidden).toBe(false);
-    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
-    expect(count('/api/releases')).toBeGreaterThan(listBefore);
+    expect(clearedRef).toBe(1);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
+    expect(qc.getQueryState(['releases', 'other-project'])?.isInvalidated).toBe(true);
     // The event consumed the mark.
     expect(useGitOpsStore.getState().ops).toEqual([]);
 
@@ -421,7 +493,7 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     acceptAnswer = {
       status: 201,
       body: {
-        ...release(),
+        ...accepted(),
         gitSync: {
           status: 'error',
           message: 'commit failed',
@@ -455,8 +527,8 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     await act(async () => open());
     await flush();
     expect(reload.calls).toBe(0);
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
-    expect(panel('list')!.hidden).toBe(false);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
+    expect(clearedRef).toBe(1);
     // The acceptance's mark is gone; the Sync's stays, still unclaimed.
     expect(useGitOpsStore.getState().ops).toEqual([{ op: 'sync', headSeen: false, answered: false }]);
 
@@ -527,14 +599,14 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
       gitStderr: 'hook failed',
       intentPrompt: 'Conclude the merge.',
     };
-    acceptAnswer = { status: 201, body: { ...release(), gitSync: { status: 'error', message: 'hook failed', recovery } } };
+    acceptAnswer = { status: 201, body: { ...accepted(), gitSync: { status: 'error', message: 'hook failed', recovery } } };
     await mount();
     await acceptWith({ name: 'v2', description: 'Accepted run 1' });
     const recover = modals.filter((m) => m.kind === 'git-sync-recover') as Array<ModalRequest<'git-sync-recover'>>;
     expect(recover).toHaveLength(1);
     expect(recover[0]!.props.recovery).toEqual(recovery);
     expect(toasts.filter((t) => t.variant === 'success')).toEqual([]);
-    expect(panel('list')!.hidden).toBe(false);
+    expect(clearedRef).toBe(1);
   });
 
   it('[ac:ac-sukces-przyjecia-cienia-z-gitpush-sta] [section:mom65nly] [section:u5vl07ch] a success whose gitPush.status is "error" (gitSync committed) opens git-sync-recover once, with the recovery of gitPush, instead of the success toast, and lands on List', async () => {
@@ -548,7 +620,7 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     acceptAnswer = {
       status: 201,
       body: {
-        ...release(),
+        ...accepted(),
         gitSync: { status: 'committed', sha: 'f'.repeat(40) },
         gitPush: { status: 'error', branch: 'main', message: 'rejected', recovery },
       },
@@ -559,14 +631,14 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     expect(recover).toHaveLength(1);
     expect(recover[0]!.props.recovery).toEqual(recovery);
     expect(toasts.filter((t) => t.variant === 'success')).toEqual([]);
-    expect(panel('list')!.hidden).toBe(false);
+    expect(clearedRef).toBe(1);
   });
 
-  it('[ac:ac-sukces-przyjecia-cienia-z-gitpush-sta-2] [section:mom65nly] a success whose gitPush.status is "pushed" (gitSync committed) opens no git-sync-recover window: the success toast "Shadow accepted as release {name}" and the List tab', async () => {
+  it('[ac:ac-sukces-przyjecia-cienia-z-gitpush-sta-2] [section:mom65nly] a success whose gitPush.status is "pushed" (gitSync committed) opens no git-sync-recover window: the success toast "Shadow accepted as release {name} in {N} project(s)" and `ref` dropped', async () => {
     acceptAnswer = {
       status: 201,
       body: {
-        ...release(),
+        ...accepted(),
         gitSync: { status: 'committed', sha: 'f'.repeat(40) },
         gitPush: { status: 'pushed', branch: 'main' },
       },
@@ -574,8 +646,8 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     await mount();
     await acceptWith({ name: 'v2', description: 'Accepted run 1' });
     expect(modals.filter((m) => m.kind === 'git-sync-recover')).toEqual([]);
-    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2' }));
-    expect(panel('list')!.hidden).toBe(false);
+    expect(toasts).toContainEqual(expect.objectContaining({ variant: 'success', message: 'Shadow accepted as release v2 in 1 project' }));
+    expect(clearedRef).toBe(1);
   });
 
   it('[section:m17ui001] [section:8i5qf0xx] the refusal ACCEPT_ABORT_FAILED opens git-sync-recover with the recovery of the answer (kind merge-abort-failed), no toast', async () => {
@@ -593,9 +665,8 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
     expect(recover).toHaveLength(1);
     expect(recover[0]!.props.recovery).toEqual(recovery);
     expect(toasts).toEqual([]);
-    // A refusal stays on the Shadows tab, unlocked.
-    expect(panel('shadow')!.hidden).toBe(false);
-    expect(q('[data-tabs-locked]')).toBeNull();
+    // A refusal keeps the shadow and `ref`.
+    expect(clearedRef).toBe(0);
   });
 
   it('[section:m17ui001] refusals: ACCEPT_* / SHADOW_NOT_FOUND / GIT_UNAVAILABLE / validation → a warning with the reason (ACCEPT_STALE also refetches the preview); ACCEPT_FAILED → an error noting that nothing was changed', async () => {
@@ -633,7 +704,7 @@ describe('/releases Shadows tab — accepting a shadow (M17 releases-list, 2.1.4
 describe('/releases List — the card of a release that accepted a shadow (2.1.47)', () => {
   it('[ac:ac-karta-wydania-przyjmujacego-cien-na-l] the card of a release that accepted a shadow shows "Accepted shadow {id} @ {sha7}"; the card of a plain release has no such line', async () => {
     releases = [release(), release({ id: 6, name: 'v1', description: 'Plain', acceptedShadow: null })];
-    await mount({});
+    await mountList();
     const lines = Array.from(host.querySelectorAll<HTMLElement>('[data-accepted-shadow]'));
     expect(lines).toHaveLength(1);
     expect(lines[0]!.textContent).toBe(`Accepted shadow ${SHADOW} @ bbbbbbb`);

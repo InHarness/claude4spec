@@ -3088,16 +3088,26 @@ export function registerCoreOperations(): void {
    * shadow tip, read by the one rule of M55 `j8svkkoq` — the artifact of kind
    * `plan` of the Remote Run's project; a record without a readable `task`
    * gives no `plan`.
+   * 2.1.121 (record `zasieg: workspace`, `adresowanie`, M56 `22u3o5bx`,
+   * `jssreefn`): the subject is the repository, not a project — addressed by
+   * `repoRoot` and the shadow id, the route lies outside the project prefix;
+   * the delta is grouped by the projects of the repository the shadow
+   * changes, with `releaseProjects` and `outsideProjectFiles`; `planFiles`
+   * lists every plan file the shadow changes in the plans roots of the
+   * repository's projects (no exemptions, no set E).
    */
   const SHADOW_DIFF_UI_ONLY = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
   registerRow({
     name: 'shadow_diff',
     summary:
-      "What the master's specification becomes once a shadow is accepted — the delta of the trial merge (`merge`), or `merge-base..tip` with the conflicted paths (`shadow-only`).",
-    scope: 'project',
+      "What the projects of the repository become once a shadow is accepted — the delta of the trial merge (`merge`), or `merge-base..tip` with the conflicted paths (`shadow-only`), grouped by the projects the shadow changes, with the projects the acceptance releases in.",
+    scope: 'workspace',
     mediation: 'direct',
     opClass: 'read',
-    inputSchema: { ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.') },
+    inputSchema: {
+      repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
+      ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
+    },
     errorCodes: ['SHADOW_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
     sideEffects: ['none'],
     idempotent: true,
@@ -3121,15 +3131,18 @@ export function registerCoreOperations(): void {
    * before reading the file's content, never with an empty result. Addressed
    * by the shadow id and the conflicted file's path; one target. The `n/a`
    * reasons are the record's `powody`, verbatim.
+   * 2.1.121 (`zasieg: workspace`, M56 `22u3o5bx`): addressed by `repoRoot`
+   * as well; the route lies outside the project prefix.
    */
   registerRow({
     name: 'shadow_conflict',
     summary:
-      "The conflict hunks of one file from the trial merge of a shadow with the master — the base, master (ours) and shadow (theirs) lines of each region where both changed the content differently; a conflict that is not a content conflict carries its kind alone. Addressed by the shadow id and the conflicted file's path; refuses before reading the content, never with an empty result; no budget, no truncation.",
-    scope: 'project',
+      "The conflict hunks of one file from the trial merge of a shadow with the master — the base, master (ours) and shadow (theirs) lines of each region where both changed the content differently; a conflict that is not a content conflict carries its kind alone. Addressed by the repository, the shadow id and the conflicted file's path; refuses before reading the content, never with an empty result; no budget, no truncation.",
+    scope: 'workspace',
     mediation: 'direct',
     opClass: 'read',
     inputSchema: {
+      repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
       path: z.string().describe("The conflicted file's path, as in the comparison's conflicts."),
     },
@@ -3160,17 +3173,21 @@ export function registerCoreOperations(): void {
    * 2.1.110 (M56 `upfhq49v`, endpoint `get-api-shadow-file-diff`): the path
    * may also be one of the comparison's `planFiles` — the preview of a plan
    * file; `SHADOW_FILE_NOT_FOUND` is a path outside both lists.
+   * 2.1.121 (`zasieg: workspace`, M56 `22u3o5bx`, `upfhq49v`): addressed by
+   * `repoRoot` as well, outside the project prefix; the list is
+   * `outsideProjectFiles` (outside the roots of the repository's projects).
    */
   registerRow({
     name: 'shadow_file_diff',
     summary:
-      "The diff of one file outside the specification, or of one plan file, that a shadow changes, between the merge-base and the shadow's tip — its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the shadow id and a path of the comparison's outsideSpecFiles or planFiles; refuses before reading the content, never with an empty result; no budget, no truncation.",
-    scope: 'project',
+      "The diff of one file outside the roots of the repository's projects, or of one plan file, that a shadow changes, between the merge-base and the shadow's tip — its status (added, modified, deleted, renamed with the source path), the hunks with context lines, or a binary-file mark, and the workspace project whose directory holds the path. Read-only, takes no lock and touches neither HEAD, the index nor the working tree. Addressed by the repository, the shadow id and a path of the comparison's outsideProjectFiles or planFiles; refuses before reading the content, never with an empty result; no budget, no truncation.",
+    scope: 'workspace',
     mediation: 'direct',
     opClass: 'read',
     inputSchema: {
+      repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
-      path: z.string().describe("The path of a file outside the specification or of a plan file, as in the comparison's outsideSpecFiles or planFiles."),
+      path: z.string().describe("The path of a file outside the roots of the repository's projects or of a plan file, as in the comparison's outsideProjectFiles or planFiles."),
     },
     errorCodes: ['SHADOW_NOT_FOUND', 'SHADOW_FILE_NOT_FOUND', 'GIT_UNAVAILABLE', 'VALIDATION'],
     sideEffects: ['none'],
@@ -3207,19 +3224,28 @@ export function registerCoreOperations(): void {
    * with a pending change on the master) and the other changes of other
    * projects (a page, an entity, the deletion of a plan other than the entry
    * plan) are refused. The row's summary names the plan files.
+   * 2.1.121 (record `zasieg: workspace`, `adresowanie`, `zachowanie`, M56
+   * `aae2vgem`, `rnwev4kg`): addressed by `repoRoot` and the shadow id, the
+   * route lies outside the project prefix; one merge ends with releases in
+   * every project of `releaseProjects` (or the Remote Run's project as a
+   * stand-in), one merge commit and one push. The gate admits any change in
+   * the roots of the repository's projects (no plan exemptions, no set E);
+   * `ACCEPT_OUTSIDE_PROJECTS` replaces `ACCEPT_OUTSIDE_SPEC`, and
+   * `ACCEPT_PROJECT_NOT_READY` / `ACCEPT_NO_RELEASE_PROJECT` are new.
    */
   const ACCEPT_SHADOW_UI_ONLY = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
   registerRow({
     name: 'accept_shadow',
     summary:
-      'Accept a shadow into the master: merge the previewed tip SHA and end with a new release in one step — every failure before the release transaction commits rolls the repository and the version log back. The push of the merge commit follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance. A Run\'s shadow may carry, without a refusal, the record directories of its Run and of its ancestors, its entry plan changed in its body, its title or the flag of execution of its entry plan set to applied, and added or modified plan files in the plans roots of the Run\'s project and of the workspace projects lying in the Run\'s repository; the merge commit brings them in.',
-    scope: 'project',
+      'Accept a shadow with one merge of the previewed tip SHA that ends with new releases in every project whose release content it changes (or, with none, in the Remote Run\'s project) — one act on a human\'s command; every failure before the first release transaction commits rolls the repository and the version logs of all touched projects back. Any change in the roots of the repository\'s projects is admitted, plan and patch files of other projects included, and the record directories of the Run and of its ancestors; the merge commit brings them in. One merge commit carries the markers of all releases; its push follows outside the sequence: its result is reported in gitPush, and a failed push does not fail the acceptance.',
+    scope: 'workspace',
     mediation: 'direct',
     opClass: 'write',
     inputSchema: {
+      repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
-      name: z.string().describe('The name of the release accepting the shadow — non-empty, unique, not reserved.'),
-      description: z.string().describe('The description of the release — non-empty, at most 500 characters after trim.'),
+      name: z.string().describe('The name of the releases accepting the shadow — non-empty, unique in every release project, not reserved.'),
+      description: z.string().describe('The description of the releases — non-empty, at most 500 characters after trim.'),
       expectedTipSha: z.string().describe('The shadow tip SHA the preview was computed on — the SHA that is merged.'),
       expectedHeadSha: z.string().describe('The HEAD SHA the preview was computed on.'),
     },
@@ -3231,13 +3257,15 @@ export function registerCoreOperations(): void {
       'RELEASE_DESCRIPTION_TOO_LONG',
       'GIT_UNAVAILABLE',
       'SHADOW_NOT_FOUND',
-      'ACCEPT_SUPERSEDED',
+      'ACCEPT_BUSY',
       'ACCEPT_NO_BRANCH',
       'ACCEPT_TARGET_NOT_CURRENT',
-      'ACCEPT_BUSY',
+      'ACCEPT_SUPERSEDED',
+      'ACCEPT_PROJECT_NOT_READY',
+      'ACCEPT_NO_RELEASE_PROJECT',
       'ACCEPT_STALE',
       'ACCEPT_DIRTY',
-      'ACCEPT_OUTSIDE_SPEC',
+      'ACCEPT_OUTSIDE_PROJECTS',
       'ACCEPT_RELEASES_IN_SHADOW',
       'ACCEPT_CONFLICTS',
       'ACCEPT_FAILED',
@@ -3265,16 +3293,20 @@ export function registerCoreOperations(): void {
    * is not consulted. Not idempotent: a repeated call meets a shadow whose ref
    * is gone (`SHADOW_NOT_FOUND`). Irreversible from the catalog — no operation
    * restores a deleted ref. The `n/a` reasons are the record's `powody`, verbatim.
+   * 2.1.121 (`zasieg: workspace`, M56 `22u3o5bx`, `r1eeccsx`): addressed by
+   * `repoRoot` (in the body) and the shadow id, outside the project prefix;
+   * the reject set is read off the repository's one shadow list.
    */
   const REJECT_SHADOW_UI_ONLY = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
   registerRow({
     name: 'reject_shadow',
     summary:
       "Reject a shadow: delete the previewed shadow and the ancestors of its chain whose only end it is from the remote and locally, on a human's command — only the previewed (id, tip SHA) pairs, first on the upstream's remote in one atomic SHA-conditioned push, then locally in one transaction. A taken repository lock is a refusal, not a wait; an agent turn is no refusal; the Runs registry is not consulted. No release is created; no operation restores a deleted ref.",
-    scope: 'project',
+    scope: 'workspace',
     mediation: 'direct',
     opClass: 'write',
     inputSchema: {
+      repoRoot: z.string().describe('The absolute root of the repository holding the shadow — as the shadow list names it.'),
       ref: z.string().describe('The shadow id — the ref name without the refs/runs/ prefix, e.g. `<runId>/work`.'),
       expectedTipSha: z.string().describe('The tip SHA of the rejected shadow the preview was computed on.'),
       expectedRejectSet: z
@@ -3313,6 +3345,8 @@ export function registerCoreOperations(): void {
    * window where the workflow engine starts (`workflow-run-place`) — the brief
    * when the `Implement` action at a brief opens it. 2.1.116 (M55 `ffb3rhrs`, `7afo6tc0`): one shape of
    * the first order for every workflow on both channels — a Remote Run executes a workflow run only.
+   * 2.1.121 (M55 `ffb3rhrs`, `co15xdon`): no `inputProjectId` — the artifact lies in the Remote Run's
+   * project — and the start commit of the whole project precedes the push of the current branch.
    * Workspace scope (the Run's subject is the whole
    * workspace), agent-mediated (it costs a remote agent turn), effect `db` (the
    * Runs registry row), not idempotent (every call mints a new runId). The
@@ -3339,7 +3373,8 @@ export function registerCoreOperations(): void {
   /**
    * 2.1.64 — `get_run` (record `get-run`, M55 `veec5qxa`): the read of the
    * asynchronous pattern `run_remote` opens — the Run's concise state (never
-   * logs) and where its shadow `<runId>/work` stands per project. Owning core:
+   * logs) and where its shadow `<runId>/work` stands (2.1.121: on the
+   * repository's one shadow list, reviewed on the workspace Shadows screen). Owning core:
    * `getRun` (`src/server/runs/run-read.ts`), rendered only in `internal` by
    * `run-tools.get_run`. Workspace scope, direct mediation, idempotent. The
    * `n/a` reasons are the record's `powody`, verbatim.

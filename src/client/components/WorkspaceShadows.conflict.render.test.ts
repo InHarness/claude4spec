@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.98 (M56 L5 mom65nly, ui-view `releases-list` → Shadows) — the conflict
- * preview of the Shadows tab: in `shadow-only` mode each entry of the conflict
+ * 2.1.98 (M56 L5 mom65nly; 2.1.121: ui-view `workspace-shadows`) — the
+ * conflict preview of the shadow screen: in `shadow-only` mode each entry of the conflict
  * list expands into a preview from `GET /api/shadow-conflict`, loaded on the
  * first expansion — the hunks as three sides master / base / shadow with the
  * first line number of each side and the context lines; an entry without
  * hunks shows its kind's label; an entity file's header shows `<type>/<slug>`;
  * a spinner while loading, the error message after a failure. The cache key
- * `['shadow-conflict', <ref>, <path>, <tipSha>, <headSha>]` takes its SHAs from
+ * `['shadow-conflict', <repoRoot>, <ref>, <path>, <tipSha>, <headSha>]` takes its SHAs from
  * the current comparison; `git:status-changed` refreshes only the list (new
  * SHAs → a new key, a path that left the conflicts leaves the list); accepting
  * or rejecting the shadow removes `['shadow-conflict']` from the cache.
@@ -61,7 +61,7 @@ vi.mock('../entities/index.js', () => ({
 }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 
-import { ReleasesPage } from './ReleasesPage.js';
+import { WorkspaceShadowsPage } from './shadows/WorkspaceShadowsPage.js';
 import { handleGitStatusChanged } from '../lib/git-ws.js';
 import { SHADOW_CONFLICT_KEY, shadowConflictKey, shadowDiffInvalidationFor } from '../lib/release-diff-invalidation.js';
 import { useAcceptShadow, useRejectShadow } from '../hooks/useReleases.js';
@@ -74,6 +74,7 @@ const HEAD = 'ccccccc3333333333333333333333333333333';
 const HEAD2 = 'eeeeeee5555555555555555555555555555555';
 const PAGE = 'pages/a.md';
 const ENTITY_FILE = 'entities/endpoint/get-x.json';
+const REPO = '/repo';
 
 function shadowDiff(over: Record<string, unknown> = {}) {
   return {
@@ -84,12 +85,12 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     masterAhead: 1,
     conflicts: [PAGE, ENTITY_FILE],
     mergePreview: true,
-    outsideSpecFiles: [],
+    outsideProjectFiles: [],
+    releaseProjects: [{ projectId: 'app-spec', projectName: 'App spec' }],
+    planFiles: [],
     touchesReleases: false,
     commits: [{ sha: TIP, subject: 'Spec run', body: '' }],
-    entities: [],
-    pages: [],
-    before: {},
+    projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', entities: [], pages: [], before: {} }],
     ...over,
   };
 }
@@ -123,7 +124,13 @@ let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
 
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
+/** The request path, without the project prefix and (2.1.121) without the trailing `repoRoot` of the shadow routes. */
+const normalize = (url: unknown) =>
+  String(url)
+    .replace(/^\/api\/projects\/[^/]+/, '/api')
+    .replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1')
+    .replace(/&repoRoot=[^&]*$/, '');
+const paths = () => fetchMock.mock.calls.map(([url]) => normalize(url));
 const conflictRequests = () => paths().filter((p) => p.startsWith('/api/shadow-conflict'));
 const diffRequests = () => paths().filter((p) => p.startsWith('/api/shadow-diff'));
 const conflictUrl = (path: string) =>
@@ -144,7 +151,11 @@ async function flush() {
 async function mount() {
   await act(async () => {
     root.render(
-      createElement(QueryClientProvider, { client: qc }, createElement(ReleasesPage, { tab: 'shadow', shadowRef: SHADOW })),
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(WorkspaceShadowsPage, { requestedRef: SHADOW, requestedRepoRoot: REPO }),
+      ),
     );
   });
   await flush();
@@ -181,7 +192,7 @@ beforeEach(() => {
     },
   };
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
+    const path = normalize(url);
     if (path === '/api/releases') return json({ releases: [] });
     if (path === '/api/git/status') {
       return json({ detected: true, rootPath: '/repo', remoteUrl: null, branch: 'main', isDirty: false, ahead: null, behind: null, lastFetchedAt: null });
@@ -203,7 +214,7 @@ beforeEach(() => {
       return json({ outcome: 'deleted', rejected: [SHADOW], remote: null });
     }
     if (path === '/api/shadow-accept') {
-      return json({ name: '2.0.0', gitSync: null, gitPush: null });
+      return json({ releases: [{ projectId: 'p', projectName: 'P', release: { name: '2.0.0' } }], gitSync: null, gitPush: null });
     }
     return json({});
   });
@@ -221,7 +232,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('/releases Shadows tab — conflict preview (M56 mom65nly, 2.1.98)', () => {
+describe('/workspace/shadows — conflict preview (M56 mom65nly, 2.1.98)', () => {
   it('[ac:ac-rozwiniecie-pozycji-listy-konfliktow] expanding an entry of the conflict list shows the conflict hunks — three sides master / base / shadow, each with its first line number and the context lines, loaded on the first expansion', async () => {
     await mount();
 
@@ -231,8 +242,9 @@ describe('/releases Shadows tab — conflict preview (M56 mom65nly, 2.1.98)', ()
     expect(entry(PAGE)!.querySelector('[data-shadow-conflict-preview]')).toBeNull();
 
     await expand(PAGE);
-    // Only the expanded entry is read; ref and path travel percent-encoded in the query.
+    // Only the expanded entry is read; ref, path and (2.1.121) repoRoot travel percent-encoded in the query.
     expect(conflictRequests()).toEqual([conflictUrl(PAGE)]);
+    expect(fetchMock.mock.calls.map(([u]) => String(u))).toContain(`${conflictUrl(PAGE)}&repoRoot=${encodeURIComponent(REPO)}`);
 
     const hunks = entry(PAGE)!.querySelectorAll<HTMLElement>('[data-shadow-conflict-hunk]');
     expect(hunks).toHaveLength(1);
@@ -356,11 +368,11 @@ describe('/releases Shadows tab — conflict preview (M56 mom65nly, 2.1.98)', ()
     expect(entry(PAGE)!.querySelectorAll('[data-shadow-conflict-hunk]')).toHaveLength(1);
   });
 
-  it('[entity:releases-list] master moved between the list and the expansion: the cache key carries the comparison\'s SHAs; `git:status-changed` refreshes the list only, new SHAs give a new key, a path that left the conflicts leaves the list', async () => {
+  it('[entity:workspace-shadows] master moved between the list and the expansion: the cache key carries the comparison\'s SHAs; `git:status-changed` refreshes the list only, new SHAs give a new key, a path that left the conflicts leaves the list', async () => {
     await mount();
     await expand(PAGE);
     expect(conflictRequests()).toEqual([conflictUrl(PAGE)]);
-    expect(qc.getQueryData(shadowConflictKey(SHADOW, PAGE, TIP, HEAD))).toBeDefined();
+    expect(qc.getQueryData(shadowConflictKey(REPO, SHADOW, PAGE, TIP, HEAD))).toBeDefined();
 
     // The same SHAs: the event refreshes the comparison, not the expanded preview.
     const diffsBefore = diffRequests().length;
@@ -373,7 +385,7 @@ describe('/releases Shadows tab — conflict preview (M56 mom65nly, 2.1.98)', ()
     conflicts[PAGE] = { status: 200, body: contentConflict(PAGE, { head: { sha: HEAD2 } }) };
     await gitStatusChanged();
     expect(conflictRequests()).toEqual([conflictUrl(PAGE), conflictUrl(PAGE)]);
-    expect(qc.getQueryData(shadowConflictKey(SHADOW, PAGE, TIP, HEAD2))).toBeDefined();
+    expect(qc.getQueryData(shadowConflictKey(REPO, SHADOW, PAGE, TIP, HEAD2))).toBeDefined();
     expect(entry(PAGE)!.querySelector('[data-shadow-conflict-hunk]')).not.toBeNull();
     expect(entry(ENTITY_FILE)).toBeNull();
   });
@@ -381,8 +393,8 @@ describe('/releases Shadows tab — conflict preview (M56 mom65nly, 2.1.98)', ()
 
 describe('accept / reject drop the conflict previews from the cache (M56 mom65nly, 2.1.98)', () => {
   function seed() {
-    qc.setQueryData(shadowConflictKey(SHADOW, PAGE, TIP, HEAD), contentConflict(PAGE));
-    qc.setQueryData(shadowConflictKey(SHADOW, ENTITY_FILE, TIP, HEAD), contentConflict(ENTITY_FILE));
+    qc.setQueryData(shadowConflictKey(REPO, SHADOW, PAGE, TIP, HEAD), contentConflict(PAGE));
+    qc.setQueryData(shadowConflictKey(REPO, SHADOW, ENTITY_FILE, TIP, HEAD), contentConflict(ENTITY_FILE));
   }
   const cached = () => qc.getQueryCache().findAll({ queryKey: [...SHADOW_CONFLICT_KEY] }).length;
 
@@ -401,22 +413,22 @@ describe('accept / reject drop the conflict previews from the cache (M56 mom65nl
     await flush();
   }
 
-  it('[entity:releases-list] a successful acceptance removes `[\'shadow-conflict\']` from the cache', async () => {
+  it('[entity:workspace-shadows] a successful acceptance removes `[\'shadow-conflict\']` from the cache', async () => {
     seed();
     expect(cached()).toBe(2);
     await run(
       () => useAcceptShadow({ onSuccess: () => {}, onError: () => {} }),
-      { ref: SHADOW, name: '2.0.0', description: 'd', expectedTipSha: TIP, expectedHeadSha: HEAD },
+      { repoRoot: '/repo', ref: SHADOW, name: '2.0.0', description: 'd', expectedTipSha: TIP, expectedHeadSha: HEAD },
     );
     expect(cached()).toBe(0);
   });
 
-  it('[entity:releases-list] every 200 answer of the rejection removes `[\'shadow-conflict\']` from the cache', async () => {
+  it('[entity:workspace-shadows] every 200 answer of the rejection removes `[\'shadow-conflict\']` from the cache', async () => {
     seed();
     expect(cached()).toBe(2);
     await run(
       () => useRejectShadow({ onSuccess: () => {}, onError: () => {} }),
-      { ref: SHADOW, expectedTipSha: TIP, expectedRejectSet: [{ id: SHADOW, tipSha: TIP }] },
+      { repoRoot: REPO, ref: SHADOW, expectedTipSha: TIP, expectedRejectSet: [{ id: SHADOW, tipSha: TIP }] },
     );
     expect(cached()).toBe(0);
   });

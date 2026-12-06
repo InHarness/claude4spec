@@ -13,15 +13,15 @@
  * project is the project of the route's prefix, so it is not a field. A field
  * outside {@link REMOTE_RUN_REQUEST_FIELDS} — `prompt`, `planPath`, `agent`,
  * `fromRunId` and `instruction` included — is refused with `INVALID_ARGS`, as is
- * an artifact path containing `{{resultFile}}`.
+ * an artifact path containing `{{resultFile}}`. 2.1.121: `inputProjectId` is no
+ * field any more (the artifact lies in the Remote Run's project) and is refused
+ * the same way.
  */
 export interface RemoteRunRequest {
   /** The workflow's name from the workflow registry. */
   workflow: string;
   /** The workflow's input artifact as its `Wejście` declaration names it, e.g. a plan's file name. */
   artifact: string;
-  /** `id` of the artifact's project from `workspace.json`, when the `Wejście` declaration requires it. */
-  inputProjectId?: string;
   /** Local id of the runner host chosen in the window; the window always names it. */
   host: string;
   /** The Remote Run's time limit in minutes; omitted, the host's default. */
@@ -31,7 +31,7 @@ export interface RemoteRunRequest {
 }
 
 /** The fields `RemoteRunRequest` admits — anything else is `INVALID_ARGS`. */
-export const REMOTE_RUN_REQUEST_FIELDS = ['workflow', 'artifact', 'inputProjectId', 'host', 'timeoutMinutes', 'new'] as const;
+export const REMOTE_RUN_REQUEST_FIELDS = ['workflow', 'artifact', 'host', 'timeoutMinutes', 'new'] as const;
 
 /** The version of the {@link RemoteRunTask} shape this master writes. */
 export const REMOTE_RUN_TASK_VERSION = 1;

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.110 (M56 L5 mom65nly, `zafy2bde`; ui-view `releases-list` → Shadows) —
- * the plan groups of the Shadows tab: after the render of the delta, one group
- * per root of the set E touched by `planFiles` — „Plans (N)” for the Run's
- * (the current) project, „Plans · {project name} (N)” for another project. A
+ * 2.1.110 (M56 L5 mom65nly, `zafy2bde`; 2.1.121: ui-view `workspace-shadows`) —
+ * the plan groups of the shadow screen: one group „Plans · {project name} (N)”
+ * per root of kind `plans` touched by `planFiles`, standing by the group of
+ * its project (the screen has no own project). A
  * card carries the plan's title, its path and `added` / `modified`; the entry
  * plan (2.1.113 `entryPlan`, also changed in its body or `title`) is a
  * `modified` card with „entry plan”, completed with „applied: false → true”
@@ -14,17 +14,12 @@
  *
  * The screen, its hooks and the real components are rendered; only the
  * network (`fetch`), the router's `Link`, the config, the entity registry and
- * the briefs list are stubbed. The page is opened in the project `app`.
+ * the briefs list are stubbed. The screen is a workspace route: no project.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-
-// `PROJECT_ID` is read at module load: the page is opened in the project `app`.
-vi.hoisted(() => {
-  (window as unknown as { __C4S_PROJECT__?: { id: string } }).__C4S_PROJECT__ = { id: 'app' };
-});
 
 vi.mock('../hooks/useConfig.js', () => ({
   useConfig: () => ({ data: {} }),
@@ -66,7 +61,7 @@ vi.mock('../entities/index.js', () => ({
 }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 
-import { ReleasesPage } from './ReleasesPage.js';
+import { WorkspaceShadowsPage, SHADOW_NO_CHANGES_MESSAGE } from './shadows/WorkspaceShadowsPage.js';
 import { entryPlanNote, groupPlanFiles } from './release/ShadowPlanFileGroups.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,6 +72,7 @@ const HEAD = 'ccccccc3333333333333333333333333333333';
 const OWN_NEW = '.claude4spec/plans/new-plan.md';
 const ENTRY = '.claude4spec/plans/entry.md';
 const OTHER_PLAN = 'other/.claude4spec/plans/foreign.md';
+const REPO = '/repo';
 
 const PLAN_FILES = [
   { projectId: 'app', rootId: 'plans', path: ENTRY, title: 'Entry plan', status: 'modified', entryPlan: true, entryPlanFlag: true },
@@ -94,12 +90,15 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     conflicts: [],
     mergePreview: true,
     planFiles: PLAN_FILES,
-    outsideSpecFiles: [],
+    outsideProjectFiles: [],
+    releaseProjects: [{ projectId: 'app', projectName: 'App', noContentChanges: true }],
     touchesReleases: false,
     commits: [{ sha: TIP, subject: 'Run', body: '' }],
-    entities: [],
-    pages: [],
-    before: {},
+    // Projects changed only in their plans: spec groups with empty lists.
+    projects: [
+      { projectId: 'app', projectName: 'App', kind: 'spec', entities: [], pages: [], before: {} },
+      { projectId: 'other', projectName: 'Other project', kind: 'spec', entities: [], pages: [], before: {} },
+    ],
     ...over,
   };
 }
@@ -133,7 +132,13 @@ let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
 
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
+/** The request path, without the project prefix and (2.1.121) without the trailing `repoRoot` of the shadow routes. */
+const normalize = (url: unknown) =>
+  String(url)
+    .replace(/^\/api\/projects\/[^/]+/, '/api')
+    .replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1')
+    .replace(/&repoRoot=[^&]*$/, '');
+const paths = () => fetchMock.mock.calls.map(([url]) => normalize(url));
 const fileRequests = () => paths().filter((p) => p.startsWith('/api/shadow-file-diff'));
 const fileUrl = (path: string) => `/api/shadow-file-diff?ref=${encodeURIComponent(SHADOW)}&path=${encodeURIComponent(path)}`;
 
@@ -152,7 +157,11 @@ async function flush() {
 async function mount() {
   await act(async () => {
     root.render(
-      createElement(QueryClientProvider, { client: qc }, createElement(ReleasesPage, { tab: 'shadow', shadowRef: SHADOW })),
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(WorkspaceShadowsPage, { requestedRef: SHADOW, requestedRepoRoot: REPO }),
+      ),
     );
   });
   await flush();
@@ -177,7 +186,7 @@ beforeEach(() => {
     [OTHER_PLAN]: { status: 200, body: fileDiff(OTHER_PLAN, { projectId: 'other', projectName: 'Other project' }) },
   };
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
+    const path = normalize(url);
     if (path === '/api/workspace') {
       return json({
         projects: [
@@ -219,11 +228,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('/releases Shadows tab — the plan groups of `planFiles` (M56 mom65nly, 2.1.110)', () => {
-  it('[ac:ac-zakladka-shadows-pokazuje-plan-innego] the Shadows tab shows a plan of another project in the group „Plans · {project name}”', async () => {
+describe('/workspace/shadows — the plan groups of `planFiles` (M56 mom65nly, 2.1.110)', () => {
+  it('[ac:ac-zakladka-shadows-pokazuje-plan-innego] [entity:workspace-shadows] the screen shows a plan of another project in the group „Plans · {project name}”, by that project\'s group', async () => {
     await mount();
     const gs = groups();
-    expect(gs.map(heading)).toEqual(['Plans (2)', 'Plans · Other project (1)']);
+    expect(gs.map(heading)).toEqual(['Plans · App (2)', 'Plans · Other project (1)']);
+    // Each plan group stands in the group of its project.
+    expect(gs[0]!.closest('[data-shadow-project]')!.getAttribute('data-shadow-project')).toBe('app');
+    expect(gs[1]!.closest('[data-shadow-project]')!.getAttribute('data-shadow-project')).toBe('other');
     const other = gs[1]!;
     expect(other.getAttribute('data-shadow-plan-group')).toBe('other/plans');
     const c = other.querySelector<HTMLElement>(`[data-shadow-plan-file="${OTHER_PLAN}"]`)!;
@@ -235,10 +247,10 @@ describe('/releases Shadows tab — the plan groups of `planFiles` (M56 mom65nly
     expect(gs[0]!.querySelector(`[data-shadow-plan-file="${OTHER_PLAN}"]`)).toBeNull();
   });
 
-  it('[ac:ac-zakladka-shadows-pokazuje-zmiane-flag] the Shadows tab shows the change of the entry plan\'s flag as an item of the group „Plans”', async () => {
+  it('[ac:ac-zakladka-shadows-pokazuje-zmiane-flag] [entity:workspace-shadows] the screen shows the change of the entry plan\'s flag as an item of the group „Plans · {project name}”', async () => {
     await mount();
     const own = groups()[0]!;
-    expect(heading(own)).toBe('Plans (2)');
+    expect(heading(own)).toBe('Plans · App (2)');
     const flag = own.querySelector<HTMLElement>(`[data-shadow-plan-file="${ENTRY}"]`)!;
     expect(flag).not.toBeNull();
     expect(flag.hasAttribute('data-shadow-plan-entry-flag')).toBe(true);
@@ -259,28 +271,28 @@ describe('/releases Shadows tab — the plan groups of `planFiles` (M56 mom65nly
     });
     await mount();
     const own = groups()[0]!;
-    expect(heading(own)).toBe('Plans (1)');
+    expect(heading(own)).toBe('Plans · App (1)');
     const entry = own.querySelector<HTMLElement>(`[data-shadow-plan-file="${ENTRY}"]`)!;
     expect(entry.hasAttribute('data-shadow-plan-entry')).toBe(true);
     expect(entry.hasAttribute('data-shadow-plan-entry-flag')).toBe(false);
     expect(entry.querySelector('[data-shadow-plan-title]')!.textContent).toBe('Entry plan renamed');
     expect(entry.querySelector('[data-shadow-plan-status]')!.textContent).toBe('modified');
     expect(entry.querySelector('[data-shadow-plan-entry-note]')!.textContent).toBe('entry plan');
-    // No outside-spec banner and Accept stays active.
-    expect(host.querySelector('[data-shadow-banner="outside-spec"]')).toBeNull();
+    // No outside-projects banner and Accept stays active.
+    expect(host.querySelector('[data-shadow-banner="outside-projects"]')).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('[data-shadow-accept]')!.disabled).toBe(false);
   });
 
-  it('[section:mom65nly] the groups stand after the render of the delta, also in the `shadow-no-changes` state', async () => {
+  it('[section:mom65nly] [entity:workspace-shadows] the plan groups stand also in the `shadow-no-changes` state, after its message; Accept stays active', async () => {
     await mount();
-    expect(host.textContent).toContain('Accepting this shadow would change nothing in the specification.');
-    const delta = host.querySelector('[data-shadow-delta]')!;
+    const noChanges = host.querySelector('[data-shadow-state="no-changes"]')!;
+    expect(noChanges.textContent).toBe(SHADOW_NO_CHANGES_MESSAGE);
+    expect(SHADOW_NO_CHANGES_MESSAGE).toBe('Accepting this shadow would change nothing in the release content of any project.');
     const groupsEl = host.querySelector('[data-shadow-plan-groups]')!;
     expect(groupsEl).not.toBeNull();
-    // After the delta in document order.
-    expect(delta.compareDocumentPosition(groupsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // No outside-spec banner: plan files are not outside the specification; Accept stays active.
-    expect(host.querySelector('[data-shadow-banner="outside-spec"]')).toBeNull();
+    expect(noChanges.compareDocumentPosition(groupsEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // No outside-projects banner: plan files lie in a project's root; Accept stays active.
+    expect(host.querySelector('[data-shadow-banner="outside-projects"]')).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('[data-shadow-accept]')!.disabled).toBe(false);
   });
 
@@ -343,18 +355,18 @@ describe('entryPlanNote', () => {
 });
 
 describe('groupPlanFiles', () => {
-  it('[section:zafy2bde] groups by (projectId, rootId), the own project first, items in the order of `planFiles`', () => {
+  it('[section:zafy2bde] groups by (projectId, rootId) in the order of `planFiles`, items in the order of `planFiles`', () => {
     const items = [
       { projectId: 'b', rootId: 'plans', path: 'b/p/1.md', title: '1', status: 'added' as const },
       { projectId: 'app', rootId: 'plans', path: 'p/2.md', title: '2', status: 'modified' as const },
       { projectId: 'b', rootId: 'plans', path: 'b/p/3.md', title: '3', status: 'added' as const },
       { projectId: 'c', rootId: 'plans', path: 'c/p/4.md', title: '4', status: 'added' as const },
     ];
-    const gs = groupPlanFiles(items, 'app');
-    expect(gs.map((g) => [g.projectId, g.own, g.items.map((i) => i.title)])).toEqual([
-      ['app', true, ['2']],
-      ['b', false, ['1', '3']],
-      ['c', false, ['4']],
+    const gs = groupPlanFiles(items);
+    expect(gs.map((g) => [g.projectId, g.items.map((i) => i.title)])).toEqual([
+      ['b', ['1', '3']],
+      ['app', ['2']],
+      ['c', ['4']],
     ]);
   });
 });

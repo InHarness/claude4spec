@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { ShadowDiffResponse } from '../../../shared/entities.js';
-import { PROJECT_ID } from '../../lib/api-core.js';
 import { useShadowFileDiff } from '../../hooks/useReleases.js';
 import { useWorkspace } from '../../hooks/useWorkspace.js';
+import { useShadowRepoRoot } from '../shadows/shadow-repo-context.js';
 import { FilePreviewBody } from './ShadowFileDiffEntry.js';
 
 type PlanFile = ShadowDiffResponse['planFiles'][number];
@@ -29,42 +29,34 @@ export function entryPlanNote(item: Pick<PlanFile, 'entryPlan' | 'entryPlanFlag'
 export interface PlanFileGroup {
   projectId: string;
   rootId: string;
-  /** The project of the Run (the current project): „Plans (N)”. */
-  own: boolean;
   items: PlanFile[];
 }
 
 /**
  * 2.1.110 (M56 L5 mom65nly, `zafy2bde`) — the plan files of the comparison
- * grouped by their root of the set E: one group per (`projectId`, `rootId`),
- * the groups of the own project first, then those of every other project in
- * the order of `planFiles` (sorted by path). Items keep the order of
- * `planFiles`.
- *
- * ASSUMPTION:dev-1103 — „the Run's project” of the spec is the current
- * project: the comparison carries no Run project id, and the shadow tab is
- * read in the project whose repository holds the shadow (the entry plan's
- * flag item is always of the current project, `scope.projectId`).
+ * grouped by the root of kind `plans` holding them: one group per
+ * (`projectId`, `rootId`), in the order of `planFiles` (sorted by path).
+ * Items keep the order of `planFiles`. 2.1.121 (ui-view `workspace-shadows`):
+ * the screen has no own project — every group is named by its project and
+ * stands by that project's group.
  */
-export function groupPlanFiles(planFiles: readonly PlanFile[], ownProjectId: string): PlanFileGroup[] {
+export function groupPlanFiles(planFiles: readonly PlanFile[]): PlanFileGroup[] {
   const groups = new Map<string, PlanFileGroup>();
   for (const item of planFiles) {
     const key = `${item.projectId}\u0000${item.rootId}`;
     let group = groups.get(key);
     if (!group) {
-      group = { projectId: item.projectId, rootId: item.rootId, own: item.projectId === ownProjectId, items: [] };
+      group = { projectId: item.projectId, rootId: item.rootId, items: [] };
       groups.set(key, group);
     }
     group.items.push(item);
   }
-  const all = [...groups.values()];
-  return [...all.filter((g) => g.own), ...all.filter((g) => !g.own)];
+  return [...groups.values()];
 }
 
-/** The heading of a group: „Plans (N)” for the own project, „Plans · {project name} (N)” for another one. */
+/** The heading of a group: „Plans · {project name} (N)”. */
 export function planGroupLabel(group: PlanFileGroup, projectName: string): string {
-  const n = group.items.length;
-  return group.own ? `Plans (${n})` : `Plans · ${projectName} (${n})`;
+  return `Plans · ${projectName} (${group.items.length})`;
 }
 
 /**
@@ -78,15 +70,19 @@ export function planGroupLabel(group: PlanFileGroup, projectName: string): strin
  * preview (`GET /api/shadow-file-diff`), loaded on the first expansion, with
  * the spinner and the error message of an outside-spec banner entry.
  */
-export function ShadowPlanFileGroups({ diff }: { diff: ShadowDiffResponse }) {
-  const planFiles = diff.planFiles ?? [];
-  // Only an other project's group needs a name: the workspace listing is read only then.
-  const needsNames = planFiles.some((p) => p.projectId !== PROJECT_ID);
+export function ShadowPlanFileGroups({ diff, projectId }: { diff: ShadowDiffResponse; projectId?: string }) {
+  // 2.1.121: with `projectId`, only the groups of that project (they stand by its delta group).
+  const planFiles = (diff.planFiles ?? []).filter((p) => projectId === undefined || p.projectId === projectId);
+  // A name the comparison does not carry is read off the workspace listing.
+  const known = new Map<string, string>([
+    ...(diff.releaseProjects ?? []).map((p) => [p.projectId, p.projectName] as const),
+    ...(diff.projects ?? []).map((p) => [p.projectId, p.projectName] as const),
+  ]);
+  const needsNames = planFiles.some((p) => !known.has(p.projectId));
   const { data: workspace } = useWorkspace({ enabled: needsNames });
   if (planFiles.length === 0) return null;
-  const groups = groupPlanFiles(planFiles, PROJECT_ID);
-  const nameOf = (projectId: string) =>
-    workspace?.projects?.find((p) => p.id === projectId)?.name ?? projectId;
+  const groups = groupPlanFiles(planFiles);
+  const nameOf = (id: string) => known.get(id) ?? workspace?.projects?.find((p) => p.id === id)?.name ?? id;
 
   return (
     <div className="space-y-6" data-shadow-plan-groups>
@@ -94,7 +90,6 @@ export function ShadowPlanFileGroups({ diff }: { diff: ShadowDiffResponse }) {
         <section
           key={`${group.projectId}/${group.rootId}`}
           data-shadow-plan-group={`${group.projectId}/${group.rootId}`}
-          data-shadow-plan-group-own={group.own ? '' : undefined}
         >
           <h3
             className="text-[11px] uppercase tracking-wider font-mono font-semibold mb-2"
@@ -117,7 +112,8 @@ export function ShadowPlanFileGroups({ diff }: { diff: ShadowDiffResponse }) {
 function ShadowPlanFileCard({ diff, item }: { diff: ShadowDiffResponse; item: PlanFile }) {
   const [expanded, setExpanded] = useState(false);
   const [requested, setRequested] = useState(false);
-  const { data, error, isLoading, isFetching, refetch } = useShadowFileDiff(diff, item.path, requested);
+  const repoRoot = useShadowRepoRoot();
+  const { data, error, isLoading, isFetching, refetch } = useShadowFileDiff(repoRoot, diff, item.path, requested);
 
   function toggle() {
     // Expanding again after a failed load retries it (the query has `retry: false`).

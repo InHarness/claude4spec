@@ -22,6 +22,7 @@ import type {
   ShadowFileDiffResponse,
   ShadowDiffResponse,
   ShadowRejectResponse,
+  ShadowAcceptResponse,
   ReleaseDetail,
   SpecSnapshot,
   SpecSnapshotEntityRow,
@@ -74,6 +75,8 @@ import {
   shadowAdmittedByPlans,
   type ShadowDiffScope,
   type ShadowPlanRoot,
+  type ShadowScopeProject,
+  type ShadowScopeRoot,
 } from './release-shadow-diff.js';
 import { computeShadowConflict, requireConflictPath } from './release-shadow-conflict.js';
 import { computeShadowFileDiff, requireOutsideSpecPath } from './release-shadow-file-diff.js';
@@ -82,10 +85,9 @@ import {
   AcceptedReleaseCommittedError,
   AcceptedReleasesPartialError,
   parseShadowAcceptRequest,
-  type AcceptedShadowGitResults,
   type AcceptReleaseVariant,
   type AcceptShadowEntities,
-  type AcceptShadowPeer,
+  type AcceptShadowProject,
   type AcceptShadowRuntime,
   type ShadowEntityVersion,
 } from './release-accept-shadow.js';
@@ -1006,9 +1008,9 @@ export class ReleaseService {
     this.workspaceProjects = read;
   }
   /**
-   * 2.1.106 (M56 `88o6tt2w`): the id of this service's project — the entry
-   * plan's flag is exempted from `outsideSpecFiles` only for a plan of the
-   * current project. Unwired: `null`, no exemption.
+   * 2.1.106: the id of this service's project — 2.1.121 (M56 `jssreefn`): its
+   * id as one project of the repository in a shadow comparison (the entry
+   * plan exemption is gone). Unwired: `null`.
    */
   private projectId: string | null = null;
   setProjectId(projectId: string | null): void {
@@ -1019,8 +1021,9 @@ export class ReleaseService {
    * their directories (the project records of the workspace description) and
    * display names, read per call — the project a previewed file outside the
    * specification lies in. Unwired: none.
-   * 2.1.110 (M56 `vtilrlp4`): with the project's type — the candidates of
-   * the set E (a missing `projectType` reads as a spec project).
+   * 2.1.110: with the project's type (a missing `projectType` reads as a
+   * spec project) — 2.1.121: the set E is gone; the type keeps a Codebase
+   * project out of the plans roots of the shadow list's plan admission.
    */
   private workspaceProjectDirs: () => ReadonlyArray<WorkspaceProjectDir> = () => [];
   setWorkspaceProjectDirs(read: () => ReadonlyArray<WorkspaceProjectDir>): void {
@@ -1041,24 +1044,53 @@ export class ReleaseService {
   }
 
   /**
-   * 2.1.121: this project as a peer of ANOTHER project's acceptance — `null`
-   * when it cannot take part (no project id, no release store, no runtime or
-   * entity store wired).
+   * 2.1.121 (M56 `aae2vgem`): announces a release this service's project got
+   * from a shadow acceptance run by any project of the repository
+   * (`release:created` in that project's room) — wired by the project context.
+   * Unwired: nothing is announced.
    */
-  private acceptPeer(): AcceptShadowPeer | null {
+  private releaseAnnouncer: ((release: ReleaseDetail) => void) | null = null;
+  setReleaseAnnouncer(announce: (release: ReleaseDetail) => void): void {
+    this.releaseAnnouncer = announce;
+  }
+
+  /** The id this project carries in a shadow comparison and acceptance (the set R). */
+  private shadowProjectId(): string {
+    return this.projectId ?? nodePath.basename(this.cwd);
+  }
+
+  /**
+   * 2.1.121 (M56 `mghvzn0w`, `qi04ao7g`): this project as one project the
+   * acceptance drives — `null` when it cannot take part (no release store, no
+   * runtime or entity store wired).
+   */
+  private acceptProject(): AcceptShadowProject | null {
     const runtime = this.acceptRuntime;
     const entityStore = this.entityStore;
-    if (this.projectId === null || !this.releaseStore || !runtime || !entityStore) return null;
-    const releasesDir = realpathOrSelf(this.releaseStore.root);
-    const releaseDirs = this.resolveGitDiffScope({ includeFiles: true }).pathspecs.filter((d) => d !== releasesDir);
+    if (!this.releaseStore || !runtime || !entityStore) return null;
+    const gitService = this.gitService;
     return {
-      projectId: this.projectId,
+      projectId: this.shadowProjectId(),
       db: this.db,
-      releaseDirs,
-      releasesDir,
       runtime,
       entities: this.acceptEntities(entityStore),
+      agentTurnActive: () => gitService?.agentTurnActive() ?? false,
     };
+  }
+
+  /**
+   * `createRelease`'s validation of the name and the description that needs
+   * no database — trimmed name non-empty and not reserved, description
+   * non-empty and of at most {@link MAX_RELEASE_DESCRIPTION_LENGTH} code
+   * points. Returns both trimmed.
+   */
+  validateReleaseFormat(rawName: string, rawDescription: string): { name: string; description: string } {
+    const name = (rawName ?? '').trim();
+    const description = (rawDescription ?? '').trim();
+    if (!name) throw new DomainError('VALIDATION', 'release name is required');
+    if (isReservedReleaseName(name)) throw new DomainError('RELEASE_NAME_RESERVED', `release name '${name}' is reserved`);
+    assertReleaseDescription(description);
+    return { name, description };
   }
 
   /** The entity side of the acceptance's capture over this project's index (M29). */
@@ -1092,86 +1124,106 @@ export class ReleaseService {
 
   /**
    * 2.1.47 (M17 `aae2vgem`, spec-operation `accept-shadow`): accept the shadow
-   * `body.ref` as a new release — `acceptShadow` in `release-accept-shadow.ts`
-   * over the M28 primitives, the M40 runtime and the acceptance variant of
-   * `createRelease`. The sequence resolves to the release with `gitSync` and
-   * `gitPush: null`; 2.1.91 (M17 g4rsukyw): the push of the merge commit then
-   * runs here, after it and outside the release mutex, and fills `gitPush`.
-   * `onAccepted` runs once the release exists and before the push — the
-   * channel announces the release there (`release:created`), so a slow remote
-   * never delays other tabs learning about it, as `POST /api/releases` does.
+   * `body.ref` — `acceptShadow` in `release-accept-shadow.ts` over the M28
+   * primitives, the M40 runtimes and the multi-project acceptance variant.
+   * 2.1.121 (M56 `aae2vgem`, `nk344dz5`): this service runs the operation for
+   * its REPOSITORY (the process-level route picks a built project lying in
+   * `repoRoot`); the releases land in every project of `releaseProjects`, the
+   * projects driven are the built projects of the repository
+   * (`setRepoReleaseServices`). The sequence resolves to the releases with
+   * `gitSync` and `gitPush: null`; 2.1.91 (M17 g4rsukyw): the ONE push of the
+   * merge commit then runs here, after it and outside the release mutexes,
+   * and fills `gitPush`. Every release is announced in its project's room
+   * (`release:created`) once it exists and before the push, so a slow remote
+   * never delays other tabs learning about it; `onAccepted` runs there too.
    */
   async acceptShadow(
     body: unknown,
-    onAccepted?: (release: ReleaseDetail & AcceptedShadowGitResults) => void,
-  ): Promise<ReleaseDetail & AcceptedShadowGitResults> {
+    onAccepted?: (accepted: ShadowAcceptResponse) => void,
+  ): Promise<ShadowAcceptResponse> {
     const gitService = this.gitService;
-    const entityStore = this.entityStore;
-    const runtime = this.acceptRuntime;
     if (!gitService) {
       // Refuse the body first, as the comparison does — then git.
       const request = parseShadowAcceptRequest(body);
-      this.validateReleaseInput(request.name, request.description);
+      this.validateReleaseFormat(request.name, request.description);
       throw gitUnavailable();
     }
-    if (!runtime || !entityStore) {
+    if (!this.acceptRuntime || !this.entityStore) {
       throw new Error('Accepting the shadow failed: the file-watch runtime is not wired (server misconfiguration).');
     }
-    // 2.1.121 (M17 `wh8x023p`): the other projects of the workspace that can take
-    // part, read once per call — the acceptance picks those the shadow touches.
-    const peerServices = new Map<string, ReleaseService>();
-    for (const service of this.repoReleaseServices()) {
-      if (service === this || service.projectId === null || service.projectId === this.projectId) continue;
-      if (nodePath.resolve(service.cwd) === nodePath.resolve(this.cwd)) continue;
-      peerServices.set(service.projectId, service);
+    // 2.1.121: the built projects of the repository, read once per call — the
+    // acceptance drives those the shadow touches and releases in `releaseProjects`.
+    const services = new Map<string, ReleaseService>();
+    for (const service of this.shadowRepoServices()) {
+      if (!services.has(service.shadowProjectId())) services.set(service.shadowProjectId(), service);
     }
-    const servicesOf = (peerIds: readonly string[]): ReleaseService[] =>
-      peerIds.map((id) => {
-        const service = peerServices.get(id);
+    const servicesOf = (projectIds: readonly string[]): ReleaseService[] =>
+      projectIds.map((id) => {
+        const service = services.get(id);
         if (!service) throw new Error(`the project '${id}' of the acceptance is not available`);
         return service;
       });
-    const accepted = await acceptShadowImpl(
+    const accepted = await acceptShadowImpl<ReleaseDetail>(
       {
-        db: this.db,
         cwd: this.cwd,
         git: gitService,
-        runtime,
         scope: () => this.resolveShadowDiffScope(),
-        validate: (name, description) => this.validateReleaseInput(name, description),
-        withReleaseMutex: (fn) => this.withReleaseMutex(fn),
-        createRelease: (input, variant) => this.createRelease(input, 'user', variant),
-        entities: this.acceptEntities(entityStore),
-        peers: () => [...peerServices.values()].flatMap((service) => service.acceptPeer() ?? []),
-        withReleaseMutexes: (peerIds, fn) => ReleaseService.withReleaseMutexes([this, ...servicesOf(peerIds)], fn),
-        createReleases: (input, variant, peers) => {
-          const projects: AcceptingProjectRelease[] = [
-            { service: this, name: input.name, description: input.description, shadowEntityVersions: variant.shadowEntityVersions },
-            ...peers.map((p) => ({
-              service: servicesOf([p.projectId])[0]!,
-              name: input.name,
-              description: input.description,
-              shadowEntityVersions: p.shadowEntityVersions,
-            })),
-          ];
-          const created = ReleaseService.createAcceptingReleases(projects, variant.acceptedShadow, 'user');
-          // The variant answers in the mutex order: this project's place in it.
-          const order = releaseMutexOrder(projects.map((p) => p.service.cwd));
-          return created[order.indexOf(nodePath.resolve(this.cwd))]!;
+        validate: (name, description) => this.validateReleaseFormat(name, description),
+        validateIn: (projectIds, name, description) => {
+          for (const service of servicesOf(projectIds)) service.validateReleaseInput(name, description);
+        },
+        projects: () => [...services.values()].flatMap((service) => service.acceptProject() ?? []),
+        notReady: (absPaths) => this.notReadyProjects(absPaths, new Set(services.keys())),
+        withReleaseMutexes: (projectIds, fn) =>
+          projectIds.length === 0 ? fn() : ReleaseService.withReleaseMutexes(servicesOf(projectIds), fn),
+        createReleases: (input, acceptedShadow, projects) => {
+          const list: AcceptingProjectRelease[] = projects.map((p) => ({
+            service: servicesOf([p.projectId])[0]!,
+            name: input.name,
+            description: input.description,
+            shadowEntityVersions: p.shadowEntityVersions,
+          }));
+          const created = ReleaseService.createAcceptingReleases(list, acceptedShadow, 'user');
+          // The variant answers in the mutex order (ascending by the project directory).
+          const order = releaseMutexOrder(list.map((p) => p.service.cwd));
+          const sorted = [...list].sort(
+            (a, b) => order.indexOf(nodePath.resolve(a.service.cwd)) - order.indexOf(nodePath.resolve(b.service.cwd)),
+          );
+          return sorted.map((p, i) => ({ projectId: p.service.shadowProjectId(), release: created[i]! }));
         },
       },
       body,
     );
     // 2.1.91 (M17 w6cocvik / g4rsukyw, M28 sw1u84nn / ezudoqef): the
-    // acceptance's channel pushes the branch its merge commit landed on — after
-    // the sequence has settled, so outside the release mutex and with the
-    // repository lock released; `push()` takes the lock anew and waits for it in
-    // the git op queue. Gated like after a plain release commit (`null` when the
-    // push gate does not let it through); a failed push never fails the
-    // acceptance — its result rides the release contract as `gitPush`.
+    // acceptance's channel pushes the branch its merge commit landed on — ONCE,
+    // after the sequence has settled, so outside the release mutexes and with
+    // the repository lock released; `push()` takes the lock anew and waits for
+    // it in the git op queue. Gated like after a plain release commit (`null`
+    // when the push gate does not let it through); a failed push never fails
+    // the acceptance — its result rides the answer as `gitPush`.
+    for (const r of accepted.releases) services.get(r.projectId)?.releaseAnnouncer?.(r.release);
     onAccepted?.(accepted);
     const gitPush = await gitService.pushOnRelease(accepted.gitSync);
     return { ...accepted, gitPush };
+  }
+
+  /**
+   * 2.1.121 (M56 `1v6myis5`, `ACCEPT_PROJECT_NOT_READY`): the ids of the
+   * workspace's projects whose directory (the deepest one) holds one of these
+   * ABSOLUTE paths and which are not among the built projects `built`.
+   */
+  private notReadyProjects(absPaths: readonly string[], built: ReadonlySet<string>): string[] {
+    const out = new Set<string>();
+    const dirs = this.workspaceProjectDirs().map((p) => ({ id: p.id, dir: realpathOrSelf(p.dir) }));
+    for (const abs of absPaths) {
+      let best: { id: string; dir: string } | null = null;
+      for (const project of dirs) {
+        if (!isPathWithin(project.dir, abs)) continue;
+        if (!best || project.dir.length > best.dir.length) best = project;
+      }
+      if (best && !built.has(best.id)) out.add(best.id);
+    }
+    return [...out].sort();
   }
 
   /**
@@ -1677,12 +1729,104 @@ export class ReleaseService {
     return computeShadowDiff(
       {
         git: gitService,
-        pageSerializer: this.pageSerializer,
-        host: this.host,
         scope: () => this.resolveShadowDiffScope(),
       },
       ref,
     );
+  }
+
+  /**
+   * 2.1.121 (M56 `22u3o5bx`): the root of the repository this service's git
+   * service detects (`rootPath`), `null` without a git service or a
+   * repository — how the process-level shadow routes pick a project of the
+   * repository named by `repoRoot`.
+   */
+  async shadowRepoRoot(): Promise<string | null> {
+    const repo = await this.gitService?.probeRepo();
+    return repo?.rootPath ?? null;
+  }
+
+  /**
+   * 2.1.121 (M56 L13 set D): the entity of a conflicted ABSOLUTE path in a
+   * root of kind `entities` of THIS project (read by KIND, mapped by M29's
+   * entity-file layout), `null` outside it or without the capability
+   * `entities` (`heqel0ut`).
+   */
+  shadowEntityOf(abs: string): { type: string; slug: string } | null {
+    const entityStore = this.entityStore;
+    if (!this.hasEntities || !entityStore) return null;
+    // The one root of kind `entities` sits where the entity store is rooted (as in the delta's roots).
+    const rel = nodePath.relative(realpathOrSelf(entityStore.root), abs);
+    if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) return null;
+    return entityStore.parseRelPath(rel.split(nodePath.sep).join('/')) ?? null;
+  }
+
+  /**
+   * 2.1.121 (M56 `jssreefn`, L13 set R): this project as one project of the
+   * repository in a shadow comparison — its registry roots (the page roots,
+   * the system roots, the code roots of kind `sources`) each with its
+   * release flag, and its two-state delta over its own release roots (the
+   * `files` dimension included). `null` without a release store.
+   */
+  shadowScopeProject(): ShadowScopeProject | null {
+    if (!this.releaseStore) return null;
+    const projectId = this.shadowProjectId();
+    const deltaRoots = this.resolveGitDiffScope({ includeFiles: true });
+    const releasesDir = realpathOrSelf(this.releaseStore.root);
+    const releaseDirs = new Set(deltaRoots.pathspecs.filter((d) => d !== releasesDir));
+    const fileRoots = deltaRoots.fileRoots ?? [];
+    const roots: ShadowScopeRoot[] = [
+      ...this.pagesKindRootIds.map((id, i) => {
+        const dir = realpathOrSelf(nodePath.resolve(this.cwd, this.pagesKindRootDirs[i]!));
+        return { rootId: id, kind: PAGES_KIND as RootKind, dir, release: releaseDirs.has(dir) };
+      }),
+      ...SYSTEM_ROOTS.map((r) => {
+        const dir =
+          r.kind === 'entities'
+            ? deltaRoots.entities.dir
+            : r.kind === 'releases'
+              ? releasesDir
+              : realpathOrSelf(nodePath.resolve(this.cwd, r.dir));
+        return { rootId: r.id, kind: r.kind, dir, release: r.kind !== 'releases' && releaseDirs.has(dir) };
+      }),
+      ...fileRoots.map((r) => ({ rootId: r.rootId, kind: 'sources' as RootKind, dir: r.dir, release: true, excludes: r.excludes })),
+    ];
+    const gitService = this.gitService;
+    return {
+      projectId,
+      projectName: this.workspaceProjectDirs().find((p) => p.id === projectId)?.name ?? projectId,
+      kind: fileRoots.length > 0 ? 'files' : 'spec',
+      roots,
+      delta: async (left, right, repo, before) =>
+        gitService
+          ? computeTwoStateDelta(
+              { git: gitService, pageSerializer: this.pageSerializer, host: this.host },
+              left,
+              right,
+              deltaRoots,
+              { repo, deletedBefore: before },
+            )
+          : null,
+    };
+  }
+
+  /**
+   * 2.1.121 (M56 L13 `n8q4uesw`): this service and the release services of
+   * the workspace's other built projects (`setRepoReleaseServices`), one per
+   * project directory — the projects whose roots make the set R of a shadow
+   * comparison. A project lying in another repository holds no path of this
+   * one, so it is harmless in the list.
+   */
+  private shadowRepoServices(): ReleaseService[] {
+    const out: ReleaseService[] = [this];
+    const seen = new Set([nodePath.resolve(this.cwd)]);
+    for (const service of this.repoReleaseServices()) {
+      const key = nodePath.resolve(service.cwd);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(service);
+    }
+    return out;
   }
 
   /**
@@ -1707,15 +1851,11 @@ export class ReleaseService {
     return computeShadowConflict(
       {
         git: gitService,
+        // 2.1.121 (M56 L13 set D): the roots of kind `entities` of every project of the repository.
         entityOf: (abs) => {
-          const entityStore = this.entityStore;
-          if (!this.hasEntities || !entityStore) return null;
-          for (const root of this.resolveShadowDiffScope().registryRoots) {
-            if (root.kind !== 'entities') continue;
-            const rel = nodePath.relative(root.dir, abs);
-            if (!rel || rel.startsWith('..') || nodePath.isAbsolute(rel)) continue;
-            const parsed = entityStore.parseRelPath(rel.split(nodePath.sep).join('/'));
-            if (parsed) return parsed;
+          for (const service of this.shadowRepoServices()) {
+            const entity = service.shadowEntityOf(abs);
+            if (entity) return entity;
           }
           return null;
         },
@@ -1728,7 +1868,7 @@ export class ReleaseService {
   /**
    * 2.1.106 (M56 `pxj5amp1`, spec-operation `shadow-file-diff`): the preview
    * of the file `path` of the shadow `ref` — one path of the comparison's
-   * `outsideSpecFiles` computed at the moment of the read, as its diff between
+   * `outsideProjectFiles` (2.1.121) computed at the moment of the read, as its diff between
    * the merge-base and the tip. Git only: no git service or no repository is
    * `GIT_UNAVAILABLE`. Read-only, no repository lock. The
    * refusals and the hunks are `computeShadowFileDiff`'s
@@ -1800,9 +1940,10 @@ export class ReleaseService {
       ...this.pagesKindRootDirs.map((d) => ({ kind: PAGES_KIND, dir: realpathOrSelf(nodePath.resolve(this.cwd, d)) })),
       ...SYSTEM_ROOTS.map((r) => ({ kind: r.kind, dir: storeDirs[r.kind] ?? realpathOrSelf(nodePath.resolve(this.cwd, r.dir)) })),
     ];
-    // 2.1.110 (M56 `vtilrlp4`, L13 set E): the roots of kind `plans` of the workspace's projects —
+    // 2.1.110 (M28 `88mvpxhp`): the roots of kind `plans` of the workspace's projects —
     // the current project's from its registry (by the KIND), another project's at the fixed dir of
     // the system root (`id = kind`). A Codebase project has no plans root (M61) and gives none.
+    // Read by the plan admission of the shadow list (no set E any more, 2.1.121).
     const plansRoot = SYSTEM_ROOTS.find((r) => r.kind === 'plans');
     const planRoots: ShadowPlanRoot[] = [];
     if (this.projectId !== null) {
@@ -1818,13 +1959,19 @@ export class ReleaseService {
         dir: realpathOrSelf(nodePath.resolve(p.dir, systemRootDir('plans'))),
       });
     }
+    // 2.1.121 (M56 L13 set R): the projects of the repository — this one and the other built ones.
+    const projects = this.shadowRepoServices()
+      .flatMap((service) => service.shadowScopeProject() ?? [])
+      .sort((a, b) => (a.projectId < b.projectId ? -1 : a.projectId > b.projectId ? 1 : 0));
     return {
       roots,
       registryRoots,
       workspaceHome: this.workspaceHome(),
       workspaceProjectIds: new Set(this.workspaceProjects()),
+      workspaceProjectNames: new Map(this.workspaceProjectDirs().map((p) => [p.id, p.name])),
       projectId: this.projectId,
       planRoots,
+      projects,
     };
   }
 

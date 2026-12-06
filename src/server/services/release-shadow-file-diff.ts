@@ -28,6 +28,13 @@
  * exemptions cover, set E and the entry plan's flag) — the preview of a plan
  * file is the same diff `merge-base..tip`. `SHADOW_FILE_NOT_FOUND` is then a
  * path outside both `outsideSpecFiles` and `planFiles`.
+ *
+ * 2.1.121 (M56 `upfhq49v`, `pxj5amp1`): the list is `outsideProjectFiles` —
+ * the paths outside the roots of the repository's projects — and `planFiles`
+ * holds every plan file the shadow changes (no exemptions). The shadow is
+ * addressed by the repository (`repoRoot`, resolved by the process-level
+ * route) and its id; the project of a path is read off the workspace's
+ * project records (M31 `ox9sja1n`).
  */
 
 import nodePath from 'node:path';
@@ -49,8 +56,8 @@ export interface ShadowFileDiffDeps {
     | 'commitBySubjectPrefix'
     | 'treeEntrySha'
   >;
-  /** The scope of the comparison — the same roots and exemptions its `outsideSpecFiles` is computed with. */
-  scope: () => Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>;
+  /** The scope of the comparison — the same roots and exemptions its `outsideProjectFiles` is computed with. */
+  scope: () => Pick<ShadowDiffScope, 'workspaceHome' | 'workspaceProjectIds' | 'workspaceProjectNames' | 'projects'>;
   /**
    * The workspace project whose directory holds the ABSOLUTE path — its id
    * and name — or `null` when the path lies in no project's directory.
@@ -63,7 +70,7 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
   if (typeof path !== 'string' || path.length === 0) {
     throw new DomainError(
       'VALIDATION',
-      "Query parameter 'path' is required: the path of a file outside the specification or of a plan file, as in the comparison's outsideSpecFiles or planFiles.",
+      "Query parameter 'path' is required: the path of a file outside the roots of the repository's projects or of a plan file, as in the comparison's outsideProjectFiles or planFiles.",
     );
   }
 }
@@ -71,8 +78,8 @@ export function requireOutsideSpecPath(path: unknown): asserts path is string {
 function fileNotFound(ref: string, path: string): DomainError {
   return new DomainError(
     'SHADOW_FILE_NOT_FOUND',
-    `'${path}' is not a file the shadow '${ref}' changes outside the specification nor one of its plan files (it is in neither the comparison's outsideSpecFiles nor its planFiles).`,
-    'Read the current outsideSpecFiles and planFiles with GET /api/shadow-diff.',
+    `'${path}' is not a file the shadow '${ref}' changes outside the roots of the repository's projects nor one of its plan files (it is in neither the comparison's outsideProjectFiles nor its planFiles).`,
+    'Read the current outsideProjectFiles and planFiles with GET /api/shadow-diff.',
   );
 }
 
@@ -109,7 +116,7 @@ export function fileDiffHunks(base: string | null, tip: string | null): ShadowFi
 
 /**
  * The preview of the file `path` (repository-relative, as in the comparison's
- * `outsideSpecFiles`) of the shadow `ref`. Throws the refusals above as
+ * `outsideProjectFiles` or `planFiles`) of the shadow `ref`. Throws the refusals above as
  * `DomainError`s; a git failure under a detected repository is a plain
  * `Error` (500).
  */
@@ -135,17 +142,17 @@ export async function computeShadowFileDiff(
   }
   const { tipSha, baseSha, headSha } = shadow;
 
-  // `outsideSpecFiles` and (2.1.110) `planFiles` of the comparison at the moment of the read —
+  // `outsideProjectFiles` and (2.1.110) `planFiles` of the comparison at the moment of the read —
   // refused before any content is read.
-  const { outsideSpecFiles, planFiles } = await shadowContentFlags(deps.git, shadow, deps.scope(), rootPath);
-  if (!outsideSpecFiles.includes(path) && !planFiles.some((p) => p.path === path)) throw fileNotFound(ref, path);
+  const { outsideProjectFiles, planFiles } = await shadowContentFlags(deps.git, shadow, deps.scope(), rootPath);
+  if (!outsideProjectFiles.includes(path) && !planFiles.some((p) => p.path === path)) throw fileNotFound(ref, path);
 
   const change = await deps.git.shadowFileChange(baseSha, tipSha, path, repo);
   if (change === null) throw new Error('The file preview failed: the change of the file could not be read.');
-  // ASSUMPTION:dev-1061 — a path of outsideSpecFiles without a change of its own under rename detection cannot occur (the list is read off the same diff); answered as a server fault, never as an empty result.
+  // ASSUMPTION:dev-1061 — a path of outsideProjectFiles without a change of its own under rename detection cannot occur (the list is read off the same diff); answered as a server fault, never as an empty result.
   if (change === 'unchanged') throw new Error(`The file preview failed: '${path}' does not change between the merge-base and the tip.`);
 
-  // ASSUMPTION:dev-1062 — `outsideSpecFiles` lists both sides of a rename (the comparison flattens a move into a deletion and an addition); either side previews the same rename, `path` being its target and `oldPath` its source.
+  // ASSUMPTION:dev-1062 — `outsideProjectFiles` lists both sides of a rename (the comparison flattens a move into a deletion and an addition); either side previews the same rename, `path` being its target and `oldPath` its source.
   const basePath = change.status === 'renamed' ? change.oldPath! : change.path;
   let hunks: ShadowFileDiffHunk[] = [];
   if (!change.binary) {

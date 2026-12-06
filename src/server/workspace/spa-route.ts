@@ -10,9 +10,10 @@ export const PROJECT_ROUTE_RE = /^\/p\/([a-z0-9][a-z0-9-]{0,47})(\/|$)/;
  * project prefix, served without a project identity, in the workspace route
  * frame (M50 `1bd92aq2`): the Welcome screen and the workspace settings page
  * (M26 `m26route`) and, 2.1.77, the create-project page (ui-view
- * `create-project-page`).
+ * `create-project-page`) and, 2.1.121, the workspace shadows screen (M56
+ * ui-view `workspace-shadows`).
  */
-export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project'];
+export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows'];
 
 export type SpaResolution =
   | { kind: 'project'; project: ProjectRecord }

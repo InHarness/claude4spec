@@ -69,11 +69,13 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     narzedzia: {},
   },
   // 2.1.47 — the window 2.1.46 → 2.1.47 adds the M17 shadow acceptance;
-  // 2.1.68 adds ACCEPT_SUPERSEDED after SHADOW_NOT_FOUND (the record's order).
+  // 2.1.68 adds ACCEPT_SUPERSEDED after SHADOW_NOT_FOUND (the record's order);
+  // 2.1.121: `zasieg: workspace`, ACCEPT_PROJECT_NOT_READY + ACCEPT_NO_RELEASE_PROJECT,
+  // ACCEPT_OUTSIDE_PROJECTS instead of ACCEPT_OUTSIDE_SPEC, the codes in the record's new order.
   {
     slug: 'accept-shadow',
     nazwa: 'accept_shadow',
-    zasieg: 'project',
+    zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
     cli: 'n/a',
@@ -101,13 +103,15 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'RELEASE_DESCRIPTION_TOO_LONG',
       'GIT_UNAVAILABLE',
       'SHADOW_NOT_FOUND',
-      'ACCEPT_SUPERSEDED',
+      'ACCEPT_BUSY',
       'ACCEPT_NO_BRANCH',
       'ACCEPT_TARGET_NOT_CURRENT',
-      'ACCEPT_BUSY',
+      'ACCEPT_SUPERSEDED',
+      'ACCEPT_PROJECT_NOT_READY',
+      'ACCEPT_NO_RELEASE_PROJECT',
       'ACCEPT_STALE',
       'ACCEPT_DIRTY',
-      'ACCEPT_OUTSIDE_SPEC',
+      'ACCEPT_OUTSIDE_PROJECTS',
       'ACCEPT_RELEASES_IN_SHADOW',
       'ACCEPT_CONFLICTS',
       'ACCEPT_FAILED',
@@ -1096,7 +1100,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'reject-shadow',
     nazwa: 'reject_shadow',
-    zasieg: 'project',
+    // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
+    zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
     cli: 'n/a',
@@ -1233,7 +1238,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'shadow-file-diff',
     nazwa: 'shadow_file_diff',
-    zasieg: 'project',
+    // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
+    zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
     cli: 'n/a',
@@ -1255,7 +1261,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'shadow-conflict',
     nazwa: 'shadow_conflict',
-    zasieg: 'project',
+    // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
+    zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
     cli: 'n/a',
@@ -1277,7 +1284,8 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
   {
     slug: 'shadow-diff',
     nazwa: 'shadow_diff',
-    zasieg: 'project',
+    // 2.1.121 (M56 `34mexgqd`): the subject is the repository.
+    zasieg: 'workspace',
     mediacja: 'direct',
     internal: 'n/a',
     cli: 'n/a',

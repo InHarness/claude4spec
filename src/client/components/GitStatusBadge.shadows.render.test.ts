@@ -4,7 +4,8 @@
  * two sections: „Branches” and, with a detected repository and a non-empty
  * shadow list (`GET /api/git/shadows`), „Shadows” — set apart, never current, each item
  * its id and the tip commit's time, the subject in the tooltip. Picking a
- * shadow only navigates to `/releases?tab=shadow&ref=<id>`: no checkout, no
+ * shadow only navigates — 2.1.121: to the workspace screen
+ * `/workspace/shadows?ref=<id>&repoRoot=<root>` (M56): no checkout, no
  * guard, no lock, HEAD untouched. 2.1.111: no config switch gates the
  * section — the detected repository alone does.
  */
@@ -20,6 +21,14 @@ vi.mock('../hooks/useConfig.js', () => ({ useConfig: () => ({ data: { git: {} } 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => (opts: unknown) => {
     nav.calls.push(opts);
+  },
+}));
+vi.mock('../lib/workspace-shadows.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/workspace-shadows.js')>()),
+  workspaceNavigation: {
+    assign: (href: string) => {
+      nav.calls.push({ assign: href });
+    },
   },
 }));
 
@@ -200,7 +209,7 @@ describe('header branch switcher — Shadows section', () => {
     expect(requests().map((r) => r.path)).toEqual(['/api/git/status']);
   });
 
-  it('[ac:ac-klik-pozycji-w-sekcji-shadows-nie-zmi] a click on an item of the Shadows section does not change `branch` in GET /api/git/status — it only navigates to /releases?tab=shadow&ref=<id>', async () => {
+  it('[ac:ac-klik-pozycji-w-sekcji-shadows-nie-zmi] a click on an item of the Shadows section does not change `branch` in GET /api/git/status — it only navigates to the workspace shadows screen with the id and the repository', async () => {
     await mount();
     await openDropdown();
     const before = requests().length;
@@ -210,13 +219,8 @@ describe('header branch switcher — Shadows section', () => {
     });
     await settle();
 
-    // A per-click `shadowVisit` token in the history state (the current entry's + 1): navigation data only.
-    expect(nav.calls).toEqual([
-      { to: '/releases', search: { tab: 'shadow', ref: 'run-1/spec' }, state: expect.any(Function) },
-    ]);
-    const nextState = (nav.calls[0] as { state: (s: { shadowVisit?: number }) => unknown }).state;
-    expect(nextState({})).toEqual({ shadowVisit: 1 });
-    expect(nextState({ shadowVisit: 7 })).toEqual({ shadowVisit: 8 });
+    // 2.1.121: a document load of the workspace route — the id and the repository root percent-encoded.
+    expect(nav.calls).toEqual([{ assign: '/workspace/shadows?ref=run-1%2Fspec&repoRoot=%2Frepo' }]);
     // No checkout, no write of any kind — the click sent nothing at all.
     expect(requests().slice(before)).toEqual([]);
     expect(requests().every((r) => r.method === 'GET')).toBe(true);

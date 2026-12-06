@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitService } from '../services/git.js';
 import {
   cancelRun,
-  FILTER_NO_PAGES,
   FILTER_NO_RELEASE_CHANGE,
   getRun,
   PLAN_HINT,
@@ -125,7 +124,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(JSON.stringify(result)).not.toMatch(/line 1|tail|stdout|logs/);
     });
 
-    it('[ac:ac-get-run-odczytuje-cien-tylko-przy-obe] without resultSha get_run neither fetches nor lists shadows (shadow: null); with resultSha it fetches and reports per project where the shadow is visible or which filter rejected it', async () => {
+    it('[ac:ac-get-run-odczytuje-cien-tylko-przy-obe] without resultSha get_run neither fetches nor lists shadows (shadow: null); with resultSha it fetches and reads the repository\'s one shadow list, without going over the projects', async () => {
       register();
       const fetchSpy = vi.spyOn(fx.git, 'fetch');
       const listSpy = vi.spyOn(fx.git, 'listShadows');
@@ -137,28 +136,24 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(listSpy).not.toHaveBeenCalled();
 
-      // A second project of the workspace, whose release roots the Run does not touch.
-      const docs = path.join(fx.home, 'docs');
-      write(docs, '.claude4spec/config.json', JSON.stringify({ $schemaVersion: 4, name: 'docs', roots: [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }], git: { enabled: true } }));
-      write(docs, 'pages/index.md', '# docs\n');
-      await fx.pushAll('docs project');
-      const docsGit = new GitService(docs, [path.join(docs, 'pages')]);
       const sha = await fx.pushRunRecord(RUN, record(), { 'ws/app/pages/run.md': '# by the Run\n' });
       stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha }) });
-      const withResult = await getRun(
-        { ...deps, projects: () => [{ projectId: 'app', git: fx.git }, { projectId: 'docs', git: docsGit }] },
-        { runId: RUN },
-      );
+      const withResult = await getRun(deps, { runId: RUN });
       expect(fetchSpy).toHaveBeenCalled();
-      expect(withResult.shadow).toEqual({
-        id: `${RUN}/work`,
-        accepted: false,
-        projects: [
-          { projectId: 'app', visible: true },
-          { projectId: 'docs', visible: false, filter: FILTER_NO_RELEASE_CHANGE },
-        ],
-      });
+      // 2.1.121 (mcp-tool `run-tools-get-run`): one list of the repository, read once — no per-project entries.
+      expect(listSpy).toHaveBeenCalledTimes(1);
+      expect(withResult.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
+      expect(withResult.shadow).not.toHaveProperty('projects');
       expect(withResult.hint).toBeNull();
+    });
+
+    it('[entity:get-run] 2.1.121: a shadow the repository\'s list filter rejects is reported not visible, with the filter condition', async () => {
+      register();
+      // The Run changes no release-flag root of any project of the repository.
+      const sha = await fx.pushRunRecord(RUN, record(), { 'ws/notes.txt': 'outside every root\n' });
+      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha }) });
+      const result = await getRun(deps, { runId: RUN });
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: false, accepted: false, filter: FILTER_NO_RELEASE_CHANGE });
     });
 
     it('[ac:ac-get-run-przy-przyjetym-cieniu-podaje] get_run with the shadow\'s tip an ancestor of HEAD reports the shadow as accepted (and, at outcome done, hints at marking the plan)', async () => {
@@ -167,7 +162,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       await fx.acceptShadow(RUN);
       stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha }) });
       const result = await getRun(deps, { runId: RUN });
-      expect(result.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: false, accepted: true });
       expect(result.hint).toBe(PLAN_HINT);
     });
 
@@ -181,7 +176,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       await fx.acceptShadow(RUN);
       stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, baseSha: base }) });
       const carried = await getRun(deps, { runId: RUN });
-      expect(carried.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
+      expect(carried.shadow).toEqual({ id: `${RUN}/work`, visible: false, accepted: true });
       expect(carried.hint).toBeNull();
     });
 
@@ -192,7 +187,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       await fx.acceptShadow(RUN);
       stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha, baseSha: base }) });
       const unmarked = await getRun(deps, { runId: RUN });
-      expect(unmarked.shadow).toEqual({ id: `${RUN}/work`, accepted: true, projects: [] });
+      expect(unmarked.shadow).toEqual({ id: `${RUN}/work`, visible: false, accepted: true });
       expect(unmarked.hint).toBe(PLAN_HINT);
     });
 
@@ -339,7 +334,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(withResult.state).toBe('archived');
       expect(withResult.stateUnknown).toBe(true);
       expect(withResult.outcome).toBe('done');
-      expect(withResult.shadow).toEqual({ id: `${RUN}/work`, accepted: false, projects: [{ projectId: 'app', visible: true }] });
+      expect(withResult.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
     });
 
     it('[ac:ac-cancel-run-runu-zakonczonego-zwraca-g]cancel_run of a finished Run returns it unchanged — a repeat too', async () => {
@@ -390,29 +385,32 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'partial', stopSignal: 'cancel', resultSha: sha }) });
       const read = await getRun(deps, { runId: RUN });
       expect(read).toMatchObject({ state: 'finished', outcome: 'partial', stopSignal: 'cancel' });
-      expect(read.shadow).toEqual({ id: `${RUN}/work`, accepted: false, projects: [{ projectId: 'app', visible: true }] });
+      expect(read.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
       // A cancel after the end returns the Remote Run unchanged.
       expect(await cancelRun(deps, { runId: RUN })).toMatchObject({ state: 'finished', outcome: 'partial', stopSignal: 'cancel' });
     });
 
-    it('[ac:ac-wynik-remote-runu-w-projekcie-bez-kor] get_run reports a project without a `pages` root as not showing the shadow, with its filter — its shadow list is not read', async () => {
+    it('[ac:ac-get-run-remote-runu-projektu-bez-korz] get_run of a Remote Run of a project without a `pages` root that left `resultSha` reports the shadow `<runId>/work` — the project\'s type plays no part', async () => {
       register();
-      const sha = await fx.pushRunRecord(RUN, record(), { 'ws/app/pages/run.md': '# by the Run\n' });
-      stub.reply = () => ({ status: 200, body: runBody({ resultSha: sha }) });
-      const codeGit = { listShadows: vi.fn(async () => []), resolveShadow: vi.fn(async () => null) };
-      const result = await getRun(
-        { ...deps, projects: () => [{ projectId: 'app', git: fx.git }, { projectId: 'code', hasPages: false, git: codeGit }] },
-        { runId: RUN },
+      // A Codebase project of the repository: no `pages` root, only its code root `sources` (flag `release`).
+      const code = path.join(fx.home, 'code');
+      write(code, 'src/index.ts', 'export const a = 1;\n');
+      await fx.pushAll('code project');
+      const codeGit = new GitService(code, [], undefined, null, null, { sourceRootDirs: [code], hasPages: false });
+      const sha = await fx.pushRunRecord(
+        RUN,
+        record({ task: { ...TASK, projectId: 'code', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'code', path: 'b1.md' } } }),
+        { 'ws/code/src/index.ts': 'export const a = 2;\n' },
       );
-      expect(result.shadow).toEqual({
-        id: `${RUN}/work`,
-        accepted: false,
-        projects: [
-          { projectId: 'app', visible: true },
-          { projectId: 'code', visible: false, filter: FILTER_NO_PAGES },
-        ],
+      stub.reply = () => ({
+        status: 200,
+        body: runBody({
+          resultSha: sha,
+          task: { ...TASK, projectId: 'code', workflow: 'brief-implementation', artifact: { kind: 'brief', projectId: 'code', path: 'b1.md' } },
+        }),
       });
-      expect(codeGit.listShadows).not.toHaveBeenCalled();
+      const result = await getRun({ ...deps, git: codeGit }, { runId: RUN });
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
     });
 
     it('[ac:ac-cancel-run-remote-runu-na-hoscie-o-st] cancel_run of a Remote Run on a host of status `protocol-mismatch` ends with RUN_HOST_PROTOCOL_MISMATCH — the host is not asked', async () => {
@@ -467,7 +465,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
         handoff: { summary: 'Did 4 of 6.', decisions: [], conflicts: ['c1'], commits: [] },
         resultRef: `refs/runs/${RUN}/work`,
       });
-      expect(result.shadow).toEqual({ id: `${RUN}/work`, accepted: false, projects: [{ projectId: 'app', visible: true }] });
+      expect(result.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
     });
 
     it('[ac:ac-get-run-przy-run-not-found-bez-rekord] get_run after run_not_found without a record refuses RUN_UNTRACEABLE, saying a missing record does not mean the Run never was', async () => {
@@ -518,7 +516,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       execFileSync('git', ['push', 'origin', '--delete', `refs/runs/${RUN}/work`], { cwd: fx.repo, stdio: 'ignore' });
       stub.reply = () => apiError(404, 'run_not_found');
       const result = await getRun(deps, { runId: RUN });
-      expect(result).toMatchObject({ source: 'record', outcome: 'done', shadow: { id: `${RUN}/work`, accepted: true, projects: [] }, hint: PLAN_HINT });
+      expect(result).toMatchObject({ source: 'record', outcome: 'done', shadow: { id: `${RUN}/work`, visible: false, accepted: true }, hint: PLAN_HINT });
     });
 
     it('[ac:ac-cancel-run-przy-run-not-found-z-rekor] cancel_run after run_not_found answers from the record: the Run is finished and stays unchanged; the row is kept', async () => {
@@ -591,6 +589,8 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
           workspaceHomePath: (h) => base.git.workspaceHomePath(h),
           showFile: (s, a, r) => base.git.showFile(s, a, r),
           isAncestorOfHead: (s) => base.git.isAncestorOfHead(s),
+          listShadows: () => base.git.listShadows(),
+          resolveShadow: (id) => base.git.resolveShadow(id),
         },
       };
       expect((await refusal(getRun(noRepo, { runId: RUN }))).code).toBe('GIT_UNAVAILABLE');
@@ -652,8 +652,8 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       const result = await getRun(deps, { runId: PARENT });
       expect(result.shadow).toEqual({
         id: `${PARENT}/work`,
+        visible: true,
         accepted: false,
-        projects: [{ projectId: 'app', visible: true }],
         supersededBy: [CHILD],
       });
       expect(result.hint).toBeNull();
@@ -663,7 +663,7 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       stub.reply = () => ({ status: 200, body: runBody({ runId: CHILD, parentRunId: PARENT, resultSha: childSha, resultRef: `refs/runs/${CHILD}/work` }) });
       const child = await getRun(deps, { runId: CHILD });
       expect(child.parentRunId).toBe(PARENT);
-      expect(child.shadow).toEqual({ id: `${CHILD}/work`, accepted: false, projects: [{ projectId: 'app', visible: true }] });
+      expect(child.shadow).toEqual({ id: `${CHILD}/work`, visible: true, accepted: false });
     });
 
     it('[ac:ac-odczyt-runu-zakonczonego-powodem-pare] reading a Run finished with `parent-not-found` gives the reason verbatim together with the hint', async () => {

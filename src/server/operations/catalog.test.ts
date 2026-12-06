@@ -2189,11 +2189,11 @@ describe('the 2.1.43 catalogue wave', () => {
  * (`src/server/routes/shadow-diff.test.ts`).
  */
 describe('the 2.1.46 shadow_diff row', () => {
-  it('[entity:shadow-diff] shadow_diff: project, direct, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-diff), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id', () => {
+  it('[entity:shadow-diff] shadow_diff: workspace (2.1.121), direct, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-diff), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id', () => {
     registerCoreOperations();
     const op = CATALOG.require('shadow_diff');
     const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
-    expect(op.scope).toBe('project');
+    expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
     expect(op.opClass).toBe('read');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
@@ -2203,7 +2203,7 @@ describe('the 2.1.46 shadow_diff row', () => {
     expect([...op.errorCodes].sort()).toEqual(['GIT_UNAVAILABLE', 'SHADOW_NOT_FOUND', 'VALIDATION']);
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.renderings).toBeUndefined();
-    expect(Object.keys(op.inputSchema)).toEqual(['ref']);
+    expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref']);
     // The REST rendering of its two own codes.
     expect(httpStatusForCode('SHADOW_NOT_FOUND')).toBe(404);
     expect(httpStatusForCode('GIT_UNAVAILABLE')).toBe(400);
@@ -2219,11 +2219,11 @@ describe('the 2.1.46 shadow_diff row', () => {
  * (`src/server/routes/shadow-conflict.test.ts`).
  */
 describe('the 2.1.98 shadow_conflict row', () => {
-  it('[entity:shadow-conflict] shadow_conflict: project, direct, read, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-conflict), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / SHADOW_CONFLICT_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each with their REST statuses, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id and the conflicted file\'s path, one target, no budget and no truncation', () => {
+  it('[entity:shadow-conflict] shadow_conflict: workspace (2.1.121), direct, read, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-conflict), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / SHADOW_CONFLICT_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each with their REST statuses, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id and the conflicted file\'s path, one target, no budget and no truncation', () => {
     registerCoreOperations();
     const op = CATALOG.require('shadow_conflict');
     const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
-    expect(op.scope).toBe('project');
+    expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
     expect(op.opClass).toBe('read');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
@@ -2232,8 +2232,8 @@ describe('the 2.1.98 shadow_conflict row', () => {
     expect(op.contentInput).toBeUndefined();
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.renderings).toBeUndefined();
-    // `adresowanie`: the shadow id and the conflicted file's path; `krotnosc`: one target.
-    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'path']);
+    // `adresowanie`: the repository, the shadow id and the conflicted file's path; `krotnosc`: one target.
+    expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'path']);
     // `zachowanie`: refuses before reading the content, never an empty result; no budget, no truncation.
     expect(op.summary).toContain('refuses before reading the content, never with an empty result');
     expect(op.summary).toContain('no budget, no truncation');
@@ -2257,11 +2257,11 @@ describe('the 2.1.98 shadow_conflict row', () => {
  * to the route (`src/server/routes/shadow-file-diff.test.ts`).
  */
 describe('the 2.1.106 shadow_file_diff row', () => {
-  it('[entity:shadow-file-diff] shadow_file_diff: project, direct, read, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-file-diff), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / SHADOW_FILE_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each with their REST statuses, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id and the path of a file outside the specification, one target, no budget and no truncation', () => {
+  it('[entity:shadow-file-diff] shadow_file_diff: workspace (2.1.121), direct, read, internal/cli/mcp n/a with the record\'s reason, rest direct (GET /api/shadow-file-diff), no effects, idempotent, no content input, codes SHADOW_NOT_FOUND / SHADOW_FILE_NOT_FOUND / GIT_UNAVAILABLE / VALIDATION once each with their REST statuses, rules error-code-once + echo-free (nie mutuje), no renderings, addressed by the shadow id and the path of a file outside the specification, one target, no budget and no truncation', () => {
     registerCoreOperations();
     const op = CATALOG.require('shadow_file_diff');
     const reason = 'w tej iteracji wyłącznie podgląd w interfejsie; renderowanie agentowe odłożone (przegląd otwarty)';
-    expect(op.scope).toBe('project');
+    expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
     expect(op.opClass).toBe('read');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
@@ -2271,8 +2271,8 @@ describe('the 2.1.106 shadow_file_diff row', () => {
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
     expect(op.renderings).toBeUndefined();
     // `adresowanie`: the shadow id and the path of a file outside the specification; `krotnosc`: one target.
-    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'path']);
-    expect((op.inputSchema.path as z.ZodTypeAny).description).toContain('outsideSpecFiles');
+    expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'path']);
+    expect((op.inputSchema.path as z.ZodTypeAny).description).toContain('outsideProjectFiles');
     // `podsumowanie` + `zachowanie`: merge-base to tip; no lock; refuses before reading the content; no budget, no truncation.
     expect(op.summary).toContain('between the merge-base and the shadow\'s tip');
     expect(op.summary).toContain('takes no lock');
@@ -2297,11 +2297,11 @@ describe('the 2.1.106 shadow_file_diff row', () => {
  * and DB next to the route (`src/server/routes/shadow-accept.test.ts`).
  */
 describe('the 2.1.47 accept_shadow row', () => {
-  it('[entity:accept-shadow] accept_shadow: project, direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-accept), effects file+db+ui-notify, not idempotent, content n/a, the record\'s 18 codes once each (2.1.68: ACCEPT_SUPERSEDED) with their REST statuses, rules destructive-declared + operation-only-write (excluded) + error-code-once + echo-free, no renderings, input ref + name + description + both preview SHAs, and (2.1.91) the push of the merge commit outside the sequence — reported in gitPush, its failure not a failure of the operation', () => {
+  it('[entity:accept-shadow] accept_shadow: workspace (2.1.121), direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-accept), effects file+db+ui-notify, not idempotent, content n/a, the record\'s 20 codes once each (2.1.121: ACCEPT_PROJECT_NOT_READY, ACCEPT_NO_RELEASE_PROJECT, ACCEPT_OUTSIDE_PROJECTS) with their REST statuses, rules destructive-declared + operation-only-write (excluded) + error-code-once + echo-free, no renderings, input repoRoot + ref + name + description + both preview SHAs, and (2.1.91) the push of the merge commit outside the sequence — reported in gitPush, its failure not a failure of the operation', () => {
     registerCoreOperations();
     const op = CATALOG.require('accept_shadow');
     const reason = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
-    expect(op.scope).toBe('project');
+    expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
     expect(op.opClass).toBe('write');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
@@ -2309,16 +2309,15 @@ describe('the 2.1.47 accept_shadow row', () => {
     expect(op.idempotent).toBe(false);
     expect(op.contentInput).toBe('n/a');
     expect(op.renderings).toBeUndefined();
-    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'name', 'description', 'expectedTipSha', 'expectedHeadSha']);
+    expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'name', 'description', 'expectedTipSha', 'expectedHeadSha']);
     // 2.1.91 (`zachowanie`): the push after the acceptance stands outside the
     // sequence — reported in gitPush, its failure not a failure of the operation.
-    expect(op.summary).toContain('push of the merge commit follows outside the sequence');
+    expect(op.summary).toContain('push follows outside the sequence');
     expect(op.summary).toContain('gitPush');
     expect(op.summary).toContain('a failed push does not fail the acceptance');
-    // 2.1.106 (`zachowanie`, M56 88o6tt2w): the entry plan's flag of execution rides a Run's shadow without a refusal.
-    expect(op.summary).toContain('the flag of execution of its entry plan');
-    // 2.1.113 (M56 88o6tt2w): and its entry plan changed in its body or its title.
-    expect(op.summary).toContain('its entry plan changed in its body, its title');
+    // 2.1.121 (`zachowanie`, M56 `aae2vgem`, `n8q4uesw`): releases in every project, no plan exemptions.
+    expect(op.summary).toContain('new releases in every project whose release content it changes');
+    expect(op.summary).toContain('plan and patch files of other projects included');
     expect(op.summary).toContain('the merge commit brings them in');
     expect(op.rules).toEqual([
       { id: 'destructive-declared' },
@@ -2338,9 +2337,11 @@ describe('the 2.1.47 accept_shadow row', () => {
       ACCEPT_NO_BRANCH: 409,
       ACCEPT_TARGET_NOT_CURRENT: 409,
       ACCEPT_BUSY: 409,
+      ACCEPT_PROJECT_NOT_READY: 409,
+      ACCEPT_NO_RELEASE_PROJECT: 409,
       ACCEPT_STALE: 409,
       ACCEPT_DIRTY: 409,
-      ACCEPT_OUTSIDE_SPEC: 409,
+      ACCEPT_OUTSIDE_PROJECTS: 409,
       ACCEPT_RELEASES_IN_SHADOW: 409,
       ACCEPT_CONFLICTS: 409,
       ACCEPT_FAILED: 500,
@@ -2408,11 +2409,11 @@ describe('the 2.1.101 mark_brief_implemented row', () => {
  * repositories next to the route (`src/server/routes/shadow-reject.test.ts`).
  */
 describe('the 2.1.97 reject_shadow row', () => {
-  it('[entity:reject-shadow] reject_shadow: project, direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-reject), effects file+ui-notify, not idempotent, content n/a, the record\'s 8 codes once each with their REST statuses, rules destructive-declared + error-code-once + echo-free, no renderings, input ref + expectedTipSha + expectedRejectSet, tag decyzja-czlowieka; the lock refuses, no release, agent turns and the Runs registry not consulted', () => {
+  it('[entity:reject-shadow] reject_shadow: workspace (2.1.121), direct, write, internal/cli/mcp n/a with the record\'s reason, rest direct (POST /api/shadow-reject), effects file+ui-notify, not idempotent, content n/a, the record\'s 8 codes once each with their REST statuses, rules destructive-declared + error-code-once + echo-free, no renderings, input ref + expectedTipSha + expectedRejectSet, tag decyzja-czlowieka; the lock refuses, no release, agent turns and the Runs registry not consulted', () => {
     registerCoreOperations();
     const op = CATALOG.require('reject_shadow');
     const reason = 'w tej iteracji wyłącznie interfejs; kanał agenta i wiersz poleceń odłożone (przegląd otwarty)';
-    expect(op.scope).toBe('project');
+    expect(op.scope).toBe('workspace');
     expect(op.mediation).toBe('direct');
     expect(op.opClass).toBe('write');
     expect(op.channels).toEqual({ internal: na(reason), cli: na(reason), mcp: na(reason), rest: direct() });
@@ -2420,7 +2421,7 @@ describe('the 2.1.97 reject_shadow row', () => {
     expect(op.idempotent).toBe(false);
     expect(op.contentInput).toBe('n/a');
     expect(op.renderings).toBeUndefined();
-    expect(Object.keys(op.inputSchema)).toEqual(['ref', 'expectedTipSha', 'expectedRejectSet']);
+    expect(Object.keys(op.inputSchema)).toEqual(['repoRoot', 'ref', 'expectedTipSha', 'expectedRejectSet']);
     expect(op.rules).toEqual([{ id: 'destructive-declared' }, { id: 'error-code-once' }, { id: 'echo-free' }]);
     expect(op.tags).toEqual([HUMAN_DECISION_TAG]);
     expect(HUMAN_DECISION_OPERATIONS.reject_shadow).toBe('irreversible');

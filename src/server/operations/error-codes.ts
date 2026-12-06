@@ -269,8 +269,8 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   // M56 conflict preview (2.1.98, `u4sqkp7d`) — the path is not a conflicted file of the
   // trial merge computed at the read (every path when the merge is clean or unavailable).
   SHADOW_CONFLICT_NOT_FOUND: 404,
-  // M56 preview of a file outside the specification (2.1.106, `upfhq49v`) — the path is not in
-  // the outsideSpecFiles of the comparison computed at the read (every path when the list is empty).
+  // M56 file preview (2.1.106, `upfhq49v`; 2.1.121) — the path is in neither the outsideProjectFiles
+  // nor the planFiles of the comparison computed at the read (every path when both lists are empty).
   SHADOW_FILE_NOT_FOUND: 404,
   // M62 code root (2.1.89, `m62l3ops`) — a path outside the root answers as a
   // missing one; an excluded path, a binary file and an unknown ref have their own code.
@@ -286,9 +286,14 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   ACCEPT_SUPERSEDED: 409,
   ACCEPT_TARGET_NOT_CURRENT: 409,
   ACCEPT_BUSY: 409,
+  // 2.1.121 (M56 `1v6myis5`) — the context of a project the shadow changes is not ready;
+  // `releaseProjects` is empty (no release-flag root changed, no readable own Run record).
+  ACCEPT_PROJECT_NOT_READY: 409,
+  ACCEPT_NO_RELEASE_PROJECT: 409,
   ACCEPT_STALE: 409,
   ACCEPT_DIRTY: 409,
-  ACCEPT_OUTSIDE_SPEC: 409,
+  // 2.1.121 — replaces ACCEPT_OUTSIDE_SPEC: a path outside the roots of the repository's projects.
+  ACCEPT_OUTSIDE_PROJECTS: 409,
   ACCEPT_RELEASES_IN_SHADOW: 409,
   ACCEPT_CONFLICTS: 409,
   ACCEPT_FAILED: 500,

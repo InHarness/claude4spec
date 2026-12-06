@@ -26,9 +26,16 @@ export function suggestShadowDescription(commits: readonly Commit[]): string {
  * against the 500 limit. „Accept & release” answers the window with the
  * fields; the screen sends `POST /api/shadow-accept` with the tip and HEAD SHAs
  * of the same preview answer and turns `shadow-accepting` for the request.
+ *
+ * 2.1.121 (M56 mom65nly): the content lists the projects a release is created
+ * in (`releaseProjects`), the stand-in project with „no content changes”; the
+ * name and description are shared by all of them — the acceptance is one act.
  */
+export const NO_CONTENT_CHANGES_NOTE = 'no content changes';
+
 export function ShadowAccept({ request, onClose }: ModalFormProps<'shadow-accept'>) {
   const { shadowId, tipSha, commits } = request.props;
+  const releaseProjects = request.props.releaseProjects ?? [];
   const [name, setName] = useState('');
   const [description, setDescription] = useState(() => suggestShadowDescription(commits));
   const length = releaseDescriptionLength(description);
@@ -98,8 +105,25 @@ export function ShadowAccept({ request, onClose }: ModalFormProps<'shadow-accept
     >
       <div style={{ fontSize: 12.5, color: 'var(--c-muted)', marginBottom: 12 }}>
         Merges the shadow <span className="font-mono">{shadowId}</span> @{' '}
-        <span className="font-mono">{tipSha.slice(0, 7)}</span> into the specification and creates a release.
+        <span className="font-mono">{tipSha.slice(0, 7)}</span> and creates a release in{' '}
+        {releaseProjects.length === 1 ? 'one project' : `${releaseProjects.length} projects`}:
       </div>
+      <ul
+        data-shadow-accept-projects
+        style={{ fontSize: 12.5, marginBottom: 12, paddingLeft: 16, listStyle: 'disc', color: 'var(--c-ink)' }}
+      >
+        {releaseProjects.map((p) => (
+          <li key={p.projectId} data-shadow-accept-project={p.projectId}>
+            {p.projectName}
+            {p.noContentChanges && (
+              <span style={{ color: 'var(--c-subtle)' }} data-shadow-accept-no-content>
+                {' '}
+                — {NO_CONTENT_CHANGES_NOTE}
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
       <label style={{ display: 'block', marginBottom: 12 }}>
         <span style={label}>Release name</span>
         <input

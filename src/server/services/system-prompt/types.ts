@@ -175,7 +175,7 @@ export interface SystemPromptInput {
   /**
    * 2.1.70 (M55, L16): how many runner-host records (M54) the workspace holds —
    * ALL of them, with no filter on connection status or capabilities. Half of
-   * the `<remote_execution>` emission condition (the other half: `run-tools` in
+   * the `<remote_runs>` emission condition (the other half: `run-tools` in
    * `mcpInventory`). Absent = 0.
    */
   runnerHostCount?: number;

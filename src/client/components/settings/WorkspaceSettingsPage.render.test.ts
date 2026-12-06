@@ -153,9 +153,15 @@ describe('ui-view workspace-settings-page', () => {
     expect(host.querySelector('[data-testid="workspace-settings-name"]')?.textContent).toBe('team-ws');
     expect(cardAnchors()).toEqual(['appearance', 'runner-hosts', 'plugin-pool']);
     expect(host.textContent).not.toContain('Could not load this project');
-    // It asks only the workspace-scope reads — nothing under a project prefix, no project config.
-    expect(new Set(requests)).toEqual(new Set(['/api/workspace', '/api/_meta/plugins', RUNNER_HOSTS_URL]));
-    expect(requests.some((u) => u.startsWith('/api/projects/') || u === '/api/config')).toBe(false);
+    // It asks only the workspace-scope reads, no project config. 2.1.121: the
+    // frame's „Shadows (N)” entry (M56) finds the workspace's repository through
+    // the git status of a ready project — the one project-prefixed read.
+    expect(new Set(requests)).toEqual(
+      new Set(['/api/workspace', '/api/_meta/plugins', RUNNER_HOSTS_URL, '/api/projects/alpha/git/status']),
+    );
+    expect(
+      requests.some((u) => (u.startsWith('/api/projects/') && u !== '/api/projects/alpha/git/status') || u === '/api/config'),
+    ).toBe(false);
   });
 
   it('[section:7f76eszm] [section:m26route] only the cards of scope workspace render here — no project card', async () => {

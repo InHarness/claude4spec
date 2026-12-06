@@ -6,8 +6,8 @@
  * - M28 8i5qf0xx "Stan": `git:status-changed` invalidates `["git-status"]` AND
  *   `["git-shadows"]` (an accepted shadow leaves the list after the release
  *   commit, a deleted one after a Fetch);
- * - M17 m17ui001 "Stan": `git:status-changed` invalidates `['shadow-diff']`,
- *   the Shadows tab's delta. A content event (an entity edit) does not — the
+ * - M56 mom65nly "Stan": `git:status-changed` invalidates `['shadow-diff']`,
+ *   the shadow delta (2.1.121: keyed `['shadow-diff', <repoRoot>, <ref>]`). A content event (an entity edit) does not — the
  *   shadow comparison reads git states, not the working tree.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,12 +62,12 @@ let fetchMock: ReturnType<typeof vi.fn>;
 const calls = (suffix: string) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
 // 2.1.121 (M28 `3buwjux7`): the shadow list is asked outside the project prefix, with `?repoRoot=`.
 const shadowListCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/git/shadows?repoRoot=')).length;
-const shadowDiffCalls = () => calls('/api/shadow-diff?ref=run-1%2Fspec');
+const shadowDiffCalls = () => calls('/api/shadow-diff?ref=run-1%2Fspec&repoRoot=%2Frepo');
 
 function Probe() {
   useFileWatcher();
   useGitShadows();
-  useShadowDiff('run-1/spec');
+  useShadowDiff('/repo', 'run-1/spec');
   return null;
 }
 
@@ -123,7 +123,7 @@ describe('shadow queries — WS invalidation', () => {
     expect(shadowListCalls()).toBe(2);
   });
 
-  it("[section:m17ui001] git:status-changed refetches the Shadows tab's delta ['shadow-diff', <ref>]; an entity change does not", async () => {
+  it("[section:mom65nly] git:status-changed refetches the shadow delta ['shadow-diff', <repoRoot>, <ref>]; an entity change does not", async () => {
     await mount();
     expect(shadowDiffCalls()).toBe(1);
 

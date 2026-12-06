@@ -84,8 +84,8 @@ class InvalidRemoteRunRequest extends Error {}
  * 2.1.116 (dto `remote-run-request`, M55 `7afo6tc0`) — the one shape of the
  * body: an object with exactly the DTO's fields. A field outside them —
  * `prompt`, `planPath`, `briefPath`, `specProjectId`, `agent`, `fromRunId`,
- * `instruction`, `projectId` included — is refused; `workflow`, `artifact` and
- * `host` are non-empty strings, `inputProjectId` a non-empty string when given,
+ * `instruction`, `projectId` and (2.1.121) `inputProjectId` included — is
+ * refused; `workflow`, `artifact` and `host` are non-empty strings,
  * `timeoutMinutes` a number and `new` a boolean when given. The `{{resultFile}}`
  * marker in the artifact is the operation's refusal, with the same code.
  */
@@ -106,9 +106,6 @@ export function parseRemoteRunRequest(body: unknown): RemoteRunRequest {
       throw new InvalidRemoteRunRequest(`\`${field}\` must be a non-empty string`);
     }
   }
-  if (b.inputProjectId !== undefined && (typeof b.inputProjectId !== 'string' || b.inputProjectId.trim() === '')) {
-    throw new InvalidRemoteRunRequest('`inputProjectId` must be a non-empty string');
-  }
   if (b.timeoutMinutes !== undefined && (typeof b.timeoutMinutes !== 'number' || !Number.isFinite(b.timeoutMinutes))) {
     throw new InvalidRemoteRunRequest('`timeoutMinutes` must be a number');
   }
@@ -118,7 +115,6 @@ export function parseRemoteRunRequest(body: unknown): RemoteRunRequest {
   return {
     workflow: b.workflow as string,
     artifact: b.artifact as string,
-    ...(b.inputProjectId !== undefined ? { inputProjectId: b.inputProjectId as string } : {}),
     host: b.host as string,
     ...(b.timeoutMinutes !== undefined ? { timeoutMinutes: b.timeoutMinutes as number } : {}),
     ...(b.new !== undefined ? { new: b.new as boolean } : {}),

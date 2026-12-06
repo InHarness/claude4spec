@@ -2,15 +2,17 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import type { ShadowDiffResponse, ShadowFileDiffHunk, ShadowFileDiffResponse } from '../../../shared/entities.js';
 import { useShadowFileDiff } from '../../hooks/useReleases.js';
+import { useShadowRepoRoot } from '../shadows/shadow-repo-context.js';
 
 export const FILE_PREVIEW_LOADING_MESSAGE = 'Loading the file…';
 export const FILE_PREVIEW_ERROR_PREFIX = 'The file preview failed:';
 export const FILE_PREVIEW_BINARY_LABEL = 'binary file';
 
 /**
- * 2.1.106 (M56 L5 mom65nly, `pxj5amp1`) — one entry of the Shadows tab's
- * outside-spec banner (a path of `outsideSpecFiles`). It expands into the
- * preview of the file outside the specification from
+ * 2.1.106 (M56 L5 mom65nly, `pxj5amp1`) — one entry of the shadow screen's
+ * outside-projects banner (a path of `outsideProjectFiles`, 2.1.121; the screen
+ * is `/workspace/shadows`). It expands into the preview of the file outside the
+ * workspace projects from
  * `GET /api/shadow-file-diff`, loaded on the first expansion (the query is
  * enabled from then on; collapsing keeps the cache):
  *
@@ -23,14 +25,15 @@ export const FILE_PREVIEW_BINARY_LABEL = 'binary file';
  * - while loading, a spinner; after an error, the error message where the
  *   hunks would be.
  *
- * Before the expansion the entry is the path alone: `outsideSpecFiles` holds
+ * Before the expansion the entry is the path alone: `outsideProjectFiles` holds
  * paths only, so the list does not know a path's project. The query key
  * carries the SHAs of the CURRENT comparison answer (`diff`).
  */
 export function ShadowFileDiffEntry({ diff, path }: { diff: ShadowDiffResponse; path: string }) {
   const [expanded, setExpanded] = useState(false);
   const [requested, setRequested] = useState(false);
-  const { data, error, isLoading, isFetching, refetch } = useShadowFileDiff(diff, path, requested);
+  const repoRoot = useShadowRepoRoot();
+  const { data, error, isLoading, isFetching, refetch } = useShadowFileDiff(repoRoot, diff, path, requested);
 
   function toggle() {
     // Expanding again after a failed load retries it (the query has `retry: false`).

@@ -33,6 +33,7 @@ import type { MarkdownFileStore } from '../services/markdown-file-store.js';
 import type { PagesService } from '../services/pages.js';
 import { ReleaseService } from '../services/release.js';
 import { parseShadowRejectRequest } from '../services/release-reject-shadow.js';
+import { workspaceShadowRepos } from './shadow-repo.js';
 import type { TagsService } from '../services/tags.js';
 import { VersionService } from '../services/versions.js';
 import type { ShadowRejectRequest, ShadowRejectResponse } from '../../shared/entities.js';
@@ -134,8 +135,9 @@ describe('M56 shadow rejection — POST /api/shadow-reject (2.1.97)', () => {
     return { tipSha: resolved.tipSha, rejectSet: resolved.rejectSet };
   };
 
+  /** 2.1.121 (M56 `22u3o5bx`): the route lies outside the project prefix — the body names the repository (`repoRoot`). */
   const reject = (body: Record<string, unknown>) =>
-    request(app).post('/api/shadow-reject').send(body);
+    request(app).post('/api/shadow-reject').send({ repoRoot: dir, ...body });
 
   /** Reject `id` with exactly what its preview showed. */
   const rejectPreviewed = async (id: string) => {
@@ -200,7 +202,7 @@ describe('M56 shadow rejection — POST /api/shadow-reject (2.1.97)', () => {
 
     app = express();
     app.use(express.json());
-    app.use('/api/shadow-reject', shadowRejectRouter(releaseService));
+    app.use('/api/shadow-reject', shadowRejectRouter(workspaceShadowRepos(() => [{ dir, releases: releaseService }])));
     app.use(errorHandler);
   });
 
@@ -244,17 +246,30 @@ describe('M56 shadow rejection — POST /api/shadow-reject (2.1.97)', () => {
 
   it('[entity:shadow-reject-request] the body is ref + expectedTipSha + expectedRejectSet ({ id, tipSha }[]), all required: a missing or ill-shaped field → 400 VALIDATION before the repository is touched', async () => {
     expectTypeOf<ShadowRejectRequest>().toEqualTypeOf<{
+      repoRoot: string;
       ref: string;
       expectedTipSha: string;
       expectedRejectSet: Array<{ id: string; tipSha: string }>;
     }>();
     const tip = await shadow('run-1/work', main);
-    const valid = { ref: 'run-1/work', expectedTipSha: tip, expectedRejectSet: [{ id: 'run-1/work', tipSha: tip }] };
+    const valid = { repoRoot: dir, ref: 'run-1/work', expectedTipSha: tip, expectedRejectSet: [{ id: 'run-1/work', tipSha: tip }] };
 
     // The parser keeps exactly the DTO's fields.
     expect(Object.keys(parseShadowRejectRequest({ ...valid, extra: 1 })).sort()).toEqual(
-      ['expectedRejectSet', 'expectedTipSha', 'ref'],
+      ['expectedRejectSet', 'expectedTipSha', 'ref', 'repoRoot'],
     );
+    // 2.1.121 (M56 `22u3o5bx`): no, an empty, a relative or a project-less `repoRoot` → 400 VALIDATION.
+    const { repoRoot: _repoRoot, ...withoutRepoRoot } = valid;
+    for (const body of [
+      withoutRepoRoot,
+      { ...valid, repoRoot: '' },
+      { ...valid, repoRoot: 'work' },
+      { ...valid, repoRoot: path.join(tmp, 'no-such-repo') },
+    ]) {
+      const res = await request(app).post('/api/shadow-reject').send(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect((res.body as ErrorBody).error.code).toBe('VALIDATION');
+    }
 
     for (const missing of ['ref', 'expectedTipSha', 'expectedRejectSet'] as const) {
       const body: Record<string, unknown> = { ...valid };

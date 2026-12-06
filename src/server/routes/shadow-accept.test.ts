@@ -44,13 +44,14 @@ import { parseShadowAcceptRequest } from '../services/release-accept-shadow.js';
 import { ReleaseFileStore } from '../services/release-store.js';
 import type { TagsService } from '../services/tags.js';
 import { VersionService } from '../services/versions.js';
-import type { ShadowAcceptRequest } from '../../shared/entities.js';
+import type { ShadowAcceptRequest, ShadowAcceptResponse } from '../../shared/entities.js';
 import type { WsEvent } from '../../shared/types.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { errorHandler } from './errors.js';
 import { gitRouter, gitShadowsRouter } from './git.js';
 import { releasesRouter } from './releases.js';
 import { shadowAcceptRouter } from './shadow-accept.js';
+import { workspaceShadowRepos } from './shadow-repo.js';
 
 const pexec = promisify(execFile);
 
@@ -105,11 +106,11 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
   let chainHook: ((abs: string, event: WatchEventKind) => Promise<void> | void) | null;
   let suppressions: Array<{ paths: string[]; released: boolean }>;
   /**
-   * 2.1.110 (M56 `spu71m1a`): the `markPeerOrigin` calls — the plan files of
-   * ANOTHER project labelled on its context, each with the file's content at
-   * the moment of the label (`null`: absent) and whether a merge was open.
+   * 2.1.121 (M56 `spu71m1a`, M40 `j37qjvvh`): the `markOrigin` calls of the
+   * project's runtime — its shadow paths labelled with the server's origin,
+   * each with whether a merge was open at the moment of the label.
    */
-  let peerLabels: Array<{ projectId: string; paths: string[]; contents: Array<string | null>; mergeOpen: boolean }>;
+  let originLabels: Array<{ paths: string[]; mergeOpen: boolean }>;
   /**
    * 2.1.102 (M56 `mghvzn0w`): the chat-artifact roots (M36: plans, briefs,
    * patches) select `m17-capture` like pages; when on, the in-band chain of a
@@ -185,10 +186,24 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     headSha = await commitAll('C2');
   };
 
-  const accept = (over: Partial<ShadowAcceptRequest> & Record<string, unknown> = {}) =>
-    request(app)
+  /**
+   * 2.1.121 (M56 `22u3o5bx`, dto `shadow-accept-response`): the acceptance is the
+   * repository's, addressed by `repoRoot`; its `201` answer is the releases per
+   * project with the git results beside them. This suite has ONE project, so
+   * `body` is its one release flattened with `gitSync` and `gitPush` (a refusal's
+   * body as sent); `raw` is the answer as sent.
+   */
+  const accept = async (
+    over: Partial<ShadowAcceptRequest> & Record<string, unknown> = {},
+  ): Promise<{ status: number; body: request.Response['body']; raw: request.Response }> => {
+    const raw = await request(app)
       .post('/api/shadow-accept')
-      .send({ ref: 'run-1/spec', name: 'v1', description: 'Accept run 1', expectedTipSha: tip, expectedHeadSha: headSha, ...over });
+      .send({ repoRoot: dir, ref: 'run-1/spec', name: 'v1', description: 'Accept run 1', expectedTipSha: tip, expectedHeadSha: headSha, ...over });
+    if (raw.status !== 201) return { status: raw.status, body: raw.body, raw };
+    const { releases, gitSync, gitPush } = raw.body as ShadowAcceptResponse;
+    expect(releases).toHaveLength(1);
+    return { status: raw.status, body: { ...releases[0]!.release, gitSync, gitPush }, raw };
+  };
 
   const unreleasedPageRows = (rel: string): number =>
     (db.prepare(`SELECT COUNT(*) AS n FROM file_version WHERE path = ? AND release_id IS NULL`).get(rel) as { n: number }).n;
@@ -213,7 +228,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     turnActive = false;
     chainHook = null;
     suppressions = [];
-    peerLabels = [];
+    originLabels = [];
     artifactChain = false;
     artifactDirs = new Map(
       (['plans', 'briefs', 'patches'] as const).map((id) => [id, path.join(dir, '.claude4spec', id)] as [string, string]),
@@ -306,20 +321,18 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
         const artifact = artifactKey(abs);
         return artifact ? [artifact] : [];
       },
-      markPeerOrigin: async (projectId, paths) => {
-        peerLabels.push({
-          projectId,
-          paths: [...paths],
-          contents: paths.map((p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null)),
-          mergeOpen: fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')),
-        });
+      markOrigin: (paths) => {
+        originLabels.push({ paths: [...paths], mergeOpen: fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD')) });
       },
     });
+    // 2.1.121 (M56 `aae2vgem`): the release is announced in its project's room.
+    releaseService.setReleaseAnnouncer((r) => ws.broadcast({ kind: 'release:created', releaseId: r.id, name: r.name }));
 
     app = express();
     app.use(express.json());
     app.use('/api/releases', releasesRouter(releaseService, ws, gitService));
-    app.use('/api/shadow-accept', shadowAcceptRouter(releaseService, ws));
+    // 2.1.121 (M56 `2obw0p2u`): the process's route, outside the project prefix, addressed by `repoRoot`.
+    app.use('/api/shadow-accept', shadowAcceptRouter(workspaceShadowRepos(() => [{ dir, releases: releaseService }])));
     app.use('/api/git', gitRouter(gitService, {}));
     // 2.1.121 (M28 `3buwjux7`): the shadow list is the process's route, outside the project prefix.
     app.use('/api/git', gitShadowsRouter({ listShadows: (repoRoot) => gitService.listShadows(repoRoot) }));
@@ -363,9 +376,14 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       gitPush: null,
     });
     expect(typeof res.body.id).toBe('number');
-    // The linked response dto `release`: its fields, `acceptedShadow` set, plus `gitSync` and `gitPush`.
-    expect(Object.keys(res.body).sort()).toEqual(
-      ['acceptedShadow', 'countBreakdown', 'createdAt', 'createdBy', 'description', 'gitPush', 'gitSync', 'id', 'name'].sort(),
+    // 2.1.121 (dto `shadow-accept-response`): `releases` (one per release project, the dto `release`
+    // without the git results), the ONE merge commit's `gitSync` and the ONE push's `gitPush`.
+    expect(Object.keys(res.raw.body).sort()).toEqual(['gitPush', 'gitSync', 'releases']);
+    const [entry] = (res.raw.body as ShadowAcceptResponse).releases;
+    expect(entry!.projectId).toBe(path.basename(dir));
+    expect(typeof entry!.projectName).toBe('string');
+    expect(Object.keys(entry!.release).sort()).toEqual(
+      ['acceptedShadow', 'countBreakdown', 'createdAt', 'createdBy', 'description', 'id', 'name'].sort(),
     );
     expect(res.body.countBreakdown).toEqual(expect.objectContaining({ pages: expect.any(Number), total: expect.any(Number) }));
     const list = await request(app).get('/api/releases');
@@ -717,14 +735,35 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     }
   });
 
-  it('[ac:ac-przyjecie-cienia-bez-zmian-tworzy-now] accepting a shadow without changes creates a new release, and the merge commit carries the release file alone', async () => {
+  it('[section:1v6myis5] [section:nemiv2qh] 2.1.121: accepting a shadow without changes and without a readable record of its own Remote Run → 409 ACCEPT_NO_RELEASE_PROJECT — there is no project to release in; the repository untouched', async () => {
     const emptyTip = await shadow('run-2/spec', c1, () => {});
     headSha = await head();
+    const before = await repoState();
+    const dbBefore = dbState();
     const res = await accept({ ref: 'run-2/spec', expectedTipSha: emptyTip, name: 'v1' });
+    expect(res.status).toBe(409);
+    await expectUntouched(res, 'ACCEPT_NO_RELEASE_PROJECT', before, dbBefore);
+    expect(suppressions).toEqual([]);
+  });
+
+  it('[ac:ac-przyjecie-cienia-bez-zmian-tworzy-now] [section:nemiv2qh] 2.1.121: a Remote Run shadow changing no release-flag root — only its own record — is released in the Run\'s project as the stand-in: a release without content changes, the merge commit carries its release file and the record', async () => {
+    const RUN = 'run-stand-0001';
+    releaseService.setWorkspaceHome(() => dir);
+    releaseService.setProjectId('app-spec');
+    releaseService.setWorkspaceProjects(() => ['app-spec']);
+    const record = `.claude4spec/runs/${RUN}/run.json`;
+    const runTip = await shadow(`${RUN}/work`, c1, () =>
+      write(record, JSON.stringify({ runId: RUN, task: { version: 1, projectId: 'app-spec', workflow: 'plan-execution' }, outcome: 'done' }) + '\n'),
+    );
+    headSha = await head();
+    const res = await accept({ ref: `${RUN}/work`, expectedTipSha: runTip, name: 'v1' });
     expect(res.status).toBe(201);
-    expect(res.body.acceptedShadow).toEqual({ id: 'run-2/spec', tipSha: emptyTip });
-    expect((await git(['rev-parse', 'HEAD^2'], dir)).trim()).toBe(emptyTip);
-    expect((await git(['diff', '--name-only', 'HEAD^1', 'HEAD'], dir)).trim()).toBe('.claude4spec/releases/v1.json');
+    expect(res.raw.body.releases.map((r: { projectId: string }) => r.projectId)).toEqual(['app-spec']);
+    expect(res.body.acceptedShadow).toEqual({ id: `${RUN}/work`, tipSha: runTip });
+    expect((await git(['rev-parse', 'HEAD^2'], dir)).trim()).toBe(runTip);
+    expect((await git(['diff', '--name-only', 'HEAD^1', 'HEAD'], dir)).trim().split('\n').sort()).toEqual(
+      ['.claude4spec/releases/v1.json', record].sort(),
+    );
   });
 
   it('[ac:ac-nieudany-commit-wydania-przyjmujacego] a failed commit of the acceptance release answers 201 with gitSync.recovery.kind merge-open — the release exists, the merge stays open', async () => {
@@ -826,7 +865,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     await expectUntouched(res, 'ACCEPT_DIRTY', before, dbBefore);
   });
 
-  it('[ac:ac-cien-zmieniajacy-plik-poza-korzeniami-2] a shadow changing a file outside the registry roots and outside the set E → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+  it('[ac:ac-cien-zmieniajacy-plik-poza-korzeniami-2] a shadow changing a file outside the roots of the repository's projects → 409 ACCEPT_OUTSIDE_PROJECTS', async () => {
     tip = await shadow('run-1/spec', c1, () => {
       write('pages/a.md', '# A\n\nA shadow\n');
       write('src/app.ts', 'export {};\n');
@@ -837,7 +876,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     const res = await accept();
     expect(res.status).toBe(409);
     expect((res.body as ErrorBody).error.details).toEqual(['src/app.ts']);
-    await expectUntouched(res, 'ACCEPT_OUTSIDE_SPEC', before, dbBefore);
+    await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
   });
 
   // ─── 2.1.64 (M17 nemiv2qh / rnwev4kg): the own Run's record directory ─────────
@@ -874,7 +913,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'))).toBe(false);
   });
 
-  it('[ac:ac-cien-runid-work-zmieniajacy-specyfika] the exemption needs both conditions — the same record change under a `<runId>/spec` id, or in a workspace without a home, is ACCEPT_OUTSIDE_SPEC', async () => {
+  it('[ac:ac-cien-runid-work-zmieniajacy-specyfika] the exemption needs both conditions — the same record change under a `<runId>/spec` id, or in a workspace without a home, is ACCEPT_OUTSIDE_PROJECTS', async () => {
     const edit = () => {
       write('pages/a.md', '# A\n\nA shadow\n');
       write('.claude4spec/runs/run-7/run.json', JSON.stringify({ runId: 'run-7' }) + '\n');
@@ -885,18 +924,18 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     headSha = await head();
     const notWork = await accept({ ref: 'run-7/spec' });
     expect(notWork.status).toBe(409);
-    expect((notWork.body as ErrorBody).error.code).toBe('ACCEPT_OUTSIDE_SPEC');
+    expect((notWork.body as ErrorBody).error.code).toBe('ACCEPT_OUTSIDE_PROJECTS');
     expect((notWork.body as ErrorBody).error.details).toEqual(['.claude4spec/runs/run-7/run.json']);
     // `<runId>/work`, but the workspace has no home.
     releaseService.setWorkspaceHome(() => null);
     tip = await shadow('run-7/work', c1, edit);
     const noHome = await accept({ ref: 'run-7/work' });
     expect(noHome.status).toBe(409);
-    expect((noHome.body as ErrorBody).error.code).toBe('ACCEPT_OUTSIDE_SPEC');
+    expect((noHome.body as ErrorBody).error.code).toBe('ACCEPT_OUTSIDE_PROJECTS');
     expect((noHome.body as ErrorBody).error.details).toEqual(['.claude4spec/runs/run-7/run.json']);
   });
 
-  it('[ac:ac-cien-zmieniajacy-katalog-rekordu-inne] a `<runId>/work` shadow changing the record directory of ANOTHER Run → 409 ACCEPT_OUTSIDE_SPEC, the repository untouched', async () => {
+  it('[ac:ac-cien-zmieniajacy-katalog-rekordu-inne] a `<runId>/work` shadow changing the record directory of ANOTHER Run → 409 ACCEPT_OUTSIDE_PROJECTS, the repository untouched', async () => {
     releaseService.setWorkspaceHome(() => dir);
     tip = await shadow('run-7/work', c1, () => {
       write('pages/a.md', '# A\n\nA shadow\n');
@@ -910,12 +949,12 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(res.status).toBe(409);
     // Only the other Run's record is outside the specification; the own one stays exempt.
     expect((res.body as ErrorBody).error.details).toEqual(['.claude4spec/runs/run-8/run.json']);
-    await expectUntouched(res, 'ACCEPT_OUTSIDE_SPEC', before, dbBefore);
+    await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
   });
 
-  it('[section:qiujabss] a `<runId>/work` shadow changing a page root of ANOTHER project of the workspace → 409 ACCEPT_OUTSIDE_SPEC, the repository untouched', async () => {
+  it('[section:n8q4uesw] a `<runId>/work` shadow changing a page root of a directory that is no project of the workspace → 409 ACCEPT_OUTSIDE_PROJECTS, the repository untouched', async () => {
     releaseService.setWorkspaceHome(() => dir);
-    // Another project of the workspace, `other/`, with its own `pages` root — not a root of this project's registry.
+    // A directory `other/` with a `pages` dir — no project of the workspace, so outside the set R.
     write('other/pages/x.md', '# X\n\nX one\n');
     const base = await commitAll('other project');
     tip = await shadow('run-7/work', base, () => {
@@ -929,7 +968,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     const res = await accept({ ref: 'run-7/work' });
     expect(res.status).toBe(409);
     expect((res.body as ErrorBody).error.details).toEqual(['other/pages/x.md']);
-    await expectUntouched(res, 'ACCEPT_OUTSIDE_SPEC', before, dbBefore);
+    await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
   });
 
   // ─── 2.1.68 (M17 rnwev4kg / nemiv2qh / 3qrdxxh2): continuation chains ─────────
@@ -980,7 +1019,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     await expectUntouched(stale, 'ACCEPT_SUPERSEDED', before, dbBefore);
   });
 
-  it('[ac:ac-przyjecie-konca-lancucha-ktorego-kata] [entity:accept-shadow] accepting the end of a chain whose every ancestor\'s record directory is the same in the shadow tip as in that ancestor\'s tip is not ACCEPT_OUTSIDE_SPEC — 201, also when an ancestor\'s ref is gone; the release records the end of the chain and the merge commit brings every record directory, without capture', async () => {
+  it('[ac:ac-przyjecie-konca-lancucha-ktorego-kata] [entity:accept-shadow] accepting the end of a chain whose every ancestor\'s record directory is the same in the shadow tip as in that ancestor\'s tip is not ACCEPT_OUTSIDE_PROJECTS — 201, also when an ancestor\'s ref is gone; the release records the end of the chain and the merge commit brings every record directory, without capture', async () => {
     releaseService.setWorkspaceHome(() => dir);
     const chained: string[] = [];
     chainHook = (abs) => void chained.push(abs);
@@ -1006,7 +1045,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(chained.some((abs) => abs.startsWith(runsDir))).toBe(false);
   });
 
-  it('[ac:ac-przyjecie-konca-lancucha-ktorego-kata-2] accepting the end of a chain that changes its ancestor\'s record directory after the ancestor\'s tip → 409 ACCEPT_OUTSIDE_SPEC naming that directory\'s files; the own directory stays exempt, the repository untouched', async () => {
+  it('[ac:ac-przyjecie-konca-lancucha-ktorego-kata-2] accepting the end of a chain that changes its ancestor\'s record directory after the ancestor\'s tip → 409 ACCEPT_OUTSIDE_PROJECTS naming that directory\'s files; the own directory stays exempt, the repository untouched', async () => {
     await chainScenario(() => write('.claude4spec/runs/run-7/notes.md', 'rewritten by the child\n'));
     tip = childTip;
     const before = await repoState();
@@ -1014,7 +1053,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     const res = await accept({ ref: 'run-8/work' });
     expect(res.status).toBe(409);
     expect((res.body as ErrorBody).error.details).toEqual(['.claude4spec/runs/run-7/notes.md', '.claude4spec/runs/run-7/run.json']);
-    await expectUntouched(res, 'ACCEPT_OUTSIDE_SPEC', before, dbBefore);
+    await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
   });
 
   it('[section:nemiv2qh] the ancestors are read from the records in the shadow tip: a record without a readable parentRunId ends the chain — the unnamed Run\'s directory stays outside the specification', async () => {
@@ -1024,7 +1063,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     tip = childTip;
     const res = await accept({ ref: 'run-8/work' });
     expect(res.status).toBe(409);
-    expect((res.body as ErrorBody).error.code).toBe('ACCEPT_OUTSIDE_SPEC');
+    expect((res.body as ErrorBody).error.code).toBe('ACCEPT_OUTSIDE_PROJECTS');
     expect((res.body as ErrorBody).error.details).toEqual(['.claude4spec/runs/run-7/run.json']);
   });
 
@@ -1514,8 +1553,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await expectDirty([`${PLANS}/kept.md`]);
     });
 
-    // 2.1.106 (M56 n8q4uesw): a plans root lies outside the set B, so a shadow that itself changes a
-    // plan file is ACCEPT_OUTSIDE_SPEC — the shadows of the two scenarios below change no plan file.
+    // 2.1.121 (M56 n8q4uesw): a plans root is in the set C — a pending plan file blocks only when the
+    // shadow changes it; the shadows of the two scenarios below change no plan file.
     it('[ac:ac-zmodyfikowany-plik-sledzony-w-korzeni-2] a modified tracked file in plans that the shadow does not change does not block the acceptance', async () => {
       await plansScenario();
       write(`${PLANS}/kept.md`, '# Kept — mine\n');
@@ -1653,8 +1692,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     /** A chat artifact: a header that declares a state, a body that carries the content. */
     const artifact = (header: Record<string, string | boolean>, body: string): string =>
       `---\n${Object.entries(header).map(([k, v]) => `${k}: ${String(v)}`).join('\n')}\n---\n${body}`;
-    // 2.1.106 (M56 n8q4uesw): a plans root lies outside the set B — a plain shadow changing a plan
-    // file is refused, so the plans case (the entry plan's flag of a Run) is in the 2.1.106 block below.
+    // 2.1.121 (M56 n8q4uesw): a plans root is in the set R like these — the plans case of a Run
+    // shadow is in the 2.1.121 block below.
     const ARTIFACTS = [
       { rootId: 'briefs', rel: 'b.md', header: { type: 'brief', implemented: false }, flip: { implemented: true } },
       { rootId: 'patches', rel: 'x.md', header: { type: 'patch', applied: false }, flip: { applied: true } },
@@ -1705,13 +1744,16 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     });
   });
 
-  // ─── 2.1.106 (M56 88o6tt2w / n8q4uesw / nemiv2qh): the entry plan's flag of execution ──
-  // A plans root lies outside the set B; a Run shadow's change of its entry plan is exempted
-  // from outsideSpecFiles — 2.1.113: its body and `title` may change, `applied` stays or goes
-  // to `true`; `applied: false`, another header key, a deletion and a move are refused. The workspace home is the
-  // repository root, the current project is `app-spec`, the workspace also holds `other-spec`.
+  // ─── 2.1.121 (M56 n8q4uesw / nemiv2qh / 1v6myis5): plan files of a Run shadow ──
+  // A plans root is a root of the repository's projects (the set R): every change of a plan
+  // file — its body, any header key, `applied` either way, a deletion, a move, a plan other than
+  // the entry plan — rides the shadow without a refusal; the human decides in the preview (M63
+  // `f7y5kxam`). The plan exemptions and the set E of 2.1.106–2.1.110 are gone. A path in the
+  // directory of a workspace project whose context is not ready is `ACCEPT_PROJECT_NOT_READY`.
+  // The workspace home is the repository root, the current project is `app-spec`, the workspace
+  // also holds `other-spec`.
 
-  describe('2.1.106 — the entry plan\'s flag of execution (M56 88o6tt2w)', () => {
+  describe('2.1.121 — plan files ride a Run shadow like any change in the roots of the repository\'s projects (M56 n8q4uesw)', () => {
     const PLANS = '.claude4spec/plans';
     const PLAN = `${PLANS}/p.md`;
     const OTHER_PLAN = `${PLANS}/q.md`;
@@ -1774,14 +1816,32 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       });
     };
     const acceptRun = (runId = RUN, over: Partial<ShadowAcceptRequest> = {}) => accept({ ref: `${runId}/work`, ...over });
-    /** 409 ACCEPT_OUTSIDE_SPEC naming exactly `paths`, the repository and the version log untouched. */
+    /** 409 ACCEPT_OUTSIDE_PROJECTS naming exactly `paths`, the repository and the version log untouched. */
     const expectOutside = async (paths: string[], runId = RUN): Promise<void> => {
       const before = await repoState();
       const dbBefore = dbState();
       const res = await acceptRun(runId);
       expect(res.status).toBe(409);
       expect((res.body as ErrorBody).error.details).toEqual(paths);
-      await expectUntouched(res, 'ACCEPT_OUTSIDE_SPEC', before, dbBefore);
+      await expectUntouched(res, 'ACCEPT_OUTSIDE_PROJECTS', before, dbBefore);
+    };
+    /** 2.1.121: 201 — the merge commit (two parents) carries `paths` (renames as a deletion and an addition). */
+    const expectAccepted = async (paths: string[], runId = RUN): Promise<void> => {
+      const res = await acceptRun(runId);
+      expect(res.status).toBe(201);
+      expect((await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ')).toHaveLength(3);
+      const inMerge = (await git(['diff', '--no-renames', '--name-only', 'HEAD^1', 'HEAD'], dir)).split('\n');
+      expect(inMerge).toEqual(expect.arrayContaining(paths));
+    };
+    /** 2.1.121 (M56 `1v6myis5`): 409 ACCEPT_PROJECT_NOT_READY naming `projectIds`, the repository and the version log untouched. */
+    const expectNotReady = async (projectIds: string[], runId = RUN): Promise<void> => {
+      const before = await repoState();
+      const dbBefore = dbState();
+      const res = await acceptRun(runId);
+      expect(res.status).toBe(409);
+      expect((res.body as ErrorBody).error.details).toEqual(projectIds);
+      await expectUntouched(res, 'ACCEPT_PROJECT_NOT_READY', before, dbBefore);
+      expect(suppressions).toEqual([]);
     };
 
     beforeEach(() => {
@@ -1880,7 +1940,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await expectUntouched(res, 'ACCEPT_DIRTY', before, dbBefore);
     });
 
-    it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-8] a Run shadow setting `applied: true` in its entry plan which the master deleted since the base → 409 ACCEPT_CONFLICTS — the flag is exempted, the trial merge conflicts', async () => {
+    it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-8] a Run shadow setting `applied: true` in its entry plan which the master deleted since the base → 409 ACCEPT_CONFLICTS — the gate admits the change, the trial merge conflicts', async () => {
       const base = await planBase();
       tip = await planRun(RUN, base, PLAN_TASK, () => write(PLAN, planFile(FLIPPED)));
       fs.rmSync(path.join(dir, PLAN));
@@ -1901,14 +1961,15 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(await git(['show', `HEAD:${PLAN}`], dir)).toBe(anchored);
     });
 
-    it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-5] a Run shadow setting `applied: true` in a plan other than its entry plan → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[ac:ac-cien-ustawiajacy-applied-true-w-plani-5] [ac:ac-cien-ustawiajacy-applied-true-w-plani-9] 2.1.121: a Run shadow setting `applied: true` in a plan other than its entry plan is accepted — no plan exemption gates it any more', async () => {
       await runFromBase(() => write(OTHER_PLAN, planFile('type: plan\ntitle: Q\napplied: true', '# Q\n')));
-      await expectOutside([OTHER_PLAN]);
+      await expectAccepted([OTHER_PLAN, 'pages/a.md']);
     });
 
-    it('[ac:ac-cien-ustawiajacy-applied-false-w-plan] a Run shadow setting `applied: false` in its entry plan → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[ac:ac-cien-ustawiajacy-applied-false-w-plan] [ac:ac-cien-ustawiajacy-applied-false-w-plan-2] 2.1.121: a Run shadow setting `applied: false` in its entry plan is accepted', async () => {
       await runFromBase(() => write(PLAN, planFile(HEADER)), PLAN_TASK, FLIPPED);
-      await expectOutside([PLAN]);
+      await expectAccepted([PLAN]);
+      expect(await git(['show', `HEAD:${PLAN}`], dir)).toBe(planFile(HEADER));
     });
 
     it('[ac:ac-cien-zmieniajacy-cialo-planu-wejscia-2] [section:88o6tt2w] a Run shadow changing the body of its entry plan is accepted — the merge commit brings the plan in', async () => {
@@ -1958,12 +2019,12 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(planRows()).toEqual(rowsBefore);
     });
 
-    it('[section:88o6tt2w] a Run shadow changing a header key of its entry plan other than `title` and `applied` → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[section:n8q4uesw] 2.1.121: a Run shadow changing a header key of its entry plan other than `title` and `applied` is accepted', async () => {
       await runFromBase(() => write(PLAN, planFile('type: other\ntitle: P\napplied: false')));
-      await expectOutside([PLAN]);
+      await expectAccepted([PLAN]);
     });
 
-    it('[ac:ac-cien-runu-z-plikiem-przebiegu-w-korze] [entity:accept-shadow] a Run shadow carrying a run file in the `workflow-runs` root and the commits of its stages is accepted — the run file lies in a registry root, inside the set B', async () => {
+    it('[ac:ac-cien-runu-z-plikiem-przebiegu-w-korze] [entity:accept-shadow] a Run shadow carrying a run file in the `workflow-runs` root and the commits of its stages is accepted — the run file lies in a registry root, inside the set R', async () => {
       const RUN_FILE = '.claude4spec/workflow-runs/wf-0001.json';
       const base = await planBase();
       const tmp = `tmp-wf-${++n}`;
@@ -1988,22 +2049,25 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(await git(['show', 'HEAD:pages/a.md'], dir)).toBe('# A\n\nStage 1\n');
     });
 
-    it('[ac:ac-cien-usuwajacy-plik-planu-wejscia-kon] a Run shadow deleting the file of its entry plan → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[ac:ac-cien-usuwajacy-plik-planu-wejscia-kon] [ac:ac-cien-usuwajacy-plik-planu-wejscia-da] 2.1.121: a Run shadow deleting the file of its entry plan is accepted — the merge commit deletes it', async () => {
       await runFromBase(() => fs.rmSync(path.join(dir, PLAN)));
-      await expectOutside([PLAN]);
+      await expectAccepted([PLAN]);
+      expect(read(PLAN)).toBeNull();
     });
 
-    it('[ac:ac-cien-przenoszacy-plik-planu-wejscia-k] a Run shadow moving the file of its entry plan → 409 ACCEPT_OUTSIDE_SPEC naming both paths', async () => {
+    it('[ac:ac-cien-przenoszacy-plik-planu-wejscia-k] [ac:ac-cien-przenoszacy-plik-planu-wejscia-d] 2.1.121: a Run shadow moving the file of its entry plan is accepted — the merge commit carries both paths', async () => {
       await runFromBase(() => {
         fs.renameSync(path.join(dir, PLAN), path.join(dir, PLANS, 'moved.md'));
       });
-      await expectOutside([`${PLANS}/moved.md`, PLAN]);
+      await expectAccepted([`${PLANS}/moved.md`, PLAN]);
+      expect(read(PLAN)).toBeNull();
+      expect(read(`${PLANS}/moved.md`)).toBe(planFile(HEADER));
     });
 
-    // ─── 2.1.110 (M56 qiujabss / vtilrlp4 / 1v6myis5): the plan files of the set E ───
+    // ─── 2.1.121 (M56 n8q4uesw / 1v6myis5): other projects of the workspace ───
     /**
-     * Another project of the workspace at `other/` (in the Run's repository) — or, with `outside`,
-     * one whose directory lies outside the Run's repository. 2.1.111: no `git.enabled` qualifier.
+     * Another project of the workspace at `other/` (in the Run's repository) whose context is NOT
+     * built here — or, with `outside`, one whose directory lies outside the Run's repository.
      */
     const wireOther = (outside = false): void => {
       const otherDir = outside ? path.join(path.dirname(dir), `${path.basename(dir)}-elsewhere`) : path.join(dir, 'other');
@@ -2015,7 +2079,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     const OTHER_PROJECT_PLAN = `other/${PLANS}/o.md`;
     const O_BASE = planFile('type: plan\ntitle: O\napplied: false', BODY);
 
-    it('[ac:ac-cien-runu-zmieniajacy-tresc-planu-inn] a Run shadow changing the content of a plan of the Run\'s project other than its entry plan is accepted — the set E exempts it, the merge commit brings it in', async () => {
+    it('[ac:ac-cien-runu-zmieniajacy-tresc-planu-inn] a Run shadow changing the content of a plan of the Run\'s project other than its entry plan is accepted — the merge commit brings it in', async () => {
       const rewritten = planFile('type: plan\ntitle: Q\napplied: false', '# Q\n\nRewritten by the Run.\n');
       await runFromBase(() => write(OTHER_PLAN, rewritten));
       const res = await acceptRun();
@@ -2031,58 +2095,59 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       expect(await git(['show', `HEAD:${PLANS}/new.md`], dir)).toBe(added);
     });
 
-    it('[section:vtilrlp4] a Run shadow adding a plan file under `other/` while the workspace project `other-spec` lies outside the Run\'s repository (not the Run\'s project) → 409 ACCEPT_OUTSIDE_SPEC — that project is outside the set E', async () => {
+    it('[section:n8q4uesw] a Run shadow adding a plan file under `other/` while the workspace project `other-spec` lies outside the Run\'s repository → 409 ACCEPT_OUTSIDE_PROJECTS — `other/` holds no root of the repository\'s projects', async () => {
       wireOther(true);
       await runFromBase(() => write(`other/${PLANS}/new.md`, planFile('type: plan\ntitle: New\napplied: false', '# New\n')));
       await expectOutside([`other/${PLANS}/new.md`]);
     });
 
-    it('[section:qiujabss] a Run shadow changing `applied` of a plan other than its entry plan stays outside the specification — also with a `task` without an artifact, whose chain carries no entry plan', async () => {
+    it('[ac:ac-cien-runu-usuwajacy-plan-inny-niz-pla-2] [section:n8q4uesw] 2.1.121: a Run shadow changing `applied` of a plan with a `task` without an artifact (no entry plan in its chain) is accepted', async () => {
       await runFromBase(() => write(PLAN, planFile(FLIPPED)), NO_ARTIFACT_TASK);
-      await expectOutside([PLAN]);
+      await expectAccepted([PLAN]);
     });
 
-    it('[section:qiujabss] a Run shadow adding a plan with `applied: true` → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[section:n8q4uesw] 2.1.121: a Run shadow adding a plan with `applied: true` is accepted', async () => {
       await runFromBase(() => write(`${PLANS}/new.md`, planFile('type: plan\ntitle: New\napplied: true', '# New\n')));
-      await expectOutside([`${PLANS}/new.md`]);
+      await expectAccepted([`${PLANS}/new.md`]);
     });
 
-    it('[ac:ac-cien-runu-usuwajacy-plan-inny-niz-pla] [entity:accept-shadow] a Run shadow deleting a plan other than its entry plan → 409 ACCEPT_OUTSIDE_SPEC, the repository untouched', async () => {
+    it('[ac:ac-cien-runu-usuwajacy-plan-inny-niz-pla] [entity:accept-shadow] 2.1.121: a Run shadow deleting a plan other than its entry plan is accepted — the merge commit deletes it', async () => {
       await runFromBase(() => fs.rmSync(path.join(dir, OTHER_PLAN)));
-      await expectOutside([OTHER_PLAN]);
+      await expectAccepted([OTHER_PLAN]);
+      expect(read(OTHER_PLAN)).toBeNull();
     });
 
-    it('[section:qiujabss] a Run shadow deleting a plan of another project of the set E → 409 ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[section:1v6myis5] a Run shadow deleting a plan of another project of the workspace whose context is not ready → 409 ACCEPT_PROJECT_NOT_READY naming it, the repository untouched, nothing suppressed', async () => {
       wireOther();
       write(OTHER_PROJECT_PLAN, O_BASE);
       await runFromBase(() => fs.rmSync(path.join(dir, OTHER_PROJECT_PLAN)));
-      await expectOutside([OTHER_PROJECT_PLAN]);
+      await expectNotReady(['other-spec']);
     });
 
-    it('[ac:ac-cien-runu-dodajacy-plik-w-korzeniu-st] [entity:accept-shadow] a Run shadow adding a file in the page root of another project → 409 ACCEPT_OUTSIDE_SPEC, the repository untouched — the set E holds plans only', async () => {
+    it('[ac:ac-cien-runu-dodajacy-plik-w-korzeniu-st] [entity:accept-shadow] a Run shadow adding a file in the page root of another project whose context is not ready → 409 ACCEPT_PROJECT_NOT_READY, the repository untouched', async () => {
       wireOther();
       await runFromBase(() => write('other/pages/new.md', '# New\n'));
-      await expectOutside(['other/pages/new.md']);
+      await expectNotReady(['other-spec']);
     });
 
-    it('[ac:ac-cien-runu-zmieniajacy-encje-innego-pr] [entity:accept-shadow] a Run shadow changing an entity of another project → 409 ACCEPT_OUTSIDE_SPEC, the repository untouched', async () => {
+    it('[ac:ac-cien-runu-zmieniajacy-encje-innego-pr] [entity:accept-shadow] a Run shadow changing an entity of another project whose context is not ready → 409 ACCEPT_PROJECT_NOT_READY, the repository untouched', async () => {
       wireOther();
       write('other/.claude4spec/entities/endpoint/x.json', entityFile({ slug: 'x', summary: 'v1' }));
       await runFromBase(() => write('other/.claude4spec/entities/endpoint/x.json', entityFile({ slug: 'x', summary: 'v2' })));
-      await expectOutside(['other/.claude4spec/entities/endpoint/x.json']);
+      await expectNotReady(['other-spec']);
     });
 
-    it('[ac:ac-cien-runu-zmieniajacy-plan-ktory-na-m] [section:1v6myis5] a Run shadow changing a plan of another project of the set E which has a pending change on the master → 409 ACCEPT_DIRTY naming it, the repository untouched', async () => {
+    it('[section:rnwev4kg] ACCEPT_PROJECT_NOT_READY comes before ACCEPT_STALE and ACCEPT_DIRTY: a Run shadow changing a plan of a not-ready project which has a pending change on the master, with stale SHAs', async () => {
       wireOther();
       write(OTHER_PROJECT_PLAN, O_BASE);
       await runFromBase(() => write(OTHER_PROJECT_PLAN, O_BASE.replace('Line 2.', 'Line 2, rewritten by the Run.')));
       write(OTHER_PROJECT_PLAN, `${O_BASE}Pending on the master.\n`);
       const before = await repoState();
       const dbBefore = dbState();
-      const res = await acceptRun();
+      const res = await acceptRun(RUN, { expectedHeadSha: 'e'.repeat(40) });
       expect(res.status).toBe(409);
-      expect((res.body as ErrorBody).error.details).toEqual([OTHER_PROJECT_PLAN]);
-      await expectUntouched(res, 'ACCEPT_DIRTY', before, dbBefore);
+      expect((res.body as ErrorBody).error.details).toEqual(['other-spec']);
+      await expectUntouched(res, 'ACCEPT_PROJECT_NOT_READY', before, dbBefore);
     });
 
     it('[ac:ac-cien-runu-zmieniajacy-plan-ktory-na-m] a Run shadow changing a plan of the Run\'s project which has a pending change on the master → 409 ACCEPT_DIRTY', async () => {
@@ -2096,122 +2161,41 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
       await expectUntouched(res, 'ACCEPT_DIRTY', before, dbBefore);
     });
 
-    // ─── 2.1.110 (M56 nk344dz5 / mghvzn0w / spu71m1a / qi04ao7g, M28 hx3ecmcl): the merge and its rollback ───
+    // ─── 2.1.121 (M56 nk344dz5 / mghvzn0w / spu71m1a / qi04ao7g): plan files through the merge and its rollback ───
+    // (a shadow changing the plans of another, BUILT project: `shadow-accept-multi-project.test.ts`)
 
-    it('[ac:ac-cien-runu-dodajacy-plan-w-innym-proje] [ac:ac-po-przyjeciu-cienia-runu-plik-planu-d] [section:hx3ecmcl] a Run shadow adding a plan in another project of the set E is accepted — the merge commit (two parents) brings the plan file into HEAD', async () => {
-      wireOther();
-      write(OTHER_PROJECT_PLAN, O_BASE);
-      const NEW = `other/${PLANS}/added.md`;
-      const added = planFile('type: plan\ntitle: Added\napplied: false', '# Added\n');
-      await runFromBase(() => write(NEW, added));
-      const res = await acceptRun();
-      expect(res.status).toBe(201);
-      expect(res.body).toMatchObject({ acceptedShadow: { id: `${RUN}/work`, tipSha: tip }, gitSync: { status: 'committed' } });
-      expect((await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ').slice(1)).toEqual([headSha, tip]);
-      expect(await git(['show', `HEAD:${NEW}`], dir)).toBe(added);
-      expect((await git(['diff', '--name-only', 'HEAD^1', 'HEAD'], dir)).split('\n')).toContain(NEW);
-      expect(read(NEW)).toBe(added);
-      // Nothing of it is left pending: the whole merge index went into the merge commit.
-      expect(await git(['status', '--porcelain', '--', 'other'], dir)).toBe('');
-    });
-
-    it('[ac:ac-po-przyjeciu-cienia-runu-plan-innego] [section:spu71m1a] [section:mghvzn0w] the plan file of another project is labelled with markOrigin on that project before the merge — not suppressed and not captured by the Run\'s project, whose own paths are', async () => {
-      wireOther();
-      write(OTHER_PROJECT_PLAN, O_BASE);
-      const changed = O_BASE.replace('Line 2.', 'Line 2, rewritten by the Run.');
-      const chained: string[] = [];
-      chainHook = (abs) => void chained.push(abs);
-      await runFromBase(() => write(OTHER_PROJECT_PLAN, changed));
-      const res = await acceptRun();
-      expect(res.status).toBe(201);
-      expect(await git(['show', `HEAD:${OTHER_PROJECT_PLAN}`], dir)).toBe(changed);
-      const abs = path.join(dir, OTHER_PROJECT_PLAN);
-      // Labelled once, on the plan's project, before the merge (the master's content, no merge open).
-      expect(peerLabels).toEqual([{ projectId: 'other-spec', paths: [abs], contents: [O_BASE], mergeOpen: false }]);
-      // The Run's project suppresses and captures its own paths only.
-      expect(suppressions).toHaveLength(1);
-      expect(suppressions[0]!.paths).not.toContain(abs);
-      expect(suppressions[0]!.paths).toContain(path.join(dir, 'pages/a.md'));
-      expect(chained).not.toContain(abs);
-      expect(chained).toContain(path.join(dir, 'pages/a.md'));
-      // No version row of it in the Run's project's log.
-      expect(db.prepare(`SELECT COUNT(*) AS n FROM file_version WHERE path LIKE '%o.md'`).get()).toEqual({ n: 0 });
-    });
-
-    it('[section:mghvzn0w] a plan added in the Run\'s own project goes through the in-band chain of the Run\'s project — suppressed, captured on the plans axis, no label on another project', async () => {
+    it('[section:mghvzn0w] [section:spu71m1a] a plan added in the Run\'s own project goes through the in-band chain of the Run\'s project — labelled with the server\'s origin and suppressed before the merge, captured on the plans axis as the agent', async () => {
       artifactChain = true;
       const added = planFile('type: plan\ntitle: New\napplied: false', '# New\n\nBrought by the Run.\n');
       await runFromBase(() => write(`${PLANS}/new.md`, added));
       const res = await acceptRun();
       expect(res.status).toBe(201);
       expect(await git(['show', `HEAD:${PLANS}/new.md`], dir)).toBe(added);
-      expect(suppressions[0]!.paths).toContain(path.join(dir, PLANS, 'new.md'));
-      expect(peerLabels).toEqual([]);
+      const abs = path.join(dir, PLANS, 'new.md');
+      expect(suppressions[0]!.paths).toContain(abs);
+      // 2.1.121 (M56 `spu71m1a`): the same paths labelled in the same step, before the merge.
+      expect(originLabels).toEqual([{ paths: suppressions[0]!.paths, mergeOpen: false }]);
       const rows = db.prepare(`SELECT op, changed_by FROM file_version WHERE rootId = 'plans' AND path = 'new.md'`).all();
       expect(rows).toEqual([expect.objectContaining({ changed_by: 'agent' })]);
     });
 
-    it('[ac:ac-cien-runu-zmieniajacy-plan-innego-pro] a Run shadow changing a plan of another project which the master changed in a commit that does not overlap is accepted — the merge keeps both changes', async () => {
-      wireOther();
-      write(OTHER_PROJECT_PLAN, O_BASE);
-      await runFromBase(() => write(OTHER_PROJECT_PLAN, O_BASE.replace('Line 2.', 'Line 2, by the Run.')));
-      const onMaster = O_BASE.replace('Line 8.', 'Line 8, on the master.');
-      write(OTHER_PROJECT_PLAN, onMaster);
-      headSha = await commitAll('master edits the other project\'s plan');
-      const res = await acceptRun();
-      expect(res.status).toBe(201);
-      const both = onMaster.replace('Line 2.', 'Line 2, by the Run.');
-      expect(await git(['show', `HEAD:${OTHER_PROJECT_PLAN}`], dir)).toBe(both);
-      expect(read(OTHER_PROJECT_PLAN)).toBe(both);
-      expect(peerLabels.map((l) => l.contents)).toEqual([[onMaster]]);
-    });
-
-    it('[ac:ac-cofniecie-przyjecia-cienia-runu-zosta] [section:qi04ao7g] a failure after the merge leaves the plan file of another project in HEAD and on disk with its content from before the call — labelled again before the abort, no chain and no clean-up of it in the Run\'s project', async () => {
-      wireOther();
-      write(OTHER_PROJECT_PLAN, O_BASE);
-      const changed = O_BASE.replace('Line 2.', 'Line 2, rewritten by the Run.');
-      await runFromBase(() => write(OTHER_PROJECT_PLAN, changed));
-      const chained: string[] = [];
-      chainHook = (abs, event) => {
-        chained.push(abs);
-        if (abs === path.join(pagesDir, 'a.md') && event !== 'unlink' && read('pages/a.md')?.includes('shadow')) {
-          throw new Error('injected chain failure');
-        }
-      };
+    it('[ac:ac-po-nieudanym-przyjeciu-cienia-zmienia] [section:qi04ao7g] a failure after the merge removes a plan file the shadow added in the Run\'s project from the working tree, as it was before the call, and lifts the suppression', async () => {
+      const NEW = `${PLANS}/added.md`;
+      await runFromBase(() => write(NEW, planFile('type: plan\ntitle: Added\napplied: false', '# Added\n')));
+      failChainOfA();
       const res = await acceptRun();
       expect(res.status).toBe(500);
       expect((res.body as ErrorBody).error.code).toBe('ACCEPT_FAILED');
       expect(await head()).toBe(headSha);
       expect(fs.existsSync(path.join(dir, '.git', 'MERGE_HEAD'))).toBe(false);
-      expect(await git(['show', `HEAD:${OTHER_PROJECT_PLAN}`], dir)).toBe(O_BASE);
-      expect(read(OTHER_PROJECT_PLAN)).toBe(O_BASE);
-      expect(await git(['status', '--porcelain', '--', 'other'], dir)).toBe('');
-      const abs = path.join(dir, OTHER_PROJECT_PLAN);
-      // Before the merge, and again before the abort restores it (the merged content, the merge open).
-      expect(peerLabels).toEqual([
-        { projectId: 'other-spec', paths: [abs], contents: [O_BASE], mergeOpen: false },
-        { projectId: 'other-spec', paths: [abs], contents: [changed], mergeOpen: true },
-      ]);
-      expect(chained).not.toContain(abs);
+      expect(read(NEW)).toBeNull();
+      expect(await git(['ls-files', '--', NEW], dir)).toBe('');
       expect(suppressions[0]!.released).toBe(true);
     });
 
-    it('[ac:ac-cofniecie-przyjecia-cienia-runu-zosta] a failure after the merge removes a plan file the shadow added in another project from the working tree, as it was before the call', async () => {
-      wireOther();
-      write(OTHER_PROJECT_PLAN, O_BASE);
-      const NEW = `other/${PLANS}/added.md`;
-      await runFromBase(() => write(NEW, planFile('type: plan\ntitle: Added\napplied: false', '# Added\n')));
-      failChainOfA();
-      const res = await acceptRun();
-      expect(res.status).toBe(500);
-      expect(await head()).toBe(headSha);
-      expect(read(NEW)).toBeNull();
-      expect(await git(['ls-files', '--', NEW], dir)).toBe('');
-    });
-
-    it('[entity:accept-shadow] [section:88o6tt2w] the exemption needs the CURRENT project: the same flag change of an entry plan of another project of the workspace is ACCEPT_OUTSIDE_SPEC', async () => {
+    it('[entity:accept-shadow] [section:n8q4uesw] 2.1.121: the flag change of an entry plan whose Run is another project\'s is accepted like any change in the roots — no exemption needs the current project any more', async () => {
       await runFromBase(() => write(PLAN, planFile(FLIPPED)), planTask('other-spec'));
-      await expectOutside([PLAN]);
+      await expectAccepted([PLAN]);
     });
   });
 });

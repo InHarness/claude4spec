@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.97 (M56 L5 mom65nly, ui-view `releases-list` → Shadows) — rejecting a
- * shadow from `/releases`: Reject next to Accept (inactive only for a shadow
+ * 2.1.97 (M56 L5 mom65nly; 2.1.121: ui-view `workspace-shadows`) — rejecting
+ * a shadow from `/workspace/shadows`: Reject next to Accept (inactive only for a shadow
  * with `supersededBy`), the `shadow-reject` window with the preview's payload
  * listing the whole `rejectSet`, the request with those values, the
- * `shadow-rejecting` state (spinner, picker and tab switcher locked), the
+ * `shadow-rejecting` state (spinner, picker locked), the
  * outcome and refusal toasts, the invalidation of `['git-shadows']` and
  * `['shadow-diff']` on every 200 answer, and the selection / `ref` let go
  * after `deleted` and `local-only`.
@@ -66,7 +66,7 @@ vi.mock('../lib/project-reload.js', () => ({
   },
 }));
 
-import { ReleasesPage } from './ReleasesPage.js';
+import { WorkspaceShadowsPage } from './shadows/WorkspaceShadowsPage.js';
 import { UI_EVENTS, type ModalRequest } from '../ui/events.js';
 import { ShadowReject } from '../ui/modals/ShadowReject.js';
 import { useGitOpsStore } from '../state/gitOps.js';
@@ -76,6 +76,7 @@ import { useGitOpsStore } from '../state/gitOps.js';
 const SHADOW = 'run-1/spec';
 const TIP = 'bbbbbbb2222222222222222222222222222222';
 const HEAD = 'ccccccc3333333333333333333333333333333';
+const REPO = '/repo';
 const COMMITS = [
   { sha: TIP, subject: 'Add the orders endpoint', body: 'Covers create and list.' },
   { sha: 'eeeeeee5555555555555555555555555555555', subject: 'Rename the order DTO', body: '' },
@@ -90,12 +91,21 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     masterAhead: 0,
     conflicts: [],
     mergePreview: true,
-    outsideSpecFiles: [],
+    outsideProjectFiles: [],
+    releaseProjects: [{ projectId: 'app-spec', projectName: 'App spec' }],
+    planFiles: [],
     touchesReleases: false,
     commits: COMMITS,
-    entities: [{ type: 'endpoint', slug: 'get-orders', op: 'created', changes: [] }],
-    pages: [],
-    before: {},
+    projects: [
+      {
+        projectId: 'app-spec',
+        projectName: 'App spec',
+        kind: 'spec',
+        entities: [{ type: 'endpoint', slug: 'get-orders', op: 'created', changes: [] }],
+        pages: [],
+        before: {},
+      },
+    ],
     ...over,
   };
 }
@@ -123,7 +133,13 @@ let qc: QueryClient;
 
 const onToast = (e: Event) => toasts.push((e as CustomEvent).detail);
 const onModal = (e: Event) => modals.push((e as CustomEvent).detail);
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
+/** The request path, without the project prefix and (2.1.121) without the trailing `repoRoot` of the shadow routes. */
+const normalize = (url: unknown) =>
+  String(url)
+    .replace(/^\/api\/projects\/[^/]+/, '/api')
+    .replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1')
+    .replace(/&repoRoot=[^&]*$/, '');
+const paths = () => fetchMock.mock.calls.map(([url]) => normalize(url));
 const count = (path: string) => paths().filter((p) => p === path).length;
 const diffCount = () => paths().filter((p) => p.startsWith('/api/shadow-diff')).length;
 
@@ -139,18 +155,21 @@ async function flush() {
   }
 }
 
-async function mount(
-  props: { tab?: 'list' | 'compare' | 'shadow'; shadowRef?: string; visit?: string } = { tab: 'shadow', shadowRef: SHADOW },
-  opts: { routeClearsRef?: boolean } = {},
-) {
+async function mount(props: { shadowRef?: string } = { shadowRef: SHADOW }, opts: { routeClearsRef?: boolean } = {}) {
   // `routeClearsRef`: as the route does (`router.tsx`), the cleared ref re-renders
-  // the screen without `shadowRef`, on a replaced entry (a new `visit`).
+  // the screen without `ref` (a replaced entry).
   const onClearShadowRef = (): void => {
     clearedRef += 1;
-    if (opts.routeClearsRef) render({ tab: 'shadow', visit: `replaced-${clearedRef}` });
+    if (opts.routeClearsRef) render({});
   };
   const render = (p: typeof props) =>
-    root.render(createElement(QueryClientProvider, { client: qc }, createElement(ReleasesPage, { ...p, onClearShadowRef })));
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(WorkspaceShadowsPage, { requestedRef: p.shadowRef, requestedRepoRoot: REPO, onClearShadowRef }),
+      ),
+    );
   await act(async () => {
     render(props);
   });
@@ -158,9 +177,6 @@ async function mount(
 }
 
 const q = <T extends HTMLElement = HTMLElement>(sel: string) => host.querySelector<T>(sel);
-const acceptButton = () => q<HTMLButtonElement>('[data-shadow-accept]');
-const tabs = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-const panel = (id: string) => host.querySelector<HTMLElement>(`[role="tabpanel"][data-tab-panel="${id}"]`);
 
 async function click(el: HTMLElement | null) {
   expect(el).not.toBeNull();
@@ -200,7 +216,7 @@ beforeEach(() => {
   toasts = [];
   modals = [];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
+    const path = normalize(url);
     if (path === '/api/shadow-reject' && init?.method === 'POST') {
       rejectBodies.push(JSON.parse(String(init.body)));
       if (rejectGate) await rejectGate;
@@ -253,8 +269,8 @@ const listed = (id: string, tipSha: string, over: Record<string, unknown> = {}) 
   ...over,
 });
 
-describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', () => {
-  it('[ac:ac-przycisk-reject-w-zakladce-shadows-je] Reject in the Shadows tab is inactive for a shadow whose preview carries supersededBy, with the hint "Superseded by {id} — reject the end of the chain", and opens nothing; the same shadow without supersededBy has it active', async () => {
+describe('/workspace/shadows — rejecting a shadow (M56 mom65nly, 2.1.97)', () => {
+  it('[ac:ac-przycisk-reject-w-zakladce-shadows-je] [entity:workspace-shadows] Reject on the shadow screen is inactive for a shadow whose preview carries supersededBy, with the hint "Superseded by {id} — reject the end of the chain", and opens nothing; the same shadow without supersededBy has it active', async () => {
     diffBody = shadowDiff({ supersededBy: ['run-2/work'] });
     await mount();
     expect(rejectButton()).not.toBeNull();
@@ -273,11 +289,11 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     expect(q('[data-shadow-reject-reason]')).toBeNull();
   });
 
-  it('[entity:releases-list] Reject stays active where Accept is blocked by conflicts, files outside the specification or a change in the releases root', async () => {
+  it('[entity:workspace-shadows] Reject stays active where Accept is blocked by conflicts, files outside the workspace projects or a change in the releases root', async () => {
     diffBody = shadowDiff({
       mode: 'shadow-only',
       conflicts: ['pages/a.md'],
-      outsideSpecFiles: ['src/app.ts'],
+      outsideProjectFiles: ['src/app.ts'],
       touchesReleases: true,
       rejectSet: [{ id: SHADOW, tipSha: TIP }],
     });
@@ -295,10 +311,12 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     diffBody = shadowDiff({ rejectSet });
     await mount();
     const request = await rejectWith(true);
-    expect(request.props).toEqual({ shadowId: SHADOW, tipSha: TIP, rejectSet });
-    expect(rejectBodies).toEqual([{ ref: SHADOW, expectedTipSha: TIP, expectedRejectSet: rejectSet }]);
+    expect(request.props).toEqual({ repoRoot: REPO, shadowId: SHADOW, tipSha: TIP, rejectSet });
+    expect(rejectBodies).toEqual([{ repoRoot: REPO, ref: SHADOW, expectedTipSha: TIP, expectedRejectSet: rejectSet }]);
+    // 2.1.121: outside the project prefix.
+    expect(fetchMock.mock.calls.some(([u]) => String(u) === '/api/shadow-reject')).toBe(true);
 
-    // The window itself, rendered from that request: every id of the set, the irreversibility, every project.
+    // The window itself, rendered from that request: every id of the set, the irreversibility, the repository.
     const modalHost = document.createElement('div');
     document.body.appendChild(modalHost);
     const modalRoot = createRoot(modalHost);
@@ -309,7 +327,7 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     const ids = Array.from(modalHost.querySelectorAll('[data-shadow-reject-id]')).map((li) => li.textContent);
     expect(ids).toEqual([SHADOW, ANCESTOR, 'run-00/spec']);
     expect(modalHost.textContent).toContain('cannot be undone');
-    expect(modalHost.textContent).toContain('every project');
+    expect(modalHost.textContent).toContain('disappears from the repository');
     const submit = modalHost.querySelector<HTMLButtonElement>('[data-shadow-reject-submit]')!;
     expect(submit.textContent).toBe('Reject shadow');
     await act(async () => {
@@ -320,7 +338,7 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     modalHost.remove();
   });
 
-  it('[entity:releases-list] cancelling the shadow-reject window sends nothing', async () => {
+  it('[entity:workspace-shadows] cancelling the shadow-reject window sends nothing', async () => {
     diffBody = shadowDiff({ rejectSet: [{ id: SHADOW, tipSha: TIP }] });
     await mount();
     await rejectWith(false);
@@ -384,7 +402,7 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
         });
       },
     };
-    await mount({ tab: 'shadow', shadowRef: SHADOW, visit: 'first' }, { routeClearsRef: true });
+    await mount({ shadowRef: SHADOW }, { routeClearsRef: true });
     const diffRefs = () =>
       paths()
         .filter((p) => p.startsWith('/api/shadow-diff'))
@@ -409,7 +427,7 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     expect(q('[data-shadow-state="gone"]')).toBeNull();
   });
 
-  it('[entity:releases-list] outcome "deleted" of a lone shadow toasts plain "Shadow rejected"; with no other shadow left the tab shows "No shadows to compare."', async () => {
+  it('[entity:workspace-shadows] outcome "deleted" of a lone shadow toasts plain "Shadow rejected"; with no other shadow left the screen shows "No shadows to compare."', async () => {
     diffBody = shadowDiff({ rejectSet: [{ id: SHADOW, tipSha: TIP }] });
     rejectAnswer = {
       status: 200,
@@ -447,7 +465,7 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     expect(clearedRef).toBe(1);
   });
 
-  it('[entity:releases-list] outcome "remote-only" warns that the local copy goes on the next Fetch, refetches git-shadows and shadow-diff, and keeps the shadow in the picker and the ref', async () => {
+  it('[entity:workspace-shadows] outcome "remote-only" warns that the local copy goes on the next Fetch, refetches git-shadows and shadow-diff, and keeps the shadow in the picker and the ref', async () => {
     diffBody = shadowDiff({ rejectSet: [{ id: SHADOW, tipSha: TIP }] });
     rejectAnswer = { status: 200, body: { rejected: [SHADOW], outcome: 'remote-only', message: 'cannot lock ref' } };
     await mount();
@@ -463,7 +481,7 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
     expect(clearedRef).toBe(0);
   });
 
-  it('[entity:releases-list] while the rejection runs the tab is shadow-rejecting: spinner, picker and tab switcher locked until the answer', async () => {
+  it('[entity:workspace-shadows] while the rejection runs the screen is shadow-rejecting: spinner and picker locked until the answer', async () => {
     let open!: () => void;
     rejectGate = new Promise<void>((r) => {
       open = r;
@@ -475,18 +493,14 @@ describe('/releases Shadows tab — rejecting a shadow (M56 mom65nly, 2.1.97)', 
 
     expect(q('[data-shadow-state="rejecting"]')?.textContent).toContain('Rejecting the shadow…');
     expect(q<HTMLSelectElement>('[data-shadow-picker]')!.disabled).toBe(true);
-    expect(q('[data-tabs-locked]')).not.toBeNull();
-    await click(tabs()[0]!);
-    expect(panel('shadow')!.hidden).toBe(false);
 
     await act(async () => open());
     await flush();
     expect(q('[data-shadow-state="rejecting"]')).toBeNull();
     expect(q<HTMLSelectElement>('[data-shadow-picker]')!.disabled).toBe(false);
-    expect(q('[data-tabs-locked]')).toBeNull();
   });
 
-  it('[entity:releases-list] refusals: REJECT_STALE → its warning and a refetched preview; REJECT_BUSY / REJECT_NO_BRANCH / REJECT_SUPERSEDED / SHADOW_NOT_FOUND / GIT_UNAVAILABLE / validation → a warning with the reason; REJECT_FAILED → an error with the answer\'s message', async () => {
+  it('[entity:workspace-shadows] refusals: REJECT_STALE → its warning and a refetched preview; REJECT_BUSY / REJECT_NO_BRANCH / REJECT_SUPERSEDED / SHADOW_NOT_FOUND / GIT_UNAVAILABLE / validation → a warning with the reason; REJECT_FAILED → an error with the answer\'s message', async () => {
     diffBody = shadowDiff({ rejectSet: [{ id: SHADOW, tipSha: TIP }] });
     await mount();
 

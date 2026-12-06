@@ -44,8 +44,12 @@ import {
  * no separate branch (`d8r8kkrd`).
  *
  * `get_run` reads the shadow `<runId>/work` (`zozdbd1a`) only when the
- * runner's answer carries `resultSha`: `fetch()`, then the shadow list in
- * every project of the workspace.
+ * runner's answer carries `resultSha`: `fetch()`, then the ONE shadow list of
+ * the repository (2.1.121, M28 `dadc3w49`, `88mvpxhp`) — common to every
+ * project of the repository, read without going over the projects. The
+ * shadow is `visible` when it is on that list, else not, with the list's
+ * filter condition that rejected it; the project's type plays no part (M55
+ * `x3t8r0bg`: a Remote Run's result is a shadow in every type of project).
  *
  * 2.1.68: `get_run` also gives `resultSha` and `parentRunId` as the runner
  * (or the record) gives them, a superseded shadow with `supersededBy` (the
@@ -272,20 +276,18 @@ export interface RunLineage {
   parentRunId?: string;
 }
 
-export interface RunShadowProject {
-  projectId: string;
-  /** The shadow is on this project's shadow list (Releases → Shadows). */
-  visible: boolean;
-  /** When not visible: the shadow-list filter condition that rejected it. */
-  filter?: string;
-}
-
 export interface RunShadowView {
   /** `<runId>/work`. */
   id: string;
+  /**
+   * 2.1.121 (mcp-tool `run-tools-get-run`): the shadow is on the repository's
+   * one shadow list — reviewed on the workspace Shadows screen.
+   */
+  visible: boolean;
+  /** When not visible and not accepted: the shadow-list filter condition that rejected it. */
+  filter?: string;
   /** The shadow's tip is an ancestor of HEAD. */
   accepted: boolean;
-  projects: RunShadowProject[];
   /** The result ref is not in the local repository even after `fetch()`. */
   refMissing?: true;
   /**
@@ -314,28 +316,20 @@ export interface RunReadGit {
   workspaceHomePath(home: string): Promise<string | null>;
   showFile(sha: string, absPath: string, precomputed?: GitRepoRoot): Promise<string | null>;
   isAncestorOfHead(sha: string): Promise<boolean>;
-}
-
-/** One project of the workspace, with its own shadow list (its own release-flag roots). */
-export interface RunReadProject {
-  projectId: string;
   /**
-   * 2.1.116 (M55 `x3t8r0bg`): `false` for a project without a `pages` root — its
-   * shadow list shows no Remote Run's result. Absent: the project has one.
+   * 2.1.121 (M28 `dadc3w49`, `88mvpxhp`): the ONE shadow list of this
+   * repository — the release-flag roots and the plans roots of every project
+   * of the repository; `null` without a repository.
    */
-  hasPages?: boolean;
-  git: {
-    listShadows(): Promise<GitShadow[] | null>;
-    resolveShadow(id: string): Promise<unknown | null>;
-  };
+  listShadows(): Promise<GitShadow[] | null>;
+  /** M28 `resolveShadow`: the shadow with its common ancestor with HEAD, `null` without one. */
+  resolveShadow(id: string): Promise<unknown | null>;
 }
 
 export interface RunReadDeps {
   /** The workspace of this process, read per call. */
   workspace(): { name: string; home?: string };
   git: RunReadGit;
-  /** Every project of the workspace (L10: one shadow list per project). */
-  projects(): RunReadProject[];
   /** Every runner host of the workspace (M54 `43dazlrg`), read per call. */
   hosts(): RunRemoteHost[];
   /** The Runs registry; opened only in a workspace with a home. */
@@ -353,11 +347,9 @@ export interface RunReadDeps {
 export const PLAN_HINT =
   'The Run is done and its shadow is accepted: the plan can now be marked as applied. get_run does not mark it.';
 
-/** Shadow-list filter conditions (M28 `dadc3w49`), as reported per project. */
+/** Shadow-list filter conditions (M28 `dadc3w49`), as reported for the repository's one list. */
 export const FILTER_NO_COMMON_ANCESTOR = 'no common ancestor with HEAD';
-export const FILTER_NO_RELEASE_CHANGE = 'changes no release-flag root of this project';
-/** 2.1.116 (M55 `x3t8r0bg`): a project without a `pages` root lists no Remote Run's result. */
-export const FILTER_NO_PAGES = 'the project has no pages root, so its shadow list shows no Remote Run result';
+export const FILTER_NO_RELEASE_CHANGE = 'changes no release-flag root of a project of the repository';
 
 const fail = (code: RunReadErrorCode, message: string, hint?: string): never => {
   throw new RunReadError(code, message, hint);
@@ -608,37 +600,23 @@ async function askHost(
 /** `zozdbd1a`: where the shadow `<runId>/work` stands, after `fetch()`. `tip` is `resultSha` or the result ref. */
 async function readShadow(deps: RunReadDeps, runId: string, tip: string, recordAbs: string | null): Promise<RunShadowView> {
   const id = `${runId}/work`;
-  if (await deps.git.isAncestorOfHead(tip)) return { id, accepted: true, projects: [] };
+  if (await deps.git.isAncestorOfHead(tip)) return { id, visible: false, accepted: true };
   // The result ref exists iff its tip is the Run record: no record at the tip → the ref did not reach this repository.
   if (recordAbs !== null && (await deps.git.showFile(tip, recordAbs)) === null) {
-    return { id, accepted: false, projects: [], refMissing: true };
+    return { id, visible: false, accepted: false, refMissing: true };
   }
-  const projects: RunShadowProject[] = [];
-  // 2.1.68 (`zozdbd1a`): the list of every project reports a superseded shadow with `supersededBy`.
-  const supersededBy = new Set<string>();
-  for (const project of deps.projects()) {
-    // 2.1.116 (M55 `x3t8r0bg`): no review nor acceptance without `pages` — the ref stays for git tools.
-    if (project.hasPages === false) {
-      projects.push({ projectId: project.projectId, visible: false, filter: FILTER_NO_PAGES });
-      continue;
-    }
-    const listed = await project.git.listShadows();
-    if (listed === null) continue; // git off for that project — it has no shadow list
-    const entry = listed.find((s) => s.id === id);
-    if (entry) {
-      projects.push({ projectId: project.projectId, visible: true });
-      for (const child of entry.supersededBy ?? []) supersededBy.add(child.replace(/\/work$/, ''));
-      continue;
-    }
-    // Not an ancestor of HEAD (checked above): with a common ancestor the release-root diff filter rejected it.
-    const resolved = await project.git.resolveShadow(id);
-    projects.push({
-      projectId: project.projectId,
-      visible: false,
-      filter: resolved !== null ? FILTER_NO_RELEASE_CHANGE : FILTER_NO_COMMON_ANCESTOR,
-    });
+  // 2.1.121 (M28 `dadc3w49`): the repository's ONE shadow list, without going over the projects.
+  const listed = await deps.git.listShadows();
+  if (listed === null) return { id, visible: false, accepted: false };
+  const entry = listed.find((s) => s.id === id);
+  if (entry) {
+    // 2.1.68 (`zozdbd1a`): a superseded shadow carries the children's runIds (`/work` cut off).
+    const supersededBy = [...new Set((entry.supersededBy ?? []).map((child) => child.replace(/\/work$/, '')))];
+    return supersededBy.length > 0 ? { id, visible: true, accepted: false, supersededBy } : { id, visible: true, accepted: false };
   }
-  return supersededBy.size > 0 ? { id, accepted: false, projects, supersededBy: [...supersededBy] } : { id, accepted: false, projects };
+  // Not an ancestor of HEAD (checked above): with a common ancestor the release-root diff filter rejected it.
+  const resolved = await deps.git.resolveShadow(id);
+  return { id, visible: false, accepted: false, filter: resolved !== null ? FILTER_NO_RELEASE_CHANGE : FILTER_NO_COMMON_ANCESTOR };
 }
 
 async function recordAbsPath(deps: RunReadDeps, runId: string): Promise<string | null> {
@@ -740,7 +718,7 @@ export async function getRun(deps: RunReadDeps, input: { runId: string }): Promi
   const view = recordView(runId, found.record);
   const shadow =
     found.from === 'head'
-      ? { id: `${runId}/work`, accepted: true, projects: [] }
+      ? { id: `${runId}/work`, visible: false, accepted: true }
       : await readShadow(deps, runId, `refs/runs/${runId}/work`, null);
   const recordFields = found.record as unknown as Record<string, unknown>;
   // The shadow's tip: the record's `resultSha`, else the result ref, else (the ref gone after the acceptance) HEAD.

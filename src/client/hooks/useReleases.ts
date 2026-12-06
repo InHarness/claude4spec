@@ -1,7 +1,14 @@
 import { useMemo } from 'react';
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { releasesApi } from '../lib/releases-api.js';
-import { CURRENT_RELEASE_NAME, type CreateReleaseResponse, type ShadowAcceptRequest, type ShadowRejectRequest, type ShadowRejectResponse } from '../../shared/entities.js';
+import {
+  CURRENT_RELEASE_NAME,
+  type CreateReleaseResponse,
+  type ShadowAcceptRequest,
+  type ShadowAcceptResponse,
+  type ShadowRejectRequest,
+  type ShadowRejectResponse,
+} from '../../shared/entities.js';
 import { unreleasedCountOf } from '../../shared/unreleased-counter.js';
 import { releasesService } from '../runtime/releases-service.js';
 import {
@@ -128,16 +135,17 @@ export function useReleaseDiff(
 }
 
 /**
- * 2.1.46 (M17 L5 m17ui001) — the Shadows tab's delta `['shadow-diff', <ref>]`
- * from `GET /api/shadow-diff`, disabled until a shadow is chosen. A
- * refusal (`SHADOW_NOT_FOUND`, `GIT_UNAVAILABLE`) is an answer, not a transient
- * failure: it is not retried.
+ * 2.1.46 (M17 L5 m17ui001) — the shadow delta `['shadow-diff', <repoRoot>,
+ * <ref>]` from `GET /api/shadow-diff`, disabled until a repository and a
+ * shadow are known. A refusal (`SHADOW_NOT_FOUND`, `GIT_UNAVAILABLE`) is an
+ * answer, not a transient failure: it is not retried. 2.1.121 (M56 mom65nly):
+ * the delta of the workspace screen, addressed by `repoRoot` + id.
  */
-export function useShadowDiff(ref: string | null) {
+export function useShadowDiff(repoRoot: string | null, ref: string | null) {
   return useQuery({
-    queryKey: shadowDiffKey(ref ?? ''),
-    queryFn: () => releasesApi.shadowDiff(ref!),
-    enabled: ref != null && ref.length > 0,
+    queryKey: shadowDiffKey(repoRoot ?? '', ref ?? ''),
+    queryFn: () => releasesApi.shadowDiff(repoRoot!, ref!),
+    enabled: !!repoRoot && ref != null && ref.length > 0,
     retry: false,
   });
 }
@@ -151,14 +159,15 @@ export function useShadowDiff(ref: string | null) {
  * the preview loads on the first expansion. A refusal is an answer: no retry.
  */
 export function useShadowConflict(
+  repoRoot: string,
   diff: { shadow: { id: string; tipSha: string }; head: { sha: string }; conflicts: string[] },
   path: string,
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: shadowConflictKey(diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
-    queryFn: () => releasesApi.shadowConflict(diff.shadow.id, path),
-    enabled: enabled && diff.conflicts.includes(path),
+    queryKey: shadowConflictKey(repoRoot, diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
+    queryFn: () => releasesApi.shadowConflict(repoRoot, diff.shadow.id, path),
+    enabled: enabled && !!repoRoot && diff.conflicts.includes(path),
     retry: false,
   });
 }
@@ -168,24 +177,25 @@ export function useShadowConflict(
  * outside-spec banner, `['shadow-file-diff', <ref>, <path>, <tipSha>,
  * <headSha>]` from `GET /api/shadow-file-diff`. `diff` is the CURRENT
  * comparison answer: the SHAs of the key come from it, and the query is
- * enabled only for a path of its `outsideSpecFiles` — 2.1.110: or of its
+ * enabled only for a path of its `outsideProjectFiles` (2.1.121) — 2.1.110: or of its
  * `planFiles` (a card of a plan group) — and only once the entry
  * has been expanded (`enabled`). A refusal is an answer: no retry.
  */
 export function useShadowFileDiff(
+  repoRoot: string,
   diff: {
     shadow: { id: string; tipSha: string };
     head: { sha: string };
-    outsideSpecFiles: string[];
+    outsideProjectFiles: string[];
     planFiles?: ReadonlyArray<{ path: string }>;
   },
   path: string,
   enabled: boolean,
 ) {
   return useQuery({
-    queryKey: shadowFileDiffKey(diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
-    queryFn: () => releasesApi.shadowFileDiff(diff.shadow.id, path),
-    enabled: enabled && (diff.outsideSpecFiles.includes(path) || (diff.planFiles ?? []).some((p) => p.path === path)),
+    queryKey: shadowFileDiffKey(repoRoot, diff.shadow.id, path, diff.shadow.tipSha, diff.head.sha),
+    queryFn: () => releasesApi.shadowFileDiff(repoRoot, diff.shadow.id, path),
+    enabled: enabled && !!repoRoot && (diff.outsideProjectFiles.includes(path) || (diff.planFiles ?? []).some((p) => p.path === path)),
     retry: false,
   });
 }
@@ -213,7 +223,7 @@ export const SHADOW_ACCEPT_KEY = ['shadow-accept'] as const;
  * screen unmounts mid-flight.
  */
 export function useAcceptShadow(handlers: {
-  onSuccess: (release: CreateReleaseResponse, input: ShadowAcceptRequest) => void;
+  onSuccess: (accepted: ShadowAcceptResponse, input: ShadowAcceptRequest) => void;
   onError: (error: Error, input: ShadowAcceptRequest) => void;
 }) {
   const qc = useQueryClient();
@@ -230,6 +240,7 @@ export function useAcceptShadow(handlers: {
     },
     onSuccess: (release, input, own) => {
       own?.succeeded();
+      // 2.1.121 (M56 mom65nly): the broad prefix — the releases of every project.
       void qc.invalidateQueries({ queryKey: ['releases'] });
       // A release's rank places briefs on the release axis (server-computed).
       void qc.invalidateQueries({ queryKey: ['briefs', 'list'] });
@@ -297,7 +308,10 @@ export function useRejectShadow(handlers: {
  * `gitSync.status === 'committed'` on the success body, or on the error
  * envelope of a failure past the point of no return (`error.gitSync`).
  */
-function releaseCommitLanded(release: CreateReleaseResponse | undefined, error: Error | null): boolean {
+function releaseCommitLanded(
+  release: Pick<CreateReleaseResponse, 'gitSync'> | undefined,
+  error: Error | null,
+): boolean {
   const gitSync = error instanceof ApiError ? error.details?.gitSync : release?.gitSync;
   return (gitSync as { status?: unknown } | null | undefined)?.status === 'committed';
 }

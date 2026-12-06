@@ -18,8 +18,10 @@
  * `brief` input, and `agent: brief-implementation` without `fromRunId` is
  * refused by the operation with `INVALID_ARGS`.
  * 2.1.116 (M55 `ffb3rhrs`): one shape of a first order for every workflow —
- * `workflow`, `artifact`, optionally `inputProjectId`, `projectId` and `new`;
+ * `workflow`, `artifact`, optionally `projectId` and `new`;
  * no `prompt`, `planPath`, `agent`, `notes` or `model`.
+ * 2.1.121 (M55 `ffb3rhrs`): no `inputProjectId` — the artifact's project is
+ * the Remote Run's; the operation refuses the key with `INVALID_ARGS`.
  * 2.1.110 (M55 `0e8792bl`): the handoff `get_run` and `cancel_run` report has
  * no `planProposals` — a plan the Run's turn created or changed rides with the
  * shadow (M56 `qiujabss`), and a write the turn could not make goes to
@@ -38,7 +40,7 @@ import { CANCEL_RUN_DESCRIPTION, GET_RUN_DESCRIPTION, RUN_ID_INPUT_SCHEMA } from
 export interface RunToolsOptions {
   /** The operation's dependencies, bound to the calling thread's project. */
   deps: RunRemoteDeps;
-  /** The dependencies of `get_run` and `cancel_run` (the workspace's projects, hosts, registry, git). */
+  /** The dependencies of `get_run` and `cancel_run` (hosts, registry, git with the repository's shadow list). */
   readDeps: RunReadDeps;
   /** The calling thread — the address of the plan pinned to it. */
   threadId: string | null;
@@ -65,7 +67,7 @@ export function buildRunToolsServer(opts: RunToolsOptions): CapturedMcpServer {
       workflow?: string;
       artifact?: string;
       projectId?: string;
-      inputProjectId?: string;
+      inputProjectId?: unknown;
       fromRunId?: string;
       instruction?: string;
       new?: boolean;

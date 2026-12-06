@@ -23,8 +23,9 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  * are `co15xdon`'s and `xispdfof`'s:
  *
  *  1. the input resolution by the workflow engine (M66 `zayvd1h0`): the
- *     workflow's name, the artifact and, optionally, the artifact's project
- *     give the artifact's kind, project and file; an input it does not
+ *     workflow's name and the artifact give the artifact's kind and file;
+ *     2.1.121: the artifact's project is always the Remote Run's project
+ *     (`projectId`), which the module hands the engine. An input it does not
  *     resolve is `WORKFLOW_INPUT_INVALID`. The module tells no artifact kind
  *     and no workflow apart (`ffb3rhrs`);
  *  2. host selection (`hcdxxeja`);
@@ -234,6 +235,14 @@ export interface RunRemoteDeps {
    */
   projects(): Array<{ id: string; plansRoot: string; briefsRoot?: string }>;
   git: RunRemoteGit;
+  /**
+   * 2.1.121 (`co15xdon` step 3): the M28 `commitProject` of ANOTHER project of
+   * the workspace — the start commit takes the whole project of the Remote Run,
+   * which an explicit `projectId` may name. `null` (or omitted) when that
+   * project has no git service in this process; the thread's own project uses
+   * {@link git}.
+   */
+  projectGit?(projectId: string): Pick<RunRemoteGit, 'commitProject'> | null;
   /** Every runner host of the workspace (M54 `43dazlrg`), read per call. */
   hosts(): RunRemoteHost[];
   /** The Runs registry; opened only once a row is written (a registry workspace has no workspace DB). */
@@ -259,8 +268,11 @@ export interface RunRemoteInput {
   workflow?: string;
   /** 2.1.116: the workflow's input artifact as its `Wejście` declaration names it (e.g. a plan's file name). */
   artifact?: string;
-  /** 2.1.116: `id` of the artifact's project, when the workflow's `Wejście` takes it from another project. */
-  inputProjectId?: string;
+  /**
+   * 2.1.121 (M55 `ffb3rhrs`, `7afo6tc0`): no field of any order — refused with
+   * `INVALID_ARGS`; the artifact's project is always the Remote Run's project.
+   */
+  inputProjectId?: unknown;
   /** 2.1.116: start a new run of this input instead of resuming one (`--new`). Not with `fromRunId`. */
   new?: boolean;
   projectId?: string;
@@ -276,7 +288,7 @@ export interface RunRemoteInput {
   planPath?: unknown;
   host?: string;
   timeoutMinutes?: number;
-  /** 2.1.68: the runId of a finished Remote Run to continue (`fdu51xri`). Not with `workflow`, `artifact`, `inputProjectId`, `projectId` or `new`. */
+  /** 2.1.68: the runId of a finished Remote Run to continue (`fdu51xri`). Not with `workflow`, `artifact`, `projectId` or `new`. */
   fromRunId?: string;
   /**
    * 2.1.116 (`1ebjftvg`): the human's answer to the question the parent's
@@ -605,16 +617,15 @@ async function trustOf(
 
 /**
  * 2.1.116 (M55 `4nq84ypu`) — the `command` of a first order: `c4s
- * run-workflow <workflow> <artifact>`, with the artifact's project in
- * `--input-project` when the caller named it, `--new` when the caller asked
- * for it, and always `--wait`, `--project <projectId>` (the runner starts
+ * run-workflow <workflow> <artifact>`, `--new` when the caller asked for it
+ * (2.1.121: no `--input-project` — the artifact lies in the project of
+ * `--project`), and always `--wait`, `--project <projectId>` (the runner starts
  * `command` in the clone's home, which is no project) and `--handoff
  * {{resultFile}}` (the result file only `run-workflow --handoff` writes).
  */
 export function firstOrderCommand(opts: {
   workflow: string;
   artifact: string;
-  inputProjectId?: string;
   new?: boolean;
   projectId: string;
 }): string[] {
@@ -623,7 +634,6 @@ export function firstOrderCommand(opts: {
     'run-workflow',
     opts.workflow,
     opts.artifact,
-    ...(opts.inputProjectId !== undefined ? ['--input-project', opts.inputProjectId] : []),
     ...(opts.new === true ? ['--new'] : []),
     '--wait',
     '--project',
@@ -862,11 +872,13 @@ export const RESULT_FILE_MARKER = '{{resultFile}}';
  * Step 1 (`co15xdon`): the input resolution of M66 (`zayvd1h0`) for the
  * project the Remote Run is ordered in; an input it does not resolve — a name
  * outside the workflow registry, an artifact off the declaration's `Wejście`
- * — is `WORKFLOW_INPUT_INVALID`, before any registry row.
+ * — is `WORKFLOW_INPUT_INVALID`, before any registry row. 2.1.121 (`ffb3rhrs`):
+ * the artifact's project the module hands the engine is the Remote Run's
+ * project, so the task's `artifact.projectId` equals its `projectId`.
  */
-function resolveOrderInput(projectId: string, workflow: string, artifact: string, inputProjectId: string | undefined): ResolvedOrderInput {
+function resolveOrderInput(projectId: string, workflow: string, artifact: string): ResolvedOrderInput {
   try {
-    const resolved = resolveWorkflowInput({ projectId }, { workflow, artifact, artifactProjectId: inputProjectId ?? null });
+    const resolved = resolveWorkflowInput({ projectId }, { workflow, artifact, artifactProjectId: projectId });
     return { projectId, workflow, artifact: { kind: resolved.kind, projectId: resolved.projectId, path: resolved.path } };
   } catch (err) {
     if (err instanceof WorkflowInputInvalidError) {
@@ -899,11 +911,18 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
       fail('INVALID_ARGS', `\`${field}\` is not a field of a Remote Run order — name the workflow in \`workflow\` and its input in \`artifact\``);
     }
   }
+  // 2.1.121 (`ffb3rhrs`): the artifact's project is always the Remote Run's project — no field names another one.
+  if (input.inputProjectId !== undefined) {
+    fail(
+      'INVALID_ARGS',
+      "`inputProjectId` is not a field of a Remote Run order — the artifact's project is the Remote Run's project (`projectId`)",
+    );
+  }
   if (input.timeoutMinutes !== undefined && (typeof input.timeoutMinutes !== 'number' || !Number.isFinite(input.timeoutMinutes))) {
     fail('INVALID_ARGS', '`timeoutMinutes` must be a number');
   }
   if (input.fromRunId !== undefined) {
-    const extra = (['workflow', 'artifact', 'inputProjectId', 'projectId', 'new'] as const).filter((k) => input[k] !== undefined);
+    const extra = (['workflow', 'artifact', 'projectId', 'new'] as const).filter((k) => input[k] !== undefined);
     if (input.instruction !== undefined && (typeof input.instruction !== 'string' || input.instruction.includes(RESULT_FILE_MARKER))) {
       fail('INVALID_ARGS', `\`instruction\` must be a string without \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
     }
@@ -921,17 +940,14 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
         fail('INVALID_ARGS', `\`${field}\` must be a non-empty string — a Remote Run takes a workflow and its input artifact`);
       }
     }
-    if (input.inputProjectId !== undefined && (typeof input.inputProjectId !== 'string' || input.inputProjectId.trim() === '')) {
-      fail('INVALID_ARGS', '`inputProjectId` must be a non-empty string');
-    }
     // `4nq84ypu`: the runner substitutes the result-file marker also inside a longer string of `command`.
-    if (input.artifact!.includes(RESULT_FILE_MARKER) || (input.inputProjectId ?? '').includes(RESULT_FILE_MARKER)) {
+    if (input.artifact!.includes(RESULT_FILE_MARKER)) {
       fail('INVALID_ARGS', `the artifact must not contain \`${RESULT_FILE_MARKER}\` — the runner substitutes it in the order's command`);
     }
     if (input.new !== undefined && typeof input.new !== 'boolean') fail('INVALID_ARGS', '`new` must be a boolean');
     // Step 1 (`co15xdon`): the input resolution by M66, before the conditions and any registry row.
     // Any workflow of the registry is ordered the same way — the module tells none apart (`ffb3rhrs`).
-    task = resolveOrderInput(input.projectId ?? deps.projectId, input.workflow!, input.artifact!, input.inputProjectId);
+    task = resolveOrderInput(input.projectId ?? deps.projectId, input.workflow!, input.artifact!);
   }
 
   // Conditions (`e9ce6072`).
@@ -1024,8 +1040,8 @@ export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Pro
 
 /**
  * 2.1.116 (`ffb3rhrs`, `e9ce6072`): the artifact's file of a resolved input —
- * the Remote Run's project and the artifact's project in the workspace (else
- * `RUN_PROJECT_NOT_FOUND`), the file in the root of the artifact's kind in the
+ * the Remote Run's project in the workspace (else `RUN_PROJECT_NOT_FOUND`;
+ * 2.1.121: it is also the artifact's project), the file in the root of the artifact's kind in the
  * artifact's project (else `WORKFLOW_INPUT_INVALID`, ASSUMPTION:dev-11602: an
  * artifact whose file is not there is an input the master cannot publish, so it
  * is refused as one the engine does not resolve), and the paths of both the
@@ -1039,18 +1055,15 @@ function artifactFileOf(
   rootPath: string,
   workspaceName: string,
 ): { repoPath: string } {
-  const inWorkspace = (id: string, what: string, hint: string) =>
-    projects.find((p) => p.id === id) ?? fail('RUN_PROJECT_NOT_FOUND', `${what} '${id}' is not in workspace '${workspaceName}'`, hint);
-  const project = inWorkspace(
-    task.projectId,
-    'project',
-    'pass the `id` of a project of the workspace as `projectId`, or omit it for the current project',
-  );
-  const artifactProject = inWorkspace(
-    task.artifact.projectId,
-    'artifact project',
-    'pass the `id` of the workspace project holding the artifact as `inputProjectId`',
-  );
+  const project =
+    projects.find((p) => p.id === task.projectId) ??
+    fail(
+      'RUN_PROJECT_NOT_FOUND',
+      `project '${task.projectId}' is not in workspace '${workspaceName}'`,
+      'pass the `id` of a project of the workspace as `projectId`, or omit it for the current project',
+    );
+  // 2.1.121 (`ffb3rhrs`): the artifact lies in the Remote Run's project.
+  const artifactProject = project;
   const repoRoot = realpathOrSelf(rootPath);
   // The Remote Run's project: its directory holds `.claude4spec/plans/`.
   if (relativeInside(repoRoot, realpathOrSelf(path.dirname(path.dirname(project.plansRoot)))) === null) {
@@ -1077,8 +1090,9 @@ function artifactFileOf(
 
 /**
  * `co15xdon` steps 2–4 and `xispdfof` step 5 of an order without a parent: the
- * projects and the artifact's file of the resolved input, the host, the push of
- * the current branch with the publication of the artifact's file, the path on
+ * project and the artifact's file of the resolved input, the host, the start
+ * commit of the whole project of the run (2.1.121) and the push of the current
+ * branch, the path on
  * the upstream (the base sha and the cleared remote; no refusal gate) and the
  * input. One path for every workflow and every artifact kind.
  */
@@ -1105,9 +1119,20 @@ async function prepareOrder(
   const what = `${artifact.kind} file '${repoPath}'`;
   const runId = WORKFLOW_REGISTRY.get(task.workflow)?.workflow.runId(artifact) ?? null;
   const trailers: Record<string, string> = { ...(runId ? { [TRAILER_WORKFLOW_RUN]: runId } : {}), [TRAILER_STEP]: STEP_START };
+  // The project of the run (`projectId`), not necessarily the thread's: its own `commitProject`.
+  // ASSUMPTION:dev-12101 — a project without a git service in this process (its context not built)
+  // cannot be committed as a whole, so the order is refused like a failed commit, before the push.
+  const committer = projectId === deps.projectId ? deps.git : (deps.projectGit?.(projectId) ?? null);
+  if (committer === null) {
+    fail(
+      'RUN_PUBLISH_FAILED',
+      `the start commit of project '${projectId}' cannot be made: the project is not open in this process`,
+      'open the project once, then order the Remote Run again',
+    );
+  }
   await startCommitRefusal(
     deps.git,
-    await deps.git.commitProject({ subject: `${task.workflow}: start ${artifact.path}`, trailers }),
+    await committer!.commitProject({ subject: `${task.workflow}: start ${artifact.path}`, trailers }),
     `the start commit of ${what}`,
   );
   await publishRefusal(deps.git, await deps.git.publishBranch(), `pushing the current branch with ${what}`);
@@ -1130,7 +1155,7 @@ async function prepareOrder(
 
   // 5. The order's `task` and `command` (`4nq84ypu`): the Remote Run's project, the workflow and the
   // artifact as resolved (its path relative to the root of its kind) — the master recomputes nothing;
-  // the argv names the artifact as the caller gave it, with the artifact's project when given.
+  // the argv names the artifact as the caller gave it (2.1.121: in the project of `--project`).
   return {
     host,
     repoUrl: base.remote,
@@ -1140,7 +1165,6 @@ async function prepareOrder(
     command: firstOrderCommand({
       workflow: task.workflow,
       artifact: input.artifact!,
-      ...(input.inputProjectId !== undefined ? { inputProjectId: input.inputProjectId } : {}),
       ...(input.new === true ? { new: true } : {}),
       projectId,
     }),
@@ -1198,7 +1222,7 @@ async function prepareContinuation(
     );
   }
   // 5. No publication: the artifact's file of the parent's `task` is read at the base sha (`0105vx9s`) —
-  // with the changes the parent brought in (M56 `88o6tt2w`); a plan there may carry `applied: true` — no
+  // with the changes the parent brought in (M56 `zafy2bde`); a plan there may carry `applied: true` — no
   // refusal: only its presence is checked. M55 itself never marks a plan (`1la4achf`).
   const rootDir = artifactRootOf(artifactProject!, task.artifact.kind);
   const fileAbs = path.join(rootDir, task.artifact.path);

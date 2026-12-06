@@ -50,9 +50,9 @@ Uwagi do poprawienia w tej rundzie:
 Zasady:
 - działasz autonomicznie: nie zadajesz pytań; każdą decyzję, którą podejmujesz za człowieka, zapisujesz w \`decisions[]\` wyniku;
 - nie wykonujesz operacji: {{humanDecisionOperations}}; punkt, który ich wymaga, oddajesz w \`outOfScope[]\`;
-- nie zapisujesz stron ani encji w innym projekcie i nie prosisz o to przez \`ask\`; taki punkt oddajesz w \`outOfScope[]\` z projektem docelowym;
+- nie zapisujesz niczego w innym projekcie i nie prosisz o to przez \`ask\`; taki punkt oddajesz w \`outOfScope[]\` z projektem docelowym;
 - nie wołasz \`mark_plan_applied\` ani \`run_remote\`; nie zmieniasz \`applied\` żadnego planu;
-- nie zapisujesz briefów, \`.gitignore\`, \`config.json\` ani korzenia wydań; nie usuwasz i nie przenosisz pliku planu;
+- nie zapisujesz \`.gitignore\`, \`config.json\` ani korzenia wydań; nie usuwasz i nie przenosisz pliku planu;
 - treść planu wolno ci poprawić, ale nie usuwaj kotwic sekcji;
 - nie commitujesz: commit etapu robi pętla.
 

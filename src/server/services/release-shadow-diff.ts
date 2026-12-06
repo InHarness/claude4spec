@@ -1,10 +1,12 @@
 /**
  * 2.1.46 (M17 L2 `jssreefn`, spec-operation `shadow-diff`) — the shadow
- * comparison: what the master's specification becomes once a shadow (someone
- * else's not-yet-accepted version, a ref under `refs/runs/`) is accepted.
+ * comparison: what the projects of the repository become once a shadow
+ * (a not-yet-accepted result of a Remote Run, a ref under `refs/runs/`) is
+ * accepted.
  *
  * Computed from git alone, by the two-state delta core (`0jsqpl74`), in one of
- * two modes — the trial merge decides which:
+ * two modes — the trial merge decides which, for the whole merge at once (not
+ * per project):
  *   - `merge` (`pu2g4dms`, the default): the trial merge of HEAD with the tip is
  *     clean; the delta is the core on `HEAD → result tree`. Master changes made
  *     after the shadow branched are in the result tree, so they do not read as a
@@ -14,84 +16,119 @@
  *     `merge-base..tip` plus the conflicted paths. A conflicted tree carries
  *     conflict markers and is never rendered.
  *
+ * 2.1.121 (M56 `jssreefn`, `nemiv2qh`, L13 `n8q4uesw`): the subject is the
+ * REPOSITORY. The delta is grouped by the projects of the repository the
+ * shadow changes (`projects`) — a project with page and entity roots gets the
+ * page and entity delta, a project with a root of kind `sources` the list of
+ * its files with a difference. The membership of a path in a project is read
+ * off the root registries of the repository's projects (the set R). The flags:
+ * `outsideProjectFiles` (outside R and the record directories of the own
+ * Remote Run and its ancestors), `releaseProjects` (the projects whose
+ * release-flag roots the shadow changes — or the Remote Run's project as a
+ * stand-in without content changes), `touchesReleases`, `planFiles` (every
+ * plan file the shadow changes in the plans roots of R — a description of the
+ * preview, never a gate). The set E and the plan exemptions are gone.
+ *
  * The left side of the delta is the source of the "before" state of the deleted
- * entities (`0xvhubti`); the acceptance flags (`nemiv2qh`) are computed on
- * `merge-base..tip` in both modes. The result is not reproducible (`856sq0nw`) —
- * it carries the tip and HEAD SHAs it was computed on.
+ * entities (`0xvhubti`); the acceptance flags are computed on `merge-base..tip`
+ * in both modes. The result is not reproducible (`856sq0nw`) — it carries the
+ * tip and HEAD SHAs it was computed on.
  *
  * Read-only: no repository lock, nothing touches HEAD, the index, the working
  * tree or a ref — the trial merge writes objects only. Refusals (`22u3o5bx`):
  * `VALIDATION` (no `ref`), `GIT_UNAVAILABLE` (no repository detected — never
  * an empty delta and never the SQLite track), `SHADOW_NOT_FOUND` (no such ref,
- * no common ancestor with HEAD, or already an ancestor of HEAD).
+ * no common ancestor with HEAD, or already an ancestor of HEAD). The
+ * repository itself (`repoRoot`) is resolved by the process-level routes
+ * (`routes/shadow-repo.ts`) before anything here runs.
  */
 
 import nodePath from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import matter from 'gray-matter';
-import type { ShadowDiffResponse } from '../../shared/entities.js';
+import type { RawDeltaFileChange, ShadowDiffFile, ShadowDiffProject, ShadowDiffResponse, ShadowReleaseProject } from '../../shared/entities.js';
 import type { GitRefDiff } from '../../shared/git.js';
 import type { RootKind } from '../../shared/root-kinds.js';
 import type { GitRepoRoot, GitService } from './git.js';
-import {
-  computeTwoStateDelta,
-  type DeletedEntityPayloads,
-  type DeltaDeps,
-  type DeltaRoots,
-} from './git-two-state-delta.js';
+import type { DeletedEntityPayloads, DeltaRoots, TwoStateDelta } from './git-two-state-delta.js';
 import { DomainError } from './tags.js';
 import { isPathWithin } from '../workspace/registry.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
 import { RUN_RECORD_FILE } from '../runs/run-read.js';
-import { RUN_ID_PATTERN } from '../runs/run-id.js';
 import { runIdOfShadow } from '../runs/run-record-proposals.js';
 import { readRemoteRunTask } from '../runs/remote-run-registry.js';
 
-/** Where the comparison looks — resolved by the release service from the root registry. */
+/**
+ * 2.1.121 (M56 L13 `n8q4uesw`): one root of a project's registry, as the
+ * comparison reads it — by its KIND, never by an id or a dir. `dir` is
+ * ABSOLUTE and realpath'd; `release` — does the root's kind carry the
+ * `release` flag (the `releases` root itself does not count); `excludes` —
+ * the root's namespace (a root of kind `sources` at `.` excludes
+ * `.claude4spec`, `.git`, …), asked with the path relative to `dir`.
+ */
+export interface ShadowScopeRoot {
+  rootId: string;
+  kind: RootKind;
+  dir: string;
+  release: boolean;
+  excludes?: (relPath: string) => boolean;
+}
+
+/**
+ * 2.1.121 (M56 `jssreefn`, `n8q4uesw`): one project of the repository — the
+ * set R is the union of their roots. `kind: 'files'` for a project with a root
+ * of kind `sources` (its group is the list of files with a difference),
+ * `'spec'` otherwise. `delta` — the project's two-state delta between two
+ * states of the repository, over its own release roots (the same roots its
+ * release diff reads), collecting the "before" payloads of the deleted
+ * entities into `before`; `null` when git cannot list the files.
+ */
+export interface ShadowScopeProject {
+  projectId: string;
+  projectName: string;
+  kind: 'spec' | 'files';
+  roots: readonly ShadowScopeRoot[];
+  delta(left: string, right: string, repo: GitRepoRoot, before: DeletedEntityPayloads): Promise<TwoStateDelta | null>;
+}
+
+/** Where the comparison looks — resolved by the release service from the root registries. */
 export interface ShadowDiffScope {
   /**
-   * The roots of the delta (the release-flag roots, the `releases` root excluded) — the same as the release diff's.
-   * Its unfiltered `pathspecs` — the dir of every root whose kind has the `release` flag plus the
-   * `releases` root — is the one set with two consumers (2.1.52): the release's git diff and the
-   * strict pending-changes test of the shadow acceptance, which checks it whole.
+   * The roots of THIS project's release delta (the release-flag roots plus the
+   * `releases` root as pathspecs) — read by the strict pending-changes test of
+   * the acceptance.
    */
   roots: DeltaRoots;
-  /**
-   * EVERY registry root, with its kind and its absolute, realpath'd dir: a
-   * changed path outside all of them is `outsideSpecFiles`; one inside a root of
-   * kind `releases` sets `touchesReleases` — gated by the KIND (L13), never by a dir.
-   */
+  /** EVERY registry root of THIS project, with its kind and its absolute, realpath'd dir — read by the acceptance. */
   registryRoots: ReadonlyArray<{ kind: RootKind; dir: string }>;
   /**
-   * 2.1.64 (`nemiv2qh`): the home directory of the project's workspace, `null`
-   * when the workspace has none — the precondition of the exemption of the own
+   * 2.1.64 (`nemiv2qh`): the home directory of the workspace, `null` when the
+   * workspace has none — the precondition of the exemption of the own Remote
    * Run's record directory (`ownRunRecordDir`).
    */
   workspaceHome: string | null;
-  /**
-   * 2.1.100 (M56 → M31): the ids of the projects of this instance's workspace
-   * — the projects a shadow's `plan` may point at.
-   */
+  /** 2.1.100 (M56 → M31): the ids of the projects of this instance's workspace — the projects a shadow's `plan` may point at. */
   workspaceProjectIds: ReadonlySet<string>;
-  /**
-   * 2.1.106 (M56 `88o6tt2w`): the id of the CURRENT project, `null` when
-   * unwired — the entry plan is exempted only for a plan of this project
-   * (`entryPlanPaths`).
-   */
+  /** 2.1.121: the display names of the workspace's projects, by id — the name of the stand-in release project. */
+  workspaceProjectNames: ReadonlyMap<string, string>;
+  /** The id of the project whose service built the scope, `null` when unwired. */
   projectId: string | null;
   /**
-   * 2.1.110 (M56 `vtilrlp4`, L13 set E `n8q4uesw`): the roots of kind `plans`
-   * of the workspace's projects (the current one included) — each with its
-   * project, its root id and its ABSOLUTE realpath'd dir. The set E of a Run
-   * shadow is read off it (`runPlanFiles`): the roots of the Run's project and
-   * of the workspace's projects, those whose dir lies in the Run's repository
-   * (2.1.111: no `git.enabled` qualifier — the repository alone). A Codebase
-   * project has no plans root, so it has no entry.
+   * 2.1.110 (M28 `88mvpxhp`): the roots of kind `plans` of the workspace's
+   * projects — each with its project, its root id and its ABSOLUTE realpath'd
+   * dir; also those of projects whose context is not built. Read by the plan
+   * admission of the shadow list (`shadowAdmittedByPlans`), restricted to the
+   * repository.
    */
   planRoots: ReadonlyArray<ShadowPlanRoot>;
+  /**
+   * 2.1.121 (M56 L13 `n8q4uesw`): the projects of the repository whose roots
+   * make the set R — the built projects of the workspace (a project whose
+   * context is not built yet is not in it).
+   */
+  projects: ReadonlyArray<ShadowScopeProject>;
 }
 
-/** 2.1.110 (M56 `vtilrlp4`): one root of kind `plans` of a workspace project — a candidate of the set E. */
+/** 2.1.110: one root of kind `plans` of a workspace project. */
 export interface ShadowPlanRoot {
   projectId: string;
   rootId: string;
@@ -104,15 +141,15 @@ export type ShadowPlanFile = ShadowDiffResponse['planFiles'][number];
 
 /**
  * 2.1.64 (M17 L2 `nemiv2qh`, `rnwev4kg`): the exemption of the record directory
- * of the shadow's OWN Run. A shadow whose id has the form `<runId>/work`, in a
+ * of the shadow's OWN Remote Run. A shadow whose id has the form `<runId>/work`, in a
  * workspace with a home directory, may change `<home>/.claude4spec/runs/<runId>/`
  * (2.1.116: the directory holds only the record file `run.json`) without those
- * paths counting as `outsideSpecFiles`. The
+ * paths counting as `outsideProjectFiles`. The
  * home's place in the repository is computed by M28 (`workspaceHomePath`,
  * `tmrix8ji`); a home outside the repository has no path a shadow could change.
  * Returns the ABSOLUTE exempted directory under `rootPath`, or `null` when the
- * exemption does not apply. The record directory of another `runId` and the
- * roots of another project of the workspace are never exempted.
+ * exemption does not apply. The record directory of another `runId` is never
+ * exempted.
  */
 export async function ownRunRecordDir(
   git: Pick<GitService, 'workspaceHomePath'>,
@@ -152,9 +189,9 @@ function parentRunIdOf(text: string | null): string | null {
 }
 
 /**
- * 2.1.68 (M17 L2 `nemiv2qh`, `rnwev4kg`): the record directories a shadow may
- * change without them counting as `outsideSpecFiles` — the own Run's
- * (`ownRunRecordDir`) and, for the shadow of a CONTINUATION Run, its
+ * 2.1.68 (M56 `arybnj78`, `cd3mxjn7`): the record directories a shadow may
+ * change without them counting as `outsideProjectFiles` — the own Remote
+ * Run's (`ownRunRecordDir`) and, for the shadow of a CONTINUATION Run, its
  * ancestors'. The chain of ancestors is read in the shadow's tip: the
  * `parentRunId` of the own Run's record, then the `parentRunId` of each
  * ancestor's record, in the same tip (`c4s-runner` dto `run-record`); it ends
@@ -165,14 +202,9 @@ function parentRunIdOf(text: string | null): string | null {
  * `modules/M07-run-execution.md` #6srvj765), so the rule holds after the
  * ancestor's ref is gone. An ancestor's directory changed after its tip, one
  * whose tip is not in the history, a Run outside the chain and a record
- * without a readable `parentRunId` stay in `outsideSpecFiles`. ABSOLUTE
+ * without a readable `parentRunId` stay in `outsideProjectFiles`. ABSOLUTE
  * directories, the own one first; `[]` when the own exemption does not apply
  * (no `<runId>/work` id, no home, home outside the repository).
- *
- * 2.1.69 (`cd3mxjn7`): the subject `run <runId>: ` is reserved for a Run's
- * record commit. In an older chain the history may hold several matching
- * commits — the NEWEST is the ancestor's tip; an ancestor with no such commit
- * is not exempted; a repeated `parentRunId` ends the chain.
  */
 export async function exemptRecordDirs(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile' | 'commitBySubjectPrefix' | 'treeEntrySha'>,
@@ -207,9 +239,7 @@ export async function exemptRecordDirs(
 /**
  * 2.1.116 (M55 `j8svkkoq`): the `task` of a Remote Run record `text`, read by
  * THE one reading rule (`readRemoteRunTask`) — `null` for a missing record, a
- * record that is no JSON object, and a record without a readable `task`
- * (absent, no object, a version this master does not know). Older record
- * shapes (the `input` of a Run before 2.1.116) are not read.
+ * record that is no JSON object, and a record without a readable `task`.
  */
 function recordTask(text: string | null): NonNullable<ReturnType<typeof readRemoteRunTask>> | null {
   if (text === null) return null;
@@ -224,11 +254,9 @@ function recordTask(text: string | null): NonNullable<ReturnType<typeof readRemo
 
 /**
  * The entry plan a Remote Run record `text` names (2.1.116, M56 `1kvkuthm`):
- * the artifact of its `task` (`recordTask`) of kind `plan` in the Remote
- * Run's project — the plan's project and path are the artifact's — only with
- * a plan-screen slug (no `/`, ends in `.md`) and a project of the workspace;
- * `null` otherwise: an artifact of another kind (e.g. `brief`), an artifact of
- * another project than the Remote Run's, a missing field, an unreadable record.
+ * the artifact of its `task` of kind `plan` in the Remote Run's project, only
+ * with a plan-screen slug (no `/`, ends in `.md`) and a project of the
+ * workspace; `null` otherwise.
  */
 function recordPlan(
   text: string | null,
@@ -244,19 +272,10 @@ function recordPlan(
 }
 
 /**
- * 2.1.100 (M56, dto `shadow-diff-response` `plan`): the entry plan of the Run
- * that produced the shadow. Only a `<runId>/work` shadow whose runId matches
- * the runner's pattern (`RUN_ID_PATTERN`); the Run record is read IN THE
- * SHADOW TIP (`<home>/.claude4spec/runs/<runId>/run.json`), never from the
- * local Run registry — so a Run ordered from another installation, whose
- * shadow came in by `git fetch`, gets its plan too, and the same tip always
- * gives the same `plan`. 2.1.116: project and path are those of the artifact
- * of kind `plan` of the record's `task`, read by the one rule of M55
- * `j8svkkoq` (`recordPlan`). `null` — never an error — when the shadow is not
- * a Remote Run's, its artifact has another kind or another project than the
- * Remote Run's, the path has a `/` or does not end in `.md` (no plan-screen
- * slug), the project is outside the workspace, the workspace has no home (or
- * it lies outside the repository), or the record is missing / unreadable.
+ * 2.1.100 (M56 `1kvkuthm`, dto `shadow-diff-response` `plan`): the entry plan
+ * of the Remote Run that produced the shadow, read IN THE SHADOW TIP — never
+ * from the local Run registry. `null` — never an error — when the shadow is
+ * not a Remote Run's or its record names no plan (`recordPlan`).
  */
 export async function shadowRunPlan(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
@@ -269,13 +288,11 @@ export async function shadowRunPlan(
 }
 
 /**
- * The raw text of the own Run's record in the shadow tip
+ * The raw text of the own Remote Run's record in the shadow tip
  * (`<home>/.claude4spec/runs/<runId>/run.json`), read on the conditions of the
  * entry plan (M56 `1kvkuthm`): a `<runId>/work` id with a runId of the
  * runner's pattern, a workspace home inside the repository. `null` — never an
- * error — otherwise, and for a missing record. Read once by the comparison for
- * `plan`; (2.1.110, M56 `qiujabss`) also the gate of the set E
- * (`runPlanFiles`) and of the plan admission of the shadow list.
+ * error — otherwise, and for a missing record.
  */
 export async function shadowRunRecord(
   git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
@@ -291,40 +308,6 @@ export async function shadowRunRecord(
   } catch {
     return null;
   }
-}
-
-/**
- * 2.1.106 (M56 `88o6tt2w`): the entry plan of a Run shadow's CHAIN — the
- * `plan` of the comparison (`shadowRunPlan`, the Run ending the chain) or,
- * when the `task` of its record carries no artifact of kind `plan`, the plan
- * of the nearest ancestor whose record carries one. The chain is the one of
- * `exemptRecordDirs` (`cd3mxjn7`): `parentRunId` of the own record, then of
- * each ancestor's record, all read in the shadow's tip; a record without a
- * readable `parentRunId`, or a repeated one, ends it. `null` when no Run of the
- * chain carries a plan.
- */
-export async function chainEntryPlan(
-  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
-  shadow: { id: string; tipSha: string },
-  workspaceHome: string | null,
-  repo: GitRepoRoot & { rootPath: string },
-  workspaceProjectIds: ReadonlySet<string>,
-): Promise<{ projectId: string; path: string } | null> {
-  const match = /^([^/]+)\/work$/.exec(shadow.id);
-  if (!match || !RUN_ID_PATTERN.test(match[1]!)) return null;
-  const own = await ownRunRecordDir(git, shadow.id, workspaceHome, repo.rootPath);
-  if (own === null) return null;
-  const runsDir = nodePath.dirname(own);
-  const seen = new Set<string>();
-  let current: string | null = nodePath.basename(own);
-  while (current !== null && !seen.has(current)) {
-    seen.add(current);
-    const text = await git.showFile(shadow.tipSha, nodePath.join(runsDir, current, RUN_RECORD_FILE), repo);
-    const plan = recordPlan(text, workspaceProjectIds);
-    if (plan) return plan;
-    current = parentRunIdOf(text);
-  }
-  return null;
 }
 
 /**
@@ -347,95 +330,11 @@ function splitHeader(text: string): { header: Record<string, unknown>; body: str
 }
 
 /**
- * 2.1.113 (M56 `88o6tt2w`, `n8q4uesw` (6)): is the change `before → after` of
- * the entry plan's file one the acceptance admits? Both versions exist (the
- * change is `modified` — an addition, a deletion and a move have a missing
- * side); in the parsed headers (compared by meaning: key order and quoting do
- * not matter) `applied` keeps its value — both sides without the key
- * included — or goes to `true` from `false` or from no key, and every other
- * key except `title` is equal. The body — injected anchors included — and
- * `title` may change. `null` when the change is not admitted (`applied:
- * false`, another header key changed, an unreadable header); otherwise
- * `appliedToTrue` — does the change carry the transition of `applied` to
- * `true` (the `entryPlanFlag` of `planFiles`)?
- */
-export function entryPlanChange(before: string | null, after: string | null): { appliedToTrue: boolean } | null {
-  if (before === null || after === null) return null;
-  const a = splitHeader(before);
-  const b = splitHeader(after);
-  if (!a || !b) return null;
-  const hadKey = 'applied' in a.header;
-  const hasKey = 'applied' in b.header;
-  const kept = hadKey === hasKey && isDeepStrictEqual(a.header.applied, b.header.applied);
-  const appliedToTrue = b.header.applied === true && (!hadKey || a.header.applied === false);
-  if (!kept && !appliedToTrue) return null;
-  const { applied: _a, title: _ta, ...restBefore } = a.header;
-  const { applied: _b, title: _tb, ...restAfter } = b.header;
-  if (!isDeepStrictEqual(restBefore, restAfter)) return null;
-  return { appliedToTrue };
-}
-
-/** 2.1.113 (M56 `88o6tt2w`): the entry plan's file the acceptance admits — its ABSOLUTE path and whether `applied` goes to `true`. */
-export interface EntryPlanPath {
-  abs: string;
-  appliedToTrue: boolean;
-}
-
-/**
- * 2.1.106 (M56 `88o6tt2w`, `n8q4uesw` (6)): the plan paths a Run shadow may
- * change without them counting as `outsideSpecFiles` — at most the entry
- * plan's file, and only when every condition holds at once: the chain carries
- * an entry plan (`chainEntryPlan`); its `projectId` is the current project;
- * the path is its `path` in a root of kind `plans` (by the KIND, never by an
- * id or a dir); between merge-base and tip the change is admitted
- * (`entryPlanChange`). 2.1.113: the body (injected anchors included) and
- * `title` may change, `applied` stays or goes to `true`; `applied: false`, a
- * change of another header key, a deletion and a move stay in
- * `outsideSpecFiles` — the exemption covers the plan's content, not its
- * identity (the `task` of a Remote Run record and a workflow run file point
- * at the plan by path).
- * Another plan file is exempted only by the set E (2.1.110, `runPlanFiles`).
- * `knownPlan` — the chain's entry plan when the caller has already read it
- * (`undefined`: read here).
- */
-export async function entryPlanPaths(
-  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
-  shadow: { id: string; tipSha: string; baseSha: string },
-  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId'>,
-  repo: GitRepoRoot & { rootPath: string },
-  changedPaths: readonly string[],
-  knownPlan?: { projectId: string; path: string } | null,
-): Promise<EntryPlanPath[]> {
-  if (scope.projectId === null) return [];
-  const plan =
-    knownPlan !== undefined
-      ? knownPlan
-      : await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
-  if (!plan || plan.projectId !== scope.projectId) return [];
-  const changed = new Set(changedPaths);
-  const exempt: EntryPlanPath[] = [];
-  for (const root of scope.registryRoots) {
-    if (root.kind !== 'plans') continue;
-    const abs = nodePath.join(root.dir, plan.path);
-    if (!changed.has(abs)) continue;
-    const [before, after] = await Promise.all([
-      git.showFile(shadow.baseSha, abs, repo),
-      git.showFile(shadow.tipSha, abs, repo),
-    ]);
-    const change = entryPlanChange(before, after);
-    if (change) exempt.push({ abs, appliedToTrue: change.appliedToTrue });
-  }
-  return exempt;
-}
-
-/**
- * 2.1.116 (M56 `qiujabss`, M28 `88mvpxhp`): the project of the Remote Run
- * whose own record is `text`, when its `task` (read by the one rule of M55
- * `j8svkkoq`, `recordTask`) carries an artifact of kind `plan`:
- * `{ projectId }` — the task's project, `null` when the task names none.
- * `null` for an artifact of another kind (e.g. `brief`), a task without an
- * artifact and a missing or unreadable record — the gate of the set E and of
- * the plan admission of the shadow list. The workflow is no condition.
+ * 2.1.116 (M28 `88mvpxhp`): the project of the Remote Run whose own record is
+ * `text`, when its `task` carries an artifact of kind `plan`; `null` for an
+ * artifact of another kind (e.g. `brief`), a task without an artifact and a
+ * missing or unreadable record — the gate of the plan admission of the
+ * shadow list.
  */
 function planTaskRun(text: string | null): { projectId: string | null } | null {
   const task = recordTask(text);
@@ -455,130 +354,61 @@ function planTitle(text: string | null, abs: string): string {
   return typeof title === 'string' && title.length > 0 ? title : nodePath.basename(abs, '.md');
 }
 
-/**
- * 2.1.110 (M56 `vtilrlp4`, L13 set E): the roots of kind `plans` of the set E
- * of a Run shadow — `[]` unless the shadow id has the form `<runId>/work` and
- * the `task` of the own Remote Run's record in the tip carries an artifact of
- * kind `plan` (2.1.116, `planTaskRun`); else the roots of `scope.planRoots` of
- * the Run's project or of another workspace project, whose realpath'd
- * dir lies in the Run's repository (2.1.111: no `git.enabled` qualifier). Read by `runPlanFiles` and by the strict
- * pending-changes test of the acceptance (`ACCEPT_DIRTY` on a pending path of
- * E colliding with a shadow path, M56 `1v6myis5`).
- */
-export async function runPlanRoots(
-  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
-  shadow: { id: string; tipSha: string },
-  scope: Pick<ShadowDiffScope, 'workspaceHome' | 'planRoots'>,
-  repo: GitRepoRoot & { rootPath: string },
-): Promise<ShadowPlanRoot[]> {
-  const run = planTaskRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
-  if (!run) return [];
-  return scope.planRoots.filter((root) => isPathWithin(repo.rootPath, root.dir));
-}
-
-/** 2.1.110: one plan file of a Run shadow exempted by the set E — its ABSOLUTE path and its item of `planFiles`. */
-export interface RunPlanFile {
-  abs: string;
-  projectId: string;
-  rootId: string;
-  status: 'added' | 'modified';
-  title: string;
+/** Does `root` hold the ABSOLUTE path `abs` — inside its dir and inside its namespace? */
+function rootHolds(root: ShadowScopeRoot, abs: string): boolean {
+  if (!isPathWithin(root.dir, abs)) return false;
+  if (!root.excludes) return true;
+  const rel = nodePath.relative(root.dir, abs).split(nodePath.sep).join('/');
+  return rel === '' || !root.excludes(rel);
 }
 
 /**
- * 2.1.110 (M56 `qiujabss`, `vtilrlp4`; L13 set E, gated behavior (7)): the
- * plan files of a Run shadow exempted from `outsideSpecFiles` by the set E.
- * A changed path is exempted only when every condition holds at once:
- *   - the shadow id has the form `<runId>/work` and the `task` of the own
- *     Remote Run's record in the tip carries an artifact of kind `plan`
- *     (2.1.116, `planTaskRun`, read as for the entry plan; the workflow is no
- *     condition);
- *   - the path lies in E: a root of kind `plans` (`scope.planRoots`, by the
- *     KIND) of the Run's project (the record's `projectId`) or of a workspace
- *     project, whose realpath'd dir lies in the Run's repository;
- *   - its change between merge-base and tip is `added` or `modified`;
- *   - it is not the entry plan's file (`entryPlan`, the chain's — in any
- *     project);
- *   - the parsed header keeps `applied` equal by meaning on both sides, and
- *     an added file has `applied: false` or no key.
- * A deletion, a move, a change of `applied`, every path outside E and every
- * plan file of a shadow with an artifact of another kind (or no readable record) stay
- * in `outsideSpecFiles`. ASSUMPTION:dev-1101 — a plan file is a `.md` file;
- * another file in a plans root is no plan and stays outside. `knownSetE` — the
- * set E already read by the caller (`runPlanRoots`), so it is not read twice.
+ * 2.1.121 (M56 L13 set R): the project and the root of the repository's
+ * projects holding the ABSOLUTE path `abs` — the deepest root holding it
+ * (roots are never nested inside one project but a code root at `.` contains
+ * the dirs of the others; its namespace excludes them) — or `null` outside R.
  */
-export async function runPlanFiles(
-  git: Pick<GitService, 'workspaceHomePath' | 'showFile'>,
-  shadow: { id: string; tipSha: string; baseSha: string },
-  scope: Pick<ShadowDiffScope, 'workspaceHome' | 'planRoots'>,
-  repo: GitRepoRoot & { rootPath: string },
-  changed: GitRefDiff['files'],
-  entryPlan: { projectId: string; path: string } | null,
-  knownSetE?: readonly ShadowPlanRoot[],
-): Promise<RunPlanFile[]> {
-  const setE = knownSetE ?? (await runPlanRoots(git, shadow, scope, repo));
-  if (setE.length === 0) return [];
-  const entryPaths = entryPlan
-    ? scope.planRoots.filter((root) => root.projectId === entryPlan.projectId).map((root) => nodePath.join(root.dir, entryPlan.path))
-    : [];
-  const out: RunPlanFile[] = [];
-  for (const file of changed) {
-    if (file.status !== 'A' && file.status !== 'M') continue;
-    if (!file.path.endsWith('.md') || entryPaths.includes(file.path)) continue;
-    // The deepest plans root holding the path (roots are never nested — a guard, not a rule).
-    let owner: ShadowPlanRoot | null = null;
-    for (const root of setE) {
-      if (isPathWithin(root.dir, file.path) && (!owner || root.dir.length > owner.dir.length)) owner = root;
+export function shadowPathOwner(
+  projects: ReadonlyArray<ShadowScopeProject>,
+  abs: string,
+): { project: ShadowScopeProject; root: ShadowScopeRoot } | null {
+  let best: { project: ShadowScopeProject; root: ShadowScopeRoot } | null = null;
+  for (const project of projects) {
+    for (const root of project.roots) {
+      if (!rootHolds(root, abs)) continue;
+      if (!best || root.dir.length > best.root.dir.length) best = { project, root };
     }
-    if (!owner) continue;
-    const [before, after] = await Promise.all([
-      file.status === 'A' ? Promise.resolve(null) : git.showFile(shadow.baseSha, file.path, repo),
-      git.showFile(shadow.tipSha, file.path, repo),
-    ]);
-    if (after === null) continue;
-    const appliedAfter = appliedOf(after);
-    if (file.status === 'A') {
-      if (appliedAfter !== undefined && appliedAfter !== false) continue;
-    } else {
-      if (before === null || !isDeepStrictEqual(appliedOf(before), appliedAfter)) continue;
-    }
-    out.push({
-      abs: file.path,
-      projectId: owner.projectId,
-      rootId: owner.rootId,
-      status: file.status === 'A' ? 'added' : 'modified',
-      title: planTitle(after, file.path),
-    });
   }
-  return out;
+  return best;
+}
+
+/** `abs` relative to `rootPath`, with `/` separators — the form of `outsideProjectFiles` and `planFiles`. */
+function repoRelative(rootPath: string, abs: string): string {
+  return nodePath.relative(rootPath, abs).split(nodePath.sep).join('/');
 }
 
 /**
- * 2.1.110 (M28 `dadc3w49`, `m28l13rt` gated behavior (5)): the plan admission
- * of the shadow list — is `shadow`, whose diff `merge-base..tip` does not touch
- * the release-flag roots, still listed because it carries plan files the
- * acceptance brings in with it (the items of the comparison's `planFiles`,
- * M56 `zafy2bde`)? `true` only when every condition holds at once:
+ * 2.1.110 (M28 `dadc3w49`, `88mvpxhp`): the plan admission of the shadow
+ * list — is `shadow`, whose diff `merge-base..tip` does not touch the
+ * release-flag roots of any project of the repository, still listed because
+ * it carries plan files the acceptance brings in with it (the items of the
+ * comparison's `planFiles`, M56 `zafy2bde`)? 2.1.121 (M28 `88mvpxhp`):
+ * `true` only when both hold:
  *   - it is a Remote Run shadow: a `<runId>/work` id whose own Remote Run's
- *     record in the tip (`shadowRunRecord`, read as for the entry plan, M56
- *     `1kvkuthm`) has a `task` (2.1.116, read by the one rule of M55
- *     `j8svkkoq`, `planTaskRun`) carrying an artifact of kind `plan` — an
- *     artifact of another kind and a missing or unreadable record (no readable
- *     `task`) are no admission. 2.1.121 (M28 `88mvpxhp`): the list is one per
- *     repository, so the task's project is no condition any more — a shadow
- *     whose only change is a plan is on the list every project of the
- *     repository reads;
- *   - its diff touches an admitted plan file in a root of kind `plans` of a
- *     project of the repository (`scope.planRoots` lying in `rootPath`, M56
- *     `vtilrlp4`): the entry plan (2.1.113: its admitted change,
- *     `entryPlanChange`, M56 `88o6tt2w`, in the plans root of the entry
- *     plan's project) or a plan of the set E (`runPlanFiles`, M56 `qiujabss`).
+ *     record in the tip has a `task` carrying an artifact of kind `plan` — an
+ *     artifact of another kind and a missing or unreadable record are no
+ *     admission;
+ *   - its diff touches a plan file in a root of kind `plans` of a project of
+ *     the repository (`scope.planRoots` lying in `rootPath`, and the plans
+ *     roots of `scope.projects`). No exemption, no set E: any change of a plan
+ *     file — an addition, a modification, a deletion — admits it.
  * The record directory alone admits nothing. A failed `git diff` → `false`.
+ * ASSUMPTION:dev-1101 — a plan file is a `.md` file.
  */
 export async function shadowAdmittedByPlans(
   git: Pick<GitService, 'diffRefs' | 'workspaceHomePath' | 'showFile'>,
   shadow: { id: string; tipSha: string; baseSha: string },
-  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>,
+  scope: Pick<ShadowDiffScope, 'workspaceHome' | 'planRoots'> & Partial<Pick<ShadowDiffScope, 'projects'>>,
   rootPath: string,
 ): Promise<boolean> {
   const repo = { detected: true, rootPath } as const;
@@ -586,19 +416,11 @@ export async function shadowAdmittedByPlans(
   if (!run) return false;
   const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
   if (!shadowFiles || shadowFiles.files.length === 0) return false;
-  const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
-  if (entryPlan) {
-    // The entry plan in the plans root of ITS project — any project of the repository.
-    const changed = new Set(shadowFiles.files.map((f) => f.path));
-    for (const root of scope.planRoots) {
-      if (root.projectId !== entryPlan.projectId || !isPathWithin(rootPath, root.dir)) continue;
-      const abs = nodePath.join(root.dir, entryPlan.path);
-      if (!changed.has(abs)) continue;
-      const [before, after] = await Promise.all([git.showFile(shadow.baseSha, abs, repo), git.showFile(shadow.tipSha, abs, repo)]);
-      if (entryPlanChange(before, after)) return true;
-    }
-  }
-  return (await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan)).length > 0;
+  const planDirs = [
+    ...scope.planRoots.map((root) => root.dir),
+    ...(scope.projects ?? []).flatMap((p) => p.roots.filter((r) => r.kind === 'plans').map((r) => r.dir)),
+  ].filter((dir) => isPathWithin(rootPath, dir));
+  return shadowFiles.files.some((f) => f.path.endsWith('.md') && planDirs.some((dir) => isPathWithin(dir, f.path)));
 }
 
 export interface ShadowDiffDeps {
@@ -614,118 +436,179 @@ export interface ShadowDiffDeps {
     | 'commitBySubjectPrefix'
     | 'treeEntrySha'
   >;
-  pageSerializer: DeltaDeps['pageSerializer'];
-  host: DeltaDeps['host'];
   scope: () => ShadowDiffScope;
 }
 
 /**
- * The two content flags of the acceptance (`nemiv2qh`) over the ABSOLUTE paths
- * a shadow changes (`merge-base..tip`): `outsideSpecFiles` — the paths outside
- * the set B, repository-relative and sorted; `touchesReleases` — a path
- * inside a root of kind `releases`. Shared by the comparison and by the
- * acceptance's guards, so both read the same flags off the same paths.
- * 2.1.106 (M56 `n8q4uesw`): B is every registry root minus the roots of kind
- * `plans` (by the KIND) — a path in a plans root is outside B.
- * `exemptDirs` (2.1.64 `ownRunRecordDir`; 2.1.68 `exemptRecordDirs`) — the
- * own Run's record directory and those of its continuation ancestors: a path
- * inside one of them is not `outsideSpecFiles`. `exemptPaths` (2.1.106
- * `entryPlanPaths`) — the entry plan's file when the acceptance admits its
- * change (2.1.113: body, `title`, `applied` kept or set to `true`); (2.1.110
- * `runPlanFiles`) the plan files of a Run shadow in the set E.
+ * 2.1.121 (M56 `nemiv2qh`, L13 `n8q4uesw` gated behavior (3), (4)): the two
+ * content flags of the acceptance over the ABSOLUTE paths a shadow changes
+ * (`merge-base..tip`): `outsideProjectFiles` — the paths outside the set R
+ * (every root of the repository's projects), repository-relative and sorted;
+ * `touchesReleases` — a path inside a root of kind `releases` of any project
+ * of R. `exemptDirs` (`exemptRecordDirs`) — the record directories of the own
+ * Remote Run and its ancestors: a path inside one of them is not outside.
+ * Shared by the comparison and by the acceptance's guards, so both read the
+ * same flags off the same paths.
  */
 export function acceptanceFlags(
   absPaths: readonly string[],
-  registryRoots: ShadowDiffScope['registryRoots'],
+  projects: ReadonlyArray<ShadowScopeProject>,
   rootPath: string,
   exemptDirs: readonly string[] = [],
-  exemptPaths: readonly string[] = [],
-): { outsideSpecFiles: string[]; touchesReleases: boolean } {
+): { outsideProjectFiles: string[]; touchesReleases: boolean } {
   const outside = new Set<string>();
   let touchesReleases = false;
-  const setB = registryRoots.filter((root) => root.kind !== 'plans');
   for (const abs of absPaths) {
     if (exemptDirs.some((dir) => isPathWithin(dir, abs))) continue;
-    if (exemptPaths.includes(abs)) continue;
-    const owners = setB.filter((root) => isPathWithin(root.dir, abs));
-    if (owners.length === 0) outside.add(nodePath.relative(rootPath, abs).split(nodePath.sep).join('/'));
-    else if (owners.some((root) => root.kind === 'releases')) touchesReleases = true;
+    const owner = shadowPathOwner(projects, abs);
+    if (!owner) outside.add(repoRelative(rootPath, abs));
+    else if (owner.root.kind === 'releases') touchesReleases = true;
   }
-  return { outsideSpecFiles: [...outside].sort(), touchesReleases };
+  return { outsideProjectFiles: [...outside].sort(), touchesReleases };
+}
+
+/** git's status letter → the `status` of `planFiles` / `files`. */
+const FILE_STATUS: Record<GitRefDiff['files'][number]['status'], ShadowDiffFile['status']> = {
+  A: 'added',
+  M: 'modified',
+  D: 'deleted',
+  R: 'renamed',
+};
+
+/**
+ * 2.1.121 (M56 `zafy2bde`, dto `shadow-diff-response` `planFiles`): every
+ * plan file the shadow adds, modifies, deletes or moves in a root of kind
+ * `plans` of a project of R (the deepest root holding the path, by the KIND).
+ * `entryPlan: true` on the entry plan's file (`plan`, M56 `1kvkuthm`: the
+ * file `path` in a plans root of the plan's project); `entryPlanFlag: true`
+ * when its change sets `applied` to `true` (from `false`, from no key, or on
+ * an addition). The title off the tip side, the base side for `deleted`.
+ * Sorted by `path`. ASSUMPTION:dev-1101 — a plan file is a `.md` file.
+ */
+async function shadowPlanFiles(
+  git: Pick<GitService, 'showFile'>,
+  shadow: { tipSha: string; baseSha: string },
+  projects: ReadonlyArray<ShadowScopeProject>,
+  repo: GitRepoRoot & { rootPath: string },
+  changed: GitRefDiff['files'],
+  plan: { projectId: string; path: string } | null,
+): Promise<ShadowPlanFile[]> {
+  const out: ShadowPlanFile[] = [];
+  for (const file of changed) {
+    if (!file.path.endsWith('.md')) continue;
+    const owner = shadowPathOwner(projects, file.path);
+    if (!owner || owner.root.kind !== 'plans') continue;
+    const status = FILE_STATUS[file.status];
+    const [before, after] = await Promise.all([
+      status === 'added' ? Promise.resolve(null) : git.showFile(shadow.baseSha, file.path, repo),
+      status === 'deleted' ? Promise.resolve(null) : git.showFile(shadow.tipSha, file.path, repo),
+    ]);
+    const entryPlan =
+      plan !== null && plan.projectId === owner.project.projectId && file.path === nodePath.join(owner.root.dir, plan.path);
+    const flag = entryPlan && after !== null && appliedOf(after) === true && (before === null || appliedOf(before) !== true);
+    out.push({
+      projectId: owner.project.projectId,
+      rootId: owner.root.rootId,
+      path: repoRelative(repo.rootPath, file.path),
+      title: planTitle(after ?? before, file.path),
+      status,
+      ...(entryPlan ? { entryPlan: true } : {}),
+      ...(flag ? { entryPlanFlag: true } : {}),
+    });
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
+}
+
+/** What `shadowContentFlags` reads off `merge-base..tip`. */
+export interface ShadowContentFlags {
+  outsideProjectFiles: string[];
+  touchesReleases: boolean;
+  planFiles: ShadowPlanFile[];
+  releaseProjects: ShadowReleaseProject[];
+  /** The ids of the projects of R the shadow changes, in the order of `scope.projects`. */
+  touchedProjectIds: string[];
+  /** The entry plan of the Remote Run (`plan`, M56 `1kvkuthm`), `null` without one. */
+  plan: { projectId: string; path: string } | null;
 }
 
 /**
  * The content flags of the acceptance (`nemiv2qh`) of the shadow `shadow`,
  * read off its own change `merge-base..tip` over the whole repository, with
- * the exemptions (the Run record directories, `exemptRecordDirs`; 2.1.106 the
- * entry plan, `entryPlanPaths`; 2.1.110 the plans of
- * a Run shadow in the set E, `runPlanFiles`). Shared by the comparison and
- * (2.1.106, M56 `upfhq49v`) by the preview of a file outside the
- * specification, which refuses a path outside the `outsideSpecFiles` (and,
- * 2.1.110, the `planFiles`) computed here at the moment of its read. A failed
- * `git diff` is a server fault (`Error`).
+ * the exemption of the record directories of the own Remote Run and its
+ * ancestors (`exemptRecordDirs`). Shared by the comparison and (M56
+ * `upfhq49v`) by the file preview, which refuses a path outside the
+ * `outsideProjectFiles` and the `planFiles` computed here at the moment of its
+ * read. A failed `git diff` is a server fault (`Error`).
  *
- * 2.1.110 (M56 `zafy2bde`, dto `shadow-diff-response` `planFiles`): also
- * the plan files the plan exemptions cover — the entry plan (2.1.113:
- * `entryPlan: true`, plus `entryPlanFlag: true` when its change sets
- * `applied` to `true`) and the plans of the set E — sorted by `path`
- * (repository-relative, the form of `outsideSpecFiles`); `[]` for a shadow
- * without such a change. A function of `merge-base..tip`, as the flags.
+ * 2.1.121 (M56 `nemiv2qh`): also `releaseProjects` — the projects of R whose
+ * release-flag roots (the `releases` root is none) the shadow changes; with
+ * none, the Remote Run's project (the `projectId` of the `task` of the own
+ * record in the tip, a project of the workspace) with `noContentChanges`; with
+ * no readable record, `[]`. And `touchedProjectIds` — the projects of R
+ * holding a changed path: the groups of the comparison.
  */
 export async function shadowContentFlags(
   git: Pick<GitService, 'diffRefs' | 'workspaceHomePath' | 'showFile' | 'commitBySubjectPrefix' | 'treeEntrySha'>,
   shadow: { id: string; tipSha: string; baseSha: string },
-  scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>,
+  scope: Pick<ShadowDiffScope, 'workspaceHome' | 'workspaceProjectIds' | 'workspaceProjectNames' | 'projects'>,
   rootPath: string,
-): Promise<{ outsideSpecFiles: string[]; touchesReleases: boolean; planFiles: ShadowPlanFile[] }> {
+): Promise<ShadowContentFlags> {
   const repo = { detected: true, rootPath } as const;
   const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
   if (!shadowFiles) throw gitFailed('the files of the shadow could not be read');
   const changedPaths = shadowFiles.files.map((f) => f.path);
   const exemptDirs = await exemptRecordDirs(git, shadow, scope.workspaceHome, repo);
-  // The chain's entry plan, read once for both plan exemptions.
-  const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
-  // 2.1.106 (`88o6tt2w`): the entry plan is exempted too (2.1.113: its body and `title` as well).
-  const entryPaths = await entryPlanPaths(git, shadow, scope, repo, changedPaths, entryPlan);
-  // 2.1.110 (`qiujabss`): and the plan files of a Run shadow in the set E.
-  const runPlans = await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan);
-  const flags = acceptanceFlags(changedPaths, scope.registryRoots, rootPath, exemptDirs, [
-    ...entryPaths.map((p) => p.abs),
-    ...runPlans.map((p) => p.abs),
-  ]);
-  const rel = (abs: string): string => nodePath.relative(rootPath, abs).split(nodePath.sep).join('/');
-  const planFiles: ShadowPlanFile[] = [];
-  for (const { abs, appliedToTrue } of entryPaths) {
-    const root = scope.planRoots.find((r) => r.projectId === scope.projectId && isPathWithin(r.dir, abs));
-    planFiles.push({
-      projectId: scope.projectId!,
-      // ASSUMPTION:dev-1102 — the entry plan's plans root is a system root (`id = kind`) when the scope lists none for it.
-      rootId: root?.rootId ?? 'plans',
-      path: rel(abs),
-      title: planTitle(await git.showFile(shadow.tipSha, abs, repo), abs),
-      status: 'modified',
-      // 2.1.113 (`zafy2bde`): every entry plan item is marked; the flag only on `applied` going to `true`.
-      entryPlan: true,
-      ...(appliedToTrue ? { entryPlanFlag: true } : {}),
-    });
+  const flags = acceptanceFlags(changedPaths, scope.projects, rootPath, exemptDirs);
+
+  const touched = new Set<string>();
+  const releasing = new Set<string>();
+  for (const abs of changedPaths) {
+    if (exemptDirs.some((dir) => isPathWithin(dir, abs))) continue;
+    const owner = shadowPathOwner(scope.projects, abs);
+    if (!owner) continue;
+    touched.add(owner.project.projectId);
+    if (owner.root.release && owner.root.kind !== 'releases') releasing.add(owner.project.projectId);
   }
-  for (const p of runPlans) {
-    planFiles.push({ projectId: p.projectId, rootId: p.rootId, path: rel(p.abs), title: p.title, status: p.status });
+
+  const record = await shadowRunRecord(git, shadow, scope.workspaceHome, repo);
+  const plan = recordPlan(record, scope.workspaceProjectIds);
+  const planFiles = await shadowPlanFiles(git, shadow, scope.projects, repo, shadowFiles.files, plan);
+
+  let releaseProjects: ShadowReleaseProject[] = scope.projects
+    .filter((p) => releasing.has(p.projectId))
+    .map((p) => ({ projectId: p.projectId, projectName: p.projectName }));
+  if (releaseProjects.length === 0) {
+    // The stand-in: the Remote Run's project, so an acceptance always ends with a release.
+    const runProjectId = recordTask(record)?.projectId ?? null;
+    if (runProjectId !== null && scope.workspaceProjectIds.has(runProjectId)) {
+      const name =
+        scope.projects.find((p) => p.projectId === runProjectId)?.projectName ??
+        scope.workspaceProjectNames.get(runProjectId) ??
+        runProjectId;
+      releaseProjects = [{ projectId: runProjectId, projectName: name, noContentChanges: true }];
+    }
   }
-  planFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { ...flags, planFiles };
+
+  return {
+    ...flags,
+    planFiles,
+    releaseProjects,
+    touchedProjectIds: scope.projects.filter((p) => touched.has(p.projectId)).map((p) => p.projectId),
+    plan,
+  };
 }
 
-/** `GIT_UNAVAILABLE` (400) — also raised by the release service when no git service is wired. */
+/** `GIT_UNAVAILABLE` (400) — also raised when no git service is wired, or no repository lies under `repoRoot`. */
 export function gitUnavailable(): DomainError {
   return new DomainError(
     'GIT_UNAVAILABLE',
     'The shadow comparison is computed from git only, and no repository was detected.',
-    'Make sure the specification lives in a git repository.',
+    'Make sure the projects live in a git repository and name its root in repoRoot.',
   );
 }
 
-/** `VALIDATION` (400) unless `ref` is a non-empty string — checked before anything touches git. */
+/** `VALIDATION` unless `ref` is a non-empty string — checked before anything touches git. */
 export function requireShadowRef(ref: unknown): asserts ref is string {
   if (typeof ref !== 'string' || ref.length === 0) {
     throw new DomainError(
@@ -738,6 +621,19 @@ export function requireShadowRef(ref: unknown): asserts ref is string {
 /** A git command failed under a detected repository — a server fault, not a refusal of the request. */
 function gitFailed(what: string): Error {
   return new Error(`The shadow comparison failed: ${what}.`);
+}
+
+/** The `files` group of a project with a code root: its delta's `files` dimension, repository-relative. */
+function filesOfDelta(project: ShadowScopeProject, files: readonly RawDeltaFileChange[], rootPath: string): ShadowDiffFile[] {
+  const out: ShadowDiffFile[] = [];
+  for (const change of files) {
+    const root = project.roots.find((r) => r.rootId === change.rootId);
+    const abs = root ? nodePath.join(root.dir, change.path) : nodePath.join(rootPath, change.path);
+    const status: ShadowDiffFile['status'] = change.op === 'create' ? 'added' : change.op === 'delete' ? 'deleted' : 'modified';
+    out.push({ path: repoRelative(rootPath, abs), status });
+  }
+  out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return out;
 }
 
 /**
@@ -756,9 +652,8 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
   // 2.1.68: with the supersession (M28 `dadc3w49`) — a superseded shadow is
   // compared like any other, and the answer carries its `supersededBy`.
   // 2.1.97 (M56 `r1eeccsx`): a shadow without `supersededBy` carries its
-  // `rejectSet` — read off the same supersession of the project's shadow list
-  // (the cost of the list, about n+1 git calls, M28 `ng0h4t5o`). Nothing is
-  // deleted here: the rejection recomputes the set under the lock (u3).
+  // `rejectSet` — read off the same supersession of the repository's shadow
+  // list (the cost of the list, about n+1 git calls, M28 `ng0h4t5o`).
   const shadow = await deps.git.resolveShadow(ref, repo, { supersession: true, rejectSet: true });
   if (!shadow) {
     throw new DomainError(
@@ -771,30 +666,49 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
 
   const merged = await deps.git.mergeTree(headSha, tipSha, repo);
   if (!merged) throw gitUnavailable();
-  // ASSUMPTION:dev-4601 — the model names two causes of `shadow-only` (a conflict,
-  // git < 2.38); a trial merge that FAILS on a supported git is neither, so it is a
+  // ASSUMPTION:dev-4601 — a trial merge that FAILS on a supported git is a
   // server fault (500), not a silent fall to `shadow-only`.
   if (merged.status === 'error') throw gitFailed('the trial merge (git merge-tree) failed');
 
   const mode: ShadowDiffResponse['mode'] = merged.status === 'clean' ? 'merge' : 'shadow-only';
   const [left, right] = merged.status === 'clean' ? [headSha, merged.tree] : [baseSha, tipSha];
   const scope = deps.scope();
-  const before: DeletedEntityPayloads = {};
 
-  const [delta, flags, commits] = await Promise.all([
-    computeTwoStateDelta(deps, left, right, scope.roots, { repo, deletedBefore: before }),
+  const [flags, commits] = await Promise.all([
     // The flags read the shadow's own change, `merge-base..tip`, over the whole repository.
     shadowContentFlags(deps.git, shadow, scope, rootPath),
     deps.git.listCommits(baseSha, tipSha, repo),
   ]);
-  if (!delta) throw gitFailed('the file list of the delta could not be read');
   if (!commits) throw gitFailed('the commits of the shadow could not be read');
 
-  // The own Remote Run's record in the tip, for `plan` (2.1.116: from its `task`).
-  const runRepo = { detected: true, rootPath } as const;
-  const plan = await shadowRunPlan(deps.git, shadow, scope.workspaceHome, runRepo, scope.workspaceProjectIds);
-  const { outsideSpecFiles, touchesReleases, planFiles } = flags;
+  // The groups: one per project of R the shadow changes, each over its own roots.
+  const touched = new Set(flags.touchedProjectIds);
+  const projects: ShadowDiffProject[] = [];
+  for (const project of scope.projects) {
+    if (!touched.has(project.projectId)) continue;
+    const before: DeletedEntityPayloads = {};
+    const delta = await project.delta(left, right, repo, before);
+    if (!delta) throw gitFailed(`the file list of the delta of the project '${project.projectId}' could not be read`);
+    if (project.kind === 'files') {
+      projects.push({
+        projectId: project.projectId,
+        projectName: project.projectName,
+        kind: 'files',
+        files: filesOfDelta(project, delta.files, rootPath),
+      });
+    } else {
+      projects.push({
+        projectId: project.projectId,
+        projectName: project.projectName,
+        kind: 'spec',
+        entities: delta.entities,
+        pages: delta.pages,
+        before: before as NonNullable<ShadowDiffProject['before']>,
+      });
+    }
+  }
 
+  const { outsideProjectFiles, touchesReleases, planFiles, releaseProjects, plan } = flags;
   return {
     mode,
     shadow: { id: shadow.id, tipSha },
@@ -807,11 +721,10 @@ export async function computeShadowDiff(deps: ShadowDiffDeps, ref: unknown): Pro
     masterAhead,
     conflicts: merged.status === 'conflicts' ? merged.files.map((f) => f.path) : [],
     mergePreview: merged.status !== 'unsupported',
-    outsideSpecFiles,
+    outsideProjectFiles,
+    releaseProjects,
     touchesReleases,
     commits,
-    entities: delta.entities,
-    pages: delta.pages,
-    before: before as ShadowDiffResponse['before'],
+    projects,
   };
 }

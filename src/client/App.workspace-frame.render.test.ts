@@ -48,6 +48,10 @@ let host: HTMLDivElement;
 let root: Root;
 let requests: string[];
 let sockets: number;
+/** 2.1.121: the sockets the frame opened, by URL, to push events into them. */
+let socketList: Array<{ url: string; onmessage: ((e: { data: string }) => void) | null; onclose: (() => void) | null }>;
+/** 2.1.121: answers of the routes the frame reads besides `/api/workspace` (path → body). */
+let answers: Record<string, unknown>;
 
 const workspace = {
   name: 'team-ws',
@@ -94,20 +98,28 @@ async function openWorkspaceDocument(path: string) {
 beforeEach(() => {
   requests = [];
   sockets = 0;
+  socketList = [];
+  answers = {};
   for (const spy of Object.values(spies)) spy.mockClear();
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
       requests.push(String(url));
       if (String(url) === '/api/workspace') return new Response(JSON.stringify(workspace), { status: 200 });
+      if (String(url) in answers) return new Response(JSON.stringify(answers[String(url)]), { status: 200 });
       return new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: String(url) } }), { status: 404 });
     }),
   );
   vi.stubGlobal(
     'WebSocket',
     class {
-      constructor() {
+      url: string;
+      onmessage: ((e: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      constructor(url: string) {
         sockets += 1;
+        this.url = url;
+        socketList.push(this);
       }
       close() {}
       addEventListener() {}
@@ -135,15 +147,21 @@ describe('workspace routes are mounted outside the project prefix (M31 eb95ery1)
   });
 
   it('[section:eb95ery1] a document without a project mounts the workspace routes at the root and no project route; a project document mounts the project routes and no workspace route', () => {
-    expect(routesForDocument(BASE_ROUTE_CHILDREN, '').map(pathOf)).toEqual(['/welcome', '/create-project', '/workspace/settings']);
+    expect(routesForDocument(BASE_ROUTE_CHILDREN, '').map(pathOf)).toEqual([
+      '/welcome',
+      '/create-project',
+      '/workspace/settings',
+      '/workspace/shadows',
+    ]);
 
     const projectPaths = routesForDocument(BASE_ROUTE_CHILDREN, 'alpha').map(pathOf);
     expect(projectPaths).not.toContain('/welcome');
     expect(projectPaths).not.toContain('/workspace/settings');
+    expect(projectPaths).not.toContain('/workspace/shadows');
     expect(projectPaths).not.toContain('/create-project');
     expect(projectPaths).toEqual(expect.arrayContaining(['/', '/space/$rootId/$', '/settings', '/onboarding']));
     // Every base route is mounted by exactly one of the two documents.
-    expect(projectPaths.length + 3).toBe(BASE_ROUTE_CHILDREN.length);
+    expect(projectPaths.length + 4).toBe(BASE_ROUTE_CHILDREN.length);
   });
 });
 
@@ -196,16 +214,59 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
     expect(spies.sidebar).not.toHaveBeenCalled();
   });
 
-  it('[section:1bd92aq2] the frame does not connect to the event channel and asks only the workspace-scope read, once for every reader on the page', async () => {
+  it('[section:1bd92aq2] 2.1.121: the frame joins the rooms of the projects with a ready context (no project watcher, no workspace room) and asks the workspace-scope read once for every reader on the page', async () => {
     await openWorkspaceDocument('/welcome');
 
     expect(spies.fileWatcher).not.toHaveBeenCalled();
-    expect(sockets).toBe(0);
+    // One socket per `live` project, in that project's room.
+    expect(sockets).toBe(1);
+    expect(socketList.map((s) => s.url)).toEqual([expect.stringMatching(/\/ws\?project=alpha$/)]);
     // The header entry and the Welcome screen share ONE `GET /api/workspace`;
-    // next to it only the type list for the Welcome groups (2.1.86), also
-    // outside the project prefix; no project-scoped call (`/api/config`,
-    // `/api/_meta/…`) is made.
-    expect([...requests].sort()).toEqual(['/api/workspace', '/api/workspace/project-types']);
+    // next to it the type list for the Welcome groups (2.1.86) and (2.1.121)
+    // the git status of a ready project, read for the repository of the
+    // „Shadows (N)” entry; no `/api/config` nor `/api/_meta/…`.
+    expect([...requests].sort()).toEqual([
+      '/api/projects/alpha/git/status',
+      '/api/workspace',
+      '/api/workspace/project-types',
+    ]);
+    // No repository detected → no „Shadows (N)” entry.
+    expect(host.querySelector('[data-workspace-shadows-entry]')).toBeNull();
+  });
+
+  it('[ac:ac-wpis-shadows-n-w-slocie-naglowek-tras] [entity:workspace-shadows] the „Shadows (N)” entry of the workspace route counts the end shadows of the repository and leads to /workspace/shadows', async () => {
+    answers['/api/projects/alpha/git/status'] = { detected: true, rootPath: '/work' };
+    answers[`/api/git/shadows?repoRoot=${encodeURIComponent('/work')}`] = {
+      shadows: [
+        { id: 'run-1/work', tipSha: 'a', tipCommittedAt: '2026-12-01T00:00:00Z', tipSubject: 's', supersededBy: ['run-2/work'] },
+        { id: 'run-2/work', tipSha: 'b', tipCommittedAt: '2026-12-02T00:00:00Z', tipSubject: 's' },
+        { id: 'run-3/work', tipSha: 'c', tipCommittedAt: '2026-12-03T00:00:00Z', tipSubject: 's' },
+      ],
+    };
+    await openWorkspaceDocument('/welcome');
+    const entry = host.querySelector<HTMLAnchorElement>('[data-testid="workspace-frame-bar"] [data-workspace-shadows-entry]');
+    expect(entry).not.toBeNull();
+    expect(entry!.textContent).toBe('Shadows (2)');
+    expect(entry!.getAttribute('href')).toBe('/workspace/shadows');
+  });
+
+  it('[ac:ac-na-trasie-workspace-u-zdarzenie-git-s] [section:1bd92aq2] on the workspace route a `git:status-changed` of a project of the workspace invalidates the key the route declares (the shadow list), and never reloads the document', async () => {
+    answers['/api/projects/alpha/git/status'] = { detected: true, rootPath: '/work' };
+    const listUrl = `/api/git/shadows?repoRoot=${encodeURIComponent('/work')}`;
+    answers[listUrl] = { shadows: [{ id: 'run-1/work', tipSha: 'a', tipCommittedAt: '2026-12-01T00:00:00Z', tipSubject: 's' }] };
+    const originalHref = window.location.href;
+    await openWorkspaceDocument('/welcome');
+    const before = requests.filter((u) => u === listUrl).length;
+    expect(before).toBe(1);
+
+    await act(async () => {
+      socketList[0]!.onmessage!({ data: JSON.stringify({ kind: 'git:status-changed', headChanged: true }) });
+      await new Promise((r) => setTimeout(r, 600));
+    });
+    await flush();
+    expect(requests.filter((u) => u === listUrl).length).toBe(before + 1);
+    // The frame has no HEAD reload: the document stays where it was.
+    expect(window.location.href).toBe(originalHref);
   });
 });
 
@@ -222,6 +283,10 @@ describe('the document of a workspace route has no project (M50 k4fhsrkz, l5stlo
     expect(host.textContent).not.toContain('Could not load this project');
     // The last opened project comes from the workspace registry read, not from local storage.
     expect(host.querySelector('[data-testid="workspace-header-entry"] a')?.getAttribute('href')).toBe('/p/alpha/');
-    expect([...requests].sort()).toEqual(['/api/workspace', '/api/workspace/project-types']);
+    expect([...requests].sort()).toEqual([
+      '/api/projects/alpha/git/status',
+      '/api/workspace',
+      '/api/workspace/project-types',
+    ]);
   });
 });

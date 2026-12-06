@@ -41,6 +41,12 @@ import { RunnerHostStore, runnerHostRecordsOf } from './runner-hosts/host-record
 import { RunnerHostSupervisor } from './runner-hosts/supervisor.js';
 import { runnerHostsRouter } from './routes/runner-hosts.js';
 import { gitShadowsRouter } from './routes/git.js';
+import { shadowDiffRouter } from './routes/shadow-diff.js';
+import { shadowConflictRouter } from './routes/shadow-conflict.js';
+import { shadowFileDiffRouter } from './routes/shadow-file-diff.js';
+import { shadowRejectRouter } from './routes/shadow-reject.js';
+import { shadowAcceptRouter } from './routes/shadow-accept.js';
+import { workspaceShadowRepos } from './routes/shadow-repo.js';
 import type { GitService } from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
 
@@ -399,16 +405,14 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
     store: new RunnerHostStore(registry, workspace),
     records: runnerHostRecordsOf(workspace.runnerHosts),
   });
-  // 2.1.64 (M55 `7bo43wak`): the process-level sources of `run-tools` — the
-  // hosts with their names, and every built project of the workspace with its
-  // own shadow list (a project whose context is not built yet is left out).
+  // 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
+  // hosts with their names. 2.1.121 (M28 `dadc3w49`): `get_run` reads the
+  // repository's one shadow list through the project's own git service, and
+  // `run_remote` makes the start commit of a Remote Run of another built project
+  // with that project's git service (M55 `co15xdon` step 3).
   const runSources = {
     hosts: () => runHostsFromSupervisor(runnerHosts),
-    projects: () =>
-      (registry.getWorkspace(workspace.name) ?? workspace).projects.flatMap((p) => {
-        const live = cache.getLive(p.id)?.runProject;
-        return live ? [live] : [];
-      }),
+    gitServiceOf: (projectId: string) => cache.getLive(projectId)?.gitService ?? null,
   };
   // 2.1.121 (M28 `dadc3w49`, `qdgstq7n`): the git services of the workspace's
   // built projects — the shadow list is one per repository: its pathspecs are
@@ -595,6 +599,21 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       },
     }),
   );
+  // M56 L4 `2obw0p2u` (2.1.121): the shadow comparison, the conflict preview, the
+  // file preview, the acceptance and the rejection — no project prefix, mounted once per process;
+  // `repoRoot` names the repository, and a built project lying in it runs the
+  // operation (every project of the repository sees the same shadows).
+  const shadowRepos = workspaceShadowRepos(() =>
+    (registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => ({
+      dir: p.cwd,
+      releases: cache.getLive(p.id)?.releaseService ?? null,
+    })),
+  );
+  app.use('/api/shadow-diff', shadowDiffRouter(shadowRepos));
+  app.use('/api/shadow-conflict', shadowConflictRouter(shadowRepos));
+  app.use('/api/shadow-file-diff', shadowFileDiffRouter(shadowRepos));
+  app.use('/api/shadow-accept', shadowAcceptRouter(shadowRepos));
+  app.use('/api/shadow-reject', shadowRejectRouter(shadowRepos));
   // M33: process-level plugin endpoints (runtime shims, BASE-tier frontend
   // assets, loader diagnostics) — before the project dispatch so they stay
   // prefix-free. 2.1.22: the frontend manifest and the overlay assets are the

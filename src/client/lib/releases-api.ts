@@ -4,6 +4,7 @@ import type {
   Release,
   ReleaseDetail,
   ShadowAcceptRequest,
+  ShadowAcceptResponse,
   ShadowConflictResponse,
   ShadowDiffResponse,
   ShadowFileDiffResponse,
@@ -94,40 +95,53 @@ export const releasesApi = {
   },
   /**
    * 2.1.46 (M17, endpoint `get-api-shadow-diff`) — what accepting the shadow
-   * `ref` would change in the master's specification. The id may contain `/`,
-   * so it travels percent-encoded in the query, never in a path segment.
+   * `ref` would change in the projects of the repository. The id may contain
+   * `/`, so it travels percent-encoded in the query, never in a path segment.
+   * 2.1.121 (M56 `2obw0p2u`, `22u3o5bx`): the route lies outside the project
+   * prefix (plain `fetch`) and names the repository by `repoRoot`, last in
+   * the query.
    */
-  async shadowDiff(ref: string): Promise<ShadowDiffResponse> {
-    return handle<ShadowDiffResponse>(await apiFetch(`/api/shadow-diff?ref=${encodeURIComponent(ref)}`));
+  async shadowDiff(repoRoot: string, ref: string): Promise<ShadowDiffResponse> {
+    return handle<ShadowDiffResponse>(
+      await fetch(`/api/shadow-diff?ref=${encodeURIComponent(ref)}&repoRoot=${encodeURIComponent(repoRoot)}`),
+    );
   },
   /**
    * 2.1.98 (M56, endpoint `get-api-shadow-conflict`) — the conflict preview of
-   * one file of the shadow `ref`'s conflict list. Both the id and the path may
-   * contain `/`, so both travel percent-encoded in the query.
+   * one file of the shadow `ref`'s conflict list. The id, the path and the
+   * repository root may contain `/`, so all travel percent-encoded in the query.
    */
-  async shadowConflict(ref: string, path: string): Promise<ShadowConflictResponse> {
+  async shadowConflict(repoRoot: string, ref: string, path: string): Promise<ShadowConflictResponse> {
     return handle<ShadowConflictResponse>(
-      await apiFetch(`/api/shadow-conflict?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`),
+      await fetch(
+        `/api/shadow-conflict?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&repoRoot=${encodeURIComponent(repoRoot)}`,
+      ),
     );
   },
   /**
    * 2.1.106 (M56, endpoint `get-api-shadow-file-diff`) — the preview of one
-   * file of the shadow `ref`'s `outsideSpecFiles`. Both the id and the path
-   * may contain `/`, so both travel percent-encoded in the query.
+   * file of the shadow `ref`'s `outsideProjectFiles` or `planFiles`. The id,
+   * the path and the repository root may contain `/`, so all travel
+   * percent-encoded in the query.
    */
-  async shadowFileDiff(ref: string, path: string): Promise<ShadowFileDiffResponse> {
+  async shadowFileDiff(repoRoot: string, ref: string, path: string): Promise<ShadowFileDiffResponse> {
     return handle<ShadowFileDiffResponse>(
-      await apiFetch(`/api/shadow-file-diff?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}`),
+      await fetch(
+        `/api/shadow-file-diff?ref=${encodeURIComponent(ref)}&path=${encodeURIComponent(path)}&repoRoot=${encodeURIComponent(repoRoot)}`,
+      ),
     );
   },
   /**
-   * 2.1.47 (M17, endpoint `post-api-shadow-accept`) — accept a shadow as a new
-   * release. The shadow id travels in the body (it may contain `/`); the answer
-   * is the release (`acceptedShadow` set) with `gitSync`, like `create`.
+   * 2.1.47 (M17, endpoint `post-api-shadow-accept`) — accept a shadow. The
+   * repository root and the shadow id travel in the body (both may contain
+   * `/`). 2.1.121 (M56 `aae2vgem`, dto `shadow-accept-response`): the route
+   * lies outside the project prefix (plain `fetch`, as the shadow list); the
+   * answer is the releases per project, the one merge commit's `gitSync` and
+   * the one push's `gitPush`.
    */
-  async acceptShadow(input: ShadowAcceptRequest): Promise<CreateReleaseResponse> {
-    return handle<CreateReleaseResponse>(
-      await apiFetch('/api/shadow-accept', {
+  async acceptShadow(input: ShadowAcceptRequest): Promise<ShadowAcceptResponse> {
+    return handle<ShadowAcceptResponse>(
+      await fetch('/api/shadow-accept', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),
@@ -139,10 +153,12 @@ export const releasesApi = {
    * with the ancestors of its chain (the preview's `rejectSet`). The shadow id
    * travels in the body (it may contain `/`); a `200` answer is the outcome of
    * the ref deletion, a refusal the API error envelope (`ApiError`).
+   * 2.1.121 (M56 `2obw0p2u`): outside the project prefix (plain `fetch`); the
+   * body names the repository by `repoRoot`.
    */
   async rejectShadow(input: ShadowRejectRequest): Promise<ShadowRejectResponse> {
     return handle<ShadowRejectResponse>(
-      await apiFetch('/api/shadow-reject', {
+      await fetch('/api/shadow-reject', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(input),

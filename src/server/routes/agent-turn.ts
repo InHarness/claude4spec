@@ -231,7 +231,7 @@ export interface AgentTurnDeps {
   /**
    * 2.1.70 (M55): the runner-host records (M54) of the workspace — every record,
    * whatever its connection status. Read per turn and COUNTED (never filtered) for
-   * the `<remote_execution>` emission condition. Absent ⇒ none (hand-built test rigs).
+   * the `<remote_runs>` emission condition. Absent ⇒ none (hand-built test rigs).
    */
   runnerHosts?: () => readonly unknown[];
 }
@@ -1387,7 +1387,7 @@ export async function runAgentTurn(
       // disk reads when c4s-tools is absent (the block would be gated out anyway).
       workspaceProjects: rowNamesServer(ctx, 'c4s-tools') ? (deps.listWorkspacePeers?.() ?? []) : [],
       workspaceName: deps.workspaceName,
-      // 2.1.70 (M55): `<remote_execution>` needs ≥ 1 runner-host record AND `run-tools`
+      // 2.1.70 (M55): `<remote_runs>` needs ≥ 1 runner-host record AND `run-tools`
       // mounted; the records are counted only when the server is in this turn's mount.
       runnerHostCount: mcpInventory.some((s) => s.name === RUN_TOOLS_SERVER) ? (deps.runnerHosts?.().length ?? 0) : 0,
       bindingSkill,

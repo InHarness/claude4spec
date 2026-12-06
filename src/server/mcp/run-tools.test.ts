@@ -19,7 +19,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'run-tools',
     name: 'run_remote',
     description:
-      'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote execution) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. In a project with a `pages` root the result reaches the master as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.',
+      'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote Run) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. The result reaches the master as a shadow of the workspace, which a human reviews and accepts on the Shadows screen. Use get_run later to report its state.',
     params: [
       {
         name: 'workflow',
@@ -36,17 +36,11 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
       },
       { name: 'projectId', type: 'string', required: false, description: 'Project of the Remote Run. Defaults to the current project. Not together with `fromRunId`.' },
       {
-        name: 'inputProjectId',
-        type: 'string',
-        required: false,
-        description: "Project of the artifact, when the workflow's input declaration needs one. Not together with `fromRunId`.",
-      },
-      {
         name: 'fromRunId',
         type: 'string',
         required: false,
         description:
-          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId`, `inputProjectId` or `new`.',
+          'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId` or `new`.',
       },
       {
         name: 'instruction',
@@ -83,7 +77,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'run-tools',
     name: 'get_run',
     description:
-      'Reports the state of a Run ordered earlier with run_remote: state, outcome, reason and the handoff when there is one — never logs. When the Run left a result, tells in which projects its shadow can be reviewed in Releases → Shadows, that the shadow is already accepted, or that it is superseded by a continuation. Use it when the user asks how a Run is doing.',
+      'Reports the state of a Remote Run ordered earlier with run_remote: state, outcome, reason and the handoff when there is one — never logs. When the Remote Run left a result, tells that its shadow can be reviewed on the workspace Shadows screen, with changes grouped by project, that the shadow is already accepted, or that it is superseded by a continuation. Use it when the user asks how a Remote Run is doing.',
     params: [{ name: 'runId', type: 'string', required: true, description: 'Id returned by run_remote.' }],
     hints: { readOnlyHint: false, destructiveHint: null, idempotentHint: true, openWorldHint: true },
   },
@@ -188,17 +182,21 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     expect(stub.requests).toHaveLength(0);
   });
 
-  it('[entity:run-tools-run-remote] `new` passes to the command as `--new`; `inputProjectId` as `--input-project`', async () => {
+  it('[entity:run-tools-run-remote] `new` passes to the command as `--new`; 2.1.121: `inputProjectId` is no parameter — a call with it is INVALID_ARGS', async () => {
     const { client } = await connectTo(fx.deps(), fx.readDeps())();
-    const { isError } = await call(client, { workflow: 'plan-execution', artifact: 'p1.md', inputProjectId: 'app', new: true });
+    const props = (await client.listTools()).tools.find((t) => t.name === 'run_remote')!.inputSchema.properties ?? {};
+    expect(props).not.toHaveProperty('inputProjectId');
+    const refused = await call(client, { workflow: 'plan-execution', artifact: 'p1.md', inputProjectId: 'app' });
+    expect(refused.isError).toBe(true);
+    expect(refused.body.code).toBe('INVALID_ARGS');
+    expect(stub.requests).toHaveLength(0);
+    const { isError } = await call(client, { workflow: 'plan-execution', artifact: 'p1.md', new: true });
     expect(isError).toBe(false);
     expect(stub.requests[0]!.body.command).toEqual([
       'c4s',
       'run-workflow',
       'plan-execution',
       'p1.md',
-      '--input-project',
-      'app',
       '--new',
       '--wait',
       '--project',
@@ -266,11 +264,12 @@ describe('run-tools · run_remote (mcp-tool run-tools-run-remote)', () => {
     const props = (await client.listTools()).tools.find((t) => t.name === 'run_remote')!.inputSchema.properties ?? {};
     for (const brief of ['specProjectId', 'briefPath', 'agent']) expect(props).not.toHaveProperty(brief);
 
-    const ok = await call(client, { workflow: 'brief-implementation', artifact: 'b1.md', inputProjectId: 'spec' });
+    // 2.1.121: the brief lies in the Remote Run's project — `artifact.projectId` equals `projectId`.
+    const ok = await call(client, { workflow: 'brief-implementation', artifact: 'b1.md', projectId: 'spec' });
     expect(ok.isError).toBe(false);
     expect(stub.requests[0]!.body.task).toEqual({
       version: 1,
-      projectId: 'app',
+      projectId: 'spec',
       workflow: 'brief-implementation',
       artifact: { kind: 'brief', projectId: 'spec', path: 'b1.md' },
     });
@@ -425,7 +424,7 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
     const res = await call(client, { runId: RUN }, 'get_run');
     expect(res.isError).toBe(false);
     expect(res.body).toMatchObject({ runId: RUN, source: 'host', resultSha: sha, parentRunId: PARENT });
-    expect(res.body.shadow).toEqual({ id: `${RUN}/work`, accepted: false, projects: [{ projectId: 'app', visible: true }] });
+    expect(res.body.shadow).toEqual({ id: `${RUN}/work`, visible: true, accepted: false });
   });
 
   /** A finished, failed Run whose runner answer carries `reason` (`c4s-runner` dto `run`). */
@@ -652,7 +651,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
       ),
       RUN_TOOL_RECORDS,
     );
-    expect(op.summary).toBe('Podaje zwięzły stan Remote Runu zleconego wcześniej i drogę do jego cienia w Releases → Shadows.');
+    expect(op.summary).toBe("Podaje zwięzły stan Remote Runu zleconego wcześniej i drogę do jego cienia na ekranie cieni workspace'u.");
     expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }]);
     expect(Object.keys(op.inputSchema)).toEqual(['runId']);
     expect([...op.errorCodes]).toEqual([...GET_RUN_ERROR_CODES]);

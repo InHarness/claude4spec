@@ -2,7 +2,10 @@
  * 2.1.97 (M56 `a6jfkb91`, spec-operation `reject-shadow`) — rejecting a
  * shadow: the previewed shadow and the ancestors of its chain whose only end
  * it is vanish from the remote and locally, in one step, on a human's command
- * from the releases screen, so that they do not come back with the next Fetch.
+ * from the shadows screen of the workspace (2.1.121), so that they do not come
+ * back with the next Fetch. 2.1.121: the shadow is addressed by the repository
+ * (`repoRoot`) and its id; the reject set is read off the repository's one
+ * shadow list.
  *
  * The life cycle (`m1fhnd5z`):
  *   1. validation of the request, before anything touches the repository;
@@ -42,9 +45,16 @@ export interface RejectShadowDeps {
 
 const FETCH_AND_REVIEW = 'run Fetch and review the shadow again';
 
-/** `VALIDATION` (400) — a missing field or one of the wrong shape, before anything touches the repository. */
+/**
+ * `VALIDATION` (400) — a missing field or one of the wrong shape, before anything touches the repository.
+ * 2.1.121 (M56 `22u3o5bx`, dto `shadow-reject-request`): `repoRoot` first —
+ * the repository the shadow lies in (the route resolves it before the rest).
+ */
 export function parseShadowRejectRequest(body: unknown): ShadowRejectRequest {
   const b = (body ?? {}) as Record<string, unknown>;
+  if (typeof b.repoRoot !== 'string' || b.repoRoot.length === 0) {
+    throw new DomainError('VALIDATION', "'repoRoot' is required: the absolute root of the repository holding the shadow, as the shadow list names it.");
+  }
   for (const key of ['ref', 'expectedTipSha'] as const) {
     if (typeof b[key] !== 'string' || (b[key] as string).length === 0) {
       throw new DomainError('VALIDATION', `'${key}' is required: a non-empty string from the shadow preview.`);
@@ -69,6 +79,7 @@ export function parseShadowRejectRequest(body: unknown): ShadowRejectRequest {
     );
   }
   return {
+    repoRoot: b.repoRoot as string,
     ref: b.ref as string,
     expectedTipSha: b.expectedTipSha as string,
     expectedRejectSet: set.map((p) => ({ id: p.id, tipSha: p.tipSha })),
@@ -80,7 +91,7 @@ export function rejectGitUnavailable(): DomainError {
   return new DomainError(
     'GIT_UNAVAILABLE',
     'A shadow is rejected on git only, and no repository was detected.',
-    'Make sure the specification lives in a git repository.',
+    'Make sure the projects live in a git repository and name its root in repoRoot.',
   );
 }
 
@@ -146,7 +157,8 @@ async function sequence(
   const repo = await git.probeRepo();
   if (!repo?.rootPath) throw rejectGitUnavailable();
   // The rejection set is recomputed here, under the lock, off the same
-  // supersession of the project's shadow list the preview used (`r1eeccsx`).
+  // supersession of the repository's one shadow list the preview used
+  // (`r1eeccsx`, 2.1.121: the list is per repository, not per project).
   const shadow = await git.resolveShadow(request.ref, repo, { supersession: true, rejectSet: true });
   if (!shadow) {
     throw new DomainError(

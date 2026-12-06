@@ -38,6 +38,7 @@ import type { VersionService } from '../services/versions.js';
 import type { ShadowConflictResponse } from '../../shared/entities.js';
 import { errorHandler } from './errors.js';
 import { shadowConflictRouter } from './shadow-conflict.js';
+import { workspaceShadowRepos } from './shadow-repo.js';
 
 const pexec = promisify(execFile);
 
@@ -98,7 +99,8 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
     return commitAll('master');
   };
 
-  const get = (query: { ref?: string; path?: string }) => request(app).get('/api/shadow-conflict').query(query);
+  /** 2.1.121 (M56 `22u3o5bx`): the route lies outside the project prefix — every request names the repository. */
+  const get = (query: { ref?: string; path?: string }) => request(app).get('/api/shadow-conflict').query({ repoRoot: dir, ...query });
 
   const BASE_A = lines('one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten');
 
@@ -156,7 +158,7 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
 
     app = express();
     app.use(express.json());
-    app.use('/api/shadow-conflict', shadowConflictRouter(releaseService));
+    app.use('/api/shadow-conflict', shadowConflictRouter(workspaceShadowRepos(() => [{ dir, releases: releaseService }])));
     app.use(errorHandler);
 
     vi.spyOn(GitService.prototype as unknown as GitVersionHolder, 'gitVersion').mockResolvedValue('git version 2.38.0');
@@ -186,7 +188,7 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
     };
 
     const res = await request(app).get(
-      `/api/shadow-conflict?ref=${encodeURIComponent('run-1/work')}&path=${encodeURIComponent('pages/a.md')}`,
+      `/api/shadow-conflict?repoRoot=${encodeURIComponent(dir)}&ref=${encodeURIComponent('run-1/work')}&path=${encodeURIComponent('pages/a.md')}`,
     );
     expect(res.status).toBe(200);
     const body = res.body as ShadowConflictResponse;
@@ -384,7 +386,7 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
     for (const bad of [
       await get({ ref: 'run-1/work' }),
       await get({ ref: 'run-1/work', path: '' }),
-      await request(app).get('/api/shadow-conflict?ref=run-1%2Fwork&path=a&path=b'),
+      await request(app).get(`/api/shadow-conflict?repoRoot=${encodeURIComponent(dir)}&ref=run-1%2Fwork&path=a&path=b`),
     ]) {
       expect(bad.status).toBe(400);
       expect(bad.body.error.code).toBe('VALIDATION');
@@ -394,6 +396,15 @@ describe('M56 conflict preview — GET /api/shadow-conflict (2.1.98)', () => {
       expect(bad.status).toBe(400);
       expect(bad.body.error.code).toBe('VALIDATION');
     }
+    // 2.1.121 (M56 `22u3o5bx`): without `repoRoot` (or with one holding no project) the same refusal.
+    const noRepoRoot = await request(app).get('/api/shadow-conflict').query({ ref: 'run-1/work', path: 'pages/a.md' });
+    expect(noRepoRoot.status).toBe(400);
+    expect(noRepoRoot.body.error.code).toBe('VALIDATION');
+    const elsewhere = await request(app)
+      .get('/api/shadow-conflict')
+      .query({ repoRoot: path.join(os.tmpdir(), 'c4s-no-such-repo'), ref: 'run-1/work', path: 'pages/a.md' });
+    expect(elsewhere.status).toBe(400);
+    expect(elsewhere.body.error.code).toBe('VALIDATION');
   });
 
   it('[ac:ac-get-api-shadow-conflict-dla-cienia-sc] GET /api/shadow-conflict for a shadow that merges cleanly answers 404 SHADOW_CONFLICT_NOT_FOUND', async () => {

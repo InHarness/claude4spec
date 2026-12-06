@@ -68,7 +68,7 @@ export function EntityDiffCard({ change, fromSnapshot, shadow }: Props) {
             {change.op === 'created' ? (
               <ShadowOnlyLabel />
             ) : (
-              <MasterEntityLink type={change.type} slug={change.slug} />
+              <MasterEntityLink type={change.type} slug={change.slug} projectId={shadow.projectId} />
             )}
           </>
         )}
@@ -152,7 +152,7 @@ function ShadowDeletedEntityRender({
   change: RawDeltaEntityChange;
   before: ShadowCompare['before'];
 }) {
-  const data = before[change.type]?.[change.slug];
+  const data = before?.[change.type]?.[change.slug];
   if (!data) return <UnavailableState text="The state before the change is unavailable." />;
   return <FromStateRender change={change} data={data} heading="Before the shadow" />;
 }

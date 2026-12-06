@@ -14,8 +14,10 @@ export const WORKFLOW_RUN_PLACE_LOCAL = 'local';
 /**
  * The order of a Remote Run of the workflow with its input on a chosen host
  * (`POST /api/runs`). 2.1.116 (dto `remote-run-request`): one shape for every
- * workflow and every artifact kind — the workflow, the artifact and the
- * artifact's project; the master resolves them with the workflow engine.
+ * workflow and every artifact kind — the workflow and the artifact; the master
+ * resolves them with the workflow engine. 2.1.121 (M55 `7afo6tc0`): no
+ * `inputProjectId` — the artifact lies in the Remote Run's project, the
+ * project of the route.
  */
 export async function orderWorkflowInputRun(
   workflow: string,
@@ -26,7 +28,6 @@ export async function orderWorkflowInputRun(
   return runsApi.start({
     workflow,
     artifact: input.path,
-    inputProjectId: input.projectId,
     host,
     ...(options.timeoutMinutes !== undefined ? { timeoutMinutes: options.timeoutMinutes } : {}),
     ...(options.new ? { new: true } : {}),

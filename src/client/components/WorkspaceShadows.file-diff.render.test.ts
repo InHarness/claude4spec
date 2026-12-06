@@ -1,15 +1,14 @@
 // @vitest-environment happy-dom
 /**
- * 2.1.106 (M56 L5 mom65nly, ui-view `releases-list` → Shadows) — the
- * outside-spec banner of the Shadows tab: „This shadow also changes {N}
- * file(s) outside the specification.” with the list of the paths of
- * `outsideSpecFiles`; each entry expands into the preview of the file outside
- * the specification from `GET /api/shadow-file-diff`, loaded on the first
+ * 2.1.106 (M56 L5 mom65nly; 2.1.121: ui-view `workspace-shadows`) — the
+ * outside-projects banner of the shadow screen: „This shadow also changes {N}
+ * file(s) outside the workspace projects.” with the list of the paths of
+ * `outsideProjectFiles`; each entry expands into the preview of the file from `GET /api/shadow-file-diff`, loaded on the first
  * expansion — „in {project name}” when the preview returned a project, the
  * source path of a `renamed` file, the hunks in the style of the Compare tab's
  * line diff, the label „binary file” for a binary file; a spinner while
  * loading, the error message after a failure. The inactive Accept's hint
- * lists the paths. The cache key `['shadow-file-diff', <ref>, <path>,
+ * lists the paths. The cache key `['shadow-file-diff', <repoRoot>, <ref>, <path>,
  * <tipSha>, <headSha>]` takes its SHAs from the current comparison; accepting
  * or rejecting the shadow removes `['shadow-file-diff']` from the cache.
  *
@@ -62,7 +61,7 @@ vi.mock('../entities/index.js', () => ({
 }));
 vi.mock('../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 
-import { ReleasesPage } from './ReleasesPage.js';
+import { WorkspaceShadowsPage } from './shadows/WorkspaceShadowsPage.js';
 import { SHADOW_FILE_DIFF_KEY, shadowFileDiffKey } from '../lib/release-diff-invalidation.js';
 import { useAcceptShadow, useRejectShadow } from '../hooks/useReleases.js';
 
@@ -74,6 +73,7 @@ const HEAD = 'ccccccc3333333333333333333333333333333';
 const APP = 'src/app.ts';
 const OTHER = 'apps/other/x.ts';
 const LOGO = 'assets/logo.bin';
+const REPO = '/repo';
 
 function shadowDiff(over: Record<string, unknown> = {}) {
   return {
@@ -84,12 +84,12 @@ function shadowDiff(over: Record<string, unknown> = {}) {
     masterAhead: 0,
     conflicts: [],
     mergePreview: true,
-    outsideSpecFiles: [OTHER, APP],
+    outsideProjectFiles: [OTHER, APP],
+    releaseProjects: [{ projectId: 'app-spec', projectName: 'App spec' }],
+    planFiles: [],
     touchesReleases: false,
     commits: [{ sha: TIP, subject: 'Run', body: '' }],
-    entities: [],
-    pages: [],
-    before: {},
+    projects: [{ projectId: 'app-spec', projectName: 'App spec', kind: 'spec', entities: [], pages: [], before: {} }],
     ...over,
   };
 }
@@ -123,7 +123,13 @@ let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
 
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
+/** The request path, without the project prefix and (2.1.121) without the trailing `repoRoot` of the shadow routes. */
+const normalize = (url: unknown) =>
+  String(url)
+    .replace(/^\/api\/projects\/[^/]+/, '/api')
+    .replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1')
+    .replace(/&repoRoot=[^&]*$/, '');
+const paths = () => fetchMock.mock.calls.map(([url]) => normalize(url));
 const fileRequests = () => paths().filter((p) => p.startsWith('/api/shadow-file-diff'));
 const fileUrl = (path: string) => `/api/shadow-file-diff?ref=${encodeURIComponent(SHADOW)}&path=${encodeURIComponent(path)}`;
 
@@ -142,13 +148,17 @@ async function flush() {
 async function mount() {
   await act(async () => {
     root.render(
-      createElement(QueryClientProvider, { client: qc }, createElement(ReleasesPage, { tab: 'shadow', shadowRef: SHADOW })),
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(WorkspaceShadowsPage, { requestedRef: SHADOW, requestedRepoRoot: REPO }),
+      ),
     );
   });
   await flush();
 }
 
-const banner = () => host.querySelector<HTMLElement>('[data-shadow-banner="outside-spec"]');
+const banner = () => host.querySelector<HTMLElement>('[data-shadow-banner="outside-projects"]');
 const entry = (path: string) => host.querySelector<HTMLElement>(`[data-shadow-outside-file="${path}"]`);
 
 async function expand(path: string) {
@@ -165,7 +175,7 @@ beforeEach(() => {
     [OTHER]: { status: 200, body: fileDiff(OTHER, { projectId: 'other', projectName: 'Other project' }) },
   };
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
+    const path = normalize(url);
     if (path === '/api/releases') return json({ releases: [] });
     if (path === '/api/git/status') {
       return json({ detected: true, rootPath: '/repo', remoteUrl: null, branch: 'main', isDirty: false, ahead: null, behind: null, lastFetchedAt: null });
@@ -184,7 +194,9 @@ beforeEach(() => {
       return json(answer.body, answer.status);
     }
     if (path === '/api/shadow-reject') return json({ outcome: 'deleted', rejected: [SHADOW], remote: null });
-    if (path === '/api/shadow-accept') return json({ name: '2.0.0', gitSync: null, gitPush: null });
+    if (path === '/api/shadow-accept') {
+      return json({ releases: [{ projectId: 'p', projectName: 'P', release: { name: '2.0.0' } }], gitSync: null, gitPush: null });
+    }
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -201,15 +213,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('/releases Shadows tab — the outside-spec banner and the file preview (M56 mom65nly, 2.1.106)', () => {
-  it('[ac:ac-baner-outsidespecfiles-zakladki-shado] the `outsideSpecFiles` banner of the Shadows tab lists every path of `outsideSpecFiles`', async () => {
+describe('/workspace/shadows — the outside-projects banner and the file preview (M56 mom65nly, 2.1.106)', () => {
+  it('[ac:ac-baner-outsidespecfiles-zakladki-shado] [entity:workspace-shadows] the `outsideProjectFiles` banner lists every path of `outsideProjectFiles`', async () => {
     await mount();
     const b = banner()!;
     expect(b).not.toBeNull();
     expect(b.querySelector('[data-shadow-banner-message]')!.textContent).toBe(
-      'This shadow also changes 2 files outside the specification.',
+      'This shadow also changes 2 files outside the workspace projects.',
     );
-    // Every path, in the order of outsideSpecFiles, each an entry of the banner's list.
+    // Every path, in the order of outsideProjectFiles, each an entry of the banner's list.
     const listed = Array.from(b.querySelectorAll<HTMLElement>('[data-shadow-outside-files] [data-shadow-outside-file]'));
     expect(listed.map((li) => li.getAttribute('data-shadow-outside-file'))).toEqual([OTHER, APP]);
     expect(listed.map((li) => li.textContent)).toEqual([OTHER, APP]);
@@ -221,24 +233,24 @@ describe('/releases Shadows tab — the outside-spec banner and the file preview
     act(() => root.unmount());
     root = createRoot(host);
     qc.clear();
-    diff = shadowDiff({ outsideSpecFiles: [APP] });
+    diff = shadowDiff({ outsideProjectFiles: [APP] });
     await mount();
     expect(banner()!.querySelector('[data-shadow-banner-message]')!.textContent).toBe(
-      'This shadow also changes 1 file outside the specification.',
+      'This shadow also changes 1 file outside the workspace projects.',
     );
     expect(Array.from(banner()!.querySelectorAll('[data-shadow-outside-file]')).map((li) => li.getAttribute('data-shadow-outside-file'))).toEqual([APP]);
   });
 
-  it('[ac:ac-podpowiedz-nieaktywnego-accept-przy-n] the hint of the inactive Accept with a non-empty `outsideSpecFiles` lists those paths', async () => {
+  it('[ac:ac-podpowiedz-nieaktywnego-accept-przy-n] the hint of the inactive Accept with a non-empty `outsideProjectFiles` lists those paths', async () => {
     await mount();
     const accept = host.querySelector<HTMLButtonElement>('[data-shadow-accept]')!;
     expect(accept.disabled).toBe(true);
     const hint = host.querySelector<HTMLElement>('[data-shadow-accept-reason]')!.getAttribute('title')!;
-    expect(hint).toBe(`The shadow changes files outside the specification:\n${OTHER}\n${APP}`);
+    expect(hint).toBe(`The shadow changes files outside the workspace projects:\n${OTHER}\n${APP}`);
     for (const p of [OTHER, APP]) expect(hint.split('\n')).toContain(p);
   });
 
-  it('[ac:ac-rozwinieta-pozycja-banera-outsidespec] an expanded entry of the `outsideSpecFiles` banner shows a spinner until the preview arrives', async () => {
+  it('[ac:ac-rozwinieta-pozycja-banera-outsidespec] an expanded entry of the `outsideProjectFiles` banner shows a spinner until the preview arrives', async () => {
     files[APP] = 'pending';
     await mount();
     await expand(APP);
@@ -253,7 +265,7 @@ describe('/releases Shadows tab — the outside-spec banner and the file preview
     expect(entry(OTHER)!.querySelector('[data-shadow-file-state]')).toBeNull();
   });
 
-  it('[ac:ac-rozwinieta-pozycja-banera-outsidespec-2] an expanded entry of the `outsideSpecFiles` banner shows the error message where the hunks would be after a failed preview', async () => {
+  it('[ac:ac-rozwinieta-pozycja-banera-outsidespec-2] an expanded entry of the `outsideProjectFiles` banner shows the error message where the hunks would be after a failed preview', async () => {
     files[APP] = { status: 500, body: { error: { code: 'INTERNAL', message: 'git diff failed' } } };
     await mount();
     await expand(APP);
@@ -270,7 +282,7 @@ describe('/releases Shadows tab — the outside-spec banner and the file preview
     expect(entry(OTHER)).not.toBeNull();
   });
 
-  it('[entity:releases-list] a loaded preview shows „in {project name}” when the preview returned a project, then the hunks as a line diff (merge-base lines removed, tip lines added, context around); loaded on the first expansion only', async () => {
+  it('[entity:workspace-shadows] a loaded preview shows „in {project name}” when the preview returned a project, then the hunks as a line diff (merge-base lines removed, tip lines added, context around); loaded on the first expansion only', async () => {
     await mount();
     await expand(OTHER);
     expect(fileRequests()).toEqual([fileUrl(OTHER)]);
@@ -301,8 +313,8 @@ describe('/releases Shadows tab — the outside-spec banner and the file preview
     expect(fileRequests()).toEqual([fileUrl(OTHER), fileUrl(APP)]);
   });
 
-  it('[entity:releases-list] a renamed file shows its source path above the hunks; a binary file shows the label „binary file” instead of hunks', async () => {
-    diff = shadowDiff({ outsideSpecFiles: [APP, LOGO] });
+  it('[entity:workspace-shadows] a renamed file shows its source path above the hunks; a binary file shows the label „binary file” instead of hunks', async () => {
+    diff = shadowDiff({ outsideProjectFiles: [APP, LOGO] });
     files[APP] = { status: 200, body: fileDiff(APP, { status: 'renamed', oldPath: 'src/old-app.ts' }) };
     files[LOGO] = { status: 200, body: fileDiff(LOGO, { binary: true, hunks: [] }) };
     await mount();
@@ -317,17 +329,17 @@ describe('/releases Shadows tab — the outside-spec banner and the file preview
     expect(logo.querySelector('[data-shadow-file-old-path]')).toBeNull();
   });
 
-  it('[entity:releases-list] the cache key carries the comparison\'s SHAs: `[\'shadow-file-diff\', <ref>, <path>, <tipSha>, <headSha>]`', async () => {
+  it('[entity:workspace-shadows] the cache key carries the repository and the comparison\'s SHAs: `[\'shadow-file-diff\', <repoRoot>, <ref>, <path>, <tipSha>, <headSha>]`', async () => {
     await mount();
     await expand(APP);
-    expect(qc.getQueryData(shadowFileDiffKey(SHADOW, APP, TIP, HEAD))).toBeDefined();
+    expect(qc.getQueryData(shadowFileDiffKey(REPO, SHADOW, APP, TIP, HEAD))).toBeDefined();
   });
 });
 
 describe('accept / reject drop the file previews from the cache (M56 mom65nly, 2.1.106)', () => {
   function seed() {
-    qc.setQueryData(shadowFileDiffKey(SHADOW, APP, TIP, HEAD), fileDiff(APP));
-    qc.setQueryData(shadowFileDiffKey(SHADOW, OTHER, TIP, HEAD), fileDiff(OTHER));
+    qc.setQueryData(shadowFileDiffKey(REPO, SHADOW, APP, TIP, HEAD), fileDiff(APP));
+    qc.setQueryData(shadowFileDiffKey(REPO, SHADOW, OTHER, TIP, HEAD), fileDiff(OTHER));
   }
   const cached = () => qc.getQueryCache().findAll({ queryKey: [...SHADOW_FILE_DIFF_KEY] }).length;
 
@@ -346,22 +358,22 @@ describe('accept / reject drop the file previews from the cache (M56 mom65nly, 2
     await flush();
   }
 
-  it('[entity:releases-list] a successful acceptance removes `[\'shadow-file-diff\']` from the cache', async () => {
+  it('[entity:workspace-shadows] a successful acceptance removes `[\'shadow-file-diff\']` from the cache', async () => {
     seed();
     expect(cached()).toBe(2);
     await run(
       () => useAcceptShadow({ onSuccess: () => {}, onError: () => {} }),
-      { ref: SHADOW, name: '2.0.0', description: 'd', expectedTipSha: TIP, expectedHeadSha: HEAD },
+      { repoRoot: '/repo', ref: SHADOW, name: '2.0.0', description: 'd', expectedTipSha: TIP, expectedHeadSha: HEAD },
     );
     expect(cached()).toBe(0);
   });
 
-  it('[entity:releases-list] every 200 answer of the rejection removes `[\'shadow-file-diff\']` from the cache', async () => {
+  it('[entity:workspace-shadows] every 200 answer of the rejection removes `[\'shadow-file-diff\']` from the cache', async () => {
     seed();
     expect(cached()).toBe(2);
     await run(
       () => useRejectShadow({ onSuccess: () => {}, onError: () => {} }),
-      { ref: SHADOW, expectedTipSha: TIP, expectedRejectSet: [{ id: SHADOW, tipSha: TIP }] },
+      { repoRoot: REPO, ref: SHADOW, expectedTipSha: TIP, expectedRejectSet: [{ id: SHADOW, tipSha: TIP }] },
     );
     expect(cached()).toBe(0);
   });

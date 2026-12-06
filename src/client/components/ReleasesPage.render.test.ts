@@ -250,11 +250,11 @@ describe('/releases screen (M17 releases-list, 2.1.45)', () => {
     expect(host.textContent).toContain('No changes since v1.');
   });
 
-  it('[entity:releases-list] without git the screen has two tabs; nothing on it links to `?tab=compare` — the `tab` param (2.1.46) only says where a visit lands', async () => {
+  it('[entity:releases-list] the screen has two tabs; nothing on it links to `?tab=compare` — the `tab` param (2.1.46) only says where a visit lands', async () => {
     summaryTotal = { entities: 4, pages: 1 };
     await mount();
 
-    // Git is off here (no config): no Shadows tab.
+    // 2.1.121: List and Compare only — shadows live on `/workspace/shadows`.
     expect(tabLabels()).toEqual(['Releases', 'Changes (5)']);
     // 2.1.55: the M25 banner over the list is gone with the release push.
     expect(host.querySelector('[data-testid="unreleased-banner"]')).toBeNull();

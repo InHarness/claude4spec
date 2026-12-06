@@ -117,7 +117,10 @@ beforeEach(() => {
     }
     if (u.endsWith('/api/releases') && method === 'GET') body = { releases: [RELEASE] };
     else if (u.endsWith('/api/releases') && method === 'POST') body = RELEASE;
-    else if (u.endsWith('/api/shadow-accept') && method === 'POST') body = { ...RELEASE, acceptedShadow: { id: 'run-1/spec', tipSha: 'abc' } };
+    else if (u.endsWith('/api/shadow-accept') && method === 'POST') {
+      // 2.1.121 (dto `shadow-accept-response`): the releases per project.
+      body = { releases: [{ projectId: 'p', projectName: 'P', release: { ...RELEASE, acceptedShadow: { id: 'run-1/spec', tipSha: 'abc' } } }] };
+    }
     else if (u.endsWith('/api/releases/v1') && method === 'PATCH') body = { ...RELEASE, description: 'edited' };
     return new Response(JSON.stringify(body), { status: 200 });
   });
@@ -217,6 +220,7 @@ describe("the release list query ['releases'] (M17 m17ui001, 2.1.49)", () => {
     await inFlight(
       () =>
         mutations.accept!.mutateAsync({
+          repoRoot: '/repo',
           ref: 'run-1/spec',
           name: 'v2',
           description: 'accepted',

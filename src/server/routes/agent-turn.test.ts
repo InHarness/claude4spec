@@ -124,7 +124,7 @@ import {
 import { abortChildTurns, runAgentTurn, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from './agent-turn.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
-import { REMOTE_EXECUTION_BLOCK } from '../services/system-prompt/blocks/m55-runs.js';
+import { REMOTE_RUNS_BLOCK } from '../services/system-prompt/blocks/m55-runs.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { buildC4sToolsServer } from '../mcp/c4s-tools.js';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
@@ -5336,11 +5336,11 @@ describe('runAgentTurn — run-tools only on a top-level chat thread (2.1.64)', 
 });
 
 /**
- * 2.1.70 (M55, L16) — `<remote_execution>` in the composed prompt of a real turn.
+ * 2.1.70 (M55, L16) — `<remote_runs>` (2.1.121; formerly `<remote_execution>`) in the composed prompt of a real turn.
  * Emitted iff the workspace has ≥ 1 runner-host record (M54) AND `run-tools` is
  * mounted in this turn — whatever the hosts' connection status.
  */
-describe('runAgentTurn — <remote_execution> (M55, 2.1.70)', () => {
+describe('runAgentTurn — <remote_runs> (M55, 2.1.70)', () => {
   type HostFixture = { id: string; status: RunnerHostStatus; capabilities: string[] };
 
   async function promptFor(opts: { hosts: HostFixture[]; runToolsMounted: boolean }): Promise<string> {
@@ -5370,26 +5370,26 @@ describe('runAgentTurn — <remote_execution> (M55, 2.1.70)', () => {
 
   const connected: HostFixture = { id: 'h1', status: 'connected', capabilities: ['run'] };
 
-  it('[ac:ac-przy-co-najmniej-jednym-rekordzie-hos] with ≥ 1 runner-host record and run-tools mounted, the prompt carries <remote_execution> verbatim', async () => {
+  it('[ac:ac-przy-co-najmniej-jednym-rekordzie-hos] with ≥ 1 runner-host record and run-tools mounted, the prompt carries <remote_runs> verbatim', async () => {
     const prompt = await promptFor({ hosts: [connected], runToolsMounted: true });
-    expect(prompt).toContain(REMOTE_EXECUTION_BLOCK);
+    expect(prompt).toContain(REMOTE_RUNS_BLOCK);
   });
 
-  it('[ac:ac-bez-rekordu-hosta-runnera-prompt-tury] with no runner-host record, a turn with run-tools mounted has no <remote_execution>', async () => {
+  it('[ac:ac-bez-rekordu-hosta-runnera-prompt-tury] with no runner-host record, a turn with run-tools mounted has no <remote_runs>', async () => {
     const prompt = await promptFor({ hosts: [], runToolsMounted: true });
     expect(prompt).toMatch(/<mcp name="run-tools"/);
-    expect(prompt).not.toContain('<remote_execution>');
+    expect(prompt).not.toContain('<remote_runs>');
   });
 
-  it('[ac:ac-przy-rekordzie-hosta-runnera-bez-zamo] with a runner-host record but run-tools not mounted, the prompt has no <remote_execution>', async () => {
+  it('[ac:ac-przy-rekordzie-hosta-runnera-bez-zamo] with a runner-host record but run-tools not mounted, the prompt has no <remote_runs>', async () => {
     const prompt = await promptFor({ hosts: [connected], runToolsMounted: false });
-    expect(prompt).not.toContain('<remote_execution>');
+    expect(prompt).not.toContain('<remote_runs>');
   });
 
   it('[ac:ac-blok-remote-execution-jest-w-prompcie] the block is there even when the only runner-host record is not connected (no status/capabilities filter)', async () => {
     for (const status of ['unreachable', 'stopped', 'token-rejected'] as const) {
       const prompt = await promptFor({ hosts: [{ id: 'h1', status, capabilities: [] }], runToolsMounted: true });
-      expect(prompt, status).toContain(REMOTE_EXECUTION_BLOCK);
+      expect(prompt, status).toContain(REMOTE_RUNS_BLOCK);
     }
   });
 });

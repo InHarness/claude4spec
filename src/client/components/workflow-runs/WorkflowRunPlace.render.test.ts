@@ -154,7 +154,8 @@ describe('workflow-run-place window (M66 k4f5501k, 2.1.116)', () => {
       await render(workflow, input);
       await click(hostOption());
       await click(q('[data-workflow-run-place-submit]'));
-      expect(orders).toEqual([{ workflow, artifact: input.path, inputProjectId: input.projectId, host: 'a' }]);
+      // 2.1.121: no `inputProjectId` — the artifact lies in the project of the route.
+      expect(orders).toEqual([{ workflow, artifact: input.path, host: 'a' }]);
       expect(closed).toEqual([{ place: 'run', run: { runId: '01jrun', host: { id: 'a', name: 'Box A' } } }]);
     }
   });
@@ -166,7 +167,7 @@ describe('workflow-run-place window (M66 k4f5501k, 2.1.116)', () => {
     await click(newRunBox());
     await click(q('[data-workflow-run-place-submit]'));
     expect(orders).toEqual([
-      { workflow: 'brief-implementation', artifact: BRIEF.path, inputProjectId: 'app-spec', host: 'a', timeoutMinutes: 45, new: true },
+      { workflow: 'brief-implementation', artifact: BRIEF.path, host: 'a', timeoutMinutes: 45, new: true },
     ]);
   });
 

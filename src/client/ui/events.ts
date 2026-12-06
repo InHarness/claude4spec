@@ -287,30 +287,35 @@ export type ModalMap = {
   'tool-json-view': { props: { title: string; items: ToolJsonItem[] }; result: void };
   'git-sync-recover': { props: { recovery: GitErrorRecovery }; result: void };
   /**
-   * 2.1.47 (M17 L5 m17ui001) — the shadow acceptance window, opened by Accept
-   * on the Shadows tab of `/releases`. Payload: the shadow id plus `tipSha`,
-   * `headSha` and `commits` of the current preview answer. Result: the release
-   * name and description the user confirmed with „Accept & release”; the
-   * screen sends the request itself (and is `shadow-accepting` meanwhile).
+   * 2.1.47 (M17 L5 m17ui001) — the shadow acceptance window. 2.1.121 (M56
+   * mom65nly): opened by Accept on `/workspace/shadows`. Payload: `repoRoot`,
+   * the shadow id plus `tipSha`, `headSha`, `commits` and `releaseProjects` of
+   * the current preview answer. Result: the release name and description —
+   * shared by every release of the acceptance — the user confirmed with
+   * „Accept & release”; the screen sends the request itself (and is
+   * `shadow-accepting` meanwhile).
    */
   'shadow-accept': {
     props: {
+      repoRoot: string;
       shadowId: string;
       tipSha: string;
       headSha: string;
       commits: Array<{ sha: string; subject: string; body: string }>;
+      releaseProjects: Array<{ projectId: string; projectName: string; noContentChanges?: boolean }>;
     };
     result: { name: string; description: string };
   };
   /**
-   * 2.1.97 (M56 L5 mom65nly) — the shadow rejection window, opened by Reject
-   * on the Shadows tab of `/releases`. Payload: the shadow id, `tipSha` and
-   * `rejectSet` of the current preview answer. Result: `true` when the user
+   * 2.1.97 (M56 L5 mom65nly) — the shadow rejection window. 2.1.121: opened by
+   * Reject on `/workspace/shadows`. Payload: `repoRoot`, the shadow id,
+   * `tipSha` and `rejectSet` of the current preview answer. Result: `true` when the user
    * confirmed with „Reject shadow”; the screen sends the request itself (and
    * is `shadow-rejecting` meanwhile).
    */
   'shadow-reject': {
     props: {
+      repoRoot: string;
       shadowId: string;
       tipSha: string;
       rejectSet: Array<{ id: string; tipSha: string }>;

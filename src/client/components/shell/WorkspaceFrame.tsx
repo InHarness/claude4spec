@@ -3,21 +3,27 @@ import { Link, Outlet } from '@tanstack/react-router';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { AppBranding } from './AppBranding.js';
 import { WorkspaceHeaderEntry } from '../workspace/WorkspaceHeaderEntry.js';
+import { WorkspaceShadowsEntry } from '../shadows/WorkspaceShadowsEntry.js';
+import { useWorkspaceEventRooms } from '../../hooks/useWorkspaceEventRooms.js';
 
 /**
  * M50 `1bd92aq2` — the frame of the WORKSPACE routes (a route declares its kind
  * through `staticData.routeKind`, L5 `tehej2wz`). A workspace route has no
  * project, so the frame renders none of what assumes one: no project sidebar,
- * no chat overlay, no chat handle, no staleness bar — and it does not connect
- * to the event channel (no `useFileWatcher`): a workspace page has no live
- * project data to invalidate. One bar above the outlet: the application
+ * no chat overlay, no chat handle, no staleness bar. 2.1.121: the frame joins
+ * the event channel — the rooms of every project of the workspace with a ready
+ * context (`useWorkspaceEventRooms`), through the same batched invalidation
+ * as a project route, with the map the route's modules declare; it never
+ * reloads after `headChanged`. One bar above the outlet: the application
  * branding (a shell element) and, beside it, the `Nagłówek` slot entries of the
- * workspace route, whose content their module declares (M31). One frame serves
+ * workspace route, whose content their module declares (M31; 2.1.121: M56's
+ * „Shadows (N)”). One frame serves
  * every workspace route. The bar's other shell element is the gear to the
  * workspace settings page (`/workspace/settings`, M26 `m26route`) — the way the
  * project route's gear leads to `/settings`.
  */
 export function WorkspaceFrame() {
+  useWorkspaceEventRooms();
   // The theme needs nothing here: the document's inline theme script ran before
   // mount, and the OS-scheme subscription lives at `themeStore` module scope.
   useEffect(() => {
@@ -37,6 +43,7 @@ export function WorkspaceFrame() {
       >
         <AppBranding />
         <WorkspaceHeaderEntry />
+        <WorkspaceShadowsEntry />
         <Link
           to="/workspace/settings"
           className="shrink-0 rounded p-1"

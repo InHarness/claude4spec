@@ -7,11 +7,13 @@ import { z } from 'zod';
  * Shared by the catalog row (`core-operations.ts`) and the `run-tools` server.
  *
  * 2.1.116 (M55 `ffb3rhrs`, `7afo6tc0`): a Remote Run executes only a workflow
- * run — the first order names the workflow and its input artifact (with the
- * artifact's project when the workflow's `Wejście` needs one) and may ask for a
- * fresh run with `new`; `prompt`, `planPath`, `agent`, `notes` and `model` are
+ * run — the first order names the workflow and its input artifact and may ask
+ * for a fresh run with `new`; `prompt`, `planPath`, `agent`, `notes` and `model` are
  * no parameters any more, and the operation refuses `prompt`, `planPath` and
  * `agent` with `INVALID_ARGS`.
+ *
+ * 2.1.121 (M55 `ffb3rhrs`, `7afo6tc0`): `inputProjectId` is gone — the
+ * artifact's project is always the Remote Run's project (`projectId`).
  */
 export const RUN_REMOTE_INPUT_SCHEMA = {
   workflow: z
@@ -25,15 +27,11 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
       'Input artifact of the workflow, as its input declaration expects — e.g. the plan file name for `plan-execution`. Required without `fromRunId`; not together with it.',
     ),
   projectId: z.string().optional().describe('Project of the Remote Run. Defaults to the current project. Not together with `fromRunId`.'),
-  inputProjectId: z
-    .string()
-    .optional()
-    .describe("Project of the artifact, when the workflow's input declaration needs one. Not together with `fromRunId`."),
   fromRunId: z
     .string()
     .optional()
     .describe(
-      'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId`, `inputProjectId` or `new`.',
+      'Id of a finished Remote Run to continue; resumes its workflow run from its result. Not together with `workflow`, `artifact`, `projectId` or `new`.',
     ),
   instruction: z
     .string()
@@ -62,7 +60,7 @@ export const RUN_REMOTE_INPUT_SCHEMA = {
 };
 
 export const RUN_REMOTE_DESCRIPTION =
-  'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote execution) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. In a project with a `pages` root the result reaches the master as a shadow that a human accepts in Releases → Shadows. Use get_run later to report its state.';
+  'Starts a Remote Run on a runner host: a run of the named workflow over its input artifact, executed on a remote machine the same way `c4s run-workflow` runs it locally. Use it when the user asks to execute a workflow remotely (Remote Run) — for the plan attached to the thread that is the `plan-execution` workflow with that plan\'s file name as `artifact` — or when the user asks to continue a Remote Run whose workflow run is waiting or did not finish. Remote Run executes workflows only: the tool does not accept `prompt`, `planPath` or `agent`, and a call with any of them is refused. The call returns as soon as the host accepts the Remote Run; it does not wait for it to finish. The result reaches the master as a shadow of the workspace, which a human reviews and accepts on the Shadows screen. Use get_run later to report its state.';
 
 export const RUN_REMOTE_SUMMARY =
   'Zleca Remote Run: przebieg wskazanego workflowu na hoście runnera, wykonany tak samo jak lokalnie, i wraca, zanim Remote Run się skończy.';

@@ -93,11 +93,6 @@ import type { ExternalSurfaceDeps } from '../mcp/surface.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import { ReleaseService } from '../services/release.js';
 import { releasesRouter } from '../routes/releases.js';
-import { shadowDiffRouter } from '../routes/shadow-diff.js';
-import { shadowAcceptRouter } from '../routes/shadow-accept.js';
-import { shadowRejectRouter } from '../routes/shadow-reject.js';
-import { shadowConflictRouter } from '../routes/shadow-conflict.js';
-import { shadowFileDiffRouter } from '../routes/shadow-file-diff.js';
 import { createReleaseToolsServer } from '../mcp/release-tools/index.js';
 import { GitService } from '../services/git.js';
 import { gitRouter } from '../routes/git.js';
@@ -179,7 +174,7 @@ import { CodeRootReader } from '../code-root/code-root-reader.js';
 import type { RunRemoteDeps, RunRemoteHost } from '../runs/run-remote.js';
 import { pluginTrustExportOf } from './trust-transfer.js';
 import { runConsentNeedsOf } from '../runs/run-consent-needs.js';
-import { getRunState, type RunReadDeps, type RunReadProject } from '../runs/run-read.js';
+import { getRunState, type RunReadDeps } from '../runs/run-read.js';
 import { listWorkflowInputRuns, type WorkflowInputRunState } from '../runs/workflow-input-runs.js';
 import { remoteRunRegistry } from '../runs/remote-run-registry.js';
 import { openWorkspaceDb } from '../db/workspace-db.js';
@@ -338,12 +333,16 @@ export interface ProjectContextDeps {
    */
   providerContext?: (projectId: string) => Promise<ProjectContext>;
   /**
-   * 2.1.64 (M55 `7bo43wak`): the process-level sources of `run-tools` — the
-   * runner hosts (the M54 supervisor's in-process read, with names) and every
-   * project of the workspace with its own shadow list (L10). Both read per call.
+   * 2.1.64 (M55 `7bo43wak`): the process-level source of `run-tools` — the
+   * runner hosts (the M54 supervisor's in-process read, with names), read per
+   * call. 2.1.121 (M28 `dadc3w49`): `get_run` reads the repository's one
+   * shadow list through this context's git service, so no per-project source;
+   * `gitServiceOf` gives the git service of another built project of the
+   * workspace, for the start commit of a Remote Run ordered for it (M55
+   * `co15xdon` step 3), `null` when it is not built.
    * Absent ⇒ the context hands the turn no `run-tools` (hand-built rigs).
    */
-  runs?: { hosts(): RunRemoteHost[]; projects(): RunReadProject[] };
+  runs?: { hosts(): RunRemoteHost[]; gitServiceOf?(projectId: string): GitService | null };
   /**
    * 2.1.121 (M28 `88mvpxhp`, `m28l13rt`): the registry roots (absolute dirs,
    * each with its kind) of the workspace's projects whose context is built —
@@ -476,12 +475,6 @@ export interface ProjectContext {
    */
   bootSettled: Promise<void>;
   /**
-   * 2.1.64 (M55, L10) — this project as one entry of `get_run`'s per-project
-   * shadow list: its id and its own `GitService` (its own release-flag roots).
-   * Optional so hand-built test contexts need not supply it.
-   */
-  runProject?: RunReadProject;
-  /**
    * 2.1.121 (M28 `dadc3w49`, `qdgstq7n`): this context's git service — read by
    * the process-level shadow list route (`GET /api/git/shadows?repoRoot=`) and
    * by the other projects of the repository for their registry roots.
@@ -498,11 +491,11 @@ export interface ProjectContext {
   /**
    * 2.1.110 (M56 `spu71m1a`, M40 `j37qjvvh` / `kmsqgpvd`): label ABSOLUTE
    * paths lying on THIS context instance's mounts (its registry roots) as
-   * caused by the server, actor `agent` — called by the shadow acceptance of
-   * ANOTHER project before its merge rewrites plan files of this project's
-   * `plans` roots (the set E), so their chain runs here from the `watcher`
-   * trigger without the "changed externally" dialog. Paths off the mounts are
-   * ignored. Optional so hand-built test contexts need not supply it.
+   * caused by the server, actor `agent`, so the late echo opens no "changed
+   * externally" dialog. Paths off the mounts are ignored. 2.1.121: the shadow
+   * acceptance labels its paths through the release service's runtime
+   * (`setAcceptShadowRuntime`), on the same marker. Optional so hand-built test
+   * contexts need not supply it.
    */
   markOrigin?: (absPaths: string[]) => void;
   /**
@@ -1579,7 +1572,8 @@ async function buildInner(
   releaseService.setWorkspaceProjects(() =>
     listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),
   );
-  // 2.1.106 (M56 88o6tt2w): the current project — the only one whose entry plan's flag a Run shadow may set.
+  // 2.1.121 (M56 `jssreefn`, `aae2vgem`): the project's id as one project of the repository
+  // in a shadow comparison and acceptance (its group, its release).
   releaseService.setProjectId(projectId);
   // 2.1.106 (M56 pxj5amp1 → M31 t97gncju): the workspace's project records — the project whose
   // directory holds a previewed file outside the specification (its name from config.json, else its id).
@@ -1615,19 +1609,17 @@ async function buildInner(
       headChangeMounts.flatMap((mount) =>
         mountRelPaths([absPath], [mount]).map(({ relPath }) => ({ rootId: mount.rootId, relPath })),
       ),
-    // 2.1.110 (M56 `spu71m1a`): the plan files of the set E of ANOTHER project are
-    // labelled with `markOrigin` on that project's CURRENT context instance, without
-    // waiting for it — a project without a ready context has no instance to label
-    // (its plan lands in HEAD without a new version there, M56 `3k0yvmrn`).
-    markPeerOrigin: async (peerId, absPaths) => {
-      if (!deps.withReleasedContext || peerId === projectId || absPaths.length === 0) return;
-      try {
-        await deps.withReleasedContext(peerId, async (peer) => peer.markOrigin?.([...absPaths]));
-      } catch (err) {
-        console.warn(`[accept-shadow] labelling the plan files of project ${peerId} failed:`, (err as Error).message);
-      }
-    },
+    // 2.1.121 (M56 `spu71m1a`, M40 `j37qjvvh` / `kmsqgpvd`): the shadow paths of
+    // THIS project are labelled with the server's origin on this context
+    // instance in the same step as their suppression — whichever project of the
+    // repository runs the acceptance — so the late echo opens no dialog.
+    markOrigin: (absPaths) => headChangeOriginMarker(w, () => headChangeMounts, 'agent')([...absPaths]),
   });
+  // 2.1.121 (M56 `aae2vgem`): a release this project got from a shadow acceptance
+  // run for its repository is announced in this project's room.
+  releaseService.setReleaseAnnouncer((release) =>
+    ws.broadcast({ kind: 'release:created', releaseId: release.id, name: release.name }),
+  );
   // 2.1.121 (M17 `tutwwt5x`): the release operations exist in every project type, Codebase included.
   pluginHost.registerMcpServer('release-tools', () =>
     createReleaseToolsServer({ releaseService, gitService, ws, roots: () => rootRegistry.pages() }),
@@ -2079,6 +2071,8 @@ async function buildInner(
           projects: () =>
             liveWorkspaceRecord().projects.map((p) => ({ id: p.id, plansRoot: path.join(p.cwd, '.claude4spec', 'plans') })),
           git: gitService,
+          // 2.1.121 (M55 `co15xdon` step 3): the start commit of a Remote Run of another project takes that project.
+          projectGit: (id: string) => runSources.gitServiceOf?.(id) ?? null,
           hosts: () => runSources.hosts(),
           registry: () => runsRegistry,
           // 2.1.116 (M55 `jlgucjnq`): the plugin-trust export of the workspace home (M31
@@ -2094,8 +2088,8 @@ async function buildInner(
   const runReadDeps: RunReadDeps | undefined = runSources && runRemoteDeps
     ? {
         workspace: liveWorkspaceRecord,
+        // 2.1.121 (M28 `dadc3w49`): the repository's one shadow list — every project of the repository.
         git: gitService,
-        projects: () => runSources.projects(),
         hosts: () => runSources.hosts(),
         registry: runRemoteDeps.registry,
         // 2.1.110 (`get-run`): the input plan's file, to tell whether the shadow carried its flag.
@@ -2246,16 +2240,9 @@ async function buildInner(
   );
   // 2.1.121 (M17 `tutwwt5x`): the release operations' routes exist in every project type — no `pages` gate.
   router.use('/releases', releasesRouter(releaseService, ws, gitService, () => rootRegistry.pages()));
-  // 2.1.46 (M17 m17api401): the shadow comparison — M17's second own router, its own prefix.
-  if (mounted('M56')) router.use('/shadow-diff', shadowDiffRouter(releaseService));
-  // 2.1.47 (M17 m17api401): the shadow acceptance — M17's third own router.
-  if (mounted('M56')) router.use('/shadow-accept', shadowAcceptRouter(releaseService, ws));
-  // 2.1.97 (M56 2obw0p2u): the shadow rejection — its own router, its own prefix.
-  if (mounted('M56')) router.use('/shadow-reject', shadowRejectRouter(releaseService));
-  // 2.1.98 (M56 2obw0p2u): the conflict preview — its own router, its own prefix.
-  if (mounted('M56')) router.use('/shadow-conflict', shadowConflictRouter(releaseService));
-  // 2.1.106 (M56 2obw0p2u): the preview of a file outside the specification — its own router.
-  if (mounted('M56')) router.use('/shadow-file-diff', shadowFileDiffRouter(releaseService));
+  // 2.1.121 (M56 `2obw0p2u`): the comparison, the acceptance, the rejection, the
+  // conflict preview and the file preview are not here any more — the process mounts them outside the
+  // project prefix, addressed by `repoRoot` (`src/server/index.ts`).
   // 0.1.123: on a successful checkout, reuse the same invalidate path as a
   // context-defining config change — no new M31 reload machinery needed.
   // 2.1.10 (M31 ic35jwy6): the same reload after a sync that moved HEAD
@@ -2366,7 +2353,6 @@ async function buildInner(
                       {
                         workspace: liveWorkspaceRecord,
                         git: gitService,
-                        projects: () => runSources.projects(),
                         hosts: () => runSources.hosts(),
                         registry: runRemoteDeps.registry,
                       },
@@ -2902,8 +2888,6 @@ async function buildInner(
     readExposedSkill,
     // 2.1.103 (M05 `nue74ncb`): the server-side turn, over this context's turn deps.
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
-    // 2.1.116 (M55 `x3t8r0bg`): without `pages` the project lists no Remote Run's result.
-    runProject: { projectId, git: gitService, hasPages },
     gitService,
     releaseService,
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.

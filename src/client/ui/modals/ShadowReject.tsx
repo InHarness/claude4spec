@@ -5,7 +5,7 @@ import type { ModalFormProps } from '../ModalHost.js';
  * 2.1.97 (M56 L5 mom65nly) — the `shadow-reject` window. It lists the id of
  * every shadow in the preview's `rejectSet` (the rejected shadow and the
  * ancestors of its chain that vanish with it), and says that the operation
- * cannot be undone and that the shadow disappears in every project. „Reject
+ * cannot be undone and (2.1.121) that the shadow disappears from the repository. „Reject
  * shadow” answers the window with `true`; the screen sends
  * `POST /api/shadow-reject` with the shadow id, `tipSha` and `rejectSet` of the
  * same preview answer and turns `shadow-rejecting` for the request.
@@ -63,7 +63,7 @@ export function ShadowReject({ request, onClose }: ModalFormProps<'shadow-reject
         ))}
       </ul>
       <div style={{ fontSize: 12.5, color: '#dc2626' }} data-shadow-reject-warning>
-        This cannot be undone: the shadow disappears in every project, and no release is created.
+        This cannot be undone: the shadow disappears from the repository, and no release is created.
       </div>
     </Dialog>
   );

@@ -55,7 +55,8 @@ export const DEFAULT_COMPOSITION: readonly CompositionEntry[] = [
   { layer: 'C', block: 'workspace_projects' },
   // 2.1.70 (M55): access to runner hosts through `run-tools` — behind whichever of
   // `<tooling>` / `<workspace_projects>` rendered last, before the path scope.
-  { layer: 'C', block: 'remote_execution' },
+  // 2.1.121: the block is `<remote_runs>` (`szablon-remote-runs`).
+  { layer: 'C', block: 'remote_runs' },
   // Promoted out of layer E (it used to sit among the `<current_*>` blocks).
   { layer: 'C', block: 'agent_path_scope' },
   // Directly after the path scope: that block says WHERE, this one WHETHER.

@@ -5,16 +5,17 @@ import { DiffView } from '../../host-ui-kit/detail/DiffView.js';
 import { toDiffViewHunks } from '../../lib/release-diff/to-diff-view.js';
 import { FrontmatterDiffPanel } from './FrontmatterDiffPanel.js';
 import { XmlRefsDiffPanel } from './XmlRefsDiffPanel.js';
-import { MasterPageLink, ShadowOnlyLabel } from './ShadowCardParts.js';
+import { MasterPageLink, ShadowOnlyLabel, type ShadowCompare } from './ShadowCardParts.js';
 
 interface Props {
   change: FileDiff;
   /**
    * 2.1.46 (m17ui002): the card is part of a shadow comparison — an `added`
    * page has no link and the label `shadow only`; a `modified` / `deleted` one
-   * links to the master's version of the page.
+   * links to the master's version of the page. 2.1.121: with a `projectId`,
+   * the link is an absolute address in that project.
    */
-  shadow?: boolean;
+  shadow?: boolean | Pick<ShadowCompare, 'projectId'>;
 }
 
 /**
@@ -69,7 +70,11 @@ export function PageDiffCard({ change, shadow }: Props) {
             {change.op === 'created' ? (
               <ShadowOnlyLabel />
             ) : (
-              <MasterPageLink rootId={change.rootId} path={change.path} />
+              <MasterPageLink
+                rootId={change.rootId}
+                path={change.path}
+                projectId={typeof shadow === 'object' ? shadow.projectId : undefined}
+              />
             )}
           </>
         )}

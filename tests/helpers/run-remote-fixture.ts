@@ -158,7 +158,7 @@ export interface RunRemoteFixture {
   upstreamTip(): Promise<string>;
   /** Push a commit changing `rel` from a second clone; returns the new remote tip. */
   pushFromOtherClone(rel: string, content: string): Promise<string>;
-  /** `get_run` / `cancel_run` dependencies; one project (`app`) unless `projects` is given. */
+  /** `get_run` / `cancel_run` dependencies over the fixture's repository (its one shadow list). */
   readDeps(over?: Partial<RunReadDeps> & { homeless?: boolean }): RunReadDeps;
   /**
    * What a Run leaves on the remote: from a second clone, a commit on `main`'s
@@ -224,6 +224,7 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
   const registry = remoteRunRegistry(() => openWorkspaceDb({ name: 'ws', home }));
   const hosts: RunRemoteHost[] = [];
   const projects: Array<{ id: string; plansRoot: string; briefsRoot?: string }> = [{ id: 'app', plansRoot: plansDir }];
+  const projectGits = new Map<string, GitService>();
   const writeWorkspace = () =>
     write(
       home,
@@ -266,6 +267,17 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
         workspace: () => (homeless ? { name: 'ws' } : { name: 'ws', home }),
         projectId: 'app',
         git: gitService,
+        // 2.1.121: the git service of another fixture project (`ws/<id>/`), for its start commit.
+        projectGit: (id: string) => {
+          if (id === 'app') return gitService;
+          if (!projects.some((p) => p.id === id)) return null;
+          let svc = projectGits.get(id);
+          if (!svc) {
+            svc = new GitService(path.join(home, id), []);
+            projectGits.set(id, svc);
+          }
+          return svc;
+        },
         projects: () => projects,
         hosts: () => hosts,
         registry: () => registry,
@@ -276,8 +288,8 @@ export async function makeRunRemoteFixture(): Promise<RunRemoteFixture> {
       const { homeless, ...rest } = over;
       return {
         workspace: () => (homeless ? { name: 'ws' } : { name: 'ws', home }),
+        // 2.1.121: `get_run` reads the repository's one shadow list through this git service.
         git: gitService,
-        projects: () => [{ projectId: 'app', git: gitService }],
         hosts: () => hosts,
         registry: () => registry,
         // 2.1.110: the input plan's file in the plans directory of a fixture project.

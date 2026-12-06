@@ -99,7 +99,7 @@ export function DeltaSection({
           <SectionHeading label={`Pages (${visiblePages.length})`} />
           <div className="space-y-2">
             {visiblePages.map((c) => (
-              <PageDiffCard key={`${c.rootId}/${c.path}`} change={c} shadow={shadow !== undefined} />
+              <PageDiffCard key={`${c.rootId}/${c.path}`} change={c} shadow={shadow} />
             ))}
           </div>
         </section>
