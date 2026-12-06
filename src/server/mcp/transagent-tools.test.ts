@@ -196,7 +196,9 @@ describe('runTransagent — documented chat payload', () => {
     const text = description();
     expect(text).toContain('planPath');
     // Still documents the other two — this is an addition, not a replacement.
-    expect(text).toContain('fromReleaseName');
+    // 2.1.121: the brief payload is `content` / `suffix` — no release window.
+    expect(text).toContain('suffix?');
+    expect(text).not.toContain('fromReleaseName');
     expect(text).toContain('patchPath');
   });
 
@@ -246,7 +248,7 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     return { server, tool: server.tools.find((x) => x.name === 'runTransagent') };
   };
 
-  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params, mounted only by the chat row of the registry', async () => {
+  it('[entity:transagent-tools-runtransagent] registers runTransagent on transagent-tools with its seven params, mounted only by the chat and code_reader rows of the registry', async () => {
     const { server, tool: t } = tool();
     // A rig without the patch set mounts runTransagent alone; the turn handler
     // also passes `patches`, `briefs` and `plans`, adding `list_patches` / `list_briefs` / `list_plans` (asserted in their own files).
@@ -280,16 +282,25 @@ describe('transagent-tools · runTransagent — contract (2.1.18)', () => {
     expect(res.isError).toBeFalsy();
     expect(JSON.parse(res.content[0]!.text)).toEqual({ threadId: 'c', summary: 's' });
 
-    // Logic: "tool only in a top-level 'chat' thread" — the registry mounts the
-    // server for `chat` alone; `patch` lost it in 2.1.18, `brief`/`ask` never had it.
+    // Logic: "tool only top-level, in a value with transagent-tools" — the registry
+    // mounts the server for `chat` and, 2.1.121 (M62 `m62ctxreg`), `code_reader`;
+    // `patch` lost it in 2.1.18, `brief`/`ask` never had it.
     expect(CONTEXT_TYPE_REGISTRY.chat.servers).toContain('transagent-tools');
-    for (const ct of ['patch', 'brief', 'ask'] as const) {
+    expect(CONTEXT_TYPE_REGISTRY.code_reader.servers).toContain('transagent-tools');
+    expect(PROFILES.code_reader.operationClasses.has('turn')).toBe(true);
+    expect(PROFILES.code_reader.transagentTools).toBe(true);
+    for (const ct of ['patch', 'brief', 'ask', 'brief_implementation'] as const) {
       expect(CONTEXT_TYPE_REGISTRY[ct].servers, ct).not.toContain('transagent-tools');
     }
     // 2.1.88 logic: "only top-level, in a value whose row names transagent-tools;
     // never in a child thread" — the second half is the server's own condition.
     expect(transagentToolsMountCondition({ parentThreadId: null })).toBe(true);
     expect(transagentToolsMountCondition({ parentThreadId: 'parent_1' })).toBe(false);
+    // 2.1.121 (M46 `tu1lzvra` removed): the module requires no capability, so a
+    // Codebase project (no `pages`) mounts the server in a top-level thread too.
+    const codebase = new Set(['code-root', 'code-write', 'briefs']);
+    expect(transagentToolsMountCondition({ parentThreadId: null, capabilities: codebase })).toBe(true);
+    expect(transagentToolsMountCondition({ parentThreadId: 'parent_1', capabilities: codebase })).toBe(false);
     // Refusal: a contextType outside the set is stopped by the input schema.
     expect(() => (t!.inputSchema as Record<string, { parse(v: unknown): unknown }>).contextType!.parse('ask')).toThrow();
     // Declared, not derived: `patch` admits the `turn` class and still does not mount it.

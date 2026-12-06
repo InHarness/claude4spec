@@ -42,7 +42,7 @@
  * duties (M65 `mn0svltc`), not the wording of the files; the text below is
  * the implementer's, built from those duties and the role result schemas.
  */
-import { HostSkillSource, type HostSkillPackage, type SkillRegistry } from '../services/skill-registry.js';
+import type { HostSkillPackage, HostSkillSource, SkillRegistry } from '../services/skill-registry.js';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE, IMPLEMENTATION_ROLES, type ImplementationRole } from '../../shared/implementations.js';
 
 import { BRIEF_IMPLEMENTATION_SKILL_SLUG } from '../services/system-prompt/compositions/brief-implementation.js';
@@ -137,11 +137,11 @@ export const BRIEF_IMPLEMENTATION_SKILL: HostSkillPackage = {
 };
 
 /**
- * Registers the `host` source with the M65 package in one project's registry.
- * Called by the project context when M65 is mounted (`code-write`).
+ * Pushes the M65 package into the `host` source of one project's registry
+ * (registering the source when no other module did yet — 2.1.121, the source
+ * is shared with M21's `brief-authoring`). Called by the project context when
+ * M65 is mounted (`code-write`).
  */
 export function registerBriefImplementationSkill(registry: SkillRegistry): HostSkillSource {
-  const source = new HostSkillSource([BRIEF_IMPLEMENTATION_SKILL]);
-  registry.registerSource(source);
-  return source;
+  return registry.registerHostPackages([BRIEF_IMPLEMENTATION_SKILL]);
 }

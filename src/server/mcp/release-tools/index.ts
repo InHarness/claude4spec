@@ -16,10 +16,10 @@
  * release against the live, unreleased state. It costs this server the property
  * that made its toolset safe to hand a subagent without thinking: "release-tools
  * are historical by definition" is no longer true of the WHOLE server, one branch
- * of one tool answers with the present. Nothing here changes to compensate; what
- * changes is that `diff-explore`'s "historical diff only" guarantee rests on its
- * PROMPT and on the absence of the entity graph from its toolset (2.1.5: it holds
- * no `Read` either), rather than on the shape of this server alone.
+ * of one tool answers with the present. 2.1.121 (M45 `iqiwak31`): `diff-explore`
+ * no longer holds this server at all — it reads the delta of a declared
+ * specification through the M64 delta tools on `code-tools`, which know no current
+ * state, so its "released versions only" guarantee rests on its toolset.
  */
 
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../../plugin-runtime/index.js';

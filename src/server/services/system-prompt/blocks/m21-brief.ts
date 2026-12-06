@@ -11,10 +11,11 @@ import type { BindingSkillScopeContribution } from './m37-skills.js';
 /**
  * M21: usage contract for the `brief-tools` MCP server.
  * Mounted only when this chat thread has `context_type='brief'`. The editorial
- * doctrine is split in two since 0.2.19: the genre's domain rules arrive in
- * `<interaction_context type="brief">` (M21), the methodology in the active
- * writing style's `workflows/brief.md`. This block is neither — it describes the
- * tool surface, so the agent knows what is callable in this thread.
+ * doctrine is split in two: the genre's domain rules arrive in
+ * `<interaction_context type="brief">` (M21), the methodology (2.1.121) in the
+ * host skill `brief-authoring`, named by `<binding_skill>`. This block is
+ * neither — it describes the tool surface, so the agent knows what is callable
+ * in this thread. Template `szablon-brief-tools-usage`.
  */
 const BRIEF_TOOLS_USAGE = `<brief_tools_usage>
 brief-tools is scoped automatically to this brief — there is no path parameter, and no way to reach another brief from this thread.
@@ -22,9 +23,9 @@ brief-tools is scoped automatically to this brief — there is no path parameter
   - update_brief — edits the body through EXACTLY ONE of two shapes:
       * \`textEdits\` — literal { find, replaceWith, expectedMatches? } substitutions over the whole body (omitted expectedMatches = exactly 1; overlapping matches refused). Prefer it for punctual changes.
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
-      * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
+      * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a brief with \`origin\`, the narrative you built from the delta of its window and from the code.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set \`implemented\` — that is a declaration made by whoever implemented the brief.
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -48,16 +49,19 @@ function buildBriefScope(brief: Brief, roots: readonly Root[]): string | null {
   // 0.2.101: "does the scope contain the BASE root" is a question about the
   // `builtin` flag, not about the literal `pages` — a project whose base root
   // was renamed to `docs` must still get the whole-release entity directive.
-  const baseRootId = roots.find((r) => r.builtin)?.id;
-  const includesPages = baseRootId !== undefined && scopeRoots.includes(baseRootId);
+  // 2.1.121: the brief thread runs in a Codebase project, whose own roots carry
+  // no base page root; `origin.roots` names roots of the ORIGIN specification,
+  // so without a base root here its default identifier `pages` stands in.
+  const baseRootId = roots.find((r) => r.builtin)?.id ?? 'pages';
+  const includesPages = scopeRoots.includes(baseRootId);
   return [
     `<brief_scope ${attrs({ roots: list })}>`,
-    `This brief is SCOPED to specific page roots: ${list}. It does NOT cover the whole release.`,
-    `- PAGES: pass \`roots: ${arr}\` to EVERY release_diff call (the summary probe AND every heavy slice), and hand the same \`roots\` to each diff-explore subagent slice. Pages outside these roots MUST NOT enter the brief. Omitting \`roots\` defaults release_diff to ALL page roots and silently breaks this scope.`,
-    `- ENTITIES are root-agnostic (release_diff never filters them by root): include entity changes that are referenced in the scoped pages' prose or are thematically tied to this scope — a relevance judgement, not a structural filter.`,
+    `This brief is SCOPED to specific page roots of the origin specification: ${list}. It does NOT cover the whole release window.`,
+    `- PAGES: pass \`roots: ${arr}\` to EVERY spec_project_release_diff call (the summary probe AND every heavy slice), and hand the same \`roots\` to each diff-explore subagent slice. Pages outside these roots MUST NOT enter the brief. Omitting \`roots\` defaults the delta to ALL page roots and silently breaks this scope.`,
+    `- ENTITIES are root-agnostic (the delta never filters them by root): include entity changes that are referenced in the scoped pages' prose or are thematically tied to this scope — a relevance judgement, not a structural filter.`,
     includesPages
-      ? `- This scope INCLUDES the base page root \`${baseRootId}\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.`
-      : `- This scope does NOT include the base page root${baseRootId ? ` \`${baseRootId}\`` : ''}, so do not sweep in unrelated entity changes; include only entities relevant to the scoped pages above.`,
+      ? `- This scope INCLUDES the base page root \`${baseRootId}\` (the carrier of the entity graph), so treat entities as whole-window: include ALL entity changes — omitting one would silently make the brief incomplete.`
+      : `- This scope does NOT include the base page root \`${baseRootId}\`, so do not sweep in unrelated entity changes; include only entities relevant to the scoped pages above.`,
     `</brief_scope>`,
   ].join('\n');
 }
@@ -67,15 +71,15 @@ function buildBriefScope(brief: Brief, roots: readonly Root[]): string | null {
  * together: `get_brief` is the first and only reach for the content, and the
  * `expectedHash` of the first `update_brief` comes from that read.
  *
- * 2.1.102 (`ac-prompt-watku-context-type-brief-nie-z`) — the block no longer
- * carries `implemented`: the flag is the implementer's or the user's fact about
- * code the brief thread does not see, and the thread's prompt does not contain
- * its value. ASSUMPTION:dev-1022 — the criterion wins over the `szablon-current-brief`
- * template and M21 `s0i0ew6u`, which still list the flag (deviation filed).
+ * 2.1.121 (template `szablon-current-brief`, M21 `s0i0ew6u`) — the block
+ * carries the brief's address and its origin: `origin_spec` / `origin_from` /
+ * `origin_to` (and `roots` when scoped) for a brief with `origin`, the marker
+ * `origin="conversation"` for a brief from a conversation. It does not carry
+ * `implemented`, nor any distinction of an open window: every window is closed.
  */
 function buildCurrentBrief(brief: Brief): string {
   // 2.1.121 (M21 `evyvs198`): the window is the optional `origin`; a brief
-  // without it comes from a conversation and carries no window attributes.
+  // without it comes from a conversation and says so.
   const origin = brief.frontmatter.origin;
   const scopeRoots = scopeRootsOf(brief);
   return [
@@ -83,12 +87,12 @@ function buildCurrentBrief(brief: Brief): string {
       path: brief.path,
       ...(origin
         ? {
-            spec: origin.spec,
-            from_release: origin.from ?? '(initial)',
-            to_release: origin.to,
+            origin_spec: origin.spec,
+            origin_from: origin.from ?? '(initial)',
+            origin_to: origin.to,
+            ...(scopeRoots.length > 0 ? { roots: scopeRoots.join(', ') } : {}),
           }
-        : {}),
-      ...(scopeRoots.length > 0 ? { roots: scopeRoots.join(', ') } : {}),
+        : { origin: 'conversation' }),
     })}>`,
     `The brief's content is NOT in this prompt — read it with get_brief.`,
     `</current_brief>`,
@@ -99,8 +103,9 @@ function buildCurrentBrief(brief: Brief): string {
  * 2.1.121 (template `szablon-binding-skill`, M37 `hobladq2`) — M21's scope
  * sentence of `<binding_skill>`, for the source `skill hosta brief-authoring`:
  * what the brief methodology of the host binds. The frame is M37's; this is the
- * only line that differs from the other sources. No row names this source yet
- * (the `brief` row is `—` in 2.1.121), so the sentence waits for its row.
+ * only line that differs from the other sources. The `brief` row names this
+ * source in its `Wiążący skill` column; the package is registered by M21
+ * (`services/brief-authoring-skill.ts`).
  */
 export const M21_BINDING_SKILL_SCOPE: BindingSkillScopeContribution = {
   module: 'M21',

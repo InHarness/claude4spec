@@ -154,7 +154,8 @@ describe('plan mode refused for posture `niedostępna` (2.1.89)', () => {
   it('[ac:ac-rejestr-projektu-specyfikacji-ma-te-s] the Specification project registry has the same values as before code_reader: chat, brief, patch and ask', () => {
     const spec = HOST_PROJECT_TYPE_ENTRIES.find((t) => t.slug === 'spec')!;
     expect(spec).toBeDefined();
-    expect(contextTypesFor(new Set(spec.capabilities))).toEqual(['chat', 'brief', 'patch', 'ask']);
+    // 2.1.121 (M21 `m21ctxreg`): `brief` moved to the Codebase type (it requires `code-root`).
+    expect(contextTypesFor(new Set(spec.capabilities))).toEqual(['chat', 'patch', 'ask']);
     // 2.1.89: only the Codebase type (M61) carries `code-root`; every other host registry stays without `code_reader`.
     for (const type of HOST_PROJECT_TYPE_ENTRIES.filter((t) => t.slug !== 'codebase')) {
       expect(contextTypesFor(new Set(type.capabilities)), type.slug).not.toContain('code_reader');

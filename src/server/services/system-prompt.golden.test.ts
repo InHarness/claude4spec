@@ -65,11 +65,24 @@ const FULL_INVENTORY = [
   { name: 'legacy-tools' },
 ];
 
+// 2.1.121 (M21 `m21ctxreg`, M62): a brief thread runs in a Codebase project and
+// mounts `code-tools` (code reads + the released delta of a declared
+// specification) and `brief-tools` — no `release-tools`.
 const BRIEF_INVENTORY = [
+  { name: 'code-tools', tools: ['list_code_tree', 'get_code_file', 'search_code', 'spec_project_release_diff'] },
   { name: 'brief-tools', tools: ['get_brief', 'update_brief'] },
-  { name: 'release-tools', tools: ['release_list', 'release_diff'] },
   { name: 'skill-tools', tools: ['load_skill_file'] },
 ];
+
+/**
+ * 2.1.121 (M21 `r3fozhs4`): what a brief thread gets whatever else is on — the
+ * project is a Codebase, and the binding skill is the host skill
+ * `brief-authoring`, never the writing style.
+ */
+const BRIEF_PROJECT: Partial<SystemPromptInput> = {
+  projectType: 'codebase',
+  bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' },
+};
 
 // 2.1.4: a patch thread mounts chat's set plus its own `patch-tools`.
 const PATCH_INVENTORY = [
@@ -195,13 +208,14 @@ function full(contextType: SystemPromptInput['contextType'], over: Partial<Syste
     agentFilesystemAccess: { enabled: false },
     brief: contextType === 'brief' ? brief(['pages', 'adr']) : null,
     patch: contextType === 'patch' ? patch('drift') : null,
+    ...(contextType === 'brief' ? BRIEF_PROJECT : {}),
     ...over,
   });
 }
 
 /** Everything off — the leanest prompt each frame can produce. */
 function lean(contextType: SystemPromptInput['contextType']): SystemPromptInput {
-  return base({ contextType });
+  return base({ contextType, ...(contextType === 'brief' ? { projectType: 'codebase' } : {}) });
 }
 
 const SCENARIOS: Record<string, SystemPromptInput> = {
@@ -264,7 +278,8 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
 
   // ── skills ───────────────────────────────────────────────────────────────
   'chat no writing style, no skills': full('chat', { bindingSkill: null, availableSkills: [] }),
-  'brief no writing style, no skills': full('brief', { bindingSkill: null, availableSkills: [] }),
+  // 2.1.121: the brief's binding skill is brief-authoring with or without a style.
+  'brief no writing style, no skills': full('brief', { availableSkills: [] }),
 
   // ── entity types ─────────────────────────────────────────────────────────
   'chat endpoint-only': full('chat', { host: endpointOnlyHost }),

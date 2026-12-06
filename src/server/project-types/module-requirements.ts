@@ -40,7 +40,9 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   // it exists in every type; its set follows the SOURCE project (`8tvwx2ry`).
   // 2.1.121 (M36 `z89ez33c`): Chat Artifacts requires nothing — each entry of its
   // registry is gated by its own capability (`artifactKindsFor`, `ff7ootuy`).
-  M46: [PAGES], // Transagent — `tu1lzvra`
+  // 2.1.121 (M46 `tu1lzvra` removed): Transagent requires nothing — it exists in
+  // every type; each branch of the dispatcher and each list of its server is gated
+  // by its own capability (`qq84x14h`).
   M56: [PAGES], // Shadows — `ss25x10l`
   // 2.1.113 (M63 `gwwpggbk`): Plan Execution (the workflow `plan-execution`)
   // exists only in a project with pages (`m63-requires-m02`).

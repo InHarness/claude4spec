@@ -117,7 +117,8 @@ export interface ProfileDefinition {
   /**
    * 2.1.18 (M44 `3f5ej79s`) — whether the turn mounts `transagent-tools`. Declared,
    * not derived from the `turn` class (see `McpServerSet.transagentTools`): `chat`
-   * only. Orchestration belongs to the top-level `chat` thread alone.
+   * and, 2.1.121 (M62 `m62ctxreg`), `code_reader`. Orchestration belongs to a
+   * top-level thread of those values alone.
    */
   readonly transagentTools: boolean;
   /**
@@ -173,10 +174,13 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // 2.1.96 (M62 `m62ctxreg`): `read, write` and `+ spec-skill-tools` — it may write
   // the project's own skill packages; it still writes no code. A peer turn loses
   // the write through the turn's profile gate (`turnOperationClasses`).
+  // 2.1.121 (M62 `m62ctxreg`): `read, write, turn` and `+ transagent-tools` — a
+  // change in the code only ends in a brief banka (`runTransagent`). A peer turn
+  // loses `turn` through the same gate, so a consultation founds no banka.
   code_reader: {
-    operationClasses: new Set<OperationClass>(['read', 'write']),
+    operationClasses: new Set<OperationClass>(['read', 'write', 'turn']),
     specSkillTools: true,
-    transagentTools: false,
+    transagentTools: true,
     runTools: false,
   },
   // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a role thread reads the

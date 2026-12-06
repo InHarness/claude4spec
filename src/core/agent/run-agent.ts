@@ -3,6 +3,7 @@ import { ASK_TURN_TIMEOUT_MS } from '../../shared/agent-turn.js';
 import {
   AgentError,
   encodeArtifactPath,
+  getJson,
   healthCheck,
   patchJson,
   postJson,
@@ -327,7 +328,12 @@ export async function runAgent(params: AgentParams): Promise<AgentResult> {
     threadId = params.threadId;
   } else if (briefCreateBody) {
     // Create-mode: mint a new brief (file + initial thread) in one call.
-    const created = await postJson(`${apiBase}/briefs`, briefCreateBody);
+    let created: Record<string, unknown>;
+    try {
+      created = await postJson(`${apiBase}/briefs`, briefCreateBody);
+    } catch (err) {
+      throw await briefOutsideRegistry(apiBase, err);
+    }
     threadId = pickCreatedBriefThreadId(created);
     mintedBriefPath = typeof created.path === 'string' ? created.path : undefined;
   } else if (briefAttach) {
@@ -503,6 +509,33 @@ function briefWindowFlagsPresent(params: AgentParams): string[] {
   if (params.roots !== undefined) present.push('roots');
   if (params.suffix !== undefined) present.push('suffix');
   return present;
+}
+
+/**
+ * 2.1.121 (cli-command `agent`, M44 `1j39ajh8`): `brief` is a value of the
+ * registry only in a project with the capability `briefs` (a Codebase project).
+ * In any other project (a specification included) there is no brief route, so a
+ * refused create is re-read against the project's capability set: without
+ * `briefs` it is the caller's argument error, `INVALID_ARGS` — the value is
+ * outside the project's context type registry. Any other failure is returned as
+ * it came, and so is the original one when the config cannot be read.
+ */
+async function briefOutsideRegistry(apiBase: string, err: unknown): Promise<unknown> {
+  if (!(err instanceof AgentError)) return err;
+  let capabilities: unknown;
+  try {
+    capabilities = ((await getJson(`${apiBase}/config`)) as { capabilities?: unknown } | null)?.capabilities;
+  } catch {
+    return err;
+  }
+  if (Array.isArray(capabilities) && !capabilities.includes('briefs')) {
+    return new AgentError(
+      'INVALID_ARGS',
+      "contextType 'brief' is not a value of this project's context-type registry (the project has no briefs)",
+      'brief threads live in a Codebase project; pass --ct with a value of this project',
+    );
+  }
+  return err;
 }
 
 /**

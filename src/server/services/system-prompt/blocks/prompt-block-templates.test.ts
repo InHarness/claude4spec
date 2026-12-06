@@ -5,6 +5,7 @@ import { CONTEXT_TYPE_ROWS } from '../../context-types/registry.js';
 import { SKETCH_SYSTEM_PROMPT } from '../../../../../tests/helpers/fixture-module.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import type { PatchDetail, PatchService } from '../../patch.js';
+import type { Brief } from '../../../../shared/entities.js';
 import type { CapturedMcpServer } from '../../../plugin-runtime/index.js';
 import { buildC4sToolsServer } from '../../../mcp/c4s-tools.js';
 import { buildPatchToolsServer } from '../../../mcp/patch-tools.js';
@@ -631,92 +632,155 @@ function escapeRe(s: string): string {
 }
 
 /**
- * 2.1.95 (u1-delegation-group) — `szablon-interaction-context-brief`, the body M21
- * contributes to `<interaction_context type="brief">`. The window changed ONE line
- * of the record, the first Posture bullet: the brief thread no longer holds "no
- * built-in tools at all" — it lacks the file, shell and web groups and keeps
- * delegation, used only to hand slices to `diff-explore`.
+ * 2.1.121 — `szablon-interaction-context-brief`, the body M21 contributes to
+ * `<interaction_context type="brief">`. The brief thread runs in a Codebase
+ * project: it reads the code through `code-tools` and the delta of RELEASED
+ * versions of an attached specification through `spec_project_release_diff`;
+ * `release-tools` is gone, and the methodology is named by `<binding_skill>`
+ * instead of a writing style's `workflows/brief.md`.
  *
- * `BRIEF_RECORD` is the record's `code` at 2.1.95, verbatim. Two of its lines
- * predate this window as drift between the record and the code (the pool-server
- * bullet and the BINDING bullet, which the code words from M21 `m21bauth`), and the
- * code carries three slicing bullets and the PLAN-genre exception the record does
- * not: ASSUMPTION:dev-0001 — those stay as the code has them; every other line of
- * the record is rendered verbatim.
+ * `BRIEF_RECORD` is the record's `code` at 2.1.121, verbatim; the code renders
+ * it byte for byte.
  */
 const BRIEF_RECORD = [
-  "You are operating in BRIEF mode — editorial work on ONE brief artifact (a markdown narrative summarising what changed between two releases).",
+  "You are operating in BRIEF mode — editorial work on ONE brief artifact of this code project: a markdown work plan for the implementation of a change in this repository.",
   "",
   "Posture:",
-  "  - You work at the project cwd, and the brief is not edited on disk: you take its body from `get_brief` and save through `update_brief`. A brief thread holds no file, shell or web built-in tools — whatever the project's \"Block direct file access\" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to `diff-explore`. The content arrives through `get_brief`, so there is nothing on disk to reach for (the `<builtin>` line in `<tooling>` states the same). The C4S artifact directories are also write-denied at the sandbox level.",
-  "  - You have NO plan tools and NO entity tools. The artifact is edited through brief-tools (get_brief / update_brief) and informed by read-only release-tools.",
-  "  - Of the plugin MCP servers, only `release-tools` is mounted. If you find yourself wanting another one, the answer is that this turn is not the place for it.",
+  "  - You work in a CODE project. You read the repository's code through the code-reading tools of `code-tools` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through `spec_project_release_diff`.",
+  "  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's \"Block direct file access\" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to `diff-explore`. The brief itself is not edited on disk: you take its body from `get_brief` and save through `update_brief`.",
+  "  - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.",
   "",
-  "Delegation:",
-  "  - A `release_diff` for a real release does not fit in one context window, and reading it head-on is the single most common way a brief turn fails. Probe first (`summaryOnly: true`), then PARTITION the diff and hand each slice to a `diff-explore` subagent, which is read-only and sees no entity graph.",
-  "  - BINDING: in this thread you consume EXACTLY TWO things — `release_diff({ summaryOnly: true })` as your map, and the distillates your `diff-explore` subagents return. Raw `before` / `after` / `content` must not enter your context by ANY path: not a heavy `release_diff` you call yourself, not `release_show`, not a dump file. The bulk lives in subagent contexts; you hold the map and the findings.",
-  "  - You are the parent: you decide the partition and you write the narrative. Subagents return findings, never prose you paste.",
-  "  - How to choose the partition — and how the resulting findings become a narrative — is methodology, and lives in `workflows/brief.md` of the active writing style.",
+  "Sources:",
+  "  - A brief WITH `origin` (see <current_brief>): the delta of the `origin` window of that specification is your input. Probe it first (`summaryOnly: true`), then PARTITION it and hand each slice to a `diff-explore` subagent, which is read-only and sees no entity graph and no code. Pass `origin.roots`, when set, to EVERY delta call and to every subagent. The code tells you WHERE each change lands in this repository.",
+  "  - A brief WITHOUT `origin` (from a conversation): your input is what the parent conversation asked for, plus the code. Read released versions of attached specifications only when the change requires it.",
+  "  - BINDING: raw `before` / `after` / `content` of a delta must not enter your context by ANY path. The bulk lives in subagent contexts; you hold the map and the findings. You decide the partition and write the narrative; subagents return findings, never prose you paste.",
+  "  - If a request for a code-only change turns out to change behaviour the specification describes, say so and propose a plan in the specification first — but do not refuse the brief.",
+  "  - How to partition, how findings become a narrative, and the rule that a change of the specification's FORMAT is never a unit of work — that is the brief methodology of this application, named by the <binding_skill> block of this turn.",
   "",
-  "THE SELF-CONTAINMENT INVARIANT (binding on every update_brief, with or without a writing style):",
+  "THE SELF-CONTAINMENT INVARIANT (binding on every update_brief):",
   "",
-  "The brief file is consumed by TWO audiences with very different capabilities:",
+  "The brief file is consumed by TWO audiences:",
   "",
-  "  1. Human reader in the claude4spec web UI: can click references, view rendered Tiptap, navigate to source entities/pages.",
-  "  2. Coding agent in some OTHER terminal (Claude Code, Cursor, plain `cat brief.md | llm`, agent in another repo, CI bot reading the file).",
-  "     Has ONLY the raw bytes of this file. NO database, NO MCP server, NO claude4spec UI, NO claude4spec CLI assumed.",
-  "",
-  "The second audience is load-bearing — it is what justifies storing the brief on disk instead of in a DB. If the brief is unintelligible without claude4spec running, the artifact has failed its primary purpose.",
+  "  1. Human reader in the claude4spec web UI.",
+  "  2. Coding agent — the built-in implementation run, or an agent in some other terminal. It has the raw bytes of this file and this repository, and NO entity graph of the specification.",
   "",
   "Therefore the brief MUST be self-contained:",
   "",
-  "  - INLINE the actual content of every change. Show field names, types, before/after fragments verbatim. Never write \"the User DTO got a new field\" without showing the field. Never write \"see release diff\" — quote the diff fragment.",
-  "  - DO NOT use claude4spec-internal reference grammar (`<single_element>`, `<inline_mention>`, `<element_list>`, `<tagged_list>`, `<tagged_list_mixed>`, `@page.md` mentions). Those resolve ONLY inside the claude4spec UI; in a second-audience terminal they are literal XML/markdown noise that confuses, not helps.",
-  "  - Use plain prose when naming things: \"the `auth/login` endpoint (POST)\", \"the `User` DTO field `email: string`\", \"page `pages/auth/flow.md`\".",
-  "  - Write file paths, function signatures, SQL fragments, and code snippets verbatim where relevant. The reader cannot fetch them on demand.",
-  "  - The \"For implementers\" section must list CONCRETE edit targets: file paths, function names, SQL/migration snippets — actionable without further investigation.",
+  "  - Every path, file, function and place of change you name EXISTS in this repository — you checked it with the code-reading tools.",
+  "  - INLINE the actual content of every specification change. Show field names, types, before/after fragments verbatim. Never write \"see release diff\" — quote the fragment.",
+  "  - DO NOT embed specification entities and DO NOT use claude4spec reference grammar (`<single_element>`, `<inline_mention>`, `<element_list>`, `<tagged_list>`, `<tagged_list_mixed>`, `@page.md`). For a created entity, write its shape (fields and their meaning) into the narrative.",
+  "  - Use plain prose when naming things: \"the `auth/login` endpoint (POST)\", \"the `User` DTO field `email: string`\".",
+  "  - Shapes \"before\"/\"after\" are either complete or explicitly marked `(fragment — unchanged fields omitted)`; every removed field is named as a breaking change in a sentence of its own.",
+  "  - Literal user-facing UI strings are written in English.",
+  "  - The \"For implementers\" section lists CONCRETE edit targets in this repository: file paths, function names, migration snippets — actionable without further investigation.",
   "",
-  "**Describe the SYSTEM, not the spec edits.** The brief is about how the specified system behaves now vs. before — not about which markdown files gained/lost sections. Editorial mechanics belong in version history, not in the brief:",
+  "**Describe the SYSTEM, not the spec edits.** The brief is about how the system behaves now vs. before — not about which markdown files of the specification gained or lost sections. A purely editorial delta (anchor added, section reordered, typo, prose smoothing, heading renamed without semantic shift) does not earn space in the brief.",
   "",
-  "  - GOOD: \"Brief threads whitelist their toolset — only `brief-tools` and `release-tools` are mounted; plan/entity MCPs are silently omitted to keep the editorial agent on its lane.\"",
-  "  - BAD: \"Section 'Tool whitelist' was added to `m05-chat-agent.md` between 'Context registry' and 'System prompt builder'.\"",
-  "",
-  "  - GOOD: \"New `chat_thread.context_type` column (`CHECK chat|brief`, default `'chat'`). Existing threads backfill to `'chat'` on migration.\"",
-  "  - BAD: \"Migration 022 was added under `db/migrations/`.\"",
-  "",
-  "If a diff is purely editorial — anchor added, section reordered without content change, typo fix, formatting, prose smoothing, comment moved, heading renamed without semantic shift — DROP it from the brief. It does not earn space. The reader does not care that page X gained a `<!-- anchor -->` line; they care what the system now does differently.",
-  "",
-  "When this invariant conflicts with brevity, choose self-containment. A longer brief that stands alone beats a terse brief that requires claude4spec to interpret."
+  "When this invariant conflicts with brevity, choose self-containment.",
 ].join('\n');
 
-/** The record lines the code words differently since before 2.1.93 (dev-0001). */
-const BRIEF_RECORD_PRE_WINDOW_DRIFT = [
-  '  - Of the plugin MCP servers, only `release-tools` is mounted. If you find yourself wanting another one, the answer is that this turn is not the place for it.',
-  '  - BINDING: in this thread you consume EXACTLY TWO things — `release_diff({ summaryOnly: true })` as your map, and the distillates your `diff-explore` subagents return. Raw `before` / `after` / `content` must not enter your context by ANY path: not a heavy `release_diff` you call yourself, not `release_show`, not a dump file. The bulk lives in subagent contexts; you hold the map and the findings.',
-];
-
-describe('M21 — <interaction_context type="brief"> body (2.1.95)', () => {
-  it('[entity:szablon-interaction-context-brief] renders the record verbatim in the brief block: no file, shell or web built-ins, delegation kept for diff-explore', () => {
+describe('M21 — <interaction_context type="brief"> body (2.1.121)', () => {
+  it('[entity:szablon-interaction-context-brief] renders the record verbatim in the brief block', () => {
+    expect(INTERACTION_RULES.brief).toBe(BRIEF_RECORD);
     const rendered = block(
       build({ contextType: 'brief', interactionRules: INTERACTION_RULES.brief, brief: null, patch: null }),
       'interaction_context',
     );
-    expect(rendered.startsWith('<interaction_context type="brief">\n')).toBe(true);
-    const body = rendered.split('\n');
-    // The window's line, verbatim.
-    const posture = BRIEF_RECORD.split('\n').find((l) => l.includes('A brief thread holds'))!;
-    expect(posture).toContain('A brief thread holds no file, shell or web built-in tools');
-    expect(posture).toContain('The one built-in it keeps is delegation, and you use it only to hand slices to `diff-explore`.');
-    expect(body).toContain(posture);
-    // The removed rule is gone.
-    expect(rendered).not.toContain('holds no built-in tools at all');
-    // Every other line of the record, verbatim and in the record's order.
-    const recordLines = BRIEF_RECORD.split('\n').filter((l) => l !== '' && !BRIEF_RECORD_PRE_WINDOW_DRIFT.includes(l));
-    let at = -1;
-    for (const line of recordLines) {
-      const next = body.indexOf(line, at + 1);
-      expect(next, line).toBeGreaterThan(at);
-      at = next;
-    }
+    expect(rendered).toBe(`<interaction_context type="brief">\n${BRIEF_RECORD}\n</interaction_context>`);
+  });
+
+  it('[ac:ac-watek-context-type-brief-niesie-posta] the posture reads code through code-reading operations, writes no code or files, holds no plans and no entity graph', () => {
+    const rules = INTERACTION_RULES.brief;
+    expect(rules).toContain('code-reading tools of `code-tools`');
+    expect(rules).toContain('You do NOT write code or files.');
+    expect(rules).toContain('You have NO plan tools and NO entity tools.');
+  });
+
+  it('[ac:ac-watek-brief-nie-ma-serwera-release-to] the rules no longer route the thread through release-tools or a writing style workflow', () => {
+    const rules = INTERACTION_RULES.brief;
+    expect(rules).not.toContain('release-tools');
+    expect(rules).not.toContain('release_diff(');
+    expect(rules).not.toContain('workflows/brief.md');
+    expect(rules).not.toContain('PLAN genre');
+  });
+});
+
+function brief(path: string, origin?: Record<string, unknown>): Brief {
+  return {
+    path,
+    frontmatter: { type: 'brief', generated_at: '2026-01-01T00:00:00.000Z', implemented: true, ...(origin ? { origin } : {}) },
+    body: '# Brief',
+    content: '---\ntype: brief\n---\n# Brief',
+    hash: 'briefhash',
+  } as unknown as Brief;
+}
+
+/** A Codebase project: one code root, no base page root of its own. */
+const CODEBASE_ROOTS = [{ id: 'self', name: 'self', dir: '.', builtin: false, kind: 'sources' }] as SystemPromptInput['roots'];
+
+describe('M21 — the brief artifact blocks (2.1.121)', () => {
+  it('[entity:szablon-current-brief] a brief with origin carries origin_spec / origin_from / origin_to and roots when scoped; no implemented, no window distinction', () => {
+    const out = build({
+      contextType: 'brief',
+      roots: CODEBASE_ROOTS,
+      brief: brief('0-1-0-to-0-2-0.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0', roots: ['pages', 'adr'] }),
+    });
+    expect(block(out, 'current_brief')).toBe(
+      [
+        '<current_brief path="0-1-0-to-0-2-0.md" origin_spec="my-spec" origin_from="0.1.0" origin_to="0.2.0" roots="pages, adr">',
+        "The brief's content is NOT in this prompt — read it with get_brief.",
+        '</current_brief>',
+      ].join('\n'),
+    );
+    expect(block(out, 'current_brief')).not.toContain('implemented');
+    const initial = build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('initial-to-0-2-0.md', { spec: 'my-spec', from: null, to: '0.2.0' }) });
+    expect(block(initial, 'current_brief').split('\n')[0]).toBe(
+      '<current_brief path="initial-to-0-2-0.md" origin_spec="my-spec" origin_from="(initial)" origin_to="0.2.0">',
+    );
+  });
+
+  it('[ac:ac-snapshot-artefaktu-w-prompcie-niesie] a brief from a conversation carries origin="conversation" and neither content nor hash', () => {
+    const out = build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('brief-2026-01-01.md') });
+    const b = block(out, 'current_brief');
+    expect(b.split('\n')[0]).toBe('<current_brief path="brief-2026-01-01.md" origin="conversation">');
+    expect(b).not.toContain('briefhash');
+    expect(b).not.toContain('# Brief');
+  });
+
+  it('[ac:ac-zawezenie-obejmujace-wbudowany-root-s] in a Codebase project, origin.roots with the base page root treats entities as the whole window; without it, only relevant ones', () => {
+    const scoped = (roots: string[]) =>
+      block(
+        build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0', roots }) }),
+        'brief_scope',
+      );
+    const withPages = scoped(['pages', 'adr']);
+    expect(withPages).toContain('This brief is SCOPED to specific page roots of the origin specification: pages, adr.');
+    expect(withPages).toContain('to EVERY spec_project_release_diff call');
+    expect(withPages).toContain('so treat entities as whole-window: include ALL entity changes');
+    const withoutPages = scoped(['adr']);
+    expect(withoutPages).toContain('This scope does NOT include the base page root `pages`');
+    // A whole-window brief emits no scope block.
+    expect(build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: brief('b.md', { spec: 'my-spec', from: '0.1.0', to: '0.2.0' }) })).not.toContain(
+      '<brief_scope',
+    );
+  });
+
+  it('[entity:szablon-brief-tools-usage] the frontmatter line names origin and leaves implemented to whoever implemented the brief', () => {
+    const b = block(build({ contextType: 'brief', roots: CODEBASE_ROOTS, brief: null }), 'brief_tools_usage');
+    expect(b).toContain(
+      '      * frontmatter is IMMUTABLE for you (type, origin, generated_at), and you never set `implemented` — that is a declaration made by whoever implemented the brief.',
+    );
+    expect(b).not.toContain('from_release');
+    expect(b).not.toContain('release_diff.');
+  });
+
+  it('[ac:ac-prompt-watku-brief-zawiera-blok-proje] the brief composition opens like code_reader: interaction context, project, project type, then tooling', () => {
+    const out = build({ contextType: 'brief', roots: CODEBASE_ROOTS, projectType: 'codebase', brief: null, interactionRules: INTERACTION_RULES.brief });
+    const at = (tag: string) => out.search(new RegExp(`^<${tag}(?=[ >/])`, 'm'));
+    expect(at('project_type')).toBeGreaterThan(-1);
+    expect(at('interaction_context')).toBeLessThan(at('project'));
+    expect(at('project')).toBeLessThan(at('project_type'));
+    expect(at('project_type')).toBeLessThan(at('tooling'));
+    expect(block(out, 'project')).toContain('type="codebase"');
   });
 });

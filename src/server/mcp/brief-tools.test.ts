@@ -1246,11 +1246,12 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const v1 = await call(editorial, 'get_brief_version', { version: 1 });
     expect(JSON.stringify(v1.body)).not.toContain('first thread wrote this');
 
-    // MCPReleaseDiff: a brief thread mounts release-tools (named by its row's
-    // `Serwery` column) and its profile admits release_diff; the diff-explore subagent reads it.
-    expect(CONTEXT_TYPE_REGISTRY.brief.servers).toEqual(['release-tools', 'brief-tools']);
-    expect(toolAdmittedByProfile('brief', 'release_diff')).toBe(true);
-    expect(CATALOG.require('release_diff').opClass).toBe('read');
+    // 2.1.121 (M21 `m21ctxreg`): a brief thread mounts code-tools (named by its row's
+    // `Serwery` column, release-tools is gone) and its profile admits the delta read of
+    // the attached specification; the diff-explore subagent reads it.
+    expect(CONTEXT_TYPE_REGISTRY.brief.servers).toEqual(['code-tools', 'brief-tools']);
+    expect(toolAdmittedByProfile('brief', 'spec_project_release_diff')).toBe(true);
+    expect(CATALOG.require('spec_project_release_diff').opClass).toBe('read');
 
     // Incremental edits, each armed with the previous answer's hash.
     const inserted = await call(editorial, 'update_brief', {

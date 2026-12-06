@@ -143,7 +143,7 @@ describe('config.writingStyle === null in a brief thread (M15 edge cases)', () =
     expect(rules).toContain(INTERACTION_RULES.brief);
     // Identity, whitelist, self-containment.
     expect(rules).toContain('You are operating in BRIEF mode');
-    expect(rules).toContain('only `release-tools` is mounted');
+    expect(rules).toContain('You have NO plan tools and NO entity tools.');
     expect(rules).toContain('THE SELF-CONTAINMENT INVARIANT');
     // No methodology: no style to open, so no order to read one.
     expect(out).not.toContain('<binding_skill');

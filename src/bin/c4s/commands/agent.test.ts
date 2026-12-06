@@ -264,6 +264,43 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
     expect(calls).toHaveLength(before);
   });
 
+  it('[ac:ac-c4s-agent-msg-ct-brief-from-release-b] `c4s agent "<msg>" --ct brief --from <release>` without `--spec` ends with INVALID_ARGS, before any request', async () => {
+    const calls = stubPeer(['chat', 'ask']);
+    await expect(run(['agent', 'msg', '--ct', 'brief', '--from', 'r1', ...SERVER])).rejects.toMatchObject({
+      code: 'INVALID_ARGS',
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('[ac:ac-c4s-agent-msg-ct-brief-w-projekcie-sp] `c4s agent "<msg>" --ct brief` in a specification project ends with INVALID_ARGS — `brief` is outside its registry', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        const reply = (status: number, b: unknown) => ({ status, ok: status < 300, json: async () => b });
+        if (String(url).endsWith('/config')) {
+          // A specification project: no `briefs` capability, so no brief route.
+          return reply(200, {
+            name: 'peer',
+            $schemaVersion: 4,
+            configHash: 'sha256:test',
+            roots: [],
+            writingStyle: null,
+            onboarding: {},
+            capabilities: ['pages', 'entities', 'multi-root'],
+          });
+        }
+        if (String(url).endsWith('/briefs')) return reply(404, { error: { code: 'NOT_FOUND', message: 'no such route' } });
+        return reply(200, { threadId: 'T', answer: 'done', messages: [] });
+      }),
+    );
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await expect(run(['agent', 'msg', '--ct', 'brief', ...SERVER])).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    // No turn ran.
+    expect(calls.some((u) => u.endsWith('/ask'))).toBe(false);
+  });
+
   it('[entity:cli-command/agent] `--ct <value>` reaches the create-thread route with that value — no closed list in the command', async () => {
     const calls = stubPeer(['chat', 'ask', 'review']);
     await run(['agent', 'msg', '--ct', 'review', ...SERVER]);

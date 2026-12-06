@@ -138,13 +138,14 @@ export interface AgentTurnDeps {
   hasEntities?: boolean;
   /**
    * 2.1.77 (M46 `qq84x14h`): the project has the capability `briefs`. Without it
-   * `transagent-tools` carries `runTransagent` and `list_plans` only. Absent = yes.
+   * `transagent-tools` carries no `list_briefs`. Absent = yes.
    */
   hasBriefs?: boolean;
   /**
    * 2.1.89 (L19 `Moduł wymaga`): the project's capability set, read by the
-   * servers' mount conditions — M46 `tu1lzvra`: without `pages` the turn has no
-   * `transagent-tools` and no dispatcher. Absent (rigs) = every module mounted.
+   * servers' mount conditions. 2.1.121 (M46 `tu1lzvra` removed): M46 requires no
+   * capability; `transagent-tools` reads `pages` only for its lists of patches
+   * and plans. Absent (rigs) = every module mounted.
    */
   capabilities?: ReadonlySet<string>;
   /**
@@ -1729,8 +1730,10 @@ export async function runAgentTurn(
                 patches: deps.patchService,
                 // 2.1.18 (M21/M44) — M21's `list_briefs`, on the release axis.
                 briefs: deps.briefService,
-                // 2.1.77 (M46 `qq84x14h`): without `briefs` the server leaves both lists out.
+                // 2.1.121 (M46 `qq84x14h`): without `briefs` the server leaves `list_briefs`
+                // out; without `pages` it leaves `list_patches` and `list_plans` out.
                 hasBriefs: deps.hasBriefs !== false,
+                hasPages: deps.capabilities ? deps.capabilities.has('pages') : true,
                 // 2.1.18 (M10/M44) — and M10's `list_plans`, the plan set a banka's `planPath` comes from.
                 plans: deps.planService,
                 projectId: deps.projectId ?? null,

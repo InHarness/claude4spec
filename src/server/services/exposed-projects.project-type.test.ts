@@ -308,11 +308,11 @@ describe('skill.contextTypes against the project registry (M52 wqvq1esb, 1osy2o5
     expect(subset.status).toBe(200);
     expect(normalizeSkillConfig(readConfig(cwd)).contextTypes).toEqual(['ask']);
 
-    // A Specification project registers brief: the same value is legal there, and its options carry it.
+    // A Specification project has patch on top of chat and ask — no brief since 2.1.121 (the row requires `code-root`).
     const specCwd = dir();
     writeConfig(specCwd, { name: 'Spec' });
     const spec = express().use(express.json()).use(configRouter({ cwd: specCwd, skillRegistry: registry, capabilities: SPEC_CAPS }));
-    expect((await request(spec).get('/config')).body.contextTypes).toEqual(['chat', 'brief', 'patch', 'ask']);
+    expect((await request(spec).get('/config')).body.contextTypes).toEqual(['chat', 'patch', 'ask']);
   });
 });
 
@@ -324,7 +324,7 @@ describe('GET /config hands the chat shell its registry rows (M53 64xb1u7b, 2.1.
     const spec = express().use(express.json()).use(configRouter({ cwd: specCwd, skillRegistry: registry, capabilities: SPEC_CAPS }));
     expect((await request(spec).get('/config')).body.contextTypeRows).toEqual([
       { value: 'chat', thread: { column: 'plan_path', artifactKind: 'plan' }, shell: 'overlay' },
-      { value: 'brief', thread: { column: 'brief_path', artifactKind: 'brief' }, shell: 'brief-detail' },
+      // 2.1.121: no `brief` row in a project without `code-root`.
       { value: 'patch', thread: { column: 'patch_path', artifactKind: 'patch' }, shell: 'overlay' },
       { value: 'ask', thread: null, shell: 'overlay' },
     ]);

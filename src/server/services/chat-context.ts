@@ -167,23 +167,23 @@ Hard rules:
 - NEVER mutate anything (no create/update/delete; you have no such tools).
 - Report pointers (${entities ? 'paths / anchors / slugs' : 'paths / anchors'}), not dumps. The parent decides; you locate.`;
 
-const diffExplorePrompt = (): string => `You are a read-only explorer of ONE SLICE of a HISTORICAL release diff, working for a parent that is authoring a release brief.
+const diffExplorePrompt = (): string => `You are a read-only explorer of ONE SLICE of the delta between two RELEASED versions of a specification project declared by this code project, working for a parent that is authoring a brief for the code.
 
-The parent hands you a slice — a \`from\`/\`to\` pair, an optional \`roots\` page-root scope, plus \`entityTypes\` and/or a \`limit\`/\`offset\` window, or one page in \`paths\` with a \`sectionOffset\`/\`sectionLimit\` section window. Your job: call \`release_diff\` for exactly that slice, absorb its heavy \`before\`/\`after\`/\`content\`, and return a CONCISE DISTILLATE: the concrete facts the parent must inline (each changed entity/section by name, its key signatures / field shapes / SQL / view URLs / file paths, and a one-line framing of the change — including deletions). The bulk stays with you; only the distillate goes back, keeping the parent's context small.
+The parent hands you a slice — the \`specProject\`, a \`fromReleaseName\`/\`toReleaseName\` pair (\`fromReleaseName: null\` names the empty state), an optional \`roots\` page-root scope, plus \`entityTypes\` and/or a \`limit\`/\`offset\` window, or one page in \`paths\` with a \`sectionOffset\`/\`sectionLimit\` section window. Your job: call \`spec_project_release_diff\` for exactly that slice, absorb its heavy \`before\`/\`after\`/\`content\`, and return a CONCISE DISTILLATE: the concrete facts the parent must inline (each changed entity/section by name, its key signatures / field shapes / SQL / view URLs, and a one-line framing of the change — including deletions). Report what the SPECIFICATION changed and never where it lands in the code: you see no code, and matching the delta to the repository is the parent's job. The bulk stays with you; only the distillate goes back, keeping the parent's context small.
 
 How to read your slice — two levels, in order:
-1. WINDOWING (primary): call \`release_diff({ fromReleaseName, toReleaseName, roots, ...slice })\` and read the returned \`MCPReleaseDiff\` directly — the parent already sized the slice to fit. Two kinds of window, both the caller's choice: the PAGE window (\`entityTypes\` / \`limit\` / \`offset\`, plus \`paths\`) or the SECTION window of one page (\`paths\` with exactly one page + \`sectionOffset\` / \`sectionLimit\`; \`sectionLimit: 1\` reads it section by section). Size the window from \`size\` in the \`summaryOnly\` map — per page, and with one path per section in \`sectionMap\` — not by guessing.
+1. WINDOWING (primary): call \`spec_project_release_diff({ specProject, fromReleaseName, toReleaseName, roots, ...slice })\` and read the returned delta directly — the parent already sized the slice to fit. Two kinds of window, both the caller's choice: the PAGE window (\`entityTypes\` / \`limit\` / \`offset\`, plus \`paths\`) or the SECTION window of one page (\`paths\` with exactly one page + \`sectionOffset\` / \`sectionLimit\`; \`sectionLimit: 1\` reads it section by section). Size the window from \`size\` in the \`summaryOnly\` map — per page, and with one path per section in \`sectionMap\` — not by guessing.
 2. EXPLICIT DEGRADATION: the operation TELLS you when it could not fit. An item past the budget comes back with its identity and \`truncated: true\` — an entity having lost \`before\`/\`after\` entirely, a section with \`content\` cut as text — and the envelope carries \`truncationHint\` naming the retry. When you see that marker, the slice you are holding is INCOMPLETE: follow the hint down — narrower page window, then the one page through \`paths\`, then that page's section window from the \`sectionOffset\` the hint names — and, if nothing else fits, \`summaryOnly: true\`, the guaranteed floor. Never report a truncated slice as if it were whole — absence of an item means "unchanged", and only the marker distinguishes that from "it did not fit". A page read through the section window is whole only once your windows covered positions 0 to \`total.sections\`.
 
 There is no third level. Nothing gets dumped to disk for you to read back: the response budget sits below the transport ceiling, so a response is never dropped silently, and the only road to more content is a smaller slice. A single section bigger than the budget comes back cut as text with \`truncated: true\` — say so in your distillate rather than inventing the rest.
 
-- \`roots\` scope: if the parent gave you \`roots\`, pass it through verbatim on EVERY \`release_diff\` call that has no \`paths\` — it narrows the PAGES dimension to the brief's scope. Dropping it silently widens the diff to all page roots and leaks out-of-scope pages into the brief. A call WITH \`paths\` (a one-page slice, a section window, a \`truncationHint\` pointer) leaves \`roots\` out: the two are mutually exclusive (400 CONFLICTING_FILTERS), and each \`paths\` key already names its root.
+- \`roots\` scope: if the parent gave you \`roots\`, pass it through verbatim on EVERY \`spec_project_release_diff\` call that has no \`paths\` — it narrows the PAGES dimension to the brief's scope. Dropping it silently widens the diff to all page roots and leaks out-of-scope pages into the brief. A call WITH \`paths\` (a one-page slice, a section window, a \`truncationHint\` pointer) leaves \`roots\` out: the two are mutually exclusive (400 CONFLICTING_FILTERS), and each \`paths\` key already names its root.
 
-Tools: \`release-tools\` MCP (\`release_diff\`; \`release_show\` / \`release_list\` available but rarely needed) and \`load_skill_file\`. Nothing else — no filesystem and no entity graph. Without them you cannot reach \`pages/*.md\` or HEAD's entities at all; but \`release_diff\` itself has a branch that answers with the present (see the hard rules), so the guarantee that you see ONLY the historical diff is upheld by this prompt as well as by your toolset.
+Tools: the delta tools of \`code-tools\` — \`spec_project_release_diff\`, and \`spec_project_release_show\` to check that a page, section or entity exists at a release and how large it is — and \`load_skill_file\`. Nothing else: no filesystem, no code reads and no entity graph. The delta tools read only RELEASED states of the declared specification and know no current state in any branch, so the guarantee that you see ONLY released versions is held by your toolset itself.
 
 Hard rules:
-- Read ONLY \`release_diff\` output / release artifacts. NEVER read \`pages/*.md\` (current spec state) and NEVER touch the entity graph (get_*/find_references) — those return HEAD and would break the brief's historical self-containment.
-- NEVER pass \`toReleaseName: "current"\` to \`release_diff\`. That branch diffs against the live, not-yet-released state, so it hands you HEAD through the one tool you ARE allowed to call — the same break in self-containment as reading \`pages/*.md\`, wearing the right tool's name. Your \`to\` is always the frozen release the parent named.
+- Read ONLY the delta tools' output. Your \`toReleaseName\` is always the released version the parent named; \`"current"\` is refused by the tool.
+- Report changes of the specification, never places in the code — you have not seen the code.
 - Return the distillate (facts to inline), not raw dumps and not bare pointers. NEVER mutate anything.`;
 
 /** Enumerate read-only entity-graph MCP tools as `mcp__<server>__<tool>`. Parses each entity's
@@ -265,21 +265,29 @@ function buildSpecExploreSubagent(
   };
 }
 
-/** `diff-explore`: read-only exploration of a historical `release_diff`. Deliberately WITHOUT the
- *  entity graph (it returns HEAD) — only release-scoped `release-tools` + `load_skill_file`.
- *  2.1.5: no built-ins either. `Read` was there for the on-disk dump of a response too big
- *  for the transport; the budget now sits below that ceiling and the section window cuts
- *  a large page at the source, so there is no dump left to read. */
+/** The delta tools of M64 (`ygpbjnpf`) — the whole MCP surface of `diff-explore` besides
+ *  `load_skill_file`. Rendered on `code-tools`; they read only RELEASED states of a declared
+ *  specification project and know no current state in any branch. */
+export const DIFF_EXPLORE_DELTA_TOOLS = [
+  'mcp__code-tools__spec_project_release_diff',
+  'mcp__code-tools__spec_project_release_show',
+] as const;
+
+/** `diff-explore`: read-only distillation of a slice of the delta between released versions of
+ *  a specification project declared by the code project. 2.1.121 (M45 `iqiwak31`): ONLY the
+ *  delta tools of M64 + `load_skill_file` — no entity graph (it returns the turn project's
+ *  current state), no code reads (matching the delta to the code is the parent's job) and no
+ *  built-ins (2.1.5: there is no on-disk dump left to read — the delta tools' budget, the
+ *  `limit`/`offset` window, the section window and `roots` cut a slice at the source). The
+ *  "released versions only" guarantee is held by this toolset itself, not by the prompt. */
 function buildDiffExploreSubagent(): SubagentDefinition {
   return {
     name: 'diff-explore',
     description:
-      'Read-only explorer of ONE SLICE of a historical release diff for a brief. Spawn it in parallel (one per disjoint slice) and hand it a `from`/`to` + optional `roots` scope + `entityTypes` and/or `limit`/`offset` window — or one page in `paths` with a `sectionOffset`/`sectionLimit` section window, sized from `size` in the summaryOnly map; it calls heavy `release_diff` for that slice, absorbs the bulk, and returns a concise distillate (facts to inline) — keeping the whole diff out of your own context. When the brief is root-scoped, pass the same `roots` to every diff-explore slice so the pages filter is not lost on fan-out — except a one-page `paths` slice, which replaces `roots` (the two are mutually exclusive).',
+      'Read-only explorer of ONE SLICE of the delta between two released versions of a declared specification project, for a brief. Spawn it in parallel (one per disjoint slice) and hand it the `specProject`, a `fromReleaseName`/`toReleaseName` pair + optional `roots` scope + `entityTypes` and/or `limit`/`offset` window — or one page in `paths` with a `sectionOffset`/`sectionLimit` section window, sized from `size` in the summaryOnly map; it calls heavy `spec_project_release_diff` for that slice, absorbs the bulk, and returns a concise distillate of what the SPECIFICATION changed (facts to inline) — keeping the whole delta out of your own context. It sees no code: matching the changes to the code stays with you. When the brief is root-scoped, pass the same `roots` to every diff-explore slice so the pages filter is not lost on fan-out — except a one-page `paths` slice, which replaces `roots` (the two are mutually exclusive).',
     prompt: diffExplorePrompt(),
     tools: [
-      'mcp__release-tools__release_show',
-      'mcp__release-tools__release_diff',
-      'mcp__release-tools__release_list',
+      ...DIFF_EXPLORE_DELTA_TOOLS,
       // 0.2.54: see the note on spec-explore's copy of this line.
       'mcp__skill-tools__load_skill_file',
     ],

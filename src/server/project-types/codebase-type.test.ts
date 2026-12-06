@@ -179,9 +179,11 @@ describe('M61 / M44 — the context-type registry of a Codebase project (2.1.89)
   // `ac-rejestr-projektu-typu-codebase-ma-dok` ("exactly one value") contradicts the
   // window and is reported as dev-0007; this test no longer carries its slug.
   // ASSUMPTION:codebase-registry-two-values
-  it('[section:k3gkrn09] the registry of a Codebase project has `code_reader` and the loop-only `brief_implementation`', () => {
-    expect(contextTypesFor(codebaseCaps())).toEqual(['code_reader', 'brief_implementation']);
-    expect(projectContextTypeRows(codebaseCaps()).map((r) => r.value)).toEqual(['code_reader', 'brief_implementation']);
+  // 2.1.121 (M21 `m21ctxreg`): the Codebase type carries `briefs`, and the `brief` row
+  // requires `code-root` — a brief thread lives in the code project (`Wejście: —`).
+  it('[section:k3gkrn09] [section:m21ctxreg] the registry of a Codebase project has `brief`, `code_reader` and the loop-only `brief_implementation`', () => {
+    expect(contextTypesFor(codebaseCaps())).toEqual(['brief', 'code_reader', 'brief_implementation']);
+    expect(projectContextTypeRows(codebaseCaps()).map((r) => r.value)).toEqual(['brief', 'code_reader', 'brief_implementation']);
     // Only `code_reader` can be opened by a person: `brief_implementation` has no entry point.
     expect(projectContextTypeRows(codebaseCaps()).filter((r) => r.entry.length > 0).map((r) => r.value)).toEqual(['code_reader']);
     // The start-up invariants hold for every host type, Codebase included.

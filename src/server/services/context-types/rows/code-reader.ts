@@ -21,9 +21,17 @@
  *   deny-list, so the turn requires the hard sandbox (M05 `lr7b5blv`); that
  *   sandbox's filesystem lists are not a write gate of their own (see
  *   `AgentExecutionScope.claudeSandbox`).
- * - `Klasy operacji: read, write` (2.1.96) — `write` admits `update_skill_file`;
- *   the only write the row's servers carry is that one, so the agent still writes
- *   no code and no git.
+ * - `Klasy operacji: read, write, turn` (2.1.96, 2.1.121) — `write` admits
+ *   `update_skill_file`; the only write the row's servers carry is that one, so the
+ *   agent still writes no code and no git. `turn` admits `runTransagent`.
+ * - `+ transagent-tools` (2.1.121, M62 `m62ctxreg`, M46 `exchr4q9`) — a request for
+ *   a change in the code only ends in a brief: the turn founds a `brief` banka
+ *   with `runTransagent` (M62 `z88ybqlk`). The server's owner mounts it only in a
+ *   top-level thread; in a peer turn the profile gate narrows the classes to
+ *   {`read`, `plan`}, so `runTransagent` (class `turn`) is cut and a consultation
+ *   founds no banka. The posture stays `unavailable` (the banka writes a brief,
+ *   not a plan) and background tasks stay off (`runTransagent` blocks until the
+ *   child's turn ends).
  * - `Zadania w tle: wyłączone` — no built-ins, so nothing starts background work.
  * - The consultation conditions of M44 `8rnqx0vu` hold: no consultation server,
  *   posture `niedostępna`. 2.1.96: the row does not take the write away from a
@@ -47,11 +55,11 @@ export const CODE_READER_ROW: ContextTypeRow = {
   moduleRequires: CODE_READER_MODULE_REQUIRES,
   requiresCapabilities: [],
   entry: ['default', 'consultation'],
-  servers: ['code-tools', 'spec-skill-tools'],
+  servers: ['code-tools', 'spec-skill-tools', 'transagent-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the agent changes no code, so there is nothing to plan; a skill package write does not go through a plan' },
   builtinGroups: 'all',
-  operationClasses: ['read', 'write'],
+  operationClasses: ['read', 'write', 'turn'],
   subagent: null,
   backgroundTasks: 'disabled',
   // `Reguły domenowe` — M62 `z88ybqlk`, the body of `<interaction_context

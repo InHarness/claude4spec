@@ -854,7 +854,7 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
     expect(mcpKeys).toContain('endpoint-tools');
   });
 
-  it('brief thread (row Serwery names release-tools only): entity-tools is excluded, same as every other per-type plugin server', async () => {
+  it('brief thread (row Serwery names no pool server since 2.1.121): entity-tools and release-tools are excluded, same as every other per-type plugin server', async () => {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
     // Honours `include` like the real host: the name predicate runs before a factory.
@@ -870,7 +870,7 @@ describe('runAgentTurn — entity-tools mcpServers wiring (M13, 0-1-112-to-0-1-1
 
     const mcpKeys = Object.keys((hoisted.lastExecute?.mcpServers ?? {}) as Record<string, unknown>);
     expect(mcpKeys).not.toContain('entity-tools');
-    expect(mcpKeys).toContain('release-tools');
+    expect(mcpKeys).not.toContain('release-tools');
   });
 });
 
@@ -4593,21 +4593,25 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(groups).toEqual(expect.arrayContaining(['file-read', 'file-write', 'shell']));
   });
 
-  it('[ac:ac-watek-context-type-brief-ma-zamontowa] a brief thread mounts brief-tools, release-tools and skill-tools — no entity servers, no reference-tools, no plan-tools', async () => {
-    const { mounted } = await turnFor('brief', { briefPath: 'b.md' });
-    for (const name of ['brief-tools', 'release-tools', 'skill-tools']) expect(mounted, name).toContain(name);
-    for (const name of ['entity-tools', 'reference-tools', 'plan-tools']) expect(mounted, name).not.toContain(name);
-    // ASSUMPTION:dev-0014 — the criterion says "only" these three; the M44 row at
-    // 2.1.57 adds workspace-tools to every type, brief included. Built to the row:
-    // workspace-tools is the one further server.
-    expect(mounted).toEqual(['brief-tools', 'release-tools', 'skill-tools', 'workspace-tools']);
+  /** 2.1.121 (M21 `m21ctxreg`): a brief turn's code-tools, from a stand-in factory of the project context. */
+  const withCodeTools = (deps: AgentTurnDeps) => {
+    (deps as { codeTools?: AgentTurnDeps['codeTools'] }).codeTools = {
+      build: () => fixture('code-tools', ['spec_project_release_diff']) as never,
+    };
+  };
+
+  it('[ac:ac-watek-context-type-brief-ma-zamontowa] [ac:ac-watek-brief-w-projekcie-codebase-ma-s] a brief thread mounts brief-tools, code-tools and skill-tools — no release-tools, no entity servers, no reference-tools, no plan-tools', async () => {
+    const { mounted } = await turnFor('brief', { briefPath: 'b.md', setup: withCodeTools });
+    for (const name of ['brief-tools', 'code-tools', 'skill-tools']) expect(mounted, name).toContain(name);
+    for (const name of ['release-tools', 'entity-tools', 'reference-tools', 'plan-tools']) expect(mounted, name).not.toContain(name);
+    // ASSUMPTION:dev-0014 — the M44 row adds workspace-tools to every type, brief included.
+    expect(mounted).toEqual(['brief-tools', 'code-tools', 'skill-tools', 'workspace-tools']);
   });
 
-  it('[section:3f5ej79s] a brief turn builds only the pool servers it mounts — no entity-tools / reference-tools factory runs, on any buildMcpEntries call', async () => {
-    const { built } = await turnFor('brief', { briefPath: 'b.md' });
-    // `<tooling>` + one execute: release-tools built each time, nothing else.
-    expect(built.length).toBeGreaterThan(0);
-    expect(new Set(built)).toEqual(new Set(['release-tools']));
+  it('[ac:ac-watek-brief-nie-ma-serwera-release-to] [section:3f5ej79s] a brief turn builds no pool server — no release-tools, entity-tools or reference-tools factory runs, on any buildMcpEntries call', async () => {
+    const { built } = await turnFor('brief', { briefPath: 'b.md', setup: withCodeTools });
+    // 2.1.121: the row names no pool server any more (code-tools is the project context's own).
+    expect(built).toEqual([]);
     // A chat turn, by contrast, builds the whole pool.
     const chat = await turnFor('chat');
     expect(new Set(chat.built)).toEqual(new Set(['entity-tools', 'reference-tools', 'release-tools']));
@@ -4696,6 +4700,48 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     };
   }
 
+  /**
+   * 2.1.121 (M21 `r3fozhs4`, `7do85jgj`) — the styleRig registry plus the host skill
+   * `brief-authoring` (registerBriefAuthoringSkill), answered by the REAL SkillResolver,
+   * whose `Wiążący skill` declarations are the rows of the registry. The resolver is
+   * pinned to the style the rig makes active (or to none), so a turn of a
+   * `writing-style` row would bind `house-style` — the brief row must not.
+   */
+  async function briefAuthoringRig(opts: { styleActive: boolean }) {
+    const { SkillRegistry, SkillResolver } = await import('../services/skill-registry.js');
+    const { registerBriefAuthoringSkill } = await import('../services/brief-authoring-skill.js');
+    const os = await import('node:os');
+    const registry = SkillRegistry.load([], { rescanTtlMs: 0 });
+    registry.addPluginStyle({
+      slug: 'house-style',
+      title: 'House Style',
+      description: 'The house writing style.',
+      version: 1,
+      language: 'en',
+      content: '# House Style\n\nRead workflows/brief.md or workflows/patch.md for the genre you write.\n',
+      files: {
+        'workflows/brief.md': 'BRIEF METHODOLOGY — partition the diff by module, then narrate.\n',
+        'workflows/patch.md': 'PATCH METHODOLOGY — verify the spec state before every write.\n',
+      },
+    });
+    registerBriefAuthoringSkill(registry);
+    const real = new SkillResolver(registry, os.tmpdir());
+    const style = opts.styleActive ? 'house-style' : null;
+    const skillResolver = {
+      resolveWritingStyle: () => real.resolveWritingStyle(style),
+      resolveForContext: (contextType: Parameters<typeof real.resolveForContext>[0]) =>
+        real.resolveForContext(contextType, { writingStyle: style }),
+    };
+    return {
+      real,
+      style,
+      setup: (deps: AgentTurnDeps) => {
+        (deps as unknown as { skillRegistry: unknown }).skillRegistry = registry;
+        (deps as unknown as { skillResolver: unknown }).skillResolver = skillResolver;
+      },
+    };
+  }
+
   /** Connects a client to a server the turn mounted (its sdk instance), through a linked in-memory pair. */
   async function connectMounted(servers: Record<string, unknown>, server: string) {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
@@ -4763,8 +4809,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(prompt).not.toContain('BRIEF-AUTHOR SKILL BODY');
     // Neither the style's package nor its brief workflow is pasted in: the agent opens them itself.
     expect(prompt).not.toContain('BRIEF METHODOLOGY');
-    // The row carries no skill to attach — only its rules: its `Wiążący skill` is `—` (2.1.121, for now).
-    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill.kind).toBe('none');
+    // The row attaches no skill body: its `Wiążący skill` only names the host skill the agent opens itself (2.1.121).
+    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill).toEqual({ kind: 'host-skill', slug: 'brief-authoring' });
   });
 
   it('[ac:ac-watek-context-type-patch-nie-dokleja] a patch thread attaches no patch skill — no skill body in the prompt, no skills handed to the adapter', async () => {
@@ -4780,20 +4826,31 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(CONTEXT_TYPE_REGISTRY.patch.bindingSkill).toEqual({ kind: 'writing-style' });
   });
 
-  it('[ac:ac-agent-watku-brief-czyta-metodologie-b] the brief agent reads the brief methodology from workflows/brief.md of the active writing style, through the mounted skill-tools', async () => {
-    const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: await styleRig({ styleActive: true }) });
-    // The prompt names the active style and routes to its brief subfile — the rules hold no methodology.
-    expect(prompt).toContain('<binding_skill slug="house-style" title="House Style">');
-    expect(interactionBody(prompt, 'brief')).toContain('`workflows/brief.md` of the active writing style');
-    // The one road to it is skill-tools (the thread has no built-ins), and it serves the subfile.
-    expect(toolsOf('skill-tools')).toEqual(['load_skill_file']);
-    const read = await callMounted(servers, 'skill-tools', 'load_skill_file', { slug: 'house-style', file: 'workflows/brief.md' });
-    expect(read.isError).toBe(false);
-    expect(JSON.stringify(read.body)).toContain('BRIEF METHODOLOGY — partition the diff by module, then narrate.');
-    // No active style: the thread runs on its domain rules alone, without error.
-    const bare = await turnFor('brief', { briefPath: 'b.md', setup: await styleRig({ styleActive: false }) });
-    expect(bare.prompt).not.toContain('<binding_skill');
-    expect(interactionBody(bare.prompt, 'brief')).toBeDefined();
+  it('[ac:ac-agent-watku-brief-czyta-metodologie-b] the brief agent reads the brief methodology from the host skill brief-authoring, named by <binding_skill> whatever the writing style, through the mounted skill-tools', async () => {
+    const { BRIEF_AUTHORING_SKILL } = await import('../services/brief-authoring-skill.js');
+    for (const styleActive of [true, false]) {
+      const rig = await briefAuthoringRig({ styleActive });
+      // The rig's style is really active where a `writing-style` row asks for it…
+      expect(rig.real.resolveForContext('patch', { writingStyle: rig.style }).bindingSkill?.slug ?? null, `style=${styleActive}`).toBe(
+        rig.style,
+      );
+      const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: rig.setup });
+      // …yet the brief turn binds the host skill brief-authoring, never the style.
+      expect(prompt, `style=${styleActive}`).toContain(`<binding_skill slug="brief-authoring" title="${BRIEF_AUTHORING_SKILL.title}">`);
+      expect(prompt, `style=${styleActive}`).not.toContain('<binding_skill slug="house-style"');
+      // The rules point at the binding skill and route to no subfile of a style.
+      const rules = interactionBody(prompt, 'brief');
+      expect(rules, `style=${styleActive}`).toContain('named by the <binding_skill> block of this turn');
+      expect(rules, `style=${styleActive}`).not.toContain('workflows/brief.md');
+      // The one road to it is skill-tools (the thread has no built-ins), and it serves the methodology.
+      expect(toolsOf('skill-tools'), `style=${styleActive}`).toEqual(['load_skill_file']);
+      const read = await callMounted(servers, 'skill-tools', 'load_skill_file', { slug: 'brief-authoring' });
+      expect(read.isError, `style=${styleActive}`).toBe(false);
+      const body = JSON.stringify(read.body);
+      expect(body).toContain('Brief authoring — the methodology of a brief');
+      expect(body).toContain('System substance enters the brief');
+      expect(body).not.toContain('BRIEF METHODOLOGY');
+    }
   });
 
   it('[ac:ac-agent-watku-patch-czyta-metodologie-p] the patch agent reads the patch methodology from workflows/patch.md of the active writing style, through the mounted skill-tools', async () => {
@@ -4809,20 +4866,25 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(interactionBody(bare.prompt, 'patch')).toBeDefined();
   });
 
-  it('[ac:ac-agent-czyta-metodologie-briefowania-z] the agent reads the briefing methodology from the subfile of the active writing style through the skill read operation — the prompt carries none of it', async () => {
-    const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: await styleRig({ styleActive: true }) });
-    // The prompt does not carry the methodology: no workflow block, no subfile text.
+  it('[ac:ac-agent-czyta-metodologie-briefowania-z] the agent reads the briefing methodology from the host skill brief-authoring through the skill read operation — the prompt carries none of it', async () => {
+    const { BRIEF_AUTHORING_SKILL } = await import('../services/brief-authoring-skill.js');
+    const rig = await briefAuthoringRig({ styleActive: true });
+    const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: rig.setup });
+    // The prompt does not carry the methodology: no workflow block, no skill body, no style subfile.
     expect(prompt).not.toContain('<writing_style_brief_workflow');
+    expect(prompt).not.toContain('Brief authoring — the methodology of a brief');
+    expect(prompt).not.toContain('System substance enters the brief');
     expect(prompt).not.toContain('BRIEF METHODOLOGY');
-    // It names the active style, whose subfile holds the methodology…
-    expect(prompt).toContain('<binding_skill slug="house-style" title="House Style">');
+    // It names the host skill that holds the methodology…
+    expect(prompt).toContain(`<binding_skill slug="brief-authoring" title="${BRIEF_AUTHORING_SKILL.title}">`);
+    expect(prompt).not.toContain('<binding_skill slug="house-style"');
     expect(prompt).toContain('load_skill_file');
     // …and the skill read operation is the road to it: no built-in can read files in this thread.
     expect((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[]).toEqual(expect.arrayContaining(['file-read', 'shell']));
     expect(toolsOf('skill-tools')).toEqual(['load_skill_file']);
-    const read = await callMounted(servers, 'skill-tools', 'load_skill_file', { slug: 'house-style', file: 'workflows/brief.md' });
+    const read = await callMounted(servers, 'skill-tools', 'load_skill_file', { slug: 'brief-authoring' });
     expect(read.isError).toBe(false);
-    expect(JSON.stringify(read.body)).toContain('BRIEF METHODOLOGY — partition the diff by module, then narrate.');
+    expect(JSON.stringify(read.body)).toContain(JSON.stringify(BRIEF_AUTHORING_SKILL.content.trimStart()).slice(1, -1));
   });
 
   it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] a brief thread has no file, shell or web built-in tools whatever agent.disableDirectFilesystemAccess says', async () => {
@@ -4846,9 +4908,16 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     for (const flag of [true, false]) {
       hoisted.agent = { disableDirectFilesystemAccess: flag };
       await turnFor('brief', { briefPath: 'b.md' });
-      const subs = (hoisted.lastExecute?.subagents ?? []) as { name: string }[];
+      const subs = (hoisted.lastExecute?.subagents ?? []) as { name: string; tools?: string[] }[];
       // The row's subagent is in the turn…
       expect(subs.map((s) => s.name), `flag=${flag}`).toContain('diff-explore');
+      // …reading the delta of the attached specification with the M64 delta tools,
+      // without the entity graph and without the code reads (2.1.121).
+      expect(subs.find((s) => s.name === 'diff-explore')!.tools, `flag=${flag}`).toEqual([
+        'mcp__code-tools__spec_project_release_diff',
+        'mcp__code-tools__spec_project_release_show',
+        'mcp__skill-tools__load_skill_file',
+      ]);
       // …and the tool that spawns it (Agent/Task, the `delegation` group) is not taken away.
       expect((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[], `flag=${flag}`).not.toContain('delegation');
     }

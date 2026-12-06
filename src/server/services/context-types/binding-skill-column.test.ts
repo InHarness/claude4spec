@@ -31,8 +31,12 @@ describe('the `Wiążący skill` column of the context-type registry (L15 6jkqb2
     expect(CONTEXT_TYPE_REGISTRY.patch.bindingSkill).toEqual({ kind: 'writing-style' });
   });
 
-  it('[section:m21ctxreg] [section:m62ctxreg] [section:pj3hrslu] brief (for now), code_reader and brief_implementation declare `—` with a reason', () => {
-    for (const value of ['brief', 'code_reader', 'brief_implementation'] as const) {
+  it('[section:m21ctxreg] [section:r3fozhs4] brief takes the host skill brief-authoring', () => {
+    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill).toEqual({ kind: 'host-skill', slug: 'brief-authoring' });
+  });
+
+  it('[section:m62ctxreg] [section:pj3hrslu] code_reader and brief_implementation declare `—` with a reason', () => {
+    for (const value of ['code_reader', 'brief_implementation'] as const) {
       const decl = CONTEXT_TYPE_REGISTRY[value].bindingSkill;
       expect(decl.kind, value).toBe('none');
       expect(decl.kind === 'none' && decl.reason.trim().length > 0, value).toBe(true);

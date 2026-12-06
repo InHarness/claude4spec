@@ -35,10 +35,12 @@ describe('INTERACTION_RULES', () => {
     expect(rules).toContain('Describe the SYSTEM, not the spec edits');
   });
 
-  it('brief: states the narrow toolset and the single allowed plugin MCP', () => {
+  it('brief: states the code-reading toolset, the release delta and diff-explore, without release-tools', () => {
     const rules = INTERACTION_RULES.brief;
-    expect(rules).toContain('release-tools');
+    expect(rules).toContain('`code-tools`');
+    expect(rules).toContain('`spec_project_release_diff`');
     expect(rules).toContain('diff-explore');
+    expect(rules).not.toContain('release-tools');
   });
 
   /**
@@ -65,24 +67,30 @@ describe('INTERACTION_RULES', () => {
    * `agent.disableDirectFilesystemAccess`, so the rules may state the absence
    * outright — it can no longer contradict `<builtin>`. 2.1.95 (M21 `m21bauth`): the
    * absence is of the file, shell and web groups; delegation is kept for diff-explore.
+   * 2.1.121: the text is the template verbatim, which states the absence regardless
+   * of the project's file-access setting instead of pointing at `<builtin>`.
    */
-  it('[section:m21bauth] brief: states that no file, shell or web built-ins are held and delegation is kept, pointing at <builtin>', () => {
+  it('[section:m21bauth] brief: states that no file, shell or web built-ins are held, whatever the file-access setting, and delegation is kept', () => {
     const rules = INTERACTION_RULES.brief;
-    expect(rules).toContain('<builtin>');
+    expect(rules).toContain('whatever the project\'s "Block direct file access" setting says');
     expect(rules).toContain('holds no file, shell or web built-in tools');
     expect(rules).toContain('The one built-in it keeps is delegation');
     expect(rules).not.toContain('holds no built-in tools at all');
-    expect(rules).toContain('write-denied at the sandbox level');
+    expect(rules).toContain('You do NOT write code or files');
   });
 
   /**
-   * 2.1.88 (M21 `m21bauth`, M23 `m23pctx1`) — the posture is described from the
-   * rows: brief takes release-tools as its one pool server and has no file server,
-   * so no path leads out of the brief; patch takes no built-in group away.
+   * 2.1.121 (M21 `m21bauth`, M62, M23 `m23pctx1`) — the posture is described from the
+   * rows: brief works in a Codebase project, reads code through `code-tools` and the
+   * attached specification only as a release delta; `release-tools` is no longer
+   * mounted. Patch takes no built-in group away.
    */
-  it('[section:m21bauth] [section:m23pctx1] brief names release-tools as its one pool server and no file server; patch leaves built-ins to the project setting', () => {
-    expect(INTERACTION_RULES.brief).toContain("Of the pool's MCP servers, only `release-tools` is mounted");
-    expect(INTERACTION_RULES.brief).toContain('No server of this thread reads or writes files');
+  it('[section:m21bauth] [section:m23pctx1] brief reads code through code-tools and the spec only as a release delta, without release-tools; patch leaves built-ins to the project setting', () => {
+    expect(INTERACTION_RULES.brief).toContain('You work in a CODE project');
+    expect(INTERACTION_RULES.brief).toContain('code-reading tools of `code-tools`');
+    expect(INTERACTION_RULES.brief).toContain('You never read the CURRENT state of a specification');
+    expect(INTERACTION_RULES.brief).not.toContain("only `release-tools` is mounted");
+    expect(INTERACTION_RULES.brief).toContain('DO NOT embed specification entities');
     expect(INTERACTION_RULES.patch).toContain("Your built-in tools are whatever the project's file-access setting leaves you");
     expect(INTERACTION_RULES.patch).toContain('spec-skill-tools');
     expect(INTERACTION_RULES.patch).not.toContain('FULL chat toolset');
@@ -135,8 +143,10 @@ describe('INTERACTION_RULES', () => {
     }
   });
 
-  it('leaves methodology to the writing style, and says where it lives', () => {
-    expect(INTERACTION_RULES.brief).toContain('workflows/brief.md');
+  it('points the brief methodology at <binding_skill> and leaves patch methodology to the writing style', () => {
+    expect(INTERACTION_RULES.brief).toContain('<binding_skill>');
+    expect(INTERACTION_RULES.brief).not.toContain('workflows/brief.md');
+    expect(INTERACTION_RULES.brief).not.toContain('active writing style');
     expect(INTERACTION_RULES.patch).toContain('workflows/patch.md');
   });
 });

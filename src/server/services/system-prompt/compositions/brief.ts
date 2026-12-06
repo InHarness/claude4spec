@@ -2,9 +2,12 @@ import type { CompositionEntry } from '../types.js';
 
 /**
  * M21 × M44 — the brief context type's OWN composition (`promptComposition:
- * { own: BRIEF_COMPOSITION }`). A separate sequence of ten positions, not the
+ * { own: BRIEF_COMPOSITION }`). A separate sequence of eleven positions, not the
  * default with cuts: a brief thread edits ONE artifact through brief-tools, holds
- * no plan or entity tools, and mounts release-tools read-only.
+ * no plan or entity tools, and reads the code and the released deltas of the
+ * declared specifications. 2.1.121 (M48 `dkw9n1cn`): the turn runs in a code
+ * project, so the sequence opens like the `code_reader` frame — the project
+ * type's description right behind the project identity.
  *
  * What it deliberately does not carry, and why:
  *
@@ -37,6 +40,10 @@ export const BRIEF_COMPOSITION: readonly CompositionEntry[] = [
   // composition uses, without `roots`: a brief thread has no page tools to pass
   // a root identifier to.
   { block: 'project', options: { roots: false } },
+  // 2.1.121 (M48 `dkw9n1cn`): the same block as in the `code_reader` composition,
+  // right behind the identity — the agent learns what this project is before the
+  // inventory names the operations that read it.
+  { block: 'project_type' },
   // Derived from the mount, like the default composition's — and its `<builtin>`
   // line stays truthful about what this thread actually has.
   { block: 'tooling' },

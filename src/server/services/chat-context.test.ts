@@ -642,19 +642,40 @@ const rogue: PluginSubagentContribution = {
 };
 
 describe('subagentsFor (0.1.67)', () => {
-  it('brief → diff-explore: release-tools + load_skill_file, no entity graph, no built-ins (2.1.5)', () => {
+  it('[ac:ac-subagent-diff-explore-nie-dostaje-nar] [ac:ac-watek-brief-moze-powolac-subagenta-di] brief → diff-explore: ONLY the M64 delta tools + load_skill_file — no entity graph, no code reads, no release-tools (2.1.121)', () => {
     const subs = subagentsFor('brief', entityHost, true);
     expect(subs.map((s) => s.name)).toEqual(['diff-explore']);
     const tools = subs[0].tools ?? [];
-    // `Read` is no longer part of the contract, whatever the posture.
     expect(tools).toEqual([
-      'mcp__release-tools__release_show',
-      'mcp__release-tools__release_diff',
-      'mcp__release-tools__release_list',
+      'mcp__code-tools__spec_project_release_diff',
+      'mcp__code-tools__spec_project_release_show',
       'mcp__skill-tools__load_skill_file',
     ]);
-    expect(tools.some((t) => t.includes('get_') || t.includes('find_references'))).toBe(false);
+    // No entity graph, and none of the code reads `code-tools` also carries.
+    expect(tools.some((t) => t.includes('get_') || t.includes('find_references') || t.includes('list_'))).toBe(false);
+    for (const codeRead of ['get_code_file', 'search_code', 'list_code_tree', 'get_code_blame', 'get_code_diff', 'get_spec_project_scope']) {
+      expect(tools.some((t) => t.endsWith(`__${codeRead}`)), codeRead).toBe(false);
+    }
+    expect(tools.some((t) => t.startsWith('mcp__release-tools__'))).toBe(false);
     expect(subs[0].model).toBe('sonnet');
+  });
+
+  it('[ac:ac-subagent-diff-explore-ma-read-bez-ogr] diff-explore holds no Read, Grep or Glob, whatever disableDirectFilesystemAccess says', () => {
+    for (const builtinsEnabled of [true, false]) {
+      const tools = subagentsFor('brief', entityHost, builtinsEnabled)[0]!.tools ?? [];
+      for (const builtin of ['Read', 'Grep', 'Glob']) expect(tools, `${builtinsEnabled}`).not.toContain(builtin);
+    }
+  });
+
+  it('[ac:ac-subagent-diff-explore-ma-read-only-re] diff-explore cuts slices only with the delta tool\'s window parameters and has no disk fallback', () => {
+    const prompt = subagentsFor('brief', entityHost)[0]!.prompt;
+    expect(prompt).toContain('spec_project_release_diff');
+    expect(prompt).toContain('`limit`/`offset`');
+    expect(prompt).toContain('`sectionOffset` / `sectionLimit`');
+    expect(prompt).toContain('`roots`');
+    expect(prompt).toContain('Nothing gets dumped to disk');
+    expect(prompt).not.toContain('release_list');
+    expect(prompt).not.toMatch(/\brelease_diff\b/);
   });
 
   it('chat/patch → spec-explore: read-only entity graph + reference reads', () => {
@@ -836,6 +857,7 @@ describe('subagentsFor (0.1.67)', () => {
     expect(subagentsFor('brief', entityHost, false)[0].prompt).toBe(diffOn);
     expect(diffOn).not.toContain('LAST RESORT');
     expect(diffOn).toContain('no filesystem');
+    expect(diffOn).toContain('no code reads');
     expect(diffOn).toContain('There is no third level');
   });
 
@@ -1835,7 +1857,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     const out = build({ contextType: 'brief', brief });
     const block = out.slice(out.indexOf('<current_brief '), out.indexOf('</current_brief>') + '</current_brief>'.length);
     expect(block).toBe(
-      '<current_brief path="0-1-0-to-0-2-0.md" spec="spec-a" from_release="0.1.0" to_release="0.2.0" roots="adr">\n' +
+      '<current_brief path="0-1-0-to-0-2-0.md" origin_spec="spec-a" origin_from="0.1.0" origin_to="0.2.0" roots="adr">\n' +
         "The brief's content is NOT in this prompt — read it with get_brief.\n" +
         '</current_brief>',
     );
@@ -1867,7 +1889,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     const pending = build({ contextType: 'brief', brief: briefWith(false) });
     const absent = build({ contextType: 'brief', brief: briefWith(undefined) });
     // The pinned brief is in the prompt (its identity block) …
-    expect(done).toContain('<current_brief path="0-1-0-to-0-2-0.md" spec="spec-a" from_release="0.1.0" to_release="0.2.0">');
+    expect(done).toContain('<current_brief path="0-1-0-to-0-2-0.md" origin_spec="spec-a" origin_from="0.1.0" origin_to="0.2.0">');
     // … but not its flag: no attribute, no `implemented: <value>` line, and the flag's value changes nothing.
     for (const out of [done, pending, absent]) {
       expect(out).not.toMatch(/implemented\s*[=:]\s*"?(true|false)/);
@@ -2004,10 +2026,11 @@ describe('prompt composition is declared by the context type (0.2.97)', () => {
     }
   });
 
-  it('the brief composition is the ten positions of its own sequence', () => {
+  it('the brief composition is the eleven positions of its own sequence (2.1.121, M48 dkw9n1cn)', () => {
     expect(BRIEF_COMPOSITION.map((e) => e.block)).toEqual([
       'interaction_context',
       'project',
+      'project_type',
       'tooling',
       'brief_tools_usage',
       'conversational_language',

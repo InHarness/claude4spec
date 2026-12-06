@@ -146,6 +146,7 @@ import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/work
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
+import { registerBriefAuthoringSkill } from '../services/brief-authoring-skill.js';
 import { registerBriefImplementationSpec } from '../implementations/brief-spec.js';
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
 import { createPatch as createPatchOperation } from '../services/patch-write.js';
@@ -693,6 +694,10 @@ async function buildInner(
   // `brief-implementation` package — registered by M65, so only where M65 is
   // mounted (`code-write`); pushed once, at the context's start.
   if (moduleMounted(capabilities, 'M65')) registerBriefImplementationSkill(skillRegistry);
+  // 2.1.121 (M21 `r3fozhs4`, M37 `fgehgc8h`): the `brief-authoring` package — the
+  // one brief methodology, the binding skill of the `brief` row — registered by
+  // M21, so only where M21 exists (capability `briefs`); it joins the same `host` source.
+  if (capabilities.has(BRIEFS)) registerBriefAuthoringSkill(skillRegistry);
 
   // 2.1.77 (M13 L19 `pmm7cm4c`, M31 m31ctx001): without the capability
   // `entities` the set of active types is EMPTY without reading the key — no
@@ -2136,8 +2141,9 @@ async function buildInner(
     skillsRootHasFiles: () => projectRootedSkills?.hasAnyFile() ?? false,
     hasEntities,
     hasBriefs,
-    // 2.1.89 (M46 `tu1lzvra`): the set the turn's mount conditions read —
-    // `transagent-tools` and its dispatcher exist only with `pages`.
+    // 2.1.89: the set the turn's mount conditions read. 2.1.121 (M46 `tu1lzvra`
+    // removed): `transagent-tools` needs no capability; it reads `pages` only for
+    // its lists of patches and plans (`qq84x14h`).
     capabilities,
     // 2.1.77 (M48 `7yqp77g8`, M57 `7ngvgv5z`): `<project type>` and `<project_type>`.
     projectType: projectTypeResolved.entry.slug,

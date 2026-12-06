@@ -15,7 +15,8 @@
  *
  * Per-request instance (like `plan-tools` / `brief-tools`): `parentThreadId` and
  * the `dispatcher` are captured from the parent turn. Mounted ONLY for a value
- * whose registry row names `transagent-tools` in its `Serwery` (today `chat`)
+ * whose registry row names `transagent-tools` in its `Serwery` (`chat` and,
+ * 2.1.121 M62 `m62ctxreg`, `code_reader`, which orders a brief banka)
  * and only with `parent_thread_id IS NULL` — never inside a child banka
  * (recursion depth 1). 2.1.88 (M46 `exchr4q9`): that second condition stands at
  * this server (`transagentToolsMountCondition` below), not in the row.
@@ -80,13 +81,19 @@ export interface TransagentToolsContext {
   /** The project `list_patches` / `list_briefs` / `list_plans` answer for — the response-size ring's key. */
   projectId?: string | null;
   /**
-   * 2.1.77 (M46 `qq84x14h`, the one capability read left there in 2.1.88: the
-   * server's composition) — the project has the capability `briefs`. Without it
-   * the server carries `runTransagent` and `list_plans` only: `list_patches` and
-   * `list_briefs` belong to M23/M21, modules such a project does not have — even
-   * when a rig hands the services in. Absent = yes.
+   * 2.1.121 (M46 `qq84x14h`, the one capability read left there: the server's
+   * composition) — the project has the capability `briefs`. Without it the
+   * server carries no `list_briefs` — even when a rig hands the service in.
+   * Absent = yes.
    */
   hasBriefs?: boolean;
+  /**
+   * 2.1.121 (M46 `qq84x14h`) — the project has the capability `pages`. Without it
+   * the server carries neither `list_patches` nor `list_plans`: the `patch` and
+   * `chat` branches of the dispatcher do not exist in such a project (Codebase).
+   * Absent = yes.
+   */
+  hasPages?: boolean;
 }
 
 /** Tool names this server can carry, in registration order. */
@@ -96,7 +103,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
   const runTransagent = mcpTool(
     'runTransagent',
     [
-      'Delegate a unit of work to a hidden CHILD thread ("banka") of THIS specification.',
+      'Delegate a unit of work to a hidden CHILD thread ("banka") of THIS project.',
       'The child runs a full turn in the chosen `contextType` (brief | chat | patch), may produce',
       'side-effecting artifacts, streams live into your panel, and returns ONLY a concise `summary`',
       'to your context — its full transcript stays hidden, keeping your context budget small.',
@@ -125,7 +132,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '    brief window), plan mode and locked session config come from the referenced banka.',
       'Only one banka is in flight at a time, because the call blocks until the child finishes;',
       'further calls in the same turn are allowed once the previous one has returned. A series —',
-      'for example every unapplied patch of one brief — is that loop on your side, not a separate',
+      'for example every unapplied patch of one release — is that loop on your side, not a separate',
       'tool: fix the queue once with a list tool (list_patches / list_plans, paged to',
       '`hasMore: false`), make one call per item, each with the artifact address in `payload`',
       '(patchPath / planPath), and re-list after each return to report what was done — the call',
@@ -149,7 +156,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       '    no existing plan (or is not a string), a `threadId` of a top-level thread or of a workflow',
       '    sub-thread (not a banka), or',
       "    a contextType that differs from the banka's, or a contextType this project's context type",
-      '    registry does not have (e.g. brief / patch in a project without briefs), a `model` outside',
+      '    registry does not have (brief without briefs; chat / patch without pages), a `model` outside',
       "    the server's selectable list, or `effort: 'off'` for an adaptive-only model — refused before",
       '    anything is created.',
       '  - STREAM_IN_PROGRESS — a turn is already resuming that banka\'s session; the call is not',
@@ -236,10 +243,14 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
   );
 
   const tools: McpToolDefinition[] = [runTransagent];
+  // 2.1.121 (M46 `qq84x14h`): `runTransagent` is always there when the server is
+  // mounted; each list follows the capability of its dispatcher branch —
+  // patches and plans `pages`, briefs `briefs`.
   const hasBriefs = ctx.hasBriefs !== false;
-  if (hasBriefs && ctx.patches) tools.push(buildListPatchesTool(ctx.patches, ctx.projectId ?? null));
+  const hasPages = ctx.hasPages !== false;
+  if (hasPages && ctx.patches) tools.push(buildListPatchesTool(ctx.patches, ctx.projectId ?? null));
   if (hasBriefs && ctx.briefs) tools.push(buildListBriefsTool(ctx.briefs, ctx.projectId ?? null));
-  if (ctx.plans) tools.push(buildListPlansTool(ctx.plans, ctx.projectId ?? null));
+  if (hasPages && ctx.plans) tools.push(buildListPlansTool(ctx.plans, ctx.projectId ?? null));
 
   return createMcpServer({
     name: 'transagent-tools',
@@ -515,8 +526,9 @@ export function transagentToolsMountCondition(turn: {
   parentThreadId: string | null;
   capabilities?: ReadonlySet<string>;
 }): boolean {
-  // 2.1.89 (M46 `tu1lzvra`): M46 exists only with `pages` — without it no turn
-  // mounts its server (and so no dispatcher is built), whatever the row says.
+  // 2.1.121 (M46 `tu1lzvra` removed, `qq84x14h`): M46 requires no capability, so
+  // the condition reads none — `moduleMounted` stays the gate should a
+  // requirement ever return.
   if (turn.capabilities && !moduleMounted(turn.capabilities, 'M46')) return false;
   return turn.parentThreadId == null;
 }

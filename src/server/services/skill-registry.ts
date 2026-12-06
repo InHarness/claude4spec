@@ -387,6 +387,24 @@ export class SkillRegistry {
     this.lastScanAt = 0;
   }
 
+  /**
+   * 2.1.121 (M37 `zscui1qz`, `fgehgc8h`) — push host packages into the one `host`
+   * registration: the first call registers it, a later one (another module that
+   * brings a host package) adds to it, and the next query sees the addition.
+   */
+  registerHostPackages(packages: readonly HostSkillPackage[]): HostSkillSource {
+    const existing = this.sources.find((s) => s.name === 'host');
+    if (existing instanceof HostSkillSource) {
+      existing.add(packages);
+      this.lastScanAt = 0;
+      return existing;
+    }
+    if (existing) throw new Error('SkillRegistry: a source named "host" is registered and is not the host package source');
+    const source = new HostSkillSource(packages);
+    this.registerSource(source);
+    return source;
+  }
+
   /** Drop a registration; its entries leave the registry from the next query. */
   unregisterSource(name: string): void {
     this.sources = this.sources.filter((s) => s.name !== name);
@@ -810,18 +828,32 @@ export class HostSkillSource implements SkillSourceRegistration {
   private readonly bodies = new Map<string, SkillFileRead>();
 
   constructor(packages: readonly HostSkillPackage[]) {
-    this.meta = packages.map((p) => ({
-      slug: p.slug,
-      title: p.title,
-      description: p.description,
-      version: p.version,
-      language: p.language,
-      scope: 'contextual' as const,
-      source: 'host' as const,
-      contextTypes: [...p.contextTypes],
-      path: '',
-    }));
-    for (const p of packages) this.bodies.set(p.slug, { content: p.content.trimStart(), files: toPackageFiles({ ...p.files }) });
+    this.meta = [];
+    this.add(packages);
+  }
+
+  /**
+   * 2.1.121 (M37 `fgehgc8h`) — one `host` registration serves every module that
+   * brings a host package (M65 `brief-implementation`, M21 `brief-authoring`):
+   * a later module adds its packages here instead of registering a second
+   * source of the same name. A slug already held is refused.
+   */
+  add(packages: readonly HostSkillPackage[]): void {
+    for (const p of packages) {
+      if (this.bodies.has(p.slug)) throw new Error(`HostSkillSource: host package "${p.slug}" is already registered`);
+      this.meta.push({
+        slug: p.slug,
+        title: p.title,
+        description: p.description,
+        version: p.version,
+        language: p.language,
+        scope: 'contextual' as const,
+        source: 'host' as const,
+        contextTypes: [...p.contextTypes],
+        path: '',
+      });
+      this.bodies.set(p.slug, { content: p.content.trimStart(), files: toPackageFiles({ ...p.files }) });
+    }
   }
 
   list(): SkillSourceScan {
