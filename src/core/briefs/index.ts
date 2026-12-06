@@ -1,5 +1,9 @@
-export { compareBriefsByReleaseAxis, compareNumericSegments } from './release-axis.js';
-export type { ReleaseAxisItem } from './release-axis.js';
+export { compareBriefsByGeneratedAt, compareNumericSegments } from './order.js';
+export type { BriefOrderItem } from './order.js';
+export { briefFileBase, slugifyBriefSegment } from './file-name.js';
+export type { BriefFileNameOrigin } from './file-name.js';
+export { readBriefOrigin } from './origin.js';
+export type { BriefOriginShape, BriefOriginRead } from './origin.js';
 export { readBriefFs, assertSafeRelPath, assertBriefExists } from './read-brief.js';
 export { writePatchFs } from './create-patch.js';
 export type {

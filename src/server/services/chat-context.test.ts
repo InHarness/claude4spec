@@ -1827,7 +1827,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
   it('[ac:ac-snapshot-artefaktu-w-prompcie-niesie] carries the brief\'s address and frontmatter, neither its content nor its hash', () => {
     const brief = {
       path: '0-1-0-to-0-2-0.md',
-      frontmatter: { type: 'brief', from_release: '0.1.0', to_release: null, implemented: false, roots: ['adr'] },
+      frontmatter: { type: 'brief', origin: { spec: 'spec-a', from: '0.1.0', to: '0.2.0', roots: ['adr'] }, implemented: false },
       body: 'unique-brief-body',
       content: '---\ntype: brief\n---\nunique-brief-body',
       hash: 'brief-hash-123',
@@ -1835,7 +1835,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     const out = build({ contextType: 'brief', brief });
     const block = out.slice(out.indexOf('<current_brief '), out.indexOf('</current_brief>') + '</current_brief>'.length);
     expect(block).toBe(
-      '<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="adr">\n' +
+      '<current_brief path="0-1-0-to-0-2-0.md" spec="spec-a" from_release="0.1.0" to_release="0.2.0" roots="adr">\n' +
         "The brief's content is NOT in this prompt — read it with get_brief.\n" +
         '</current_brief>',
     );
@@ -1856,8 +1856,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
         path: '0-1-0-to-0-2-0.md',
         frontmatter: {
           type: 'brief',
-          from_release: '0.1.0',
-          to_release: '0.2.0',
+          origin: { spec: 'spec-a', from: '0.1.0', to: '0.2.0' },
           ...(implemented === undefined ? {} : { implemented }),
         },
         body: 'body',
@@ -1868,7 +1867,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
     const pending = build({ contextType: 'brief', brief: briefWith(false) });
     const absent = build({ contextType: 'brief', brief: briefWith(undefined) });
     // The pinned brief is in the prompt (its identity block) …
-    expect(done).toContain('<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="0.2.0">');
+    expect(done).toContain('<current_brief path="0-1-0-to-0-2-0.md" spec="spec-a" from_release="0.1.0" to_release="0.2.0">');
     // … but not its flag: no attribute, no `implemented: <value>` line, and the flag's value changes nothing.
     for (const out of [done, pending, absent]) {
       expect(out).not.toMatch(/implemented\s*[=:]\s*"?(true|false)/);

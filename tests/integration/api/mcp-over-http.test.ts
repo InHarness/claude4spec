@@ -142,26 +142,25 @@ describe('MCP over HTTP', () => {
       expect(bad.isError).toBe(true);
       const badText = (bad.content as Array<{ text: string }>)[0]!.text;
       expect(badText).toContain('INVALID_ARGUMENT');
-      expect(badText).toContain('chat, brief, patch, ask');
+      // 2.1.121: a Specification project's registry is `chat`, `patch`, `ask` — `brief` moved to Codebase.
+      expect(badText).toContain('chat, patch, ask');
 
       const missing = await client.callTool({ name: 'load_skill_file', arguments: { slug: 'nope' } });
       expect(missing.isError).toBe(true);
       expect((missing.content as Array<{ text: string }>)[0]!.text).toContain('SKILL_NOT_FOUND');
     });
 
-    it('[ac:ac-polaczenie-w-profilu-brief-widzi-w-to] [0.2.99] a `brief` connection sees both skill registry operations', async () => {
-      const client = await connect('?profile=brief');
-      const names = (await client.listTools()).tools.map((t) => t.name);
-      expect(names).toContain('list_skills');
-      expect(names).toContain('load_skill_file');
-    });
-
-    it('narrows `brief` to release-tools plus reads, per the Serwery column of the brief row', async () => {
-      const client = await connect('?profile=brief');
-      const names = (await client.listTools()).tools.map((t) => t.name);
-      expect(names).toContain('get_brief');
-      expect(names).toContain('overview');
-      expect(names).not.toContain('create_entities');
+    it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] refuses a `brief` connection at set-up, before any catalog (2.1.121)', async () => {
+      const res = await fetch(`${baseUrl}?profile=brief`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+      });
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: { data: { code: string }; message: string } };
+      expect(body.error.data.code).toBe('VALIDATION');
+      expect(body.error.message).toContain('brief');
+      expect(res.headers.get('mcp-session-id')).toBeNull();
     });
 
     it('rejects an unknown profile instead of silently downgrading to chat', async () => {
@@ -189,20 +188,18 @@ describe('MCP over HTTP', () => {
     });
   });
 
-  describe('the brief profile has no ambient brief', () => {
-    // 0.2.40 — the field is `path`, renamed from `brief` to match the catalog
-    // row and every other channel. It stays REQUIRED, which is the property
-    // this test is actually about.
-    it('makes `path` a required argument rather than defaulting to a brief', async () => {
-      const client = await connect('?profile=brief');
-      const tool = (await client.listTools()).tools.find((t) => t.name === 'update_brief')!;
-      expect(tool.inputSchema.required).toContain('path');
-
-      // The failure names the missing field. A fallback to "the" brief would
-      // have written to a file the caller never named.
-      const failed = await client.callTool({ name: 'update_brief', arguments: { action: 'append', content: 'x' } });
+  describe('no brief tool on the external surface (2.1.121)', () => {
+    // The threadless `brief-tools-*-explicit` mount is gone with the `brief`
+    // profile: no profile of the channel carries a brief operation.
+    it('lists no brief tool on `chat` and answers a call by name as an unknown tool', async () => {
+      const client = await connect();
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const gone of ['get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version']) {
+        expect(names, gone).not.toContain(gone);
+      }
+      const failed = await client.callTool({ name: 'update_brief', arguments: { path: 'x.md', action: 'append', content: 'x' } });
       expect(failed.isError).toBe(true);
-      expect(JSON.stringify(failed.content)).toContain('path');
+      expect(JSON.stringify(failed.content)).toMatch(/not found|unknown/i);
     });
   });
 

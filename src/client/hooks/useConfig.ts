@@ -45,8 +45,9 @@ export function useConfig() {
 
 /**
  * 2.1.77 (M21 `dcagtfpe`, M23 `iifnvhtu`) — the project has the capability
- * `briefs` (brief list/detail, patch detail, "Generate brief from this
- * release"). `capabilities` absent = present (`hasBriefsCapability`).
+ * `briefs` (brief list/detail with its "Generate brief" window, patch detail)
+ * — 2.1.121: a codebase project. `capabilities` absent = present
+ * (`hasBriefsCapability`).
  */
 export function useHasBriefs(): boolean {
   const { data: config } = useConfig();

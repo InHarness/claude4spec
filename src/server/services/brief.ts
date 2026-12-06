@@ -1,7 +1,7 @@
 /**
  * M21 BriefService — thin wrapper over the `MarkdownFileStore` primitive
  * of the system root `briefs` (no `PagesService` facade). Briefs are markdown files with mandatory YAML
- * frontmatter (`type: brief`, `from_release`, `to_release`, ...). The file
+ * frontmatter (`type: brief`, optional `origin`, `generated_at`, `implemented`). The file
  * itself is the source of truth (consumed both by humans in UI and by coding
  * agents in terminal). DB participation is limited to:
  *   - `chat_thread.brief_path` (M05) for editorial threads
@@ -10,15 +10,19 @@
  * Design notes:
  *   - **Zero new tables**. Listing comes from PagesFrontmatterIndexer.
  *   - **Optimistic concurrency** by sha256 hash of full content (frontmatter+body).
- *   - **Immutable frontmatter** keys protected: type/from_release/to_release/
- *     roots/generated_at. Mutation attempt → DomainError.
+ *   - **Immutable frontmatter** keys protected: type/origin/generated_at
+ *     (2.1.121, M21 `4xwwuy3k`). Mutation attempt → DomainError.
+ *   - 2.1.121: the `briefs` root lives in a Codebase project (capability
+ *     `briefs`, M61). A brief's `origin` names a window of RELEASED releases of
+ *     an attached specification; this service no longer reads the project's own
+ *     releases — neither for the window nor for the list order.
  */
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parseSections } from '../../shared/section-parser.js';
 import matter from 'gray-matter';
-import type { Brief, BriefChangedBy, BriefFrontmatter } from '../../shared/entities.js';
+import type { Brief, BriefChangedBy, BriefCreateOrigin, BriefFrontmatter, BriefOrigin } from '../../shared/entities.js';
 import { BRIEF_IMMUTABLE_FRONTMATTER_KEYS } from '../../shared/entities.js';
 import type { MarkdownFileStore } from './markdown-file-store.js';
 import { hashContent } from './artifact-content.js';
@@ -34,7 +38,9 @@ import type { PagesFrontmatterIndexer } from './pages-frontmatter-indexer.js';
 import { DomainError } from './tags.js';
 import { readArtifactWindow, windowBody, type ArtifactRange, type ArtifactReadChannel } from './artifact-read.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
-import { compareBriefsByReleaseAxis } from '../../core/briefs/release-axis.js';
+import { compareBriefsByGeneratedAt } from '../../core/briefs/order.js';
+import { briefFileBase } from '../../core/briefs/file-name.js';
+import { readBriefOrigin } from '../../core/briefs/origin.js';
 import { KeyedQueue } from '../fs/keyed-queue.js';
 
 export interface BriefServiceDeps {
@@ -61,19 +67,30 @@ export interface BriefServiceDeps {
   briefsSerializer: FileSerializer;
   pageVersions: FileVersionService;
   chatService: ChatService;
-  releaseService: ReleaseService;
+  /**
+   * 2.1.121 — no longer read. The window of a brief names releases of an
+   * attached specification, not of this project, and the list is ordered by
+   * `generated_at`, not by the release axis.
+   */
+  releaseService?: ReleaseService;
+  /**
+   * 2.1.121 (M21 `m21srvct`) — validates an `origin` against the attached
+   * specification before the file is allocated (declared and ready, both ends
+   * released, `from` not later than `to`). Absent: only the shape is checked.
+   */
+  originValidator?: (origin: BriefOrigin) => Promise<void> | void;
   frontmatterIndexer: PagesFrontmatterIndexer;
   ws: WsEmitter;
 }
 
 export interface BriefCreateOpts {
   /**
-   * Start of the window. `null` = window open at the start (frontmatter keeps
-   * `from_release: null`, no `fromRelease` validation). Omitted = latest release.
+   * 2.1.121 (M21 `evyvs198`) — the origin of the brief, written verbatim to
+   * the immutable `origin` frontmatter as `{ spec, from, to, roots? }`.
+   * Omitted = a brief from a conversation: no `origin` key, no window to
+   * validate, the file named `brief-{date}`.
    */
-  fromReleaseName?: string | null;
-  /** End of the window. `null` / omitted = window open to the current state. */
-  toReleaseName?: string | null;
+  origin?: BriefCreateOrigin;
   /**
    * The brief's full body, written VERBATIM under the generated frontmatter.
    *
@@ -82,19 +99,12 @@ export interface BriefCreateOpts {
    * of the public create contract: a caller who has already read the code and
    * the specification writes the brief itself and no agent turn is run at all.
    *
-   * It is ORTHOGONAL to the window — either end may still be open. Absent ⇒ the
-   * generated stub body, whose text a `context_type='brief'` turn fills in
-   * later. Empty after trim ⇒ `VALIDATION`, raised before the file is allocated.
+   * It is ORTHOGONAL to the origin. Absent ⇒ the generated stub body, whose
+   * text a `context_type='brief'` turn fills in later. Empty after trim ⇒
+   * `VALIDATION`, raised before the file is allocated.
    */
   content?: string;
   suffix?: string;
-  /**
-   * 0.1.96: brief scope — `pages` root ids this brief covers. Written verbatim
-   * to immutable `roots` frontmatter and added as a slug segment. Omitted or empty
-   * ⇒ whole-release scope (all `pages` roots) — no `roots` frontmatter key and
-   * no slug segment.
-   */
-  roots?: string[];
 }
 
 /** 0.1.69: extended createThreadForBrief signature — supports child banki. */
@@ -151,10 +161,8 @@ export interface BriefListOpts {
 export interface BriefListItem {
   path: string;
   title: string | null;
-  /** `null` = window open at the start. */
-  fromRelease: string | null;
-  /** `null` = window open to the current state (no target release). */
-  toRelease: string | null;
+  /** 2.1.121 — `null` = a brief from a conversation. */
+  origin: BriefOrigin | null;
   implemented: boolean;
   generatedAt: string;
   lastModifiedAt: string | null;
@@ -329,36 +337,44 @@ export class BriefService {
   }
 
   /**
-   * The list comes back on the RELEASE AXIS (`core/briefs/release-axis.ts`):
-   * newest cycle on top, a brief open to the current state directly above the
-   * briefs of the release it starts from, unknown releases in the tail.
+   * 2.1.121 (M21 `0kz2u8g7`) — the list comes back by `generated_at`
+   * descending, an equal `generated_at` settled by `path` descending in numeric
+   * segments (`core/briefs/order.ts`). The origin takes no part in the key: a
+   * brief from a window and a brief from a conversation stand in one order.
    *
    * The order is part of the operation, not a presentation choice, which is why
    * it lives here rather than in a caller: `/briefs`, `GET /api/artifacts/brief`
    * and `c4s list-briefs` (which pages `--limit`/`--offset` over whatever it is
    * handed) must see one order. The comparator is a pairwise total order that
-   * reads nothing but the two rows and the release ranks, so the `implemented`
-   * filter only removes rows and never reorders the rest — which is why the
-   * filter may (and does) run first, before a filtered-out row pays for its
-   * version lookup, content hash and thread count.
+   * reads nothing but the two rows, so the `implemented` filter only removes
+   * rows and never reorders the rest — which is why the filter may (and does)
+   * run first, before a filtered-out row pays for its version lookup, content
+   * hash and thread count.
+   *
+   * A file whose `origin` is malformed (no `to`, no `spec`, wrong types) is left
+   * out of the list with a warning; a file without `origin` is a brief from a
+   * conversation and is listed.
    */
   listBriefs(opts: BriefListOpts = {}): BriefListItem[] {
     const records = this.deps.frontmatterIndexer.findByFrontmatterType('brief', { rootId: this.rootId });
     const out: BriefListItem[] = [];
     for (const rec of records) {
       const fm = rec.frontmatter as BriefFrontmatter;
+      const origin = readBriefOrigin(fm);
+      if (origin.kind === 'malformed') {
+        console.warn(`[briefs] malformed brief frontmatter in '${rec.path}': ${origin.reason} — left out of the list`);
+        continue;
+      }
       const implemented = fm.implemented === true;
       if (opts.implemented !== undefined && opts.implemented !== implemented) continue;
       const lastVersion = this.deps.pageVersions.getLatestForPath(rec.path, undefined, this.rootId);
       out.push({
         path: rec.path,
         title: typeof fm.title === 'string' ? (fm.title as string) : null,
-        fromRelease: typeof fm.from_release === 'string' ? fm.from_release : null,
-        // A window open to the current state carries `to_release: null` → toRelease stays null.
-        toRelease: typeof fm.to_release === 'string' ? fm.to_release : null,
+        origin: origin.kind === 'origin' ? origin.origin : null,
         implemented,
         // An unquoted YAML timestamp parses to a Date; `String(date)` would give
-        // "Thu Oct 01 …", which the release axis's tie-break compares as text.
+        // "Thu Oct 01 …", which the order's comparison reads as text.
         generatedAt: generatedAtIso(fm.generated_at),
         lastModifiedAt: lastVersion?.createdAt ?? null,
         threadCount: opts.includeThreadInfo ? this.deps.chatService.threadCountForBrief(rec.path) : 0,
@@ -366,8 +382,7 @@ export class BriefService {
         hash: lastVersion ? hashContent(lastVersion.data.content) : '',
       });
     }
-    const rankByName = this.deps.releaseService.releaseRankByName();
-    return out.sort((a, b) => compareBriefsByReleaseAxis(a, b, rankByName));
+    return out.sort(compareBriefsByGeneratedAt);
   }
 
   // ─── Mutations ──────────────────────────────────────────────────────────
@@ -375,63 +390,28 @@ export class BriefService {
   /**
    * 0.1.69: file-only brief creation (writes file + file_version + index, NO
    * thread). Callers pair this with {@link createThreadForBrief}. `content`
-   * carries a pre-synthesized body for a brief written against the current
-   * state; else a generated stub.
+   * carries a ready-made body; else a generated stub.
    *
-   * 0.2.64 — provenance is the SHAPE OF THE WINDOW, so this method takes no
-   * provenance selector and the matrix has one axis fewer. Exactly three
-   * windows exist, and the nullability of the two ends is what names them:
-   *   - (null, set) → open at the start (the project's first brief)
-   *   - (set,  set) → closed window (a release diff)
-   *   - (set,  null) → open to the current state
-   *   - (null, null) → 400 VALIDATION — a window with neither end is nothing.
-   * An omitted `fromReleaseName` resolves to the latest release; an omitted
-   * `toReleaseName` stays `null`, so `createBrief({})` is the common case: a
-   * brief against the current state. With `to === null` the BRIEF_SAME_RELEASE
-   * guard and the `getRelease(toName)` existence check have nothing to check
-   * and are skipped.
+   * 2.1.121 (M21 `evyvs198`, `n0xasyus`) — the origin is optional and
+   * descriptive. With `origin` the brief comes from a window of RELEASED
+   * releases of an attached specification: `toReleaseName` is required,
+   * `fromReleaseName` is a release or `null` (from the beginning), and the file
+   * is `{from|initial}-to-{to}[-{roots}][-{suffix}].md`. Without it the brief
+   * comes from a conversation and is `brief-{date}[-{suffix}].md`. There is no
+   * window open to the current state any more, and no omitted end resolves to
+   * "the latest release".
+   *
+   * Here the SHAPE of `origin` is checked; its validation against the attached
+   * specification is `deps.originValidator`, run before the file is allocated.
    */
   async createBrief(
     opts: BriefCreateOpts,
   ): Promise<{
     briefPath: string;
     hash: string;
-    fromReleaseName: string | null;
-    toReleaseName: string | null;
+    origin: BriefOrigin | null;
   }> {
-    // An OMITTED `from` means "the latest release"; an explicit `null` means
-    // "open at the start". The two are different windows, so `undefined` and
-    // `null` must stay distinguishable all the way from the wire to here.
-    const fromName =
-      opts.fromReleaseName === undefined
-        ? this.deps.releaseService.getLatestReleaseName()
-        : opts.fromReleaseName === null
-          ? null
-          : opts.fromReleaseName.trim();
-    // An omitted `to` is the same as an explicit `null`: open to the current state.
-    const toName =
-      opts.toReleaseName === undefined || opts.toReleaseName === null ? null : opts.toReleaseName.trim();
-    if (fromName === null && toName === null) {
-      // Both ends open is not a window at all. Reached either by asking for it
-      // explicitly, or by omitting both in a project that has no releases yet —
-      // hence the second half of the message.
-      throw new DomainError(
-        'VALIDATION',
-        'at least one of fromReleaseName / toReleaseName is required (a window needs an end; a project with no releases has to name toReleaseName)',
-      );
-    }
-    if (fromName !== null && fromName.length === 0) {
-      throw new DomainError(
-        'VALIDATION',
-        'fromReleaseName must be non-empty (or null for a window open at the start)',
-      );
-    }
-    if (toName !== null && toName.length === 0) {
-      throw new DomainError(
-        'VALIDATION',
-        'toReleaseName must be non-empty (or null for a window open to the current state)',
-      );
-    }
+    const origin = opts.origin === undefined || opts.origin === null ? null : normalizeCreateOrigin(opts.origin);
     // 0.2.94: a supplied body that is blank is a caller bug, not "no body" —
     // the two are told apart by presence, so an empty string cannot silently
     // fall back to the stub. Raised HERE, before `allocatePath` and before any
@@ -442,55 +422,29 @@ export class BriefService {
         'content must be non-empty when provided (omit it entirely for a heading-only brief)',
       );
     }
-    // 0.1.104 D4, generalised in 0.2.64: `roots` is a dead field whenever the
-    // window's `to` end is open — narrowing the page space makes no sense with
-    // no second release to diff against. Enforced here (not just the HTTP
-    // route) so in-process callers like `TransagentDispatcher` can't bypass it.
-    if (toName === null && opts.roots && opts.roots.length > 0) {
-      throw new DomainError(
-        'VALIDATION',
-        'roots is not allowed when the window is open to the current state (toReleaseName = null)',
-      );
+    if (origin !== null && origin.from !== null && origin.from === origin.to) {
+      throw new DomainError('BRIEF_SAME_RELEASE', 'origin.fromReleaseName must differ from origin.toReleaseName');
     }
-    /**
-     * 0.2.64: no posture guard here. A brief with an open `to` does NOT read
-     * anybody's repository — the analysis reaches it through the parent's
-     * `message`, so `agent.disableDirectFilesystemAccess` is not a condition of
-     * its existence. (0.2.53 refused this window while that flag was on; the
-     * refusal was aimed at a reader that never existed.)
-     */
-    // An open `to` compares against the current state — there is no target
-    // release to check for existence, and no same-release collision to guard.
-    if (toName !== null) {
-      if (fromName !== null && fromName === toName) {
-        throw new DomainError('BRIEF_SAME_RELEASE', 'from_release must differ from to_release');
-      }
-      this.requireWindowRelease(toName);
-    }
-    // Validate the start release exists (VALIDATION if missing — see
-    // `requireWindowRelease`). `fromName === null` ⇒ window open at the start,
-    // nothing to validate.
-    if (fromName !== null) this.requireWindowRelease(fromName);
+    if (origin !== null && this.deps.originValidator) await this.deps.originValidator(origin);
 
-    // 0.1.96: normalize scope — empty array is whole-release (no `roots` key/segment).
-    const scopeRoots = opts.roots && opts.roots.length > 0 ? opts.roots : undefined;
-    const briefPath = await this.allocatePath(fromName, toName, opts.suffix, scopeRoots);
+    const generatedAt = new Date().toISOString();
+    const briefPath = await this.allocatePath(origin, generatedAt, opts.suffix);
+    // Key order follows the contract (`brief-frontmatter-contract`); `origin` is
+    // omitted entirely for a brief from a conversation, and `origin.roots` for
+    // the whole specification (mode a).
     const frontmatter: BriefFrontmatter = {
       type: 'brief',
-      from_release: fromName,
-      to_release: toName,
-      generated_at: new Date().toISOString(),
+      ...(origin !== null ? { origin } : {}),
+      generated_at: generatedAt,
       implemented: false,
-      // 0.1.96: written verbatim; omitted entirely for whole-release scope.
-      ...(scopeRoots ? { roots: scopeRoots } : {}),
     };
     const body =
       opts.content ??
-      (toName === null
-        ? `# Brief: ${fromName} → (unreleased)\n`
-        : fromName === null
-          ? `# Initial brief: ${toName}\n`
-          : `# Brief: ${fromName} → ${toName}\n`);
+      (origin === null
+        ? `# Brief\n`
+        : origin.from === null
+          ? `# Initial brief: ${origin.to}\n`
+          : `# Brief: ${origin.from} → ${origin.to}\n`);
     // `{ content: body }`, never the bare string: handed a string, gray-matter
     // PARSES it as a file first, so a body that opens with `---` — a horizontal
     // rule, or an agent that wrote its own frontmatter — is swallowed into the
@@ -520,7 +474,7 @@ export class BriefService {
     // the new brief should appear in `/briefs` list right after POST returns).
     await this.deps.frontmatterIndexer.indexPage(this.rootId, briefPath);
 
-    return { briefPath, hash, fromReleaseName: fromName, toReleaseName: toName };
+    return { briefPath, hash, origin };
   }
 
 
@@ -706,32 +660,6 @@ export class BriefService {
     return this.getBrief(opts.path);
   }
 
-  /**
-   * 2.1.13 — an end of the window naming a release that does not exist.
-   *
-   * The `create_brief` row declares `BRIEF_SAME_RELEASE` and `VALIDATION`, and
-   * nothing else: the window is an INPUT of the operation, so a release name
-   * that resolves to nothing is an invalid input, not a missing resource the
-   * operation was asked to read. The release store's own `RELEASE_NOT_FOUND`
-   * (a stubbed store's `NOT_FOUND` alike) is re-framed here; any other failure
-   * passes through.
-   */
-  private requireWindowRelease(name: string): void {
-    try {
-      this.deps.releaseService.getRelease(name);
-    } catch (err) {
-      const code = (err as { code?: unknown } | null)?.code;
-      if (code === 'RELEASE_NOT_FOUND' || code === 'NOT_FOUND') {
-        throw new DomainError(
-          'VALIDATION',
-          `release '${name}' does not exist — the window must name existing releases`,
-          err instanceof DomainError && err.hint ? err.hint : 'list the releases with `c4s release-list`',
-        );
-      }
-      throw err;
-    }
-  }
-
   createThreadForBrief(opts: BriefThreadForBriefOpts): { threadId: string } {
     const thread = this.deps.chatService.createThread(opts.name ?? `Brief edit: ${opts.path}`, {
       contextType: 'brief',
@@ -749,24 +677,12 @@ export class BriefService {
     return path.join(this.deps.briefsPages.root, relPath);
   }
 
-  private async allocatePath(
-    fromName: string | null,
-    toName: string | null,
-    suffix?: string,
-    roots?: string[],
-  ): Promise<string> {
-    const suf = suffix ? `-${slugify(suffix)}` : '';
-    // 0.1.96: scoped brief gains a roots segment (`-{root-slug}[-{root-slug}]`);
-    // omitted for whole-release scope (roots undefined/empty).
-    const rootsSeg = roots && roots.length > 0 ? `-${roots.map(slugify).join('-')}` : '';
-    // 0.1.69: window open to the current state (to=null) —
-    // `{from-slug}-to-next[-{roots}][-{suffix}].md`. `fromName` cannot be null
-    // here; a window with neither end is rejected in `createBrief`.
-    const base = toName === null
-      ? `${slugify(fromName as string)}-to-next${rootsSeg}${suf}`
-      : fromName === null
-        ? `initial-${slugify(toName)}${rootsSeg}${suf}`
-        : `${slugify(fromName)}-to-${slugify(toName)}${rootsSeg}${suf}`;
+  /**
+   * 2.1.121 (M21 `n0xasyus`) — the base name is `core/briefs/file-name.ts`'s;
+   * a collision that is left gets the next number `-{n}`.
+   */
+  private async allocatePath(origin: BriefOrigin | null, generatedAt: string, suffix?: string): Promise<string> {
+    const base = briefFileBase(origin, generatedAt, suffix);
     let candidate = `${base}.md`;
     let n = 2;
     while (await this.deps.briefsPages.exists(candidate)) {
@@ -791,14 +707,43 @@ export class ConflictError extends Error {
   }
 }
 
-function slugify(input: string): string {
-  return input
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80) || 'brief';
+/**
+ * 2.1.121 — the SHAPE of a create request's `origin`, turned into the
+ * frontmatter's `{ spec, from, to, roots? }`. `toReleaseName` is required: no
+ * end of the window names the current state of the specification. `roots: []`
+ * means the whole specification and is not written.
+ */
+function normalizeCreateOrigin(input: BriefCreateOrigin): BriefOrigin {
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new DomainError('VALIDATION', 'origin must be an object { specProjectId, fromReleaseName, toReleaseName, roots? }');
+  }
+  const spec = typeof input.specProjectId === 'string' ? input.specProjectId.trim() : '';
+  if (spec.length === 0) {
+    throw new DomainError('VALIDATION', 'origin.specProjectId is required — the id of a declared specification project');
+  }
+  const to = typeof input.toReleaseName === 'string' ? input.toReleaseName.trim() : '';
+  if (to.length === 0) {
+    throw new DomainError(
+      'VALIDATION',
+      'origin.toReleaseName is required — a released release; the current state of a specification is not a window end',
+    );
+  }
+  let from: string | null;
+  if (input.fromReleaseName === null || input.fromReleaseName === undefined) {
+    from = null;
+  } else if (typeof input.fromReleaseName === 'string' && input.fromReleaseName.trim().length > 0) {
+    from = input.fromReleaseName.trim();
+  } else {
+    throw new DomainError(
+      'VALIDATION',
+      'origin.fromReleaseName must be a released release name, or null for the beginning of the specification',
+    );
+  }
+  if (input.roots !== undefined && (!Array.isArray(input.roots) || input.roots.some((r) => typeof r !== 'string'))) {
+    throw new DomainError('VALIDATION', 'origin.roots must be an array of page root ids');
+  }
+  const roots = input.roots && input.roots.length > 0 ? [...input.roots] : undefined;
+  return { spec, from, to, ...(roots ? { roots } : {}) };
 }
 
 /**

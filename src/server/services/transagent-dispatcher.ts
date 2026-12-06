@@ -97,7 +97,7 @@ export interface TransagentRunInput {
   parentThreadId: string;
   contextType: TransagentContextType;
   message: string;
-  /** Per-contextType binding hints (e.g. `{ fromReleaseName, patchPath, suffix, planPath }`). */
+  /** Per-contextType binding hints (e.g. `{ content, suffix, patchPath, planPath }`). */
   payload?: Record<string, unknown>;
   /**
    * 0.2.30: open the child banka in plan mode. TOP-LEVEL on purpose, never a
@@ -591,10 +591,9 @@ export class TransagentDispatcher {
 
   /**
    * Context-type registry: how to materialize a child thread per `contextType`.
-   *   - brief → create a brief file against the current state (an OPEN `to` end:
-   *     to_release:null, from=payload.fromReleaseName ?? latest) then a child
-   *     brief thread. The channel is reserved for that window shape, which is
-   *     described by the window itself — there is no provenance label to set.
+   *   - brief → create a brief from a conversation (2.1.121: no `origin` — the
+   *     grounding comes from the parent's message and the code) then a child
+   *     brief thread.
    *   - patch → child patch thread (requires payload.patchPath).
    *   - chat  → plain child chat thread, optionally already attached to an
    *     EXISTING plan (payload.planPath); omitted ⇒ plan_path NULL and the
@@ -611,20 +610,11 @@ export class TransagentDispatcher {
     generic: GenericThreadColumns,
   ): Promise<ChatThread> {
     if (contextType === 'brief') {
-      // `createBrief` expands an OMITTED `fromReleaseName` to the latest release
-      // — no need to resolve it here too. It must stay `undefined` and not
-      // `null`: `null` is a different window (open at the start), and with
-      // `to: null` it would be no window at all → VALIDATION.
-      const fromReleaseName =
-        typeof payload.fromReleaseName === 'string' ? payload.fromReleaseName : undefined;
+      // 2.1.121 (M21 `idycwxul`): a brief from a conversation carries no
+      // `origin` — there is no window open to the current state any more.
       const suffix = typeof payload.suffix === 'string' ? payload.suffix : undefined;
       const content = typeof payload.content === 'string' ? payload.content : undefined;
-      const { briefPath } = await this.deps.briefService.createBrief({
-        fromReleaseName,
-        toReleaseName: null,
-        content,
-        suffix,
-      });
+      const { briefPath } = await this.deps.briefService.createBrief({ content, suffix });
       const { threadId } = this.deps.briefService.createThreadForBrief({
         path: briefPath,
         ...generic,

@@ -13,7 +13,7 @@ describe('readBriefFs', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-briefs-'));
     fs.writeFileSync(
       path.join(dir, 'v0-1-to-v0-2.md'),
-      matter.stringify('# Brief body\n', { type: 'brief', to_release: '0.2', implemented: false }),
+      matter.stringify('# Brief body\n', { type: 'brief', origin: { spec: 'spec-a', from: '0.1', to: '0.2' }, implemented: false }),
       'utf8',
     );
   });
@@ -24,9 +24,9 @@ describe('readBriefFs', () => {
   it('reads frontmatter/body/content for an existing brief', () => {
     const result = readBriefFs(dir, 'v0-1-to-v0-2.md');
     expect(result.frontmatter.type).toBe('brief');
-    expect(result.frontmatter.to_release).toBe('0.2');
+    expect(result.frontmatter.origin).toEqual({ spec: 'spec-a', from: '0.1', to: '0.2' });
     expect(result.body).toContain('# Brief body');
-    expect(result.content).toContain('to_release');
+    expect(result.content).toContain('origin:');
   });
 
   it('throws BRIEF_NOT_FOUND with a hint listing available briefs', () => {
@@ -61,7 +61,7 @@ describe('readBriefFs', () => {
 
   it('a nested or .mdx file in the briefs dir is not a brief (outside the `*.md` file map): BRIEF_NOT_FOUND, absent from the hint', () => {
     fs.mkdirSync(path.join(dir, 'nested'), { recursive: true });
-    const brief = matter.stringify('# Brief\n', { type: 'brief', to_release: '0.2', implemented: false });
+    const brief = matter.stringify('# Brief\n', { type: 'brief', origin: { spec: 'spec-a', from: null, to: '0.2' }, implemented: false });
     fs.writeFileSync(path.join(dir, 'nested', 'deep.md'), brief, 'utf8');
     fs.writeFileSync(path.join(dir, 'other.mdx'), brief, 'utf8');
 

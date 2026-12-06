@@ -59,8 +59,11 @@ const KEBAB = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const PAGES_CAPABILITY: CapabilityDeclaration = { name: 'pages', owner: 'M02', dependsOn: [] };
 /** M13 `btrsmaos` — entity types in full. 2.1.89: depends on `pages`. */
 export const ENTITIES_CAPABILITY: CapabilityDeclaration = { name: 'entities', owner: 'M13', dependsOn: ['pages'] };
-/** M21 `dcagtfpe` — briefs in full. 2.1.89: depends on `pages`. */
-export const BRIEFS_CAPABILITY: CapabilityDeclaration = { name: 'briefs', owner: 'M21', dependsOn: ['pages'] };
+/**
+ * M21 `dcagtfpe` — briefs in full. 2.1.121: `Zależy od: —` — briefs live in the
+ * Codebase project (M61), which has no `pages`.
+ */
+export const BRIEFS_CAPABILITY: CapabilityDeclaration = { name: 'briefs', owner: 'M21', dependsOn: [] };
 /** M01 `9t587fj1` — user roots besides the primary one. 2.1.89: depends on `pages`. */
 export const MULTI_ROOT_CAPABILITY: CapabilityDeclaration = { name: 'multi-root', owner: 'M01', dependsOn: ['pages'] };
 /** M52 `0ay8qh6u` — exposing the project as a global skill. 2.1.89: depends on `pages`. */

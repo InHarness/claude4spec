@@ -12,7 +12,9 @@
 
 export interface BriefFrontmatterRaw {
   type?: string;
-  to_release?: string | null;
+  /** 2.1.121 (M21 `evyvs198`) — `{ spec, from, to, roots? }`; absent = a brief from a conversation. */
+  origin?: unknown;
+  generated_at?: unknown;
   implemented?: boolean;
   [key: string]: unknown;
 }

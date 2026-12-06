@@ -124,15 +124,19 @@ export interface AgentParams {
    * `briefPath`. `runAgent({ message, contextType: 'brief' })` bez niczego
    * wiecej jest poprawnym wywolaniem — brief wobec stanu biezacego.
    *
-   * Selektora proweniencji nie ma: proweniencja to ksztalt okna, ktory te dwa
-   * konce opisuja same — patrz tabela w {@link buildBriefCreateBody}.
+   * 2.1.121 (M21 `evyvs198`): pochodzenie jest opcjonalne. `specProjectId`
+   * podane = brief z okna wydanych release'ow tej specyfikacji (`toReleaseName`
+   * wymagane); pominiete = brief z rozmowy, bez okna — patrz
+   * {@link buildBriefCreateBody}.
    */
 
-  /** Poczatek okna. Pominiete → serwer rozwija do ostatniego release'u. */
+  /** Specyfikacja pochodzenia (id z rejestru workspace'u). Pominiete = brief bez pochodzenia. */
+  specProjectId?: string;
+  /** Poczatek okna pochodzenia. Pominiete → `from: null` (od poczatku specyfikacji). Wymaga `specProjectId`. */
   fromReleaseName?: string;
-  /** Koniec okna. Pominiete → okno otwarte do stanu biezacego (`to = null`). */
+  /** Koniec okna pochodzenia. Wymagany przy `specProjectId`, bez niego niedozwolony. */
   toReleaseName?: string;
-  /** Zakres briefu (`pages` root ids). Zabroniony przy otwartym `to`. */
+  /** Korzenie stron specyfikacji w pochodzeniu. Wymaga `specProjectId`. */
   roots?: string[];
   suffix?: string;
   /**
@@ -493,6 +497,7 @@ function pickCreatedBriefThreadId(created: Record<string, unknown>): string {
 /** Ktore argumenty okna podal wolajacy — nazwy do komunikatu bledu attach/create. */
 function briefWindowFlagsPresent(params: AgentParams): string[] {
   const present: string[] = [];
+  if (params.specProjectId !== undefined) present.push('specProjectId');
   if (params.fromReleaseName !== undefined) present.push('fromReleaseName');
   if (params.toReleaseName !== undefined) present.push('toReleaseName');
   if (params.roots !== undefined) present.push('roots');
@@ -501,36 +506,49 @@ function briefWindowFlagsPresent(params: AgentParams): string[] {
 }
 
 /**
- * Create-payload → cialo `POST /api/briefs`. Dyskryminatorem jest `to`:
+ * Create-payload → cialo `POST /api/briefs` (2.1.121, cli-command `agent`):
  *
- * | wywolanie          | okno                       | body                                            |
- * |--------------------|----------------------------|-------------------------------------------------|
- * | `from` + `to`      | domkniete                  | `{from, to}`                                     |
- * | samo `to`          | otwarte od poczatku        | `{from: null, to}`                               |
- * | samo `from`        | otwarte do stanu biezacego | `{from, to: null}`                               |
- * | brak obu           | otwarte do stanu biezacego | `{to: null}` — `from` rozwija serwer do latest   |
+ * | wywolanie                  | body                                                   |
+ * |----------------------------|--------------------------------------------------------|
+ * | `spec` + `from` + `to`     | `{ origin: { specProjectId, fromReleaseName, toReleaseName } }` |
+ * | `spec` + `to`              | `{ origin: { specProjectId, fromReleaseName: null, toReleaseName } }` |
+ * | brak `spec`                | `{}` — brief bez pochodzenia                           |
  *
- * Zadnego mapowania etykiet tu nie ma, bo etykiet nie ma: kazdy z tych czterech
- * wierszy to ta sama para pol o innej nullowosci.
+ * `from`/`to`/`roots` bez `spec` i `spec` bez `to` — `INVALID_ARGS`, zanim
+ * zaadresujemy serwer. Okna otwartego do stanu biezacego nie ma.
  */
 function buildBriefCreateBody(params: AgentParams): Record<string, unknown> {
-  const { fromReleaseName, toReleaseName, roots, suffix } = params;
+  const { specProjectId, fromReleaseName, toReleaseName, roots, suffix } = params;
 
-  if (roots !== undefined && toReleaseName === undefined) {
-    // Zawezanie przestrzeni stron nie ma sensu bez drugiego konca okna.
-    throw new AgentError('INVALID_ARGS', 'roots requires toReleaseName (the window\'s `to` end)');
+  if (specProjectId === undefined) {
+    const stray = [
+      fromReleaseName !== undefined ? 'fromReleaseName' : null,
+      toReleaseName !== undefined ? 'toReleaseName' : null,
+      roots !== undefined ? 'roots' : null,
+    ].filter((x): x is string => x !== null);
+    if (stray.length > 0) {
+      throw new AgentError(
+        'INVALID_ARGS',
+        `${stray.join(', ')} without specProjectId: the window and the roots belong to an origin in a specification`,
+        'pass --spec <projectId>',
+      );
+    }
+    return { ...(suffix !== undefined ? { suffix } : {}) };
   }
-
+  if (toReleaseName === undefined) {
+    throw new AgentError(
+      'INVALID_ARGS',
+      'specProjectId without toReleaseName: the origin of a brief requires the end of its window',
+      'pass --to <release>',
+    );
+  }
   return {
-    // `to` podane ⇒ `from` pominiete znaczy "od poczatku" (jawny null);
-    // `to` pominiete ⇒ `from` pominiete zostawiamy serwerowi (→ latest).
-    ...(fromReleaseName !== undefined
-      ? { fromReleaseName }
-      : toReleaseName !== undefined
-        ? { fromReleaseName: null }
-        : {}),
-    toReleaseName: toReleaseName ?? null,
-    ...(roots !== undefined ? { roots } : {}),
+    origin: {
+      specProjectId,
+      fromReleaseName: fromReleaseName ?? null,
+      toReleaseName,
+      ...(roots !== undefined && roots.length > 0 ? { roots } : {}),
+    },
     ...(suffix !== undefined ? { suffix } : {}),
   };
 }

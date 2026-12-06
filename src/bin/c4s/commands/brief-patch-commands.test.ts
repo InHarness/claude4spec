@@ -119,10 +119,20 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
 
   describe('list-briefs', () => {
     const rows = [
-      { path: 'a.md', frontmatter: { type: 'brief', to_release: '0.2.13', implemented: false } },
-      { path: 'b.md', frontmatter: { type: 'brief', to_release: '0.2.12', implemented: true } },
-      { path: 'c.md', frontmatter: { type: 'brief', to_release: '0.2.11', implemented: false } },
+      { path: 'a.md', frontmatter: { type: 'brief', origin: { spec: 's', from: '0.2.12', to: '0.2.13' }, generated_at: '2026-03-01T00:00:00.000Z', implemented: false } },
+      { path: 'b.md', frontmatter: { type: 'brief', title: 'Bee', generated_at: '2026-02-01T00:00:00.000Z', implemented: true } },
+      { path: 'c.md', frontmatter: { type: 'brief', origin: { spec: 's', from: null, to: '0.2.11' }, generated_at: '2026-01-01T00:00:00.000Z', implemented: false } },
     ];
+
+    it('[entity:cli-command/list-briefs] a row is `{ path, title, origin?, implemented, generatedAt }` — `origin` only for a brief that has one', async () => {
+      reply = { data: rows };
+      await runListBriefs(args('list-briefs'));
+      expect(printed().items).toEqual([
+        { path: 'a.md', title: null, origin: { spec: 's', from: '0.2.12', to: '0.2.13' }, implemented: false, generatedAt: '2026-03-01T00:00:00.000Z' },
+        { path: 'b.md', title: 'Bee', implemented: true, generatedAt: '2026-02-01T00:00:00.000Z' },
+        { path: 'c.md', title: null, origin: { spec: 's', from: null, to: '0.2.11' }, implemented: false, generatedAt: '2026-01-01T00:00:00.000Z' },
+      ]);
+    });
 
     it('keeps its `{ items, total }` envelope and its per-row `implemented` flag', async () => {
       reply = { data: rows };
@@ -156,14 +166,14 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       expect(printed().total).toBe(3);
     });
 
-    it('[ac:ac-c4s-list-briefs-kolejnosc-jak-ui] prints the server\'s order untouched — it is the release axis, not `to_release desc`', async () => {
-      // An order no name-based sort would produce: the open window first, a
-      // `v0.10` above a `v0.9`, an unknown release in the tail.
+    it('[ac:ac-c4s-list-briefs-kolejnosc-jak-ui] prints the server\'s order untouched — the command does not sort', async () => {
+      // An order no sort by path or by generated_at here would produce: the
+      // command must hand on whatever the server answered.
       const axis = [
-        { path: 'open.md', frontmatter: { type: 'brief', from_release: 'v0.10', to_release: null } },
-        { path: 'ten.md', frontmatter: { type: 'brief', to_release: 'v0.10' } },
-        { path: 'nine.md', frontmatter: { type: 'brief', to_release: 'v0.9' } },
-        { path: 'tail.md', frontmatter: { type: 'brief', to_release: 'zzz' } },
+        { path: 'b.md', frontmatter: { type: 'brief', generated_at: '2026-01-02T00:00:00.000Z' } },
+        { path: 'a.md', frontmatter: { type: 'brief', generated_at: '2026-01-03T00:00:00.000Z' } },
+        { path: 'd.md', frontmatter: { type: 'brief', generated_at: '2026-01-01T00:00:00.000Z' } },
+        { path: 'c.md', frontmatter: { type: 'brief', generated_at: '2026-01-04T00:00:00.000Z' } },
       ];
       reply = { data: axis };
       await runListBriefs(args('list-briefs'));
@@ -506,29 +516,48 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       expect(printed()).toEqual({ briefPath: '0.2.93-to-next.md', hash: 'abc123' });
     });
 
-    it('omits `fromReleaseName` entirely without --from, and sends it with', async () => {
+    it('[ac:ac-c4s-create-brief-from-release-ustawia] without --spec sends no origin; with --spec sends `origin`, an omitted --from as `null`', async () => {
       reply = { data: { path: 'b.md', hash: 'h' } };
       await runCreateBrief(args('create-brief', '--body-file', writeBody('x')));
       expect(Object.keys(JSON.parse(seen[0]!.body))).toEqual(['content']);
 
       await runCreateBrief(
-        args('create-brief', '--body-file', writeBody('x'), '--from', '0.2.90', '--suffix', 'drift'),
+        args('create-brief', '--body-file', writeBody('x'), '--spec', 'shop-spec', '--from', '0.2.90', '--to', '0.2.91', '--roots', 'docs,skills', '--suffix', 'drift'),
       );
-      expect(JSON.parse(seen[1]!.body)).toMatchObject({ fromReleaseName: '0.2.90', suffix: 'drift' });
+      expect(JSON.parse(seen[1]!.body)).toEqual({
+        content: 'x',
+        origin: { specProjectId: 'shop-spec', fromReleaseName: '0.2.90', toReleaseName: '0.2.91', roots: ['docs', 'skills'] },
+        suffix: 'drift',
+      });
+
+      await runCreateBrief(args('create-brief', '--body-file', writeBody('x'), '--spec', 'shop-spec', '--to', '0.2.91'));
+      expect(JSON.parse(seen[2]!.body).origin).toEqual({ specProjectId: 'shop-spec', fromReleaseName: null, toReleaseName: '0.2.91' });
     });
 
-    it('refuses --to and --roots as INVALID_ARGUMENT, naming the legal flags, before any request', async () => {
+    it('[ac:ac-c4s-create-brief-from-release-bez-spe] [ac:ac-c4s-create-brief-spec-projectid-bez-t] refuses --from / --to / --roots without --spec, and --spec without --to, as INVALID_ARGUMENT before any request', async () => {
       const file = writeBody('x');
       for (const argv of [
+        ['create-brief', '--body-file', file, '--from', '0.2.90'],
         ['create-brief', '--body-file', file, '--to', '0.2.94'],
         ['create-brief', '--body-file', file, '--roots', 'spec'],
+        ['create-brief', '--body-file', file, '--spec', 'shop-spec'],
+        ['create-brief', '--body-file', file, '--spec', 'shop-spec', '--from', '0.2.90'],
       ]) {
-        await expect(runCreateBrief(args(...argv))).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+        await expect(runCreateBrief(args(...argv)), argv.join(' ')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
       }
+      // The refusal without --spec names the legal flags.
       await expect(
         runCreateBrief(args('create-brief', '--body-file', file, '--to', '0.2.94')),
-      ).rejects.toThrow(/--body-file/);
+      ).rejects.toThrow(/--spec/);
       expect(seen).toEqual([]);
+    });
+
+    it('propagates BRIEF_WINDOW_REVERSED from the server', async () => {
+      status = 400;
+      reply = { error: { code: 'BRIEF_WINDOW_REVERSED', message: 'from is later than to' } };
+      await expect(
+        runCreateBrief(args('create-brief', '--body-file', writeBody('x'), '--spec', 's', '--from', 'r2', '--to', 'r1')),
+      ).rejects.toMatchObject({ code: 'BRIEF_WINDOW_REVERSED' });
     });
 
     it('refuses a missing or unreadable --body-file locally, quoting the resolved path', async () => {

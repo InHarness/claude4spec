@@ -1,17 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { MODULE_REQUIREMENTS, moduleGatedBinder, moduleMounted, reactionModule } from './module-requirements.js';
+import {
+  MODULE_REQUIREMENT_ALTERNATIVES,
+  MODULE_REQUIREMENTS,
+  moduleGatedBinder,
+  moduleMounted,
+  reactionModule,
+} from './module-requirements.js';
 import { STATIC_FIELD_REGISTRY } from '../settings/registry.js';
 import { hostCapabilityRegistry } from './capabilities.js';
 import { hostProjectTypeRegistry } from './registry.js';
 import { projectCapabilitySet } from './capabilities.js';
 
 describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
-  it('the modules whose `Moduł wymaga` lists `pages` (M06, M08, M10, M12, M14, M15, M19, M36, M46, M56, M63) require exactly it, and it is a declared capability owned by M02', () => {
+  it('the modules whose `Moduł wymaga` lists `pages` (M08, M10, M12, M14, M15, M19, M46, M56, M63) require exactly it, and it is a declared capability owned by M02', () => {
     const pagesModules = Object.keys(MODULE_REQUIREMENTS).filter((m) => MODULE_REQUIREMENTS[m]!.includes('pages'));
-    // 2.1.113 (M63 `gwwpggbk`): Plan Execution joins.
+    // 2.1.113 (M63 `gwwpggbk`): Plan Execution joins. 2.1.121: M36 requires nothing
+    // (`z89ez33c`), M06 requires `pages` albo `briefs` (`5w73z01e`).
     expect(pagesModules.sort()).toEqual(
-      ['M06', 'M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M36', 'M46', 'M56', 'M63'].sort(),
+      ['M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M46', 'M56', 'M63'].sort(),
     );
+    expect(MODULE_REQUIREMENTS).not.toHaveProperty('M36');
+    expect(MODULE_REQUIREMENTS).not.toHaveProperty('M06');
     // 2.1.99 (M22 `me0mgrms` removed): External Skills requires nothing — mounted in every type.
     expect(MODULE_REQUIREMENTS).not.toHaveProperty('M22');
     expect(moduleMounted(projectCapabilitySet(['code-root']), 'M22')).toBe(true);
@@ -34,6 +43,17 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     expect(moduleMounted(none, 'M05')).toBe(true);
   });
 
+  it('[section:5w73z01e] M06 is mounted with `pages` or with `briefs`, and not without both; [section:z89ez33c] M36 is mounted in every type (2.1.121)', () => {
+    expect(MODULE_REQUIREMENT_ALTERNATIVES.M06).toEqual(['pages', 'briefs']);
+    expect(moduleMounted(projectCapabilitySet([]), 'M06')).toBe(false);
+    expect(moduleMounted(projectCapabilitySet(['pages']), 'M06')).toBe(true);
+    expect(moduleMounted(projectCapabilitySet(['briefs']), 'M06')).toBe(true);
+    expect(moduleMounted(projectCapabilitySet(['code-root', 'code-write', 'briefs']), 'M06')).toBe(true);
+    for (const caps of [[], ['pages'], ['code-root', 'code-write', 'briefs']]) {
+      expect(moduleMounted(projectCapabilitySet(caps), 'M36'), caps.join(',')).toBe(true);
+    }
+  });
+
   it('every host project type with `pages` mounts every requiring module; the Codebase type (M61, no `pages`) mounts none of them', () => {
     for (const entry of hostProjectTypeRegistry().list()) {
       const caps = projectCapabilitySet(entry.capabilities);
@@ -44,6 +64,8 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
       }
       // 2.1.93 (M64): mounted exactly in the types with `code-root` (Codebase).
       expect(moduleMounted(caps, 'M64'), `${entry.slug}/M64`).toBe(caps.has('code-root'));
+      // 2.1.121: M06 with `pages` or `briefs` — Specification, Skill, Writing style and Codebase alike.
+      expect(moduleMounted(caps, 'M06'), `${entry.slug}/M06`).toBe(caps.has('pages') || caps.has('briefs'));
     }
   });
 
@@ -67,6 +89,14 @@ describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
     };
     expect(bindAll(projectCapabilitySet([]))).toEqual(['m02-file-changed', 'm17-capture']);
     expect(bindAll(projectCapabilitySet(['pages']))).toHaveLength(8);
+    // 2.1.121: with `briefs` alone M06 is mounted, so its reactions pass the binder —
+    // only roots whose kind selects them get them (the briefs kind selects none).
+    expect(bindAll(projectCapabilitySet(['briefs']))).toEqual([
+      'm06-anchor-injection',
+      'm06-section-indexer',
+      'm02-file-changed',
+      'm17-capture',
+    ]);
     expect(reactionModule('m14-link-indexer')).toBe('M14');
     expect(reactionModule('base')).toBeNull();
   });

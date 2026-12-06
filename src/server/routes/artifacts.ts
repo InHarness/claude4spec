@@ -70,13 +70,14 @@ interface ArtifactKindAdapter {
 
 export interface ArtifactsRouterDeps {
   /**
-   * 2.1.77 (M36 `ff7ootuy`): `brief` and `patch` are registered only in a project
-   * with the capability `briefs` — absent, the kind is outside the registry and
-   * every route of the family answers `404 UNKNOWN_ARTIFACT_KIND` for it.
+   * 2.1.121 (M36 `ff7ootuy`): each kind is registered only in a project with the
+   * capability its registry entry requires (`artifactKindsFor`) — `brief` with
+   * `briefs`, `patch` and `plan` with `pages`. Absent, the kind is outside the
+   * registry and every route of the family answers `404 UNKNOWN_ARTIFACT_KIND`.
    */
   brief?: BriefService;
   patch?: PatchService;
-  plan: PlanService;
+  plan?: PlanService;
   pageVersions: FileVersionService;
   chat: ChatService;
 }
@@ -221,7 +222,7 @@ function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }):
   };
 }
 
-function buildPlanAdapter(deps: ArtifactsRouterDeps): ArtifactKindAdapter {
+function buildPlanAdapter(deps: ArtifactsRouterDeps & { plan: PlanService }): ArtifactKindAdapter {
   const { plan: plans, pageVersions } = deps;
   /**
    * 2.1.13 (M10 thread isolation) — every REST rendering of a plan row is an
@@ -449,7 +450,7 @@ export function artifactsRouter(deps: ArtifactsRouterDeps): Router {
   const adapters = {
     ...(deps.brief ? { brief: buildBriefAdapter({ ...deps, brief: deps.brief }) } : {}),
     ...(deps.patch ? { patch: buildPatchAdapter({ ...deps, patch: deps.patch }) } : {}),
-    plan: buildPlanAdapter(deps),
+    ...(deps.plan ? { plan: buildPlanAdapter({ ...deps, plan: deps.plan }) } : {}),
   } as Record<ArtifactKind, ArtifactKindAdapter>;
 
   const router = Router();

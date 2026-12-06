@@ -146,7 +146,7 @@ describe('composeExternalSurface', () => {
   it('never contributes transagent-tools, on any profile', () => {
     // Absent by construction, not by policy: its dispatcher needs AgentTurnDeps
     // and a live parent thread, and a connection is not a turn.
-    for (const profile of ['chat', 'patch', 'ask', 'brief'] as const) {
+    for (const profile of ['chat', 'patch', 'ask'] as const) {
       const names = composeExternalSurface(stubDeps({ profile })).toolNames;
       expect(names).not.toContain('spawn_transagent');
       expect(names.some((n) => n.includes('transagent'))).toBe(false);
@@ -154,18 +154,16 @@ describe('composeExternalSurface', () => {
   });
 
   it('mounts list_projects for every profile, including the narrow ones', () => {
-    // Workspace discovery must not inherit the recursion guard of `ask`, nor the
-    // release-only narrowing of `brief`: without it a project-bound external
-    // caller cannot learn what to address.
-    for (const profile of ['chat', 'patch', 'ask', 'brief'] as const) {
+    // Workspace discovery must not inherit the recursion guard of `ask`: without
+    // it a project-bound external caller cannot learn what to address.
+    for (const profile of ['chat', 'patch', 'ask'] as const) {
       expect(composeExternalSurface(stubDeps({ profile })).toolNames).toContain('list_projects');
     }
   });
 
   it('[0.2.99] mounts list_skills and load_skill_file for every profile', () => {
-    // Both are read-class, so the default (`chat`) connection AND `brief` — whose
-    // methodology lives in a subfile of the writing style — see both.
-    for (const profile of ['chat', 'patch', 'ask', 'brief'] as const) {
+    // Both are read-class, so every profile of the channel's table sees both.
+    for (const profile of ['chat', 'patch', 'ask'] as const) {
       const surface = composeExternalSurface(stubDeps({ profile }));
       expect(surface.toolNames).toContain('list_skills');
       expect(surface.toolNames).toContain('load_skill_file');
@@ -248,7 +246,6 @@ describe('composeExternalSurface', () => {
   it('gives `ask` the peer tool to nobody — a consulted peer cannot consult onward', () => {
     expect(composeExternalSurface(stubDeps({ profile: 'chat' })).toolNames).toContain('ask');
     expect(composeExternalSurface(stubDeps({ profile: 'ask' })).toolNames).not.toContain('ask');
-    expect(composeExternalSurface(stubDeps({ profile: 'brief' })).toolNames).not.toContain('ask');
   });
 
   describe('a plugin server fails CLOSED for a profile that admits no writes', () => {
@@ -283,24 +280,14 @@ describe('composeExternalSurface', () => {
     });
   });
 
-  it('narrows `brief` to the release-tools whitelist — by the turn\'s shared poolSelector, before any other factory runs', () => {
-    const built: string[] = [];
-    const names = composeExternalSurface(
-      stubDeps({
-        profile: 'brief',
-        pluginHost: pluginHostWith(
-          [
-            { name: 'release-tools', tools: ['release_diff'] },
-            { name: 'spreadsheet-tools', tools: ['get_overview'] },
-          ],
-          ['spreadsheet'],
-          built,
-        ),
-      }),
-    ).toolNames;
-    expect(names).toContain('release_diff');
-    expect(names).not.toContain('get_overview');
-    expect(built).toEqual(['release-tools']);
+  it('[section:ecawzsbr] 2.1.121: `brief` has no rendering in the channel — composing it throws, and no profile carries a brief tool (the threadless `brief-tools-*-explicit` are gone)', () => {
+    expect(() => composeExternalSurface(stubDeps({ profile: 'brief' }))).toThrow(/no rendering in the mcp channel/);
+    for (const profile of ['chat', 'patch', 'ask'] as const) {
+      const names = composeExternalSurface(stubDeps({ profile })).toolNames;
+      for (const gone of ['get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version']) {
+        expect(names, `${profile}/${gone}`).not.toContain(gone);
+      }
+    }
   });
 
   it('states the error codes it produces, and the ones 0.2.13 retired', () => {
@@ -362,32 +349,17 @@ describe('surface memoization', () => {
    * `briefService` is replaced, leaving cached handlers writing through a
    * service that belongs to a disposed context.
    */
-  it('recomposes when briefService is replaced under the SAME host', async () => {
+  it('recomposes when briefService (the context generation) is replaced under the SAME host', () => {
+    // 2.1.121: no tool of this surface closes over `briefService` any more (the
+    // `brief` profile left the channel), but it stays the key of a context
+    // generation: a rebuild without a config change still yields a new surface.
     const host = pluginHostWith([], []);
-    const dead = {
-      getBrief: async () => ({ path: 'b.md', body: 'dead', hash: 'h', frontmatter: {} }),
-    } as unknown as ExternalSurfaceDeps['briefService'];
-    const live = {
-      getBrief: async () => ({ path: 'b.md', body: 'live', hash: 'h', frontmatter: {} }),
-    } as unknown as ExternalSurfaceDeps['briefService'];
-
-    // `brief` is the profile that mounts brief-tools at all.
-    const first = composeExternalSurface(
-      stubDeps({ profile: 'brief', pluginHost: host, briefService: dead }),
-    );
-    const second = composeExternalSurface(
-      stubDeps({ profile: 'brief', pluginHost: host, briefService: live }),
-    );
-
+    const dead = {} as ExternalSurfaceDeps['briefService'];
+    const live = {} as ExternalSurfaceDeps['briefService'];
+    const first = composeExternalSurface(stubDeps({ pluginHost: host, briefService: dead }));
+    const second = composeExternalSurface(stubDeps({ pluginHost: host, briefService: live }));
     expect(second).not.toBe(first);
-
-    // Identity of the surface is the cheap half; what matters is that the
-    // handler reaches the CURRENT service, not the first composition's.
-    const getBrief = second.byName.get('get_brief');
-    expect(getBrief).toBeDefined();
-    const out = JSON.stringify(await getBrief!.handler({ path: 'b.md' }, {}));
-    expect(out).toContain('live');
-    expect(out).not.toContain('dead');
+    expect(second.toolNames).toEqual(first.toolNames);
   });
 
   it('still hits the cache when the same briefService comes back', () => {
@@ -813,7 +785,7 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
         },
       } as never,
     };
-    for (const profile of ['chat', 'patch', 'ask', 'brief'] as const) {
+    for (const profile of ['chat', 'patch', 'ask'] as const) {
       const surface = composeExternalSurface(stubDeps({ profile, reader, pluginHost: fullHost() }));
       const decl = surface.byName.get('get_field_content');
       expect(decl, profile).toBeDefined();
@@ -830,7 +802,7 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
       };
       expect(JSON.parse(res.content[0]!.text)).toEqual(answer);
     }
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(3);
     expect(seen[0]).toEqual({ type: 'diagram', slug: 'flow', field: 'source' });
 
     // Type-specific servers are composed into the same connection: the
@@ -845,13 +817,12 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     expect(ask).not.toContain('set_cell');
   });
 
-  it('[section:ecawzsbr] the closed profile table: common reads everywhere; chat the full set and the default; ask trimmed to reads, plans and describe_entity_type; brief to reads and brief tools; patch degenerates to chat', () => {
+  it('[section:ecawzsbr] the closed profile table: common reads everywhere; chat the full set and the default; ask trimmed to reads, plans and describe_entity_type; patch degenerates to chat; no `brief` row (2.1.121)', () => {
     const chat = namesFor('chat');
     const ask = namesFor('ask');
-    const brief = namesFor('brief');
     const patch = namesFor('patch');
 
-    for (const [profile, names] of [['chat', chat], ['ask', ask], ['brief', brief], ['patch', patch]] as const) {
+    for (const [profile, names] of [['chat', chat], ['ask', ask], ['patch', patch]] as const) {
       for (const read of COMMON_READS) expect(names, `${profile}/${read}`).toContain(read);
     }
 
@@ -865,22 +836,19 @@ describe('M12 2.1.26 — one external read server and its profile table', () => 
     for (const name of [...PLANS, 'describe_entity_type']) expect(ask, `ask/${name}`).toContain(name);
     for (const name of [...CHAT_WRITES, 'ask', ...BRIEFS]) expect(ask, `ask/${name}`).not.toContain(name);
 
-    // brief — trim to common reads + brief tools; no plans, no describe_entity_type.
-    for (const name of BRIEFS) expect(brief, `brief/${name}`).toContain(name);
-    for (const name of [...PLANS, 'describe_entity_type', ...CHAT_WRITES, 'ask', 'get_range']) {
-      expect(brief, `brief/${name}`).not.toContain(name);
-    }
-    // The brief tools take the brief by an explicit `path`.
-    const briefSurface = composeExternalSurface(stubDeps({ profile: 'brief', pluginHost: fullHost() }));
-    expect(Object.keys(briefSurface.byName.get('get_brief')!.inputSchema)).toContain('path');
+    // 2.1.121 — no brief tool on any profile: the threadless brief mount is gone.
+    for (const name of BRIEFS) expect(chat, `chat/${name}`).not.toContain(name);
 
     // patch renders chat's set exactly.
     expect(patch).toEqual(chat);
     expect(MCP_CHANNEL_PROFILES.patch).toBe('chat');
 
-    // Default `chat`; the table is closed — four rows, and a value outside it is
-    // refused at set-up rather than falling back to the widest profile.
-    expect(MCP_CHANNEL_PROFILE_NAMES).toEqual(['chat', 'ask', 'brief', 'patch']);
+    // Default `chat`; the table is closed — three rows, and a value outside it
+    // (`brief` included) is refused at set-up rather than falling back to the
+    // widest profile.
+    expect(MCP_CHANNEL_PROFILE_NAMES).toEqual(['chat', 'ask', 'patch']);
+    expect(isMcpChannelProfile('brief')).toBe(false);
+    expect(profileFromRequest({ query: { profile: 'brief' } } as never).ok).toBe(false);
     expect(profileFromRequest({ query: {} } as never)).toEqual({ ok: true, profile: 'chat' });
     expect(profileFromRequest({ query: { profile: 'ask' } } as never)).toEqual({ ok: true, profile: 'ask' });
     const refused = profileFromRequest({ query: { profile: 'review' } } as never);

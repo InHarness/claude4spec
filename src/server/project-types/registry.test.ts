@@ -11,7 +11,9 @@ import { COMMON_ONBOARDING_STEPS } from '../../shared/onboarding-steps.js';
 /** The code-snippets' `code`, verbatim at 2.1.77. */
 const SNIPPET = {
   'opis-typu-spec-do-promptu':
-    'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.',
+    'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.',
+  'opis-typu-codebase-do-promptu':
+    "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.",
   'opis-typu-skill-do-promptu':
     'This project is a Skill: its pages are, as a whole, one package of instructions for agents, exposed to the other projects of the workspace. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile of the package that the entry page may point to. Write each page for the agent that will follow it, not for a human reader of a specification. The project has no entities and no briefs.',
   'opis-typu-writing-style-do-promptu':
@@ -56,8 +58,8 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
       [
         'spec',
         'Specification',
-        'Describe a system in pages and structured entities, release changes and hand them over to implementation as briefs.',
-        ['pages', 'entities', 'briefs', 'multi-root'],
+        'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
+        ['pages', 'entities', 'multi-root'],
       ],
       [
         'writing-style',
@@ -74,8 +76,8 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
       [
         'codebase',
         'Codebase',
-        'Browse a code directory, let agents of other projects ask about it, and implement briefs in it.',
-        ['code-root', 'code-write'],
+        'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
+        ['code-root', 'code-write', 'briefs'],
       ],
     ]);
     expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40]);
@@ -86,6 +88,17 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
 
   it('[snippet:opis-typu-spec-do-promptu] the Specification entry carries the snippet verbatim as its prompt description', () => {
     expect(hostProjectTypeRegistry().get('spec')!.promptDescription).toBe(SNIPPET['opis-typu-spec-do-promptu']);
+  });
+
+  it('[snippet:opis-typu-codebase-do-promptu] the Codebase entry carries the snippet verbatim as its prompt description (2.1.121)', () => {
+    expect(hostProjectTypeRegistry().get('codebase')!.promptDescription).toBe(SNIPPET['opis-typu-codebase-do-promptu']);
+  });
+
+  it('[ac-projekt-zarejestrowany-jako-codebase] the `briefs` capability moved from Specification to Codebase and depends on nothing (2.1.121)', () => {
+    const reg = hostProjectTypeRegistry();
+    expect(reg.get('spec')!.capabilities).not.toContain('briefs');
+    expect(reg.get('codebase')!.capabilities).toContain('briefs');
+    expect(hostCapabilityRegistry().get('briefs')!.dependsOn).toEqual([]);
   });
 
   it('[snippet:opis-typu-skill-do-promptu] the Skill entry carries the snippet verbatim as its prompt description', () => {
@@ -375,7 +388,7 @@ describe('M57 L20 — entry validation (2.1.77, `91ci7cqx`)', () => {
   it('the host entries with `pages` carry it first (M58 `5ylk3vu8`, M59 `fewej42u`, M60 `wygqnjx3`) and each has a template; Codebase (M61) has neither (2.1.89)', () => {
     for (const e of hostProjectTypeRegistry().list()) {
       if (e.slug === 'codebase') {
-        expect(e.capabilities).toEqual(['code-root', 'code-write']);
+        expect(e.capabilities).toEqual(['code-root', 'code-write', 'briefs']);
         expect(e.starterContent).toBeNull();
         continue;
       }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileText, GitCommit, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
+import { ArrowLeft, GitCommit, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
 import {
   useRelease,
   useReleaseList,
@@ -15,8 +15,7 @@ import { isReleaseContentUnavailable } from '../lib/release-content.js';
 import { DeltaSection } from './release/DeltaSection.js';
 import { ReleaseSelect } from './release/ReleaseSelect.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
-import { CreateBriefDialog } from './CreateBriefDialog.js';
-import { useHasBriefs, useHasEntities, useHasPages } from '../hooks/useConfig.js';
+import { useHasEntities, useHasPages } from '../hooks/useConfig.js';
 import { confirmDestructive, surfaceGitSync, toast } from '../ui/events.js';
 import { MAX_RELEASE_DESCRIPTION_LENGTH, releaseDescriptionLength } from '../../shared/entities.js';
 
@@ -31,9 +30,9 @@ export function ReleaseDetail({ name }: Props) {
   const { data: release, isLoading } = useRelease(name);
   const { data: allReleases = [] } = useReleaseList();
   const restoreSpec = useRestoreSpec();
-  // 2.1.77 (M21 `dcagtfpe`): "Generate brief from this release" and its
-  // `brief-generate` window exist only with the capability `briefs`.
-  const hasBriefs = useHasBriefs();
+  // 2.1.121 (M21 `m21ui001`): the action "Generate brief from this release" is
+  // gone — the `brief-generate` window opens from the briefs list of a codebase
+  // project, never from a release.
   // 2.1.121 (ui-view `release-detail`, M17 `tutwwt5x`): "Restore entire spec"
   // exists only in a project that has pages or entities — the files of the
   // Files section are never restored, so a Codebase project has nothing to restore.
@@ -58,8 +57,6 @@ export function ReleaseDetail({ name }: Props) {
   }
   const updateRelease = useUpdateRelease();
   const [compareTo, setCompareTo] = useState<string | null>(null);
-  // M21 m21ui: Generate brief modal — `to` jest biezacym release, user wybiera `from`.
-  const [generateBriefOpen, setGenerateBriefOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -432,30 +429,6 @@ export function ReleaseDetail({ name }: Props) {
         </div>
       </div>
 
-      <footer
-        className="px-8 py-2.5 flex items-center gap-2"
-        style={{ borderTop: '1px solid var(--c-hair)', background: 'var(--c-bg)' }}
-      >
-        <div className="flex-1" />
-        {hasBriefs && (
-        <button
-          onClick={() => setGenerateBriefOpen(true)}
-          className="flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
-          style={{ background: 'var(--c-accent)', color: '#fff' }}
-          title="Generate a narrative brief comparing this release with another"
-        >
-          <FileText size={12} />
-          Generate brief from this release
-        </button>
-        )}
-      </footer>
-
-      {hasBriefs && generateBriefOpen && (
-        <CreateBriefDialog
-          toReleaseName={release.name}
-          onClose={() => setGenerateBriefOpen(false)}
-        />
-      )}
     </div>
   );
 }

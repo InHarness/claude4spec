@@ -71,7 +71,6 @@ import { CONTEXT_TYPE_REGISTRY } from '../services/context-types/registry.js';
 import { poolSelector } from '../services/turn-mcp-servers.js';
 import { createC4sReaderServer, type C4sReaderDeps } from './c4s-reader.js';
 import { buildPlanToolsServer } from './plan-tools.js';
-import { buildBriefToolsServer } from './brief-tools.js';
 import { buildC4sToolsServer } from './c4s-tools.js';
 import { buildWorkspaceToolsServer } from './workspace-tools.js';
 import { buildSkillToolsServer } from './skill-tools.js';
@@ -104,8 +103,8 @@ export interface ExternalSurfaceDeps {
    */
   projectId: string;
   /**
-   * 2.1.77 (M12 `ikg2bklu`): the project's capability set. Without `briefs` the
-   * channel table has two profiles (`chat`, `ask`) and a `brief`/`patch` surface is
+   * 2.1.77 (M12 `ikg2bklu`): the project's capability set. Without `pages` the
+   * channel table has two profiles (`chat`, `ask`) and a `patch` surface is
    * empty and refused at set-up; without `entities` no entity operation enters
    * the catalog. Absent (rigs) = every capability.
    */
@@ -261,17 +260,10 @@ function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server:
     });
   }
 
-  if (set.briefTools) {
-    servers.push({
-      name: 'brief-tools',
-      // Explicit mode: no thread, so every call names its brief. See
-      // `requiresExplicitBriefTarget` in `operations/profiles.ts`.
-      server: buildBriefToolsServer(
-        { briefService: deps.briefService, target: 'explicit' },
-        deps.projectId,
-      ),
-    });
-  }
+  // 2.1.121 (M12 `ecawzsbr`): no `brief-tools` here. The `brief` row left the
+  // channel's closed table — briefs live only in a Codebase project, which this
+  // surface (M12 requires `pages`) never serves — and the threadless
+  // `brief-tools-*-explicit` mount went with it.
 
   // 2.1.4 (M23): no `patch-tools` here. `create_patch` is `mcp: n/a` — a patch has
   // one producer, the implementer in the `cli` channel (plus REST) — and the
@@ -291,8 +283,7 @@ function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server:
 
   /**
    * 0.2.99 — M37, unconditional for the same reason: both operations are
-   * read-class, so every profile admits them — `brief` above all, since the
-   * briefing methodology lives in a subfile of the active writing style. Unlike
+   * read-class, so every profile admits them. Unlike
    * the turn's copy this one carries `list_skills`: an outside caller has no
    * `<available_skills>` block. Reading crosses to this channel; INJECTION does
    * not (listing block, UI chrome, built-in subagent stay internal).
@@ -305,7 +296,7 @@ function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server:
   // Plugin-contributed servers LAST — see the ordering note above.
   // Narrowed by the rendered profile's row — its `Serwery` column, the same rule
   // the turn applies (2.1.88: no fixed whitelist of the brief's servers) — by
-  // the host before a factory runs: `brief` names only `release-tools` of the pool.
+  // the host before a factory runs.
   const row = CONTEXT_TYPE_REGISTRY[mcpRenderingProfile(deps.profile)];
   for (const entry of deps.pluginHost.buildMcpServers({ include: poolSelector(row, new Set(row.servers)) })) {
     // `buildMcpServers()` returns the host-owned `McpServerFactory` view. Every

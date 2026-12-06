@@ -112,6 +112,14 @@ vi.mock('./FileVersionHistory.js', () => ({
 vi.mock('./BriefsList.js', () => ({
   ImplementedBadge: (props: { implemented?: boolean }) =>
     createElement('span', null, props?.implemented ? 'implemented: ✅' : 'pending: ⏳'),
+  OriginBadge: (props: { origin?: { spec: string; from: string | null; to: string } | null }) =>
+    createElement(
+      'span',
+      null,
+      props?.origin
+        ? `${props.origin.spec} · ${props.origin.from ?? 'from the beginning'} → ${props.origin.to}`
+        : 'from conversation',
+    ),
 }));
 vi.mock('@tanstack/react-router', () => ({
   Link: (props: { children?: unknown }) => createElement('a', null, props?.children as never),
@@ -123,7 +131,14 @@ import { BriefDetail } from './BriefDetail.js';
 
 const LAST = 'LAST LINE OF THE BRIEF';
 const FRONTMATTER =
-  '---\ntype: brief\nfrom_release: null\nto_release: 2.1.48\ngenerated_at: 2026-10-23T00:00:00.000Z\nimplemented: false\n---\n';
+  '---\ntype: brief\norigin:\n  spec: app-spec\n  from: null\n  to: 2.1.48\ngenerated_at: 2026-10-23T00:00:00.000Z\nimplemented: false\n---\n';
+/** 2.1.121 (M21 `evyvs198`): the brief's origin — from the beginning of `app-spec` up to 2.1.48. */
+const FM = {
+  type: 'brief',
+  origin: { spec: 'app-spec', from: null, to: '2.1.48' },
+  generated_at: '2026-10-23',
+  implemented: false,
+};
 const BODY =
   Array.from({ length: Math.ceil(DEFAULT_BUDGET_CHARS / 30) }, (_, i) => `Line ${i} ${'x'.repeat(40)}`).join('\n\n') +
   `\n\n${LAST}\n`;
@@ -147,7 +162,7 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
     return json(200, {
       data: {
         path: 'big.md',
-        frontmatter: { type: 'brief', from_release: null, to_release: '2.1.48', generated_at: '2026-10-23', implemented: false },
+        frontmatter: FM,
         body: server.file.slice(FRONTMATTER.length),
         content: server.file,
         hash: server.hash,
@@ -166,7 +181,7 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
       data: {
         path: 'big.md',
         hash: 'h2',
-        frontmatter: { type: 'brief', from_release: null, to_release: '2.1.48', generated_at: '2026-10-23', implemented: false },
+        frontmatter: FM,
       },
     });
   }
@@ -234,18 +249,17 @@ describe('BriefDetail (/briefs/$)', () => {
     expect(server.file.length).toBeGreaterThan(DEFAULT_BUDGET_CHARS);
     await render();
 
-    // Header: path, provenance (`initial` for an empty from_release), → to, pending.
+    // Header: path, origin (spec and window, `from the beginning` at `from: null`), pending.
     const header = host.querySelector('header')!;
     expect(header.textContent).toContain('big.md');
-    expect(header.textContent).toContain('initial');
-    expect(header.textContent).toContain('2.1.48');
+    expect(header.textContent).toContain('app-spec · from the beginning → 2.1.48');
     expect(header.textContent).toContain('pending: ⏳');
 
     // Settings popover: the implemented toggle is the only mutable key; the rest are read-only.
     await click(host.querySelector('button[title="Brief settings"]'));
     expect(host.textContent).toContain('Immutable');
-    expect(host.textContent).toContain('from_release: (initial)');
-    expect(host.textContent).toContain('to_release: 2.1.48');
+    expect(host.textContent).toContain('origin: app-spec · from the beginning → 2.1.48');
+    expect(host.textContent).not.toContain('from_release');
     await click(button('Mark as implemented'));
     for (let i = 0; i < 3; i++) await flush();
     const patch = server.calls.find((c) => c.method === 'PATCH')!;

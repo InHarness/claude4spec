@@ -1,32 +1,37 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ParsedArgs } from '../args.js';
-import { optionalString, refuseFlags } from '../args.js';
+import { optionalString, optionalStringList, refuseFlags } from '../args.js';
 import { delegatePost } from '../delegate.js';
 import { CliError } from '../errors.js';
 import { writeOutput } from '../output.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
+const USAGE =
+  'usage: c4s create-brief --body-file <path> [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]] [--suffix <slug>] [--project <id>] [--workspace <name>]';
+
 /**
- * `c4s create-brief` — mint a brief whose body the CALLER already wrote.
+ * `c4s create-brief` — mint a brief of a Codebase project whose body the
+ * CALLER already wrote.
  *
- *   c4s create-brief --body-file <path> [--from <release>] [--suffix <slug>] \
- *     --project <slug> --workspace <name>
+ *   c4s create-brief --body-file <path> [--suffix <slug>]
+ *   c4s create-brief --body-file <path> --spec <projectId> [--from <release>] --to <release> [--roots <ids>]
  *
  * 0.2.94. The command exists for one caller: an external coding agent that has
  * read the repository and the specification, knows what drifted, and needs a
- * durable artifact for the implementer. Before this release its only door was
- * `c4s agent --ct brief`, which mints the file and then asks a turn to fill it
- * — and a turn in a `brief` thread sees `release_diff` and nothing else, so it
- * can legitimately decline to write anything. The caller got exit 0 and a brief
- * with only a heading. Here the body is an argument, and no turn runs at all.
+ * durable artifact for the implementer. Here the body is an argument, and no
+ * turn runs at all.
  *
- * ## The window is open, by definition
+ * ## The origin (2.1.121, cli-command `create-brief`)
  *
- * `--from` moves the window's start; its end is always the current state. There
- * is no `--to` and no `--roots`, and both are REFUSED rather than ignored — a
- * silently dropped flag leaves the caller believing in a scope that was never
- * applied.
+ * Without `--spec` the brief has no origin — a brief from a conversation — and
+ * `--from` / `--to` / `--roots` have nothing to point at, so they are REFUSED
+ * rather than ignored. With `--spec` the brief comes from a window of RELEASED
+ * releases of that declared specification: `--to` is required, `--from`
+ * omitted means the beginning of the specification (`origin.from: null`),
+ * `--roots` omitted means every page root. Both refusals happen HERE, before
+ * the server is addressed; whether the releases exist, and in which order, is
+ * the server's call (`RELEASE_NOT_FOUND`, `BRIEF_WINDOW_REVERSED`).
  *
  * ## The body comes from a file, never from an argument
  *
@@ -36,19 +41,30 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  * should not be reported as though the server had an opinion about it.
  */
 export async function runCreateBrief(args: ParsedArgs): Promise<void> {
-  refuseFlags(
-    args,
-    ['to', 'roots'],
-    "create-brief's window is open by definition: it always ends at the current state. Legal flags: --body-file <path>, --from <release>, --suffix <slug>, plus --project / --workspace / --server",
-    'to brief a window that ends at a named release, use the brief-authoring flow (`c4s agent --ct brief`) instead',
-  );
+  const spec = optionalString(args, 'spec');
+  if (spec === undefined) {
+    refuseFlags(
+      args,
+      ['from', 'to', 'roots'],
+      'without --spec the brief has no origin, so there is no window to point at. Legal flags: --body-file <path>, --spec <projectId>, --suffix <slug>, plus --project / --workspace / --server',
+      'pass --spec <projectId> to give the brief an origin in a window of that specification',
+    );
+  }
+  const to = optionalString(args, 'to');
+  if (spec !== undefined && to === undefined) {
+    throw new CliError(
+      'INVALID_ARGUMENT',
+      '--spec needs --to <release>: the origin of a brief requires the end of its window',
+      USAGE,
+    );
+  }
 
   const bodyFile = optionalString(args, 'body-file');
   if (!bodyFile) {
     throw new CliError(
       'INVALID_ARGUMENT',
       '--body-file <path> is required: the brief body is read from a file, never from an argument',
-      'usage: c4s create-brief --body-file <path> [--from <release>] [--suffix <slug>] --project <slug> --workspace <name>',
+      USAGE,
     );
   }
   // Resolved before it is reported, so the message names the path that was
@@ -65,15 +81,22 @@ export async function runCreateBrief(args: ParsedArgs): Promise<void> {
     );
   }
 
-  // An OMITTED `fromReleaseName` means "the latest release" on the wire; an
-  // explicit `null` would mean "open at the start", a different window. So the
-  // key is left out entirely rather than sent as null.
-  const from = optionalString(args, 'from');
   const suffix = optionalString(args, 'suffix');
+  const roots = optionalStringList(args, 'roots');
+  const origin =
+    spec === undefined
+      ? undefined
+      : {
+          specProjectId: spec,
+          // Omitted `--from` = the beginning of the specification.
+          fromReleaseName: optionalString(args, 'from') ?? null,
+          toReleaseName: to as string,
+          ...(roots !== undefined && roots.length > 0 ? { roots } : {}),
+        };
 
   const created = (await delegatePost(args, '/briefs', {
     content,
-    ...(from === undefined ? {} : { fromReleaseName: from }),
+    ...(origin === undefined ? {} : { origin }),
     ...(suffix === undefined ? {} : { suffix }),
   })) as { path: string; hash: string };
 
@@ -87,7 +110,7 @@ export const createBriefCommand: CliCommandContribution = {
   name: 'create-brief',
   operation: 'create_brief',
   executionMode: 'server-delegating',
-  flags: ['body-file', 'from', 'suffix', 'to', 'roots'],
+  flags: ['body-file', 'spec', 'from', 'to', 'roots', 'suffix'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     'INVALID_ARGUMENT',
@@ -95,6 +118,10 @@ export const createBriefCommand: CliCommandContribution = {
     'BRIEF_NOT_FOUND',
     'IMMUTABLE_FIELD',
     'BRIEF_SAME_RELEASE',
+    'BRIEF_WINDOW_REVERSED',
+    'SPEC_PROJECT_NOT_DECLARED',
+    'SPEC_PROJECT_UNAVAILABLE',
+    'RELEASE_NOT_FOUND',
   ],
   handler: runCreateBrief,
 };

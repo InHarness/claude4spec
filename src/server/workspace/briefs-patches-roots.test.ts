@@ -172,7 +172,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     });
     expect(BRIEF_HEADER).toEqual({
       type: 'brief',
-      immutable: ['type', 'from_release', 'to_release', 'generated_at', 'roots'],
+      immutable: ['type', 'origin', 'generated_at'],
       mutable: ['implemented'],
       // 2.1.102 — `nagłówek w osi wersji: nie`: the header is off the version axis.
       inVersionAxis: false,
@@ -240,7 +240,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     const { cwd, db, w, registry, mounted, briefService, indexer } = await boundArtifactRoots();
 
     // Created through the service: the file lands in `.claude4spec/briefs`.
-    const created = await briefService.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+    const created = await briefService.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' } });
     expect(created.briefPath).toBe('v1-to-v2.md');
     expect(fs.existsSync(path.join(cwd, '.claude4spec', 'briefs', 'v1-to-v2.md'))).toBe(true);
     expect(fs.existsSync(path.join(cwd, 'docs', 'v1-to-v2.md'))).toBe(false);
@@ -362,7 +362,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
 
     // The modal's brief starts as frontmatter + its heading only.
     const { db, briefService } = await boundArtifactRoots();
-    const { briefPath } = await briefService.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2' });
+    const { briefPath } = await briefService.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' } });
     const fresh = await briefService.getBrief(briefPath);
     expect(fresh.body.trim()).toBe('# Brief: v1 → v2');
 
@@ -375,7 +375,7 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
 
     const after = await briefService.getBrief(briefPath);
     expect(after.body).toBe(narrative);
-    expect(after.frontmatter).toMatchObject({ type: 'brief', from_release: 'v1', to_release: 'v2', implemented: false });
+    expect(after.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, implemented: false });
     expect(rows(db, briefPath).map((r) => [r.op, r.changedBy])).toEqual([
       ['create', 'user'],
       ['update', 'agent'],

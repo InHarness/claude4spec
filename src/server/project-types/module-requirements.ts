@@ -10,15 +10,26 @@
  * module whose requirement is not met has no route, no MCP server and no
  * service in the context — it is not merely hidden (M57 `4cvc2ecm`).
  */
-import { PAGES_CAPABILITY } from './capabilities.js';
+import { BRIEFS_CAPABILITY, PAGES_CAPABILITY } from './capabilities.js';
 import { satisfies } from '../../shared/project-types.js';
 import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 const PAGES = PAGES_CAPABILITY.name;
+const BRIEFS = BRIEFS_CAPABILITY.name;
+
+/**
+ * 2.1.121 — the modules whose `Moduł wymaga` names ALTERNATIVES: the module exists
+ * in a project that has ANY of them. M06 (`5w73z01e`): `pages` albo `briefs` —
+ * both the content of pages and the content of a brief, which a brief write
+ * addresses by section, are split into sections. A module listed here is not
+ * in {@link MODULE_REQUIREMENTS}.
+ */
+export const MODULE_REQUIREMENT_ALTERNATIVES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  M06: [PAGES, BRIEFS], // Anchors & Section Index — `5w73z01e`
+});
 
 /** Module → its `Moduł wymaga` list. A module absent here exists in every type. */
 export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  M06: [PAGES], // Anchors & Section Index — `5w73z01e`
   M08: [PAGES], // TODOs — `gtd0pqa1`
   M10: [PAGES], // Plans — `xb00jvp3`
   M12: [PAGES], // External MCP — `umup8tps`
@@ -27,7 +38,8 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   M19: [PAGES], // References & Consistency — `l5ti1ui1`
   // 2.1.99 (M22 `me0mgrms` removed): External Skills requires no capability —
   // it exists in every type; its set follows the SOURCE project (`8tvwx2ry`).
-  M36: [PAGES], // Chat Artifacts — `fsexgvc0`
+  // 2.1.121 (M36 `z89ez33c`): Chat Artifacts requires nothing — each entry of its
+  // registry is gated by its own capability (`artifactKindsFor`, `ff7ootuy`).
   M46: [PAGES], // Transagent — `tu1lzvra`
   M56: [PAGES], // Shadows — `ss25x10l`
   // 2.1.113 (M63 `gwwpggbk`): Plan Execution (the workflow `plan-execution`)
@@ -43,6 +55,8 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
 
 /** `true` when the project's capability set meets the module's `Moduł wymaga` list. */
 export function moduleMounted(capabilities: ReadonlySet<string>, module: string): boolean {
+  const anyOf = MODULE_REQUIREMENT_ALTERNATIVES[module];
+  if (anyOf) return anyOf.some((c) => capabilities.has(c));
   return satisfies(capabilities, MODULE_REQUIREMENTS[module]);
 }
 

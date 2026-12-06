@@ -82,6 +82,9 @@ export const SMART_REPLACE_DESCRIPTION =
   "Change part of one text file of this project's code by literal find-and-replace edits, applied all or none. Each edit's `find` must match `expectedMatches` times (default 1). Matching tries, in order: exact (line endings normalised), ignoring trailing whitespace, ignoring indentation — the first level with a hit decides, and at the indentation level `replaceWith` is re-indented like the matched block. `expectedMatches: \"all\"` replaces exact matches only: if `find` hits only at a tolerant level, the call is refused with the hits and their lines, so state the count instead. Each replacement reports `matchedBy` and its line range; on a tolerant level it also returns `matchedText`, the file lines actually replaced — check it. Use `match: \"literal\"` where whitespace is content (e.g. a Makefile). A miss returns where the match diverged and a near candidate, so fix `find` from that instead of re-reading the whole file. Line endings and BOM are kept. Prefer this over rewriting a file. Nothing is committed.";
 export const MOVE_CODE_FILE_DESCRIPTION =
   "Move or rename one file of this project's code, text or binary. Missing target directories are created. The target must not exist, except when only the letter case of the same file changes; an existing target is refused together with its hash, so you can overwrite it deliberately with write_code_file. Moves files only, not directories. Returns `references`: text files that still contain the old path, as candidates to update — a relative import (`../`) may not be listed, so check imports near the moved file yourself. Nothing is committed.";
+// 2.1.121 (M21 `mb8v7ra9`, mcp-tool `implementation-tools-mark-brief-implemented`).
+export const MARK_BRIEF_IMPLEMENTED_DESCRIPTION =
+  'Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.';
 export const DELETE_CODE_FILE_DESCRIPTION =
   "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.";
 
@@ -101,6 +104,7 @@ export const IMPLEMENTATION_TOOLS = [
   'smart_replace',
   'move_code_file',
   'delete_code_file',
+  'mark_brief_implemented',
 ] as const;
 export type ImplementationToolName = (typeof IMPLEMENTATION_TOOLS)[number];
 
@@ -120,7 +124,10 @@ export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, r
   planner: ['get_brief'],
   builder: ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file'],
   verifier: ['get_dependencies'],
-  reviewer: ['get_dependencies'],
+  // 2.1.121 (spec-operation `mark-brief-implemented`): the role that checks
+  // whether the brief is realised as a whole sets the flag.
+  // ASSUMPTION:mark-brief-implemented-role — that role is the reviewer.
+  reviewer: ['get_dependencies', 'mark_brief_implemented'],
 });
 
 /** The tools of the step pin's role; a role this workflow does not have mounts none. */
@@ -174,8 +181,9 @@ export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSp
       const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
       return {
         body: brief.body,
-        fromRelease: brief.frontmatter?.from_release ?? null,
-        toRelease: brief.frontmatter?.to_release ?? null,
+        // 2.1.121 (M21 `evyvs198`): the window is the brief's optional `origin`.
+        fromRelease: brief.frontmatter?.origin?.from ?? null,
+        toRelease: brief.frontmatter?.origin?.to ?? null,
         ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
       };
     },
@@ -197,6 +205,12 @@ export interface ImplementationToolsContext {
   roots: Pick<RootRegistry, 'byKind' | 'list'>;
   projectId: string | null;
   sources: ImplementationSpecSources;
+  /**
+   * 2.1.121 (M21 `mb8v7ra9`) — the briefs of this Codebase project, where
+   * `mark_brief_implemented` sets the flag. Absent: the tool refuses with
+   * `BRIEF_NOT_FOUND`.
+   */
+  briefs?: { updateFrontmatter(opts: { path: string; patch: { implemented?: boolean }; changedBy: 'agent' }): Promise<unknown> };
 }
 
 function readPinnedRun(ctx: ImplementationToolsContext): WorkflowRunFile {
@@ -352,6 +366,22 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       },
       guarded('delete_code_file', (args) => writer.deleteFile({ path: args.path })),
       WRITE_HINTS,
+    ),
+    // 2.1.121 (mcp-tool `implementation-tools-mark-brief-implemented`): sets
+    // `implemented: true` in a brief of this Codebase project; a repeat is a
+    // no-op (`BriefService.updateFrontmatter`). The answer echoes no brief.
+    mark_brief_implemented: mcpTool(
+      'mark_brief_implemented',
+      MARK_BRIEF_IMPLEMENTED_DESCRIPTION,
+      {
+        path: z.string().describe("Path of the brief within this codebase's briefs root, as the run was started with."),
+      },
+      guarded('mark_brief_implemented', async (args) => {
+        const briefPath = typeof args.path === 'string' ? args.path : '';
+        if (!ctx.briefs) throw new DomainError('BRIEF_NOT_FOUND', `brief '${briefPath}' not found: this project has no briefs`);
+        await ctx.briefs.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'agent' });
+        return { path: briefPath, implemented: true };
+      }),
     ),
   };
 

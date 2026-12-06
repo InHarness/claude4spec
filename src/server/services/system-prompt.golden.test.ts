@@ -115,11 +115,9 @@ function brief(roots?: string[]): Brief {
     path: '0-1-0-to-0-2-0.md',
     frontmatter: {
       type: 'brief',
-      from_release: '0.1.0',
-      to_release: null,
+      origin: { spec: 'my-spec', from: '0.1.0', to: '0.2.0', ...(roots ? { roots } : {}) },
       generated_at: '2026-01-01',
       implemented: false,
-      ...(roots ? { roots } : {}),
     },
     body: '# Brief body',
     content: '---\ntype: brief\n---\n# Brief body',
@@ -285,7 +283,10 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   'brief whole release': full('brief', { brief: brief() }),
   'brief no artifact': full('brief', { brief: null }),
   'brief released window': full('brief', {
-    brief: { ...brief(), frontmatter: { ...brief().frontmatter, from_release: null, to_release: '0.2.0', implemented: true } },
+    brief: {
+      ...brief(),
+      frontmatter: { ...brief().frontmatter, origin: { spec: 'my-spec', from: null, to: '0.2.0' }, implemented: true },
+    },
   }),
 
   // ── no rules passed ──────────────────────────────────────────────────────

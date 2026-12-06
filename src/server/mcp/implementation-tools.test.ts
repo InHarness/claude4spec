@@ -150,6 +150,17 @@ const RECORDS: Record<string, WriteToolRecord> = {
     ],
     hints: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
+  // 2.1.121 (M21 `mb8v7ra9`) — the rendering of `mark_brief_implemented`.
+  'implementation-tools-mark-brief-implemented': {
+    server: 'implementation-tools',
+    name: 'mark_brief_implemented',
+    description:
+      'Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.',
+    params: [
+      { name: 'path', type: 'string', required: true, description: "Path of the brief within this codebase's briefs root, as the run was started with." },
+    ],
+    hints: { readOnlyHint: null, destructiveHint: null, idempotentHint: null, openWorldHint: null },
+  },
 };
 
 // ── a code repository with an implementation file ────────────────────────────
@@ -341,7 +352,11 @@ describe('implementation-tools — the server mounted per the step pin\'s role (
       for (const role of ['planner', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
     }
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.verifier).toEqual(['get_dependencies']);
-    expect(IMPLEMENTATION_TOOLS_BY_ROLE.reviewer).toEqual(['get_dependencies']);
+    // 2.1.121: the role that checks the brief as a whole sets its flag.
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.reviewer).toEqual(['get_dependencies', 'mark_brief_implemented']);
+    for (const role of ['planner', 'builder', 'verifier'] as const) {
+      expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain('mark_brief_implemented');
+    }
     // A role this workflow does not have mounts nothing.
     expect(implementationToolsForRole('executor')).toEqual([]);
   });
@@ -384,6 +399,49 @@ describe('implementation-tools — the server mounted per the step pin\'s role (
     fs.mkdirSync(path.join(w.root, RUNS_DIR), { recursive: true });
     fs.writeFileSync(path.join(w.root, RUNS_DIR, `${RUN_ID}.json`), serializeWorkflowRunFile(w.file));
     expect((await call(client, 'get_dependencies')).body.code).toBe('WORKFLOW_RUN_NOT_FOUND');
+  });
+});
+
+describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra9`)', () => {
+  it('[entity:implementation-tools-mark-brief-implemented] the record\'s name, description and `path` param; sets `implemented: true` in this project\'s briefs and answers without echoing the brief; reviewer only; no briefs → BRIEF_NOT_FOUND', async () => {
+    const w = world();
+    const calls: unknown[] = [];
+    const server = buildImplementationToolsServer({
+      threadId: 't1',
+      pin: pinOf({ role: 'reviewer', stepId: 'u2' }),
+      codeRoot: w.root,
+      projectDir: w.root,
+      roots: w.roots,
+      projectId: 'code',
+      sources: w.sources,
+      briefs: {
+        updateFrontmatter: async (opts) => {
+          calls.push(opts);
+          return {};
+        },
+      },
+    });
+    expectToolMatchesToolRecord(declared(server, 'mark_brief_implemented'), RECORDS['implementation-tools-mark-brief-implemented']!);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(st);
+    await client.connect(ct);
+    const r = await call(client, 'mark_brief_implemented', { path: 'v1-to-v2.md' });
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({ path: 'v1-to-v2.md', implemented: true });
+    expect(calls).toEqual([{ path: 'v1-to-v2.md', patch: { implemented: true }, changedBy: 'agent' }]);
+
+    // Without the project's briefs the tool refuses.
+    const { client: bare } = await connect(w, { role: 'reviewer', stepId: 'u2' });
+    const refused = await call(bare, 'mark_brief_implemented', { path: 'v1-to-v2.md' });
+    expect(refused.isError).toBe(true);
+    expect(refused.body.code).toBe('BRIEF_NOT_FOUND');
+
+    // Not mounted for the other roles.
+    for (const pin of [{ role: 'planner' }, { role: 'builder', stepId: 'u2', partId: 'p1' }, { role: 'verifier', stepId: 'u2' }] as TestPin[]) {
+      const { client: other } = await connect(w, pin);
+      expect((await other.listTools()).tools.map((t) => t.name)).not.toContain('mark_brief_implemented');
+    }
   });
 });
 

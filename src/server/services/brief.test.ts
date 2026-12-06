@@ -8,7 +8,6 @@ import { DomainError } from './tags.js';
 import { toolFailure } from '../operations/envelope.js';
 import { BRIEF_IMMUTABLE_FRONTMATTER_KEYS } from '../../shared/entities.js';
 import { BRIEF_HEADER } from '../../shared/root-kinds.js';
-import { M21_PROMPT_BLOCKS } from './system-prompt/blocks/m21-brief.js';
 import { MarkdownFileStore } from './pages.js';
 import { hashContent } from './artifact-content.js';
 import type { SelfWriteMarker } from '../fs/sources.js';
@@ -113,25 +112,16 @@ describe('BriefService.updateContent — the suppress token and a failed write',
 });
 
 /**
- * 0.2.64 — provenance is the SHAPE OF THE WINDOW. These cases pin the three
- * legal windows, the illegal fourth, and the two things that used to be decided
- * by the `source` label instead: the `roots` guard, and the posture guard that
- * refused a brief against the current state while
- * `agent.disableDirectFilesystemAccess` was on. That refusal is gone — such a
- * brief reads no repository, it gets the analysis in the parent's `message` —
- * and it is the TYPE that pins its removal: `BriefServiceDeps` no longer carries
- * `cwd`, so the service cannot reach a project config to consult. There is no
- * runtime case to write for it; one would pass whatever the flag said.
+ * 2.1.121 (M21 `evyvs198`, `idycwxul`, `n0xasyus`) — the origin is optional
+ * and descriptive. With `origin` the brief comes from a window of released
+ * releases of an attached specification; without it, from a conversation.
+ * There is no window open to the current state, and no omitted end resolves to
+ * the latest release.
  */
-describe('BriefService.createBrief — the window is the provenance', () => {
+describe('BriefService.createBrief — the origin of a brief', () => {
   let cwd: string;
 
-  function makeService(
-    releaseService: BriefServiceDeps['releaseService'] = {
-      getLatestReleaseName: () => 'r1',
-      getRelease: () => ({ name: 'r1' }),
-    } as unknown as BriefServiceDeps['releaseService'],
-  ): BriefService {
+  function makeService(originValidator?: BriefServiceDeps['originValidator']): BriefService {
     return new BriefService({
       briefsPages: new MarkdownFileStore({ cwd, dir: 'briefs', rootId: 'briefs', kind: 'briefs' }),
       briefsWatcher: {
@@ -143,11 +133,13 @@ describe('BriefService.createBrief — the window is the provenance', () => {
       briefsSerializer: {} as BriefServiceDeps['briefsSerializer'],
       pageVersions: { recordVersion: async () => {} } as unknown as BriefServiceDeps['pageVersions'],
       chatService: {} as BriefServiceDeps['chatService'],
-      releaseService,
+      ...(originValidator ? { originValidator } : {}),
       frontmatterIndexer: { indexPage: async () => {} } as unknown as BriefServiceDeps['frontmatterIndexer'],
       ws: { broadcast: () => {} } as unknown as BriefServiceDeps['ws'],
     });
   }
+
+  const ORIGIN = { specProjectId: 'shop-spec', fromReleaseName: 'r1', toReleaseName: 'r2' };
 
   const readFrontmatter = async (briefPath: string): Promise<Record<string, unknown>> => {
     const raw = await fs.readFile(path.join(cwd, 'briefs', briefPath), 'utf-8');
@@ -161,11 +153,13 @@ describe('BriefService.createBrief — the window is the provenance', () => {
     await fs.rm(cwd, { recursive: true, force: true });
   });
 
-  it('opens the window to the current state when neither end is given, resolving `from` to latest', async () => {
-    await expect(makeService().createBrief({})).resolves.toMatchObject({
-      fromReleaseName: 'r1',
-      toReleaseName: null,
-    });
+  it('without origin writes a brief from a conversation: no `origin` key, named `brief-{date}`', async () => {
+    const { briefPath, origin } = await makeService().createBrief({});
+    expect(origin).toBeNull();
+    expect(briefPath).toMatch(/^brief-\d{4}-\d{2}-\d{2}\.md$/);
+    const fm = await readFrontmatter(briefPath);
+    expect(fm).not.toHaveProperty('origin');
+    expect(briefPath.slice('brief-'.length, 'brief-'.length + 10)).toBe(String(fm.generated_at).slice(0, 10));
   });
 
   it('writes payload `content` verbatim as the body, and appends `suffix` to the slug', async () => {
@@ -216,27 +210,60 @@ describe('BriefService.createBrief — the window is the provenance', () => {
   });
 
   it('starts with only the heading when `content` is omitted', async () => {
-    const { briefPath } = await makeService().createBrief({});
-    const raw = await fs.readFile(path.join(cwd, 'briefs', briefPath), 'utf-8');
-    expect(matter(raw).content.trim()).toBe('# Brief: r1 → (unreleased)');
+    const svc = makeService();
+    const heading = async (opts: Parameters<BriefService['createBrief']>[0]) => {
+      const { briefPath } = await svc.createBrief(opts);
+      return matter(await fs.readFile(path.join(cwd, 'briefs', briefPath), 'utf-8')).content.trim();
+    };
+    expect(await heading({ origin: ORIGIN })).toBe('# Brief: r1 → r2');
+    expect(await heading({ origin: { ...ORIGIN, fromReleaseName: null } })).toBe('# Initial brief: r2');
+    expect(await heading({})).toBe('# Brief');
   });
 
-  it('treats an explicit null `from` with a set `to` as a window open at the start', async () => {
-    await expect(
-      makeService().createBrief({ fromReleaseName: null, toReleaseName: 'r2' }),
-    ).resolves.toMatchObject({ fromReleaseName: null, toReleaseName: 'r2' });
+  it('an explicit null `from` is a window from the beginning of the specification, named `initial-to-{to}`', async () => {
+    const res = await makeService().createBrief({ origin: { ...ORIGIN, fromReleaseName: null } });
+    expect(res.origin).toEqual({ spec: 'shop-spec', from: null, to: 'r2' });
+    expect(res.briefPath).toBe('initial-to-r2.md');
   });
 
-  it('[ac:ac-createbrief-wywolany-z-fromreleasename-n] rejects a window with neither end', async () => {
-    await expect(
-      makeService().createBrief({ fromReleaseName: null, toReleaseName: null }),
-    ).rejects.toThrow(/at least one of fromReleaseName/);
+  it('[ac:ac-frontmatter-briefu-nie-ma-wartosci-st] an origin without `toReleaseName` is refused — no end names the current state', async () => {
+    for (const toReleaseName of [undefined, null, '', '  ', 'current']) {
+      const origin = { ...ORIGIN, toReleaseName } as unknown as typeof ORIGIN;
+      const attempt = makeService().createBrief({ origin });
+      if (toReleaseName === 'current') {
+        // `current` is just a name here: whether it is a RELEASED release is the
+        // validator's call against the attached specification, not the shape's.
+        await expect(attempt).resolves.toBeTruthy();
+      } else {
+        await expect(attempt, String(toReleaseName)).rejects.toMatchObject({ code: 'VALIDATION' });
+      }
+    }
   });
 
-  it('[ac:ac-walidacja-proweniencji-createbrief-do] rejects a closed window whose ends are the same release', async () => {
+  it('an origin without a specification id is refused', async () => {
     await expect(
-      makeService().createBrief({ fromReleaseName: 'r1', toReleaseName: 'r1' }),
-    ).rejects.toThrow(/from_release must differ/);
+      makeService().createBrief({ origin: { ...ORIGIN, specProjectId: ' ' } }),
+    ).rejects.toMatchObject({ code: 'VALIDATION' });
+  });
+
+  it('[ac:ac-walidacja-proweniencji-createbrief-do] rejects a window whose ends are the same release', async () => {
+    await expect(
+      makeService().createBrief({ origin: { ...ORIGIN, fromReleaseName: 'r1', toReleaseName: 'r1' } }),
+    ).rejects.toMatchObject({ code: 'BRIEF_SAME_RELEASE' });
+  });
+
+  it('runs the origin validator before the file is allocated, and only for a brief with origin', async () => {
+    const seen: unknown[] = [];
+    const refusing = makeService((origin) => {
+      seen.push(origin);
+      throw new DomainError('RELEASE_NOT_FOUND', 'not released');
+    });
+    await expect(refusing.createBrief({ origin: ORIGIN })).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' });
+    expect(seen).toEqual([{ spec: 'shop-spec', from: 'r1', to: 'r2' }]);
+    await expect(fs.readdir(path.join(cwd, 'briefs'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // A brief from a conversation has no window to validate.
+    await expect(refusing.createBrief({})).resolves.toMatchObject({ origin: null });
+    expect(seen).toHaveLength(1);
   });
 
   /**
@@ -245,68 +272,49 @@ describe('BriefService.createBrief — the window is the provenance', () => {
    * after trim, and without resolving either end first.
    */
   describe('BRIEF_SAME_RELEASE compares names', () => {
-    const lookups: string[] = [];
-    const recordingReleases = (known: string[]) =>
-      ({
-        getLatestReleaseName: () => known[known.length - 1] ?? null,
-        getRelease: (name: string) => {
-          lookups.push(name);
-          if (!known.includes(name)) throw Object.assign(new Error(`release '${name}' not found`), { code: 'NOT_FOUND' });
-          return { name };
-        },
-      }) as unknown as BriefServiceDeps['releaseService'];
+    const lookups: unknown[] = [];
+    const recording = (origin: unknown) => {
+      lookups.push(origin);
+    };
 
     beforeEach(() => {
       lookups.length = 0;
     });
 
-    it('[ac:ac-createbrief-z-fromreleasename-i-torel] v0.3 / V0.3 differ only in case and pass the window validation', async () => {
+    it('[ac:ac-createbrief-z-fromreleasename-i-torel] v0.3 / V0.3 differ only in case and pass the shape check', async () => {
       await expect(
-        makeService(recordingReleases(['v0.3', 'V0.3'])).createBrief({ fromReleaseName: 'v0.3', toReleaseName: 'V0.3' }),
-      ).resolves.toMatchObject({ fromReleaseName: 'v0.3', toReleaseName: 'V0.3' });
+        makeService(recording).createBrief({ origin: { ...ORIGIN, fromReleaseName: 'v0.3', toReleaseName: 'V0.3' } }),
+      ).resolves.toMatchObject({ origin: { from: 'v0.3', to: 'V0.3' } });
     });
 
     it('equal names after trim are the same release', async () => {
       await expect(
-        makeService(recordingReleases(['r1'])).createBrief({ fromReleaseName: ' r1', toReleaseName: 'r1 ' }),
+        makeService(recording).createBrief({ origin: { ...ORIGIN, fromReleaseName: ' r1', toReleaseName: 'r1 ' } }),
       ).rejects.toMatchObject({ code: 'BRIEF_SAME_RELEASE' });
     });
 
-    it('refuses BEFORE any release lookup — a same-name window of a missing release is BRIEF_SAME_RELEASE, not NOT_FOUND', async () => {
+    it('refuses BEFORE the validator reads the specification — a same-name window is BRIEF_SAME_RELEASE, not RELEASE_NOT_FOUND', async () => {
       await expect(
-        makeService(recordingReleases([])).createBrief({ fromReleaseName: 'ghost', toReleaseName: 'ghost' }),
+        makeService(recording).createBrief({ origin: { ...ORIGIN, fromReleaseName: 'ghost', toReleaseName: 'ghost' } }),
       ).rejects.toMatchObject({ code: 'BRIEF_SAME_RELEASE' });
       expect(lookups).toEqual([]);
     });
-
-    it('an explicit `to: null` skips the comparison — the open window is the current state, not a release', async () => {
-      await expect(
-        makeService(recordingReleases(['r1'])).createBrief({ fromReleaseName: 'r1', toReleaseName: null }),
-      ).resolves.toMatchObject({ fromReleaseName: 'r1', toReleaseName: null });
-    });
   });
 
-  it('rejects `roots` while the `to` end is open — no second release to scope against', async () => {
-    await expect(
-      makeService().createBrief({ fromReleaseName: 'r1', roots: ['spec'] }),
-    ).rejects.toThrow(/roots is not allowed/);
-  });
-
-  it('writes five frontmatter keys and neither `source` nor `generator_version`', async () => {
-    const { briefPath } = await makeService().createBrief({
-      fromReleaseName: 'r1',
-      toReleaseName: 'r2',
-    });
+  it('[brief-frontmatter-contract] writes `type`, `origin`, `generated_at`, `implemented` — no window ends beside `origin`, neither `source` nor `generator_version`', async () => {
+    const { briefPath } = await makeService().createBrief({ origin: ORIGIN });
+    expect(briefPath).toBe('r1-to-r2.md');
     const fm = await readFrontmatter(briefPath);
+    expect(Object.keys(fm)).toEqual(['type', 'origin', 'generated_at', 'implemented']);
     expect(fm).toMatchObject({
       type: 'brief',
-      from_release: 'r1',
-      to_release: 'r2',
+      origin: { spec: 'shop-spec', from: 'r1', to: 'r2' },
       implemented: false,
     });
     expect(fm.generated_at).toEqual(expect.any(String));
-    expect(fm).not.toHaveProperty('source');
-    expect(fm).not.toHaveProperty('generator_version');
+    for (const gone of ['from_release', 'to_release', 'roots', 'source', 'generator_version']) {
+      expect(fm).not.toHaveProperty(gone);
+    }
   });
 
 });
@@ -392,14 +400,12 @@ describe('BriefService — legacy briefs carrying source / generator_version', (
     ).resolves.toBeTruthy();
   });
 
-  it('[ac:ac-update-brief-odrzuca-probe-zmiany-kto] refuses content whose frontmatter changes any of the five immutable fields, with IMMUTABLE_FIELD, before writing', async () => {
+  it('[ac:ac-update-brief-odrzuca-probe-zmiany-kto] refuses content whose frontmatter changes any of the three immutable fields, with IMMUTABLE_FIELD, before writing — adding `origin` to a brief from a conversation included', async () => {
     const service = makeService();
     const current = await service.getBrief('legacy.md');
     const changes: Array<[string, string]> = [
       ['type', current.content.replace('type: brief', 'type: plan')],
-      ['from_release', current.content.replace('from_release: r1', 'from_release: r2')],
-      ['to_release', current.content.replace('to_release: null', 'to_release: r9')],
-      ['roots', current.content.replace('implemented: false', 'implemented: false\nroots:\n  - docs')],
+      ['origin', current.content.replace('implemented: false', 'implemented: false\norigin:\n  spec: s\n  from: r1\n  to: r2')],
       ['generated_at', current.content.replace('2026-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z')],
     ];
     expect(changes.map(([field]) => field).sort()).toEqual([...BRIEF_IMMUTABLE_FRONTMATTER_KEYS].sort());
@@ -442,11 +448,11 @@ describe('BriefService — legacy briefs carrying source / generator_version', (
 });
 
 /**
- * M21 `m21fmtct` — `roots` is immutable identity: written verbatim at creation,
- * omitted for the whole release, part of the slug, and protected on every agent
- * write exactly like the two ends of the window.
+ * M21 `4xwwuy3k` (2.1.121) — `origin` is immutable as a whole, `origin.roots`
+ * with it: written verbatim at creation, omitted for the whole specification,
+ * part of the slug, and protected on every agent write.
  */
-describe('BriefService — the `roots` scope frontmatter', () => {
+describe('BriefService — the `origin.roots` scope and the immutable origin', () => {
   let cwd: string;
 
   function makeService(): BriefService {
@@ -456,10 +462,6 @@ describe('BriefService — the `roots` scope frontmatter', () => {
       briefsSerializer: {} as BriefServiceDeps['briefsSerializer'],
       pageVersions: { recordVersion: async () => {} } as unknown as BriefServiceDeps['pageVersions'],
       chatService: {} as BriefServiceDeps['chatService'],
-      releaseService: {
-        getLatestReleaseName: () => 'v1',
-        getRelease: () => ({ name: 'v1' }),
-      } as unknown as BriefServiceDeps['releaseService'],
       frontmatterIndexer: { indexPage: async () => {} } as unknown as BriefServiceDeps['frontmatterIndexer'],
       ws: { broadcast: () => {} } as unknown as BriefServiceDeps['ws'],
     });
@@ -472,51 +474,44 @@ describe('BriefService — the `roots` scope frontmatter', () => {
     await fs.rm(cwd, { recursive: true, force: true });
   });
 
-  it('[ac:ac-frontmatter-roots-string-jest-immutab] `roots` is immutable on update_brief like the window ends; absent or `[]` means the whole release; the stored value is what release_diff gets', async () => {
+  it('[ac:ac-frontmatter-roots-string-jest-immutab] `origin.roots` is immutable with the whole `origin`; absent or `[]` means every page root of the specification', async () => {
     const service = makeService();
+    const origin = { specProjectId: 'shop-spec', fromReleaseName: 'v1', toReleaseName: 'v2' };
 
-    // Absent and `[]` are the same scope: the whole release — no key, no slug segment.
-    const whole = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2' });
-    const empty = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', roots: [] });
+    // Absent and `[]` are the same scope: the whole specification — no key, no slug segment.
+    const whole = await service.createBrief({ origin });
+    const empty = await service.createBrief({ origin: { ...origin, roots: [] } });
     expect(whole.briefPath).toBe('v1-to-v2.md');
     expect(empty.briefPath).toBe('v1-to-v2-2.md');
     for (const p of [whole.briefPath, empty.briefPath]) {
-      const fm = (await service.getBrief(p)).frontmatter as Record<string, unknown>;
-      expect(fm).not.toHaveProperty('roots');
+      const fm = (await service.getBrief(p)).frontmatter;
+      expect(fm.origin).toEqual({ spec: 'shop-spec', from: 'v1', to: 'v2' });
+      expect(fm.origin).not.toHaveProperty('roots');
     }
 
-    // A scoped brief stores the array verbatim, and it is part of the slug.
-    const scoped = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', roots: ['docs', 'skills'] });
+    // [ac:ac-createbrief-roots-tworzy-dokladnie-je] A scoped brief is ONE file,
+    // storing the array verbatim, and the array is part of the slug.
+    const scoped = await service.createBrief({ origin: { ...origin, roots: ['docs', 'skills'] } });
     expect(scoped.briefPath).toBe('v1-to-v2-docs-skills.md');
+    expect(await fs.readdir(path.join(cwd, 'briefs'))).toHaveLength(3);
     const brief = await service.getBrief(scoped.briefPath);
-    expect(brief.frontmatter.roots).toEqual(['docs', 'skills']);
+    expect(brief.frontmatter.origin?.roots).toEqual(['docs', 'skills']);
 
-    // Immutable for the agent, like `from_release` / `to_release`.
+    // Immutable for the agent, as a whole: a root dropped, the roots removed, an
+    // end moved, the specification renamed, or the origin removed altogether.
     for (const content of [
-      brief.content.replace('  - skills\n', ''),
-      brief.content.replace(/roots:\n  - docs\n  - skills\n/, ''),
-      brief.content.replace('from_release: v1', 'from_release: v0'),
+      brief.content.replace('    - skills\n', ''),
+      brief.content.replace(/  roots:\n    - docs\n    - skills\n/, ''),
+      brief.content.replace('from: v1', 'from: v0'),
+      brief.content.replace('spec: shop-spec', 'spec: other-spec'),
+      brief.content.replace(/origin:\n(  .*\n)+/, ''),
     ]) {
       expect(content).not.toBe(brief.content);
       await expect(
         service.updateContent({ path: scoped.briefPath, content, expectedHash: brief.hash, changedBy: 'agent' }),
       ).rejects.toMatchObject({ code: 'IMMUTABLE_FIELD' });
     }
-    expect((await service.getBrief(scoped.briefPath)).frontmatter.roots).toEqual(['docs', 'skills']);
-
-    // Reproducible: the brief thread is told to pass exactly the stored array to
-    // every release_diff call, so the page input does not depend on HEAD.
-    const scopeBlock = M21_PROMPT_BLOCKS.find((b) => b.name === 'brief_scope')!;
-    const rendered = scopeBlock.render({
-      brief,
-      roots: [{ id: 'docs', name: 'Docs', dir: 'docs', builtin: true }],
-    } as unknown as Parameters<typeof scopeBlock.render>[0]);
-    expect(rendered).toContain('pass `roots: ["docs","skills"]` to EVERY release_diff call');
-    const wholeBlock = scopeBlock.render({
-      brief: await service.getBrief(whole.briefPath),
-      roots: [],
-    } as unknown as Parameters<typeof scopeBlock.render>[0]);
-    expect(wholeBlock).toBeNull();
+    expect((await service.getBrief(scoped.briefPath)).frontmatter.origin?.roots).toEqual(['docs', 'skills']);
   });
 });
 

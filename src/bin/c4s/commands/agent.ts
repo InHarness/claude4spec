@@ -24,9 +24,9 @@ import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registr
  *   c4s agent "<msg>" --ct ask                 # an `ask` thread opened directly (not a consultation)
  *   c4s agent "<msg>" --ct <value>             # any value of the project's context-type registry
  *   c4s agent "<msg>" --ct brief --brief <path>       # attach-mode
- *   c4s agent "<msg>" --ct brief                      # create-mode, window open to the current state
- *   c4s agent "<msg>" --ct brief --from <r> --to <r>  # create-mode, closed window
- *   c4s agent "<msg>" --ct brief --to <r>             # create-mode, window open at the start
+ *   c4s agent "<msg>" --ct brief                      # create-mode, a brief without origin
+ *   c4s agent "<msg>" --ct brief --spec <id> [--from <r>] --to <r> [--roots <r1,r2>]
+ *                                                     # create-mode, origin in a window of that specification
  *   c4s agent "<msg>" --thread <id>            # continue (—ct not needed)
  *
  * The terse peer-consult shorthand lives in `ask.ts` (no `--ct`: the peer picks
@@ -67,8 +67,9 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
   const workspace = args.workspace;
 
   // Create-mode flags (only meaningful for --ct brief); forwarded verbatim.
-  // No provenance selector — provenance is the shape of the window, and these
-  // two ends are the window.
+  // 2.1.121: `--spec` gives the brief an origin; `--from`/`--to`/`--roots`
+  // belong to it (runAgent refuses them without `--spec`, and `--spec` without `--to`).
+  const specFlag = optionalString(args, 'spec');
   const fromFlag = optionalString(args, 'from');
   const toFlag = optionalString(args, 'to');
   const rootsFlag = optionalStringList(args, 'roots');
@@ -154,6 +155,7 @@ export async function runAgentCmd(args: ParsedArgs): Promise<void> {
       planPath,
       patchPath,
       // Create-payload przekazywany plasko, dokladnie tak jak `effort`.
+      specProjectId: specFlag,
       fromReleaseName: fromFlag,
       toReleaseName: toFlag,
       roots: rootsFlag,
@@ -225,7 +227,7 @@ function extractText(content: string): string {
 export const agentCommand: CliCommandContribution = {
   name: 'agent',
   executionMode: 'server-delegating',
-  flags: ['ct', 'brief', 'plan', 'patch', 'thread', 'effort', 'model', 'from', 'to', 'roots', 'suffix'],
+  flags: ['ct', 'brief', 'plan', 'patch', 'thread', 'effort', 'model', 'spec', 'from', 'to', 'roots', 'suffix'],
   errorCodes: [
     ...SERVER_DELEGATING_CODES,
     // 2.1.26 (M11 `g24dkd8t`) — the turn family's 409 for a `--thread`
@@ -235,6 +237,9 @@ export const agentCommand: CliCommandContribution = {
     'VALIDATION',
     'BRIEF_NOT_FOUND',
     'BRIEF_SAME_RELEASE',
+    'BRIEF_WINDOW_REVERSED',
+    'SPEC_PROJECT_NOT_DECLARED',
+    'SPEC_PROJECT_UNAVAILABLE',
     'RELEASE_NOT_FOUND',
     // 2.1.74 — `--plan` / `--patch` on an artifact that does not exist.
     'NOT_FOUND',

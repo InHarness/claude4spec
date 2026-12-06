@@ -7,15 +7,13 @@ import {
   useCreateBriefThread,
   useSetBriefImplemented,
 } from '../hooks/useBriefs.js';
-import type { BriefFrontmatterView } from '../lib/briefs-api.js';
+import { briefOriginOf, type BriefFrontmatterView } from '../lib/briefs-api.js';
 import { useChatStore } from '../state/chat.js';
 import { useArtifactThreads } from '../hooks/useArtifactThreads.js';
 import { BriefEditor } from './BriefEditor.js';
 import { ArtifactThreadsPanel } from './ArtifactThreadsPanel.js';
 import { FileVersionHistory } from './FileVersionHistory.js';
-import { ImplementedBadge } from './BriefsList.js';
-import { TitledBadge } from './TitledBadge.js';
-import { Badge } from '../host-ui-kit/actions/Badge.js';
+import { ImplementedBadge, OriginBadge } from './BriefsList.js';
 
 interface Props {
   briefPath: string;
@@ -27,9 +25,10 @@ type ViewTab = 'artifact' | 'threads' | 'history';
  * M21 brief detail page. Three-pane layout zwiniety w taby (mniejszy ekran-real-estate
  * niz Plans, brief jest mocno read+chat, threads sa bardziej peryferyjne).
  *
- * Header pokazuje from→to badges + status (implemented/pending) w tinted bg.
- * Settings popover edytuje wyłącznie `implemented` (toggle); reszta frontmatter
- * to immutable badges read-only.
+ * Header pokazuje badge pochodzenia (2.1.121: specyfikacja i okno z `origin`
+ * albo "from conversation", jak na liście) + status (implemented/pending).
+ * Settings popover edytuje wyłącznie `implemented` (toggle); pola niezmienne
+ * (`type`, `origin`, `generated_at`) są read-only.
  */
 export function BriefDetail({ briefPath }: Props) {
   const { data: brief, isLoading } = useBrief(briefPath);
@@ -54,6 +53,7 @@ export function BriefDetail({ briefPath }: Props) {
   }
 
   const fm = brief.frontmatter as BriefFrontmatterView;
+  const origin = briefOriginOf(fm);
 
   const handleNewThread = async () => {
     const result = await createThread.mutateAsync(undefined);
@@ -88,20 +88,8 @@ export function BriefDetail({ briefPath }: Props) {
           >
             {briefPath}
           </span>
-          {/* 2.1.40: the provenance markers are values — catalog `Badge`s. */}
-          {fm.from_release === null ? (
-            <TitledBadge
-              label="initial"
-              mono
-              small
-              foreground="var(--c-muted)"
-              title="Initial brief — no previous release; comparing against an empty baseline."
-            />
-          ) : (
-            <Badge label={fm.from_release} mono small foreground="var(--c-accent)" />
-          )}
-          <span style={{ color: 'var(--c-subtle)', fontSize: 11 }}>→</span>
-          <Badge label={fm.to_release} mono small foreground="var(--c-accent)" />
+          {/* 2.1.121: the origin — spec and window, or "from conversation" — as on the list. */}
+          <OriginBadge origin={origin} />
           <ImplementedBadge implemented={fm.implemented === true} />
         </div>
         <span className="flex-1" />
@@ -151,8 +139,14 @@ export function BriefDetail({ briefPath }: Props) {
               </div>
               <div className="text-[11px] font-mono space-y-0.5" style={{ color: 'var(--c-muted)' }}>
                 <div>type: {String(fm.type)}</div>
-                <div>from_release: {fm.from_release ?? '(initial)'}</div>
-                <div>to_release: {fm.to_release ?? '(unreleased)'}</div>
+                <div>
+                  origin:{' '}
+                  {origin
+                    ? `${origin.spec} · ${origin.from ?? 'from the beginning'} → ${origin.to}${
+                        origin.roots?.length ? ` · roots: ${origin.roots.join(', ')}` : ''
+                      }`
+                    : '(from conversation)'}
+                </div>
                 <div>generated_at: {String(fm.generated_at)}</div>
               </div>
             </div>

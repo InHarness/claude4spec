@@ -27,7 +27,7 @@ const PLACEHOLDER = '{opis do promptu z wpisu typu projektu — wstawiany dosło
 
 /** The `code` of `opis-typu-spec-do-promptu`, verbatim. */
 const OPIS_SPEC =
-  'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.';
+  'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
 /** The `code` of `opis-typu-skill-do-promptu`, verbatim. */
 const OPIS_SKILL =
   'This project is a Skill: its pages are, as a whole, one package of instructions for agents, exposed to the other projects of the workspace. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile of the package that the entry page may point to. Write each page for the agent that will follow it, not for a human reader of a specification. The project has no entities and no briefs.';

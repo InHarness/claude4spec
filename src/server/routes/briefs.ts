@@ -36,22 +36,18 @@ export function briefsRouter(briefs: BriefService, chat: ChatService): Router {
         // Typed as the request DTO, but read defensively: the wire is untrusted,
         // so every field's runtime type is checked below before it is used.
         const body: BriefCreateRequest = req.body ?? {};
-        // 0.2.64: no provenance selector on the wire. The payload says which end
-        // of the window is open and nothing else, so it cannot contradict itself:
-        // `fromReleaseName === null` ⇒ open at the start (no previous release),
-        // `toReleaseName === null`   ⇒ open to the current state.
-        const fromIsValid =
-          body.fromReleaseName === null ||
-          body.fromReleaseName === undefined ||
-          typeof body.fromReleaseName === 'string';
-        const toIsValid =
-          body.toReleaseName === null ||
-          body.toReleaseName === undefined ||
-          typeof body.toReleaseName === 'string';
-        if (!fromIsValid || !toIsValid) {
+        // 2.1.121 (M21 `evyvs198`): the origin is optional. Present ⇒ a brief
+        // from a release window of an attached specification; absent ⇒ a brief
+        // from a conversation. Its shape is checked by `createBrief`, so an
+        // in-process caller cannot bypass it; here only "an object or nothing".
+        if (
+          body.origin !== undefined &&
+          body.origin !== null &&
+          (typeof body.origin !== 'object' || Array.isArray(body.origin))
+        ) {
           throw new DomainError(
             'VALIDATION',
-            'fromReleaseName/toReleaseName must be a string or null',
+            'origin must be an object { specProjectId, fromReleaseName, toReleaseName, roots? }',
           );
         }
         // 0.2.94: the body, when the caller already has one. Only its TYPE is
@@ -61,51 +57,25 @@ export function briefsRouter(briefs: BriefService, chat: ChatService): Router {
         if (body.content !== undefined && typeof body.content !== 'string') {
           throw new DomainError('VALIDATION', 'content must be a string');
         }
-        // Forwarded VERBATIM — `undefined` and `null` are different windows here
-        // (`undefined` ⇒ the latest release, `null` ⇒ open at the start), so
-        // collapsing them with `?? null` would silently rewrite the request.
-        const fromName = body.fromReleaseName;
-        const toName = body.toReleaseName;
-        // 0.1.96 (M21/L13) brief scope: an array of root ids the brief covers.
-        // Absent / empty ⇒ whole-release (createBrief omits the `roots` frontmatter
-        // + slug segment). A non-array or non-string entry is a client bug → 400.
-        let roots: string[] | undefined;
-        if (body.roots !== undefined) {
-          if (!Array.isArray(body.roots) || body.roots.some((r) => typeof r !== 'string')) {
-            throw new DomainError('VALIDATION', 'roots must be an array of root id strings');
-          }
-          roots = body.roots.length > 0 ? body.roots : undefined;
-        }
-        // roots is a dead field once the window's `to` end is open — enforced
-        // inside `createBrief` itself (shared by this route and any in-process
-        // caller), not duplicated here.
         // 0.1.69 / 2.1.27: `createBrief` is file-only — it opens no thread — and
         // this route composes it with `createThreadForBrief`, so the UI "New
         // brief" action and `c4s create-brief` still get their initial thread.
         // `additionalPrompt` is a client concern (appended to the first user message after redirect), not
         // persisted server-side.
-        // `resolvedFromName` may differ from `fromName` — `createBrief` expands an
-        // OMITTED `fromReleaseName` to the latest release.
-        const {
-          briefPath,
-          fromReleaseName: resolvedFromName,
-          toReleaseName: resolvedToName,
-        } = await briefs.createBrief({
-          fromReleaseName: fromName,
-          toReleaseName: toName,
+        const { briefPath, origin } = await briefs.createBrief({
+          origin: body.origin ?? undefined,
           // Verbatim, and `undefined` stays `undefined`: a missing body and an
           // empty one are different requests, and only the first is legal.
           content: body.content,
           suffix: typeof body.suffix === 'string' ? body.suffix : undefined,
-          roots,
         });
-        // The title names the window, since that is all the provenance there is.
+        // The title names the window when there is one, else the file.
         const threadTitle =
-          resolvedToName === null
-            ? `Brief: ${resolvedFromName ?? 'HEAD'} → (unreleased)`
-            : resolvedFromName === null
-              ? `Initial brief: ${resolvedToName}`
-              : `Brief: ${resolvedFromName} → ${resolvedToName}`;
+          origin === null
+            ? `Brief: ${briefPath}`
+            : origin.from === null
+              ? `Initial brief: ${origin.to}`
+              : `Brief: ${origin.from} → ${origin.to}`;
         // 0.2.94: the initial thread is opened in BOTH variants, `content` or not
         // — it is the anchor the `brief-detail` shell renders around, not a
         // request to write anything. No turn is started here in either case.

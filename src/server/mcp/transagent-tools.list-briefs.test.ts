@@ -14,8 +14,8 @@ import { toolAdmittedByProfile } from '../operations/profile-gate.js';
  * `list_briefs`, rendered in `transagent-tools` for the top-level chat
  * orchestrator (the server is mounted only there — asserted in
  * agent-turn.test.ts, together with its absence from a `brief` thread). A REAL
- * `BriefService.listBriefs` (the `implemented` filter, the release-axis sort)
- * over an in-memory frontmatter index and a fixed release axis. Every brief has
+ * `BriefService.listBriefs` (the `implemented` filter, the `generated_at` sort,
+ * 2.1.121) over an in-memory frontmatter index. Every brief has
  * a version whose content carries a body marker, so a row that leaked brief
  * content would show it.
  */
@@ -24,21 +24,17 @@ type Rec = { rootId: string; path: string; frontmatter: Record<string, unknown> 
 
 const BRIEFS = systemRootId('briefs');
 const BODY_MARKER = 'SECRET-BRIEF-BODY';
-/** The release axis, oldest first — rank = index (as `releaseRankByName` answers). */
-const AXIS = ['v1', 'v2', 'v3'];
-
 function brief(fm: {
   title: string;
-  from: string | null;
-  to: string | null;
+  /** `null` = a brief from a conversation (no `origin`). */
+  window: { from: string | null; to: string } | null;
   generatedAt: string;
   implemented?: boolean;
 }): Record<string, unknown> {
   return {
     type: 'brief',
     title: fm.title,
-    from_release: fm.from,
-    to_release: fm.to,
+    ...(fm.window ? { origin: { spec: 'spec-a', from: fm.window.from, to: fm.window.to } } : {}),
     generated_at: fm.generatedAt,
     ...(fm.implemented !== undefined ? { implemented: fm.implemented } : {}),
   };
@@ -62,7 +58,6 @@ function serviceOver(briefs: Record<string, Record<string, unknown>>) {
         data: { content: `---\ntype: brief\n---\n# Brief\n\n${BODY_MARKER}\n` },
       }),
     },
-    releaseService: { releaseRankByName: () => new Map(AXIS.map((name, i) => [name, i])) },
     chatService: { threadCountForBrief: () => 0 },
   } as unknown as ConstructorParameters<typeof BriefService>[0]);
 }
@@ -110,31 +105,36 @@ describe('transagent-tools · list_briefs (2.1.18)', () => {
     expect(toolAdmittedByProfile('chat', 'list_briefs')).toBe(true);
   });
 
-  it('[ac:ac-list-briefs-wywolane-w-watku-chat-top] list_briefs (the top-level chat thread\'s transagent-tools) returns the project\'s briefs, on the release axis, without their content', async () => {
+  it('[ac:ac-list-briefs-wywolane-w-watku-chat-top] list_briefs (the top-level chat thread\'s transagent-tools) returns the project\'s briefs, by generated_at, without their content', async () => {
     const service = serviceOver({
-      'a-v1-v2.md': brief({ title: 'A', from: 'v1', to: 'v2', generatedAt: '2026-10-01T00:00:00.000Z', implemented: true }),
-      'b-v2-v3.md': brief({ title: 'B', from: 'v2', to: 'v3', generatedAt: '2026-10-02T00:00:00.000Z' }),
-      // Open to the current state from the newest release — the top of the list.
-      'c-v3-open.md': brief({ title: 'C', from: 'v3', to: null, generatedAt: '2026-10-03T00:00:00.000Z' }),
-      // A release the DB does not know — the tail.
-      'd-unknown.md': brief({ title: 'D', from: 'v0', to: 'v9-gone', generatedAt: '2026-10-04T00:00:00.000Z' }),
+      'a-v1-v2.md': brief({ title: 'A', window: { from: 'v1', to: 'v2' }, generatedAt: '2026-10-01T00:00:00.000Z', implemented: true }),
+      'b-v2-v3.md': brief({ title: 'B', window: { from: 'v2', to: 'v3' }, generatedAt: '2026-10-02T00:00:00.000Z' }),
+      // A brief from a conversation — no origin, ordered with the rest.
+      'brief-2026-10-03.md': brief({ title: 'C', window: null, generatedAt: '2026-10-03T00:00:00.000Z' }),
+      'initial-to-v1.md': brief({ title: 'D', window: { from: null, to: 'v1' }, generatedAt: '2026-10-04T00:00:00.000Z' }),
     });
     const { isError, raw, body } = await list(service);
     expect(isError).toBe(false);
 
-    // The project's briefs — every one of them, newest cycle first, unknown release last.
-    expect(paths(body)).toEqual(['c-v3-open.md', 'b-v2-v3.md', 'a-v1-v2.md', 'd-unknown.md']);
+    // The project's briefs — every one of them, youngest first, whatever their origin.
+    expect(paths(body)).toEqual(['initial-to-v1.md', 'brief-2026-10-03.md', 'b-v2-v3.md', 'a-v1-v2.md']);
     expect(body.total).toBe(4);
     expect(body.hasMore).toBe(false);
-    expect(body.briefs[0]).toEqual({
-      path: 'c-v3-open.md',
+    // A brief from a conversation has no `origin`; a brief from a window carries it.
+    expect(body.briefs[1]).toEqual({
+      path: 'brief-2026-10-03.md',
       title: 'C',
-      fromRelease: 'v3',
-      toRelease: null,
       implemented: false,
       generatedAt: '2026-10-03T00:00:00.000Z',
     });
-    expect(body.briefs[2]).toMatchObject({ path: 'a-v1-v2.md', implemented: true });
+    expect(body.briefs[0]).toEqual({
+      path: 'initial-to-v1.md',
+      title: 'D',
+      origin: { spec: 'spec-a', from: null, to: 'v1' },
+      implemented: false,
+      generatedAt: '2026-10-04T00:00:00.000Z',
+    });
+    expect(body.briefs[3]).toMatchObject({ path: 'a-v1-v2.md', implemented: true });
 
     // Without their content.
     for (const row of body.briefs as Array<Record<string, unknown>>) {
@@ -145,17 +145,16 @@ describe('transagent-tools · list_briefs (2.1.18)', () => {
     // The `implemented` filter narrows the same set without reordering the rest,
     // and `total` is counted after it.
     const pending = (await list(service, { implemented: false })).body;
-    expect(paths(pending)).toEqual(['c-v3-open.md', 'b-v2-v3.md', 'd-unknown.md']);
+    expect(paths(pending)).toEqual(['initial-to-v1.md', 'brief-2026-10-03.md', 'b-v2-v3.md']);
     expect(pending.total).toBe(3);
     expect(paths((await list(service, { implemented: true })).body)).toEqual(['a-v1-v2.md']);
   });
 
-  it('[section:0kz2u8g7] windows the release-axis list per the M39 implicit matrix: limit / offset, total before the slice, hasMore, finite default', async () => {
+  it('[section:0kz2u8g7] windows the generated_at-ordered list per the M39 implicit matrix: limit / offset, total before the slice, hasMore, finite default', async () => {
     const many: Record<string, Record<string, unknown>> = {};
     for (let i = 0; i < DEFAULT_LIMITS.listBriefs + 5; i++) {
       const n = String(i).padStart(3, '0');
-      // One release window, so the tie-break (generated_at desc) decides the order.
-      many[`b-${n}.md`] = brief({ title: `B${n}`, from: 'v1', to: 'v2', generatedAt: `2026-01-01T00:00:00.${n}Z` });
+      many[`b-${n}.md`] = brief({ title: `B${n}`, window: { from: 'v1', to: 'v2' }, generatedAt: `2026-01-01T00:00:00.${n}Z` });
     }
     const service = serviceOver(many);
 
@@ -188,9 +187,9 @@ describe('transagent-tools · list_briefs (2.1.18)', () => {
     const many: Record<string, Record<string, unknown>> = {};
     for (let i = 0; i < 60; i++) {
       const n = String(i).padStart(3, '0');
-      many[`b-${n}.md`] = brief({ title: `B${n}`, from: 'v1', to: 'v2', generatedAt: `2026-01-01T00:00:00.${n}Z` });
+      many[`b-${n}.md`] = brief({ title: `B${n}`, window: { from: 'v1', to: 'v2' }, generatedAt: `2026-01-01T00:00:00.${n}Z` });
     }
-    many['z-undated.md'] = brief({ title: 'Z', from: 'v2', to: null, generatedAt: '' });
+    many['z-undated.md'] = brief({ title: 'Z', window: null, generatedAt: '' });
     const service = serviceOver(many);
 
     const first = (await list(service)).body;
@@ -200,12 +199,12 @@ describe('transagent-tools · list_briefs (2.1.18)', () => {
     expect(first.total).toBe(61);
     expect(first.hasMore).toBe(true);
     expect(paths(first)).toEqual(paths((await list(service, { offset: 0, limit: 50 })).body));
-    // The brief open from v2 heads the list; its empty generatedAt comes back as null.
-    expect(first.briefs[0]).toEqual({
+    // The youngest brief heads the list; the undated one closes it, its empty generatedAt answered as null.
+    expect(first.briefs[0]).toMatchObject({ path: 'b-059.md' });
+    const all = (await list(service, { limit: 100 })).body;
+    expect(all.briefs[60]).toEqual({
       path: 'z-undated.md',
       title: 'Z',
-      fromRelease: 'v2',
-      toRelease: null,
       implemented: false,
       generatedAt: null,
     });

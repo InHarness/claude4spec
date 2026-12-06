@@ -13,17 +13,21 @@
  * 2.1.26 (M12 `ecawzsbr`) — the rendering in the `mcp` channel. The reads
  * COMMON to every profile are the read tools of the discovery core and of the
  * skills registry (the `c4s-reader` server's own), `list_projects` and the
- * release reads; plans and briefs go through their explicit-addressing tools.
+ * release reads; plans go through their explicit-addressing tools.
+ *
+ * 2.1.121 (M12 `ecawzsbr`) — the `brief` row is gone: M12 requires `pages`, and
+ * briefs live only in a Codebase project, so a `brief` connection is refused at
+ * set-up like any value outside the table. The threadless brief mount
+ * (`brief-tools-*-explicit`) went with it.
  *
  * | profile | operations in the `mcp` channel |
  * |---|---|
  * | `chat` (default) | common reads, plans with their writes, `describe_entity_type`, writes of pages, sections, entities and tags, DTO links, release create/edit, and peer consultation (`ask`) |
  * | `ask` | TRIM to the common reads, plans with their writes and `describe_entity_type` — a peer may leave a plan, it may not mutate the spec |
- * | `brief` | TRIM to the common reads and the brief tools — no plans, no `describe_entity_type`; a brief is addressed by an EXPLICIT `path` |
  * | `patch` | DEGENERATES to `chat` — see {@link MCP_CHANNEL_PROFILES} |
  *
  * That table is CLOSED in the `mcp` channel: {@link MCP_CHANNEL_PROFILES} names
- * its four rows literally and is not derived from this registry, so a fifth
+ * its three rows literally and is not derived from this registry, so a fourth
  * context type added here is refused by the external mount until that table
  * gains a row for it — never silently rendered as the widest profile.
  *
@@ -102,14 +106,6 @@ export interface ProfileDefinition {
   /** The operation classes this profile admits. Everything else is unreachable. */
   readonly operationClasses: ReadonlySet<OperationClass>;
   /**
-   * `brief` only. A brief operation invoked from an external connection without
-   * a brief-addressing parameter must fail VALIDATION naming the missing field —
-   * never fall back to "the" brief. There is no ambient brief on a connection;
-   * the internal channel's thread binding is a rendering of that channel, not
-   * part of the operation contract.
-   */
-  readonly requiresExplicitBriefTarget: boolean;
-  /**
    * 2.1.9 (M44 `3f5ej79s`) — whether the turn mounts `spec-skill-tools`. An
    * explicit column rather than a derivation from the admitted classes: the
    * read server (`skill-tools`) is inherited by every type unconditionally, the
@@ -144,21 +140,18 @@ const CHAT_CLASSES: readonly OperationClass[] = ['read', 'write', 'plan', 'turn'
 export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   chat: {
     operationClasses: new Set(CHAT_CLASSES),
-    requiresExplicitBriefTarget: false,
     specSkillTools: true,
     transagentTools: true,
     runTools: true,
   },
   brief: {
     operationClasses: new Set<OperationClass>(['read', 'brief']),
-    requiresExplicitBriefTarget: true,
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
   },
   patch: {
     operationClasses: new Set(CHAT_CLASSES),
-    requiresExplicitBriefTarget: false,
     specSkillTools: true,
     transagentTools: false,
     runTools: false,
@@ -172,7 +165,6 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     // `audit_ui_kit_components`), in every
     // channel; undeclared and project-local plugin tools are `write`.
     operationClasses: new Set<OperationClass>(['read', 'plan']),
-    requiresExplicitBriefTarget: false,
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
@@ -183,7 +175,6 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // the write through the turn's profile gate (`turnOperationClasses`).
   code_reader: {
     operationClasses: new Set<OperationClass>(['read', 'write']),
-    requiresExplicitBriefTarget: false,
     specSkillTools: true,
     transagentTools: false,
     runTools: false,
@@ -192,7 +183,6 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
   // specification; only the builder writes, and only code, with built-ins.
   brief_implementation: {
     operationClasses: new Set<OperationClass>(['read']),
-    requiresExplicitBriefTarget: false,
     specSkillTools: false,
     transagentTools: false,
     runTools: false,
@@ -248,12 +238,12 @@ export const KNOWN_PROFILES = Object.keys(PROFILES) as readonly ChatContextType[
 /**
  * 2.1.26 (M12 `ecawzsbr`) — the profile table of the `mcp` channel, CLOSED.
  *
- * Four rows, written out literally rather than derived from {@link PROFILES} or
+ * Three rows (2.1.121: `brief` is not one of them — see the header), written out literally rather than derived from {@link PROFILES} or
  * {@link KNOWN_PROFILES}: this table is not a mirror of the registry. A value the
  * registry knows and this table does not gets NO default branch — the external
  * mount refuses a connection naming it before exposing any catalog. Closing the
  * other way, a silent fallback to the widest profile, would make the gate open
- * itself on the day someone adds a fifth value, which is exactly the day it has
+ * itself on the day someone adds a fourth value, which is exactly the day it has
  * to hold.
  *
  * Each row names the registry profile whose operation set the channel renders
@@ -267,7 +257,6 @@ export const KNOWN_PROFILES = Object.keys(PROFILES) as readonly ChatContextType[
 export const MCP_CHANNEL_PROFILES = {
   chat: 'chat',
   ask: 'ask',
-  brief: 'brief',
   patch: 'chat',
 } as const satisfies Readonly<Record<string, ChatContextType>>;
 
@@ -279,20 +268,20 @@ export const MCP_CHANNEL_PROFILE_NAMES = Object.keys(MCP_CHANNEL_PROFILES) as re
 
 /**
  * 2.1.77 (M12 `ikg2bklu`) — the capability each row of the `mcp` table requires.
- * `brief` and `patch` render the turns of M21/M23, which exist only with `briefs`.
+ * 2.1.121 (M36 `ff7ootuy`): `patch` renders the turn of M23, whose artifact entry
+ * is gated by `pages` — the capability M12 itself requires.
  */
 const MCP_CHANNEL_PROFILE_REQUIRES: Readonly<Record<McpChannelProfile, readonly string[]>> = {
   chat: [],
   ask: [],
-  brief: ['briefs'],
-  patch: ['briefs'],
+  patch: ['pages'],
 };
 
 /**
- * 2.1.77 (M12 `ikg2bklu`) — the `mcp` table of ONE project: with `briefs` four
- * profiles (`chat`, `ask`, `brief`, `patch`), without it two (`chat`, `ask`). A
- * connection naming a profile outside this list is refused at set-up, before any
- * catalog is exposed — the project's registry does not know the value.
+ * 2.1.77 (M12 `ikg2bklu`) — the `mcp` table of ONE project. 2.1.121: three
+ * profiles (`chat`, `ask`, `patch`); `brief` is never one of them. A connection
+ * naming a profile outside this list is refused at set-up, before any catalog
+ * is exposed — the project's registry does not know the value.
  */
 export function mcpChannelProfilesFor(capabilities: { has(name: string): boolean }): readonly McpChannelProfile[] {
   return MCP_CHANNEL_PROFILE_NAMES.filter((p) => MCP_CHANNEL_PROFILE_REQUIRES[p].every((c) => capabilities.has(c)));

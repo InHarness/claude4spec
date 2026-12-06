@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  ARTIFACT_ENTRY_REQUIRES,
   ARTIFACT_KIND_OF_ROOT_KIND,
   ARTIFACT_READ_FAMILY,
+  artifactKindsFor,
   ARTIFACT_ROOT_KIND,
   artifactEntry,
   artifactHeaderContract,
@@ -201,6 +203,29 @@ describe('M36 artifactRegistry — keyed by root kind (2.1.8)', () => {
     expect([...plan.mutable].sort()).toEqual(['applied', 'title']);
     expect([...plan.immutable]).toEqual(expect.arrayContaining(['type', 'created_at', 'created_by']));
     expect(plan.immutable).not.toContain('id');
+  });
+});
+
+/**
+ * 2.1.121 — M36 exists in every type (`z89ez33c`); each registry entry is gated
+ * by the capability it really uses (`ff7ootuy`).
+ */
+describe('M36 artifactRegistry — entries gated per capability (2.1.121)', () => {
+  it('[section:ff7ootuy] `plans` and `patches` require `pages`, `briefs` requires `briefs`', () => {
+    expect(ARTIFACT_ENTRY_REQUIRES).toEqual({ plans: 'pages', patches: 'pages', briefs: 'briefs' });
+  });
+
+  it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] [section:ff7ootuy] a specification project (pages, no briefs) has the `plans` and `patches` entries and no `briefs` entry', () => {
+    expect(artifactKindsFor(new Set(['pages', 'entities', 'multi-root'])).sort()).toEqual(['patch', 'plan']);
+  });
+
+  it('[ac:ac-m36-trzyma-artifactregistry-jeden-wp] [section:ff7ootuy] a Codebase project (briefs, no pages) has exactly the `briefs` entry', () => {
+    expect(artifactKindsFor(new Set(['code-root', 'code-write', 'briefs']))).toEqual(['brief']);
+  });
+
+  it('[section:z89ez33c] a project with neither capability has no entry; one with both has all three', () => {
+    expect(artifactKindsFor(new Set())).toEqual([]);
+    expect(artifactKindsFor(new Set(['pages', 'briefs'])).sort()).toEqual(['brief', 'patch', 'plan']);
   });
 });
 

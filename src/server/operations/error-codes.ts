@@ -112,6 +112,8 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   SPEC_PROJECT_UNAVAILABLE: 409,
   // M21 Briefs
   BRIEF_SAME_RELEASE: 400,
+  /** 2.1.121 (M21 `m21srvct`) — an origin whose `from` is later than its `to` on the specification's release axis. */
+  BRIEF_WINDOW_REVERSED: 400,
   BRIEF_INVALID_FRONTMATTER: 400,
   BRIEF_CONFLICT: 409,
   PAGE_CONFLICT: 409,

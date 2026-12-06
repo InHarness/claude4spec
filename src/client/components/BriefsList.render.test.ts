@@ -19,9 +19,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: (props: { children?: unknown }) => createElement('a', null, props?.children as never),
+  useNavigate: () => () => {},
 }));
 vi.mock('../state/chat.js', () => ({
-  useChatStore: (sel: (s: unknown) => unknown) => sel({ setChatThreadId: () => {}, setChatOpen: () => {} }),
+  useChatStore: (sel: (s: unknown) => unknown) =>
+    sel({ setChatThreadId: () => {}, setChatOpen: () => {}, setSeedPrompt: () => {} }),
 }));
 
 import { BriefsList } from './BriefsList.js';
@@ -33,6 +35,12 @@ const BRIEF = 'v1-to-v2.md';
 /** The server: one brief whose frontmatter the frontmatter route writes and the list route reads. */
 const server = {
   frontmatter: {} as Record<string, unknown>,
+  /** Extra briefs listed after the first one (2.1.121 Origin column cases). */
+  more: [] as Array<{ path: string; frontmatter: Record<string, unknown> }>,
+  /** The declared spec projects (`GET /api/code-spec-projects`). */
+  specs: [] as Array<{ id: string; name: string | null; projectType: string | null; status: string }>,
+  /** The released releases of each spec project (`GET /api/code-spec-projects/:id/scope`). */
+  releases: {} as Record<string, string[]>,
   calls: [] as Array<{ method: string; url: string; body?: string }>,
 };
 
@@ -50,7 +58,25 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
       q === undefined || (q === 'true') === implemented
         ? [{ path: BRIEF, frontmatter: server.frontmatter, updatedAt: '2026-10-01T10:00:00.000Z' }]
         : [];
+    if (q === undefined) {
+      for (const m of server.more) rows.push({ ...m, updatedAt: '2026-10-01T10:00:00.000Z' });
+    }
     return json(200, { data: rows });
+  }
+  if (method === 'GET' && /\/code-spec-projects$/.test(url)) {
+    return json(200, { data: { projects: server.specs, candidates: [] } });
+  }
+  const scope = /\/code-spec-projects\/([^/?]+)\/scope/.exec(url);
+  if (method === 'GET' && scope) {
+    const names = server.releases[decodeURIComponent(scope[1]!)] ?? [];
+    return json(200, {
+      data: {
+        releases: names.map((name) => ({ name, description: null, createdAt: '2026-10-01T10:00:00.000Z' })),
+        total: names.length,
+        hasMore: false,
+        roots: [{ rootId: 'pages' }],
+      },
+    });
   }
   if (method === 'GET' && /\/artifacts\/patch(\?.*)?$/.test(url)) {
     return json(200, { data: [] });
@@ -86,11 +112,13 @@ beforeEach(() => {
   window.localStorage.clear();
   server.frontmatter = {
     type: 'brief',
-    from_release: '1.0.0',
-    to_release: '2.0.0',
+    origin: { spec: 'app-spec', from: '1.0.0', to: '2.0.0' },
     generated_at: '2026-10-01T10:00:00.000Z',
     implemented: false,
   };
+  server.more = [];
+  server.specs = [{ id: 'app-spec', name: 'App spec', projectType: 'spec', status: 'ready' }];
+  server.releases = { 'app-spec': ['2.0.0', '1.0.0'] };
   server.calls = [];
   vi.stubGlobal('fetch', vi.fn(fakeFetch));
   qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -141,5 +169,86 @@ describe('BriefsList (/briefs)', () => {
     expect(badge()!.getAttribute('title')).toMatch(/^Brief implemented/);
     expect(badge()!.textContent).toContain('implemented');
     expect(badge()!.textContent).not.toContain('pending');
+  });
+
+  it('[entity:briefs-list] the Origin column: spec and window, `from the beginning` at `from: null`, "from conversation" without `origin`, and a warning for an undeclared spec or a release that is gone', async () => {
+    server.more = [
+      {
+        path: 'initial-to-1-0-0.md',
+        frontmatter: { type: 'brief', origin: { spec: 'app-spec', from: null, to: '1.0.0' }, generated_at: '2026-09-01T00:00:00.000Z' },
+      },
+      { path: 'brief-2026-10-02.md', frontmatter: { type: 'brief', generated_at: '2026-10-02T00:00:00.000Z' } },
+      {
+        path: 'gone-spec.md',
+        frontmatter: { type: 'brief', origin: { spec: 'old-spec', from: '1.0.0', to: '2.0.0' }, generated_at: '2026-08-01T00:00:00.000Z' },
+      },
+      {
+        path: 'gone-release.md',
+        frontmatter: { type: 'brief', origin: { spec: 'app-spec', from: '0.9.0', to: '1.0.0' }, generated_at: '2026-07-01T00:00:00.000Z' },
+      },
+    ];
+    await render();
+
+    const originOf = (path: string) => {
+      const row = Array.from(host.querySelectorAll('a')).find((a) => a.textContent === path)!.closest('div.flex-1')!;
+      return Array.from(row.querySelectorAll<HTMLElement>('[title]')).find((el) => !/^Brief (implemented|pending)/.test(el.title))!;
+    };
+    expect(originOf(BRIEF).textContent).toContain('app-spec · 1.0.0 → 2.0.0');
+    expect(originOf('initial-to-1-0-0.md').textContent).toContain('app-spec · from the beginning → 1.0.0');
+    expect(originOf('brief-2026-10-02.md').textContent).toContain('from conversation');
+    for (const ok of [BRIEF, 'initial-to-1-0-0.md', 'brief-2026-10-02.md']) {
+      expect(originOf(ok).textContent).not.toContain('⚠');
+    }
+    expect(originOf('gone-spec.md').textContent).toContain('⚠');
+    expect(originOf('gone-spec.md').title).toMatch(/old-spec is no longer declared.*can still be implemented/);
+    expect(originOf('gone-release.md').textContent).toContain('⚠');
+    expect(originOf('gone-release.md').title).toMatch(/Release 0\.9\.0 no longer exists in app-spec/);
+
+    // The list renders the server's order as it came — no client-side sort.
+    const paths = Array.from(host.querySelectorAll('a')).map((a) => a.textContent).filter((t) => t?.endsWith('.md'));
+    expect(paths).toEqual([BRIEF, 'initial-to-1-0-0.md', 'brief-2026-10-02.md', 'gone-spec.md', 'gone-release.md']);
+  });
+
+  it('[entity:briefs-list] the "Generate brief" action in the header opens the brief-generate window; no release-detail action is pointed at', async () => {
+    await render();
+    expect(host.textContent).not.toContain('Generate brief from this release');
+    const action = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Generate brief');
+    expect(action).toBeDefined();
+    await act(async () => {
+      action!.click();
+    });
+    for (let i = 0; i < 5; i++) await flush();
+    expect(host.querySelector('form h3')?.textContent).toBe('Generate brief');
+    const spec = host.querySelector<HTMLSelectElement>('form select')!;
+    expect(Array.from(spec.options).map((o) => o.textContent)).toEqual(['— pick a specification —', 'App spec']);
+  });
+
+  it('[entity:briefs-list] state `no-declared-specs`: a pointer to the settings, and the briefs from a conversation stay listed', async () => {
+    server.specs = [];
+    server.frontmatter = { type: 'brief', generated_at: '2026-10-01T10:00:00.000Z', implemented: false };
+    await render();
+    const pointer = host.querySelector('[data-testid="briefs-no-declared-specs"]');
+    expect(pointer).not.toBeNull();
+    expect(pointer!.textContent).toContain('Settings → Spec projects');
+    expect(host.textContent).toContain(BRIEF);
+    expect(host.textContent).toContain('from conversation');
+  });
+
+  it('[entity:briefs-list] state `empty`: no briefs yet, with the "Generate brief" action', async () => {
+    // The list route answers no brief at all.
+    const realFetch = fakeFetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: unknown, init?: RequestInit) =>
+        /\/artifacts\/brief(\?.*)?$/.test(String(input)) && (init?.method ?? 'GET') === 'GET'
+          ? json(200, { data: [] })
+          : realFetch(input, init),
+      ),
+    );
+    await render();
+    expect(host.textContent).toContain('No briefs yet.');
+    const actions = Array.from(host.querySelectorAll('button')).filter((b) => b.textContent?.trim() === 'Generate brief');
+    // One in the header, one in the empty state.
+    expect(actions).toHaveLength(2);
   });
 });

@@ -6,29 +6,19 @@
  * agent loop). 2.1.18: the one agent list of briefs is `list_briefs` on
  * `transagent-tools` (top-level `chat` only) — never a position of this server.
  *
- * ## Two ways the brief gets addressed
+ * ## How the brief gets addressed
  *
- * `thread` — the original. `briefPath` is captured from
- * `chat_thread.brief_path` at thread creation and closed over here; the tools
- * take no brief argument. Mounted by `routes/chat.ts` only for threads with
- * `context_type='brief'`. 2.1.14 — that absence is now M21's declared thread
+ * `briefPath` is captured from `chat_thread.brief_path` at thread creation and
+ * closed over here; the tools take no brief argument. Mounted only for threads
+ * with `context_type='brief'`. 2.1.14 — that absence is M21's declared thread
  * isolation (`01ytpznn`, `OWNER_THREAD_ISOLATION.brief`): the parameter's shape
  * per channel comes from M43's `explicit-addressing` rule (`addressing.ts`),
  * not from a decision taken here.
  *
- * `explicit` — 0.2.13, for the external MCP surface. A connection has no
- * thread, so there is no ambient brief to close over, and the tools take a
- * REQUIRED `path` argument instead. The distinction is not cosmetic: falling
- * back to "the" brief on a channel that never had one is how an update lands in
- * a file the caller did not name. `PROFILES.brief.requiresExplicitBriefTarget`
- * is what selects this mode, and it exists so that the fallback cannot be
- * reintroduced by accident.
- *
- * 2.1.26 (M21 `01ytpznn`) — the two mounts are two sets of declarations, each
- * with its own `mcp-tool` record: `brief-tools-<tool>` (thread mount,
- * `internal`) and `brief-tools-<tool>-explicit` (threadless mount, external
- * `mcp`, seen by a `brief`-profile connection). Not the same tools under another
- * name: `path` is required in the explicit ones and the descriptions differ.
+ * 2.1.121 (M12 `ecawzsbr`) — the threadless mount (`brief-tools-<tool>-explicit`,
+ * seen by a `brief`-profile external connection) is gone together with that
+ * profile: briefs live only in a Codebase project, and the external surface
+ * requires `pages`. One mount, one set of declarations: `brief-tools-<tool>`.
  */
 
 import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runtime/index.js';
@@ -46,41 +36,10 @@ export interface BriefToolsContext {
   briefService: BriefService;
 }
 
-/**
- * The external-surface variant: no thread, no ambient brief. Every call names
- * the brief it means.
- */
-export interface ExplicitBriefToolsContext {
-  briefService: BriefService;
-  target: 'explicit';
-}
-
-/**
- * The path argument of the explicit mode, described once for both tools.
- *
- * 0.2.40 — the field is `path`. BREAKING: it was `brief`.
- *
- * The catalog row, the REST route and the CLI have always called this `path`;
- * only the MCP rendering called it `brief`. One field under two names is not a
- * cosmetic inconsistency here — the catalog is what an agent reads to learn the
- * call, so it was being taught to write `{ path }` against a tool that accepted
- * only `{ brief }` and refused it as a missing argument.
- *
- * It stays REQUIRED, and that is why the fix is a rename rather than an alias
- * accepted alongside the old name: `required` is enforced by the schema, and a
- * schema cannot express "one of these two". Demoting both to optional to keep
- * the old spelling working would move the guarantee into the handler and leave
- * the advertised contract saying something weaker than the truth — on the one
- * operation whose whole point is that an external connection must NAME its
- * brief rather than be given a default one.
- */
-const EXPLICIT_BRIEF_ARG = {
-  path: z
-    .string()
-    .describe(
-      'Path of the brief relative to the briefs root (.claude4spec/briefs), e.g. `0-2-12-to-0-2-13.md`. Required: this connection has no thread, so there is no default brief. List the candidates with the brief artifact read operations.',
-    ),
-};
+/** The schema of the addressing parameter, handed to M43's rule (absent internally). */
+const BRIEF_PATH_SCHEMA = z
+  .string()
+  .describe('Path of the brief relative to the briefs root, e.g. `0-2-12-to-0-2-13.md`.');
 
 /**
  * The read window, shared shape with `get_page.range` — 1-based, inclusive.
@@ -127,53 +86,28 @@ const UPDATE_BRIEF_DESCRIPTION_BODY =
 const THREAD_UPDATE_BRIEF_DESCRIPTION =
   'Edit the brief of this thread — there is no `path` parameter and no way to reach another brief. ' + UPDATE_BRIEF_DESCRIPTION_BODY;
 
-/** The same write on the threadless mount, where the caller names the brief. */
-const EXPLICIT_UPDATE_BRIEF_DESCRIPTION =
-  'Edit the brief named by `path` — required: this connection has no thread, so there is no default brief. ' + UPDATE_BRIEF_DESCRIPTION_BODY;
-
 /** `brief-tools-list-brief-versions`' description, verbatim (thread mount). */
 const THREAD_LIST_BRIEF_VERSIONS_DESCRIPTION =
   'List the version history of the brief — metadata only, never content. Use it to see what changed and when before pulling a specific snapshot with `get_brief_version`. There is no `path` parameter: the tool addresses the brief of this thread only.';
-
-const EXPLICIT_LIST_BRIEF_VERSIONS_DESCRIPTION =
-  'List the version history of the brief named by `path` — metadata only, never content, oldest first (offset 0 is version 1). Use it to see what changed and when before pulling a specific snapshot with `get_brief_version`. An unknown path is BRIEF_NOT_FOUND, never an empty list.';
 
 /** `brief-tools-get-brief-version`'s description, verbatim (thread mount). */
 const THREAD_GET_BRIEF_VERSION_DESCRIPTION =
   'Read one historical snapshot of the brief, addressed by version number from `list_brief_versions`. Use it to see what the brief said before an edit — it does not restore anything and does not touch the live file. There is no `path` parameter: the tool addresses the brief of this thread only.';
 
-const EXPLICIT_GET_BRIEF_VERSION_DESCRIPTION =
-  'Read one historical snapshot of the brief named by `path`, addressed by version number from `list_brief_versions`. Use it to see what the brief said before an edit — it does not restore anything and does not touch the live file.';
-
-/** The same read on the threadless mount, where the caller names the brief. */
-const EXPLICIT_GET_BRIEF_DESCRIPTION =
-  'Read the brief named by `path` — content, frontmatter and hash. An unknown path is BRIEF_NOT_FOUND, with the real brief paths in the hint. For a long brief, or when a response comes back truncated, read it in windows with `range`; a window starting past the end of the file is INVALID_ARGUMENT stating the file size. The returned `hash` is the digest of the WHOLE file (also when `range` narrowed what came back) and is what arms `expectedHash` on the next `update_brief`, so this read is the entry point of every write.';
-
 const AGENT_ACTIONS = z.enum(['replace', 'append', 'insert_after_section']);
 
 export function buildBriefToolsServer(
-  ctx: BriefToolsContext | ExplicitBriefToolsContext,
+  ctx: BriefToolsContext,
   projectId: string | null = null,
 ): CapturedMcpServer {
-  const { briefService } = ctx;
-  const explicit = 'target' in ctx;
-  /**
-   * The thread's brief in `thread` mode; in `explicit` mode there is none, and
-   * `resolveBrief` reads the call's own argument instead.
-   */
-  const ambientBriefPath = explicit ? null : ctx.briefPath;
+  const { briefService, briefPath: threadBriefPath } = ctx;
   /**
    * 2.1.14 — the brief's addressing parameter, shaped by M43's
-   * `explicit-addressing` rule and NOT decided here. The threadless mount is an
-   * external channel (`mcp`): `path` is required. The thread mount is
-   * `internal`, where M21 declares thread isolation
-   * (`OWNER_THREAD_ISOLATION.brief`): `path` is ABSENT, not optional.
+   * `explicit-addressing` rule and NOT decided here. The mount is `internal`,
+   * where M21 declares thread isolation (`OWNER_THREAD_ISOLATION.brief`):
+   * `path` is ABSENT, not optional.
    */
-  const pathParam = addressingParam(
-    'path',
-    artifactAddressingShape('brief', explicit ? 'mcp' : 'internal'),
-    EXPLICIT_BRIEF_ARG.path,
-  );
+  const pathParam = addressingParam('path', artifactAddressingShape('brief', 'internal'), BRIEF_PATH_SCHEMA);
 
   /**
    * The shared envelope — see `operations/envelope.ts`. The local pair this
@@ -193,32 +127,8 @@ export function buildBriefToolsServer(
       ? toolError(err.code, err.message, undefined, { currentHash: err.currentHash, currentContent: err.currentContent })
       : toolFailure(err);
 
-  /**
-   * The one place the two addressing modes differ at runtime.
-   *
-   * In `explicit` mode the zod schema already marks `path` required, so a
-   * client that omits it is rejected before the handler runs. This guard is for
-   * what the schema cannot express — a present-but-empty string — and it fails
-   * the same way, naming the field, rather than resolving to the briefs root's directory itself.
-   */
-  const resolveBrief = (args: Record<string, unknown>): string => {
-    if (!explicit) return ambientBriefPath!;
-    const raw = typeof args.path === 'string' ? args.path.trim() : '';
-    if (raw === '') {
-      /*
-       * 2.1.13 — `BRIEF_NOT_FOUND`, not `VALIDATION`: an empty path names no
-       * brief, and `BRIEF_NOT_FOUND` is the one code every brief row of the
-       * catalog declares for an address that resolves to nothing (`get_brief`,
-       * `list_brief_versions` and `get_brief_version` declare no `VALIDATION`).
-       */
-      throw new DomainError(
-        'BRIEF_NOT_FOUND',
-        'path is required: this connection has no thread, so there is no default brief to fall back on',
-        'name the brief by its path relative to the briefs root (.claude4spec/briefs); `c4s list-briefs` lists them',
-      );
-    }
-    return raw;
-  };
+  /** The thread's brief — the only one this mount can reach. */
+  const resolveBrief = (_args: Record<string, unknown>): string => threadBriefPath;
 
   /**
    * 2.1.13 — `brief-tools-get-brief`: `range` + the budget contract (a brief over
@@ -229,7 +139,7 @@ export function buildBriefToolsServer(
    */
   const getBrief = mcpTool(
     'get_brief',
-    explicit ? EXPLICIT_GET_BRIEF_DESCRIPTION : THREAD_GET_BRIEF_DESCRIPTION,
+    THREAD_GET_BRIEF_DESCRIPTION,
     { ...pathParam, ...BRIEF_RANGE_ARG },
     async (args) => {
       try {
@@ -275,12 +185,12 @@ export function buildBriefToolsServer(
    * 2.1.14 — `brief-tools-update-brief`: the entity's parameters (`action`,
    * `content`, `textEdits`, `anchor`, `heading`, `expectedHash`,
    * `changeSummary`) with its descriptions, and `path` only where the rule puts
-   * it (the threadless mount). Exactly one input shape per call — `action` +
+   * it (nowhere on this mount). Exactly one input shape per call — `action` +
    * `content`, or `textEdits` — refused as `VALIDATION` before the file is read.
    */
   const updateBrief = mcpTool(
     'update_brief',
-    explicit ? EXPLICIT_UPDATE_BRIEF_DESCRIPTION : THREAD_UPDATE_BRIEF_DESCRIPTION,
+    THREAD_UPDATE_BRIEF_DESCRIPTION,
     {
       ...pathParam,
       action: AGENT_ACTIONS.optional().describe(
@@ -445,7 +355,7 @@ export function buildBriefToolsServer(
 
   const listBriefVersions = mcpTool(
     'list_brief_versions',
-    explicit ? EXPLICIT_LIST_BRIEF_VERSIONS_DESCRIPTION : THREAD_LIST_BRIEF_VERSIONS_DESCRIPTION,
+    THREAD_LIST_BRIEF_VERSIONS_DESCRIPTION,
     {
       ...pathParam,
       // The row's history window (`limit` / `offset`, `katalog-operacji-m21`
@@ -471,7 +381,7 @@ export function buildBriefToolsServer(
 
   const getBriefVersion = mcpTool(
     'get_brief_version',
-    explicit ? EXPLICIT_GET_BRIEF_VERSION_DESCRIPTION : THREAD_GET_BRIEF_VERSION_DESCRIPTION,
+    THREAD_GET_BRIEF_VERSION_DESCRIPTION,
     {
       ...pathParam,
       // 2.1.26 — `integer`, with no lower bound in the schema: a number off the

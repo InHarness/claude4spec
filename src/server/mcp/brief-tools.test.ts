@@ -73,7 +73,8 @@ describe('update_brief — the guard is the operation\'s, not the caller\'s disc
       },
     } as unknown as BriefService;
 
-    const { server } = buildBriefToolsServer({ briefService, target: 'explicit' });
+    // 2.1.121: the thread mount is the only one (the threadless `-explicit` mount is gone).
+    const { server } = buildBriefToolsServer({ threadId: 't1', briefPath: 'b.md', briefService });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.connect(serverTransport);
@@ -213,7 +214,8 @@ describe('get_brief — the read window (0.2.40)', () => {
       },
     } as unknown as BriefService;
 
-    const { server } = buildBriefToolsServer({ briefService, target: 'explicit' });
+    // 2.1.121: the thread mount is the only one (the threadless `-explicit` mount is gone).
+    const { server } = buildBriefToolsServer({ threadId: 't1', briefPath: 'b.md', briefService });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.connect(serverTransport);
@@ -249,24 +251,16 @@ describe('get_brief — the read window (0.2.40)', () => {
   });
 
   /**
-   * 0.2.40, breaking: the field is `path`, not `brief`.
-   *
-   * The catalog row, REST and the CLI have always called it `path`; only this
-   * rendering called it `brief`, so an agent that read the catalog wrote a call
-   * the tool refused as missing an argument. It stays REQUIRED — which is why
-   * the old spelling is not kept alongside it: a schema cannot say "one of
-   * these two", and demoting both to optional would weaken the advertised
-   * contract on the one operation that exists to stop an external connection
-   * being handed a default brief.
+   * 2.1.121 (M12 `ecawzsbr`) — the only mount is the thread's: `get_brief` takes
+   * no `path` (M21 thread isolation) and reads the brief the thread is pinned to.
    */
-  it('requires `path`, and refuses a call that names no brief at all', async () => {
-    expect((await get({ path: 'b.md' })).isError).toBe(false);
-    // Refused by the SCHEMA, before the handler runs — which is the point of
-    // keeping it required rather than accepting two spellings and checking one
-    // of them by hand.
-    const refused = await client.callTool({ name: 'get_brief', arguments: {} });
-    expect(refused.isError).toBe(true);
-    expect(JSON.stringify(refused.content)).toContain('path');
+  it('[section:ecawzsbr] reads the thread\'s brief with no `path` at all — there is no threadless mount any more', async () => {
+    const { tools } = await client.listTools();
+    const getBrief = tools.find((t) => t.name === 'get_brief')!;
+    expect(Object.keys(getBrief.inputSchema.properties ?? {})).toEqual(['range']);
+    const { isError, body } = await get({});
+    expect(isError).toBe(false);
+    expect(body.path).toBe('b.md');
   });
 });
 
@@ -313,7 +307,8 @@ describe('update_brief textEdits + brief version tools', () => {
       },
     } as unknown as BriefService;
 
-    const { server } = buildBriefToolsServer({ briefService, target: 'explicit' });
+    // 2.1.121: the thread mount is the only one (the threadless `-explicit` mount is gone).
+    const { server } = buildBriefToolsServer({ threadId: 't1', briefPath: 'b.md', briefService });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.connect(serverTransport);
@@ -387,18 +382,9 @@ describe('update_brief textEdits + brief version tools', () => {
 
     const missing = await call('get_brief_version', { path: 'b.md', version: 9 });
     expect(missing.body.code).toBe('INVALID_ARGUMENT');
-
-    const unknown = await call('list_brief_versions', { path: 'nope.md' });
-    expect(unknown.body.code).toBe('BRIEF_NOT_FOUND');
-  });
-
-  it('answers an unknown path with BRIEF_NOT_FOUND on get_brief_version too, not "that version is missing"', async () => {
-    // The version lookup returns null for a brief that does not exist, so
-    // without the existence check the caller with a near-miss filename is sent
-    // looking through a history instead of being handed the real paths.
-    const res = await call('get_brief_version', { path: 'nope.md', version: 1 });
-    expect(res.isError).toBe(true);
-    expect(res.body.code).toBe('BRIEF_NOT_FOUND');
+    // 2.1.121: an unknown path is no longer reachable here — the thread mount reads
+    // the pinned brief only; a thread pinned to a missing file is covered below
+    // against the real service (`ghost.md`).
   });
 
   it('refuses anchor/heading alongside textEdits instead of dropping them in silence', async () => {
@@ -432,7 +418,8 @@ describe('update_brief composes from the whole brief, and checks the hash first'
   const CONTENT = `---\ntype: brief\n---\n${BODY}`;
 
   async function connect(briefService: BriefService) {
-    const { server } = buildBriefToolsServer({ briefService, target: 'explicit' });
+    // 2.1.121: the thread mount is the only one (the threadless `-explicit` mount is gone).
+    const { server } = buildBriefToolsServer({ threadId: 't1', briefPath: 'b.md', briefService });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.connect(serverTransport);
@@ -557,7 +544,7 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
     '',
   ].join('\n');
 
-  async function connect(body: string, mode: 'thread' | 'explicit' = 'explicit') {
+  async function connect(body: string) {
     const written: string[] = [];
     const briefService = {
       getBrief: async () => ({
@@ -572,9 +559,7 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
         return { newHash: '8'.repeat(64) };
       },
     } as unknown as BriefService;
-    const { server } = buildBriefToolsServer(
-      mode === 'explicit' ? { briefService, target: 'explicit' } : { threadId: 't1', briefPath: 'b.md', briefService },
-    );
+    const { server } = buildBriefToolsServer({ threadId: 't1', briefPath: 'b.md', briefService });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.0' });
     await server.connect(serverTransport);
@@ -582,7 +567,7 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
     const update = async (args: Record<string, unknown>) => {
       const res = await client.callTool({
         name: 'update_brief',
-        arguments: { ...(mode === 'explicit' ? { path: 'b.md' } : {}), expectedHash: HASH, ...args },
+        arguments: { expectedHash: HASH, ...args },
       });
       const text = (res.content as Array<{ type: string; text?: string }>)[0]?.text ?? '{}';
       return { isError: res.isError === true, body: JSON.parse(text) as Record<string, any> };
@@ -593,25 +578,14 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
   /** The body part of what was written (the frontmatter block stripped). */
   const bodyOf = (file: string) => file.replace(/^---\n[\s\S]*?\n---\n/, '');
 
-  it('update_brief on brief-tools, both mounts (stubbed service): the description and parameters (action, content, textEdits, anchor, heading, expectedHash, changeSummary — no `path` on the thread mount, required on the threadless one), write hints; exactly one input shape, both or neither VALIDATION before the file is touched; `{ newHash }` for an action, `{ newHash, replacements }` for textEdits', async () => {
-    const explicit = await connect(BODY, 'explicit');
-    const thread = await connect(BODY, 'thread');
-    const tool = async (client: Client) => (await client.listTools()).tools.find((t) => t.name === 'update_brief')!;
-
-    const ext = await tool(explicit.client);
-    const int = await tool(thread.client);
-    expect(ext).toBeDefined();
+  it('update_brief on brief-tools (stubbed service): the description and parameters (action, content, textEdits, anchor, heading, expectedHash, changeSummary — no `path`), write hints; exactly one input shape, both or neither VALIDATION before the file is touched; `{ newHash }` for an action, `{ newHash, replacements }` for textEdits', async () => {
+    const thread = await connect(BODY);
+    const int = (await thread.client.listTools()).tools.find((t) => t.name === 'update_brief')!;
     expect(int).toBeDefined();
     const entityParams = ['action', 'content', 'textEdits', 'anchor', 'heading', 'expectedHash', 'changeSummary'];
     // Thread mount: exactly the entity's parameters — no `path` (M21 thread isolation).
     expect(Object.keys(int.inputSchema.properties!).sort()).toEqual([...entityParams].sort());
     expect(int.inputSchema.required ?? []).toEqual(['expectedHash']);
-    // Threadless mount (external `mcp`): plus a REQUIRED `path`.
-    expect(Object.keys(ext.inputSchema.properties!).sort()).toEqual([...entityParams, 'path'].sort());
-    expect([...(ext.inputSchema.required ?? [])].sort()).toEqual(['expectedHash', 'path']);
-    expect((ext.inputSchema.properties!.path as { description?: string }).description).toContain(
-      'relative to the briefs root (.claude4spec/briefs)',
-    );
     const p = int.inputSchema.properties as Record<string, { type?: string; enum?: string[]; description?: string }>;
     expect(p.action!.enum).toEqual(['replace', 'append', 'insert_after_section']);
     expect(p.content!.type).toBe('string');
@@ -633,10 +607,8 @@ describe('update_brief — entity shape and insert_after_section addressing', ()
     expect(int.description).toBe(
       'Edit the brief of this thread — there is no `path` parameter and no way to reach another brief. TWO INPUT SHAPES, EXACTLY ONE PER CALL (both, or neither, is invalid):\n- by action — `action` + `content`: `replace` swaps the addressed range, `append` adds at the end, `insert_after_section` places new content after a section you address by `anchor` or by `heading`. You pass the full text of the range in `content`.\n- differential — `textEdits`: literal substitutions over the whole brief, without resending the untouched text. Use it for a few sentences anywhere; use `action` + `content` to write or genuinely rewrite a range.\n\n`find` matches BYTE FOR BYTE — no regex, no whitespace normalisation. `expectedMatches` OMITTED MEANS EXACTLY ONE match; pass a number, or `"all"` for every occurrence. All patterns are counted on the brief as it was BEFORE the write, so substitutions do not cascade.\n\n`expectedHash` is MANDATORY. Pass the hash you got from `get_brief`; omitting it is a validation error, not silent permission to overwrite. The brief is edited in parallel by this thread, by a human in the UI and by an implementer agent in the terminal, so last-write-wins would lose someone\'s work without a trace.\n\nAn `anchor` that no longer resolves does not fail the call — the content is appended at the end and the answer says so. A heading inside a code block is never a target, and a `heading` matching several headings lands after the first of them, with a warning in the answer.\n\nFrontmatter is not editable here; only `implemented` is mutable at all, and it has its own route.',
     );
-    expect(ext.description).toContain('`path`');
-    expect(ext.description).toContain('expectedHash');
     // Hints: a write, not idempotent; the others unset.
-    for (const t of [int, ext]) {
+    for (const t of [int]) {
       expect(t.annotations?.readOnlyHint).toBe(false);
       expect(t.annotations?.idempotentHint).toBe(false);
       expect(t.annotations?.destructiveHint).toBeUndefined();
@@ -776,10 +748,15 @@ describe('brief-tools — one tool per internal brief operation', () => {
       .sort();
     // The set operation rendered by the orchestrator is the recorded exception…
     for (const name of DECLARED_NOT_RENDERED_INTERNALLY) expect(internalDirectBriefOps, name).toContain(name);
-    // …and `create_brief` / `mark_brief_implemented` are not internal at all (n/a, with their reasons).
+    // …`create_brief` is not internal at all (n/a, with its reason)…
     expect(internalDirectBriefOps).not.toContain('create_brief');
-    expect(internalDirectBriefOps).not.toContain('mark_brief_implemented');
-    const briefOps = internalDirectBriefOps.filter((n) => !DECLARED_NOT_RENDERED_INTERNALLY.includes(n));
+    // …and (2.1.121) `mark_brief_implemented` is internal on `implementation-tools`,
+    // the run role's server, never on brief-tools.
+    expect(internalDirectBriefOps).toContain('mark_brief_implemented');
+    expect(CATALOG.require('mark_brief_implemented').renderings?.internal).toEqual(['implementation-tools.mark_brief_implemented']);
+    const briefOps = internalDirectBriefOps.filter(
+      (n) => !DECLARED_NOT_RENDERED_INTERNALLY.includes(n) && n !== 'mark_brief_implemented',
+    );
     expect(briefOps).toEqual(['get_brief', 'get_brief_version', 'list_brief_versions', 'update_brief']);
 
     // Each of them has its entity — slug `brief-tools-<tool name>` — and that tool is on brief-tools.
@@ -808,8 +785,9 @@ describe('brief-tools — one tool per internal brief operation', () => {
  * 2.1.13 — `get_brief`'s read window and budget, the seven rows of
  * `katalog-operacji-m21`, and the brief-thread criteria, over a REAL
  * `BriefService` (file store, `file_version`, frontmatter index, chat threads)
- * and BOTH mounts of the server: the thread mount (`internal`) and the
- * threadless one (`target: 'explicit'`, the external `mcp` rendering).
+ * and the thread mount (`internal`). 2.1.121: the threadless mount (the external
+ * `mcp` rendering) is gone; an unknown address is exercised through a thread
+ * pinned to a brief file that does not exist (`ghost`).
  */
 describe('brief-tools — the get_brief window and the brief catalog rows (2.1.13)', () => {
   const noopWs: WsEmitter = { broadcast: () => {} };
@@ -822,7 +800,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
   let briefPath: string;
   let threadId: string;
   let internal: Client;
-  let external: Client;
+  /** A thread mount pinned to a brief file that does not exist. */
+  let ghost: Client;
 
   const BODY = ['# Brief: v1 → v2', '', '<!-- anchor: aaaa1111 -->', '## Alpha', '', 'alpha body', '', '<!-- anchor: bbbb2222 -->', '## Beta', '', 'beta body', ''].join('\n');
 
@@ -866,10 +845,10 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       frontmatterIndexer: new PagesFrontmatterIndexer(new Map([[systemRootId('briefs'), briefsPages]]), noopWs),
       ws: noopWs,
     });
-    ({ briefPath } = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', content: BODY }));
+    ({ briefPath } = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: BODY }));
     ({ threadId } = service.createThreadForBrief({ path: briefPath, name: 'first thread' }));
     internal = await connect({ threadId, briefPath, briefService: service });
-    external = await connect({ briefService: service, target: 'explicit' });
+    ghost = await connect({ threadId, briefPath: 'no-such-brief.md', briefService: service });
   });
 
   afterEach(async () => {
@@ -900,21 +879,18 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
   async function bigBrief(): Promise<string> {
     const line = 'x'.repeat(60);
     const body = Array.from({ length: Math.ceil(DEFAULT_BUDGET_CHARS / 30) }, (_, i) => `${i} ${line}`).join('\n');
-    return (await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', content: `# Big\n\n${body}\n`, suffix: 'big' })).briefPath;
+    return (await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: `# Big\n\n${body}\n`, suffix: 'big' })).briefPath;
   }
 
   // ── mcp-tool entity ──────────────────────────────────────────────────────
 
-  it('get_brief on brief-tools, both mounts: `range` (object, optional) with the entity\'s description, readOnlyHint only, the entity\'s description verbatim; no `path` on the thread mount (M21 thread isolation), `path` required on the threadless mount — and the logic: thread-resolved address, content + frontmatter + hash, unknown path and a window past the file refused with the operation\'s codes', async () => {
+  it('get_brief on brief-tools: `range` (object, optional) with the entity\'s description, readOnlyHint only, the entity\'s description verbatim; no `path` (M21 thread isolation) — and the logic: thread-resolved address, content + frontmatter + hash, a missing pinned file and a window past the file refused with the operation\'s codes', async () => {
     const int = await toolOf(internal, 'get_brief');
-    const ext = await toolOf(external, 'get_brief');
     // The thread mount has no `path` at all: M21 declares thread isolation (01ytpznn).
     expect(artifactAddressingShape('brief', 'internal')).toBe('absent');
     expect(props(int)).toEqual(['range']);
     expect(int.inputSchema.required ?? []).toEqual([]);
-    expect(props(ext)).toEqual(['path', 'range']);
-    expect(ext.inputSchema.required).toEqual(['path']);
-    for (const tool of [int, ext]) {
+    for (const tool of [int]) {
       const range = (tool.inputSchema.properties as Record<string, { type?: string; description?: string }>).range!;
       expect(range.type).toBe('object');
       expect(range.description).toBe(
@@ -929,7 +905,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       "Read the brief this thread is anchored in — content, frontmatter and hash. This is the ONLY way to the brief's content: the system prompt carries the brief's path and frontmatter, never its body and never its hash. There is no `path` parameter: the tool is scoped to the brief of this thread and cannot reach another one. For a long brief, or when a response comes back truncated, read it in windows with `range`. The returned `hash` is what arms `expectedHash` on the next `update_brief`, so this read is the entry point of every write. Call it before editing, and again after a system reminder says the file changed underneath you.",
     );
     // A `path` sent to the thread mount is not a way out of the thread's brief.
-    const other = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', content: '# Other\n\nother brief\n', suffix: 'other' });
+    const other = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: '# Other\n\nother brief\n', suffix: 'other' });
     const pinned = await call(internal, 'get_brief', { path: other.briefPath });
     expect(pinned.body.path).toBe(briefPath);
     expect(pinned.body.content).not.toContain('other brief');
@@ -941,11 +917,11 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(read.body.path).toBe(briefPath);
     expect(read.body.content).toBe(bytes);
     expect(read.body.body).toContain('alpha body');
-    expect(read.body.frontmatter).toMatchObject({ type: 'brief', from_release: 'v1', to_release: 'v2', implemented: false });
+    expect(read.body.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, implemented: false });
     expect(read.body.hash).toBe(sha256(bytes));
 
-    // An unknown path → BRIEF_NOT_FOUND, with the real briefs in the hint.
-    const unknown = await call(external, 'get_brief', { path: 'no-such-brief.md' });
+    // A pinned path with no file → BRIEF_NOT_FOUND, with the real briefs in the hint.
+    const unknown = await call(ghost, 'get_brief', {});
     expect(unknown.isError).toBe(true);
     expect(unknown.body.code).toBe('BRIEF_NOT_FOUND');
     expect(unknown.body.hint).toContain(briefPath);
@@ -960,18 +936,15 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect((await call(internal, 'get_brief', { range: { start: 5, end: 2 } })).body.code).toBe('INVALID_ARGUMENT');
   });
 
-  it('list_brief_versions on brief-tools, both mounts: the description verbatim, readOnlyHint only, no `path` on the thread mount (the row\'s limit/offset window only), `path` required on the threadless mount — and the logic: metadata only, never content; an unknown path is BRIEF_NOT_FOUND', async () => {
+  it('list_brief_versions on brief-tools: the description verbatim, readOnlyHint only, no `path` (the row\'s limit/offset window only) — and the logic: metadata only, never content; a missing pinned file is BRIEF_NOT_FOUND', async () => {
     const int = await toolOf(internal, 'list_brief_versions');
-    const ext = await toolOf(external, 'list_brief_versions');
     expect(int.description).toBe(
       'List the version history of the brief — metadata only, never content. Use it to see what changed and when before pulling a specific snapshot with `get_brief_version`. There is no `path` parameter: the tool addresses the brief of this thread only.',
     );
     expect(props(int)).not.toContain('path');
     expect(props(int)).toEqual(['limit', 'offset']);
     expect(int.inputSchema.required ?? []).toEqual([]);
-    expect(props(ext)).toEqual(['limit', 'offset', 'path']);
-    expect(ext.inputSchema.required).toEqual(['path']);
-    for (const tool of [int, ext]) {
+    for (const tool of [int]) {
       expect(tool.annotations?.readOnlyHint).toBe(true);
       expect(tool.annotations?.destructiveHint).toBeUndefined();
       expect(tool.annotations?.idempotentHint).toBeUndefined();
@@ -981,7 +954,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const first = await call(internal, 'get_brief', {});
     await call(internal, 'update_brief', { action: 'append', content: 'second edit', expectedHash: first.body.hash });
     // A `path` sent to the thread mount does not leave the thread's brief.
-    const other = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', content: '# Other\n', suffix: 'other' });
+    const other = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: '# Other\n', suffix: 'other' });
     const history = await call(internal, 'list_brief_versions', { path: other.briefPath });
     expect(history.isError).toBe(false);
     expect(history.body.total).toBe(2);
@@ -989,14 +962,13 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // Metadata only — no snapshot content.
     expect(JSON.stringify(history.body)).not.toContain('alpha body');
     expect(JSON.stringify(history.body)).not.toContain('second edit');
-    const unknown = await call(external, 'list_brief_versions', { path: 'nope.md' });
+    const unknown = await call(ghost, 'list_brief_versions', {});
     expect(unknown.isError).toBe(true);
     expect(unknown.body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  it('get_brief_version on brief-tools, both mounts: the description verbatim, readOnlyHint only, `version` (number, required) with the entity\'s description and no `path` on the thread mount, `path` required on the threadless mount — and the logic: a pure read of one snapshot that leaves the live file untouched; an unknown path is BRIEF_NOT_FOUND, a version off the history a validation error with the available range', async () => {
+  it('get_brief_version on brief-tools: the description verbatim, readOnlyHint only, `version` (number, required) with the entity\'s description and no `path` — and the logic: a pure read of one snapshot that leaves the live file untouched; a missing pinned file is BRIEF_NOT_FOUND, a version off the history a validation error with the available range', async () => {
     const int = await toolOf(internal, 'get_brief_version');
-    const ext = await toolOf(external, 'get_brief_version');
     expect(int.description).toBe(
       'Read one historical snapshot of the brief, addressed by version number from `list_brief_versions`. Use it to see what the brief said before an edit — it does not restore anything and does not touch the live file. There is no `path` parameter: the tool addresses the brief of this thread only.',
     );
@@ -1005,9 +977,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const version = (int.inputSchema.properties as Record<string, { type?: string; description?: string }>).version!;
     expect(['number', 'integer']).toContain(version.type);
     expect(version.description).toBe('Version number, from list_brief_versions.');
-    expect(props(ext)).toEqual(['path', 'version']);
-    expect([...(ext.inputSchema.required ?? [])].sort()).toEqual(['path', 'version']);
-    for (const tool of [int, ext]) {
+    for (const tool of [int]) {
       expect(tool.annotations?.readOnlyHint).toBe(true);
       expect(tool.annotations?.destructiveHint).toBeUndefined();
       expect(tool.annotations?.idempotentHint).toBeUndefined();
@@ -1028,15 +998,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(off.isError).toBe(true);
     expect(off.body.code).toBe('INVALID_ARGUMENT');
     expect(off.body.hint).toContain('1..2');
-    expect((await call(external, 'get_brief_version', { path: 'nope.md', version: 1 })).body.code).toBe('BRIEF_NOT_FOUND');
+    expect((await call(ghost, 'get_brief_version', { version: 1 })).body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  // ── 2.1.26 mcp-tool records: the thread mount and its explicit twins ─────
+  // ── 2.1.26 mcp-tool records: the thread mount (2.1.121: its explicit twins are gone) ─
 
   /** The registered declarations of one mount, as the host holds them (raw zod shapes). */
   const declaredOf = (ctx: Parameters<typeof buildBriefToolsServer>[0]) => buildBriefToolsServer(ctx).tools;
   const threadDeclared = () => declaredOf({ threadId, briefPath, briefService: service });
-  const explicitDeclared = () => declaredOf({ briefService: service, target: 'explicit' });
   const recordOf = (slug: string) => {
     const record = BRIEF_TOOL_RECORDS[slug];
     expect(record, slug).toBeDefined();
@@ -1052,7 +1021,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expectToolMatchesToolRecord(threadDeclared().find((t) => t.name === 'get_brief'), recordOf('brief-tools-get-brief'));
 
     // The brief is the thread's, fixed when the server was built: a `path` does not move it.
-    const other = await service.createBrief({ fromReleaseName: 'v1', toReleaseName: 'v2', content: '# Other\n\nother brief\n', suffix: 'other' });
+    const other = await service.createBrief({ origin: { specProjectId: 'spec-a', fromReleaseName: 'v1', toReleaseName: 'v2' }, content: '# Other\n\nother brief\n', suffix: 'other' });
     const pinned = await call(internal, 'get_brief', { path: other.briefPath });
     expect(pinned.body.path).toBe(briefPath);
     expect(pinned.body.content).not.toContain('other brief');
@@ -1079,7 +1048,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(cut.body.truncated).toBe(true);
     expect(cut.body.truncationHint).toContain('range');
     expect(cut.body.content.length).toBe(25_000);
-    expect(cut.body.frontmatter).toMatchObject({ type: 'brief', from_release: 'v1', to_release: 'v2' });
+    expect(cut.body.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' } });
     expect(cut.body.hash).toBe(sha256(await fileBytes(big)));
 
     // A file that is not a brief, and a thread whose brief is gone.
@@ -1091,25 +1060,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(gone.body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  it('[entity:brief-tools-get-brief-explicit] brief-tools · get_brief (explicit): the record\'s name, description, required `path` + `range`, readOnlyHint — an empty `path` refused BRIEF_NOT_FOUND like an unknown one (real paths in the hint), a non-brief file BRIEF_INVALID_FRONTMATTER, and the frontmatter parsed from the whole file when a window comes back', async () => {
-    expectToolMatchesToolRecord(explicitDeclared().find((t) => t.name === 'get_brief'), recordOf('brief-tools-get-brief-explicit'));
-
-    for (const empty of ['', '   ']) {
-      const refused = await call(external, 'get_brief', { path: empty });
-      expect(refused.isError).toBe(true);
-      expect(refused.body.code).toBe('BRIEF_NOT_FOUND');
-    }
-    const unknown = await call(external, 'get_brief', { path: 'no-such-brief.md' });
-    expect(unknown.body.code).toBe('BRIEF_NOT_FOUND');
-    expect(unknown.body.hint).toContain(briefPath);
-    expect((await call(external, 'get_brief', { path: await notABrief() })).body.code).toBe('BRIEF_INVALID_FRONTMATTER');
-
+  it('[section:ecawzsbr] 2.1.121: the records of the threadless twins (`brief-tools-*-explicit`) are gone; a window of the thread\'s brief still parses the frontmatter from the whole file', async () => {
+    for (const slug of Object.keys(BRIEF_TOOL_RECORDS)) expect(slug).not.toMatch(/-explicit$/);
     const bytes = await fileBytes(briefPath);
     const lines = bytes.split('\n');
-    const window = await call(external, 'get_brief', { path: briefPath, range: { start: lines.length - 3, end: lines.length - 2 } });
+    const window = await call(internal, 'get_brief', { range: { start: lines.length - 3, end: lines.length - 2 } });
     expect(window.isError).toBe(false);
     expect(window.body.content).toBe(lines.slice(lines.length - 4, lines.length - 2).join('\n'));
-    expect(window.body.frontmatter).toMatchObject({ type: 'brief', from_release: 'v1', to_release: 'v2', implemented: false });
+    expect(window.body.frontmatter).toMatchObject({ type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, implemented: false });
     // The hash is the WHOLE file's, also for a window.
     expect(window.body.hash).toBe(sha256(bytes));
   });
@@ -1163,22 +1121,9 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(service.listVersions(briefPath)).toHaveLength(2);
   });
 
-  it('[entity:brief-tools-update-brief-explicit] brief-tools · update_brief (explicit): the record\'s name, description, parameters with a required `path`, write hints — VALIDATION before the file is read, a stale hash BRIEF_CONFLICT with the current hash and content checked before the edits apply, the frontmatter kept', async () => {
-    expectToolMatchesToolRecord(explicitDeclared().find((t) => t.name === 'update_brief'), recordOf('brief-tools-update-brief-explicit'));
-
-    // Before the file is read: an unknown path still gets VALIDATION for a malformed call.
-    for (const args of [
-      { path: 'ghost.md', action: 'append', content: 'x', expectedHash: ' ' },
-      { path: 'ghost.md', action: 'append', expectedHash: 'h' },
-      { path: 'ghost.md', textEdits: [{ find: 'a', replaceWith: 'b' }], anchor: 'aaaa1111', expectedHash: 'h' },
-      { path: 'ghost.md', expectedHash: 'h' },
-    ]) {
-      expect((await call(external, 'update_brief', args)).body.code, JSON.stringify(args)).toBe('VALIDATION');
-    }
+  it('update_brief (thread mount): a stale hash is checked before the edits apply — a `find` matching nothing is answered by BRIEF_CONFLICT, not FIND_NOT_FOUND — and a textEdits write keeps the frontmatter', async () => {
     const before = await fileBytes(briefPath);
-    // Checked before the edits: a `find` that matches nothing is answered by the conflict, not FIND_NOT_FOUND.
-    const stale = await call(external, 'update_brief', {
-      path: briefPath,
+    const stale = await call(internal, 'update_brief', {
       textEdits: [{ find: 'NOT IN THE BRIEF', replaceWith: 'x' }],
       expectedHash: 'f'.repeat(64),
     });
@@ -1186,8 +1131,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(stale.body.currentHash).toBe(sha256(before));
     expect(stale.body.currentContent).toBe(before);
 
-    const ok = await call(external, 'update_brief', {
-      path: briefPath,
+    const ok = await call(internal, 'update_brief', {
       textEdits: [{ find: 'beta body', replaceWith: 'BETA' }],
       expectedHash: sha256(before),
     });
@@ -1220,23 +1164,6 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(missing.body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  it('[entity:brief-tools-list-brief-versions-explicit] brief-tools · list_brief_versions (explicit): the record\'s name, description, required `path` + `limit` / `offset`, readOnlyHint — existence checked before the history (an unknown path is BRIEF_NOT_FOUND, never an empty list), every version from `offset` without `limit`', async () => {
-    expectToolMatchesToolRecord(
-      explicitDeclared().find((t) => t.name === 'list_brief_versions'),
-      recordOf('brief-tools-list-brief-versions-explicit'),
-    );
-    const first = await call(external, 'get_brief', { path: briefPath });
-    await call(external, 'update_brief', { path: briefPath, action: 'append', content: 'second', expectedHash: first.body.hash });
-    const all = await call(external, 'list_brief_versions', { path: briefPath });
-    expect(all.body).toMatchObject({ total: 2 });
-    expect(all.body.versions.map((v: { version: number }) => v.version)).toEqual([1, 2]);
-    expect((await call(external, 'list_brief_versions', { path: briefPath, offset: 1 })).body.versions.map((v: { version: number }) => v.version)).toEqual([2]);
-    const unknown = await call(external, 'list_brief_versions', { path: 'nope.md' });
-    expect(unknown.isError).toBe(true);
-    expect(unknown.body.code).toBe('BRIEF_NOT_FOUND');
-    expect(unknown.body.versions).toBeUndefined();
-  });
-
   it('[entity:brief-tools-get-brief-version] brief-tools · get_brief_version (thread mount): the record\'s name, description, `version` (integer, required, no `path`), readOnlyHint — the thread\'s brief, a missing file BRIEF_NOT_FOUND, a number off the history (0 included) INVALID_ARGUMENT with 1..N in the hint, the snapshot with its metadata and `data`, the live file untouched', async () => {
     expectToolMatchesToolRecord(
       threadDeclared().find((t) => t.name === 'get_brief_version'),
@@ -1260,21 +1187,6 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect((await call(ghost, 'get_brief_version', { version: 1 })).body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  it('[entity:brief-tools-get-brief-version-explicit] brief-tools · get_brief_version (explicit): the record\'s name, description, required `path` + `version` (integer), readOnlyHint — a number off the history INVALID_ARGUMENT with 1..N in the hint, an unknown path BRIEF_NOT_FOUND', async () => {
-    expectToolMatchesToolRecord(
-      explicitDeclared().find((t) => t.name === 'get_brief_version'),
-      recordOf('brief-tools-get-brief-version-explicit'),
-    );
-    const v1 = await call(external, 'get_brief_version', { path: briefPath, version: 1 });
-    expect(v1.isError).toBe(false);
-    expect(v1.body.version).toBe(1);
-    expect(v1.body.data.content).toContain('alpha body');
-    const off = await call(external, 'get_brief_version', { path: briefPath, version: 4 });
-    expect(off.body.code).toBe('INVALID_ARGUMENT');
-    expect(off.body.hint).toContain('1..1');
-    expect((await call(external, 'get_brief_version', { path: 'nope.md', version: 1 })).body.code).toBe('BRIEF_NOT_FOUND');
-  });
-
   // ── criteria ─────────────────────────────────────────────────────────────
 
   it('[ac:ac-get-brief-ma-okno-odczytu-range-i-jaw] get_brief({ path, range }) returns the named line window of a brief that has no section index, and a brief over the response budget read without range comes back truncated: true with a truncationHint pointing at range', async () => {
@@ -1282,7 +1194,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const lines = bytes.split('\n');
     const alpha = lines.indexOf('alpha body') + 1;
     const beta = lines.indexOf('beta body') + 1;
-    const windowed = await call(external, 'get_brief', { path: briefPath, range: { start: alpha, end: beta } });
+    const windowed = await call(internal, 'get_brief', { range: { start: alpha, end: beta } });
     expect(windowed.isError).toBe(false);
     expect(windowed.body.content).toBe(lines.slice(alpha - 1, beta).join('\n'));
     expect(windowed.body.content.startsWith('alpha body')).toBe(true);
@@ -1293,13 +1205,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
 
     const big = await bigBrief();
     const whole = await fileBytes(big);
-    const over = await call(external, 'get_brief', { path: big });
+    const bigThread = await connect({ threadId, briefPath: big, briefService: service });
+    const over = await call(bigThread, 'get_brief', {});
     expect(over.isError).toBe(false);
     expect(over.body.truncated).toBe(true);
     expect(over.body.truncationHint).toMatch(/range/);
     expect((over.body.content as string).length).toBeLessThan(whole.length);
     // Following the hint — a window — reads the rest.
-    const tail = await call(external, 'get_brief', { path: big, range: { start: 3, end: 5 } });
+    const tail = await call(bigThread, 'get_brief', { range: { start: 3, end: 5 } });
     expect(tail.isError).toBe(false);
     expect(tail.body.truncated).toBeUndefined();
     expect(tail.body.content).toBe(whole.split('\n').slice(2, 5).join('\n'));
@@ -1369,7 +1282,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(bytes).toContain('rewritten narrative');
     expect(bytes).not.toContain('alpha body');
     // Frontmatter survives every edit; each edit is a version.
-    expect(bytes).toMatch(/from_release: v1/);
+    expect(bytes).toMatch(/from: v1/);
     expect((await call(editorial, 'list_brief_versions', {})).body.total).toBe(5);
     // A stale hash (the one before the replace) bounces.
     const stale = await call(editorial, 'update_brief', { action: 'append', content: 'x', expectedHash: appended.body.newHash });
@@ -1502,23 +1415,28 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     return op;
   }
 
-  it('[entity:get-brief] get_brief as its record declares it: project, direct, all four channels direct, no effects, idempotent, `path` + read window `range?`, codes BRIEF_NOT_FOUND, INVALID_ARGUMENT, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · get_brief (internal thread mount, mcp explicit) — a non-brief file BRIEF_INVALID_FRONTMATTER, a window past the end INVALID_ARGUMENT with the file size, content over the response budget truncated: true with a truncationHint pointing at the line window', async () => {
+  /** 2.1.121 — the records' `powody.mcp` of the brief operations that lost the threadless mount. */
+  const NO_MCP_SURFACE: Cell = {
+    kind: 'na',
+    reason: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma',
+  };
+
+  it('[entity:get-brief] get_brief as its record declares it: project, direct, internal/cli/rest direct, mcp n/a with the record\'s reason (2.1.121), no effects, idempotent, `path` + read window `range?`, codes BRIEF_NOT_FOUND, INVALID_ARGUMENT, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · get_brief (internal thread mount) — a non-brief file BRIEF_INVALID_FRONTMATTER, a window past the end INVALID_ARGUMENT with the file size, content over the response budget truncated: true with a truncationHint pointing at the line window', async () => {
     const op = expectOperationRecord({
       nazwa: 'get_brief',
-      channels: { internal: D, cli: D, mcp: D, rest: D },
+      channels: { internal: D, cli: D, mcp: NO_MCP_SURFACE, rest: D },
       efekty: ['none'],
       idempotencja: true,
       opisTresci: undefined,
       kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'BRIEF_INVALID_FRONTMATTER'],
-      narzedzia: { internal: ['brief-tools-get-brief'], mcp: ['brief-tools-get-brief-explicit'] },
+      narzedzia: { internal: ['brief-tools-get-brief'] },
     });
     expect(op.opClass).toBe('brief');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'range']);
     // explicit-addressing: every external channel requires `path`; the internal
     // rendering carries none (M21 thread isolation).
-    for (const channel of ['cli', 'mcp', 'rest'] as const) expect(artifactAddressingShape('brief', channel)).toBe('required');
+    for (const channel of ['cli', 'rest'] as const) expect(artifactAddressingShape('brief', channel)).toBe('required');
     expect(artifactAddressingShape('brief', 'internal')).toBe('absent');
-    expect((await toolOf(external, 'get_brief')).inputSchema.required).toEqual(['path']);
     expect(props(await toolOf(internal, 'get_brief'))).not.toContain('path');
     // cli rendering: `c4s get-brief` names this operation, server-delegating.
     expect(getBriefCommand).toMatchObject({ operation: 'get_brief', executionMode: 'server-delegating' });
@@ -1532,7 +1450,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     });
     await expect(service.getBrief('nope.md')).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND' });
     // echo-free read: the answer is the brief, no envelope noise.
-    const ok = await call(external, 'get_brief', { path: briefPath });
+    const ok = await call(internal, 'get_brief', {});
     expect(Object.keys(ok.body).sort()).toEqual(['body', 'content', 'frontmatter', 'hash', 'path']);
 
     // 2.1.48 — content over the response budget comes back cut, flagged
@@ -1540,7 +1458,8 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     const big = await bigBrief();
     const whole = await fileBytes(big);
     const lastLine = whole.trimEnd().split('\n').at(-1)!;
-    const cut = await call(external, 'get_brief', { path: big });
+    const bigThread = await connect({ threadId, briefPath: big, briefService: service });
+    const cut = await call(bigThread, 'get_brief', {});
     expect(cut.isError).toBe(false);
     expect(cut.body.truncated).toBe(true);
     expect(cut.body.truncationHint).toMatch(/range: \{ start: \d+, end: \d+ \}/);
@@ -1571,27 +1490,27 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     expect(op.opClass).toBe('read');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'limit', 'offset']);
     expect(await mountedNames(internal)).not.toContain('list_briefs');
-    expect(await mountedNames(external)).not.toContain('list_briefs');
     expect(listBriefsCommand).toMatchObject({ operation: 'list_briefs', executionMode: 'server-delegating' });
 
-    // The operation's function: the filter, then the list on the release axis.
+    // The operation's function: the filter, then the list by generated_at (2.1.121).
     await service.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'user' });
     await bigBrief();
-    await service.createBrief({ fromReleaseName: 'v2', toReleaseName: null, content: '# Open\n' });
-    // Newest cycle first: the brief open from v2 sits above the v1 → v2 briefs.
-    expect(service.listBriefs()[0]!.path).toBe('v2-to-next.md');
-    expect(service.listBriefs().map((b) => b.path).sort()).toEqual(['v1-to-v2-big.md', 'v1-to-v2.md', 'v2-to-next.md']);
+    await new Promise((r) => setTimeout(r, 5));
+    const { briefPath: talk } = await service.createBrief({ content: '# Talk\n' });
+    // Youngest first: the brief from a conversation, created last, heads the list.
+    expect(service.listBriefs()[0]!.path).toBe(talk);
+    expect(service.listBriefs().map((b) => b.path).sort()).toEqual([talk, 'v1-to-v2-big.md', 'v1-to-v2.md'].sort());
     expect(service.listBriefs({ implemented: true }).map((b) => b.path)).toEqual(['v1-to-v2.md']);
-    expect(service.listBriefs({ implemented: false }).map((b) => b.path).sort()).toEqual(['v1-to-v2-big.md', 'v2-to-next.md']);
+    expect(service.listBriefs({ implemented: false }).map((b) => b.path).sort()).toEqual([talk, 'v1-to-v2-big.md'].sort());
   });
 
-  it('[entity:update-brief] update_brief as its record declares it: project, direct, cli n/a with the record\'s reason, the rest direct, file+db+ui-notify, conditionally idempotent, content described both ways, required guard, codes BRIEF_NOT_FOUND, BRIEF_CONFLICT, VALIDATION, INVALID_ARGUMENT, IMMUTABLE_FIELD, MISSING_TARGET, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · update_brief (internal thread mount, mcp explicit) — exactly one shape, a missing hash VALIDATION, `replace` idempotent by content while `append` is not, an immutable frontmatter field IMMUTABLE_FIELD, `implemented` immutable for the agent', async () => {
+  it('[entity:update-brief] update_brief as its record declares it: project, direct, cli n/a with the record\'s reason, the rest direct, file+db+ui-notify, conditionally idempotent, content described both ways, required guard, codes BRIEF_NOT_FOUND, BRIEF_CONFLICT, VALIDATION, INVALID_ARGUMENT, IMMUTABLE_FIELD, MISSING_TARGET, FIND_NOT_FOUND, MATCH_COUNT_MISMATCH, BRIEF_INVALID_FRONTMATTER, rendered by brief-tools · update_brief (internal thread mount; 2.1.121: mcp n/a) — exactly one shape, a missing hash VALIDATION, `replace` idempotent by content while `append` is not, an immutable frontmatter field IMMUTABLE_FIELD, `implemented` immutable for the agent', async () => {
     const op = expectOperationRecord({
       nazwa: 'update_brief',
       channels: {
         internal: D,
         cli: { kind: 'na', reason: 'Komendy nie zaprojektowano: komendy briefu tworzą, czytają i oznaczają brief, ale go nie edytują.' },
-        mcp: D,
+        mcp: NO_MCP_SURFACE,
         rest: D,
       },
       efekty: ['file', 'db', 'ui-notify'],
@@ -1608,7 +1527,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         'MATCH_COUNT_MISMATCH',
         'BRIEF_INVALID_FRONTMATTER',
       ],
-      narzedzia: { internal: ['brief-tools-update-brief'], mcp: ['brief-tools-update-brief-explicit'] },
+      narzedzia: { internal: ['brief-tools-update-brief'] },
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(
       ['action', 'anchor', 'changeSummary', 'content', 'expectedHash', 'heading', 'path', 'textEdits'],
@@ -1642,28 +1561,24 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     // An immutable frontmatter field, and `implemented` for the agent, are IMMUTABLE_FIELD.
     const { hash, content } = await service.getBrief(briefPath, { full: true });
     await expect(
-      service.updateContent({ path: briefPath, content: content.replace('from_release: v1', 'from_release: v0'), expectedHash: hash, changedBy: 'user' }),
+      service.updateContent({ path: briefPath, content: content.replace('from: v1', 'from: v0'), expectedHash: hash, changedBy: 'user' }),
     ).rejects.toMatchObject({ code: 'IMMUTABLE_FIELD' });
     await expect(
       service.updateContent({ path: briefPath, content: content.replace('implemented: false', 'implemented: true'), expectedHash: hash, changedBy: 'agent' }),
     ).rejects.toMatchObject({ code: 'IMMUTABLE_FIELD' });
-    expect((await call(external, 'update_brief', { path: 'nope.md', action: 'append', content: 'x', expectedHash: 'h' })).body.code).toBe('BRIEF_NOT_FOUND');
+    expect((await call(ghost, 'update_brief', { action: 'append', content: 'x', expectedHash: 'h' })).body.code).toBe('BRIEF_NOT_FOUND');
   });
 
-  it('[entity:mark-brief-implemented] mark_brief_implemented as its record declares it: project, direct, internal n/a with the record\'s reason (no brief-tools tool), cli/rest direct, mcp n/a, file+ui-notify (2.1.102: no db), idempotent, no content input, `path`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER, no renderings — only the flag changes and no version is added, a repeat is a no-op without a version, a non-brief file BRIEF_INVALID_FRONTMATTER, an unknown path BRIEF_NOT_FOUND', async () => {
+  it('[entity:mark-brief-implemented] mark_brief_implemented as its record declares it: project, direct, internal direct rendered by implementation-tools (no brief-tools tool), cli/rest direct, mcp n/a, file+ui-notify (2.1.102: no db), idempotent, no content input, `path`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER — only the flag changes and no version is added, a repeat is a no-op without a version, a non-brief file BRIEF_INVALID_FRONTMATTER, an unknown path BRIEF_NOT_FOUND', async () => {
     const op = expectOperationRecord({
       nazwa: 'mark_brief_implemented',
       channels: {
-        internal: {
-          kind: 'na',
-          reason:
-            'operacja deklaruje fakt o kodzie w repozytorium docelowym, którego wątek nie widzi, więc serwer briefu celowo jej nie niesie; znacznik ustawia implementer w terminalu albo użytkownik w UI',
-        },
+        internal: D,
         cli: D,
         mcp: {
           kind: 'na',
           reason:
-            'serwer zewnętrzny nie niesie narzędzia: znacznik ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI, a połączenie zewnętrzne w profilu `brief` widzi tylko odczyt, edycję i wersje briefu',
+            'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
         },
         rest: D,
       },
@@ -1672,14 +1587,13 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
       idempotencja: true,
       opisTresci: 'n/a',
       kodyBledow: ['BRIEF_NOT_FOUND', 'IMMUTABLE_FIELD', 'BRIEF_INVALID_FRONTMATTER'],
-      narzedzia: {},
+      narzedzia: { internal: ['implementation-tools-mark-brief-implemented'] },
     });
     expect(op.opClass).toBe('brief');
     expect(Object.keys(op.inputSchema).sort()).toEqual(['implemented', 'path']);
     expect(op.inputSchema.path!.isOptional()).toBe(false);
-    // Not a position of brief-tools on either mount.
+    // Not a position of brief-tools.
     expect(await mountedNames(internal)).not.toContain('mark_brief_implemented');
-    expect(await mountedNames(external)).not.toContain('mark_brief_implemented');
     expect(markBriefImplementedCommand).toMatchObject({ operation: 'mark_brief_implemented', executionMode: 'server-delegating' });
 
     // The function behind the cli/rest renderings: only the flag changes.
@@ -1711,33 +1625,33 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
     reason: 'brak komendy `c4s` historii briefu: implementer w terminalu czyta bieżący brief, nie jego historię',
   };
 
-  it('[entity:list-brief-versions] list_brief_versions as its record declares it: project, direct, internal/mcp/rest direct, cli n/a with the record\'s reason, no effects, idempotent, `path` + history window `limit`/`offset`, code BRIEF_NOT_FOUND, rendered by brief-tools · list_brief_versions (internal thread mount, mcp explicit)', async () => {
+  it('[entity:list-brief-versions] list_brief_versions as its record declares it: project, direct, internal/rest direct, cli n/a and mcp n/a (2.1.121) with the record\'s reasons, no effects, idempotent, `path` + history window `limit`/`offset`, code BRIEF_NOT_FOUND, rendered by brief-tools · list_brief_versions (internal thread mount)', async () => {
     const op = expectOperationRecord({
       nazwa: 'list_brief_versions',
-      channels: { internal: D, cli: NO_HISTORY_COMMAND, mcp: D, rest: D },
+      channels: { internal: D, cli: NO_HISTORY_COMMAND, mcp: NO_MCP_SURFACE, rest: D },
       efekty: ['none'],
       idempotencja: true,
       opisTresci: undefined,
       kodyBledow: ['BRIEF_NOT_FOUND'],
-      narzedzia: { internal: ['brief-tools-list-brief-versions'], mcp: ['brief-tools-list-brief-versions-explicit'] },
+      narzedzia: { internal: ['brief-tools-list-brief-versions'] },
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(['limit', 'offset', 'path']);
-    const unknown = await call(external, 'list_brief_versions', { path: 'nope.md' });
+    const unknown = await call(ghost, 'list_brief_versions', {});
     expect(unknown.isError).toBe(true);
     expect(unknown.body.code).toBe('BRIEF_NOT_FOUND');
     const page = await call(internal, 'list_brief_versions', { offset: 0, limit: 1 });
     expect(page.body).toMatchObject({ total: 1 });
   });
 
-  it('[entity:get-brief-version] get_brief_version as its record declares it: project, direct, internal/mcp/rest direct, cli n/a with the record\'s reason, no effects, idempotent, `(path, version)`, codes BRIEF_NOT_FOUND, INVALID_ARGUMENT, rendered by brief-tools · get_brief_version (internal thread mount, mcp explicit) — a version off the history INVALID_ARGUMENT with the available range', async () => {
+  it('[entity:get-brief-version] get_brief_version as its record declares it: project, direct, internal/rest direct, cli n/a and mcp n/a (2.1.121) with the record\'s reasons, no effects, idempotent, `(path, version)`, codes BRIEF_NOT_FOUND, INVALID_ARGUMENT, rendered by brief-tools · get_brief_version (internal thread mount) — a version off the history INVALID_ARGUMENT with the available range', async () => {
     const op = expectOperationRecord({
       nazwa: 'get_brief_version',
-      channels: { internal: D, cli: NO_HISTORY_COMMAND, mcp: D, rest: D },
+      channels: { internal: D, cli: NO_HISTORY_COMMAND, mcp: NO_MCP_SURFACE, rest: D },
       efekty: ['none'],
       idempotencja: true,
       opisTresci: undefined,
       kodyBledow: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT'],
-      narzedzia: { internal: ['brief-tools-get-brief-version'], mcp: ['brief-tools-get-brief-version-explicit'] },
+      narzedzia: { internal: ['brief-tools-get-brief-version'] },
     });
     expect(Object.keys(op.inputSchema).sort()).toEqual(['path', 'version']);
     await expect(service.getVersionAddressed(briefPath, 7)).rejects.toMatchObject({
@@ -1757,46 +1671,47 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
             'tura wątku `brief` jest zakotwiczona w jednym artefakcie i pisze jego treść; powołanie kolejnego briefu nie jest czynnością autora briefu',
         },
         cli: D,
-        mcp: {
-          kind: 'na',
-          reason:
-            'serwer zewnętrzny nie niesie narzędzia: powołanie briefu jest powierzchnią użytkownika (UI, `c4s create-brief`, trasa REST), a połączenie zewnętrzne w profilu `brief` widzi tylko operacje na istniejącym briefie',
-        },
+        mcp: NO_MCP_SURFACE,
         rest: D,
       },
       efekty: ['file', 'db', 'ui-notify'],
       idempotencja: false,
       opisTresci: 'literal',
-      kodyBledow: ['BRIEF_SAME_RELEASE', 'VALIDATION'],
+      // 2.1.121: plus the origin's validation against the attached specification.
+      kodyBledow: [
+        'BRIEF_SAME_RELEASE',
+        'BRIEF_WINDOW_REVERSED',
+        'VALIDATION',
+        'SPEC_PROJECT_NOT_DECLARED',
+        'SPEC_PROJECT_UNAVAILABLE',
+        'RELEASE_NOT_FOUND',
+      ],
       narzedzia: {},
     });
-    expect(Object.keys(op.inputSchema).sort()).toEqual(['content', 'fromReleaseName', 'roots', 'suffix', 'toReleaseName']);
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['content', 'origin', 'suffix']);
     expect(await mountedNames(internal)).not.toContain('create_brief');
-    expect(await mountedNames(external)).not.toContain('create_brief');
 
     // 2.1.27 — the operation writes the brief file only: no thread is opened,
     // and its answer carries no thread list (the initial thread is the REST
     // route's composition, pinned by `[entity:post-api-briefs]`).
     const threadRows = () => (db.prepare('SELECT COUNT(*) AS n FROM chat_thread').get() as { n: number }).n;
     const threadsBefore = threadRows();
-    // The service answers the path, the hash and both ends of the window as resolved.
-    const again = await service.createBrief({ toReleaseName: null, content: 'body\n' });
+    // The service answers the path, the hash and the origin (2.1.121; `null` for a brief from a conversation).
+    const again = await service.createBrief({ content: 'body\n' });
     expect(threadRows()).toBe(threadsBefore);
     expect(
       chat.listThreadsByArtifact({ threadColumn: 'brief_path', path: again.briefPath, limit: 20, offset: 0 }),
     ).toEqual([]);
     expect(again).not.toHaveProperty('threads');
-    expect(Object.keys(again).sort()).toEqual(['briefPath', 'fromReleaseName', 'hash', 'toReleaseName']);
-    expect(again).toMatchObject({ fromReleaseName: 'v2', toReleaseName: null });
+    expect(Object.keys(again).sort()).toEqual(['briefPath', 'hash', 'origin']);
+    expect(again).toMatchObject({ origin: null });
     expect(again.hash).toBe(sha256(await fileBytes(again.briefPath)));
-    await expect(service.createBrief({ fromReleaseName: 'v1', toReleaseName: ' v1 ' })).rejects.toMatchObject({ code: 'BRIEF_SAME_RELEASE' });
+    const origin = (fromReleaseName: string | null, toReleaseName: string) => ({ specProjectId: 'spec-a', fromReleaseName, toReleaseName });
+    await expect(service.createBrief({ origin: origin('v1', ' v1 ') })).rejects.toMatchObject({ code: 'BRIEF_SAME_RELEASE' });
     for (const opts of [
-      { fromReleaseName: 'v1', toReleaseName: 'v2', content: '  \n' },
-      { fromReleaseName: null, toReleaseName: null },
-      { fromReleaseName: ' ', toReleaseName: 'v2' },
-      { fromReleaseName: 'ghost', toReleaseName: 'v2' },
-      { fromReleaseName: 'v1', toReleaseName: 'ghost' },
-      { fromReleaseName: 'v1', toReleaseName: null, roots: ['pages'] },
+      { origin: origin('v1', 'v2'), content: '  \n' },
+      { origin: origin(null, '') },
+      { origin: origin(' ', 'v2') },
     ]) {
       await expect(service.createBrief(opts), JSON.stringify(opts)).rejects.toMatchObject({ code: 'VALIDATION' });
     }

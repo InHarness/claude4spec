@@ -14,20 +14,43 @@ import { FileVersionService } from '../services/file-version.js';
 import { PagesFrontmatterIndexer } from '../services/pages-frontmatter-indexer.js';
 import { ChatService } from '../services/chat.js';
 import { BriefService } from '../services/brief.js';
+import { DomainError } from '../services/tags.js';
 import { briefsRouter } from './briefs.js';
 import { errorHandler } from './errors.js';
 import { systemRootId } from '../../shared/root-kinds.js';
-import type { ReleaseService } from '../services/release.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
-import type { BriefCreateRequest, BriefResponse } from '../../shared/entities.js';
+import type { BriefCreateRequest, BriefOrigin, BriefResponse } from '../../shared/entities.js';
 
 const fakeWs = { broadcast: () => {} } as unknown as WsEmitter;
+
+/** The attached specification of the rig: `shop-spec`, released `r1` < `r2` < `r3`. */
+const RELEASED = ['r1', 'r2', 'r3'];
+
+/**
+ * A stand-in for M64's `validateBriefOrigin` (tested against the real gate in
+ * `spec-project-reads.test.ts`): a declared spec, released ends, the order.
+ */
+function originValidator(origin: BriefOrigin): void {
+  if (origin.spec !== 'shop-spec') throw new DomainError('SPEC_PROJECT_NOT_DECLARED', `spec project '${origin.spec}' is not declared`);
+  const to = RELEASED.indexOf(origin.to);
+  if (to < 0) throw new DomainError('RELEASE_NOT_FOUND', `release '${origin.to}' not found`);
+  if (origin.from === null) return;
+  const from = RELEASED.indexOf(origin.from);
+  if (from < 0) throw new DomainError('RELEASE_NOT_FOUND', `release '${origin.from}' not found`);
+  if (from > to) throw new DomainError('BRIEF_WINDOW_REVERSED', 'from is later than to');
+}
+
+const ORIGIN = { specProjectId: 'shop-spec', fromReleaseName: 'r1', toReleaseName: 'r2' };
 
 /**
  * `POST /api/briefs` — the one brief-specific creation endpoint left outside the
  * M36 artifact family. Its response is the contract `runAgent`'s create-mode
  * reads: a full `BriefResponse`, whose `threads[0]` is the editorial thread
  * minted alongside the file. There is no separate field carrying that id.
+ *
+ * 2.1.121 (M21 `evyvs198`, `m21srvct`): the request carries an optional
+ * `origin`; with it the brief comes from a window of released releases of an
+ * attached specification, without it from a conversation.
  */
 describe('briefsRouter — POST /api/briefs', () => {
   let cwd: string;
@@ -57,10 +80,7 @@ describe('briefsRouter — POST /api/briefs', () => {
       briefsSerializer,
       pageVersions,
       chatService,
-      releaseService: {
-        getLatestReleaseName: () => 'r1',
-        getRelease: (name: string) => ({ name }),
-      } as unknown as ReleaseService,
+      originValidator,
       frontmatterIndexer,
       ws: fakeWs,
     });
@@ -77,15 +97,13 @@ describe('briefsRouter — POST /api/briefs', () => {
   });
 
   it('answers with a full BriefResponse whose threads[0] is the initial thread', async () => {
-    const res = await request(app)
-      .post('/api/briefs')
-      .send({ fromReleaseName: 'r1', toReleaseName: 'r2' });
+    const res = await request(app).post('/api/briefs').send({ origin: ORIGIN });
 
     expect(res.status).toBe(200);
     const brief = res.body.data;
     expect(brief).toMatchObject({
-      path: expect.any(String),
-      frontmatter: expect.objectContaining({ from_release: 'r1', to_release: 'r2' }),
+      path: 'r1-to-r2.md',
+      frontmatter: expect.objectContaining({ origin: { spec: 'shop-spec', from: 'r1', to: 'r2' } }),
       body: expect.any(String),
       content: expect.any(String),
       hash: expect.any(String),
@@ -94,22 +112,24 @@ describe('briefsRouter — POST /api/briefs', () => {
     expect(Array.isArray(brief.threads)).toBe(true);
     expect(brief.threads).toHaveLength(1);
     expect(brief.threads[0].id).toEqual(expect.any(String));
+    expect(brief.threads[0].title).toBe('Brief: r1 → r2');
     expect(brief).not.toHaveProperty('initialThreadId');
     expect(brief).not.toHaveProperty('briefPath');
   });
 
   /**
-   * The most common call after 0.2.64: no window at all. The server fills in
-   * `from` from the latest release and leaves `to` open — a brief against the
-   * current state, with nothing on the wire naming that provenance.
+   * 2.1.121: an empty body is a brief from a conversation — no `origin`, no
+   * window to validate, the file named `brief-{date}`.
    */
-  it('[ac:ac-post-api-briefs-przyjmuje-opcjonalne-po] accepts an empty body — window open to the current state, `from` resolved to latest', async () => {
+  it('[ac:ac-post-api-briefs-przyjmuje-opcjonalne-po] accepts an empty body — a brief without origin', async () => {
     const res = await request(app).post('/api/briefs').send({});
 
     expect(res.status).toBe(200);
-    expect(res.body.data.frontmatter).toMatchObject({ from_release: 'r1', to_release: null });
-    expect(res.body.data.frontmatter).not.toHaveProperty('source');
-    expect(res.body.data.threads[0].title).toBe('Brief: r1 → (unreleased)');
+    expect(res.body.data.path).toMatch(/^brief-\d{4}-\d{2}-\d{2}\.md$/);
+    expect(res.body.data.frontmatter).not.toHaveProperty('origin');
+    expect(res.body.data.frontmatter).not.toHaveProperty('from_release');
+    expect(res.body.data.frontmatter).not.toHaveProperty('to_release');
+    expect(res.body.data.threads[0].title).toBe(`Brief: ${res.body.data.path}`);
   });
 
   /**
@@ -124,7 +144,7 @@ describe('briefsRouter — POST /api/briefs', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.body).toBe(content);
     expect(res.body.data.content).toContain(content);
-    expect(res.body.data.frontmatter).toMatchObject({ from_release: 'r1', to_release: null });
+    expect(res.body.data.frontmatter).not.toHaveProperty('origin');
     expect(res.body.data.threads).toHaveLength(1);
     // The thread is an anchor, not a request to write: nothing was said in it.
     expect(res.body.data.threads[0].id).toEqual(expect.any(String));
@@ -146,13 +166,31 @@ describe('briefsRouter — POST /api/briefs', () => {
     expect(res.body.error.code).toBe('VALIDATION');
   });
 
-  it('rejects a window with neither end with VALIDATION', async () => {
-    const res = await request(app)
-      .post('/api/briefs')
-      .send({ fromReleaseName: null, toReleaseName: null });
+  it('[ac:ac-frontmatter-briefu-nie-ma-wartosci-st] rejects an origin without `toReleaseName`, or an origin that is not an object, with VALIDATION', async () => {
+    for (const body of [
+      { origin: { specProjectId: 'shop-spec', fromReleaseName: 'r1', toReleaseName: null } },
+      { origin: { specProjectId: 'shop-spec', fromReleaseName: 'r1' } },
+      { origin: 'shop-spec' },
+      { origin: ['shop-spec'] },
+    ]) {
+      const res = await request(app).post('/api/briefs').send(body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION');
+    }
+  });
 
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION');
+  it('[ac:ac-generate-brief-z-od-pozniejszym-niz-d] refuses `from` later than `to` with BRIEF_WINDOW_REVERSED, an end outside the released releases with RELEASE_NOT_FOUND, an undeclared spec with its code — before any file is written', async () => {
+    const before = await fs.readdir(path.join(cwd, 'briefs'));
+    for (const [origin, status, code] of [
+      [{ ...ORIGIN, fromReleaseName: 'r3', toReleaseName: 'r1' }, 400, 'BRIEF_WINDOW_REVERSED'],
+      [{ ...ORIGIN, toReleaseName: 'r9' }, 404, 'RELEASE_NOT_FOUND'],
+      [{ ...ORIGIN, specProjectId: 'other-spec' }, 404, 'SPEC_PROJECT_NOT_DECLARED'],
+    ] as Array<[BriefCreateRequest['origin'], number, string]>) {
+      const res = await request(app).post('/api/briefs').send({ origin });
+      expect(res.status, code).toBe(status);
+      expect(res.body.error.code).toBe(code);
+    }
+    await expect(fs.readdir(path.join(cwd, 'briefs'))).resolves.toEqual(before);
   });
 
   /**
@@ -160,8 +198,8 @@ describe('briefsRouter — POST /api/briefs', () => {
    * `brief-create-request`, the 200 response DTO is `brief-response`, and the
    * route — not `create_brief` — opens the initial thread: top-level, no turn.
    */
-  it('[entity:post-api-briefs] POST /api/briefs takes a BriefCreateRequest and answers 200 with a BriefResponse; it composes the file write with a top-level initial thread (context_type brief, no parent, no turn) listed first; 400 VALIDATION for a window with no end or blank content, 400 BRIEF_SAME_RELEASE for equal ends', async () => {
-    const payload: BriefCreateRequest = { fromReleaseName: 'r1', toReleaseName: 'r2', content: '# Drift\n' };
+  it('[entity:post-api-briefs] [ac:ac-post-api-briefs-tworzy-brief-dla-trzech] POST /api/briefs takes a BriefCreateRequest and answers 200 with a BriefResponse; it composes the file write with a top-level initial thread (context_type brief, no parent, no turn) listed first; 400 VALIDATION for an origin with no end or blank content, 400 BRIEF_SAME_RELEASE for equal ends', async () => {
+    const payload: BriefCreateRequest = { origin: ORIGIN, content: '# Drift\n' };
     const res = await request(app).post('/api/briefs').send(payload);
 
     expect(res.status).toBe(200);
@@ -169,7 +207,11 @@ describe('briefsRouter — POST /api/briefs', () => {
     // The response DTO's fields, all of them and nothing else (no bare thread id).
     expect(Object.keys(data).sort()).toEqual(['body', 'content', 'frontmatter', 'hash', 'path', 'threads']);
     expect(data.body).toBe('# Drift\n');
-    expect(data.frontmatter).toMatchObject({ type: 'brief', from_release: 'r1', to_release: 'r2', implemented: false });
+    expect(data.frontmatter).toMatchObject({
+      type: 'brief',
+      origin: { spec: 'shop-spec', from: 'r1', to: 'r2' },
+      implemented: false,
+    });
 
     // The initial thread: one brief thread, top-level, and nothing said in it.
     const rows = db
@@ -194,11 +236,17 @@ describe('briefsRouter — POST /api/briefs', () => {
     expect(againData.threads[0]?.id).not.toBe(initial.id);
     expect(againData.threads[1]?.id).toBe(initial.id);
 
+    // A window from the beginning of the specification is legal too.
+    const initialBrief = await request(app).post('/api/briefs').send({ origin: { ...ORIGIN, fromReleaseName: null } });
+    expect(initialBrief.status).toBe(200);
+    expect(initialBrief.body.data.path).toBe('initial-to-r2.md');
+    expect(initialBrief.body.data.threads[0].title).toBe('Initial brief: r2');
+
     for (const [body, code] of [
-      [{ fromReleaseName: null, toReleaseName: null }, 'VALIDATION'],
+      [{ origin: { ...ORIGIN, toReleaseName: null } }, 'VALIDATION'],
       [{ content: '  \n' }, 'VALIDATION'],
-      [{ fromReleaseName: 'r1', toReleaseName: 'r1' }, 'BRIEF_SAME_RELEASE'],
-    ] as Array<[BriefCreateRequest, string]>) {
+      [{ origin: { ...ORIGIN, toReleaseName: 'r1' } }, 'BRIEF_SAME_RELEASE'],
+    ] as unknown as Array<[BriefCreateRequest, string]>) {
       const bad = await request(app).post('/api/briefs').send(body);
       expect(bad.status, JSON.stringify(body)).toBe(400);
       expect(bad.body.error.code).toBe(code);
@@ -208,7 +256,7 @@ describe('briefsRouter — POST /api/briefs', () => {
   it('rejects from === to with BRIEF_SAME_RELEASE', async () => {
     const res = await request(app)
       .post('/api/briefs')
-      .send({ fromReleaseName: 'r1', toReleaseName: 'r1' });
+      .send({ origin: { ...ORIGIN, fromReleaseName: 'r1', toReleaseName: 'r1' } });
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('BRIEF_SAME_RELEASE');

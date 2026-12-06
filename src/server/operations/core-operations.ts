@@ -166,6 +166,13 @@ const CLI_NA_SECTION = 'Komendy punktowej edycji sekcji nie zaprojektowano; reje
 const CLI_NA_PROJ = "Komendy nie zaprojektowano; `c4s list-workspaces` czyta rejestr workspace'ów, a nie listę projektów serwera.";
 const CLI_NA_ABORT = 'Komendy nie zaprojektowano: przerwanie tury z terminala nie ma kontrybucji w rejestrze komend.';
 
+/**
+ * 2.1.121 (M12 `ecawzsbr`) — the `mcp` cell of the brief operations that lost
+ * their threadless `brief-tools-*-explicit` rendering. The records' `powody.mcp`,
+ * verbatim.
+ */
+const MCP_NA_BRIEF = 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma';
+
 /** A read operation of the M39 core: project scope, direct, no side effects, idempotent. */
 function coreRead(
   name: string,
@@ -2007,35 +2014,34 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'create_brief',
     summary:
-      'Mint a brief file — with a ready-made body (`content`, stored verbatim), or empty for a release window. Writes the file only: never runs an agent turn, opens no thread. Answers `{ briefPath, hash, fromReleaseName, toReleaseName }`.',
+      'Mint a brief file — with a ready-made body (`content`, stored verbatim), or empty for a release window. Writes the file only: never runs an agent turn, opens no thread. Answers `{ briefPath, hash, origin }`.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'brief',
     inputSchema: {
-      fromReleaseName: z
-        .string()
-        .nullable()
+      // 2.1.121 (M21 `evyvs198`): the optional origin — a window of RELEASED
+      // releases of an attached specification. Omitted = a brief from a conversation.
+      origin: z
+        .object({
+          specProjectId: z.string().describe('The declared specification project, from the workspace registry.'),
+          fromReleaseName: z
+            .string()
+            .nullable()
+            .describe('A released release, or `null` = from the beginning of the specification.'),
+          toReleaseName: z.string().describe('A released release — the end of the window; required.'),
+          roots: z
+            .string()
+            .array()
+            .optional()
+            .describe('Page roots of that specification; omitted or `[]` = all of them.'),
+        })
         .optional()
-        .describe('Start of the window. `null` = open at the start. Omitted = the latest release.'),
-      toReleaseName: z
-        .string()
-        .nullable()
-        .optional()
-        .describe(
-          'End of the window. `null`/omitted = open to the current state. Non-null must differ from `fromReleaseName`.',
-        ),
+        .describe('The origin of the brief. Omitted = a brief from a conversation, with no window to validate.'),
       content: z
         .string()
         .optional()
         .describe(
           'The full brief body, stored verbatim under the generated frontmatter. Omitted leaves a heading-only file. Empty after trim is VALIDATION, and no file is written.',
-        ),
-      roots: z
-        .string()
-        .array()
-        .optional()
-        .describe(
-          "Page root ids to scope the brief to. Not allowed when the window's `to` end is open.",
         ),
       suffix: z.string().optional().describe('Appended to the generated file slug; settles a collision.'),
     },
@@ -2045,7 +2051,18 @@ export function registerCoreOperations(): void {
      * not a resource the operation reads — it used to leak the release store's
      * own code, undeclared here.
      */
-    errorCodes: ['VALIDATION', 'BRIEF_SAME_RELEASE'],
+    // 2.1.121 (spec-operation `create-brief`): with an origin the operation reads
+    // the attached specification before the file is allocated (M64) — its
+    // readiness codes, `RELEASE_NOT_FOUND` for an end outside the released
+    // releases, `BRIEF_WINDOW_REVERSED` for `from` later than `to`.
+    errorCodes: [
+      'VALIDATION',
+      'BRIEF_SAME_RELEASE',
+      'BRIEF_WINDOW_REVERSED',
+      'SPEC_PROJECT_NOT_DECLARED',
+      'SPEC_PROJECT_UNAVAILABLE',
+      'RELEASE_NOT_FOUND',
+    ],
     sideEffects: ['file', 'db', 'ui-notify'],
     /**
      * `literal`: the caller hands over finished text, exactly as `create_patch`
@@ -2063,9 +2080,7 @@ export function registerCoreOperations(): void {
         'tura wątku `brief` jest zakotwiczona w jednym artefakcie i pisze jego treść; powołanie kolejnego briefu nie jest czynnością autora briefu',
       ),
       cli: direct(),
-      mcp: na(
-        'serwer zewnętrzny nie niesie narzędzia: powołanie briefu jest powierzchnią użytkownika (UI, `c4s create-brief`, trasa REST), a połączenie zewnętrzne w profilu `brief` widzi tylko operacje na istniejącym briefie',
-      ),
+      mcp: na(MCP_NA_BRIEF),
       rest: direct(),
     },
   });
@@ -2111,7 +2126,7 @@ export function registerCoreOperations(): void {
    */
   registerRow({
     name: 'list_briefs',
-    summary: 'Briefs of the project on the release axis (newest cycle first, unknown releases last), optionally narrowed to implemented or pending.',
+    summary: 'Briefs of the project, newest `generated_at` first (a tie by `path`), each with its origin when it has one; optionally narrowed to implemented or pending.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'read',
@@ -2128,9 +2143,7 @@ export function registerCoreOperations(): void {
     channels: {
       internal: direct(),
       cli: direct(),
-      mcp: na(
-        'serwer zewnętrzny nie niesie narzędzia: lista briefów jest powierzchnią użytkownika (UI, `c4s list-briefs`, trasa REST), a agentowo renderuje ją wyłącznie `transagent-tools` w wątku wartości z serwerem orkiestracji',
-      ),
+      mcp: na(MCP_NA_BRIEF),
       rest: direct(),
     },
     renderings: { internal: ['transagent-tools.list_briefs'] },
@@ -2159,8 +2172,9 @@ export function registerCoreOperations(): void {
      * window starting past the end of the file (stating its size) or malformed,
      * and (2.1.26, the `get-brief` record) `BRIEF_INVALID_FRONTMATTER` for a file
      * of the briefs root whose frontmatter is not a brief's. Renderings: the
-     * thread mount (`brief-tools-get-brief`, internal) and the threadless one
-     * (`brief-tools-get-brief-explicit`, mcp) — both `brief-tools · get_brief`.
+     * thread mount (`brief-tools-get-brief`, internal). 2.1.121 (M12
+     * `ecawzsbr`): the threadless `brief-tools-get-brief-explicit` (mcp) is gone —
+     * `mcp` is `n/a` with the record's reason.
      */
     inputSchema: {
       path: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Required on every external channel; absent from the internal rendering (isolation).'),
@@ -2174,8 +2188,8 @@ export function registerCoreOperations(): void {
     errorCodes: ['BRIEF_NOT_FOUND', 'INVALID_ARGUMENT', 'BRIEF_INVALID_FRONTMATTER'],
     sideEffects: ['none'],
     idempotent: true,
-    channels: fullParity(),
-    renderings: { internal: ['brief-tools.get_brief'], mcp: ['brief-tools.get_brief'] },
+    channels: { ...fullParity(), mcp: na(MCP_NA_BRIEF) },
+    renderings: { internal: ['brief-tools.get_brief'] },
   });
 
   registerRow({
@@ -2237,8 +2251,8 @@ export function registerCoreOperations(): void {
      * by content; `append`, `insert_after_section` and `textEdits` are not.
      */
     idempotent: 'conditional',
-    channels: { ...fullParity(), cli: na(CLI_NA_BRIEF) },
-    renderings: { internal: ['brief-tools.update_brief'], mcp: ['brief-tools.update_brief'] },
+    channels: { ...fullParity(), cli: na(CLI_NA_BRIEF), mcp: na(MCP_NA_BRIEF) },
+    renderings: { internal: ['brief-tools.update_brief'] },
   });
 
   /**
@@ -2299,16 +2313,18 @@ export function registerCoreOperations(): void {
     sideEffects: ['file', 'ui-notify'],
     contentInput: 'n/a',
     idempotent: true,
+    // 2.1.121 (spec-operation `mark-brief-implemented`): `internal` is `direct`,
+    // rendered by `implementation-tools-mark-brief-implemented` — the run role
+    // that checks the brief as a whole sets the flag in its Codebase project.
     channels: {
-      internal: na(
-        'operacja deklaruje fakt o kodzie w repozytorium docelowym, którego wątek nie widzi, więc serwer briefu celowo jej nie niesie; znacznik ustawia implementer w terminalu albo użytkownik w UI',
-      ),
+      internal: direct(),
       cli: direct(),
       mcp: na(
-        'serwer zewnętrzny nie niesie narzędzia: znacznik ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI, a połączenie zewnętrzne w profilu `brief` widzi tylko odczyt, edycję i wersje briefu',
+        'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
       ),
       rest: direct(),
     },
+    renderings: { internal: ['implementation-tools.mark_brief_implemented'] },
   });
 
   registerRow({
@@ -2331,10 +2347,10 @@ export function registerCoreOperations(): void {
       // 2.1.26 — the `list-brief-versions` record's `cli: n/a`, its reason
       // verbatim (M21 L14 `xqksf67f` names no brief-history command).
       cli: na('brak komendy `c4s` historii briefu: implementer w terminalu czyta bieżący brief, nie jego historię'),
-      mcp: direct(),
+      mcp: na(MCP_NA_BRIEF),
       rest: direct(),
     },
-    renderings: { internal: ['brief-tools.list_brief_versions'], mcp: ['brief-tools.list_brief_versions'] },
+    renderings: { internal: ['brief-tools.list_brief_versions'] },
   });
 
   registerRow({
@@ -2358,10 +2374,10 @@ export function registerCoreOperations(): void {
       internal: direct(),
       // 2.1.26 — the `get-brief-version` record's `cli: n/a`, its reason verbatim.
       cli: na('brak komendy `c4s` historii briefu: implementer w terminalu czyta bieżący brief, nie jego historię'),
-      mcp: direct(),
+      mcp: na(MCP_NA_BRIEF),
       rest: direct(),
     },
-    renderings: { internal: ['brief-tools.get_brief_version'], mcp: ['brief-tools.get_brief_version'] },
+    renderings: { internal: ['brief-tools.get_brief_version'] },
   });
 
   registerRow({

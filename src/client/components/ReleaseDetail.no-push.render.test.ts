@@ -7,7 +7,9 @@
  * screen asks nothing of `/api/release-pushes` or `/api/remote-project`. What the
  * view still states stays: the header (name, author and date, description,
  * capture counter), the built-in actions "Pull in unreleased changes" and
- * "Restore entire spec", the compare selector and "Generate brief".
+ * "Restore entire spec" and the compare selector. 2.1.121 (M21 `m21ui001`): the
+ * action "Generate brief from this release" is gone — the brief window opens
+ * from the briefs list.
  *
  * The data hooks are stubbed — the unreleased counter answers 5, so a banner
  * that read it would show — and `fetch` records every request; the page is real.
@@ -111,12 +113,12 @@ describe('release detail — no release push (M17 release-detail, 2.1.55)', () =
   it('[entity:release-detail] the newest release: header and built-in actions only — no "Push to remote", no "Pushed" badge, no unreleased-changes banner, no "Pushes" section', async () => {
     await mount(NEWEST, [NEWEST, OLDER]);
 
-    // What the view states: the header and the footer action.
+    // What the view states: the header; no brief action on a release any more.
     expect((host.querySelector('input') as HTMLInputElement | null)?.value).toBe('v2.1.55');
     expect(host.textContent).toContain('by user');
     expect(host.textContent).toContain('3 total captures');
     expect(host.textContent).toContain('Compare to:');
-    expect(host.textContent).toContain('Generate brief from this release');
+    expect(host.textContent).not.toContain('Generate brief from this release');
 
     // The action area holds the built-in actions and nothing of the push.
     expect(await openActions()).toEqual(['Pull in unreleased changes', 'Restore entire spec']);

@@ -16,11 +16,13 @@ import type { WorkspaceRecord } from '../../../src/server/workspace/types.js';
 /**
  * 2.1.77 (M12 `ikg2bklu`) on the WORKSPACE-bound mount — ASSUMPTION:dev-0805.
  *
- * The `brief`/`patch` refusal at set-up does not depend on which project is the
- * template: it is refused only when no project of the workspace has `briefs`,
+ * The `patch` refusal at set-up does not depend on which project is the
+ * template: it is refused only when no project of the workspace has `pages`,
  * and otherwise accepted with the catalog of a project that holds the profile.
- * A call targeting a project without `briefs` answers NOT_FOUND, like any tool
- * that project's catalog lacks.
+ *
+ * 2.1.121 (M12 `ecawzsbr`): `brief` is in no project's table — briefs live only
+ * in a Codebase project, which this surface does not serve — so it is refused at
+ * set-up in every workspace.
  */
 describe('workspace-bound MCP mount: profile gate across project types (dev-0805)', () => {
   let skillA: TestApp;
@@ -29,9 +31,6 @@ describe('workspace-bound MCP mount: profile gate across project types (dev-0805
   let server: http.Server;
   let origin: string;
   const open: Client[] = [];
-
-  type Result = { isError?: boolean; content: Array<{ type: string; text: string }> };
-  const payload = (r: unknown) => JSON.parse((r as Result).content[0]!.text) as Record<string, unknown>;
 
   beforeAll(async () => {
     // Separate apps, so the surface memo (keyed on plugin host) never mixes types.
@@ -48,7 +47,7 @@ describe('workspace-bound MCP mount: profile gate across project types (dev-0805
     const contexts = new Map<string, ProjectContext>([
       ['skill-a', ctxOf(skillA, new Set())],
       ['skill-b', ctxOf(skillB, new Set())],
-      ['spec-1', ctxOf(spec, new Set(['briefs', 'entities']))],
+      ['spec-1', ctxOf(spec, new Set(['pages', 'entities']))],
     ]);
     const cache = { get: async (p: { id: string }) => contexts.get(p.id)! } as unknown as ProjectContextCache;
 
@@ -102,7 +101,7 @@ describe('workspace-bound MCP mount: profile gate across project types (dev-0805
       }),
     });
 
-  it('refuses `brief` and `patch` at set-up when no project of the workspace has `briefs`', async () => {
+  it('refuses `brief` and `patch` at set-up when no project of the workspace has `pages`', async () => {
     for (const profile of ['brief', 'patch']) {
       const res = await initialize(`/skills/mcp?profile=${profile}`);
       expect(res.status, profile).toBe(400);
@@ -116,22 +115,25 @@ describe('workspace-bound MCP mount: profile gate across project types (dev-0805
     expect((await chat.listTools()).tools.length).toBeGreaterThan(0);
   });
 
-  it('accepts `brief` when one project has `briefs`, whichever project is the template', async () => {
+  it('accepts `patch` when one project has `pages`, whichever project is the template', async () => {
     // No default: the first project is a `skill` one.
-    const noDefault = await connect('/mixed/mcp?profile=brief');
-    expect((await noDefault.listTools()).tools.map((t) => t.name)).toContain('get_brief');
+    const noDefault = await connect('/mixed/mcp?profile=patch');
+    expect((await noDefault.listTools()).tools.length).toBeGreaterThan(0);
     // The compat default names the `skill` project: same answer.
-    const skillDefault = await connect('/mixed/mcp?profile=brief&project=skill-a');
-    expect((await skillDefault.listTools()).tools.map((t) => t.name)).toContain('get_brief');
+    const skillDefault = await connect('/mixed/mcp?profile=patch&project=skill-a');
+    expect((await skillDefault.listTools()).tools.length).toBeGreaterThan(0);
   });
 
-  it('a brief tool targeting a project without `briefs` answers NOT_FOUND, like a tool that project lacks', async () => {
-    const client = await connect('/mixed/mcp?profile=brief');
-    const result = await client.callTool({ name: 'get_brief', arguments: { project: 'skill-a', path: 'x.md' } });
+  it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] refuses `brief` at set-up even where a project has `pages` (2.1.121) — no brief tool is reachable', async () => {
+    const res = await initialize('/mixed/mcp?profile=brief');
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: { data: { code: string }; message: string } };
+    expect(body.error.data.code).toBe('VALIDATION');
+    expect(body.error.message).toContain('brief');
+    expect(res.headers.get('mcp-session-id')).toBeNull();
+    const chat = await connect('/mixed/mcp?profile=chat');
+    const result = await chat.callTool({ name: 'get_brief', arguments: { project: 'spec-1', path: 'x.md' } });
     expect(result.isError).toBe(true);
-    expect(payload(result).code).toBe('NOT_FOUND');
-    // The same tool on the `spec` project reaches its own brief service.
-    const onSpec = await client.callTool({ name: 'get_brief', arguments: { project: 'spec-1', path: 'x.md' } });
-    expect(payload(onSpec).code).not.toBe('NOT_FOUND');
+    expect(JSON.stringify(result.content)).toMatch(/not found|unknown/i);
   });
 });

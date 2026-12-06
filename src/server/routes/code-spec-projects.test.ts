@@ -466,10 +466,11 @@ describe('M64 — GET /api/code-spec-projects/:specProject/scope (2.1.121)', () 
 describe('M57 L20 — the capability set handed to M64 (2.1.93, `y7od19e7`)', () => {
   it('[section:y7od19e7] the type registry hands out the capability set of the type a record copy names, absent copy = `spec`, unknown slug = null', () => {
     const types = hostProjectTypeRegistry();
-    expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
-    expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual(['briefs', 'entities', 'multi-root', 'pages']);
+    // 2.1.121: `briefs` moved from Specification (M58) to Codebase (M61).
+    expect([...types.capabilitiesOfCopy(undefined)!].sort()).toEqual(['entities', 'multi-root', 'pages']);
+    expect([...types.capabilitiesOfCopy('spec')!].sort()).toEqual(['entities', 'multi-root', 'pages']);
     // 2.1.103 (M61 `ed29txvc`): `code-write` (M65) next to `code-root`.
-    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual(['code-root', 'code-write']);
+    expect([...types.capabilitiesOfCopy('codebase')!]).toEqual(['code-root', 'code-write', 'briefs']);
     expect(types.capabilitiesOfCopy('skill')!.has('briefs')).toBe(false);
     expect(types.capabilitiesOfCopy('not-a-type')).toBeNull();
   });

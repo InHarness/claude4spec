@@ -11,9 +11,10 @@ import { mcpChannelProfilesFor } from '../operations/profiles.js';
  * 2.1.77 (M12 `ikg2bklu`, Odczyt możliwości) — the external MCP connection of a
  * `skill` project (no `briefs`, no `entities`), driven by a REAL MCP client over
  * a REAL HTTP listener on the project mount `/api/projects/<id>/mcp`, against a
- * `spec` control. Without `briefs` the channel table has two profiles, so a
- * handshake naming `brief` is refused at set-up; without `entities` the `chat`
- * catalog carries no entity operation.
+ * `spec` control. Without `entities` the `chat` catalog carries no entity
+ * operation. 2.1.121 (M12 `ecawzsbr`): the channel table has three rows (`chat`,
+ * `ask`, `patch`) — `brief` is in no project's table, so a handshake naming it is
+ * refused at set-up everywhere.
  */
 describe('external MCP of a `skill` project (2.1.77)', () => {
   let skill: PluginTestApp;
@@ -68,28 +69,36 @@ describe('external MCP of a `skill` project (2.1.77)', () => {
       }),
     });
 
-  it('the project table: four profiles with `briefs`, two (`chat`, `ask`) without', () => {
-    expect(mcpChannelProfilesFor(new Set(['briefs']))).toEqual(['chat', 'ask', 'brief', 'patch']);
+  it('the project table (2.1.121): three profiles with `pages` (`chat`, `ask`, `patch`), two (`chat`, `ask`) without; never `brief`', () => {
+    expect(mcpChannelProfilesFor(new Set(['pages']))).toEqual(['chat', 'ask', 'patch']);
+    expect(mcpChannelProfilesFor(new Set(['pages', 'briefs']))).toEqual(['chat', 'ask', 'patch']);
     expect(mcpChannelProfilesFor(new Set())).toEqual(['chat', 'ask']);
   });
 
-  it('[ac:m12-brief-profile-refused-without-briefs] in a `skill` project a connection of the external MCP with the profile `brief` is refused at set-up', async () => {
-    const before = activeMcpSessionCount();
-    const res = await initialize(`${skillUrl}?profile=brief`);
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: { data: { code: string }; message: string } };
-    expect(body.error.data.code).toBe('VALIDATION');
-    expect(body.error.message).toContain('brief');
-    // Refused before anything was set up: no session, no session id, no catalog.
-    expect(res.headers.get('mcp-session-id')).toBeNull();
-    expect(activeMcpSessionCount()).toBe(before);
-    // `patch` is refused the same way; `chat` and `ask` set up.
-    expect((await initialize(`${skillUrl}?profile=patch`)).status).toBe(400);
-    const chat = await connect(`${skillUrl}?profile=chat`);
-    expect((await chat.listTools()).tools.length).toBeGreaterThan(0);
-    // Control: a `spec` project sets the `brief` profile up.
-    const brief = await connect(`${specUrl}?profile=brief`);
-    expect((await brief.listTools()).tools.map((t) => t.name)).toContain('get_brief');
+  it('[ac:ac-polaczenie-zewnetrznego-mcp-z-profile] a connection of the external MCP with the profile `brief` is refused at set-up, before any catalog — in a `skill` and in a `spec` project alike', async () => {
+    for (const url of [skillUrl, specUrl]) {
+      const before = activeMcpSessionCount();
+      const res = await initialize(`${url}?profile=brief`);
+      expect(res.status, url).toBe(400);
+      const body = (await res.json()) as { error: { data: { code: string }; message: string } };
+      expect(body.error.data.code).toBe('VALIDATION');
+      expect(body.error.message).toContain('brief');
+      // Refused before anything was set up: no session, no session id, no catalog.
+      expect(res.headers.get('mcp-session-id')).toBeNull();
+      expect(activeMcpSessionCount()).toBe(before);
+    }
+    // `chat` sets up in both; `patch` (degenerating to `chat`) too — both have `pages`.
+    for (const url of [skillUrl, specUrl]) {
+      const chat = await connect(`${url}?profile=chat`);
+      expect((await chat.listTools()).tools.length).toBeGreaterThan(0);
+      const patch = await connect(`${url}?profile=patch`);
+      const names = (await patch.listTools()).tools.map((t) => t.name);
+      expect(names.length).toBeGreaterThan(0);
+      // No threadless brief mount: no brief tool on any profile (`brief-tools-*-explicit` are gone).
+      for (const gone of ['get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version']) {
+        expect(names, gone).not.toContain(gone);
+      }
+    }
   });
 
   it('[ac:m12-chat-profile-without-entity-tools] in a `skill` project `tools/list` of the external MCP connection in the profile `chat` does not contain the tool `describe_entity_type`', async () => {

@@ -631,11 +631,9 @@ describe('TransagentDispatcher — patch payload.patchPath + brief payload (0.2.
     expect(row).toEqual({ context_type: 'patch', patch_path: 'patches/p-1.md', parent_thread_id: parentThreadId });
   });
 
-  it('passes payload.content and payload.suffix straight into createBrief, with to = null', async () => {
-    await run('brief', { content: '# Body\n\nanalysis', suffix: 'tail' });
-    expect(createBriefCalls).toEqual([
-      { fromReleaseName: undefined, toReleaseName: null, content: '# Body\n\nanalysis', suffix: 'tail' },
-    ]);
+  it('passes payload.content and payload.suffix straight into createBrief, with no origin — a brief from a conversation (2.1.121)', async () => {
+    await run('brief', { content: '# Body\n\nanalysis', suffix: 'tail', fromReleaseName: 'v1' });
+    expect(createBriefCalls).toEqual([{ content: '# Body\n\nanalysis', suffix: 'tail' }]);
   });
 });
 

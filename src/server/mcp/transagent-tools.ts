@@ -102,12 +102,12 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
       'to your context — its full transcript stays hidden, keeping your context budget small.',
       'Use it to hand off self-contained work: "turn this analysis into a brief", "split this plan",',
       '"draft the patch for X". Returns { threadId, summary }.',
-      "  - contextType='brief': creates a brief file against the CURRENT STATE (to_release: null —",
-      '    the window\'s `to` end stays open) grounded in the `message` you pass (your analysis),',
-      '    then runs a brief-editorial child.',
-      '    Optional payload: { fromReleaseName? (defaults to the latest release), content? (initial',
-      '    body of the brief file, passed straight through when the file is created — without it the',
-      '    file starts with only its heading), suffix? (appended to the generated brief file slug) }.',
+      "  - contextType='brief': creates a brief from a conversation — a brief file with no `origin`",
+      '    (no release window of any specification) — grounded in the `message` you pass (your',
+      '    analysis), then runs a brief-editorial child.',
+      '    Optional payload: { content? (initial body of the brief file, passed straight through when',
+      '    the file is created — without it the file starts with only its heading), suffix? (appended',
+      '    to the generated brief file slug) }.',
       "  - contextType='patch': resolves a patch — REQUIRED payload.patchPath; a call without it is",
       '    refused before any child thread is created. `payload` itself stays optional, because the',
       '    requirement is conditional on `contextType`.',
@@ -325,9 +325,9 @@ function buildListPatchesTool(patches: Pick<PatchService, 'listPatches'>, projec
  * 2.1.18 (M21 `01ytpznn`, M44 `3f5ej79s`) — `list_briefs`, the `internal`
  * rendering of the catalog row `list_briefs` (`internal: direct`), mounted only
  * where `transagent-tools` is: a top-level `chat` thread. Its input is the row's
- * (`implemented?`, `limit?`, `offset?`). The ORDER is the operation's own, the
- * release axis of `briefService.listBriefs` (M21 `0kz2u8g7`: newest cycle first,
- * unknown releases in the tail), computed before the `implemented` filter's
+ * (`implemented?`, `limit?`, `offset?`). The ORDER is the operation's own, that
+ * of `briefService.listBriefs` (M21 `0kz2u8g7`, 2.1.121: `generated_at`
+ * descending, ties by `path` in numeric segments), computed before the `implemented` filter's
  * survivors are windowed; the WINDOW follows M39's implicit matrix (`total`
  * counted after the filter and before the slice, `hasMore`). `echo-free`: rows
  * carry the address, the window and the flag, never the brief's content.
@@ -339,13 +339,14 @@ function buildListBriefsTool(briefs: Pick<BriefService, 'listBriefs'>, projectId
   return mcpTool(
     'list_briefs',
     [
-      'List the briefs of this specification — use it to turn a brief\'s name into its `path`',
-      '(the `brief` filter of `list_patches`) and to orient yourself in the set. It is not an address',
-      "for a banka: runTransagent({ contextType: 'brief' }) always founds a new brief.",
-      'Ordered on the release axis: newest cycle first, a brief open to the current state directly',
-      'above the briefs of the release it starts from, briefs of unknown releases last.',
+      'List the briefs of this codebase project — use it to turn a brief\'s name into its `path`',
+      'and to orient yourself in the set. It is not an address for a banka:',
+      "runTransagent({ contextType: 'brief' }) always founds a new brief.",
+      'Ordered by `generatedAt`, newest first; equal timestamps by `path`, compared numerically by segment.',
       'Filter with `implemented` (`false` = not yet implemented).',
-      'Each row: { path, title, fromRelease, toRelease, implemented, generatedAt } — no brief content.',
+      'Each row: { path, title, origin?, implemented, generatedAt } — no brief content. `origin` is',
+      '{ spec, from, to, roots? } for a brief generated from a release window; a brief written from a',
+      'conversation has none.',
       'Paged: `limit` / `offset`, answered with `total` (counted after the filter) and `hasMore`.',
     ].join('\n'),
     {
@@ -360,8 +361,7 @@ function buildListBriefsTool(briefs: Pick<BriefService, 'listBriefs'>, projectId
           .map((b) => ({
             path: b.path,
             title: b.title,
-            fromRelease: b.fromRelease,
-            toRelease: b.toRelease,
+            ...(b.origin !== null ? { origin: b.origin } : {}),
             implemented: b.implemented,
             generatedAt: b.generatedAt === '' ? null : b.generatedAt,
           }));

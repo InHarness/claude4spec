@@ -23,7 +23,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -218,7 +218,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -388,7 +388,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -423,7 +423,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -505,7 +505,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -540,7 +540,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -622,7 +622,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -657,7 +657,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -688,7 +688,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -770,7 +770,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -805,7 +805,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>"
 `;
@@ -878,7 +878,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -984,7 +984,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -1015,7 +1015,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1097,7 +1097,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -1121,7 +1121,7 @@ This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the w
 - This scope INCLUDES the base page root \`pages\` (the carrier of the entity graph), so treat entities as whole-release: include ALL entity changes — omitting one would silently make the brief incomplete.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="pages, adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="pages, adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1203,7 +1203,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -1231,7 +1231,7 @@ You do not know its content yet, and this block does not summarise it.
   2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
 </binding_skill>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="(initial)" to_release="0.2.0">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="(initial)" to_release="0.2.0">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1313,7 +1313,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -1348,7 +1348,7 @@ This brief is SCOPED to specific page roots: adr. It does NOT cover the whole re
 - This scope does NOT include the base page root \`pages\`, so do not sweep in unrelated entity changes; include only entities relevant to the scoped pages above.
 </brief_scope>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)" roots="adr">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0" roots="adr">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1430,7 +1430,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
@@ -1458,7 +1458,7 @@ You do not know its content yet, and this block does not summarise it.
   2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
 </binding_skill>
 
-<current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)">
+<current_brief path="0-1-0-to-0-2-0.md" spec="my-spec" from_release="0.1.0" to_release="0.2.0">
 The brief's content is NOT in this prompt — read it with get_brief.
 </current_brief>
 
@@ -1482,7 +1482,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -1677,7 +1677,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -1873,7 +1873,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -2075,7 +2075,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -2272,7 +2272,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -2471,7 +2471,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -2666,7 +2666,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -2867,7 +2867,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -2979,7 +2979,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -3165,7 +3165,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -3360,7 +3360,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -3561,7 +3561,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -3760,7 +3760,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -3952,7 +3952,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -4147,7 +4147,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -4337,7 +4337,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -4538,7 +4538,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -4739,7 +4739,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -4940,7 +4940,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -5141,7 +5141,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -5342,7 +5342,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -5543,7 +5543,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -5744,7 +5744,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -5938,7 +5938,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -6139,7 +6139,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -6340,7 +6340,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -6525,7 +6525,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -6722,7 +6722,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -6923,7 +6923,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -7068,7 +7068,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -7278,7 +7278,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -7409,7 +7409,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -7630,7 +7630,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>
@@ -7840,7 +7840,7 @@ You are a specification writing assistant for project "My Spec". The user is edi
 <project name="My Spec" cwd="/tmp/my-spec" type="spec" roots="pages=pages;adr=/outside/adr"/>
 
 <project_type>
-This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.
+This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.
 </project_type>
 
 <entities>

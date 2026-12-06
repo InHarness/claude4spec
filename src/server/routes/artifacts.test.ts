@@ -173,7 +173,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     await writeArtifact(
       'brief',
       'v1-to-v2.md',
-      { type: 'brief', from_release: 'v1', to_release: 'v2', generated_at: '2026-01-01T00:00:00.000Z', implemented: false },
+      { type: 'brief', origin: { spec: 'spec-a', from: 'v1', to: 'v2' }, generated_at: '2026-01-01T00:00:00.000Z', implemented: false },
       '# Brief\n',
     );
     await writeArtifact(
@@ -193,14 +193,14 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     const briefContent = await request(app)
       .put('/api/artifacts/brief/v1-to-v2.md/content')
       .send({
-        content: detail.body.data.content.replace('to_release: v2', 'to_release: v3'),
+        content: detail.body.data.content.replace('to: v2', 'to: v3'),
         expectedHash: detail.body.data.hash,
       });
 
     const refusals = [
       [briefRoots, 'roots'],
       [patchBrief, 'brief'],
-      [briefContent, 'to_release'],
+      [briefContent, 'origin'],
     ] as const;
     for (const [res, field] of refusals) {
       expect(res.status, field).toBe(400);
@@ -209,7 +209,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // … the refused field is told by the message.
       expect(res.body.error.message, field).toContain(field);
     }
-    expect(briefRoots.body.error.message).not.toContain('to_release');
+    expect(briefRoots.body.error.message).not.toContain('origin');
     expect(briefContent.body.error.message).not.toContain('roots');
   });
 
@@ -336,48 +336,41 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(pendingOnly.body.data).toHaveLength(1);
     });
 
-    describe('the release axis (2.1.3)', () => {
+    describe('the list order: generated_at descending (2.1.121, M21 `0kz2u8g7`)', () => {
       /**
-       * The order is the operation's, and `c4s list-briefs` pages over it — its
-       * first row is what the brief-implementer skill reads. Rank is creation
-       * order, never the name: `v0.10` stands above `v0.9` even though a string
-       * compare (and the old `to_release desc`) put it below.
+       * The order is the operation's, and `c4s list-briefs` pages over it. The
+       * origin takes no part in the key: a brief from a window and a brief from
+       * a conversation stand in one order. Equal `generated_at` → `path`
+       * descending in numeric segments.
        */
-      const fm = (from: string | null, to: string | null, implemented = false) => ({
+      const fm = (generatedAt: string, window: { from: string | null; to: string } | null, implemented = false) => ({
         type: 'brief',
-        from_release: from,
-        to_release: to,
-        generated_at: '2026-01-01T00:00:00.000Z',
+        ...(window ? { origin: { spec: 'spec-a', from: window.from, to: window.to } } : {}),
+        generated_at: generatedAt,
         implemented,
       });
       const paths = (res: request.Response) => res.body.data.map((r: { path: string }) => r.path);
 
       beforeEach(async () => {
-        // `v1`/`v2` (the describe's fixture brief) were created before the v0.x line.
-        releasesInCreationOrder = ['v1', 'v2', 'v0.8', 'v0.9', 'v0.10'];
-        await writeArtifact('brief', 'h-null.md', fm(null, null), '# none\n');
-        await writeArtifact('brief', 'f-108.md', fm('0-2-108', '0-2-109', true), '# tail\n');
-        await writeArtifact('brief', 'e-v08.md', fm(null, 'v0.8', true), '# first\n');
-        await writeArtifact('brief', 'c-open-v09.md', fm('v0.9', null), '# open 0.9\n');
-        await writeArtifact('brief', 'g-71.md', fm('0-2-71', '0-2-72'), '# tail\n');
-        await writeArtifact('brief', 'a-open-v010.md', fm('v0.10', null), '# open newest\n');
-        await writeArtifact('brief', 'd-v09.md', fm('v0.8', 'v0.9', true), '# 0.9\n');
-        await writeArtifact('brief', 'b-v010.md', fm('v0.9', 'v0.10'), '# 0.10\n');
+        await writeArtifact('brief', 'a-talk.md', fm('2026-03-05T00:00:00.000Z', null), '# talk\n');
+        await writeArtifact('brief', 'b-v010.md', fm('2026-03-04T00:00:00.000Z', { from: 'v0.9', to: 'v0.10' }, true), '# 0.10\n');
+        await writeArtifact('brief', 'c-initial.md', fm('2026-03-03T00:00:00.000Z', { from: null, to: 'v0.8' }), '# first\n');
+        // Equal generated_at: path descending, numerically (`0-2-108` before `0-2-71`).
+        await writeArtifact('brief', 'd-0-2-71.md', fm('2026-02-01T00:00:00.000Z', { from: '0-2-70', to: '0-2-71' }, true), '# 71\n');
+        await writeArtifact('brief', 'd-0-2-108.md', fm('2026-02-01T00:00:00.000Z', { from: '0-2-107', to: '0-2-108' }), '# 108\n');
+        // Malformed: an origin without `to` is left out of the list.
+        await writeArtifact(
+          'brief',
+          'z-malformed.md',
+          { type: 'brief', origin: { spec: 'spec-a', from: 'v1' }, generated_at: '2026-09-01T00:00:00.000Z' },
+          '# broken\n',
+        );
       });
 
-      const FULL = [
-        'a-open-v010.md',
-        'b-v010.md',
-        'c-open-v09.md',
-        'd-v09.md',
-        'e-v08.md',
-        'v1-to-v2.md',
-        'f-108.md',
-        'g-71.md',
-        'h-null.md',
-      ];
+      // The describe's fixture `v1-to-v2.md` is dated 2026-01-01 — the oldest.
+      const FULL = ['a-talk.md', 'b-v010.md', 'c-initial.md', 'd-0-2-108.md', 'd-0-2-71.md', 'v1-to-v2.md'];
 
-      it('lists newest cycle first, open windows above their from_release, unknown releases and null→null last', async () => {
+      it('[ac:ac-remis-pozycji-generated-at-malejaco] [ac:ac-remis-generated-at-path-numerycznie] lists the youngest brief first, whatever its origin; an equal generated_at by path in numeric segments', async () => {
         expect(paths(await request(app).get('/api/artifacts/brief'))).toEqual(FULL);
       });
 
@@ -389,13 +382,15 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         expect(done.length + pending.length).toBe(FULL.length);
       });
 
-      it('with no releases in the DB the whole list is tail, by name descending in numeric segments', async () => {
+      it('[ac:ac-po-odbudowie-spec-release-z-plikow-re-4] the order reads no release: an empty release table leaves it as it is', async () => {
         releasesInCreationOrder = [];
+        expect(paths(await request(app).get('/api/artifacts/brief'))).toEqual(FULL);
+      });
+
+      it('[ac:ac-plik-z-type-brief-ale-bez-from-releas] a brief whose origin has no `to` is left out of the list; a brief without origin is listed', async () => {
         const got = paths(await request(app).get('/api/artifacts/brief'));
-        // `v0.10` > `v0.9` by numeric segments, which a string compare gets backwards.
-        expect(got.indexOf('b-v010.md')).toBeLessThan(got.indexOf('d-v09.md'));
-        expect(got.indexOf('f-108.md')).toBeLessThan(got.indexOf('g-71.md'));
-        expect(got.at(-1)).toBe('h-null.md');
+        expect(got).not.toContain('z-malformed.md');
+        expect(got).toContain('a-talk.md');
       });
     });
 
@@ -470,6 +465,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     it('[ac:ac-jedynym-mutable-polem-frontmatteru-br] PATCH /api/artifacts/brief/:path/frontmatter accepts `implemented` alone and refuses every other key with 400 IMMUTABLE_FIELD', async () => {
       for (const [key, value] of [
         ['type', 'patch'],
+        ['origin', { spec: 'spec-a', from: 'v0', to: 'v3' }],
         ['from_release', 'v0'],
         ['to_release', 'v3'],
         ['generated_at', '2027-01-01T00:00:00.000Z'],

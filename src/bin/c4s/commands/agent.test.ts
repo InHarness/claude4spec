@@ -235,15 +235,33 @@ describe('c4s agent --ct — any value of the project registry (2.1.88)', () => 
     return calls;
   }
 
-  it('[ac:ac-predykat-trybu-create-dla-ct-brief-cr] `c4s agent "<msg>" --ct brief` with neither --brief nor a window flag creates a new brief against the current state', async () => {
+  it('[ac:ac-predykat-trybu-create-dla-ct-brief-cr] `c4s agent "<msg>" --ct brief` with neither --brief nor --spec creates a new brief without origin', async () => {
     const calls = stubPeer(['chat', 'ask']);
     await run(['agent', 'msg', '--ct', 'brief', ...SERVER]);
     const create = calls.find((c) => c.url.endsWith('/briefs'));
-    // Current state = the window open at its end (`to = null`), no start given.
-    expect(create?.body).toEqual({ toReleaseName: null });
+    // 2.1.121: no `--spec` = a brief from a conversation, no origin on the wire.
+    expect(create?.body).toEqual({});
     // The turn runs in the new brief's thread; no attach, no generic thread.
     expect(calls.some((c) => c.url.endsWith('/threads/T-brief/ask'))).toBe(true);
     expect(calls.some((c) => c.url.endsWith('/threads'))).toBe(false);
+  });
+
+  it('[entity:cli-command/agent] `--ct brief --spec <id> --to <r>` sends the origin; `--from`/`--to`/`--roots` without `--spec` and `--spec` without `--to` are INVALID_ARGS before any request', async () => {
+    const calls = stubPeer(['chat', 'ask']);
+    await run(['agent', 'msg', '--ct', 'brief', '--spec', 'shop-spec', '--to', 'r2', '--roots', 'docs', ...SERVER]);
+    expect(calls.find((c) => c.url.endsWith('/briefs'))?.body).toEqual({
+      origin: { specProjectId: 'shop-spec', fromReleaseName: null, toReleaseName: 'r2', roots: ['docs'] },
+    });
+    const before = calls.length;
+    for (const argv of [
+      ['agent', 'msg', '--ct', 'brief', '--from', 'r1', ...SERVER],
+      ['agent', 'msg', '--ct', 'brief', '--to', 'r2', ...SERVER],
+      ['agent', 'msg', '--ct', 'brief', '--roots', 'docs', ...SERVER],
+      ['agent', 'msg', '--ct', 'brief', '--spec', 'shop-spec', ...SERVER],
+    ]) {
+      await expect(run(argv), argv.join(' ')).rejects.toMatchObject({ code: 'INVALID_ARGS' });
+    }
+    expect(calls).toHaveLength(before);
   });
 
   it('[entity:cli-command/agent] `--ct <value>` reaches the create-thread route with that value — no closed list in the command', async () => {

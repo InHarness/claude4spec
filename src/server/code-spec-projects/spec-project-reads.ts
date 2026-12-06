@@ -367,6 +367,57 @@ export async function getSpecProjectScope(
   });
 }
 
+// --- the origin of a brief (2.1.121, M21 `m21srvct`) ----------------------------------
+
+/** The origin `createBrief` validates — the frontmatter's `{ spec, from, to }`. */
+export interface BriefOriginToValidate {
+  spec: string;
+  from: string | null;
+  to: string;
+}
+
+/**
+ * 2.1.121 (M21 `m21srvct`) — the validation of a brief's `origin` against the
+ * attached specification, run by `createBrief` before the file is allocated:
+ *
+ *  1. the specification is declared, in the workspace and ready — the same gate
+ *     and the same refusals as the three reads (`SPEC_PROJECT_NOT_DECLARED`,
+ *     `SPEC_PROJECT_UNAVAILABLE` with the status);
+ *  2. `to` and a non-null `from` are RELEASED releases of that specification
+ *     (`RELEASE_NOT_FOUND`, `to` first) — `"current"` is not a release;
+ *  3. `from` later than `to` on the specification's release axis →
+ *     `BRIEF_WINDOW_REVERSED`.
+ *
+ * `from === to` (`BRIEF_SAME_RELEASE`) is settled by `createBrief` before this
+ * runs, by name, without any read. `from: null` is the beginning of the
+ * specification and precedes every release.
+ */
+export async function validateBriefOrigin(deps: SpecProjectReadsDeps, origin: BriefOriginToValidate): Promise<void> {
+  refuseCurrent('origin.toReleaseName', origin.to);
+  refuseCurrent('origin.fromReleaseName', origin.from);
+  gate(deps, origin.spec);
+  await overReleased(deps, origin.spec, async (source) => {
+    const rank = source.release.releaseService.releaseRankByName();
+    const hint = `take a release name from ${GET_SPEC_PROJECT_SCOPE} of spec project '${origin.spec}'`;
+    const toRank = rank.get(origin.to);
+    if (toRank === undefined) {
+      throw new DomainError('RELEASE_NOT_FOUND', `release '${origin.to}' is not a released release of spec project '${origin.spec}'`, hint);
+    }
+    if (origin.from === null) return;
+    const fromRank = rank.get(origin.from);
+    if (fromRank === undefined) {
+      throw new DomainError('RELEASE_NOT_FOUND', `release '${origin.from}' is not a released release of spec project '${origin.spec}'`, hint);
+    }
+    if (fromRank > toRank) {
+      throw new DomainError(
+        'BRIEF_WINDOW_REVERSED',
+        `origin.fromReleaseName '${origin.from}' is later than origin.toReleaseName '${origin.to}' in spec project '${origin.spec}'`,
+        'swap the two ends: `from` is the earlier release, `to` the later one',
+      );
+    }
+  });
+}
+
 // --- the M65 loop's brief read (internal) ----------------------------------------------
 
 export interface ReadSpecProjectBriefArgs {

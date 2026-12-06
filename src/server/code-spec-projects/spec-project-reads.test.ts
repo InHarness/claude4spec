@@ -24,6 +24,7 @@ import {
   currentPageSections,
   specProjectStateShow,
   SpecProjectReadError,
+  validateBriefOrigin,
   type SpecProjectCurrentSource,
   type SpecProjectReadSource,
   type SpecProjectReadsDeps,
@@ -160,6 +161,8 @@ function releasesOf() {
   const releases = [release(2, 'v2'), release(1, 'v1')];
   const releaseService = {
     listReleases: () => [...releases],
+    // 2.1.121 (`validateBriefOrigin`): the release axis, oldest first.
+    releaseRankByName: () => new Map([...releases].reverse().map((r, i) => [r.name, i] as const)),
     // 2.1.118 (`release_show`): one state read at the release, recorded.
     readReleaseState: async (id: unknown, scope: unknown) => {
       showCalls.push({ id, scope });
@@ -368,6 +371,42 @@ async function world(opts: { specProjects?: string[] } = {}) {
     },
   };
 }
+
+// --- validateBriefOrigin (2.1.121, M21 `m21srvct`) -------------------------------------
+
+describe('M64 — validateBriefOrigin, the origin of a brief against the attached specification (2.1.121)', () => {
+  const refusal = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (err: { code?: string }) => err.code ?? 'unknown',
+    );
+
+  it('[section:m21srvct] passes a window of released releases of a declared, ready specification, `from: null` included', async () => {
+    const w = await world();
+    await expect(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v1', to: 'v2' })).resolves.toBeUndefined();
+    await expect(validateBriefOrigin(w.deps, { spec: 'spec-a', from: null, to: 'v1' })).resolves.toBeUndefined();
+  });
+
+  it('[ac:ac-generate-brief-z-od-pozniejszym-niz-d] `from` later than `to` is BRIEF_WINDOW_REVERSED', async () => {
+    const w = await world();
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v2', to: 'v1' }))).toBe('BRIEF_WINDOW_REVERSED');
+  });
+
+  it('an end outside the released releases is RELEASE_NOT_FOUND, `to` first; `"current"` is VALIDATION', async () => {
+    const w = await world();
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v1', to: 'v9' }))).toBe('RELEASE_NOT_FOUND');
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v0', to: 'v2' }))).toBe('RELEASE_NOT_FOUND');
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-a', from: 'v1', to: 'current' }))).toBe('VALIDATION');
+  });
+
+  it('[section:m21srvct] a specification not declared, outside the workspace or not ready ends with the readiness code of M64', async () => {
+    const w = await world();
+    expect(await refusal(validateBriefOrigin(w.deps, { spec: 'spec-x', from: null, to: 'v1' }))).toBe('SPEC_PROJECT_NOT_DECLARED');
+    for (const spec of ['spec-gone', 'spec-n', 'spec-f', 'spec-q']) {
+      expect(await refusal(validateBriefOrigin(w.deps, { spec, from: null, to: 'v1' })), spec).toBe('SPEC_PROJECT_UNAVAILABLE');
+    }
+  });
+});
 
 // --- get_spec_project_scope (2.1.121) -------------------------------------------------
 

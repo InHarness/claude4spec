@@ -122,8 +122,9 @@ export function briefImplementationSpec(deps: SpecProjectReadsDeps): BriefImplem
     readBrief: async (ref) => {
       const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
       return {
-        fromRelease: brief.frontmatter.from_release ?? null,
-        toRelease: brief.frontmatter.to_release ?? null,
+        // 2.1.121 (M21 `evyvs198`): the window is the brief's optional `origin`.
+        fromRelease: brief.frontmatter.origin?.from ?? null,
+        toRelease: brief.frontmatter.origin?.to ?? null,
         implemented: brief.frontmatter.implemented === true,
       };
     },

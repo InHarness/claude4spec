@@ -12,7 +12,7 @@ import { PROJECT_TYPE_ONBOARDING } from '../../shared/onboarding-steps.js';
 
 /** M58 `zs0xo5cw` — code-snippet `opis-typu-spec-do-promptu`, verbatim. */
 export const SPEC_PROMPT_DESCRIPTION =
-  'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released, and briefs hand a released change over to implementation.';
+  'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.';
 
 /** M59 `2qss50k7` — code-snippet `opis-typu-skill-do-promptu`, verbatim. */
 export const SKILL_PROMPT_DESCRIPTION =
@@ -24,7 +24,7 @@ export const WRITING_STYLE_PROMPT_DESCRIPTION =
 
 /** M61 `noxcjuor` — code-snippet `opis-typu-codebase-do-promptu`, verbatim. */
 export const CODEBASE_PROMPT_DESCRIPTION =
-  "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the briefs and release deltas of the specification projects it declares and this machine has confirmed, and answers; it changes no code; the one thing it may write is a package of this project's own skills. Code changes come only from a brief implementation a person starts: a separate process that commits one commit per unit on the current branch.";
+  "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
 
 /**
  * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),
@@ -111,11 +111,11 @@ export const SPEC_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'spec',
   name: 'Specification',
   description:
-    'Describe a system in pages and structured entities, release changes and hand them over to implementation as briefs.',
+    'Describe a system in pages and structured entities and release changes for codebase projects to implement.',
   position: 10,
   promptDescription: SPEC_PROMPT_DESCRIPTION,
-  // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first.
-  capabilities: ['pages', 'entities', 'briefs', 'multi-root'],
+  // M58 `5ylk3vu8` (2.1.89): `pages` (M02) first. 2.1.121: `briefs` moved to Codebase (M61).
+  capabilities: ['pages', 'entities', 'multi-root'],
   // M58 `7yg36c76`: `— brak` — the onboarding is the common steps only.
   onboarding: PROJECT_TYPE_ONBOARDING.spec ?? null,
   starterContent: {
@@ -176,14 +176,16 @@ export const WRITING_STYLE_PROJECT_TYPE: ProjectTypeEntry = {
  * is the common steps only (`wxblih36`). Position 40: right after Skill (30).
  * 2.1.103 (`ed29txvc`): two capabilities — `code-root` (M62) and `code-write`
  * (M65, brief implementation), the latter depending on the former.
+ * 2.1.121 (`ed29txvc`): `briefs` (M21) — briefs live in the Codebase project.
  */
 export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   slug: 'codebase',
   name: 'Codebase',
-  description: 'Browse a code directory, let agents of other projects ask about it, and implement briefs in it.',
+  description:
+    'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
   position: 40,
   promptDescription: CODEBASE_PROMPT_DESCRIPTION,
-  capabilities: ['code-root', 'code-write'],
+  capabilities: ['code-root', 'code-write', 'briefs'],
   onboarding: PROJECT_TYPE_ONBOARDING.codebase ?? null,
   starterContent: null,
 };

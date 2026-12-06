@@ -253,7 +253,8 @@ describe('runAgent — brief mode predicate', () => {
     const { calls } = stubBriefFlow();
     await runAgent({ ...BASE, message: 'hi', contextType: 'brief' });
 
-    expect(calls.find((c) => c.url.endsWith('/briefs'))?.body).toEqual({ toReleaseName: null });
+    // 2.1.121: no create argument = a brief without origin.
+    expect(calls.find((c) => c.url.endsWith('/briefs'))?.body).toEqual({});
   });
 
   /**
@@ -266,7 +267,10 @@ describe('runAgent — brief mode predicate', () => {
     ['briefPath with a window end', { briefPath: 'a.md', toReleaseName: '0.2.0' }],
     ['briefPath with roots', { briefPath: 'a.md', roots: ['app'] }],
     ['briefPath with a suffix', { briefPath: 'a.md', suffix: 's' }],
-    ['roots with no toReleaseName', { fromReleaseName: '0.1.0', roots: ['app'] }],
+    ['briefPath with a specification', { briefPath: 'a.md', specProjectId: 'spec' }],
+    ['a window end with no specProjectId', { fromReleaseName: '0.1.0', toReleaseName: '0.2.0' }],
+    ['roots with no specProjectId', { roots: ['app'] }],
+    ['specProjectId with no toReleaseName', { specProjectId: 'spec', fromReleaseName: '0.1.0' }],
   ])('[ac:ac-create-mode-ct-brief-source-spoza] rejects %s before any request reaches the server', async (_label, extra) => {
     const { calls } = stubBriefFlow();
     const err = await runAgent({ ...BASE, message: 'hi', contextType: 'brief', ...extra }).catch(
@@ -280,23 +284,25 @@ describe('runAgent — brief mode predicate', () => {
 });
 
 /**
- * The whole mapping, one row per window shape. `to` is the discriminator, and
- * the difference between an OMITTED `fromReleaseName` and an explicit `null`
- * one is load-bearing: omitted means "the latest release" (resolved by the
- * server), null means "from the beginning".
+ * 2.1.121 — the whole mapping: `specProjectId` gives the brief an origin
+ * (`toReleaseName` required, an omitted `fromReleaseName` is the beginning of
+ * the specification); without it the brief has no origin.
  */
-describe('runAgent — brief create-mode window mapping', () => {
+describe('runAgent — brief create-mode origin mapping', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([
     [
       'a closed window',
-      { fromReleaseName: '0.1.0', toReleaseName: '0.2.0', roots: ['app'] },
-      { fromReleaseName: '0.1.0', toReleaseName: '0.2.0', roots: ['app'] },
+      { specProjectId: 'spec', fromReleaseName: '0.1.0', toReleaseName: '0.2.0', roots: ['app'] },
+      { origin: { specProjectId: 'spec', fromReleaseName: '0.1.0', toReleaseName: '0.2.0', roots: ['app'] } },
     ],
-    ['a window open at the start', { toReleaseName: '0.1.0' }, { fromReleaseName: null, toReleaseName: '0.1.0' }],
-    ['a window open to the current state', { fromReleaseName: '0.2.0' }, { fromReleaseName: '0.2.0', toReleaseName: null }],
-    ['no window at all', { suffix: 's' }, { toReleaseName: null, suffix: 's' }],
+    [
+      'a window from the beginning',
+      { specProjectId: 'spec', toReleaseName: '0.1.0' },
+      { origin: { specProjectId: 'spec', fromReleaseName: null, toReleaseName: '0.1.0' } },
+    ],
+    ['no origin at all', { suffix: 's' }, { suffix: 's' }],
   ])('[ac:ac-c4s-agent-ct-brief-w-create-mode-flag] posts %s verbatim', async (_label, params, body) => {
     const { calls } = stubBriefFlow();
     await runAgent({ ...BASE, message: 'go', contextType: 'brief', ...params });

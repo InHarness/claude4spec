@@ -316,9 +316,11 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   },
   // M21 (bcpvtk7p) — one root, reserved id `briefs`, fixed dir `.claude4spec/briefs`
   // (no config key). Map `*.md` → markdown with the brief header contract
-  // (immutable type/from_release/to_release/roots/generated_at, mutable
-  // `implemented`), track `file_version`. Neither `m06-anchor-injection` nor
+  // (2.1.121: immutable type/origin/generated_at, mutable `implemented`),
+  // track `file_version`. Neither `m06-anchor-injection` nor
   // `m06-section-indexer`: a brief has no injected anchors and no section index.
+  // The root exists in a project whose type has the `briefs` capability — a
+  // Codebase project (M61).
   briefs: {
     kind: 'briefs',
     source: 'code',

@@ -164,16 +164,14 @@ Agent:
                                               (<path> as create-patch / list-patches print it, a leading
                                               .claude4spec/patches/ is stripped; no --thread/--brief/--plan;
                                               unknown patch is NOT_FOUND)
-  agent "<msg>" --ct brief [--from <r>] [--to <r>] [--roots <a,b>] [--suffix <s>]
+  agent "<msg>" --ct brief [--spec <id> [--from <r>] --to <r> [--roots <a,b>]] [--suffix <s>]
                                               create the brief first, then turn on it
-                                              (no window flag goes with --brief)
-                                              provenance is the shape of the window:
-                                                --from and --to: a closed window
-                                                --to only:       from the beginning
-                                                --from only:     to the current state
-                                                neither:         latest release to the
-                                                                 current state (the usual call)
-                                                --roots needs --to
+                                              (no create flag goes with --brief)
+                                                without --spec: a brief without origin
+                                                --spec: origin in a window of released
+                                                releases of that specification; --to
+                                                required, no --from = from the beginning
+                                                --from/--to/--roots need --spec
   agent "<msg>" --thread <id>                 continue any thread (--ct not needed)
   ask "<msg>"                                 read-only peer-consult shorthand (--ct=ask, terse)
   ask "<msg>" --thread <id>                   continue an existing ask thread
@@ -359,11 +357,14 @@ Plugins (M33 — server-delegating: reports the SERVER host's loader, not a seco
                                     confirmed skill uses and spec projects of the project.
 
 Brief/patch (M11 — server-delegating, like every read above):
-  create-brief --body-file <f> [--from <release>] [--suffix <slug>]
-                                    mints a brief whose body you already wrote; no agent turn
-                                    runs. The window always ends at the current state, so --to
-                                    and --roots are refused. Prints briefPath + hash
+  create-brief --body-file <f> [--spec <projectId> [--from <release>] --to <release> [--roots <ids>]]
+             [--suffix <slug>]      mints a brief of this Codebase project whose body you already
+                                    wrote; no agent turn runs. Without --spec the brief has no
+                                    origin (--from/--to/--roots refused); with --spec, --to is
+                                    required and no --from = from the beginning. Prints
+                                    briefPath + hash
   list-briefs [--limit N] [--offset M] [--status implemented|pending]
+                                    newest generated_at first, ties by path
   get-brief <brief-path> [--range <start>-<end>]
                                     <brief-path> relative to the briefs root (.claude4spec/briefs); --range is a 1-based
                                     inclusive line window, sent as written — the server judges it. A cut answer carries

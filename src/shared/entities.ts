@@ -1257,42 +1257,47 @@ export type BriefChangedBy = 'user' | 'agent' | 'filesystem';
 /**
  * Reserved frontmatter keys agent cannot mutate via update_brief.
  *
- * 0.2.64: five, not seven. `source` and `generator_version` left the model —
- * provenance is the SHAPE OF THE WINDOW (which end of `from_release` /
- * `to_release` is null), so the two ends are the thing worth protecting and a
- * separate provenance label has nothing left to guard.
+ * 2.1.121 (M21 `4xwwuy3k`): three. `origin` is immutable AS A WHOLE — `spec`,
+ * `from`, `to` and `roots` together; changing any of them, adding `origin` to a
+ * brief from a conversation or removing it from a brief from a window is an
+ * attempt to change an immutable field. The ends of the window no longer stand
+ * beside `origin`, so `from_release` / `to_release` / `roots` left the list.
  */
-export const BRIEF_IMMUTABLE_FRONTMATTER_KEYS = [
-  'type',
-  'from_release',
-  'to_release',
-  'generated_at',
-  // 0.1.96: brief scope — the `pages` roots this brief covers. Absent/omitted
-  // = whole-release scope (every `pages` root). Immutable once written.
-  'roots',
-] as const;
+export const BRIEF_IMMUTABLE_FRONTMATTER_KEYS = ['type', 'origin', 'generated_at'] as const;
 
 /**
- * 0.2.64: provenance is not a field here either — it is read off the window.
- * `to_release: null` = window open to the current state; `from_release: null` =
- * window open at the start; both non-null = closed window. Briefs written
- * before this release still carry `source` / `generator_version` keys; the
- * index signature below tolerates them, nothing reads them.
+ * 2.1.121 (M21 `evyvs198`) — the origin of a brief: from which specification
+ * and which window of its RELEASED releases the brief was written. A
+ * description, not a condition. There is no current state of the specification
+ * in any form: `to` always names a released release, and `null` stands on the
+ * `from` side only.
+ */
+export interface BriefOrigin {
+  /** The id of the specification project in the workspace registry. */
+  spec: string;
+  /** A released release name, or `null` = from the beginning of the specification. */
+  from: string | null;
+  /** A released release name; required in `origin`. */
+  to: string;
+  /** Page roots of that specification covered by the brief; absent or `[]` = all of them. */
+  roots?: string[];
+}
+
+/**
+ * 2.1.121 (M21 `m21fmtct`, code-snippet `brief-frontmatter-contract`) — three
+ * immutable fields (`type`, optional `origin`, `generated_at`) and one mutable
+ * (`implemented`). No `origin` = a brief from a conversation. Briefs written
+ * before this release still carry `from_release` / `to_release` / `roots` (or
+ * older `source` / `generator_version`); the index signature tolerates them,
+ * nothing reads them.
  */
 export interface BriefFrontmatter {
   type: 'brief';
-  /** `null` = window open at the start (no previous release; `to_release` opisuje stan startowy projektu). */
-  from_release: string | null;
-  /** `null` = window open to the current state — no target release. */
-  to_release: string | null;
+  /** Absent = a brief from a conversation. Immutable as a whole. */
+  origin?: BriefOrigin;
   generated_at: string;
+  /** Default `false`; set only by the `mark_brief_implemented` operation. */
   implemented?: boolean;
-  /**
-   * 0.1.96: brief scope — the `pages` root ids this brief covers (verbatim).
-   * Absent/omitted = whole-release scope (all `pages` roots). Immutable
-   * (see BRIEF_IMMUTABLE_FRONTMATTER_KEYS).
-   */
-  roots?: string[];
   [key: string]: unknown;
 }
 
@@ -1322,17 +1327,31 @@ export interface Brief {
 }
 
 /**
- * 0.2.64: brief provenance is a **window**, not a label — the payload covers
- * all three shapes with nothing but the nullability of its two ends, so it has
- * no way to contradict itself. Closed window (both non-null), window open at
- * the start (`fromReleaseName: null` — the project's first brief), window open
- * to the current state (`toReleaseName: null`).
+ * 2.1.121 (`brief-create-request`) — the origin of a brief, as a create request
+ * carries it. Written verbatim to the immutable `origin` frontmatter as
+ * `{ spec, from, to, roots? }`.
+ */
+export interface BriefCreateOrigin {
+  /** The declared specification project, from the workspace registry. */
+  specProjectId: string;
+  /** A released release, or `null` = from the beginning of the specification. */
+  fromReleaseName: string | null;
+  /** A released release — the end of the window; required. */
+  toReleaseName: string;
+  /** Page roots of that specification; omitted or `[]` = all of them. */
+  roots?: string[];
+}
+
+/**
+ * 2.1.121 — the origin of a brief is OPTIONAL and descriptive only: `origin`
+ * given = a brief from a release window of the named specification, omitted =
+ * a brief from a conversation. The payload knows no current state of the
+ * specification: `origin.toReleaseName` is required, and only
+ * `origin.fromReleaseName` may be `null`.
  */
 export interface BriefCreateRequest {
-  /** Start of the window. `null` = open at the start. Omitted = the latest release. */
-  fromReleaseName?: string | null;
-  /** End of the window. `null` / omitted = open to the current state. Non-null must differ from `fromReleaseName`. */
-  toReleaseName?: string | null;
+  /** Omitted = a brief from a conversation, with no window to validate. */
+  origin?: BriefCreateOrigin;
   /**
    * 0.2.94: the brief's full body, written VERBATIM — `createBrief` adds nothing
    * but the frontmatter. Orthogonal to the window: a caller who has already read
@@ -1344,13 +1363,8 @@ export interface BriefCreateRequest {
   content?: string;
   /** Forwarded to the initial thread's first message — never to the frontmatter. */
   additionalPrompt?: string;
+  /** Appended to the generated file name; settles a slug collision. */
   suffix?: string;
-  /**
-   * 0.1.96: brief scope — `pages` root ids to cover. Omitted/empty =
-   * whole-release scope (all `pages` roots). Not allowed when the window's
-   * `to` end is open (dead field once `toReleaseName = null`).
-   */
-  roots?: string[];
 }
 
 /**
@@ -1438,11 +1452,10 @@ export interface ArtifactWriteResponse {
 /**
  * `GET /api/artifacts/:kind` list item. No `name`/`title`/`threadCount` at the
  * list level — kind-specific data lives in `frontmatter` (`patch_kind`,
- * `brief`, `from_release`, `to_release`); the client derives a display title
- * from `frontmatter.title` (brief) or the body's first heading (patch) rather
- * than the server bolting a synthesized field on. For a brief, provenance is
- * carried by `from_release` / `to_release`, because those are the ends of the
- * window — there is no provenance field to list.
+ * `brief`, `origin`); the client derives a display title from
+ * `frontmatter.title` (brief) or the body's first heading (patch) rather than
+ * the server bolting a synthesized field on. For a brief, the origin is the
+ * optional `origin` object (2.1.121); its absence is a brief from a conversation.
  */
 export interface ArtifactListItem {
   path: string;

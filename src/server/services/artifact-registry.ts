@@ -116,6 +116,27 @@ export const artifactRegistry: Readonly<Record<ArtifactRootKind, ArtifactRegistr
   },
 };
 
+/**
+ * 2.1.121 (M36 `z89ez33c`, `ff7ootuy`) — M36 exists in every project type and
+ * requires nothing; each registry entry is gated by the capability it really
+ * uses. `plans` and `patches` by `pages`, `briefs` by `briefs`. An entry whose
+ * capability the project lacks is absent: no thread gets its column, and the
+ * `:kind` of the `/api/artifacts/:kind/...` family answers
+ * `404 UNKNOWN_ARTIFACT_KIND` for it, like a kind outside the registry.
+ */
+export const ARTIFACT_ENTRY_REQUIRES: Readonly<Record<ArtifactRootKind, string>> = {
+  plans: 'pages',
+  patches: 'pages',
+  briefs: 'briefs',
+};
+
+/** The artifact kinds present in a project with these capabilities, in registry order. */
+export function artifactKindsFor(capabilities: { has(name: string): boolean }): ArtifactKind[] {
+  return (Object.keys(artifactRegistry) as ArtifactRootKind[])
+    .filter((rootKind) => capabilities.has(ARTIFACT_ENTRY_REQUIRES[rootKind]))
+    .map((rootKind) => ARTIFACT_KIND_OF_ROOT_KIND[rootKind]);
+}
+
 /** The registry entry of an artifact kind (`brief` → `briefs`). */
 export function artifactEntry(kind: ArtifactKind): ArtifactRegistryEntry {
   return artifactRegistry[ARTIFACT_ROOT_KIND[kind]];

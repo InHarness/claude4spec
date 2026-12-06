@@ -111,6 +111,12 @@ export type CliErrorCode =
   | 'VALIDATION'
   | 'BRIEF_SAME_RELEASE'
   | 'RELEASE_NOT_FOUND'
+  // 2.1.121 (M21 `m21srvct`) — `c4s create-brief --spec` / `c4s agent --ct brief
+  // --spec`: the origin's validation against the attached specification, passed
+  // through 1:1 from the server; no exit code of their own.
+  | 'BRIEF_WINDOW_REVERSED'
+  | 'SPEC_PROJECT_NOT_DECLARED'
+  | 'SPEC_PROJECT_UNAVAILABLE'
   // 2.1.11 — `c4s release-list` / `release-show` / `release-diff`. The release
   // operations' own refusals, passed through 1:1 from the server; no exit code
   // of their own.

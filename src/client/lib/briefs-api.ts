@@ -18,6 +18,7 @@ import type {
   ArtifactThreadCreateRequest,
   ArtifactWriteResponse,
   BriefCreateRequest,
+  BriefOrigin,
   BriefResponse,
 } from '../../shared/entities.js';
 import { handle, apiFetch } from './api-core.js';
@@ -29,17 +30,15 @@ type Envelope<T> = { data: T };
 const encodeBriefPath = encodeArtifactPath;
 
 /**
- * Reconstructed list-item view — field-compatible with the old (removed)
- * `BriefListItem` DTO, so `BriefsList.tsx`/`ReleasesList.tsx` need no further
- * changes beyond importing this type from here instead of `shared/entities.js`.
- * `threadCount` is dropped (not rendered by either consumer) — the generic
- * `ArtifactListItem` has no equivalent field.
+ * Reconstructed list-item view of a brief, read off the generic
+ * `ArtifactListItem`. 2.1.121 (M21 `evyvs198`): the window is the optional
+ * `origin` — `null` = a brief from a conversation; `from_release` /
+ * `to_release` are no longer read.
  */
 export interface BriefListItemView {
   path: string;
-  /** `null` = window open at the start. */
-  fromRelease: string | null;
-  toRelease: string | null;
+  /** `null` = a brief from a conversation (no `origin` in the frontmatter). */
+  origin: BriefOrigin | null;
   implemented: boolean;
   generatedAt: string;
   lastModifiedAt: string | null;
@@ -52,29 +51,44 @@ export interface BriefDetailResponse extends ArtifactResponse {
  * Typed view of `ArtifactResponse.frontmatter` for briefs — cast at call sites
  * that need concrete field access (was `BriefFrontmatter` before M36 narrowed
  * the generic detail DTO's `frontmatter` to `Record<string, unknown>`).
+ * 2.1.121 (M21 `m21fmtct`): `type`, optional `origin`, `generated_at` are
+ * immutable; `implemented` is the only mutable field.
  */
 export interface BriefFrontmatterView {
   type: 'brief';
-  from_release: string | null;
-  to_release: string | null;
+  origin?: BriefOrigin;
   generated_at: string;
   implemented?: boolean;
-  roots?: string[];
   [key: string]: unknown;
 }
 
-/** Exported (2.1.93) for the M64 Spec briefs view, which reads the same list from a spec project. */
-export function toBriefListItemView(item: ArtifactListItem): BriefListItemView {
-  const fm = item.frontmatter as {
-    from_release?: string | null;
-    to_release?: string | null;
-    implemented?: boolean;
-    generated_at?: string;
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+
+/**
+ * The `origin` of a brief's frontmatter (M21 `evyvs198`, the client twin of
+ * `core/briefs/origin.ts`): `{ spec, from, to, roots? }`, `from: null` = from
+ * the beginning of the specification. `null` for a brief from a conversation —
+ * no `origin` key — and for a malformed one, which the server keeps off the list.
+ */
+export function briefOriginOf(frontmatter: Record<string, unknown> | null | undefined): BriefOrigin | null {
+  const raw = frontmatter?.origin;
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (!nonEmpty(o.spec) || !nonEmpty(o.to)) return null;
+  const roots = Array.isArray(o.roots) ? o.roots.filter((r): r is string => typeof r === 'string') : [];
+  return {
+    spec: o.spec,
+    from: nonEmpty(o.from) ? o.from : null,
+    to: o.to,
+    ...(roots.length > 0 ? { roots } : {}),
   };
+}
+
+export function toBriefListItemView(item: ArtifactListItem): BriefListItemView {
+  const fm = item.frontmatter as { implemented?: boolean; generated_at?: string } & Record<string, unknown>;
   return {
     path: item.path,
-    fromRelease: typeof fm.from_release === 'string' ? fm.from_release : null,
-    toRelease: typeof fm.to_release === 'string' ? fm.to_release : null,
+    origin: briefOriginOf(fm),
     implemented: fm.implemented === true,
     generatedAt: String(fm.generated_at ?? ''),
     lastModifiedAt: item.updatedAt,

@@ -24,15 +24,16 @@ brief-tools is scoped automatically to this brief — there is no path parameter
       * \`action\` (replace | append | insert_after_section) + \`content\` — rewrites, appends, section inserts.
       * initial generation — the first write of a fresh brief (only its heading so far) is ONE update_brief({ action: 'replace', content }) carrying the whole narrative; for a closed window, the narrative you built from release_diff.
       * the answer is { newHash, replacements?, warning? } — never your content back.
-      * frontmatter is IMMUTABLE for you (type, from_release, to_release, roots, generated_at).
+      * frontmatter is IMMUTABLE for you (type, origin, generated_at).
       * expectedHash is REQUIRED: pass the hash get_brief returned (stale → BRIEF_CONFLICT, missing → VALIDATION).
       * insert_after_section never refuses a missing target. One it cannot find — an anchor that is not in the brief, a heading that matches nothing or only a line inside a code block — appends the fragment at the END of the brief, and the answer carries a \`warning\`. A heading matching several headings lands after the FIRST of them, also with a \`warning\`. Read the \`warning\` whenever it is there; address sections by anchor when the brief has one.
   - list_brief_versions / get_brief_version — the brief's version history and one snapshot with content.
 </brief_tools_usage>`;
 
+/** 2.1.121 (M21 `4xwwuy3k`): the scope is `origin.roots`; absent or `[]` = every page root. */
 function scopeRootsOf(brief: Brief): string[] {
-  const fm = brief.frontmatter;
-  return Array.isArray(fm.roots) ? fm.roots.filter((r) => typeof r === 'string') : [];
+  const roots = brief.frontmatter.origin?.roots;
+  return Array.isArray(roots) ? roots.filter((r) => typeof r === 'string') : [];
 }
 
 function buildBriefScope(brief: Brief, roots: readonly Root[]): string | null {
@@ -73,16 +74,20 @@ function buildBriefScope(brief: Brief, roots: readonly Root[]): string | null {
  * template and M21 `s0i0ew6u`, which still list the flag (deviation filed).
  */
 function buildCurrentBrief(brief: Brief): string {
-  const fm = brief.frontmatter;
+  // 2.1.121 (M21 `evyvs198`): the window is the optional `origin`; a brief
+  // without it comes from a conversation and carries no window attributes.
+  const origin = brief.frontmatter.origin;
   const scopeRoots = scopeRootsOf(brief);
   return [
     `<current_brief ${attrs({
       path: brief.path,
-      from_release: fm.from_release ?? '(initial)',
-      // `attrs()` drops nulls, and an open `to` is now the DEFAULT window —
-      // the agent must be able to read that branch off the attribute rather
-      // than off its absence. Mirrors `from_release`'s `(initial)`.
-      to_release: fm.to_release ?? '(unreleased)',
+      ...(origin
+        ? {
+            spec: origin.spec,
+            from_release: origin.from ?? '(initial)',
+            to_release: origin.to,
+          }
+        : {}),
       ...(scopeRoots.length > 0 ? { roots: scopeRoots.join(', ') } : {}),
     })}>`,
     `The brief's content is NOT in this prompt — read it with get_brief.`,

@@ -80,6 +80,7 @@ import { FileVersionService } from '../services/file-version.js';
 import {
   ARTIFACT_CHANGED_EVENT,
   ARTIFACT_KIND_OF_ROOT_KIND,
+  artifactKindsFor,
   type ArtifactRootKind,
 } from '../services/artifact-registry.js';
 import { RawEntityReader } from '../discovery/raw-entity-reader.js';
@@ -169,6 +170,7 @@ import type { ProjectBuildState, ReleasedCall } from './context-cache.js';
 import {
   currentPageSections,
   SpecProjectReadError,
+  validateBriefOrigin,
   type SpecProjectReadSource,
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
@@ -1638,7 +1640,20 @@ async function buildInner(
     briefsSerializer: briefsMount.serializer,
     pageVersions,
     chatService,
-    releaseService,
+    // 2.1.121 (M21 `m21srvct`): an `origin` is validated against the attached
+    // specification (M64) before the file is allocated. The M64 reads are built
+    // further down; the validator reads them at call time.
+    originValidator: (origin) => {
+      if (!specProjectReads) {
+        throw new SpecProjectReadError(
+          'SPEC_PROJECT_NOT_DECLARED',
+          `spec project '${origin.spec}' is not declared by this project`,
+          'a brief with an origin is created in a Codebase project that declares the specification in code.specProjects',
+          { declaredSpecProjects: [] },
+        );
+      }
+      return validateBriefOrigin(specProjectReads, origin);
+    },
     frontmatterIndexer: pagesFrontmatterIndexer,
     ws,
   });
@@ -1795,7 +1810,9 @@ async function buildInner(
         }
       : {}),
   };
-  if (hasBriefs) router.use('/patches', patchesRouter(patchWriteDeps));
+  // 2.1.121 (M36 `ff7ootuy`): patches live in the specification — gated by `pages`,
+  // no longer by `briefs`, which moved to the Codebase type.
+  if (hasPages) router.use('/patches', patchesRouter(patchWriteDeps));
   /**
    * 0.2.13 (tier C) — `search_pages` is project-scoped (`rootId` only NARROWS
    * it), so it mounts at `/pages` with no root segment. **Order is the
@@ -2003,7 +2020,17 @@ async function buildInner(
           return {
             codeRoot,
             build: ({ threadId, pin }) =>
-              buildImplementationToolsServer({ threadId, pin, codeRoot, projectDir: cwd, roots: rootRegistry, projectId, sources }),
+              buildImplementationToolsServer({
+                threadId,
+                pin,
+                codeRoot,
+                projectDir: cwd,
+                roots: rootRegistry,
+                projectId,
+                sources,
+                // 2.1.121: `mark_brief_implemented` sets the flag in this project's briefs.
+                briefs: briefService,
+              }),
           };
         })()
       : undefined;
@@ -2177,7 +2204,10 @@ async function buildInner(
   const mcpRouter = mounted('M12') ? projectMcpRouter(readPackageVersion(), projectId, mcpSurfaceDeps) : null;
   if (mcpRouter) router.use('/mcp', mcpRouter);
   router.use('/threads', threadsRouter(agentDeps));
-  if (mounted('M06')) router.use('/sections', sectionsRouter(sectionsService, discovery, sectionWriteDeps));
+  // 2.1.121 (M06 `5w73z01e`, `7t2i8glz`): M06 also exists with `briefs` alone, for
+  // the section addressing of a brief write; the page-side reads of the section
+  // index go with `pages`.
+  if (mounted('M06') && hasPages) router.use('/sections', sectionsRouter(sectionsService, discovery, sectionWriteDeps));
   if (mounted('M08')) router.use('/todos', todosRouter(todosIndexer));
   if (mounted('M14')) router.use('/page-links', pageLinksRouter(pagesLinkIndexer));
   if (mounted('M10')) router.use('/plans', plansRouter(planService));
@@ -2356,14 +2386,17 @@ async function buildInner(
       }),
     );
   }
-  // 2.1.89 (M36 `fsexgvc0`): the chat-artifact routes exist only with `pages`.
-  if (mounted('M36')) router.use(
+  // 2.1.121 (M36 `z89ez33c`): M36 exists in every type and requires nothing; each
+  // registry entry is gated by its own capability (`ff7ootuy`) — `plan`/`patch`
+  // by `pages`, `brief` by `briefs`. A kind outside the project's set answers
+  // `404 UNKNOWN_ARTIFACT_KIND` like any unregistered kind.
+  const artifactKinds = new Set(artifactKindsFor(capabilities));
+  if (artifactKinds.size > 0) router.use(
     '/artifacts',
     artifactsRouter({
-      // 2.1.77 (M36 `ff7ootuy`): without `briefs` the `:kind` set is `plan` alone —
-      // `brief`/`patch` answer `404 UNKNOWN_ARTIFACT_KIND` like any unregistered kind.
-      ...(hasBriefs ? { brief: briefService, patch: patchService } : {}),
-      plan: planService,
+      ...(artifactKinds.has('brief') ? { brief: briefService } : {}),
+      ...(artifactKinds.has('patch') ? { patch: patchService } : {}),
+      ...(artifactKinds.has('plan') ? { plan: planService } : {}),
       pageVersions,
       chat: chatService,
     }),

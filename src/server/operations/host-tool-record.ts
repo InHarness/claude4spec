@@ -54,6 +54,11 @@ export interface HostToolLocation {
  *
  * M66 (`vk0kul02`): the tools of `workflow-tools` are outside the catalog too and
  * pass the turn's profile gate as tools without a record.
+ *
+ * 2.1.121: `implementation-tools.mark_brief_implemented` is the declared
+ * internal rendering of M21's `mark_brief_implemented` (a `brief`-class row),
+ * yet it stays outside the gate's classification here: the server is mounted
+ * per the step pin's role, which is what decides who may set the flag.
  */
 export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools', 'workflow-tools']);
 

@@ -71,6 +71,10 @@ export type AgentErrorCode =
   | 'VALIDATION'
   | 'BRIEF_SAME_RELEASE'
   | 'RELEASE_NOT_FOUND'
+  // 2.1.121 (M21 `m21srvct`) — the origin's validation against the attached specification.
+  | 'BRIEF_WINDOW_REVERSED'
+  | 'SPEC_PROJECT_NOT_DECLARED'
+  | 'SPEC_PROJECT_UNAVAILABLE'
   // 0.1.106 `c4s mark-brief-implemented` (M36: `PATCH /api/artifacts/brief/:path/frontmatter`).
   | 'BRIEF_NOT_FOUND'
   | 'IMMUTABLE_FIELD';

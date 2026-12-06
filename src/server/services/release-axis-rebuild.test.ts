@@ -11,7 +11,6 @@ import { ReleaseFileStore } from './release-store.js';
 import { ReleaseIndexerService } from './release-indexer.js';
 import { releasesRouter } from '../routes/releases.js';
 import { errorHandler } from '../routes/errors.js';
-import { compareBriefsByReleaseAxis } from '../../core/briefs/release-axis.js';
 import type { SelfWriteSuppressor } from '../fs/sources.js';
 import type { PluginHost } from '../core/plugin-host/types.js';
 import type { FileSerializer } from './file-serializer.js';
@@ -26,8 +25,10 @@ import type { PagesService } from './pages.js';
  *
  * `spec_release` is a cache rebuilt from `<releasesDir>/<slug>.json`; on a fresh
  * database the ids follow directory order — alphabetical by slug, so `v0-10`
- * gets a LOWER id than `v0-8` and `v0-9`. Newest, editable release, list order
- * and brief rank must come out the same as before the rebuild.
+ * gets a LOWER id than `v0-8` and `v0-9`. Newest, editable release and list
+ * order must come out the same as before the rebuild. (2.1.121: the brief list
+ * no longer reads the release axis at all — it is ordered by `generated_at`,
+ * `core/briefs/order.ts` — so a rebuild cannot move a brief.)
  */
 
 const fakeHost = { getEntity: () => null, listEntities: () => [] } as unknown as PluginHost;
@@ -105,17 +106,10 @@ describe('release axis after a rebuild from releasesDir (2.1.4)', () => {
       expect(res.body.releases.map((r: { name: string }) => r.name)).toEqual(['v0.10', 'v0.9', 'v0.8']);
     });
 
-    it('ranks releases by axis position, so the brief list keeps its order', () => {
+    it('ranks releases by axis position', () => {
       const rank = releases.releaseRankByName();
       expect(rank.get('v0.10')).toBeGreaterThan(rank.get('v0.9')!);
       expect(rank.get('v0.9')).toBeGreaterThan(rank.get('v0.8')!);
-      const briefs = [
-        { path: 'a.md', fromRelease: 'v0.8', toRelease: 'v0.9', generatedAt: null },
-        { path: 'b.md', fromRelease: 'v0.9', toRelease: 'v0.10', generatedAt: null },
-        { path: 'c.md', fromRelease: 'v0.10', toRelease: null, generatedAt: null },
-      ];
-      const sorted = [...briefs].sort((x, y) => compareBriefsByReleaseAxis(x, y, rank));
-      expect(sorted.map((b) => b.path)).toEqual(['c.md', 'b.md', 'a.md']);
     });
 
     it('updateRelease accepts the release with the latest createdAt', async () => {

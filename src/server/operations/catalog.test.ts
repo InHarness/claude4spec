@@ -403,7 +403,7 @@ describe('context profiles', () => {
     expect(profileAdmits('ask', CATALOG.require('abort_turn'))).toBe(false);
   });
 
-  it('[ac:ac-profil-brief-w-kanale-mcp-renderuje-s] `brief` admits brief artifacts and reads, not spec writes', () => {
+  it('the `brief` thread profile admits brief artifacts and reads, not spec writes (2.1.121: no longer a profile of the `mcp` channel)', () => {
     expect(profileAdmits('brief', CATALOG.require('get_brief'))).toBe(true);
     expect(profileAdmits('brief', CATALOG.require('create_patch'))).toBe(true);
     expect(profileAdmits('brief', CATALOG.require('list_entities'))).toBe(true);
@@ -449,10 +449,14 @@ describe('context profiles', () => {
     });
   });
 
-  it('`brief` is the profile that forces an explicit brief-addressing parameter', () => {
-    expect(PROFILES.brief.requiresExplicitBriefTarget).toBe(true);
-    for (const p of ['chat', 'ask', 'patch'] as const) {
-      expect(PROFILES[p].requiresExplicitBriefTarget).toBe(false);
+  it('[section:ecawzsbr] 2.1.121: no profile carries the explicit brief-target switch — the `mcp` channel has no `brief` row and no threadless brief mount', () => {
+    for (const p of Object.keys(PROFILES) as Array<keyof typeof PROFILES>) {
+      expect(PROFILES[p], p).not.toHaveProperty('requiresExplicitBriefTarget');
+    }
+    for (const name of ['get_brief', 'update_brief', 'list_brief_versions', 'get_brief_version']) {
+      const op = CATALOG.require(name);
+      expect(op.channels.mcp.kind, name).toBe('na');
+      expect(op.renderings?.mcp ?? [], name).toEqual([]);
     }
   });
 });
@@ -2136,18 +2140,14 @@ describe('the 2.1.43 catalogue wave', () => {
     registerCoreOperations();
     expect(kinds('create_brief')).toBe('N/D/N/D');
     expect(kinds('list_briefs')).toBe('D/D/N/D');
-    expect(kinds('mark_brief_implemented')).toBe('N/D/N/D');
-    expect(CATALOG.require('create_brief').channels.mcp).toEqual(
-      na('serwer zewnętrzny nie niesie narzędzia: powołanie briefu jest powierzchnią użytkownika (UI, `c4s create-brief`, trasa REST), a połączenie zewnętrzne w profilu `brief` widzi tylko operacje na istniejącym briefie'),
-    );
-    expect(CATALOG.require('list_briefs').channels.mcp).toEqual(
-      na('serwer zewnętrzny nie niesie narzędzia: lista briefów jest powierzchnią użytkownika (UI, `c4s list-briefs`, trasa REST), a agentowo renderuje ją wyłącznie `transagent-tools` w wątku wartości z serwerem orkiestracji'),
-    );
-    expect(CATALOG.require('mark_brief_implemented').channels.internal).toEqual(
-      na('operacja deklaruje fakt o kodzie w repozytorium docelowym, którego wątek nie widzi, więc serwer briefu celowo jej nie niesie; znacznik ustawia implementer w terminalu albo użytkownik w UI'),
-    );
+    // 2.1.121: `mark_brief_implemented` is internal (implementation-tools).
+    expect(kinds('mark_brief_implemented')).toBe('D/D/N/D');
+    const noExternal = 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma';
+    expect(CATALOG.require('create_brief').channels.mcp).toEqual(na(noExternal));
+    expect(CATALOG.require('list_briefs').channels.mcp).toEqual(na(noExternal));
+    expect(CATALOG.require('mark_brief_implemented').channels.internal).toEqual(direct());
     expect(CATALOG.require('mark_brief_implemented').channels.mcp).toEqual(
-      na('serwer zewnętrzny nie niesie narzędzia: znacznik ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI, a połączenie zewnętrzne w profilu `brief` widzi tylko odczyt, edycję i wersje briefu'),
+      na(`${noExternal}; znacznik ustawia rola przebiegu, implementer przez \`c4s mark-brief-implemented\` albo użytkownik w UI`),
     );
   });
 
@@ -2360,27 +2360,25 @@ describe('the 2.1.47 accept_shadow row', () => {
  * `brief-tools` tool on both mounts in `src/server/mcp/brief-tools.test.ts`.
  */
 describe('the 2.1.101 mark_brief_implemented row', () => {
-  it('[entity:mark-brief-implemented] mark_brief_implemented: project, direct, brief class, internal n/a and mcp n/a with the record\'s reasons, cli direct (cliCommands: c4s mark-brief-implemented), rest direct (restEndpoints: PATCH frontmatter), no internalTools/mcpTools renderings, no via, effects file+ui-notify (2.1.102: no db), idempotent, content n/a, input `path` (required) + `implemented`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER once each, rules echo-free + error-code-once + explicit-addressing + operation-only-write, no tag decyzja-czlowieka', () => {
+  it('[entity:mark-brief-implemented] mark_brief_implemented: project, direct, brief class, internal direct (2.1.121: internalTools implementation-tools-mark-brief-implemented) and mcp n/a with the record\'s reason, cli direct (cliCommands: c4s mark-brief-implemented), rest direct (restEndpoints: PATCH frontmatter), no mcpTools rendering, no via, effects file+ui-notify (2.1.102: no db), idempotent, content n/a, input `path` (required) + `implemented`, codes BRIEF_NOT_FOUND, IMMUTABLE_FIELD, BRIEF_INVALID_FRONTMATTER once each, rules echo-free + error-code-once + explicit-addressing + operation-only-write, no tag decyzja-czlowieka', () => {
     registerCoreOperations();
     const op = CATALOG.require('mark_brief_implemented');
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
     expect(op.opClass).toBe('brief');
     expect(op.channels).toEqual({
-      internal: na(
-        'operacja deklaruje fakt o kodzie w repozytorium docelowym, którego wątek nie widzi, więc serwer briefu celowo jej nie niesie; znacznik ustawia implementer w terminalu albo użytkownik w UI',
-      ),
+      // 2.1.121: rendered by the run role's `implementation-tools` tool.
+      internal: direct(),
       cli: direct(),
-      // 2.1.101: `mcp` direct → n/a — the external server carries no tool.
       mcp: na(
-        'serwer zewnętrzny nie niesie narzędzia: znacznik ustawia implementer w terminalu (`c4s mark-brief-implemented`) albo użytkownik w UI, a połączenie zewnętrzne w profilu `brief` widzi tylko odczyt, edycję i wersje briefu',
+        'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
       ),
       rest: direct(),
     });
     // No `*Via`: every cell is direct or n/a.
     for (const channel of ['internal', 'cli', 'mcp', 'rest'] as const) expect(op.channels[channel].kind).not.toBe('via');
-    // `internalTools: []`, `mcpTools: []` — no MCP rendering in either agent channel.
-    expect(op.renderings).toBeUndefined();
+    // `internalTools: [implementation-tools-mark-brief-implemented]`, `mcpTools: []`.
+    expect(op.renderings).toEqual({ internal: ['implementation-tools.mark_brief_implemented'] });
     // `cliCommands: [mark-brief-implemented]` — the c4s contribution renders this operation.
     expect(markBriefImplementedCommand).toMatchObject({ name: 'mark-brief-implemented', operation: 'mark_brief_implemented' });
     // 2.1.102 — `efekty: [plik, ui-notify]`: the flag flip adds no version row, so no `db`.

@@ -5,22 +5,31 @@
  * Recorded, not fixed here.
  */
 import { useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
 import { FileText, X } from 'lucide-react';
 import { useCreateBrief } from '../hooks/useBriefs.js';
-import { useReleaseList } from '../hooks/useReleases.js';
-import { useRoots } from '../hooks/useConfig.js';
 import { useChatStore } from '../state/chat.js';
 import { encodeBriefPath } from '../lib/briefs-api.js';
+import {
+  CODE_SPEC_PROJECTS_QUERY_KEY,
+  codeSpecProjectsApi,
+  specProjectScopeQueryKey,
+} from '../lib/code-spec-projects-api.js';
+import type { CodeSpecProjectRow, CodeSpecProjectStatus } from '../../shared/code-spec-projects.js';
 import { BriefScopeFields, type BriefScope } from './briefs/BriefScopeModal.js';
 import { ReleaseSelect } from './release/ReleaseSelect.js';
 import { projectKey } from '../state/persisted.js';
 
 /**
- * Sentinel value w `<select>` reprezentujacy "initial brief" (from_release = null).
- * HTML option value to string, wiec uzywamy markera; przy submit mapujemy na null.
+ * Sentinel value in the "From" `<select>` for the beginning of the specification
+ * (`origin.fromReleaseName: null`). An option value is a string, so a marker
+ * stands in for `null` and is mapped back on submit.
  */
-const INITIAL_FROM_VALUE = '__INITIAL__';
+const BEGINNING_FROM_VALUE = '__BEGINNING__';
+
+/** The releases of a spec project the window lists — one page, newest first. */
+const SCOPE_RELEASE_LIMIT = 1000;
 
 /**
  * 0.1.104: last-used additional-prompt text, preloaded on modal open. Project-
@@ -46,74 +55,162 @@ function persistLastAdditionalPrompt(value: string): void {
   }
 }
 
+/**
+ * M21 `m21m17ax` — why a declared specification cannot be read now. The window
+ * shows it, unselectable, with this reason.
+ */
+const NOT_READY_REASON: Record<Exclude<CodeSpecProjectStatus, 'ready'>, string> = {
+  'not-in-workspace': 'not in this workspace',
+  building: 'still building',
+  'needs-activation': 'needs activation',
+  failed: 'build failed',
+  'no-releases': 'no releases yet',
+};
+
+/** The label of a declared specification in the "Spec" list. */
+function specLabel(row: CodeSpecProjectRow): string {
+  const name = row.name ?? row.id;
+  return row.status === 'ready' ? name : `${name} — ${NOT_READY_REASON[row.status]}`;
+}
+
 interface Props {
-  /** Pre-populated `to_release` (the release the user opened). User picks the from. */
-  toReleaseName: string;
   onClose: () => void;
 }
 
 /**
- * M21 modal "Generate brief from this release". Z `to_release` prepopulated
- * (release ktory user wlasnie ogląda), dropdown wybiera `from_release`
- * (chronologicznie wczesniejszy, ale nie wymuszone — frontend dopuszcza
- * dowolny wybor, backend waliduje from !== to). Po success: redirect do
- * `/briefs/<path>` + auto-prefill chatu pierwszym promptem inicjacyjnym.
+ * M21 window `brief-generate` (2.1.121, `m21ui001` / `m21m17ax`) — opened by
+ * the "Generate brief" action on the briefs list of a codebase project. No
+ * payload. Fields, in order:
+ *
+ *  - **Spec** — the specifications declared in this project
+ *    (`list_code_spec_projects`); one that cannot be read now is listed,
+ *    unselectable, with its reason;
+ *  - **To** — a released release of the chosen specification, the newest by default;
+ *  - **From** — a released release or the beginning of the specification, with
+ *    no default: the window never suggests how far the implementation has got;
+ *  - the **page roots** of the chosen specification, mode (a) all / (b) selected,
+ *    with per-root counts from `get_spec_project_scope` for the window;
+ *  - **Suffix** and **Additional prompt**.
+ *
+ * A project with no declared specification sees a pointer to the settings
+ * instead of the fields. Submit → `POST /api/briefs` with `{ origin, suffix? }`
+ * → the brief page, with the initial thread open and the first prompt seeded.
+ * A "from" later than "to" is shown before the submit; the server still refuses
+ * it (`BRIEF_WINDOW_REVERSED`) when the state changed in between.
  */
-export function CreateBriefDialog({ toReleaseName, onClose }: Props) {
-  const { data: allReleases = [] } = useReleaseList();
-  const roots = useRoots();
+export function CreateBriefDialog({ onClose }: Props) {
   const create = useCreateBrief();
   const navigate = useNavigate();
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
   const setChatOpen = useChatStore((s) => s.setChatOpen);
   const setSeedPrompt = useChatStore((s) => s.setSeedPrompt);
 
-  // Pusty string = nic nie wybrane; INITIAL_FROM_VALUE = initial brief; inny string = nazwa release.
-  const [fromReleaseName, setFromReleaseName] = useState('');
+  const specsQuery = useQuery({
+    queryKey: CODE_SPEC_PROJECTS_QUERY_KEY,
+    queryFn: () => codeSpecProjectsApi.list(),
+  });
+  const specs = specsQuery.data?.projects ?? [];
+
+  // `''` = no specification chosen yet.
+  const [specId, setSpecId] = useState('');
+  // `''` = the default (the newest release); otherwise a release name.
+  const [toChoice, setToChoice] = useState('');
+  // `''` = nothing chosen; BEGINNING_FROM_VALUE = the beginning; otherwise a release name.
+  const [fromChoice, setFromChoice] = useState('');
   const [suffix, setSuffix] = useState('');
   const [additionalPrompt, setAdditionalPrompt] = useState(loadLastAdditionalPrompt);
-  // M21/L13 brief scope — whole-release (default) vs a selected subset of the page roots.
+  // M21/L13 brief scope — all roots (default) vs a selected subset of the spec's page roots.
   const [scope, setScope] = useState<BriefScope>({ kind: 'whole-release' });
   const [error, setError] = useState<string | null>(null);
 
-  // `from` for the per-root changed-page count probe: null for the initial brief.
-  const probeFrom =
-    fromReleaseName === INITIAL_FROM_VALUE ? null : fromReleaseName || null;
+  const scopeQuery = useQuery({
+    queryKey: specProjectScopeQueryKey(specId),
+    queryFn: () => codeSpecProjectsApi.scope(specId, { limit: SCOPE_RELEASE_LIMIT }),
+    enabled: specId !== '',
+  });
+  const releases = scopeQuery.data?.releases ?? [];
+  // Newest first, as the scope lists them: index 0 is the newest release.
+  const releaseOptions = releases.map((r, i) => ({ id: i, name: r.name }));
+  const toName = toChoice || releases[0]?.name || '';
+  const fromName: string | null | undefined =
+    fromChoice === '' ? undefined : fromChoice === BEGINNING_FROM_VALUE ? null : fromChoice;
+
+  // The window's order, on the specification's own release axis (newest first).
+  const toIndex = releases.findIndex((r) => r.name === toName);
+  const fromIndex = typeof fromName === 'string' ? releases.findIndex((r) => r.name === fromName) : -1;
+  const windowProblem: string | null =
+    fromName === undefined || toName === ''
+      ? null
+      : fromName === toName
+        ? '"From" and "To" are the same release.'
+        : typeof fromName === 'string' && fromIndex !== -1 && toIndex !== -1 && fromIndex < toIndex
+          ? '"From" is later than "To".'
+          : null;
+  const briefWindow =
+    fromName !== undefined && toName !== '' && windowProblem === null ? { from: fromName, to: toName } : undefined;
+
+  const countsQuery = useQuery({
+    queryKey: specProjectScopeQueryKey(specId, briefWindow),
+    queryFn: () => codeSpecProjectsApi.scope(specId, { window: briefWindow, limit: 1 }),
+    enabled: specId !== '' && briefWindow !== undefined,
+  });
+  // Counts only for the window on screen: a stale window's counts never show.
+  const scopeRoots = (briefWindow !== undefined ? countsQuery.data?.roots : undefined) ?? scopeQuery.data?.roots ?? [];
+  const targets = scopeRoots.map((r) => ({ id: r.rootId, ...(r.changedPages !== undefined ? { changedPages: r.changedPages } : {}) }));
+
+  const chooseSpec = (id: string) => {
+    setSpecId(id);
+    setToChoice('');
+    setFromChoice('');
+    setScope({ kind: 'whole-release' });
+    setError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fromReleaseName) {
-      setError('Pick a "from" release (or "initial state" for the very first brief).');
+    if (!specId) {
+      setError('Pick a specification.');
+      return;
+    }
+    if (!toName) {
+      setError('The specification has no released release to brief up to.');
+      return;
+    }
+    if (fromName === undefined) {
+      setError('Pick a "From" release (or the beginning of the specification).');
+      return;
+    }
+    if (windowProblem) {
+      setError(windowProblem);
       return;
     }
     if (scope.kind === 'roots' && scope.roots.length === 0) {
-      setError('Select at least one root, or choose "Whole release".');
+      setError('Select at least one root, or choose "All roots".');
       return;
     }
     setError(null);
-    const isInitial = fromReleaseName === INITIAL_FROM_VALUE;
-    const apiFromName = isInitial ? null : fromReleaseName;
     persistLastAdditionalPrompt(additionalPrompt);
     try {
       const result = await create.mutateAsync({
-        // BOTH ends of the window, always. The two open windows (to the current
-        // state, and from the very beginning) have no modal on purpose — they
-        // are reachable from POST /api/briefs and the CLI only.
-        fromReleaseName: apiFromName,
-        toReleaseName,
+        origin: {
+          specProjectId: specId,
+          fromReleaseName: fromName,
+          toReleaseName: toName,
+          // Omitted for all roots — no `origin.roots` in the frontmatter.
+          ...(scope.kind === 'roots' ? { roots: scope.roots } : {}),
+        },
         suffix: suffix.trim() || undefined,
-        // Omit `roots` for whole-release (backward-compat: no frontmatter / slug segment).
-        roots: scope.kind === 'roots' ? scope.roots : undefined,
       });
       onClose();
-      // Wypełniamy prompt w czacie bez wysyłki: setSeedPrompt ma priorytet w
-      // restore-draft effekcie ChatOverlay (czytany przy zmianie chatThreadId),
-      // więc nie ma race'a z handle.clear() jak przy requestChatPrefill. User
-      // wybiera model w ModelSettingsPopover (mutowalny, bo wątek bez sesji),
-      // ewentualnie dopisuje wytyczne, i sam wysyła pierwszą wiadomość.
-      const basePrompt = isInitial
-        ? `Generate an initial brief describing the state of ${toReleaseName} (first release of the project — no predecessor to compare against).`
-        : `Generate a brief for the changes ${fromReleaseName} → ${toReleaseName}.`;
+      // The prompt is seeded into the chat without sending: setSeedPrompt wins in
+      // ChatOverlay's restore-draft effect (read on the chatThreadId change). The
+      // user picks the model and sends the first message himself.
+      const spec = specs.find((s) => s.id === specId);
+      const specName = spec?.name ?? specId;
+      const basePrompt =
+        fromName === null
+          ? `Generate a brief from the beginning of the specification ${specName} up to ${toName}.`
+          : `Generate a brief for the changes ${fromName} → ${toName} of the specification ${specName}.`;
       const trimmedExtra = additionalPrompt.trim();
       const prompt = trimmedExtra ? `${basePrompt}\n\n${trimmedExtra}` : basePrompt;
       setSeedPrompt(prompt);
@@ -121,9 +218,7 @@ export function CreateBriefDialog({ toReleaseName, onClose }: Props) {
         to: '/briefs/$path',
         params: { path: encodeBriefPath(result.path) },
       });
-      // Watek zalozony razem z plikiem jest top-level, wiec stoi w threads[0].
-      // Bez niego czat nie ma sie do czego podpiac — otwarcie overlaya trafiloby
-      // w poprzednio wybrany watek (innego briefu) z gotowym promptem do wyslania.
+      // The thread created with the file is top-level, so it stands in threads[0].
       const initialThreadId = result.threads?.[0]?.id;
       if (initialThreadId) {
         setChatThreadId(initialThreadId);
@@ -132,6 +227,13 @@ export function CreateBriefDialog({ toReleaseName, onClose }: Props) {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const noDeclaredSpecs = specsQuery.isSuccess && specs.length === 0;
+  const fieldStyle = {
+    background: 'var(--c-card)',
+    border: '1px solid var(--c-hair)',
+    color: 'var(--c-ink)',
   };
 
   return (
@@ -154,7 +256,7 @@ export function CreateBriefDialog({ toReleaseName, onClose }: Props) {
           <div className="flex items-center gap-2">
             <FileText size={16} style={{ color: 'var(--c-accent)' }} />
             <h3 className="text-[14px] font-semibold" style={{ color: 'var(--c-ink)' }}>
-              Generate brief from {toReleaseName}
+              Generate brief
             </h3>
           </div>
           <button
@@ -167,89 +269,141 @@ export function CreateBriefDialog({ toReleaseName, onClose }: Props) {
           </button>
         </div>
 
-        <div className="space-y-3 text-[12.5px]">
-          <label className="block">
-            <span style={{ color: 'var(--c-muted)' }}>From release</span>
-            <ReleaseSelect
-              releases={allReleases}
-              value={fromReleaseName}
-              onChange={setFromReleaseName}
-              leadingOptions={[
-                { value: '', label: '— pick a release —' },
-                { value: INITIAL_FROM_VALUE, label: '— initial state (no previous release) —' },
-              ]}
-              excludeName={toReleaseName}
-              required
-              className="mt-1 w-full rounded-md px-2 py-1.5 font-mono text-[12.5px]"
-            />
-          </label>
+        {specsQuery.isPending && (
+          <div className="text-[12.5px] py-4" style={{ color: 'var(--c-muted)' }}>
+            Loading specifications…
+          </div>
+        )}
 
-          <label className="block">
-            <span style={{ color: 'var(--c-muted)' }}>To release (current)</span>
-            <input
-              type="text"
-              value={toReleaseName}
-              disabled
-              className="mt-1 w-full rounded-md px-2 py-1.5 font-mono text-[12.5px]"
-              style={{
-                background: 'var(--c-panel)',
-                border: '1px solid var(--c-hair)',
-                color: 'var(--c-muted)',
-              }}
-            />
-          </label>
+        {specsQuery.isError && (
+          <div className="text-[12.5px] py-4" style={{ color: '#b33a3a' }}>
+            Could not read the declared specifications: {(specsQuery.error as Error).message}
+          </div>
+        )}
 
-          <label className="block">
-            <span style={{ color: 'var(--c-muted)' }}>Filename suffix (optional)</span>
-            <input
-              type="text"
-              value={suffix}
-              onChange={(e) => setSuffix(e.target.value)}
-              placeholder="e.g. juniors"
-              className="mt-1 w-full rounded-md px-2 py-1.5 text-[12.5px] font-mono"
-              style={{
-                background: 'var(--c-card)',
-                border: '1px solid var(--c-hair)',
-                color: 'var(--c-ink)',
-              }}
-            />
-          </label>
-
-          <label className="block">
-            <span style={{ color: 'var(--c-muted)' }}>Additional guidance (optional)</span>
-            <textarea
-              value={additionalPrompt}
-              onChange={(e) => setAdditionalPrompt(e.target.value)}
-              placeholder="e.g. focus on the auth module, keep it under 200 words"
-              rows={2}
-              className="mt-1 w-full rounded-md px-2 py-1.5 text-[12.5px]"
-              style={{
-                background: 'var(--c-card)',
-                border: '1px solid var(--c-hair)',
-                color: 'var(--c-ink)',
-                resize: 'vertical',
-              }}
-            />
-          </label>
-
-          <div>
-            <span style={{ color: 'var(--c-muted)' }}>Scope</span>
-            <div className="mt-1">
-              <BriefScopeFields
-                fromReleaseName={probeFrom}
-                toReleaseName={toReleaseName}
-                roots={roots}
-                onChange={setScope}
-              />
+        {noDeclaredSpecs && (
+          <div className="text-[12.5px] py-2 space-y-2" style={{ color: 'var(--c-muted)' }} data-testid="brief-generate-no-specs">
+            <div>This project declares no specification to brief from.</div>
+            <div>
+              Declare one in{' '}
+              <Link to="/settings" hash="spec-projects" onClick={onClose} style={{ color: 'var(--c-accent)' }}>
+                Settings → Spec projects
+              </Link>
+              . A brief from a conversation needs no specification.
             </div>
           </div>
+        )}
 
-          {error && (
-            <div className="text-[12px] px-2 py-1.5 rounded" style={{ background: 'rgba(179, 58, 58, 0.08)', color: '#b33a3a' }}>
-              {error}
-            </div>
-          )}
-        </div>
+        {specsQuery.isSuccess && specs.length > 0 && (
+          <div className="space-y-3 text-[12.5px]">
+            <label className="block">
+              <span style={{ color: 'var(--c-muted)' }}>Spec</span>
+              <select
+                value={specId}
+                onChange={(e) => chooseSpec(e.target.value)}
+                required
+                className="mt-1 w-full rounded-md px-2 py-1.5 text-[12.5px]"
+                style={fieldStyle}
+              >
+                <option value="">— pick a specification —</option>
+                {specs.map((s) => (
+                  <option key={s.id} value={s.id} disabled={s.status !== 'ready'}>
+                    {specLabel(s)}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {specId !== '' && scopeQuery.isError && (
+              <div className="text-[12px] px-2 py-1.5 rounded" style={{ background: 'rgba(179, 58, 58, 0.08)', color: '#b33a3a' }}>
+                {(scopeQuery.error as Error).message}
+              </div>
+            )}
+
+            {specId !== '' && scopeQuery.isSuccess && (
+              <>
+                <label className="block">
+                  <span style={{ color: 'var(--c-muted)' }}>To</span>
+                  <ReleaseSelect
+                    releases={releaseOptions}
+                    value={toName}
+                    onChange={setToChoice}
+                    latestId={0}
+                    required
+                    className="mt-1 w-full rounded-md px-2 py-1.5 font-mono text-[12.5px]"
+                  />
+                </label>
+
+                <label className="block">
+                  <span style={{ color: 'var(--c-muted)' }}>From</span>
+                  <ReleaseSelect
+                    releases={releaseOptions}
+                    value={fromChoice}
+                    onChange={setFromChoice}
+                    leadingOptions={[
+                      { value: '', label: '— pick a release —' },
+                      { value: BEGINNING_FROM_VALUE, label: '— the beginning of the specification —' },
+                    ]}
+                    excludeName={toName}
+                    required
+                    className="mt-1 w-full rounded-md px-2 py-1.5 font-mono text-[12.5px]"
+                  />
+                </label>
+
+                {windowProblem && (
+                  <div className="text-[12px] px-2 py-1.5 rounded" style={{ background: 'rgba(179, 58, 58, 0.08)', color: '#b33a3a' }}>
+                    {windowProblem}
+                  </div>
+                )}
+
+                <div>
+                  <span style={{ color: 'var(--c-muted)' }}>Scope</span>
+                  <div className="mt-1">
+                    <BriefScopeFields
+                      key={specId}
+                      targets={targets}
+                      {...(briefWindow !== undefined && countsQuery.data?.changedEntities !== undefined
+                        ? { changedEntities: countsQuery.data.changedEntities }
+                        : {})}
+                      countsLoading={briefWindow !== undefined && countsQuery.isPending}
+                      onChange={setScope}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            <label className="block">
+              <span style={{ color: 'var(--c-muted)' }}>Filename suffix (optional)</span>
+              <input
+                type="text"
+                value={suffix}
+                onChange={(e) => setSuffix(e.target.value)}
+                placeholder="e.g. juniors"
+                className="mt-1 w-full rounded-md px-2 py-1.5 text-[12.5px] font-mono"
+                style={fieldStyle}
+              />
+            </label>
+
+            <label className="block">
+              <span style={{ color: 'var(--c-muted)' }}>Additional prompt (optional)</span>
+              <textarea
+                value={additionalPrompt}
+                onChange={(e) => setAdditionalPrompt(e.target.value)}
+                placeholder="e.g. write it in Polish, for junior developers, keep a neutral tone"
+                rows={2}
+                className="mt-1 w-full rounded-md px-2 py-1.5 text-[12.5px]"
+                style={{ ...fieldStyle, resize: 'vertical' }}
+              />
+            </label>
+
+            {error && (
+              <div className="text-[12px] px-2 py-1.5 rounded" style={{ background: 'rgba(179, 58, 58, 0.08)', color: '#b33a3a' }}>
+                {error}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="flex items-center justify-end gap-2 mt-5">
           <button
@@ -260,14 +414,16 @@ export function CreateBriefDialog({ toReleaseName, onClose }: Props) {
           >
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={create.isPending}
-            className="px-3 py-1.5 rounded text-[12.5px]"
-            style={{ background: 'var(--c-accent)', color: '#fff', opacity: create.isPending ? 0.6 : 1 }}
-          >
-            {create.isPending ? 'Preparing…' : 'Prepare brief'}
-          </button>
+          {!noDeclaredSpecs && (
+            <button
+              type="submit"
+              disabled={create.isPending || !specsQuery.isSuccess || windowProblem !== null}
+              className="px-3 py-1.5 rounded text-[12.5px]"
+              style={{ background: 'var(--c-accent)', color: '#fff', opacity: create.isPending || windowProblem ? 0.6 : 1 }}
+            >
+              {create.isPending ? 'Preparing…' : 'Prepare brief'}
+            </button>
+          )}
         </div>
       </form>
     </div>
