@@ -5790,7 +5790,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
     const { buildCodeToolsServer, CODE_TOOLS_SERVER } = await import('../mcp/code-tools.js');
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
-    const SPEC_READS = ['list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff'];
+    // 2.1.121 (M64 `ygpbjnpf`): the spec-project reads over released states.
+    const SPEC_READS = ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show'];
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
     hoisted.executes = [];
     hoisted.pathScopeCapability = true;

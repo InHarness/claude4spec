@@ -118,8 +118,8 @@ const ACTIVE = ['ed-alpha', 'ed-bravo', 'ed-charlie', 'ed-tabless'];
 const activation = (active: string[]): PluginActivationState =>
   ({ active, inactive: ['ed-off'], unknown: [] }) as PluginActivationState;
 
-// Config not read (`useConfig` → undefined): every item of the closed list (M50 `8h2a734u`, 2.1.93).
-const OTHERS = ['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs', 'Spec briefs'];
+// Config not read (`useConfig` → undefined): every item of the closed list (M50 `8h2a734u`; 2.1.121: no "Spec briefs").
+const OTHERS = ['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs'];
 
 let host: HTMLDivElement;
 let root: Root;

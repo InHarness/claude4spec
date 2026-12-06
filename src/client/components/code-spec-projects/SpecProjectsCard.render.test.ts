@@ -206,7 +206,7 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
         { id: 'b', name: null, projectType: 'spec', status: 'building' },
         { id: 'n', name: null, projectType: 'spec', status: 'needs-activation' },
         { id: 'f', name: null, projectType: 'spec', status: 'failed' },
-        { id: 'x', name: null, projectType: 'codebase', status: 'no-briefs' },
+        { id: 'x', name: null, projectType: 'codebase', status: 'no-releases' },
       ],
       candidates: [],
     };
@@ -220,12 +220,32 @@ describe('#spec-projects card (M64, 2.1.93)', () => {
       'Building',
       'Not opened yet',
       'Build failed',
-      'No briefs',
+      'No releases',
     ]);
     expect(statusMarker('not-in-workspace')).toBe('Not in workspace');
     await tick('n');
     await save();
     expect(patches()[0]!.body).toEqual({ code: { specProjects: ['r', 'b', 'f', 'x'] } });
+  });
+
+  it('[ac:m64-card-no-releases-badge] an entry with status `no-releases` shows the `No releases` badge on the card, stays ticked and stays in the saved list', async () => {
+    listResponse = {
+      projects: [
+        { id: 'spec-a', name: 'Spec A', projectType: 'spec', status: 'ready' },
+        { id: 'spec-nr', name: 'Fresh spec', projectType: 'spec', status: 'no-releases' },
+      ],
+      candidates: [],
+    };
+    await renderCard(['spec-a', 'spec-nr']);
+    const row = host.querySelector('[data-spec-project="spec-nr"]')!;
+    expect(row.textContent).toContain('Fresh spec');
+    expect(row.querySelector('[data-marker]')!.textContent).toBe('No releases');
+    expect((row.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(true);
+    expect(host.querySelector('[data-spec-project="spec-a"] [data-marker]')).toBeNull();
+    expect(statusMarker('no-releases')).toBe('No releases');
+    await tick('spec-a');
+    await save();
+    expect(patches()[0]!.body).toEqual({ code: { specProjects: ['spec-nr'] } });
   });
 
   it('[section:5ckbmtvt] with no entry and no candidate the element shows its empty state; a read error shows a message with Retry, which reads again', async () => {

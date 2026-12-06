@@ -15,7 +15,7 @@ describe('OTHERS items by capability (2.1.77)', () => {
 
   it('with `entities` (or no capability list read yet) "Tags" stays in its place', () => {
     expect(labels(['pages', 'entities', 'briefs'])).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
-    expect(labels(undefined)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs', 'Spec briefs']);
+    expect(labels(undefined)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
   });
 
   it('M21 `dcagtfpe`: without `briefs` there is no "Briefs" item (a Skill has neither Tags nor Briefs)', () => {
@@ -28,12 +28,10 @@ describe('OTHERS items by capability (2.1.77)', () => {
     expect(labels(['pages'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links']);
   });
 
-  it('2.1.93 (M50 `0p15a2js`): "Spec briefs" needs `code-root` — last, after Briefs on the sixth place; without it the others keep their order', () => {
+  it('2.1.121 (M64): no "Spec briefs" item — the view `spec-briefs-list` is gone; `code-root` alone gives no OTHERS item', () => {
     const all = ['pages', 'entities', 'briefs', 'code-root'];
-    expect(labels(all)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs', 'Spec briefs']);
-    expect(othersItemsFor(all).find((i) => i.label === 'Spec briefs')?.to).toBe('/spec-briefs');
-    expect(labels(['pages', 'entities', 'briefs'])).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
-    expect(othersItemsFor(['pages', 'entities', 'briefs']).map((i) => i.to)).not.toContain('/spec-briefs');
-    expect(labels(['code-root'])).toEqual(['Spec briefs']);
+    expect(labels(all)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs']);
+    expect(othersItemsFor(all).map((i) => i.to)).not.toContain('/spec-briefs');
+    expect(labels(['code-root'])).toEqual([]);
   });
 });

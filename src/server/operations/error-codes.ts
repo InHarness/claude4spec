@@ -96,6 +96,13 @@ export const STATUS_FOR_CODE: Record<string, number> = {
    */
   RELEASE_CONTENT_UNAVAILABLE: 409,
   NOT_IMPLEMENTED: 501,
+  /**
+   * 2.1.121 (M64, endpoint `get-api-code-spec-projects-scope`) — the refusals of
+   * a declared spec project's read: not on `code.specProjects` (404), and not
+   * readable now, with the entry's status (409).
+   */
+  SPEC_PROJECT_NOT_DECLARED: 404,
+  SPEC_PROJECT_UNAVAILABLE: 409,
   // M21 Briefs
   BRIEF_SAME_RELEASE: 400,
   BRIEF_INVALID_FRONTMATTER: 400,

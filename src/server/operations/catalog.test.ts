@@ -1901,9 +1901,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 99 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(99);
-    expect(byName.size).toBe(99);
+  it('every one of the 98 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(98);
+    expect(byName.size).toBe(98);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2802,7 +2802,8 @@ describe('2.1.89 — M62 code-root operations', () => {
  */
 describe('2.1.93 — M64 list_code_spec_projects', () => {
   registerCoreOperations();
-  const UI_ONLY = 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu';
+  // 2.1.121: the settings card and the brief window.
+  const UI_ONLY = 'zasila wyłącznie kartę ustawień i okno briefu projektu kodu';
 
   it('[entity:list-code-spec-projects] list_code_spec_projects: class read, project scope, direct mediation, internal/cli/mcp n/a (the record\'s reasons), rest direct, effect none, idempotent, no error code, the record\'s rules', () => {
     const op = expectOperationMatchesRecord(
@@ -2823,7 +2824,7 @@ describe('2.1.93 — M64 list_code_spec_projects', () => {
       {}, // `narzedzia: []` — no mcp-tool record to resolve
     );
     expect(op.summary).toBe(
-      "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i widoku briefów.",
+      "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i okna briefu.",
     );
     expect(op.scope).toBe('project');
     expect(op.mediation).toBe('direct');
@@ -2838,7 +2839,9 @@ describe('2.1.93 — M64 list_code_spec_projects', () => {
 
 /**
  * 2.1.95 (M64 `ygpbjnpf`) — the reads of the code project's agent over its
- * declared spec projects (three; 2.1.118 adds `spec_project_release_show`). Each row answers for its `spec-operation` record field
+ * declared spec projects (three; 2.1.118 adds `spec_project_release_show`;
+ * 2.1.121: `get_spec_project_scope`, also `rest` direct, replaces the two
+ * brief reads). Each row answers for its `spec-operation` record field
  * by field: name, summary (`podsumowanie`), project scope, direct mediation,
  * class `read`, `internal` direct on `code-tools` (the record's `internalTools`),
  * `cli` / `mcp` / `rest` `n/a` with the record's `powody`, effect none,
@@ -2850,16 +2853,11 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
   registerCoreOperations();
   const records = (slug: string) => SPEC_OPERATION_RECORDS.find((r) => r.slug === slug)!;
   const ROWS = [
+    // 2.1.121 — the scope read.
     {
-      slug: 'list-spec-project-briefs',
-      summary: 'Lista briefów zadeklarowanych projektów specyfikacji bieżącego projektu kodu, ze stanem każdego z nich.',
-      params: ['specProject', 'implemented', 'limit', 'offset'],
-      rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }],
-    },
-    {
-      slug: 'get-spec-project-brief',
-      summary: 'Odczyt jednego briefu zadeklarowanego projektu specyfikacji.',
-      params: ['specProject', 'path', 'range'],
+      slug: 'get-spec-project-scope',
+      summary: "Zwraca release'y i korzenie stron zadeklarowanego projektu specyfikacji, z których wołający buduje okno briefu.",
+      params: ['specProject', 'from', 'to', 'limit', 'offset'],
       rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
     },
     {
@@ -2885,14 +2883,14 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
     // 2.1.118 — the fourth agent read.
     {
       slug: 'spec-project-release-show',
-      summary: 'Stan stron i encji zadeklarowanego projektu specyfikacji w wydaniu albo w stanie bieżącym.',
+      summary: 'Stan stron i encji zadeklarowanego projektu specyfikacji w jednym wydaniu.',
       params: ['specProject', 'releaseName', 'include', 'entityTypes', 'slugs', 'paths', 'projection', 'limit', 'offset'],
       rules: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
     },
   ];
 
   for (const r of ROWS) {
-    it(`[entity:${r.slug}] ${records(r.slug).nazwa}: class read, project scope, direct mediation, internal direct on code-tools, cli/mcp/rest n/a (the record's reasons), effect none, idempotent, the record's codes and rules`, () => {
+    it(`[entity:${r.slug}] ${records(r.slug).nazwa}: class read, project scope, direct mediation, internal direct on code-tools, cli/mcp n/a (the record's reasons), rest as the record, effect none, idempotent, the record's codes and rules`, () => {
       const record = records(r.slug);
       const op = expectOperationMatchesRecord(
         {
@@ -2901,7 +2899,7 @@ describe('2.1.95 — M64 the agent reads of the declared spec projects', () => {
             internal: { kind: 'direct' },
             cli: { kind: 'na', reason: record.powody.cli! },
             mcp: { kind: 'na', reason: record.powody.mcp! },
-            rest: { kind: 'na', reason: record.powody.rest! },
+            rest: record.rest === 'direct' ? { kind: 'direct' } : { kind: 'na', reason: record.powody.rest! },
           },
           efekty: ['none'],
           idempotencja: true,

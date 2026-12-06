@@ -36,9 +36,11 @@ const SNIPPET_RULES = SNIPPET_RECORD;
  * server, which carries every catalog row rendered on `code-tools` (M62
  * `hi30kf0r`), and M64 `ygpbjnpf` adds that fourth agent read; the template
  * record at 2.1.118 still lists three. ASSUMPTION:dev-0026
+ * 2.1.121 (M64 `ygpbjnpf`): the spec-project reads are `get_spec_project_scope`,
+ * `spec_project_release_diff` and `spec_project_release_show`.
  */
 const SNIPPET_TOOLING_LINE =
-  "  <mcp name=\"code-tools\">list_code_tree, get_code_file, search_code, list_code_refs, list_code_commits, get_code_commit, get_code_blame, get_code_diff, list_spec_project_briefs, get_spec_project_brief, spec_project_release_diff, spec_project_release_show</mcp>";
+  "  <mcp name=\"code-tools\">list_code_tree, get_code_file, search_code, list_code_refs, list_code_commits, get_code_commit, get_code_blame, get_code_diff, get_spec_project_scope, spec_project_release_diff, spec_project_release_show</mcp>";
 
 /** The spec-project sources of a code project with nothing declared — enough to build the server. */
 const NO_SPEC_PROJECTS: SpecProjectReadsDeps = {
@@ -157,14 +159,17 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
     expect(without).not.toContain('<mcp name="code-tools"');
   });
 
-  it('[ac:ac-linia-code-tools-w-tooling-tury-code] the code-tools line of <tooling> in a code_reader turn names the four spec-project read tools', () => {
+  it('[ac:ac-linia-code-tools-w-tooling-tury-code] the code-tools line of <tooling> in a code_reader turn names the three spec-project read tools (2.1.121)', () => {
     const prompt = buildSystemPrompt(codeReaderInput());
     // Built from a string, so the guard against tool lists hardcoded in prompt sources does not read it as one.
     const line = new RegExp('^  <mcp name=\"code-tools\">([^<]*)</mcp>$', 'm').exec(prompt);
     expect(line).not.toBeNull();
     const names = line![1]!.split(', ');
-    for (const tool of ['list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff', 'spec_project_release_show']) {
+    for (const tool of ['get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show']) {
       expect(names, tool).toContain(tool);
+    }
+    for (const tool of ['list_spec_project_briefs', 'get_spec_project_brief']) {
+      expect(names, tool).not.toContain(tool);
     }
     // Beside the eight code-root reads, which stand first.
     expect(names.slice(0, 8)).toEqual([
@@ -177,7 +182,7 @@ describe('the code_reader prompt (M48 y6n9tgta, M62 w0mos7e2)', () => {
       'get_code_blame',
       'get_code_diff',
     ]);
-    expect(names).toHaveLength(12);
+    expect(names).toHaveLength(11);
   });
 
   it('[goal:code-reader-prompt] the row declares its own composition: six positions in the M48 order, no plan mode, conversational language last', () => {

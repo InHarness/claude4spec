@@ -7,8 +7,10 @@
  * read table:
  *
  *  - `code-root` of the current project: the source is the FIRST entry of
- *    `code.specProjects` whose status (M64 `d6q5w2hz`) is neither
- *    `not-in-workspace` nor `no-briefs`; without such an entry there is none;
+ *    `code.specProjects` whose status (M64 `d6q5w2hz`) is not
+ *    `not-in-workspace` and whose type has `briefs` (2.1.121: M64's `no-briefs`
+ *    status is gone, so its condition is read here from the type's
+ *    capabilities, unchanged); without such an entry there is none;
  *  - without `code-root`: the source is the current project when it has
  *    `pages`; without `pages` there is none.
  *
@@ -22,6 +24,7 @@ import type { CodeSpecProjectRow, CodeSpecProjectStatus } from '../../shared/cod
 import { PAGES_CAPABILITY, projectCapabilitySet } from '../project-types/capabilities.js';
 import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { listCodeSpecProjects } from '../code-spec-projects/list-code-spec-projects.js';
+import { BRIEFS } from '../project-types/resolve.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { normalizeCodeConfig, readConfig } from '../config.js';
 import { readPeerConfigSummary } from '../workspace/peer-config.js';
@@ -39,8 +42,8 @@ export interface SourceProject {
   capabilities: ReadonlySet<string>;
 }
 
-/** The two statuses that disqualify an entry as the source (M22 `8tvwx2ry`). */
-const NOT_A_SOURCE: ReadonlySet<CodeSpecProjectStatus> = new Set(['not-in-workspace', 'no-briefs']);
+/** The status that disqualifies an entry as the source (M22 `8tvwx2ry`). */
+const NOT_A_SOURCE: ReadonlySet<CodeSpecProjectStatus> = new Set(['not-in-workspace']);
 
 export interface ResolveSourceProjectInput {
   /** The current project — its registry id (`null` when not registered), name and capabilities. */
@@ -69,7 +72,12 @@ const UNKNOWN_TYPE_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet([PAG
 export function resolveSourceProject(input: ResolveSourceProjectInput): SourceProject | null {
   const { current } = input;
   if (current.capabilities.has(CODE_ROOT_CAPABILITY_NAME)) {
-    const entry = input.specProjects().find((row) => !NOT_A_SOURCE.has(row.status));
+    const entry = input.specProjects().find((row) => {
+      if (NOT_A_SOURCE.has(row.status)) return false;
+      // A known type without `briefs` is skipped — the former `no-briefs` (an unknown type falls through, dev-9901).
+      const caps = input.capabilitiesOfCopy(row.projectType ?? undefined);
+      return caps === null || caps.has(BRIEFS);
+    });
     if (!entry) return null;
     return {
       id: entry.id,

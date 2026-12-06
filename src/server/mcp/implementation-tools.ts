@@ -60,7 +60,7 @@ import {
   WorkflowRunIdError,
 } from '../workflows/run-file.js';
 import { runCommits } from '../workflows/run-git.js';
-import { getSpecProjectBrief, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import { readSpecProjectBrief, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 
@@ -162,14 +162,15 @@ export interface ImplementationSpecSources {
 
 /**
  * M65 requires of M64 (`m65-requires-m64`): the brief is read from the
- * declared specification project the same way the code project's agent reads
- * it (`get_spec_project_brief`) — a project outside the workspace or not ready
- * has no brief (2.1.116: no confirmation on the machine).
+ * declared specification project through M64's gate (`readSpecProjectBrief`;
+ * 2.1.121: an internal read, no longer the agent's `get_spec_project_brief`) —
+ * a project outside the workspace or not ready has no brief (2.1.116: no
+ * confirmation on the machine).
  */
 export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSpecSources {
   return {
     readBrief: async (ref) => {
-      const brief = await getSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
+      const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
       return {
         body: brief.body,
         fromRelease: brief.frontmatter?.from_release ?? null,

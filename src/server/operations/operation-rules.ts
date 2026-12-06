@@ -12,9 +12,9 @@ import type { RuleCitation } from './rules.js';
 export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> = {
   // 2.1.93 (M64 `ygpbjnpf`) — the list of a code project's specification projects.
   list_code_spec_projects: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
-  // 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over its spec projects.
-  list_spec_project_briefs: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }],
-  get_spec_project_brief: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
+  // 2.1.95 (M64 `ygpbjnpf`) — the reads of the code project's agent over its spec projects;
+  // 2.1.121 adds `get_spec_project_scope` and drops `list_spec_project_briefs` / `get_spec_project_brief`.
+  get_spec_project_scope: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   save_external_skills_locally: [{ id: 'echo-free' }, { id: 'error-code-once' }],
   spec_project_release_diff: [{ id: 'echo-free', exclusion: 'nie mutuje' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   // 2.1.118 (M64 `ygpbjnpf`) — the fourth agent read.

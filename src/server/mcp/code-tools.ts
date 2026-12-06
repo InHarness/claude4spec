@@ -7,8 +7,10 @@
  * 2.1.95 (M62 `hi30kf0r`): the host builds the server from every catalog
  * record whose `internal` rendering is a `code-tools-…` tool — a rendering
  * `code-tools.<tool>` in the catalog ({@link codeToolsOperations}): the eight
- * code-root reads of `m62l3ops` and the four spec-project reads of M64
- * `ygpbjnpf` (2.1.118 adds `spec_project_release_show`). Removed: the server built from the code-root records alone. It
+ * code-root reads of `m62l3ops` and the spec-project reads of M64
+ * `ygpbjnpf` (2.1.121: `get_spec_project_scope`, `spec_project_release_diff`
+ * and `spec_project_release_show`, over released states only; the two brief
+ * reads are gone). Removed: the server built from the code-root records alone. It
  * is registered OUTSIDE the pool — no value whose row takes `pula` gets it; it
  * is a position of the `code_reader` row (M44 `7q3ny9bb`). The registration
  * exists only in a project with the `code-root` capability
@@ -35,19 +37,16 @@ import {
   LIST_CODE_REFS_DESCRIPTION,
   LIST_CODE_TREE_DESCRIPTION,
   SEARCH_CODE_DESCRIPTION,
-  GET_SPEC_PROJECT_BRIEF_DESCRIPTION,
-  LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION,
+  GET_SPEC_PROJECT_SCOPE_DESCRIPTION,
   SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION,
   SPEC_PROJECT_RELEASE_SHOW_DESCRIPTION,
 } from '../code-root/code-tools-schema.js';
 import {
-  getSpecProjectBrief,
-  listSpecProjectBriefs,
+  getSpecProjectScope,
   specProjectReleaseDiff,
   specProjectReleaseShow,
   SpecProjectReadError,
-  type GetSpecProjectBriefArgs,
-  type ListSpecProjectBriefsArgs,
+  type GetSpecProjectScopeArgs,
   type SpecProjectReadsDeps,
   type SpecProjectReleaseDiffArgs,
   type SpecProjectReleaseShowArgs,
@@ -69,9 +68,9 @@ export interface CodeToolsOptions {
   reader: CodeRootReader;
   projectId: string | null;
   /**
-   * 2.1.95 (M64 `ygpbjnpf`): the sources of the three reads over the code
+   * 2.1.95 (M64 `ygpbjnpf`): the sources of the reads over the code
    * project's declared specification projects. Required: every `code-tools-…`
-   * rendering of the catalog is on the server (M62 `hi30kf0r`), these three
+   * rendering of the catalog is on the server (M62 `hi30kf0r`), these
    * included.
    */
   specProjects: SpecProjectReadsDeps;
@@ -129,14 +128,11 @@ const ADAPTERS: Record<string, CodeToolAdapter> = {
     description: GET_CODE_DIFF_DESCRIPTION,
     call: (o, a) => o.reader.getDiff(a as { from: string; to: string; path?: string }),
   },
-  // 2.1.95 (M64 `ygpbjnpf`): the reads of the declared specification projects.
-  list_spec_project_briefs: {
-    description: LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION,
-    call: (o, a) => listSpecProjectBriefs(o.specProjects, a as unknown as ListSpecProjectBriefsArgs),
-  },
-  get_spec_project_brief: {
-    description: GET_SPEC_PROJECT_BRIEF_DESCRIPTION,
-    call: (o, a) => getSpecProjectBrief(o.specProjects, a as unknown as GetSpecProjectBriefArgs),
+  // 2.1.95 (M64 `ygpbjnpf`): the reads of the declared specification projects;
+  // 2.1.121: released states only, the scope first.
+  get_spec_project_scope: {
+    description: GET_SPEC_PROJECT_SCOPE_DESCRIPTION,
+    call: (o, a) => getSpecProjectScope(o.specProjects, a as unknown as GetSpecProjectScopeArgs),
   },
   spec_project_release_diff: {
     description: SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION,

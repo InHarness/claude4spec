@@ -2,9 +2,9 @@
 /**
  * 2.1.89 (M50 `8h2a734u`, `0p15a2js`; M62 `uyjyjg68`, `ppy5esvs`) — the sidebar
  * of a Codebase project (capabilities `['code-root']`, the host registry's own
- * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, an
- * OTHERS link with the single item "Spec briefs" (2.1.93 — the earlier rule
- * "no OTHERS link" is deprecated and no longer asserted); and after a branch switch outside C4S the tree shows the target
+ * entry): a `Code` accordion with the code directory's tree, no ELEMENTS, no
+ * OTHERS link (2.1.121: the "Spec briefs" item left with the view
+ * `spec-briefs-list`); and after a branch switch outside C4S the tree shows the target
  * branch's files through the live-update socket, without a page reload.
  *
  * The accordion array is the registry's own (`codeRootsFor` + `accordionCase`,
@@ -247,22 +247,13 @@ describe('M50 — the sidebar of a Codebase project (2.1.89)', () => {
     expect(headers()).toContain('Pages');
   });
 
-  it('[ac:m50-others-only-spec-briefs-in-codebase] in a Codebase project the OTHERS section of the sidebar shows only the "Spec briefs" item', async () => {
+  it('2.1.121 (M64): in a Codebase project the sidebar has no OTHERS link — no item, no link to /spec-briefs', async () => {
     await renderShell();
     const trigger = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="menu"]')).find((b) =>
       b.textContent?.includes('OTHERS'),
     );
-    expect(trigger).toBeDefined();
-    await act(async () => {
-      trigger!.click();
-    });
-    const menu = document.querySelector('[role="menu"][aria-label="Others"]');
-    expect(menu).not.toBeNull();
-    const items = Array.from(menu!.querySelectorAll<HTMLAnchorElement>('[role="menuitem"]')).map((a) => ({
-      label: a.textContent,
-      href: a.getAttribute('href'),
-    }));
-    expect(items).toEqual([{ label: 'Spec briefs', href: '/spec-briefs' }]);
+    expect(trigger).toBeUndefined();
+    expect(host.querySelector('a[href="/spec-briefs"]')).toBeNull();
   });
 
   it('[ac:ac-po-przelaczeniu-galezi-poza-c4s-drzew] after a branch switch outside C4S (the watcher\'s `file:changed` of the `sources` root, no `headChanged`) the Code tree shows the target branch\'s files, without a page reload', async () => {

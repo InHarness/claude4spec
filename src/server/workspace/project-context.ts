@@ -361,6 +361,12 @@ export interface ProjectContextDeps {
   projectStates?: {
     states(): ReadonlyMap<string, ProjectBuildState>;
     readyName(projectId: string): string | null;
+    /**
+     * 2.1.121 (M64 `nom564wa`): the number of releases of a READY project, from
+     * its context, without waiting (`null` for any other state, or a context
+     * without releases) — the condition of the `no-releases` status.
+     */
+    readyReleaseCount?(projectId: string): number | null;
   };
   /**
    * 2.1.95 (M31 `bblc0pf2`, M64 `ygpbjnpf`): another project's context for one
@@ -1813,9 +1819,9 @@ async function buildInner(
   };
   // 2.1.99 (M22 `r1fh1q44`, `8tvwx2ry`): M22 requires no capability any more —
   // the set is rendered for the SOURCE project, read per request: in a project
-  // with `code-root` the first assigned specification whose M64 status is
-  // neither `not-in-workspace` nor `no-briefs`, otherwise the project itself
-  // when it has `pages`.
+  // with `code-root` the first assigned specification whose M64 status is not
+  // `not-in-workspace` and whose type has `briefs` (2.1.121: M64's `no-briefs`
+  // is gone), otherwise the project itself when it has `pages`.
   if (mounted('M22')) {
     router.use(
       '/external-skills',
@@ -1915,6 +1921,7 @@ async function buildInner(
           workspaceProjects,
           states: () => deps.projectStates?.states() ?? new Map(),
           readyName: (id: string) => deps.projectStates?.readyName(id) ?? null,
+          readyReleaseCount: (id: string) => deps.projectStates?.readyReleaseCount?.(id) ?? null,
           capabilitiesOfCopy: (copy: string | undefined) => types.capabilitiesOfCopy(copy),
           withReleasedSource: async <T>(
             id: string,
@@ -1924,8 +1931,9 @@ async function buildInner(
             return release(id, (ctx, signal) => {
               const source = ctx.specProjectReads;
               if (!source) {
-                throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${id}' has no briefs`, 'its project type has no briefs', {
-                  status: 'no-briefs',
+                // 2.1.121: a project without `pages` has no spec state to read.
+                throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${id}' has no pages`, 'it is not a specification project', {
+                  status: 'no-releases',
                 });
               }
               return call(source, signal);
@@ -2194,9 +2202,12 @@ async function buildInner(
         workspaceProjects,
         states: () => deps.projectStates?.states() ?? new Map(),
         readyName: (id) => deps.projectStates?.readyName(id) ?? null,
+        readyReleaseCount: (id) => deps.projectStates?.readyReleaseCount?.(id) ?? null,
         capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
         // 2.1.116 (M64): no confirmations — a row carries no `confirmed` field
         // and the confirmation write (`PUT /confirmation`) is gone.
+        // 2.1.121 (M64, endpoint `get-api-code-spec-projects-scope`): the brief window's scope read.
+        ...(specProjectReads ? { specProjects: specProjectReads } : {}),
       }),
     );
   }
@@ -2815,10 +2826,13 @@ async function buildInner(
     gitService,
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
-    ...(hasBriefs
+    // 2.1.121 (M64 `d6q5w2hz`): a project with `pages` is a specification another
+    // project's agent may read at its releases; its briefs and the loop's writes
+    // only with `briefs` (M65).
+    ...(hasPages
       ? {
           specProjectReads: {
-            briefs: briefService,
+            ...(hasBriefs ? { briefs: briefService } : {}),
             release: { releaseService, roots: () => rootRegistry.pages() },
             // 2.1.118 (M64 `ygpbjnpf`, `m64-requires-m39`): the current state, read by
             // this project's M39 core (its freshness gate included), entity sizes from their files.
@@ -2837,12 +2851,17 @@ async function buildInner(
               },
             },
             // 2.1.103 (M65 `q1eqh2kp`): the loop of a Codebase project calls these two operations here.
-            writes: {
-              createPatch: (input) => createPatchOperation(patchWriteDeps, input, input.createdBy),
-              markBriefImplemented: async (briefPath) => {
-                await briefService.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'agent' });
-              },
-            },
+            ...(hasBriefs
+              ? {
+                  writes: {
+                    createPatch: (input: { brief: string; desc: string; patchKind: string; body: string; createdBy: string }) =>
+                      createPatchOperation(patchWriteDeps, input, input.createdBy),
+                    markBriefImplemented: async (briefPath: string) => {
+                      await briefService.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'agent' });
+                    },
+                  },
+                }
+              : {}),
           },
         }
       : {}),

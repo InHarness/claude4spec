@@ -449,6 +449,12 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
           const live = cache.getLive(id);
           return live ? (readPeerConfigSummary(live.cwd).name ?? null) : null;
         },
+        // 2.1.121 (M64 `nom564wa`): the number of releases of a READY project,
+        // from its context, without waiting — the condition of `no-releases`.
+        readyReleaseCount: (id) => {
+          const source = cache.getLive(id)?.specProjectReads;
+          return source ? source.release.releaseService.listReleases().length : null;
+        },
       },
       // 2.1.95 (M31 `bblc0pf2`, M64 `ygpbjnpf`): another project's READY context
       // for one call, without waiting — the code project's agent reads a declared

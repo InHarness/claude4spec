@@ -1036,28 +1036,18 @@ describe('code-tools — review fixes (code-root rev-0002…rev-0006)', () => {
 
 /** mcp-tool `code-tools-*` of M64, verbatim; every hint empty but `readOnlyHint`. */
 const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
-  'code-tools-list-spec-project-briefs': {
+  // 2.1.121 (M64 `ygpbjnpf`) — the scope read, verbatim from its record.
+  'code-tools-get-spec-project-scope': {
     server: 'code-tools',
-    name: 'list_spec_project_briefs',
+    name: 'get_spec_project_scope',
     description:
-      "List the briefs of the specification projects this code project declares, with the state of each. Start here: called without `specProject` it returns one group per declared spec project, in the order of the project's configuration — that is how you learn which spec projects exist and which of them you may read now. Start with `implemented: false` to see what is still to be implemented. A group of a spec project that is not in the workspace or not ready carries only `id` and `status` — no name and no briefs; say so in your answer instead of guessing its content. Pass `specProject` to narrow to one spec project and page its briefs with `limit` / `offset`. Read a brief with `get_spec_project_brief` and its release delta with `spec_project_release_diff`.",
+      "List the releases (newest first) and page roots of a declared spec project. Use it before `spec_project_release_diff` and `spec_project_release_show` to learn the release names you may pass there. With both `from` and `to`, each root carries `changedPages` — the number of pages changed in that window — and the answer carries `changedEntities` once. It never suggests a starting release and never tells how far an implementation has got. SPEC_PROJECT_UNAVAILABLE carries the project's status (`no-releases` included: the spec project has no release yet or has no pages). Follow `truncationHint` when a response comes back truncated. Read-only.",
     params: [
-      { name: 'specProject', type: 'string', required: false, description: '`id` of one spec project declared by this code project. Omit to get every declared spec project. An id outside the declared list is SPEC_PROJECT_NOT_DECLARED, with the declared ids in the hint.' },
-      { name: 'implemented', type: 'boolean', required: false, description: 'Narrow to implemented (true) or pending (false) briefs. Omit for all.' },
-      { name: 'limit', type: 'integer', required: false, description: 'Window size over the briefs of ONE spec project. Works only together with `specProject`; without it the call is refused with VALIDATION.' },
-      { name: 'offset', type: 'integer', required: false, description: 'Window offset over the briefs of ONE spec project. Works only together with `specProject`; without it the call is refused with VALIDATION.' },
-    ],
-    hints: HINTS,
-  },
-  'code-tools-get-spec-project-brief': {
-    server: 'code-tools',
-    name: 'get_spec_project_brief',
-    description:
-      'Read one brief of a declared spec project — content, frontmatter and hash, exactly as written. Take `path` from `list_spec_project_briefs`. For a long brief, or when a response comes back truncated, read it in windows with `range`; a window starting past the end of the file is INVALID_ARGUMENT stating the file size. A brief whose `to_release` is set is self-contained. Its delta window is `from_release`, `to_release` and `roots` from the frontmatter — pass them to `spec_project_release_diff`. References and embeds in the content point into the spec project and are not expanded here; for anything beyond the brief and its delta, name the spec project and send the question there.',
-    params: [
-      { name: 'specProject', type: 'string', required: true, description: '`id` of the declared spec project the brief belongs to, as `list_spec_project_briefs` returns it.' },
-      { name: 'path', type: 'string', required: true, description: "Path of the brief relative to the spec project's briefs root, as `list_spec_project_briefs` returns it, e.g. `0-2-12-to-0-2-13.md`." },
-      { name: 'range', type: 'object', required: false, description: 'Line window { start, end }, 1-based and inclusive. Use it to read a long brief in parts or to fetch the rest after a truncated response. A start past the end of the file is refused with the file size.' },
+      { name: 'specProject', type: 'string', required: true, description: '`id` of the declared spec project.' },
+      { name: 'from', type: 'string | null', required: false, description: 'Earlier release name of the window; `null` names the empty state. Pass together with `to` or not at all. `"current"` is refused with VALIDATION.' },
+      { name: 'to', type: 'string', required: false, description: 'Later release name of the window. Pass together with `from` or not at all. `"current"` is refused with VALIDATION.' },
+      { name: 'limit', type: 'number', required: false, description: "Window size over releases, as in the spec project's release list." },
+      { name: 'offset', type: 'number', required: false, description: 'Window offset over releases.' },
     ],
     hints: HINTS,
   },
@@ -1065,16 +1055,16 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
     server: 'code-tools',
     name: 'spec_project_release_diff',
     description:
-      'Compute the release delta of a declared spec project — between two of its releases, or between a release and its live state. Use it to see what a brief asks of the code, taking the window from the brief\'s frontmatter. `from_release` → `fromReleaseName`; `from_release: null` (the project\'s first brief) → `fromReleaseName: null`: the delta from the beginning, every entry `op: \'create\'`. `to_release` → `toReleaseName`; `to_release: null` → `toReleaseName: "current"`: the delta then shows the live state, not the state at the time of the brief, later releases included — say that in your answer. Pass the brief\'s `roots` only when non-empty; a missing field or `[]` means the whole release, so omit the parameter. RELEASE_NOT_FOUND means the brief\'s window names a release that was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER with the brief\'s `roots` means a renamed root: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.',
+      "Compute the release delta of a declared spec project — between two of its releases, or from the empty state to a release. Release names come from `get_spec_project_scope`. `fromReleaseName: null` names the empty state: the delta from the beginning, every entry `op: 'create'`. Pass `roots` to narrow the pages dimension to some page roots; omit it for the whole release. RELEASE_NOT_FOUND means a release was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER means a root was renamed or is unknown: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.",
     params: [
       { name: 'specProject', type: 'string', required: true, description: '`id` of the declared spec project whose releases are compared.' },
       { name: 'fromReleaseName', type: 'string | null', required: true, description: 'Earlier release name of the spec project. `null` names the empty state (initial delta, every entry op:create). `"current"` is not legal here.' },
-      { name: 'toReleaseName', type: 'string', required: true, description: 'Later release name of the spec project, or `"current"` for its live, not-yet-released state.' },
+      { name: 'toReleaseName', type: 'string', required: true, description: 'Later release name of the spec project. `"current"` is refused with VALIDATION.' },
       { name: 'include', type: 'enum(pages, entities)[]', required: false, description: "Dimensions. Default ['pages','entities']. Empty array is refused." },
       { name: 'entityTypes', type: 'string[]', required: false, description: "Entity types. Default: every active type. Requires 'entities' in `include`; empty array is refused." },
       { name: 'slugs', type: 'string[]', required: false, description: 'Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused.' },
       { name: 'summaryOnly', type: 'boolean', required: false, description: 'Light delta map: identifiers, op, and per page the changed-section count and size; complete, ignores windows.' },
-      { name: 'roots', type: 'string[]', required: false, description: "Page root ids to narrow the pages dimension. Pass the brief's `roots` only when non-empty; an empty array or an unknown root is INVALID_ROOTS_FILTER. Not together with `paths`." },
+      { name: 'roots', type: 'string[]', required: false, description: 'Page root ids to narrow the pages dimension. Omit for the whole release; an empty array or an unknown root is INVALID_ROOTS_FILTER. Not together with `paths`.' },
       { name: 'paths', type: 'string[]', required: false, description: 'Full page keys `<rootId>/<relPath>`. Exactly one element enables the section window and, in light mode, the section map. Not together with `roots`.' },
       { name: 'limit', type: 'number', required: false, description: 'Window size over entities and pages, independently. Default 5.' },
       { name: 'offset', type: 'number', required: false, description: 'Window offset over entities and pages, independently. Default 0; in light mode the resume cursor of the map.' },
@@ -1083,19 +1073,19 @@ const SPEC_PROJECT_RECORDS: Record<string, WriteToolRecord> = {
     ],
     hints: HINTS,
   },
-  // 2.1.118 (M64 `ygpbjnpf`) — the fourth agent read, verbatim from its record.
+  // 2.1.118 (M64 `ygpbjnpf`) — the state read, verbatim from its record (2.1.121: the release is required).
   'code-tools-spec-project-release-show': {
     server: 'code-tools',
     name: 'spec_project_release_show',
     description:
-      "Read the state of a declared spec project's pages and entities — at one of its releases, or in its current state when `releaseName` is omitted. Use it to check that the pages, sections and entities a brief points at exist, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). For a brief whose `to_release` is set, pass that release as `releaseName`; for a brief with `to_release: null`, omit `releaseName` — the answer is then the project's files on disk as its editor shows them, uncommitted edits included. An item absent from the state is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected` at a release, and `exists: false` in the current state. INDEX_STALE (only without `releaseName`) means the project's index is catching up: retry. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.",
+      "Read the state of a declared spec project's pages and entities at one of its releases. Release names come from `get_spec_project_scope`. Use it to check that pages, sections and entities exist at a release, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). An item absent from the release is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected`. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.",
     params: [
       { name: "specProject", type: "string", required: true, description: "`id` of the declared spec project whose state is read." },
-      { name: "releaseName", type: "string", required: false, description: "Release name of the spec project. Omit to read its current state — the files on disk, uncommitted edits included. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND." },
+      { name: "releaseName", type: "string", required: true, description: "Release name of the spec project. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND." },
       { name: "include", type: "enum(pages, entities)[]", required: false, description: "Dimensions. Default ['pages','entities']. Empty array is refused." },
       { name: "entityTypes", type: "string[]", required: false, description: "Entity types. Default: every active type. Requires 'entities' in `include`; empty array is refused." },
-      { name: "slugs", type: "string[]", required: false, description: "Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused. A slug absent from the state yields a row `exists: false` with `projection: \"presence\"`." },
-      { name: "paths", type: "string[]", required: false, description: "Full page keys `<rootId>/<relPath>`, one page file each. Requires 'pages' in `include`. Empty array, an element without a root prefix or a root that is not a page root is refused. A key absent from the state yields a row `exists: false` with `projection: \"presence\"`." },
+      { name: "slugs", type: "string[]", required: false, description: "Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused. A slug absent from the release yields a row `exists: false` with `projection: \"presence\"`." },
+      { name: "paths", type: "string[]", required: false, description: "Full page keys `<rootId>/<relPath>`, one page file each. Requires 'pages' in `include`. Empty array, an element without a root prefix or a root that is not a page root is refused. A key absent from the release yields a row `exists: false` with `projection: \"presence\"`." },
       { name: "projection", type: "enum(presence)", required: false, description: "`\"presence\"` returns presence rows: per page `{ rootId, path, exists, size, sections[] }` with each section `{ anchor, heading, level, size }`, per entity `{ type, slug, exists, size, rejected? }`. No page content and no entity payload. `size` is the UTF-8 byte length of the item's own content. Omitted: identification rows." },
       { name: "limit", type: "number", required: false, description: "Window size over entities and pages, independently. Default 5." },
       { name: "offset", type: "number", required: false, description: "Window offset over entities and pages, independently. Default 0." },
@@ -1124,8 +1114,8 @@ async function connectWithSpecProjects(reader: CodeRootReader) {
   return { client, server };
 }
 
-describe('code-tools — the reads of the declared spec projects (M64 ygpbjnpf, 2.1.95; the fourth since 2.1.118)', () => {
-  it('[entity:code-tools-list-spec-project-briefs] [entity:code-tools-get-spec-project-brief] [entity:code-tools-spec-project-release-diff] with M64 the server `code-tools` registers the three tools beside the eight code-root reads', async () => {
+describe('code-tools — the reads of the declared spec projects (M64 ygpbjnpf, 2.1.95; 2.1.121: scope, diff, show)', () => {
+  it('[entity:code-tools-get-spec-project-scope] [entity:code-tools-spec-project-release-diff] [entity:code-tools-spec-project-release-show] with M64 the server `code-tools` registers the three tools beside the eight code-root reads', async () => {
     const { reader } = project();
     const { client, server } = await connectWithSpecProjects(reader);
     const names = [...Object.values(RECORDS), ...Object.values(SPEC_PROJECT_RECORDS)].map((r) => r.name).sort();
@@ -1145,8 +1135,12 @@ describe('code-tools — the reads of the declared spec projects (M64 ygpbjnpf, 
     const slugs = [...Object.keys(RECORDS), ...Object.keys(SPEC_PROJECT_RECORDS)].sort();
     expect(built.map((b) => `code-tools-${b.tool.replace(/_/g, '-')}`).sort()).toEqual(slugs);
     // Both owners stand on the server: M62's eight reads and M64's three.
-    for (const name of ['list_code_tree', 'get_code_diff', 'list_spec_project_briefs', 'get_spec_project_brief', 'spec_project_release_diff']) {
+    for (const name of ['list_code_tree', 'get_code_diff', 'get_spec_project_scope', 'spec_project_release_diff', 'spec_project_release_show']) {
       expect(built.map((b) => b.tool), name).toContain(name);
+    }
+    // 2.1.121: the brief reads are gone.
+    for (const name of ['list_spec_project_briefs', 'get_spec_project_brief']) {
+      expect(built.map((b) => b.tool), name).not.toContain(name);
     }
     // The server's tools are the catalog's renderings, in that order, each with its record's input schema.
     const server = buildCodeToolsServer({ reader, projectId: 'p1', specProjects: NO_SPEC_PROJECTS });
@@ -1183,16 +1177,9 @@ describe('code-tools — spec_project_release_show (M64 ygpbjnpf, 2.1.118)', () 
     pages: [{ rootId: 'pages', path: 'modules/m03-items.md', size: 5120, sections: [{ anchor: 'ab12cd34', heading: 'Domain', level: 2, size: 1840 }] }],
   };
   const source = {
-    briefs: {} as SpecProjectReadSource['briefs'],
     release: {
       releaseService: { resolveReleaseId: (name: string) => name, readReleaseState: async () => STATE } as unknown as ReleaseService,
       roots: () => [{ id: 'pages' }],
-    },
-    current: {
-      discovery: {} as SpecProjectReadSource['current']['discovery'],
-      pageSections: async () => [],
-      entityTypes: () => [],
-      entityFileSize: async () => null,
     },
   } satisfies SpecProjectReadSource;
   const ONE_READY: SpecProjectReadsDeps = {
@@ -1201,7 +1188,9 @@ describe('code-tools — spec_project_release_show (M64 ygpbjnpf, 2.1.118)', () 
     workspaceProjects: () => [{ id: 'spec-a' }],
     states: () => new Map([['spec-a', 'ready' as const]]),
     readyName: () => 'Spec A',
-    capabilitiesOfCopy: () => new Set(['briefs']) as never,
+    // 2.1.121: `ready` is a project with `pages` and at least one release.
+    readyReleaseCount: () => 1,
+    capabilitiesOfCopy: () => new Set(['pages']) as never,
     withReleasedSource: async <T,>(_id: string, call: (s: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) => ({
       state: 'ready' as const,
       value: await call(source, new AbortController().signal),
@@ -1219,7 +1208,7 @@ describe('code-tools — spec_project_release_show (M64 ygpbjnpf, 2.1.118)', () 
     await client.connect(clientTransport);
     const listed = (await client.listTools()).tools.find((t) => t.name === 'spec_project_release_show');
     expect(listed?.annotations).toEqual({ readOnlyHint: true });
-    expect(listed?.inputSchema.required).toEqual(['specProject']);
+    expect([...(listed?.inputSchema.required ?? [])].sort()).toEqual(['releaseName', 'specProject']);
     const res = await client.callTool({
       name: 'spec_project_release_show',
       arguments: { specProject: 'spec-a', releaseName: '0.2.33', include: ['pages'], paths: ['pages/modules/m03-items.md'], projection: 'presence' },

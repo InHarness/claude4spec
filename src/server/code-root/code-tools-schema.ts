@@ -183,85 +183,57 @@ export const GET_CODE_BLAME_ERROR_CODES = [
 ] as const;
 
 // =============================================================================
-// 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over its
-// declared specification projects (mcp-tool `code-tools-list-spec-project-briefs`,
-// `code-tools-get-spec-project-brief`, `code-tools-spec-project-release-diff`),
-// verbatim from the records, with the `podsumowanie` and `kodyBledow` of each
-// `spec-operation` record. Rendered in `internal` by the same `code-tools`
-// server; the owning core is `code-spec-projects/spec-project-reads.ts`.
+// 2.1.95 (M64 `ygpbjnpf`) — the reads of the code project's agent over its
+// declared specification projects, verbatim from the records, with the
+// `podsumowanie` and `kodyBledow` of each `spec-operation` record. Rendered in
+// `internal` by the same `code-tools` server; the owning core is
+// `code-spec-projects/spec-project-reads.ts`.
+//
+// 2.1.121 (M64 `ygpbjnpf`): three reads — `get_spec_project_scope`,
+// `spec_project_release_diff` and `spec_project_release_show` — and only over
+// RELEASED states. Removed: `list_spec_project_briefs` and
+// `get_spec_project_brief` (the module reads no briefs any more).
 // =============================================================================
 
-// --- list_spec_project_briefs ----------------------------------------------
+// --- get_spec_project_scope (2.1.121) ----------------------------------------
+// mcp-tool `code-tools-get-spec-project-scope`, spec-operation `get-spec-project-scope`.
 
-export const LIST_SPEC_PROJECT_BRIEFS_DESCRIPTION =
-  'List the briefs of the specification projects this code project declares, with the state of each. Start here: called without `specProject` it returns one group per declared spec project, in the order of the project\'s configuration — that is how you learn which spec projects exist and which of them you may read now. Start with `implemented: false` to see what is still to be implemented. A group of a spec project that is not in the workspace or not ready carries only `id` and `status` — no name and no briefs; say so in your answer instead of guessing its content. Pass `specProject` to narrow to one spec project and page its briefs with `limit` / `offset`. Read a brief with `get_spec_project_brief` and its release delta with `spec_project_release_diff`.';
+export const GET_SPEC_PROJECT_SCOPE_DESCRIPTION =
+  "List the releases (newest first) and page roots of a declared spec project. Use it before `spec_project_release_diff` and `spec_project_release_show` to learn the release names you may pass there. With both `from` and `to`, each root carries `changedPages` — the number of pages changed in that window — and the answer carries `changedEntities` once. It never suggests a starting release and never tells how far an implementation has got. SPEC_PROJECT_UNAVAILABLE carries the project's status (`no-releases` included: the spec project has no release yet or has no pages). Follow `truncationHint` when a response comes back truncated. Read-only.";
 
-export const LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA = {
-  specProject: z
+export const GET_SPEC_PROJECT_SCOPE_INPUT_SCHEMA = {
+  specProject: z.string().describe('`id` of the declared spec project.'),
+  from: z
+    .union([z.string(), z.null()])
+    .optional()
+    .describe(
+      'Earlier release name of the window; `null` names the empty state. Pass together with `to` or not at all. `"current"` is refused with VALIDATION.',
+    ),
+  to: z
     .string()
     .optional()
-    .describe(
-      '`id` of one spec project declared by this code project. Omit to get every declared spec project. An id outside the declared list is SPEC_PROJECT_NOT_DECLARED, with the declared ids in the hint.',
-    ),
-  implemented: z.boolean().optional().describe('Narrow to implemented (true) or pending (false) briefs. Omit for all.'),
-  limit: z
-    .number()
-    .int()
-    .optional()
-    .describe(
-      'Window size over the briefs of ONE spec project. Works only together with `specProject`; without it the call is refused with VALIDATION.',
-    ),
-  offset: z
-    .number()
-    .int()
-    .optional()
-    .describe(
-      'Window offset over the briefs of ONE spec project. Works only together with `specProject`; without it the call is refused with VALIDATION.',
-    ),
+    .describe('Later release name of the window. Pass together with `from` or not at all. `"current"` is refused with VALIDATION.'),
+  limit: z.number().optional().describe("Window size over releases, as in the spec project's release list."),
+  offset: z.number().optional().describe('Window offset over releases.'),
 };
 
-export const LIST_SPEC_PROJECT_BRIEFS_SUMMARY =
-  'Lista briefów zadeklarowanych projektów specyfikacji bieżącego projektu kodu, ze stanem każdego z nich.';
+export const GET_SPEC_PROJECT_SCOPE_SUMMARY =
+  "Zwraca release'y i korzenie stron zadeklarowanego projektu specyfikacji, z których wołający buduje okno briefu.";
 
-export const LIST_SPEC_PROJECT_BRIEFS_ERROR_CODES = ['SPEC_PROJECT_NOT_DECLARED', 'VALIDATION'] as const;
-
-// --- get_spec_project_brief ------------------------------------------------
-
-export const GET_SPEC_PROJECT_BRIEF_DESCRIPTION =
-  'Read one brief of a declared spec project — content, frontmatter and hash, exactly as written. Take `path` from `list_spec_project_briefs`. For a long brief, or when a response comes back truncated, read it in windows with `range`; a window starting past the end of the file is INVALID_ARGUMENT stating the file size. A brief whose `to_release` is set is self-contained. Its delta window is `from_release`, `to_release` and `roots` from the frontmatter — pass them to `spec_project_release_diff`. References and embeds in the content point into the spec project and are not expanded here; for anything beyond the brief and its delta, name the spec project and send the question there.';
-
-export const GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA = {
-  specProject: z
-    .string()
-    .describe('`id` of the declared spec project the brief belongs to, as `list_spec_project_briefs` returns it.'),
-  path: z
-    .string()
-    .describe(
-      "Path of the brief relative to the spec project's briefs root, as `list_spec_project_briefs` returns it, e.g. `0-2-12-to-0-2-13.md`.",
-    ),
-  range: z
-    .object({ start: z.number(), end: z.number() })
-    .optional()
-    .describe(
-      'Line window { start, end }, 1-based and inclusive. Use it to read a long brief in parts or to fetch the rest after a truncated response. A start past the end of the file is refused with the file size.',
-    ),
-};
-
-export const GET_SPEC_PROJECT_BRIEF_SUMMARY =
-  'Odczyt jednego briefu zadeklarowanego projektu specyfikacji.';
-
-export const GET_SPEC_PROJECT_BRIEF_ERROR_CODES = [
+export const GET_SPEC_PROJECT_SCOPE_ERROR_CODES = [
   'SPEC_PROJECT_NOT_DECLARED',
   'SPEC_PROJECT_UNAVAILABLE',
-  'BRIEF_NOT_FOUND',
-  'BRIEF_INVALID_FRONTMATTER',
-  'INVALID_ARGUMENT',
+  'VALIDATION',
+  'RELEASE_NOT_FOUND',
+  'INVALID_PAGINATION',
+  'INVALID_DIFF_RANGE',
 ] as const;
 
 // --- spec_project_release_diff ---------------------------------------------
+// 2.1.121 (M64 `ygpbjnpf`): released states only — `toReleaseName: "current"` is `VALIDATION`.
 
 export const SPEC_PROJECT_RELEASE_DIFF_DESCRIPTION =
-  'Compute the release delta of a declared spec project — between two of its releases, or between a release and its live state. Use it to see what a brief asks of the code, taking the window from the brief\'s frontmatter. `from_release` → `fromReleaseName`; `from_release: null` (the project\'s first brief) → `fromReleaseName: null`: the delta from the beginning, every entry `op: \'create\'`. `to_release` → `toReleaseName`; `to_release: null` → `toReleaseName: "current"`: the delta then shows the live state, not the state at the time of the brief, later releases included — say that in your answer. Pass the brief\'s `roots` only when non-empty; a missing field or `[]` means the whole release, so omit the parameter. RELEASE_NOT_FOUND means the brief\'s window names a release that was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER with the brief\'s `roots` means a renamed root: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.';
+  "Compute the release delta of a declared spec project — between two of its releases, or from the empty state to a release. Release names come from `get_spec_project_scope`. `fromReleaseName: null` names the empty state: the delta from the beginning, every entry `op: 'create'`. Pass `roots` to narrow the pages dimension to some page roots; omit it for the whole release. RELEASE_NOT_FOUND means a release was deleted or renamed — say so in your answer. INVALID_ROOTS_FILTER means a root was renamed or is unknown: you may retry without `roots` and say the delta covers the whole release. Heavy mode carries full `before`/`after` entity snapshots and changed section text; light mode (`summaryOnly: true`) returns the complete delta map with sizes. Probe light first and follow `truncationHint` when a response comes back truncated. Embeds are not expanded. Read-only.";
 
 export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
   specProject: z.string().describe('`id` of the declared spec project whose releases are compared.'),
@@ -272,7 +244,7 @@ export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
     ),
   toReleaseName: z
     .string()
-    .describe('Later release name of the spec project, or `"current"` for its live, not-yet-released state.'),
+    .describe('Later release name of the spec project. `"current"` is refused with VALIDATION.'),
   include: z
     .array(z.enum(['pages', 'entities']))
     .optional()
@@ -293,7 +265,7 @@ export const SPEC_PROJECT_RELEASE_DIFF_INPUT_SCHEMA = {
     .array(z.string())
     .optional()
     .describe(
-      "Page root ids to narrow the pages dimension. Pass the brief's `roots` only when non-empty; an empty array or an unknown root is INVALID_ROOTS_FILTER. Not together with `paths`.",
+      'Page root ids to narrow the pages dimension. Omit for the whole release; an empty array or an unknown root is INVALID_ROOTS_FILTER. Not together with `paths`.',
     ),
   paths: z
     .array(z.string())
@@ -329,18 +301,18 @@ export const SPEC_PROJECT_RELEASE_DIFF_ERROR_CODES = [
 
 // --- spec_project_release_show (2.1.118) -------------------------------------
 // M64 `ygpbjnpf`: mcp-tool `code-tools-spec-project-release-show`, spec-operation
-// `spec-project-release-show`, verbatim from the records.
+// `spec-project-release-show`, verbatim from the records. 2.1.121: the release
+// is required — no current-state branch any more.
 
 export const SPEC_PROJECT_RELEASE_SHOW_DESCRIPTION =
-  "Read the state of a declared spec project's pages and entities — at one of its releases, or in its current state when `releaseName` is omitted. Use it to check that the pages, sections and entities a brief points at exist, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). For a brief whose `to_release` is set, pass that release as `releaseName`; for a brief with `to_release: null`, omit `releaseName` — the answer is then the project's files on disk as its editor shows them, uncommitted edits included. An item absent from the state is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected` at a release, and `exists: false` in the current state. INDEX_STALE (only without `releaseName`) means the project's index is catching up: retry. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.";
+  "Read the state of a declared spec project's pages and entities at one of its releases. Release names come from `get_spec_project_scope`. Use it to check that pages, sections and entities exist at a release, and how large they are, without reading their content: pass `projection: \"presence\"` with `paths` (full page keys `<rootId>/<relPath>`) and/or `slugs` (bare slugs of the ONE type in `entityTypes`). An item absent from the release is a row `exists: false`, not an error. An entity whose stored payload the upgrade chain refuses has `exists: true` and `rejected`. RELEASE_NOT_FOUND means the release was deleted or renamed — say so in your answer. Without `projection` the rows are identification only. Follow `truncationHint` when a response comes back truncated. Read-only.";
 
 export const SPEC_PROJECT_RELEASE_SHOW_INPUT_SCHEMA = {
   specProject: z.string().describe("`id` of the declared spec project whose state is read."),
   releaseName: z
     .string()
-    .optional()
     .describe(
-      "Release name of the spec project. Omit to read its current state — the files on disk, uncommitted edits included. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND.",
+      'Release name of the spec project. The literals `current` / `initial` / `null` name states, not releases → RELEASE_NOT_FOUND.',
     ),
   include: z.array(z.enum(['pages', 'entities'])).optional().describe("Dimensions. Default ['pages','entities']. Empty array is refused."),
   entityTypes: z
@@ -351,13 +323,13 @@ export const SPEC_PROJECT_RELEASE_SHOW_INPUT_SCHEMA = {
     .array(z.string())
     .optional()
     .describe(
-      "Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused. A slug absent from the state yields a row `exists: false` with `projection: \"presence\"`.",
+      "Bare slugs of ONE type: requires exactly one element in `entityTypes`. Empty array or empty element is refused. A slug absent from the release yields a row `exists: false` with `projection: \"presence\"`.",
     ),
   paths: z
     .array(z.string())
     .optional()
     .describe(
-      "Full page keys `<rootId>/<relPath>`, one page file each. Requires 'pages' in `include`. Empty array, an element without a root prefix or a root that is not a page root is refused. A key absent from the state yields a row `exists: false` with `projection: \"presence\"`.",
+      "Full page keys `<rootId>/<relPath>`, one page file each. Requires 'pages' in `include`. Empty array, an element without a root prefix or a root that is not a page root is refused. A key absent from the release yields a row `exists: false` with `projection: \"presence\"`.",
     ),
   projection: z
     .enum(['presence'])
@@ -370,7 +342,7 @@ export const SPEC_PROJECT_RELEASE_SHOW_INPUT_SCHEMA = {
 };
 
 export const SPEC_PROJECT_RELEASE_SHOW_SUMMARY =
-  "Stan stron i encji zadeklarowanego projektu specyfikacji w wydaniu albo w stanie bieżącym.";
+  'Stan stron i encji zadeklarowanego projektu specyfikacji w jednym wydaniu.';
 
 export const SPEC_PROJECT_RELEASE_SHOW_ERROR_CODES = [
   'SPEC_PROJECT_NOT_DECLARED',
@@ -384,5 +356,4 @@ export const SPEC_PROJECT_RELEASE_SHOW_ERROR_CODES = [
   'RELEASE_CONTENT_UNAVAILABLE',
   'INVALID_PATHS_FILTER',
   'INVALID_SLUGS_FILTER',
-  'INDEX_STALE',
 ] as const;

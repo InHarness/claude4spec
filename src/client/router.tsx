@@ -32,7 +32,6 @@ import { PlansListPage } from './components/PlansListPage.js';
 import { ReleaseDetail } from './components/ReleaseDetail.js';
 import { BriefsList } from './components/BriefsList.js';
 import { BriefDetail } from './components/BriefDetail.js';
-import { SpecBriefsList } from './components/code-spec-projects/SpecBriefsList.js';
 import { WorkflowRunsList } from './components/workflow-runs/WorkflowRunsList.js';
 import { WorkflowRunPage } from './components/workflow-runs/WorkflowRunPage.js';
 import { PatchDetail } from './components/PatchDetail.js';
@@ -247,17 +246,6 @@ const briefDetailRoute = createRoute({
   component: BriefDetailRoute,
 });
 
-/**
- * 2.1.93 (M64 `t7xz36fk`, `spec-briefs-list`): the Spec briefs view — a
- * project route registered directly. M64 requires `code-root`, so a project
- * without it has no such screen.
- */
-const specBriefsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/spec-briefs',
-  component: SpecBriefsRoute,
-});
-
 const patchDetailRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/patches/$path',
@@ -309,7 +297,6 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   releaseDetailRoute,
   briefsIndexRoute,
   briefDetailRoute,
-  specBriefsRoute,
   patchDetailRoute,
   workflowRunsIndexRoute,
   workflowRunDetailRoute,
@@ -663,16 +650,6 @@ function BriefsIndexRoute() {
   return (
     <RoutePane>
       <BriefsList />
-    </RoutePane>
-  );
-}
-
-function SpecBriefsRoute() {
-  const { data: config } = useConfig();
-  if (!hasCodeRootCapability(config?.capabilities)) return <RouteNotFound />;
-  return (
-    <RoutePane>
-      <SpecBriefsList />
     </RoutePane>
   );
 }

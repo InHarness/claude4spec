@@ -56,7 +56,8 @@ export const SPEC_PROJECTS_READ_ERROR = 'Could not read the spec projects.';
  */
 const MARKERS: Record<Exclude<CodeSpecProjectStatus, 'ready'>, string> = {
   'not-in-workspace': 'Not in workspace',
-  'no-briefs': 'No briefs',
+  // 2.1.121 (M64 `5ckbmtvt`): `No releases` replaces `No briefs`.
+  'no-releases': 'No releases',
   building: 'Building',
   'needs-activation': 'Not opened yet',
   failed: 'Build failed',

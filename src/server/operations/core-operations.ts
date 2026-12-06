@@ -3446,11 +3446,12 @@ export function registerCoreOperations(): void {
  * catalog field changes.
  */
 function registerCodeSpecProjectsOperations(): void {
-  const UI_ONLY = 'zasila wyłącznie kartę ustawień i widok briefów projektu kodu';
+  // 2.1.121 (M64 `ygpbjnpf`): the list feeds the settings card and the brief window.
+  const UI_ONLY = 'zasila wyłącznie kartę ustawień i okno briefu projektu kodu';
   registerRow({
     name: 'list_code_spec_projects',
     summary:
-      "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i widoku briefów.",
+      "Zwraca projekty specyfikacji bieżącego projektu kodu i kandydatów z workspace'u, dla karty ustawień i okna briefu.",
     scope: 'project',
     mediation: 'direct',
     opClass: 'read',
@@ -3462,18 +3463,23 @@ function registerCodeSpecProjectsOperations(): void {
   });
 
   /**
-   * 2.1.95 (M64 `ygpbjnpf`) — the three reads of the code project's agent over
+   * 2.1.95 (M64 `ygpbjnpf`) — the reads of the code project's agent over
    * its declared specification projects: class `read` (they write nothing),
    * project scope, direct mediation, effect none, idempotent, `internal` direct
    * on the `code-tools` server; `cli`, `mcp` and `rest` are `n/a` with the
    * records' `powody`, verbatim. Owning core: `code-spec-projects/spec-project-reads.ts`.
+   *
+   * 2.1.121: three reads over RELEASED states — `get_spec_project_scope` (also
+   * `rest` direct: `GET /api/code-spec-projects/:specProject/scope`, for the
+   * brief window), `spec_project_release_diff` and `spec_project_release_show`.
+   * Removed: `list_spec_project_briefs` and `get_spec_project_brief`.
    */
   const agentRead = (
     name: string,
     summary: string,
     inputSchema: OperationDeclaration['inputSchema'],
     errorCodes: readonly string[],
-    reasons: { cli: string; mcp: string; rest: string },
+    reasons: { cli: string; mcp: string; rest: string | null },
   ) =>
     registerRow({
       name,
@@ -3485,30 +3491,29 @@ function registerCodeSpecProjectsOperations(): void {
       errorCodes: [...errorCodes],
       sideEffects: ['none'],
       idempotent: true,
-      channels: { internal: direct(), cli: na(reasons.cli), mcp: na(reasons.mcp), rest: na(reasons.rest) },
+      channels: {
+        internal: direct(),
+        cli: na(reasons.cli),
+        mcp: na(reasons.mcp),
+        rest: reasons.rest === null ? direct() : na(reasons.rest),
+      },
       renderings: { internal: [`${CODE.CODE_TOOLS_SERVER}.${name}`] },
     });
-  const LIST_ELSEWHERE =
-    'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta listę briefów w projekcie specyfikacji operacją list_briefs';
+  /**
+   * 2.1.121 (M64 `ygpbjnpf`, spec-operation `get-spec-project-scope`) — the
+   * releases and page roots of a declared spec project, for the brief window
+   * (`rest`) and the code project's agent (`internal`). The `n/a` reasons are
+   * the record's `powody`, verbatim (its `<inline_mention>` of `release-list`
+   * read as the canonical name).
+   */
+  const SCOPE_ELSEWHERE =
+    "odczyt dla okna briefu i tury agenta projektu kodu; wołający spoza nich czyta release'y w projekcie specyfikacji operacją release_list";
   agentRead(
-    'list_spec_project_briefs',
-    CODE.LIST_SPEC_PROJECT_BRIEFS_SUMMARY,
-    CODE.LIST_SPEC_PROJECT_BRIEFS_INPUT_SCHEMA,
-    CODE.LIST_SPEC_PROJECT_BRIEFS_ERROR_CODES,
-    {
-      cli: LIST_ELSEWHERE,
-      mcp: 'operacja jest odczytem z tury agenta projektu kodu, a zewnętrzny serwer MCP nie niesie listy briefów także w projekcie specyfikacji (list_briefs)',
-      rest: LIST_ELSEWHERE,
-    },
-  );
-  const BRIEF_ELSEWHERE =
-    'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta brief w projekcie specyfikacji operacją get_brief';
-  agentRead(
-    'get_spec_project_brief',
-    CODE.GET_SPEC_PROJECT_BRIEF_SUMMARY,
-    CODE.GET_SPEC_PROJECT_BRIEF_INPUT_SCHEMA,
-    CODE.GET_SPEC_PROJECT_BRIEF_ERROR_CODES,
-    { cli: BRIEF_ELSEWHERE, mcp: BRIEF_ELSEWHERE, rest: BRIEF_ELSEWHERE },
+    'get_spec_project_scope',
+    CODE.GET_SPEC_PROJECT_SCOPE_SUMMARY,
+    CODE.GET_SPEC_PROJECT_SCOPE_INPUT_SCHEMA,
+    CODE.GET_SPEC_PROJECT_SCOPE_ERROR_CODES,
+    { cli: SCOPE_ELSEWHERE, mcp: SCOPE_ELSEWHERE, rest: null },
   );
   const DIFF_ELSEWHERE =
     'operacja jest odczytem z tury agenta projektu kodu; wołający spoza tej tury czyta deltę w projekcie specyfikacji operacją release_diff';
@@ -3521,9 +3526,9 @@ function registerCodeSpecProjectsOperations(): void {
   );
   /**
    * 2.1.118 (M64 `ygpbjnpf`, spec-operation `spec-project-release-show`) — the
-   * fourth agent read: `release_show` in the spec project's context, or its
-   * current state through its M39 read core without a release. Same row shape
-   * as the other three; the `n/a` reasons are the record's `powody`, verbatim
+   * agent read of the state: `release_show` in the spec project's context;
+   * 2.1.121: the release is required (no current-state branch). Same row shape
+   * as the other reads; the `n/a` reasons are the record's `powody`, verbatim
    * (its `<inline_mention>` of `release-show` read as the canonical name).
    */
   const SHOW_ELSEWHERE =

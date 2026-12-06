@@ -2,8 +2,9 @@
  * 2.1.99 — M22 «Projekt źródłowy specyfikacji» (`r1fh1q44`, `s5l2ulpz`,
  * `xu6wkpw8`, read table `8tvwx2ry`): the skills render for the SOURCE project
  * of the specification — the current project, or in a code project the first
- * assigned specification whose M64 status is neither `not-in-workspace` nor
- * `no-briefs` — never for the requesting project.
+ * assigned specification whose M64 status is not `not-in-workspace` and whose
+ * type has `briefs` (2.1.121: M64's `no-briefs` status is gone) — never for
+ * the requesting project.
  *
  * Proven against real temporary project directories and a real workspace
  * registry (the resolver and the router as the project context wires them),
@@ -190,7 +191,7 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
     expect(body.skills.map((s) => s.slug)).toEqual(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']);
     const files = readZip((await fetchZip(app(), '/bundle')).body as Buffer);
     expect(files.get('c4s-spec-reader/SKILL.md')).toContain(`--project '${shop}'`);
-    // A `no-briefs` entry (a `skill` project) is skipped the same way.
+    // An entry whose type has no `briefs` (a `skill` project) is skipped the same way.
     const skill = addProject('Some Skill', 'skill');
     assign([skill, shop]);
     expect(((await request(app()).get('/')).body as ExternalSkillsListResponse).sourceProject?.id).toBe(shop);

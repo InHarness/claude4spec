@@ -1,13 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import express, { Router } from 'express';
 import request from 'supertest';
-import { ProjectContextCache, FAILED_BUILD_WINDOW_MS } from '../workspace/context-cache.js';
+import { ProjectContextCache, FAILED_BUILD_WINDOW_MS, type ProjectBuildState } from '../workspace/context-cache.js';
 import type { BackgroundBuildResult } from '../workspace/bootstrap.js';
 import type { ProjectContext } from '../workspace/project-context.js';
 import type { ProjectRecord } from '../workspace/types.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { codeSpecProjectsRouter } from './code-spec-projects.js';
-import { CODE_SPEC_PROJECT_STATUSES, type CodeSpecProjectsResponse } from '../../shared/code-spec-projects.js';
+import {
+  CODE_SPEC_PROJECT_STATUSES,
+  type CodeSpecProjectsResponse,
+  type SpecProjectScopeResponse,
+} from '../../shared/code-spec-projects.js';
+import type { SpecProjectReadSource, SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import type { ReleaseService } from '../services/release.js';
 
 /**
  * 2.1.93 — M64 Code Spec Projects: `GET /api/code-spec-projects` (endpoint
@@ -53,7 +59,14 @@ afterEach(async () => {
 });
 
 /** The cache, the code project's route over it, and the handles the tests drive. */
-function rig(opts: { composition: ProjectRecord[]; specProjects: string[]; current?: string; names?: Record<string, string> }) {
+function rig(opts: {
+  composition: ProjectRecord[];
+  specProjects: string[];
+  current?: string;
+  names?: Record<string, string>;
+  /** 2.1.121: the number of releases of a ready project (default 1). */
+  releases?: Record<string, number>;
+}) {
   let now = 0;
   const started: string[] = [];
   const activated: string[] = [];
@@ -92,6 +105,8 @@ function rig(opts: { composition: ProjectRecord[]; specProjects: string[]; curre
       states: () => cache.readStates(),
       // As the server wires it: the name of a READY project only, never waited for.
       readyName: (id) => (cache.getLive(id) ? (names[id] ?? null) : null),
+      // 2.1.121 (M64 `nom564wa`): the number of releases of a READY project, from its context.
+      readyReleaseCount: (id) => (cache.getLive(id) ? (opts.releases?.[id] ?? 1) : null),
       capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
     }),
   );
@@ -224,27 +239,51 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     expect(r.config.specProjects).toEqual(['removed', 'a']);
   });
 
-  it('[ac:m64-edge-no-briefs] an entry of a project whose type lacks the `briefs` capability has status `no-briefs` — whatever its build state', async () => {
+  it('[ac:m64-edge-no-releases-without-pages] an entry of a READY project whose type lacks the `pages` capability has status `no-releases`; before it is ready, its build state', async () => {
     const r = rig({
-      composition: [record('cb', 'codebase'), record('sk', 'skill'), record('ws', 'writing-style'), record('sp', 'spec')],
-      specProjects: ['cb', 'sk', 'ws', 'sp'],
+      composition: [record('cb', 'codebase'), record('cb2', 'codebase'), record('sk', 'skill')],
+      specProjects: ['cb', 'cb2', 'sk'],
       names: { cb: 'CB', sk: 'SK' },
     });
-    r.cache.start([record('cb', 'codebase'), record('sk', 'skill')]);
+    r.cache.start([record('cb', 'codebase'), record('cb2', 'codebase'), record('sk', 'skill')]);
     await flush();
-    await r.finish('cb'); // ready — and still `no-briefs`
+    await r.finish('cb');
+    await r.finish('cb2');
+    await r.finish('sk');
     const data = await r.list();
     expect(data.projects.map((p) => [p.id, p.status])).toEqual([
-      ['cb', 'no-briefs'],
-      ['sk', 'no-briefs'],
-      ['ws', 'no-briefs'],
-      ['sp', 'building'],
+      ['cb', 'no-releases'],
+      ['cb2', 'no-releases'],
+      // A `skill` project has `pages`: with a release it is `ready`.
+      ['sk', 'ready'],
     ]);
     expect(data.projects[0]!.projectType).toBe('codebase');
-    expect(data.projects[0]!.name).toBeNull();
+    // A built project: its name is known.
+    expect(data.projects[0]!.name).toBe('CB');
+    // The build states come first: a codebase project still building is `building`.
+    const q = rig({ composition: [record('cb', 'codebase')], specProjects: ['cb'] });
+    expect((await q.list()).projects.map((p) => p.status)).toEqual(['building']);
   });
 
-  it('[ac:m64-candidates-only-briefs] candidates are only projects whose type has `briefs` — outside the list, without the current one, in composition order', async () => {
+  it('[ac:m64-edge-no-releases-empty] an entry of a READY project without any release has status `no-releases`', async () => {
+    const r = rig({
+      composition: [record('empty'), record('one')],
+      specProjects: ['empty', 'one'],
+      names: { empty: 'Empty', one: 'One' },
+      releases: { empty: 0, one: 1 },
+    });
+    r.cache.start([record('empty'), record('one')]);
+    await flush();
+    await r.finish('empty');
+    await r.finish('one');
+    const data = await r.list();
+    expect(data.projects.map((p) => [p.id, p.status, p.name])).toEqual([
+      ['empty', 'no-releases', 'Empty'],
+      ['one', 'ready', 'One'],
+    ]);
+  });
+
+  it('[ac:m64-candidates-only-pages] candidates are only projects whose type has `pages` — outside the list, without the current one, in composition order', async () => {
     const r = rig({
       composition: [
         record('code', 'codebase'),
@@ -260,10 +299,11 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
       current: 'code',
     });
     const data = await r.list();
-    expect(data.candidates.map((c) => c.id)).toEqual(['s2', 's1']);
+    expect(data.candidates.map((c) => c.id)).toEqual(['s2', 'sk', 'ws', 's1']);
     const types = hostProjectTypeRegistry();
-    for (const c of data.candidates) expect(types.capabilitiesOfCopy(c.projectType)?.has('briefs'), c.id).toBe(true);
-    expect(data.candidates.map((c) => c.projectType)).toEqual(['spec', 'spec']);
+    for (const c of data.candidates) expect(types.capabilitiesOfCopy(c.projectType)?.has('pages'), c.id).toBe(true);
+    // Neither the codebase project nor an unknown type is a candidate.
+    expect(data.candidates.some((c) => c.id === 'cb' || c.id === 'unknown')).toBe(false);
   });
 
   it('[ac:m64-read-no-activation] reading the list does not activate a project in the state «needs activation»: it stays there, no activation build runs, no context is made', async () => {
@@ -324,6 +364,102 @@ describe('M64 — GET /api/code-spec-projects (2.1.93)', () => {
     expect(r.activated).toEqual([]);
     for (const spy of [r.spies.get, r.spies.invalidate, r.spies.enqueue]) expect(spy).not.toHaveBeenCalled();
     expect(r.spies.readStates).toHaveBeenCalled();
+  });
+});
+
+/**
+ * 2.1.121 — `GET /api/code-spec-projects/:specProject/scope` (endpoint
+ * `get-api-code-spec-projects-scope`), the `rest` rendering of
+ * `get_spec_project_scope`, over hand-built reads deps: one ready spec project
+ * with two releases and two page roots, one in «needs activation».
+ */
+describe('M64 — GET /api/code-spec-projects/:specProject/scope (2.1.121)', () => {
+  const rel = (id: number, name: string) => ({ id, name, description: `Release ${name}`, createdBy: 'user', createdAt: `2026-12-0${id}T00:00:00.000Z` });
+  function scopeApp() {
+    const types = hostProjectTypeRegistry();
+    const releaseService = {
+      listReleases: () => [rel(2, 'v2'), rel(1, 'v1')],
+      resolveReleaseId: (name: string) => {
+        if (name !== 'v1' && name !== 'v2') throw Object.assign(new Error(`release '${name}' not found`), { code: 'RELEASE_NOT_FOUND' });
+        return name;
+      },
+      readReleaseDiff: async () => ({
+        raw: { from: { id: 1, name: 'v1' }, to: { id: 2, name: 'v2' }, entities: [], pages: [] },
+        fromSnap: null,
+        toSnap: { release: rel(2, 'v2'), serializer_versions: {}, entities: [], pages: [] },
+      }),
+    } as unknown as ReleaseService;
+    const source = { release: { releaseService, roots: () => [{ id: 'pages' }] } } as SpecProjectReadSource;
+    const states = new Map<string, ProjectBuildState>([
+      ['spec', 'ready'],
+      ['sleepy', 'needs-activation'],
+    ]);
+    const deps: SpecProjectReadsDeps = {
+      currentProjectId: 'code',
+      readSpecProjects: () => ['spec', 'sleepy'],
+      workspaceProjects: () => [{ id: 'code', projectType: 'codebase' }, { id: 'spec' }, { id: 'sleepy' }],
+      states: () => states,
+      readyName: (id) => (id === 'spec' ? 'Spec' : null),
+      readyReleaseCount: (id) => (id === 'spec' ? 2 : null),
+      capabilitiesOfCopy: (copy) => types.capabilitiesOfCopy(copy),
+      withReleasedSource: async <T,>(id: string, call: (s: SpecProjectReadSource, signal: AbortSignal) => Promise<T>) =>
+        id === 'spec' ? { state: 'ready' as const, value: await call(source, new AbortController().signal) } : { state: null },
+    };
+    return express().use(
+      '/api/code-spec-projects',
+      codeSpecProjectsRouter({
+        currentProjectId: 'code',
+        readSpecProjects: deps.readSpecProjects,
+        workspaceProjects: deps.workspaceProjects,
+        states: deps.states,
+        readyName: deps.readyName,
+        capabilitiesOfCopy: deps.capabilitiesOfCopy,
+        specProjects: deps,
+      }),
+    );
+  }
+
+  it('[entity:get-api-code-spec-projects-scope] [entity:spec-project-scope-response] GET answers 200 with `{ data }` holding the releases newest first, the window, and the page roots', async () => {
+    const res = await request(scopeApp()).get('/api/code-spec-projects/spec/scope');
+    expect(res.status).toBe(200);
+    const data = (res.body as { data: SpecProjectScopeResponse }).data;
+    expect(data).toEqual({
+      releases: [
+        { name: 'v2', description: 'Release v2', createdAt: '2026-12-02T00:00:00.000Z' },
+        { name: 'v1', description: 'Release v1', createdAt: '2026-12-01T00:00:00.000Z' },
+      ],
+      total: 2,
+      hasMore: false,
+      roots: [{ rootId: 'pages' }],
+    });
+    const windowed = await request(scopeApp()).get('/api/code-spec-projects/spec/scope?from=v1&to=v2&limit=1');
+    expect(windowed.status).toBe(200);
+    const w = (windowed.body as { data: SpecProjectScopeResponse }).data;
+    expect(w.releases.map((r) => r.name)).toEqual(['v2']);
+    expect(w.hasMore).toBe(true);
+    expect(w.roots).toEqual([{ rootId: 'pages', changedPages: 0 }]);
+    expect(w.changedEntities).toBe(0);
+    // `from=null` names the empty state.
+    expect((await request(scopeApp()).get('/api/code-spec-projects/spec/scope?from=null&to=v1')).status).toBe(200);
+  });
+
+  it('[entity:get-api-code-spec-projects-scope] refusals in the layer\'s envelope: not declared 404, unavailable 409 with the status, half window and `current` 400', async () => {
+    const app = scopeApp();
+    const notDeclared = await request(app).get('/api/code-spec-projects/other/scope');
+    expect(notDeclared.status).toBe(404);
+    expect(notDeclared.body.error.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+    const unavailable = await request(app).get('/api/code-spec-projects/sleepy/scope');
+    expect(unavailable.status).toBe(409);
+    expect(unavailable.body.error.code).toBe('SPEC_PROJECT_UNAVAILABLE');
+    expect(unavailable.body.error.status).toBe('needs-activation');
+    for (const q of ['from=v1', 'to=v2', 'from=v1&to=current', 'limit=abc']) {
+      const bad = await request(app).get(`/api/code-spec-projects/spec/scope?${q}`);
+      expect(bad.status, q).toBe(400);
+      expect(bad.body.error.code, q).toBe('VALIDATION');
+    }
+    const negative = await request(app).get('/api/code-spec-projects/spec/scope?offset=-1');
+    expect(negative.status).toBe(400);
+    expect(negative.body.error.code).toBe('INVALID_PAGINATION');
   });
 });
 

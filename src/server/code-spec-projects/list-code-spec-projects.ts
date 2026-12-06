@@ -16,19 +16,24 @@
  * Exactly one status, the first whose condition holds, checked in this order:
  *
  *  1. `not-in-workspace` — the id is not in the workspace's composition;
- *  2. `no-briefs`        — the type from the copy in the project record lacks `briefs`;
- *  3. `building`         — the project is in the queue or being built;
- *  4. `needs-activation` — the background build ended in «needs activation»;
- *  5. `failed`           — the build ended with an error (an unknown type or a
+ *  2. `building`         — the project is in the queue or being built;
+ *  3. `needs-activation` — the background build ended in «needs activation»;
+ *  4. `failed`           — the build ended with an error (an unknown type or a
  *                          type mismatch included);
- *  6. `ready`            — the project is ready and has `briefs`.
+ *  5. `no-releases`      — the project is ready, and the type from the copy in
+ *                          the project record lacks `pages` or the project has
+ *                          no release: no brief window can be built from it;
+ *  6. `ready`            — the project is ready, has `pages` and at least one release.
+ *
+ * 2.1.121 (M64 `d6q5w2hz`): `no-releases` replaces `no-briefs` and is checked
+ * after the build states; the candidates are the projects whose type has
+ * `pages` (no longer `briefs`).
  *
  * ASSUMPTION:dev-9301 — a copy naming a type the current version does not know
- * has no known capability set, so condition 2 cannot hold for it: such an entry
- * falls through to its build state (`failed`, the unknown type being a build
- * error, or `building` while it is queued). A project of the composition the
- * cache has no state for yet (registered, not yet queued) is `building`: the
- * registration queues it.
+ * has no known capability set: such an entry falls through to its build state
+ * (`failed`, the unknown type being a build error, or `building` while it is
+ * queued). A project of the composition the cache has no state for yet
+ * (registered, not yet queued) is `building`: the registration queues it.
  *
  * ## A read without effects (M64 `nom564wa`)
  *
@@ -36,8 +41,9 @@
  * build state comes from the read of the workspace's project states (2.1.95:
  * `readStates` — the queue order untouched, except that a project in the error
  * state past its failed-build window goes to the END of the queue, so its build
- * is retried without activation), the name only from the
- * context of a READY project, without waiting; the capability set from the type
+ * is retried without activation), the name and the number of releases (for
+ * `no-releases`, 2.1.121) only from the context of a READY project, without
+ * waiting; the capability set from the type
  * registry for the type from the copy in the record (M57 `y7od19e7`), without
  * opening the project. The answer waits for no build.
  *
@@ -58,7 +64,7 @@ import type {
 } from '../../shared/code-spec-projects.js';
 import type { ProjectBuildState } from '../workspace/context-cache.js';
 import type { ProjectCapabilities } from '../project-types/capabilities.js';
-import { BRIEFS } from '../project-types/resolve.js';
+import { PAGES } from '../project-types/resolve.js';
 import { DEFAULT_PROJECT_TYPE } from '../config.js';
 
 /** The composition's view of one project, as the workspace record holds it. */
@@ -79,6 +85,13 @@ export interface ListCodeSpecProjectsInput {
   states: ReadonlyMap<string, ProjectBuildState>;
   /** The name from the context of a ready project, without waiting; `null` otherwise. */
   readyName: (projectId: string) => string | null;
+  /**
+   * 2.1.121 (M64 `nom564wa`): the number of releases from the context of a
+   * ready project, without waiting and without a request to it; `null` when
+   * not known (not ready, or a context without releases). `null` for a ready
+   * project reads as no release. Absent ⇒ not known for any project.
+   */
+  readyReleaseCount?: (projectId: string) => number | null;
   /** M57: the capability set of the type a record copy names; `null` for an unknown type. */
   capabilitiesOfCopy: (copyType: string | undefined) => ProjectCapabilities | null;
 }
@@ -89,14 +102,17 @@ function statusOf(
   input: ListCodeSpecProjectsInput,
 ): CodeSpecProjectStatus {
   if (!project) return 'not-in-workspace';
-  const caps = input.capabilitiesOfCopy(project.projectType);
-  if (caps && !caps.has(BRIEFS)) return 'no-briefs';
   const state = input.states.get(project.id);
   if (state === undefined || state === 'queued' || state === 'building') return 'building';
   if (state === 'needs-activation') return 'needs-activation';
   if (state === 'failed') return 'failed';
-  // `ready` — and, an unknown type never building to ready, it has `briefs`.
-  return caps ? 'ready' : 'failed';
+  const caps = input.capabilitiesOfCopy(project.projectType);
+  // An unknown type never builds to ready.
+  if (!caps) return 'failed';
+  if (!caps.has(PAGES)) return 'no-releases';
+  const releases = input.readyReleaseCount?.(project.id) ?? null;
+  if (releases === null || releases < 1) return 'no-releases';
+  return 'ready';
 }
 
 export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpecProjectsResponse {
@@ -110,7 +126,8 @@ export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpec
     const status = statusOf(project, input);
     projects.push({
       id,
-      name: status === 'ready' ? input.readyName(id) : null,
+      // A `no-releases` entry is a built project too: its name is known (2.1.121).
+      name: status === 'ready' || status === 'no-releases' ? input.readyName(id) : null,
       projectType: project ? (project.projectType ?? DEFAULT_PROJECT_TYPE) : null,
       status,
     });
@@ -120,7 +137,7 @@ export function listCodeSpecProjects(input: ListCodeSpecProjectsInput): CodeSpec
   for (const project of input.workspaceProjects) {
     if (project.id === input.currentProjectId || seen.has(project.id)) continue;
     const caps = input.capabilitiesOfCopy(project.projectType);
-    if (!caps?.has(BRIEFS)) continue;
+    if (!caps?.has(PAGES)) continue;
     candidates.push({
       id: project.id,
       name: input.states.get(project.id) === 'ready' ? input.readyName(project.id) : null,

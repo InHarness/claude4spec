@@ -1,8 +1,8 @@
 /**
  * 2.1.115 — M65 (Brief Implementation): the port of `./brief-spec.ts` over the
  * code project's declared spec projects (M64) — the brief read by
- * `get_spec_project_brief`, the plan validator's reads by
- * `spec_project_release_show` in its presence projection at the brief's
+ * `readSpecProjectBrief`, the plan validator's reads by
+ * `specProjectStateShow` in its presence projection at the brief's
  * `toRelease` (2.1.118; the current state without one), and the two writes
  * over the spec project's own operations (`m65-requires-m21`,
  * `m65-requires-m23`). Built by the Codebase project's context, which
@@ -13,8 +13,8 @@
  */
 import { DomainError } from '../services/tags.js';
 import {
-  getSpecProjectBrief,
-  specProjectReleaseShow,
+  readSpecProjectBrief,
+  specProjectStateShow,
   specProjectWrite,
   SpecProjectReadError,
   type SpecProjectReadsDeps,
@@ -66,7 +66,7 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
   return {
     page: async (key) => {
       try {
-        const shown = (await specProjectReleaseShow(deps, {
+        const shown = (await specProjectStateShow(deps, {
           specProject: ref.projectId,
           ...at,
           include: ['pages'],
@@ -92,7 +92,7 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
         // The response budget may cut the window short: continue from where it stopped.
         let offset = 0;
         for (let w = 0; w < MAX_WINDOWS; w++) {
-          const shown = (await specProjectReleaseShow(deps, {
+          const shown = (await specProjectStateShow(deps, {
             specProject: ref.projectId,
             ...at,
             include: ['entities'],
@@ -120,7 +120,7 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
 export function briefImplementationSpec(deps: SpecProjectReadsDeps): BriefImplementationSpec {
   return {
     readBrief: async (ref) => {
-      const brief = await getSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
+      const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
       return {
         fromRelease: brief.frontmatter.from_release ?? null,
         toRelease: brief.frontmatter.to_release ?? null,

@@ -16,7 +16,6 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
-  ScrollText,
   Search,
   Settings as SettingsIcon,
   StickyNote,
@@ -967,7 +966,7 @@ function PageRow({
 
 /**
  * OTHERS (M50 `8h2a734u`) — a closed list of 7 items in a fixed order: Plans →
- * Releases → TODOs → Tags → Links → Briefs → Spec briefs. An item is active when
+ * Releases → TODOs → Tags → Links → Briefs. An item is active when
  * the route is its own (or below it).
  */
 const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string; requires?: readonly string[] }> = [
@@ -981,11 +980,9 @@ const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string;
   { to: '/links', icon: Link2, label: 'Links', requires: ['pages'] },
   // 2.1.77 (M21 `dcagtfpe`): "Briefs" in OTHERS exists only with the capability `briefs`.
   { to: '/briefs', icon: FileText, label: 'Briefs', requires: ['briefs'] },
-  // 2.1.93 (M50 `0p15a2js`, M64 `t7xz36fk`): "Spec briefs" — the last item,
-  // leading to the Spec briefs view (`spec-briefs-list`, route /spec-briefs);
-  // only with the capability `code-root`. In a Codebase project (capabilities
-  // `['code-root']`) it is the only item of OTHERS.
-  { to: '/spec-briefs', icon: ScrollText, label: 'Spec briefs', requires: ['code-root'] },
+  // 2.1.121 (M64): the "Spec briefs" item is gone together with the view
+  // `spec-briefs-list` and its route /spec-briefs; a Codebase project
+  // (capabilities `['code-root']`) has no OTHERS item, hence no OTHERS link.
 ];
 
 /**

@@ -1,48 +1,64 @@
 /**
- * 2.1.95 — M64 Code Spec Projects: the owning core of the three reads of the
- * code project's agent over its declared specification projects (spec-operation
- * `list-spec-project-briefs`, `get-spec-project-brief`, `spec-project-release-diff`,
- * M64 `ygpbjnpf`). Class `read`, channel `internal` (the `code-tools` server,
+ * 2.1.95 — M64 Code Spec Projects: the owning core of the reads of the code
+ * project's agent over its declared specification projects (M64 `ygpbjnpf`).
+ * Class `read`, channel `internal` (the `code-tools` server,
  * `mcp/code-tools.ts`), effect none: none of them writes, activates or builds
- * anything, and none expands an embed. 2.1.118 adds the fourth agent read,
- * `spec-project-release-show` (the state of the spec project's pages and
- * entities at a release, or its current state), through the same gate.
+ * anything, and none expands an embed.
+ *
+ * 2.1.121 (M64 `ygpbjnpf`): three agent reads, over RELEASED states only —
+ * `get-spec-project-scope` (the releases and page roots of a spec project, also
+ * rendered in `rest` for the brief window), `spec-project-release-diff`
+ * (`toReleaseName: "current"` is `VALIDATION`) and `spec-project-release-show`
+ * (the release is required, `VALIDATION` without it). Removed: the agent reads
+ * of the spec project's briefs (`list_spec_project_briefs`,
+ * `get_spec_project_brief`) — the module reads no briefs.
  *
  * ## Declared (all three)
  *
  * `specProject` must be on `code.specProjects` after deduplication and without
  * the current project's id — the list of `listCodeSpecProjects`, in file order
- * — otherwise `SPEC_PROJECT_NOT_DECLARED` with the declared ids. The list has
- * no other refusal: every other state comes back as a group with its status.
+ * — otherwise `SPEC_PROJECT_NOT_DECLARED` with the declared ids.
  *
- * ## The order of the further checks (`get_spec_project_brief`, `spec_project_release_diff`)
+ * ## The order of the further checks
  *
  *  1. the project is in the workspace, else `SPEC_PROJECT_UNAVAILABLE` (`not-in-workspace`);
- *  2. its status is `ready`, else `SPEC_PROJECT_UNAVAILABLE` with the status —
- *     without waiting and without activation.
+ *  2. its status is `ready`, else `SPEC_PROJECT_UNAVAILABLE` with the status
+ *     (`building`, `needs-activation`, `failed`, `no-releases`) — without
+ *     waiting and without activation.
  *
- * 2.1.116: a declared spec project needs no confirmation on the machine — the
- * reads check only its membership in the workspace and its status (the
- * `SPEC_PROJECT_NOT_CONFIRMED` refusal is gone with the confirmations).
- *
- * A context released during the call ends both with `SPEC_PROJECT_UNAVAILABLE`.
+ * A context released during the call ends every read with `SPEC_PROJECT_UNAVAILABLE`.
  *
  * ## No effects (M64 `nom564wa`)
  *
  * The statuses come from the read of the workspace's project states (the same
- * read as the list of specification projects); the content of a brief and of
- * the delta from the release of the spec project's context for this one call
- * (M31 `bblc0pf2`), which neither waits, nor builds, nor activates, nor moves
- * the queue. Every source is read at every call.
+ * read as the list of specification projects); the release list, the roots,
+ * the delta and the state at a release from the release of the spec project's
+ * context for this one call (M31 `bblc0pf2`), which neither waits, nor builds,
+ * nor activates, nor moves the queue. Every source is read at every call.
+ *
+ * ## The brief implementation loop (M65) — internal, not an operation
+ *
+ * The loop of a Codebase project still reads a brief of the spec project and
+ * that project's current state for a brief without `to_release`
+ * ({@link readSpecProjectBrief}, {@link specProjectStateShow}); neither is a
+ * tool or an operation of this module any more. They go with the loop's move
+ * to briefs in the code project.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { CodeSpecProjectRow, CodeSpecProjectStatus } from '../../shared/code-spec-projects.js';
-import type { Brief } from '../../shared/entities.js';
-import type { BriefListItem, BriefService } from '../services/brief.js';
+import type {
+  CodeSpecProjectRow,
+  CodeSpecProjectStatus,
+  SpecProjectScopeResponse,
+  SpecProjectScopeRoot,
+} from '../../shared/code-spec-projects.js';
+import { CURRENT_RELEASE_NAME, type Brief } from '../../shared/entities.js';
+import type { BriefService } from '../services/brief.js';
 import {
   releaseDiffOperation,
+  releaseListOperation,
   releaseShowOperation,
+  resolveDiffRange,
   validateReleaseShowParams,
   type ReleaseDiffParams,
   type ReleaseOperationDeps,
@@ -68,7 +84,7 @@ import type { DiscoveryCore } from '../discovery/types.js';
 import { isDiscoveryError } from '../discovery/errors.js';
 import { listEntitiesAll } from '../discovery/index.js';
 import { PageSource } from '../discovery/page-source.js';
-import { DEFAULT_LIMITS, MAX_LIMIT, paginate } from '../discovery/pagination.js';
+import { MAX_LIMIT } from '../discovery/pagination.js';
 import { mapBounded } from '../services/git.js';
 import { DELTA_READ_CONCURRENCY } from '../services/git-two-state-delta.js';
 import { PROJECTION_IDS, type ProjectionStatusRegistry } from '../services/projection-status.js';
@@ -77,16 +93,23 @@ import { DomainError } from '../services/tags.js';
 import { ProjectContextReleasedError, type ProjectBuildState, type ReleasedCall } from '../workspace/context-cache.js';
 import { listCodeSpecProjects, type ListCodeSpecProjectsInput } from './list-code-spec-projects.js';
 
-/** What the reads take from a spec project's released context: its briefs, its releases and its current state. */
+/**
+ * What the reads take from a spec project's released context: its releases and
+ * page roots; for the M65 loop only, its briefs and its current state.
+ */
 export interface SpecProjectReadSource {
-  briefs: Pick<BriefService, 'getBrief' | 'listBriefs' | 'rootDir'>;
   release: ReleaseOperationDeps;
   /**
-   * 2.1.118 (M64 `ygpbjnpf`, `m64-requires-m39`) — the spec project's current
-   * state, read by its M39 read core: what `spec_project_release_show` answers
-   * without a release.
+   * The M65 loop's brief read (not an operation of this module since 2.1.121).
+   * Absent in a project whose type has no `briefs`.
    */
-  current: SpecProjectCurrentSource;
+  briefs?: Pick<BriefService, 'getBrief' | 'rootDir'>;
+  /**
+   * 2.1.118 (`m64-requires-m39`) — the spec project's current state, read by
+   * its M39 read core. 2.1.121: no agent read reaches it any more; only the
+   * M65 loop's plan validator for a brief without `to_release`.
+   */
+  current?: SpecProjectCurrentSource;
   /**
    * 2.1.103 (M65 `q1eqh2kp`, `g6kq8zug`) — the two writes the brief
    * implementation loop of a Codebase project calls in the brief's project:
@@ -138,6 +161,8 @@ export interface SpecProjectReadsDeps {
   states: () => ReadonlyMap<string, ProjectBuildState>;
   /** The name from the context of a READY project, without waiting; `null` otherwise. */
   readyName: (projectId: string) => string | null;
+  /** 2.1.121: the number of releases from the context of a READY project, without waiting (status `no-releases`). */
+  readyReleaseCount?: ListCodeSpecProjectsInput['readyReleaseCount'];
   capabilitiesOfCopy: ListCodeSpecProjectsInput['capabilitiesOfCopy'];
   /**
    * M31 `bblc0pf2`: the spec project's context for this one call — the READY
@@ -163,8 +188,7 @@ export class SpecProjectReadError extends DomainError {
   }
 }
 
-export const LIST_SPEC_PROJECT_BRIEFS = 'list_spec_project_briefs';
-export const GET_SPEC_PROJECT_BRIEF = 'get_spec_project_brief';
+export const GET_SPEC_PROJECT_SCOPE = 'get_spec_project_scope';
 export const SPEC_PROJECT_RELEASE_DIFF = 'spec_project_release_diff';
 export const SPEC_PROJECT_RELEASE_SHOW = 'spec_project_release_show';
 
@@ -178,6 +202,7 @@ function declaredRows(deps: SpecProjectReadsDeps): CodeSpecProjectRow[] {
     workspaceProjects: deps.workspaceProjects(),
     states: deps.states(),
     readyName: deps.readyName,
+    ...(deps.readyReleaseCount ? { readyReleaseCount: deps.readyReleaseCount } : {}),
     capabilitiesOfCopy: deps.capabilitiesOfCopy,
   }).projects;
 }
@@ -196,7 +221,7 @@ function notDeclared(specProject: string, rows: readonly CodeSpecProjectRow[]): 
 
 const UNAVAILABLE_HINT: Record<CodeSpecProjectStatus, string> = {
   'not-in-workspace': 'it is not a project of this workspace (any more); its entry stays in code.specProjects',
-  'no-briefs': 'its project type has no briefs',
+  'no-releases': 'the spec project has no release yet, or it is not a specification project (its type has no pages)',
   building: 'it is queued or being built — try again later; this read does not wait for it',
   // 2.1.116 (M64 `ygpbjnpf`, `nom564wa`): two paths activate a spec project —
   // a person opening it, or the workspace readiness (M31 `m06sqld7`).
@@ -251,145 +276,100 @@ async function overReleased<T>(
   return out.value;
 }
 
-// --- list_spec_project_briefs --------------------------------------------------------
+// --- get_spec_project_scope (2.1.121) -----------------------------------------------
 
-export interface ListSpecProjectBriefsArgs {
-  specProject?: string;
-  implemented?: boolean;
+export interface GetSpecProjectScopeArgs {
+  specProject: string;
+  /** Earlier release of the window; `null` = the empty state. Together with `to` or not at all. */
+  from?: string | null;
+  /** Later release of the window. Together with `from` or not at all. */
+  to?: string;
   limit?: number;
   offset?: number;
 }
 
-/** A brief row of the group: the row of `list_briefs` in the spec project, without the brief's content. */
-export interface SpecProjectBriefRow {
-  path: string;
-  title: string | null;
-  fromRelease: string | null;
-  toRelease: string | null;
-  implemented: boolean;
-  generatedAt: string | null;
-}
-
-/** One group: `name`, `briefs`, `total` and `hasMore` only for a spec project read `ready`. */
-export interface SpecProjectBriefsGroup {
-  id: string;
-  status: CodeSpecProjectStatus;
-  name?: string | null;
-  briefs?: SpecProjectBriefRow[];
-  total?: number;
-  hasMore?: boolean;
-  truncated?: true;
-}
-
-export interface ListSpecProjectBriefsResult {
-  specProjects: SpecProjectBriefsGroup[];
-  truncationHint?: string;
-}
-
-function isWindowValue(v: unknown, min: number): boolean {
-  return typeof v === 'number' && Number.isInteger(v) && v >= min;
-}
-
-function briefRow(b: BriefListItem): SpecProjectBriefRow {
-  return {
-    path: b.path,
-    title: b.title,
-    fromRelease: b.fromRelease,
-    toRelease: b.toRelease,
-    implemented: b.implemented,
-    generatedAt: b.generatedAt === '' ? null : b.generatedAt,
-  };
+/** `"current"` names the live state, which a code project never reads (M64 `ygpbjnpf`). */
+function refuseCurrent(field: string, value: unknown): void {
+  if (value === CURRENT_RELEASE_NAME) {
+    throw new DomainError(
+      'VALIDATION',
+      `${field}: "current" is not a release — a code project reads only released states of a spec project`,
+      `take a release name from ${GET_SPEC_PROJECT_SCOPE}`,
+    );
+  }
 }
 
 /**
- * `list_spec_project_briefs`: one group per declared spec project in file order
- * (or the one named by `specProject`). A group of a project outside the
- * workspace or not ready carries `id` and `status`
- * only — a map of the state, not an error, also with `specProject` given and
- * when the context is released during the call. The order of the briefs and the
- * `implemented` filter are those of `list_briefs` in the spec project.
- * `limit` / `offset` work only with `specProject` (`VALIDATION` without it);
- * without it every group carries the first window at the default limit.
+ * 2.1.121 (M64 `ygpbjnpf`, spec-operation `get-spec-project-scope`) —
+ * `get_spec_project_scope`: `release_list` in the spec project's context (the
+ * releases newest first, its `limit`/`offset` window and its refusals) and the
+ * spec project's roots of kind `pages`, in registry order. With the
+ * `from`/`to` pair each root carries `changedPages` from the light delta of
+ * `release_diff` (`summaryOnly`, pages dimension, the root filter narrowed to
+ * that root) and the answer carries `changedEntities` once. `from` alone or
+ * `to` alone is `VALIDATION`, and so is `"current"` on either side; `from:
+ * null` is the empty state. The answer never names a “from” release and never
+ * tells how far an implementation has got.
  */
-export async function listSpecProjectBriefs(
+export async function getSpecProjectScope(
   deps: SpecProjectReadsDeps,
-  args: ListSpecProjectBriefsArgs,
-): Promise<ListSpecProjectBriefsResult> {
-  const one = args.specProject;
-  if (one === undefined && (args.limit !== undefined || args.offset !== undefined)) {
+  args: GetSpecProjectScopeArgs,
+): Promise<SpecProjectScopeResponse> {
+  const { specProject } = args;
+  const hasFrom = args.from !== undefined;
+  const hasTo = args.to !== undefined;
+  if (hasFrom !== hasTo) {
     throw new DomainError(
       'VALIDATION',
-      '`limit` and `offset` work only together with `specProject`',
-      'pass `specProject` to page the briefs of one spec project, or omit `limit` / `offset`',
+      `\`${hasFrom ? 'from' : 'to'}\` alone is not a window — pass both \`from\` and \`to\`, or neither`,
+      'omit both for the releases and roots alone',
     );
   }
-  if (args.limit !== undefined && !isWindowValue(args.limit, 1)) {
-    throw new DomainError('VALIDATION', `limit must be a positive integer (got ${String(args.limit)})`, `omit it for the default of ${DEFAULT_LIMITS.listBriefs}`);
+  if (hasFrom && args.from !== null && typeof args.from !== 'string') {
+    throw new DomainError('VALIDATION', '`from` must be a release name or null');
   }
-  if (args.offset !== undefined && !isWindowValue(args.offset, 0)) {
-    throw new DomainError('VALIDATION', `offset must be a non-negative integer (got ${String(args.offset)})`, 'omit it to start at 0');
+  if (hasTo && typeof args.to !== 'string') {
+    throw new DomainError('VALIDATION', '`to` must be a release name');
   }
-  if (args.implemented !== undefined && typeof args.implemented !== 'boolean') {
-    throw new DomainError('VALIDATION', '`implemented` must be a boolean');
-  }
-
-  const rows = declaredRows(deps);
-  let selected = rows;
-  if (one !== undefined) {
-    const row = rows.find((r) => r.id === one);
-    if (!row) throw notDeclared(one, rows);
-    selected = [row];
-  }
-
-  const hints: string[] = [];
-  const groups: SpecProjectBriefsGroup[] = [];
-  for (const row of selected) {
-    const bare: SpecProjectBriefsGroup = { id: row.id, status: row.status };
-    if (row.status !== 'ready') {
-      groups.push(bare);
-      continue;
-    }
-    let listed: ReleasedCall<BriefListItem[]>;
-    try {
-      listed = await deps.withReleasedSource(row.id, async (source) =>
-        source.briefs.listBriefs(args.implemented !== undefined ? { implemented: args.implemented } : {}),
-      );
-    } catch (err) {
-      // A source that answers with a status (`no-briefs`) is a group, not a refusal of the list.
-      if (err instanceof SpecProjectReadError && typeof err.extra?.status === 'string') {
-        groups.push({ ...bare, status: err.extra.status as SpecProjectBriefsGroup['status'] });
-        continue;
+  refuseCurrent('from', args.from);
+  refuseCurrent('to', args.to);
+  gate(deps, specProject);
+  return overReleased(deps, specProject, async (source) => {
+    const { releases, total } = releaseListOperation(source.release, { limit: args.limit, offset: args.offset });
+    const offset = typeof args.offset === 'number' ? args.offset : 0;
+    const pageRoots = source.release.roots().map((r) => r.id);
+    let roots: SpecProjectScopeRoot[] = pageRoots.map((rootId) => ({ rootId }));
+    let changedEntities: number | undefined;
+    if (hasFrom && hasTo) {
+      const window = { fromReleaseName: args.from ?? null, toReleaseName: args.to as string };
+      // The literals and the order of the window first, before any release name resolves.
+      resolveDiffRange(window.fromReleaseName, window.toReleaseName);
+      const entities = await releaseDiffOperation(source.release, { ...window, include: ['entities'], summaryOnly: true });
+      changedEntities = entities.total?.entities ?? 0;
+      roots = [];
+      for (const rootId of pageRoots) {
+        const pages = await releaseDiffOperation(source.release, {
+          ...window,
+          include: ['pages'],
+          roots: [rootId],
+          summaryOnly: true,
+        });
+        roots.push({ rootId, changedPages: pages.total?.pages ?? 0 });
       }
-      if (!(err instanceof ProjectContextReleasedError)) throw err;
-      groups.push({ ...bare, status: statusNow(deps, row.id) });
-      continue;
     }
-    if (listed.state !== 'ready') {
-      groups.push({ ...bare, status: statusNow(deps, row.id) });
-      continue;
-    }
-    const offset = args.offset ?? 0;
-    const page = paginate(listed.value.map(briefRow), { limit: args.limit, offset }, DEFAULT_LIMITS.listBriefs);
-    groups.push({
-      ...bare,
-      name: row.name,
-      briefs: page.items,
-      total: page.total,
-      hasMore: page.hasMore,
-      ...(page.truncated ? { truncated: true as const } : {}),
-    });
-    if (page.truncated) {
-      hints.push(
-        `the briefs of '${row.id}' were cut by the response budget — call ${LIST_SPEC_PROJECT_BRIEFS} with specProject: "${row.id}" and offset: ${offset + page.items.length}.`,
-      );
-    }
-  }
-  return { specProjects: groups, ...(hints.length > 0 ? { truncationHint: hints.join(' ') } : {}) };
+    return {
+      releases: releases.map((r) => ({ name: r.name, description: r.description ?? null, createdAt: r.createdAt })),
+      total,
+      hasMore: offset + releases.length < total,
+      roots,
+      ...(changedEntities !== undefined ? { changedEntities } : {}),
+    };
+  });
 }
 
-// --- get_spec_project_brief --------------------------------------------------------
+// --- the M65 loop's brief read (internal) ----------------------------------------------
 
-export interface GetSpecProjectBriefArgs {
+export interface ReadSpecProjectBriefArgs {
   specProject: string;
   path: string;
   range?: { start: number; end: number };
@@ -414,37 +394,34 @@ async function assertInsideBriefsRoot(rootDir: string, rel: string): Promise<voi
   }
   const inside = path.relative(realRoot, real);
   if (inside === '' || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
-    throw new DomainError('BRIEF_NOT_FOUND', `brief '${rel}' not found`, `take the path from ${LIST_SPEC_PROJECT_BRIEFS}`);
+    throw new DomainError('BRIEF_NOT_FOUND', `brief '${rel}' not found`, 'take the path of a brief of the spec project');
   }
 }
 
 /**
- * `get_spec_project_brief`: `get_brief` with an explicit path, in the spec
- * project's context — the same payload (path, frontmatter, body, content,
- * hash), the content as written, no embed expanded. A path lexically outside
- * the briefs root is `INVALID_ARGUMENT`, one leaving it through a link
- * `BRIEF_NOT_FOUND`; both before the file is opened. A response cut by the
- * budget points `truncationHint` at this tool, `specProject`, `path` and `range`.
+ * The M65 loop's read of one brief of a declared spec project: `get_brief` with
+ * an explicit path, in the spec project's context, through the same gate as
+ * the reads. A path lexically outside the briefs root is `INVALID_ARGUMENT`, one
+ * leaving it through a link `BRIEF_NOT_FOUND`; both before the file is opened.
+ * 2.1.121: internal only — the `get_spec_project_brief` tool and operation are
+ * gone (M64 reads no briefs); the loop keeps this until it reads briefs of the
+ * code project.
  */
-export async function getSpecProjectBrief(deps: SpecProjectReadsDeps, args: GetSpecProjectBriefArgs): Promise<Brief> {
+export async function readSpecProjectBrief(deps: SpecProjectReadsDeps, args: ReadSpecProjectBriefArgs): Promise<Brief> {
   const rel = typeof args.path === 'string' ? args.path.trim() : '';
   if (rel === '' || lexicallyOutsideRoot(rel)) {
-    throw new DomainError(
-      'INVALID_ARGUMENT',
-      `path '${String(args.path)}' is not a path inside the briefs root`,
-      `use a path from the list of briefs: ${LIST_SPEC_PROJECT_BRIEFS} with specProject: "${String(args.specProject)}"`,
-    );
+    throw new DomainError('INVALID_ARGUMENT', `path '${String(args.path)}' is not a path inside the briefs root`);
   }
   gate(deps, args.specProject);
-  const brief = await overReleased(deps, args.specProject, async (source) => {
+  return overReleased(deps, args.specProject, async (source) => {
+    if (!source.briefs) {
+      throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${args.specProject}' has no briefs`, undefined, {
+        status: 'no-releases',
+      });
+    }
     await assertInsideBriefsRoot(source.briefs.rootDir, rel);
     return source.briefs.getBrief(rel, args.range !== undefined ? { range: args.range } : undefined);
   });
-  if (brief.truncationHint === undefined) return brief;
-  return {
-    ...brief,
-    truncationHint: `${brief.truncationHint} Call ${GET_SPEC_PROJECT_BRIEF} with specProject: "${args.specProject}", path: "${rel}" and \`range\`.`,
-  };
 }
 
 // --- spec_project_release_diff -------------------------------------------------------
@@ -456,7 +433,8 @@ export interface SpecProjectReleaseDiffArgs extends ReleaseDiffParams {
 /**
  * `spec_project_release_diff`: `release_diff` in the spec project's context —
  * filters, windows and the truncation ladder are that record's; the delta as
- * recorded, no embed expanded. `truncationHint` cites release_diff's ladder and
+ * recorded, no embed expanded. 2.1.121: `toReleaseName: "current"` is
+ * `VALIDATION`; `fromReleaseName: null` (the empty state) stays. `truncationHint` cites release_diff's ladder and
  * adds this tool's name and `specProject`.
  */
 export async function specProjectReleaseDiff(
@@ -468,8 +446,10 @@ export async function specProjectReleaseDiff(
     throw new DomainError('VALIDATION', '`fromReleaseName` must be a release name or null');
   }
   if (typeof params.toReleaseName !== 'string') {
-    throw new DomainError('VALIDATION', '`toReleaseName` must be a release name or "current"');
+    throw new DomainError('VALIDATION', '`toReleaseName` must be a release name');
   }
+  // 2.1.121 (M64 `ygpbjnpf`): released states only — before any read.
+  refuseCurrent('toReleaseName', params.toReleaseName);
   gate(deps, specProject);
   const diff = await overReleased(deps, specProject, async (source) => releaseDiffOperation(source.release, params));
   if (diff.truncationHint === undefined) return diff;
@@ -483,34 +463,60 @@ export async function specProjectReleaseDiff(
 
 export interface SpecProjectReleaseShowArgs extends Omit<ReleaseShowParams, 'releaseName'> {
   specProject: string;
-  /** A release of the spec project; omitted (or `null`) = its current state. */
-  releaseName?: string | null;
+  /** A release of the spec project — required (2.1.121). */
+  releaseName: string;
 }
-
-export type SpecProjectReleaseShowResult = MCPSpecSnapshot | ReleasePresence | CurrentStateSnapshot | CurrentStatePresence;
 
 /**
  * 2.1.118 (M64 `ygpbjnpf`, spec-operation `spec-project-release-show`) —
- * `spec_project_release_show`: the state of the pages and entities of a
- * declared spec project, through the same gate as the other agent reads.
- *
- *  - With `releaseName`: `release_show` in the spec project's context
- *    (`releaseShowOperation`) — its filters, projections and refusals.
- *  - Without it: the spec project's CURRENT state, its files on disk as its
- *    editor shows them (uncommitted edits included), read by its M39 read core
- *    and not by `release_show`; `release: null`, rows of the same shape, the
- *    same filter refusals, and — this branch only — `INDEX_STALE` from the
- *    core's freshness gate.
+ * `spec_project_release_show`: `release_show` in the spec project's context
+ * (`releaseShowOperation`) — its filters, projections and refusals — through
+ * the same gate as the other agent reads. 2.1.121: the release is required; a
+ * call without it is `VALIDATION`, before any read (the current state of a spec
+ * project is not reachable from a code project).
  *
  * `truncationHint` adds this tool's name and `specProject`.
  */
 export async function specProjectReleaseShow(
   deps: SpecProjectReadsDeps,
   args: SpecProjectReleaseShowArgs,
-): Promise<SpecProjectReleaseShowResult> {
+): Promise<MCPSpecSnapshot | ReleasePresence> {
+  const { specProject, releaseName } = args as { specProject: string; releaseName?: unknown };
+  if (typeof releaseName !== 'string' || releaseName === '') {
+    throw new DomainError(
+      'VALIDATION',
+      '`releaseName` is required — a code project reads a spec project only at one of its releases',
+      `take a release name from ${GET_SPEC_PROJECT_SCOPE}`,
+    );
+  }
+  // With a release the read is `release_show`'s: never a current-state shape.
+  return (await specProjectStateShow(deps, args)) as MCPSpecSnapshot | ReleasePresence;
+}
+
+/** The internal read of {@link specProjectStateShow}: a release, or — for the M65 loop only — none. */
+export interface SpecProjectStateShowArgs extends Omit<ReleaseShowParams, 'releaseName'> {
+  specProject: string;
+  /** A release of the spec project; omitted (or `null`) = its current state (M65 loop only). */
+  releaseName?: string | null;
+}
+
+export type SpecProjectStateShowResult = MCPSpecSnapshot | ReleasePresence | CurrentStateSnapshot | CurrentStatePresence;
+
+/**
+ * The state read behind `spec_project_release_show`, kept for the M65 loop's
+ * plan validator (`implementations/brief-spec-reads.ts`): with a release it is
+ * `release_show`; without one it reads the spec project's CURRENT state by its
+ * M39 read core (`release: null`, rows of the same shape, the same filter
+ * refusals and `INDEX_STALE` from the core's freshness gate). 2.1.121: no tool
+ * reaches the branch without a release.
+ */
+export async function specProjectStateShow(
+  deps: SpecProjectReadsDeps,
+  args: SpecProjectStateShowArgs,
+): Promise<SpecProjectStateShowResult> {
   const { specProject, releaseName, ...params } = args;
   if (releaseName !== undefined && releaseName !== null && typeof releaseName !== 'string') {
-    throw new DomainError('VALIDATION', '`releaseName` must be a release name, or omitted for the current state');
+    throw new DomainError('VALIDATION', '`releaseName` must be a release name');
   }
   // The same gate as the other agent reads.
   gate(deps, specProject);
@@ -531,9 +537,13 @@ async function currentStateShow(
   source: SpecProjectReadSource,
   params: Omit<ReleaseShowParams, 'releaseName'>,
 ): Promise<CurrentStateSnapshot | CurrentStatePresence> {
+  const current = source.current;
+  if (!current) {
+    throw new DomainError('VALIDATION', 'the current state of this spec project is not readable', 'pass a release name');
+  }
   const { opts, limit, offset } = validateReleaseShowParams(source.release, params);
   // Identification names pages only: no section read (and no page body) unless presence asks for sections.
-  const state = await readCurrentState(source.current, source.release.roots(), opts, params.projection === 'presence');
+  const state = await readCurrentState(current, source.release.roots(), opts, params.projection === 'presence');
   return params.projection === 'presence'
     ? projectCurrentStatePresence(state, opts, { limit, offset })
     : projectCurrentStateShow(state, opts, { limit, offset });
@@ -669,7 +679,7 @@ export async function specProjectWrite<T>(
   return overReleased(deps, specProject, async (source) => {
     if (!source.writes) {
       throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${specProject}' takes no writes of the loop`, undefined, {
-        status: 'no-briefs',
+        status: 'no-releases',
       });
     }
     return call(source.writes);
