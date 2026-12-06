@@ -34,9 +34,10 @@ const workspace = {
   projects: [{ id: 'alpha', name: 'Alpha', cwd: '/work/alpha', live: true }],
 };
 
-/** `GET /api/_meta/plugins` — the process-level base diagnostics. */
+/** `GET /api/_meta/plugins` — the process-level base diagnostics (DTO `plugins-meta-response`). */
 const basePool = {
   hostApiVersion: HOST_API_VERSION,
+  types: [{ type: 'adr', state: 'active', origin: { base: '@acme/adr' } }],
   packages: [
     { package: '@acme/adr', status: 'loaded', layer: 'base', contributedTypes: ['adr'] },
     {
@@ -191,7 +192,7 @@ describe('ui-view workspace-settings-page', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
-  it('[section:jz4lgiy7] the Plugin pool card reads the base from the process-level GET /api/_meta/plugins: one row per base package with its state and reason, no project overlay', async () => {
+  it('[section:jz4lgiy7] the Plugin pool card reads the base from the process-level GET /api/_meta/plugins: one row per base package with its status and code, no project overlay', async () => {
     await openWorkspaceDocument('/workspace/settings');
     const card = host.querySelector('#plugin-pool')!;
     const rows = [...card.querySelectorAll('[data-testid="plugin-pool-package"]')];
@@ -199,6 +200,9 @@ describe('ui-view workspace-settings-page', () => {
     expect(rows[0]!.textContent).toContain('loaded');
     expect(rows[0]!.textContent).toContain('adr');
     expect(rows[1]!.textContent).toContain('skipped');
+    // A listed package missing from node_modules: its own skipped row with its code.
+    expect(rows[1]!.querySelector('[data-testid="plugin-pool-code"]')?.textContent).toBe('PLUGIN_NOT_INSTALLED');
+    expect(rows[0]!.querySelector('[data-testid="plugin-pool-code"]')).toBeNull();
     expect(rows[1]!.textContent).toContain('not installed in /home/u/ws/node_modules');
     expect(card.textContent).toContain(`Host API ${HOST_API_VERSION}`);
     // No overlay report: no layer pill on a row, no trust state, no shadowing.

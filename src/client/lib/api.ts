@@ -676,12 +676,44 @@ export const versionsApi = {
   },
 };
 
+/**
+ * The four package statuses of the pool diagnostics (M33 `854vqiup`):
+ *   - `loaded`       — import, validation gate and registration passed; no code;
+ *   - `skipped`      — none of the package's code ran, with a code;
+ *   - `incompatible` — a `hostApiVersion` major other than the host's
+ *                      (`PLUGIN_HOST_API_MISMATCH`), carrying `migration`;
+ *   - `failed`       — loading broke, with a code.
+ */
+export type PluginPackageStatus = 'loaded' | 'skipped' | 'incompatible' | 'failed';
+
+/** The codes a package record may carry (M33 `854vqiup`). */
+export type PluginPackageCode =
+  | 'PLUGIN_HOST_API_MISMATCH'
+  | 'PLUGIN_ENGINE_UNSATISFIED'
+  | 'PLUGIN_NOT_INSTALLED'
+  | 'PLUGIN_PROJECT_UNTRUSTED'
+  | 'PLUGIN_IMPORT_FAILED'
+  | 'PLUGIN_INVALID_MANIFEST'
+  | 'PLUGIN_TYPE_CONFLICT';
+
+/**
+ * The dictionary of package statuses with the codes each may carry — the
+ * client's mirror of the server's `PLUGIN_STATUS_CODES` (`meta-plugins.ts`).
+ * `loaded` carries no code; every other status names one.
+ */
+export const PLUGIN_PACKAGE_STATUS_CODES: { readonly [S in PluginPackageStatus]: readonly PluginPackageCode[] } = {
+  loaded: [],
+  skipped: ['PLUGIN_HOST_API_MISMATCH', 'PLUGIN_ENGINE_UNSATISFIED', 'PLUGIN_NOT_INSTALLED', 'PLUGIN_PROJECT_UNTRUSTED'],
+  incompatible: ['PLUGIN_HOST_API_MISMATCH'],
+  failed: ['PLUGIN_IMPORT_FAILED', 'PLUGIN_INVALID_MANIFEST', 'PLUGIN_TYPE_CONFLICT'],
+};
+
 /** One package row of the `/_meta/plugins` diagnostics (M33) — base, or per project base ∪ overlay. */
 export interface PluginPackageRecord {
   package: string;
-  /** 0.2.106: `incompatible` = a MAJOR `hostApiVersion` mismatch that has a migration path. */
-  status: 'loaded' | 'skipped' | 'failed' | 'incompatible';
-  code?: string;
+  /** `incompatible` = a `hostApiVersion` major other than the host's; the record carries `migration`. */
+  status: PluginPackageStatus;
+  code?: PluginPackageCode;
   reason?: string;
   /** Present only with `status: 'incompatible'`. */
   migration?: PluginMigrationInfo;
@@ -690,7 +722,20 @@ export interface PluginPackageRecord {
   contributedTypes?: string[];
   /** Per-project report only. */
   layer?: 'base' | 'overlay';
+  /** Trust state of an overlay package — separate from its status (per-project report only). */
+  trust?: 'trusted' | 'untrusted';
   origin?: string;
+  warnings?: string[];
+}
+
+/** A base package record of the process-level route: always `layer: 'base'`, no trust, no origin. */
+export type BasePluginPackageRecord = Omit<PluginPackageRecord, 'layer' | 'trust' | 'origin'> & { layer: 'base' };
+
+/** A type of the base pool as the process-level route reports it. */
+export interface BasePoolTypeState {
+  type: string;
+  state: 'active';
+  origin: { base?: string };
 }
 
 /**
@@ -705,13 +750,17 @@ export interface ProjectPluginsMeta {
 }
 
 /**
- * 2.1.58 (M33 `jz4lgiy7`) — `GET /api/_meta/plugins`, the PROCESS-level
- * diagnostics of the base (the workspace's plugin pool): one record per base
- * package, `loaded` or `skipped` with its reason. No project, no overlay.
+ * DTO `plugins-meta-response` (M33 `mb89ks1x`, `jz4lgiy7`) — `GET /api/_meta/plugins`,
+ * the PROCESS-level diagnostics of the base (the workspace's plugin pool): one
+ * record per base package with its status and code from the dictionary of
+ * package statuses (a listed package missing from the workspace `node_modules`
+ * included as `skipped` + `PLUGIN_NOT_INSTALLED`) and the type states of the
+ * base. No project, no overlay, no trust decision.
  */
 export interface BasePluginsMeta {
   hostApiVersion: string;
-  packages: PluginPackageRecord[];
+  packages: BasePluginPackageRecord[];
+  types: BasePoolTypeState[];
 }
 
 export const metaApi = {
