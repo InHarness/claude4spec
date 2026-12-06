@@ -83,7 +83,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 const requests = () =>
   fetchMock.mock.calls.map(([url, init]) => ({
-    path: String(url).replace(/^\/api\/projects\/[^/]+/, '/api'),
+    path: String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'),
     method: ((init as RequestInit | undefined)?.method ?? 'GET').toUpperCase(),
   }));
 
@@ -218,7 +218,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.history.replaceState(null, '', '/');
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
     if (path === '/api/releases') return json({ releases: [] });
     if (path === '/api/git/status') {
       return json({ detected: true, rootPath: '/repo', remoteUrl: null, branch: 'main', isDirty: false, ahead: null, behind: null, lastFetchedAt: null });

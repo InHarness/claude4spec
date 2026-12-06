@@ -133,7 +133,7 @@ let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
 
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api'));
+const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
 const fileRequests = () => paths().filter((p) => p.startsWith('/api/shadow-file-diff'));
 const fileUrl = (path: string) => `/api/shadow-file-diff?ref=${encodeURIComponent(SHADOW)}&path=${encodeURIComponent(path)}`;
 
@@ -177,7 +177,7 @@ beforeEach(() => {
     [OTHER_PLAN]: { status: 200, body: fileDiff(OTHER_PLAN, { projectId: 'other', projectName: 'Other project' }) },
   };
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
     if (path === '/api/workspace') {
       return json({
         projects: [

@@ -21,7 +21,6 @@ import { setGitFlashToast, takeGitFlashToast } from '../lib/git-flash.js';
 import { reloadProjectRoute } from '../lib/project-reload.js';
 import { Popover } from '../host-ui-kit/overlay-feedback/Popover.js';
 import { toast } from '../ui/events.js';
-import { hasPagesCapability } from '../lib/capabilities.js';
 
 /**
  * M28 — sidebar git-status badge (slot `Nagłówek`). Mirrors `UserSection`'s fixed-block
@@ -50,7 +49,10 @@ import { hasPagesCapability } from '../lib/capabilities.js';
  * checkout, no dirty/busy guard, no lock, HEAD and the disk untouched.
  *
  * 2.1.111 (M28 846dmtbu): the entry exists only with a detected repository —
- * no config switch gates it, with or without `pages`. When the branch list
+ * no config switch gates it. 2.1.121 (M28 `9k88kd4v`, `4cp5vqa6`): with the
+ * same content in every project type — Fetch, Sync, the Shadows section (the
+ * repository's one list) and the `Git settings` link no longer need `pages`.
+ * When the branch list
  * cannot be determined (`GET /api/git/branches` fails) the entry is read-only:
  * the list shows no branch to switch to, only a note that it is unavailable.
  */
@@ -64,12 +66,10 @@ declare module '@tanstack/history' {
 
 export function GitStatusBadge() {
   const { data: config } = useConfig();
-  // 2.1.111 (M28 846dmtbu, L19 q0ez9vkq): the entry exists with every detected
-  // repository — no config switch gates it. With `pages` it carries shadows
-  // (the Shadows section is shown at every detected repository), Fetch and
-  // Sync; without `pages` it is the local branch list and the switch only.
-  const hasPages = config ? hasPagesCapability(config.capabilities) : true;
-  // Gated on the loaded config only (the capabilities decide the entry's shape).
+  // 2.1.111 (M28 846dmtbu): the entry exists with every detected repository —
+  // no config switch gates it. 2.1.121 (M28 `9k88kd4v`): shadows, Fetch and
+  // Sync in every project type, with or without `pages`.
+  // Gated on the loaded config only.
   const gated = config !== undefined;
   const { data: status } = useGitStatus({ enabled: gated });
   const [open, setOpen] = useState(false);
@@ -78,7 +78,7 @@ export function GitStatusBadge() {
   const anchorRef = useRef<HTMLButtonElement>(null);
   // Only fetch the branch list while the dropdown is actually open.
   const { data: branchesData, isError: branchesUnavailable } = useGitBranches({ enabled: open && gated });
-  const { data: shadowsData } = useGitShadows({ enabled: open && gated && hasPages });
+  const { data: shadowsData } = useGitShadows({ enabled: open && gated });
   const endShadows = (shadowsData?.shadows ?? []).filter((s) => !(s.supersededBy && s.supersededBy.length > 0));
   const checkout = useGitCheckout();
   const fetchOp = useGitFetch();
@@ -98,9 +98,8 @@ export function GitStatusBadge() {
 
   const ahead = status.ahead ?? null;
   const behind = status.behind ?? null;
-  // Without `pages`: no Fetch, no Sync, no shadows, no ahead/behind.
-  const upstream = hasPages && hasUpstream(status);
-  const toPull = hasPages ? syncCount(status) : null;
+  const upstream = hasUpstream(status);
+  const toPull = syncCount(status);
   const busy = checkout.isPending || fetchOp.isPending || syncOp.isPending;
 
   function apply(outcome: GitUiOutcome) {
@@ -259,21 +258,19 @@ export function GitStatusBadge() {
         anchorRef={anchorRef}
         placement="bottom"
         footer={
-          // The `#git` settings card requires `pages` (M28 4cp5vqa6).
-          hasPages ? (
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                navigate({ to: '/settings', hash: 'git' });
-              }}
-              className="w-full flex items-center gap-1.5 text-[11px]"
-              style={{ color: 'var(--c-muted)' }}
-            >
-              <Settings size={11} />
-              Git settings
-            </button>
-          ) : undefined
+          // 2.1.121 (M28 4cp5vqa6): the `#git` settings card exists in every project type.
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              navigate({ to: '/settings', hash: 'git' });
+            }}
+            className="w-full flex items-center gap-1.5 text-[11px]"
+            style={{ color: 'var(--c-muted)' }}
+          >
+            <Settings size={11} />
+            Git settings
+          </button>
         }
       >
         <div className="flex flex-col" style={{ minWidth: 180, maxWidth: 260 }}>
@@ -324,7 +321,7 @@ export function GitStatusBadge() {
           {/* 2.1.100 (M28): only END shadows — an entry with `supersededBy` is left out
               (the API list keeps it; the /releases picker marks it „superseded”). Nothing
               left after the filter hides the section. */}
-          {hasPages && endShadows.length > 0 ? (
+          {endShadows.length > 0 ? (
             <div
               className="flex flex-col mt-1 pt-1"
               style={{ borderTop: '1px solid var(--c-hair)' }}

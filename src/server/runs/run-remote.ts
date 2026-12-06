@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
+import type { GitCommitResult, GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
+import { STEP_START, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
+import { WORKFLOW_REGISTRY } from '../workflows/registry.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
@@ -26,14 +28,15 @@ import { mapRunnerApiCode, putRunOverHttp, type PutRun } from './runner-runs-cli
  *     resolve is `WORKFLOW_INPUT_INVALID`. The module tells no artifact kind
  *     and no workflow apart (`ffb3rhrs`);
  *  2. host selection (`hcdxxeja`);
- *  3. the push of the current branch with the publication of the artifact's
- *     file, by M28 `publishFile` (`ejwze5r4`): a commit of that file alone when
- *     it is uncommitted or differs from HEAD, and a push of the branch also
- *     without one; `skipped` → `GIT_UNAVAILABLE` without a detected
- *     repository, else `RUN_NO_BRANCH` (HEAD detached or without commits),
- *     `no-upstream` → `RUN_NO_UPSTREAM`, `busy` → `RUN_GIT_BUSY`, `error` (a
- *     rejected push included) → `RUN_PUBLISH_FAILED`, before any registry
- *     row; the commit and the push already made stay;
+ *  3. 2.1.121: the start commit of the run and the push of the current branch:
+ *     M28 `commitProject` (`av612dpe`) — the whole project, no file of another
+ *     project of the repository, with the start trailers (M66 `g7e2ozoz`) —
+ *     then M28 `publishBranch` (`qq85qs6g`); `skipped` → `GIT_UNAVAILABLE`
+ *     without a detected repository, else `RUN_NO_BRANCH` (HEAD detached or
+ *     without commits), `no-upstream` → `RUN_NO_UPSTREAM`, `busy` →
+ *     `RUN_GIT_BUSY`, `error` of the commit or the push (a rejected push
+ *     included) → `RUN_PUBLISH_FAILED`, before any registry row; the start
+ *     commit already made stays;
  *  4. the path on the upstream with M28 `checkPathOnUpstream` — the base sha
  *     and the cleared remote. No refusal gate: the artifact's file is on the
  *     upstream by construction of step 3, so `path-dirty` and `path-differs`
@@ -185,7 +188,8 @@ export interface RunRemoteGit {
   probeRepo(): Promise<GitRepoRoot | null>;
   workspaceHomePath(home: string): Promise<string | null>;
   checkPathOnUpstream(relPath: string): Promise<GitUpstreamPathResult>;
-  publishFile(relPath: string, opts?: { threadId?: string | null }): Promise<GitPublishResult>;
+  /** 2.1.121 (M28 `av612dpe`): the commit of the whole project on HEAD, without a marker, a push or hooks. */
+  commitProject(opts: { subject: string; body?: string; trailers: Record<string, string> }): Promise<GitCommitResult | { status: 'busy' }>;
   showFile(sha: string, absPath: string, precomputed?: GitRepoRoot): Promise<string | null>;
   /** 2.1.68 (`fdu51xri` step 1): M28 `fetch()` — the upstream and the shadow namespace. */
   fetch(): Promise<{ status: string }>;
@@ -404,7 +408,22 @@ async function upstreamRefusal(
   }
 }
 
-/** Step 3 (`co15xdon`): the result of `publishFile` or `publishBranch`; `what` names the publication in the message. */
+/** Step 3 (`co15xdon`): the result of the start commit; `committed` and `nothing-to-commit` go on to the push. */
+async function startCommitRefusal(git: RunRemoteGit, result: GitCommitResult | { status: 'busy' }, what: string): Promise<void> {
+  switch (result.status) {
+    case 'committed':
+    case 'nothing-to-commit':
+      return;
+    case 'skipped':
+      return skippedRefusal(git);
+    case 'busy':
+      return fail('RUN_GIT_BUSY', 'the repository is busy — try again');
+    case 'error':
+      return fail('RUN_PUBLISH_FAILED', `${what} failed: ${result.message}`, result.recovery?.reason);
+  }
+}
+
+/** Step 3 (`co15xdon`): the result of `publishBranch`; `what` names the publication in the message. */
 async function publishRefusal(git: RunRemoteGit, result: GitPublishResult, what: string): Promise<void> {
   switch (result.status) {
     case 'published':
@@ -1079,12 +1098,19 @@ async function prepareOrder(
   // 2. Host.
   const host = selectHost(deps.hosts(), input.host);
 
-  // 3. The push of the current branch with the publication of the artifact's file, before any
-  // registry row (`co15xdon`, M28 `ejwze5r4`): `publishFile` commits that file alone when it is
-  // uncommitted or differs from HEAD — an uncommitted artifact is no refusal — and pushes the
-  // branch also without a commit. A refusal here leaves the commit and the push already made.
+  // 3. 2.1.121 (`co15xdon`): the start commit of the run — the whole project, by M28
+  // `commitProject` (`av612dpe`), with the start trailers of M66 `g7e2ozoz` — then the push of
+  // the current branch (M28 `qq85qs6g`), before any registry row. An uncommitted artifact is no
+  // refusal: the start commit takes it. A refusal of the push leaves the start commit in history.
   const what = `${artifact.kind} file '${repoPath}'`;
-  await publishRefusal(deps.git, await deps.git.publishFile(repoPath, { threadId: input.threadId ?? null }), `publishing ${what}`);
+  const runId = WORKFLOW_REGISTRY.get(task.workflow)?.workflow.runId(artifact) ?? null;
+  const trailers: Record<string, string> = { ...(runId ? { [TRAILER_WORKFLOW_RUN]: runId } : {}), [TRAILER_STEP]: STEP_START };
+  await startCommitRefusal(
+    deps.git,
+    await deps.git.commitProject({ subject: `${task.workflow}: start ${artifact.path}`, trailers }),
+    `the start commit of ${what}`,
+  );
+  await publishRefusal(deps.git, await deps.git.publishBranch(), `pushing the current branch with ${what}`);
 
   // 4. The path on the upstream — the base sha and the cleared remote (`co15xdon`). No refusal
   // gate: `path-dirty` and `path-differs` are no refusal (the file is on the upstream by

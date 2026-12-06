@@ -97,6 +97,8 @@ export const TRAILER_STEP = 'C4s-Step';
 export const TRAILER_DONE = 'C4s-Done';
 /** The `C4s-Step` values of the engine's own commits; a step commit carries the step id. */
 export const STEP_BASE = 'base';
+/** 2.1.121 (M66 `g7e2ozoz`): the start commit — the whole project of the run, before the planning role. */
+export const STEP_START = 'start';
 export const STEP_PLAN = 'plan';
 export const STEP_CLOSE = 'close';
 /** 2.1.116 (M66 `g7e2ozoz`): the commit of a `waiting` that does not enter a step commit — the run file alone. */

@@ -94,7 +94,7 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+      const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
       const route = routes[path];
       if (!route) throw new Error(`unexpected request ${path}`);
       return json(await route());

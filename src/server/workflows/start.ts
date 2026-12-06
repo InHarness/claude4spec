@@ -1,7 +1,7 @@
 /**
  * 2.1.113 — M66 (Workflow Runs) — the admission of a start: the engine's
  * refusals (M66 `1rjdg8u6`) and the first part of a new start's order — the
- * loop lock, the cleanliness of the scope through `pathsClean`, and, with
+ * loop lock, the cleanliness of the scope through `changedPaths`, and, with
  * `commit bazowy` and a dirty scope, the commit `C4s-Step: base`. What follows
  * (the planning role, the skeleton's validation, the plan commit) is the
  * loop's.
@@ -47,7 +47,7 @@ import {
   workflowRunsRoot,
   type WorkflowRunsRoot,
 } from './run-file.js';
-import { headSha, lastRunCommit, repoRelative, runsDirIgnored } from './run-git.js';
+import { changedPaths, headSha, lastRunCommit, repoRelative, runsDirIgnored, type WorkflowTreeReader } from './run-git.js';
 import { releaseLoopLock, resumeTransition, tryTakeLoopLock, workflowRunState, type WorkflowStartKind } from './run-state.js';
 
 /** A refusal of a start: the engine's code with its status, or a workflow's own code with the declared status. */
@@ -113,7 +113,7 @@ export interface AdmittedWorkflowStart {
 }
 
 export interface WorkflowStartDeps {
-  git?: Pick<GitServiceProjectless, 'pathsClean' | 'commitPaths'>;
+  git?: Pick<GitServiceProjectless, 'commitPaths'> & WorkflowTreeReader;
   registry?: ReadonlyMap<string, WorkflowDeclaration>;
   now?: () => Date;
 }
@@ -142,7 +142,7 @@ export async function admitWorkflowStart(
   request: WorkflowStartRequest,
   deps: WorkflowStartDeps = {},
 ): Promise<AdmittedWorkflowStart> {
-  const git = deps.git ?? projectlessGit;
+  const git = deps.git ?? { commitPaths: projectlessGit.commitPaths, changedPaths };
   const registry = deps.registry ?? WORKFLOW_REGISTRY;
 
   const runsRoot = workflowRunsRoot(project.projectDir, project.roots);

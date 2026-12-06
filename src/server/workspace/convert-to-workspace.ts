@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { DEFAULT_PROJECT_TYPE, readConfig } from '../config.js';
 import { projectlessGit, type GitMove, type GitServiceProjectless } from '../services/git.js';
 import { withAdvisoryLock, writeJsonAtomic } from './advisory-lock.js';
@@ -32,7 +34,7 @@ import type { HomeProjectTrust, ProjectRecord, StoredWorkspaceRecord } from './t
  *    also the answer to a repeat: after the conversion the root is no project);
  *  - the project's type is not `codebase` (`PROJECT_IS_CODEBASE`);
  *  - the moved paths are clean — no change in tracked files, no untracked and
- *    not ignored file (`WORKTREE_DIRTY`, M28 `aetxfdew`);
+ *    not ignored file (`WORKTREE_DIRTY`, read by {@link uncleanPaths});
  *  - the target directory (default `<id>/`) does not exist (`CONVERT_TARGET_EXISTS`);
  *  - no server listens at the local address of a registry workspace holding
  *    the project (`SERVER_RUNNING`).
@@ -61,6 +63,34 @@ import type { HomeProjectTrust, ProjectRecord, StoredWorkspaceRecord } from './t
  * is unpinned in the same operation, so the moved project is never compared
  * with itself.
  */
+
+const execFileP = promisify(execFile);
+
+/**
+ * The paths under `paths` (relative to `root`) that would lose someone's work
+ * when moved: changes in tracked files (working tree or index) and untracked,
+ * not ignored files, as `git status` names them (a rename gives both paths).
+ * Ignored files never count. No paths → none. A git failure throws.
+ */
+export async function uncleanPaths(root: string, paths: string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const { GIT_INDEX_FILE: _inherited, ...env } = process.env;
+  const { stdout } = await execFileP(
+    'git',
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', ...paths.map((p) => `:(literal)${p}`)],
+    { cwd: root, env: { ...env, GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }, maxBuffer: 64 * 1024 * 1024 },
+  );
+  const out: string[] = [];
+  const entries = stdout.split('\0').filter((e) => e.length > 0);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    const xy = entry.slice(0, 2);
+    out.push(entry.slice(3));
+    // A rename/copy carries its source path as the next entry.
+    if ((xy.includes('R') || xy.includes('C')) && i + 1 < entries.length) out.push(entries[++i]!);
+  }
+  return [...new Set(out.filter((p) => p.length > 0))];
+}
 
 export type ConvertToWorkspaceErrorCode =
   | 'INVALID_ARGS'
@@ -97,7 +127,9 @@ export interface ConvertToWorkspaceOptions {
   /** `$HOME` (default `os.homedir()`), handed to the registration of the home. */
   userHome?: string;
   /** The git operations without a project context (default `projectlessGit`). */
-  git?: Pick<GitServiceProjectless, 'repoRoot' | 'findFiles' | 'pathsClean' | 'movePaths'>;
+  git?: Pick<GitServiceProjectless, 'repoRoot' | 'findFiles' | 'movePaths'>;
+  /** The paths under `paths` that carry changes (default {@link uncleanPaths}). */
+  uncleanPaths?: (root: string, paths: string[]) => Promise<string[]>;
   /** Whether a server listens at the local address of a registry entry (default {@link isWorkspaceServerListening}). */
   isServerListening?: (entry: StoredWorkspaceRecord) => Promise<boolean>;
 }
@@ -311,14 +343,13 @@ export async function convertToWorkspace(
   const targetAbs = path.join(dir, target);
 
   const moves = movablePaths(dir, config.roots.map((r) => r.dir));
-  const clean = await git.pathsClean(dir, moves);
-  if (clean.status === 'error') throw new Error(clean.message);
-  if (clean.status === 'dirty') {
+  const dirty = await (opts.uncleanPaths ?? uncleanPaths)(dir, moves);
+  if (dirty.length > 0) {
     throw new ConvertToWorkspaceError(
       'WORKTREE_DIRTY',
-      `the paths to move carry uncommitted changes or untracked files: ${clean.paths.join(', ')}`,
+      `the paths to move carry uncommitted changes or untracked files: ${dirty.join(', ')}`,
       'commit, stash or remove the changes in these paths, then run the conversion again',
-      clean.paths,
+      dirty,
     );
   }
 

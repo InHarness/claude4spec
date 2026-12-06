@@ -87,7 +87,7 @@ function deps(runTurn: WorkflowLoopDeps['runTurn']): WorkflowLoopDeps {
   return {
     registry: new Map([[DECL.workflow.name, DECL]]),
     git: {
-      pathsClean: async () => ({ status: 'clean' }),
+      changedPaths: async () => ({ status: 'clean' }),
       commitPaths: async () => {
         throw new Error('no commit is expected in these cases');
       },

@@ -4,15 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { GitService, PUBLISH_FILE_SUBJECT, sanitizeRemoteUrl } from './git.js';
+import { GitService, sanitizeRemoteUrl } from './git.js';
 import type { GitErrorRecovery, GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
-import { ProjectWsEmitter } from '../ws/project-emitter.js';
-import type { WsGateway } from '../ws/gateway.js';
 
 /**
  * 2.1.64 (M28) — the three primitives for handing work to another machine:
- * `checkPathOnUpstream` (xp56ebqc), `publishFile` (ejwze5r4) and
- * `workspaceHomePath` (tmrix8ji); 2.1.109 adds `publishBranch` (qq85qs6g).
+ * `checkPathOnUpstream` (xp56ebqc) and `workspaceHomePath` (tmrix8ji);
+ * 2.1.109 adds `publishBranch` (qq85qs6g); 2.1.121 removes `publishFile`.
  * Real repositories: a working clone `dir`
  * whose `main` tracks `origin/main` in a bare repository `bare`.
  */
@@ -49,13 +47,12 @@ function write(dir: string, rel: string, content: string): void {
 }
 
 describe('GitService contract (git-service-contract, 2.1.64 additions)', () => {
-  it('git-service-contract: checkPathOnUpstream / publishFile / workspaceHomePath signatures and result types', () => {
+  it('git-service-contract: checkPathOnUpstream / publishBranch / workspaceHomePath signatures and result types', () => {
     expectTypeOf<GitService['checkPathOnUpstream']>().parameters.toEqualTypeOf<[string]>();
     expectTypeOf<GitService['checkPathOnUpstream']>().returns.resolves.toEqualTypeOf<GitUpstreamPathResult>();
-    // ASSUMPTION:dev-0008 — an optional origin thread beyond the snippet's `publishFile(path)`.
-    expectTypeOf<GitService['publishFile']>().parameters.toEqualTypeOf<[string, { threadId?: string | null }?]>();
-    expectTypeOf<GitService['publishFile']>().returns.resolves.toEqualTypeOf<GitPublishResult>();
-    // 2.1.109 (M28 qq85qs6g): publishBranch() — no arguments, the same result type as publishFile.
+    // 2.1.121: `publishFile` is no part of the contract any more.
+    expect('publishFile' in GitService.prototype).toBe(false);
+    // 2.1.109 (M28 qq85qs6g): publishBranch() — no arguments.
     expectTypeOf<GitService['publishBranch']>().parameters.toEqualTypeOf<[]>();
     expectTypeOf<GitService['publishBranch']>().returns.resolves.toEqualTypeOf<GitPublishResult>();
     expectTypeOf<GitService['workspaceHomePath']>().parameters.toEqualTypeOf<[string]>();
@@ -231,121 +228,6 @@ describe('GitService — remote-run primitives (2.1.64)', () => {
 
       await git(['branch', '--unset-upstream'], dir);
       expect(await svc.checkPathOnUpstream('pages/brief.md')).toEqual({ status: 'no-upstream' });
-    });
-  });
-
-  describe('publishFile(path)', () => {
-    it('[ac:ac-publikacja-pliku-commituje-wylacznie] commits only the given path; other index and working-tree changes stay untouched', async () => {
-      write(dir, 'pages/brief.md', '# brief to publish\n');
-      write(dir, 'pages/other.md', '# other staged\n');
-      await git(['add', 'pages/other.md'], dir);
-      write(dir, 'pages/unstaged.md', '# untracked\n');
-      const svc = new GitService(dir, [dir]);
-
-      const result = await svc.publishFile('pages/brief.md');
-
-      const head = (await git(['rev-parse', 'HEAD'], dir)).trim();
-      expect(result).toEqual({ status: 'published', sha: head, branch: 'main' });
-      // The commit carries exactly the one path, with the fixed subject and the path in its body.
-      const files = (await git(['show', '--name-only', '--format=', 'HEAD'], dir)).trim().split('\n');
-      expect(files).toEqual(['pages/brief.md']);
-      expect((await git(['log', '-1', '--format=%s'], dir)).trim()).toBe(PUBLISH_FILE_SUBJECT);
-      expect((await git(['log', '-1', '--format=%b'], dir)).trim()).toBe('pages/brief.md');
-      // The other staged change is still staged, the untracked file still untracked.
-      expect((await git(['diff', '--cached', '--name-only'], dir)).trim()).toBe('pages/other.md');
-      expect(fs.readFileSync(path.join(dir, 'pages/other.md'), 'utf8')).toBe('# other staged\n');
-      expect(await git(['status', '--porcelain', '--', 'pages/unstaged.md'], dir)).toContain('?? pages/unstaged.md');
-      // Pushed: the upstream's tip is the publication commit.
-      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(head);
-    });
-
-    it('publishes a new, untracked file', async () => {
-      write(dir, 'pages/fresh.md', '# fresh\n');
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.publishFile('pages/fresh.md');
-      expect(result).toMatchObject({ status: 'published', branch: 'main' });
-      expect((await git(['show', '--name-only', '--format=', 'HEAD'], dir)).trim()).toBe('pages/fresh.md');
-      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe((await git(['rev-parse', 'HEAD'], dir)).trim());
-    });
-
-    it('the publication commit emits git:status-changed with headChanged: true (the current branch HEAD moved)', async () => {
-      write(dir, 'pages/brief.md', '# brief to publish\n');
-      const gateway = { broadcast: vi.fn() };
-      const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1'));
-
-      const result = await svc.publishFile('pages/brief.md');
-
-      expect(result.status).toBe('published');
-      expect(gateway.broadcast).toHaveBeenCalledWith('proj-1', { kind: 'git:status-changed', headChanged: true });
-    });
-
-    it('a publication asked for by an agent thread carries its threadId on git:status-changed', async () => {
-      write(dir, 'pages/brief.md', '# brief to publish\n');
-      const gateway = { broadcast: vi.fn() };
-      const svc = new GitService(dir, [dir], () => false, new ProjectWsEmitter(gateway as unknown as WsGateway, 'proj-1'));
-
-      const result = await svc.publishFile('pages/brief.md', { threadId: 'thread-7' });
-
-      expect(result.status).toBe('published');
-      expect(gateway.broadcast).toHaveBeenCalledWith('proj-1', {
-        kind: 'git:status-changed',
-        headChanged: true,
-        threadId: 'thread-7',
-      });
-    });
-
-    it('[ac:ac-push-publikacji-odrzucony-jako-non-fa] a non-fast-forward rejection gives an error status and no sync follows', async () => {
-      const remoteTip = await pushFromOtherClone('pages/other.md', '# other from elsewhere\n');
-      write(dir, 'pages/brief.md', '# brief local\n');
-      const svc = new GitService(dir, [dir]);
-      const syncSpy = vi.spyOn(svc, 'sync');
-
-      const result = await svc.publishFile('pages/brief.md');
-
-      // 1. error status, recovery kind non-fast-forward.
-      expect(result.status).toBe('error');
-      if (result.status !== 'error') throw new Error('unreachable');
-      expect(result.recovery.kind).toBe('non-fast-forward');
-      expect(result.recovery.operation).toBe('push');
-      // 2. no synchronization: sync() not called, HEAD is still the local
-      // publication commit, the remote tip was not merged or rebased in.
-      expect(syncSpy).not.toHaveBeenCalled();
-      expect((await git(['log', '-1', '--format=%s'], dir)).trim()).toBe(PUBLISH_FILE_SUBJECT);
-      await expect(git(['merge-base', '--is-ancestor', remoteTip, 'HEAD'], dir)).rejects.toThrow();
-      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(remoteTip);
-      expect(fs.readFileSync(path.join(dir, 'pages/other.md'), 'utf8')).toBe('# other v1\n');
-    });
-
-    it('a file unchanged against HEAD gives a push alone; nothing ahead → nothing-to-publish', async () => {
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.publishFile('pages/brief.md')).toEqual({ status: 'nothing-to-publish' });
-
-      write(dir, 'pages/other.md', '# other local\n');
-      await git(['commit', '-am', 'local unpushed'], dir);
-      const headBefore = (await git(['rev-parse', 'HEAD'], dir)).trim();
-      const result = await svc.publishFile('pages/brief.md');
-      expect(result).toEqual({ status: 'published', sha: headBefore, branch: 'main' });
-      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
-      expect((await git(['rev-parse', 'main'], bare)).trim()).toBe(headBefore);
-    });
-
-    it('gate and guards: skipped (no repository), no-upstream, busy (lock taken, no wait)', async () => {
-      write(dir, 'pages/brief.md', '# changed\n');
-      const plain = path.join(tmp, 'plain-publish');
-      fs.mkdirSync(plain);
-      expect(await new GitService(plain, [plain]).publishFile('pages/brief.md')).toEqual({ status: 'skipped' });
-
-      const svc = new GitService(dir, [dir]);
-      let inner: unknown;
-      await svc.tryWithRepoLock(async () => {
-        inner = await svc.publishFile('pages/brief.md');
-      });
-      expect(inner).toEqual({ status: 'busy' });
-
-      await git(['branch', '--unset-upstream'], dir);
-      expect(await svc.publishFile('pages/brief.md')).toEqual({ status: 'no-upstream' });
-      // Nothing was committed by any refusal.
-      expect((await git(['log', '-1', '--format=%s'], dir)).trim()).toBe('init');
     });
   });
 

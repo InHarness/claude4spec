@@ -48,7 +48,7 @@ import type { ShadowAcceptRequest } from '../../shared/entities.js';
 import type { WsEvent } from '../../shared/types.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 import { errorHandler } from './errors.js';
-import { gitRouter } from './git.js';
+import { gitRouter, gitShadowsRouter } from './git.js';
 import { releasesRouter } from './releases.js';
 import { shadowAcceptRouter } from './shadow-accept.js';
 
@@ -321,6 +321,8 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     app.use('/api/releases', releasesRouter(releaseService, ws, gitService));
     app.use('/api/shadow-accept', shadowAcceptRouter(releaseService, ws));
     app.use('/api/git', gitRouter(gitService, {}));
+    // 2.1.121 (M28 `3buwjux7`): the shadow list is the process's route, outside the project prefix.
+    app.use('/api/git', gitShadowsRouter({ listShadows: (repoRoot) => gitService.listShadows(repoRoot) }));
     app.use(errorHandler);
 
     vi.spyOn(GitService.prototype as unknown as GitVersionHolder, 'gitVersion').mockResolvedValue('git version 2.38.0');
@@ -593,10 +595,10 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
 
   it('[ac:ac-po-udanym-przyjeciu-get-api-git-shado] after a successful acceptance GET /api/git/shadows no longer lists the accepted shadow', async () => {
     await baseScenario();
-    const before = await request(app).get('/api/git/shadows');
+    const before = await request(app).get(`/api/git/shadows?repoRoot=${encodeURIComponent(fs.realpathSync(dir))}`);
     expect(before.body.shadows.map((s: { id: string }) => s.id)).toEqual(['run-1/spec']);
     expect((await accept()).status).toBe(201);
-    const after = await request(app).get('/api/git/shadows');
+    const after = await request(app).get(`/api/git/shadows?repoRoot=${encodeURIComponent(fs.realpathSync(dir))}`);
     expect(after.status).toBe(200);
     expect(after.body.shadows).toEqual([]);
     // The ref itself is not removed — it is an ancestor of HEAD now.
@@ -963,7 +965,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
 
   it('[ac:ac-przyjecie-cienia-z-supersededby-koncz] [entity:accept-shadow] accepting a shadow with supersededBy (its child\'s shadow descends from its tip) → 409 ACCEPT_SUPERSEDED naming the end of the chain — checked before ACCEPT_STALE, the repository untouched', async () => {
     await chainScenario();
-    const shadows = (await request(app).get('/api/git/shadows')).body.shadows as Array<{ id: string; supersededBy?: string[] }>;
+    const shadows = (await request(app).get(`/api/git/shadows?repoRoot=${encodeURIComponent(fs.realpathSync(dir))}`)).body.shadows as Array<{ id: string; supersededBy?: string[] }>;
     expect(shadows.find((s) => s.id === 'run-7/work')?.supersededBy).toEqual(['run-8/work']);
 
     const before = await repoState();
@@ -1030,7 +1032,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     await chainScenario();
     tip = childTip;
     const listed = async () =>
-      ((await request(app).get('/api/git/shadows')).body.shadows as Array<{ id: string }>).map((s) => s.id).sort();
+      ((await request(app).get(`/api/git/shadows?repoRoot=${encodeURIComponent(fs.realpathSync(dir))}`)).body.shadows as Array<{ id: string }>).map((s) => s.id).sort();
     expect(await listed()).toEqual(['run-7/work', 'run-8/work']);
     const res = await accept({ ref: 'run-8/work' });
     expect(res.status).toBe(201);

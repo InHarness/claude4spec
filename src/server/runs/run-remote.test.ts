@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PUBLISH_FILE_SUBJECT } from '../services/git.js';
 import { RUN_ID_PATTERN } from './run-id.js';
 import {
   compareVersions,
@@ -68,7 +67,7 @@ const wrapGit = (real: RunRemoteDeps['git'], over: Partial<RunRemoteDeps['git']>
   probeRepo: () => real.probeRepo(),
   workspaceHomePath: (h) => real.workspaceHomePath(h),
   checkPathOnUpstream: (p) => real.checkPathOnUpstream(p),
-  publishFile: (p, o) => real.publishFile(p, o),
+  commitProject: (o) => real.commitProject(o),
   showFile: (s, a, r) => real.showFile(s, a, r),
   fetch: () => real.fetch(),
   shadowTip: (id, r) => real.shadowTip(id, r),
@@ -399,9 +398,9 @@ describe('run_remote (M55)', () => {
     expect(body).not.toHaveProperty('continuation');
   });
 
-  it('[ac:ac-niewypchniety-plan-jest-publikowany-p] an artifact file that is not pushed — a plan — is published (a commit of that file alone, pushed) before the order is sent', async () => {
+  it('[ac:ac-niewypchniety-plan-jest-publikowany-p] 2.1.121: an artifact file that is not pushed — a plan — enters the start commit of the whole project, pushed before the order is sent', async () => {
     write(fx.plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1 — edited\n');
-    write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
+    write(fx.project, 'pages/index.md', '# index — local edit of the same project\n');
     let tipAtPut: string | null = null;
     const reply = stub.reply;
     stub.reply = (req) => {
@@ -412,30 +411,35 @@ describe('run_remote (M55)', () => {
     await run(fx.deps(), {});
 
     const tip = await fx.upstreamTip();
-    expect(await git(['log', '-1', '--format=%s', tip], fx.bare)).toBe(PUBLISH_FILE_SUBJECT);
-    expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/app/plans/p1.md');
+    expect(await git(['log', '-1', '--format=%(trailers:key=C4s-Step,valueonly)', tip], fx.bare)).toBe('start');
+    const files = (await git(['show', '--name-only', '--format=', tip], fx.bare)).split('\n');
+    expect(files).toContain('ws/app/plans/p1.md');
+    expect(files).toContain('ws/app/pages/index.md');
     expect(await git(['show', `${tip}:ws/app/plans/p1.md`], fx.bare)).toContain('# P1 — edited');
-    // The order went out after the publication, on top of it.
+    // The order went out after the start commit, on top of it.
     expect(tipAtPut).toBe(tip);
-    // The unrelated edit was not published.
-    expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
   });
 
-  it('the publication names the calling thread, so its git:status-changed carries it (ASSUMPTION:dev-0008)', async () => {
+  it('2.1.121: the start commit carries the start trailers with the run id of the declaration', async () => {
     write(fx.plansDir, 'p1.md', '# P1 — edited\n');
     const deps = fx.deps();
     const realGit = deps.git;
-    const publishFile = vi.fn((p: string, opts?: { threadId?: string | null }) => realGit.publishFile(p, opts));
-    const git2 = wrapGit(realGit, { publishFile });
+    const commitProject = vi.fn((o: { subject: string; body?: string; trailers: Record<string, string> }) => realGit.commitProject(o));
+    const git2 = wrapGit(realGit, { commitProject });
     await run({ ...deps, git: git2 }, {});
-    expect(publishFile).toHaveBeenCalledWith('ws/app/plans/p1.md', { threadId: 't1' });
+    expect(commitProject).toHaveBeenCalledTimes(1);
+    expect(commitProject.mock.calls[0]![0].trailers['C4s-Step']).toBe('start');
+    expect(commitProject.mock.calls[0]![0].trailers['C4s-Workflow-Run']).toEqual(expect.any(String));
   });
 
   it('[ac:ac-plik-planu-rozny-na-head-i-upstreamie] 2.1.111: a plan file still different on HEAD and the upstream after the publication is no refusal — the path check only gives the base sha (the upstream tip) and the remote', async () => {
     write(fx.plansDir, 'p1.md', '# P1 — edited\n');
     const deps = fx.deps();
-    // A publication that reports success but leaves the upstream behind: the check sees `path-dirty`.
-    const git2 = wrapGit(deps.git, { publishFile: async () => ({ status: 'published', sha: 'f'.repeat(40), branch: 'main' }) });
+    // A start commit that takes nothing and a push that reports success leave the upstream behind: the check sees `path-dirty`.
+    const git2 = wrapGit(deps.git, {
+      commitProject: async () => ({ status: 'nothing-to-commit' }),
+      publishBranch: async () => ({ status: 'published', sha: 'f'.repeat(40), branch: 'main' }),
+    });
     expect((await deps.git.checkPathOnUpstream('ws/app/plans/p1.md')).status).toBe('path-dirty');
     const result = await run({ ...deps, git: git2 }, {});
     const { body } = put();
@@ -452,18 +456,18 @@ describe('run_remote (M55)', () => {
     expect(put().body.baseSha).toBe(await fx.upstreamTip());
   });
 
-  it('[ac:ac-m55-brief-niezacommitowany-commit-tylko-briefu] an uncommitted (untracked) artifact — a plan — orders the Remote Run: that file alone is committed and pushed before the order', async () => {
+  it('2.1.121: an uncommitted (untracked) artifact — a plan — orders the Remote Run: the start commit takes the whole project and is pushed before the order', async () => {
     write(fx.plansDir, 'p3.md', '---\ntype: plan\ntitle: P3\n---\n# P3 — new\n');
-    write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
+    write(fx.project, 'pages/index.md', '# index — local edit of the same project\n');
     expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/plans/p3.md');
     await run(fx.deps(), { artifact: 'p3.md' });
     const tip = await fx.upstreamTip();
-    expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/app/plans/p3.md');
+    expect((await git(['show', '--name-only', '--format=', tip], fx.bare)).split('\n')).toContain('ws/app/plans/p3.md');
     expect(put().body.baseSha).toBe(tip);
     expect((put().body.task as { artifact: unknown }).artifact).toEqual({ kind: 'plan', projectId: 'app', path: 'p3.md' });
     expect(put().body.command).toContain('p3.md');
     expect(await git(['status', '--porcelain'], fx.repo)).not.toContain('ws/app/plans/p3.md');
-    expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/app/pages/index.md');
+    expect(await git(['status', '--porcelain'], fx.repo)).not.toContain('ws/app/pages/index.md');
   });
 
   it('[ac:ac-zlecenie-runu-z-definicja-komenda-nie] 2.1.116: no order names an agent definition — neither a plan-execution nor a brief-implementation one carries `agent`; without the timeout parameter neither carries `timeoutMinutes`', async () => {
@@ -515,9 +519,12 @@ describe('run_remote (M55)', () => {
       expect(fx.fullRow(result.runId)).toMatchObject({ project_id: 'code', artifact_kind: 'brief', artifact_project_id: 'spec' });
     });
 
-    it('[ac:ac-m55-brief-niezacommitowany-commit-tylko-briefu] [ac:ac-m55-commit-briefu-na-upstreamie-przed-zleceniem] 2.1.111: an uncommitted brief is committed alone and pushed before the order — other uncommitted changes stay local', async () => {
+    it('[ac:ac-m55-commit-briefu-na-upstreamie-przed-zleceniem] 2.1.121: the start commit takes the Remote Run project, not the uncommitted files of another project of the repository; it is pushed before the order', async () => {
       write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b2.md', '---\ntype: brief\n---\n# Brief b2\n');
-      write(fx.project, 'pages/index.md', '# index — unrelated local edit\n');
+      await git(['add', '--', 'ws/spec/.claude4spec/briefs/b2.md'], fx.repo);
+      await git(['commit', '-m', 'brief b2'], fx.repo);
+      write(fx.project, 'pages/index.md', '# index — local edit of the Remote Run project\n');
+      write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b1.md', '---\ntype: brief\n---\n# Brief b1 — edited, uncommitted\n');
       let tipAtPut: string | null = null;
       const reply = stub.reply;
       stub.reply = (req) => {
@@ -528,23 +535,15 @@ describe('run_remote (M55)', () => {
       const result = await runRemote(fx.deps(), { ...BRIEF, artifact: 'b2.md', host: 'a', threadId: null });
 
       const tip = await fx.upstreamTip();
-      expect(await git(['log', '-1', '--format=%s', tip], fx.bare)).toBe(PUBLISH_FILE_SUBJECT);
-      expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/spec/.claude4spec/briefs/b2.md');
+      expect(await git(['log', '-1', '--format=%(trailers:key=C4s-Step,valueonly)', tip], fx.bare)).toBe('start');
+      expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/app/pages/index.md');
+      expect(await git(['show', `${tip}:ws/spec/.claude4spec/briefs/b2.md`], fx.bare)).toContain('# Brief b2');
       // The order went out after the commit was on the upstream, on top of it.
       expect(tipAtPut).toBe(tip);
       expect(put().body.task).toEqual(briefTask('b2.md'));
       expect(fx.registry.get(result.runId)).toMatchObject({ artifactKind: 'brief', artifactProjectId: 'spec', artifactPath: 'b2.md' });
-      const status = await git(['status', '--porcelain'], fx.repo);
-      expect(status).not.toContain('b2.md');
-      expect(status).toContain('ws/app/pages/index.md');
-    });
-
-    it('2.1.111: a brief edited against HEAD is committed alone as well', async () => {
-      write(path.join(fx.home, 'spec/.claude4spec/briefs'), 'b1.md', '---\ntype: brief\n---\n# Brief b1 — edited\n');
-      await run(fx.deps(), { ...BRIEF });
-      const tip = await fx.upstreamTip();
-      expect(await git(['show', '--name-only', '--format=', tip], fx.bare)).toBe('ws/spec/.claude4spec/briefs/b1.md');
-      expect(put().body.baseSha).toBe(tip);
+      // The uncommitted file of the other project stays uncommitted.
+      expect(await git(['status', '--porcelain'], fx.repo)).toContain('ws/spec/.claude4spec/briefs/b1.md');
     });
 
     it('[ac:ac-m55-brief-codebase-z-upstreamem-zwraca-runid] a brief order from a Codebase project in a repository with an upstream returns a runId and the host', async () => {
@@ -572,13 +571,13 @@ describe('run_remote (M55)', () => {
 
     it('[ac:ac-narzedzie-run-remote-z-agent-brief-im] `agent: brief-implementation` without fromRunId (and without a brief) ends with INVALID_ARGS — no push, no row, no PUT', async () => {
       // 2.1.116: a first order names no agent definition at all — its workflow is `workflow`.
-      const publishFile = vi.spyOn(fx.git, 'publishFile');
+      const commitProject = vi.spyOn(fx.git, 'commitProject');
       for (const input of [{ agent: 'brief-implementation' }, { ...BRIEF, agent: 'brief-implementation' }] as RunRemoteInput[]) {
         const err = await refusal(run(fx.deps(), input));
         expect(err.code).toBe('INVALID_ARGS');
         expect(err.message).toContain('`agent`');
       }
-      expect(publishFile).not.toHaveBeenCalled();
+      expect(commitProject).not.toHaveBeenCalled();
       expect(fx.rows()).toEqual([]);
       expect(stub.requests).toHaveLength(0);
     });
@@ -625,7 +624,7 @@ describe('run_remote (M55)', () => {
       ];
       for (const [result, code] of cases) {
         const deps = fx.deps();
-        const git2 = wrapGit(deps.git, { publishBranch: async () => result, publishFile: async () => result });
+        const git2 = wrapGit(deps.git, { publishBranch: async () => result });
         for (const input of [{ ...BRIEF }, {}] as RunRemoteInput[]) {
           expect((await refusal(run({ ...deps, git: git2 }, input))).code).toBe(code);
         }
@@ -641,14 +640,14 @@ describe('run_remote (M55)', () => {
     fx.addSpecProject('spec');
     await fx.pushAll('add specification project spec with brief b1.md');
     const deps = fx.deps();
-    const publishFile = vi.fn(deps.git.publishFile.bind(deps.git));
+    const commitProject = vi.fn(deps.git.commitProject.bind(deps.git));
     const publishBranch = vi.fn(deps.git.publishBranch.bind(deps.git));
-    const noRepo = wrapGit(deps.git, { probeRepo: async () => null, publishFile, publishBranch });
+    const noRepo = wrapGit(deps.git, { probeRepo: async () => null, commitProject, publishBranch });
     for (const input of [{}, BRIEF_ORDER] as RunRemoteInput[]) {
       const err = await refusal(run({ ...deps, git: noRepo }, input));
       expect(err.code, JSON.stringify(input)).toBe('GIT_UNAVAILABLE');
     }
-    expect(publishFile).not.toHaveBeenCalled();
+    expect(commitProject).not.toHaveBeenCalled();
     expect(publishBranch).not.toHaveBeenCalled();
     expect(fx.rows()).toEqual([]);
     expect(stub.requests).toHaveLength(0);
@@ -659,7 +658,7 @@ describe('run_remote (M55)', () => {
     let probes = 0;
     const vanishing = wrapGit(deps.git, {
       probeRepo: async () => (probes++ === 0 ? deps.git.probeRepo() : null),
-      publishFile: async () => ({ status: 'skipped' }),
+      commitProject: async () => ({ status: 'skipped' }),
     });
     const err = await refusal(run({ ...deps, git: vanishing }, {}));
     expect(err.code).toBe('GIT_UNAVAILABLE');
@@ -1317,12 +1316,12 @@ describe('run_remote with fromRunId — the continuation (M55 fdu51xri)', () => 
     write(fx.plansDir, 'p1.md', '---\ntype: plan\ntitle: P1\n---\n# P1 — edited after the parent\n');
     const tipBefore = await fx.upstreamTip();
     const headBefore = await git(['rev-parse', 'HEAD'], fx.repo);
-    const publishFile = vi.spyOn(fx.git, 'publishFile');
+    const commitProject = vi.spyOn(fx.git, 'commitProject');
     const checkPath = vi.spyOn(fx.git, 'checkPathOnUpstream');
 
     await run(fx.deps(), { fromRunId: PARENT });
 
-    expect(publishFile).not.toHaveBeenCalled();
+    expect(commitProject).not.toHaveBeenCalled();
     expect(checkPath).not.toHaveBeenCalled();
     expect(await fx.upstreamTip()).toBe(tipBefore);
     expect(await git(['rev-parse', 'HEAD'], fx.repo)).toBe(headBefore);

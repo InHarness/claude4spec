@@ -1,10 +1,37 @@
 import { Router } from 'express';
 import type { GitService } from '../services/git.js';
-import type { GitFetchResponse, GitShadowsResponse, GitStatusResponse, GitSyncResponse } from '../../shared/git.js';
+import type { GitFetchResponse, GitShadow, GitShadowsResponse, GitStatusResponse, GitSyncResponse } from '../../shared/git.js';
 
 /**
- * M28 — `/api/git/*`. Own prefix (exception to the L4 convention). `GET /status`,
- * `GET /branches` and `GET /shadows` are read-only. `POST /checkout` and `POST /sync` (HEAD and
+ * 2.1.121 (M28 `3buwjux7`, `qdgstq7n`, endpoint `get-api-git-shadows`, dto
+ * `git-shadows-response`) — `GET /api/git/shadows?repoRoot=<abs>`, mounted ONCE
+ * per process, outside the project prefix, beside the workspace routes: the
+ * subject of the list is a repository, not a project, so there is no prefix to
+ * fill. `repoRoot` is the absolute root of the repository — the `rootPath` of
+ * the git status. The answer is `listShadows(repoRoot)` (one list per
+ * repository, the same whichever project asks); a `repoRoot` that is not the
+ * root of a detected repository holding a workspace project (`null`), a
+ * missing or non-string one → an empty list. Read-only, no body, no
+ * repository lock; every outcome is a 200.
+ */
+export function gitShadowsRouter(deps: { listShadows: (repoRoot: string) => Promise<GitShadow[] | null> }): Router {
+  const router = Router();
+  router.get('/shadows', async (req, res, next) => {
+    try {
+      const repoRoot = typeof req.query.repoRoot === 'string' ? req.query.repoRoot : '';
+      const body: GitShadowsResponse = { shadows: repoRoot ? ((await deps.listShadows(repoRoot)) ?? []) : [] };
+      res.json(body);
+    } catch (err) {
+      next(err);
+    }
+  });
+  return router;
+}
+
+/**
+ * M28 — `/api/git/*` under the project prefix. Own prefix (exception to the L4
+ * convention). `GET /status` and `GET /branches` are read-only; 2.1.121: the
+ * shadow list is not here — it is the process's (`gitShadowsRouter`). `POST /checkout` and `POST /sync` (HEAD and
  * working tree) and `POST /fetch` (remote-tracking refs) write to `.git` but — like the
  * others — never surface an HTTP error for a domain outcome
  * (dirty tree, unknown branch, busy, git failure): every result rides
@@ -57,19 +84,6 @@ export function gitRouter(
   router.get('/branches', async (_req, res, next) => {
     try {
       res.json(await gitService.listBranches());
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  // GET /api/git/shadows — 2.1.46 (endpoint get-api-git-shadows, dto
-  // git-shadows-response, M28 dadc3w49): the shadows from `refs/runs/*` that
-  // pass the list filter. Read-only, no body, no repository lock, never throws;
-  // no repository (`listShadows() === null`) → an empty list.
-  router.get('/shadows', async (_req, res, next) => {
-    try {
-      const body: GitShadowsResponse = { shadows: (await gitService.listShadows()) ?? [] };
-      res.json(body);
     } catch (err) {
       next(err);
     }

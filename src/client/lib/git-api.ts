@@ -19,10 +19,13 @@ export const gitApi = {
     return handle<GitBranchesResponse>(await apiFetch('/api/git/branches'));
   },
   /** 2.1.46 (M28 846dmtbu, endpoint `get-api-git-shadows`): the shadows for the
-   *  header's „Shadows” section and the Shadows tab's picker. Read-only; git off
-   *  or no repository answers an empty list. */
-  async shadows(): Promise<GitShadowsResponse> {
-    return handle<GitShadowsResponse>(await apiFetch('/api/git/shadows'));
+   *  header's „Shadows” section and the Shadows tab's picker. Read-only; no
+   *  repository answers an empty list. 2.1.121 (M28 `3buwjux7`): one list per
+   *  repository — the route lies OUTSIDE the project prefix (plain `fetch`, not
+   *  `apiFetch`) and names the repository by `repoRoot`, the `rootPath` of the
+   *  git status. */
+  async shadows(repoRoot: string): Promise<GitShadowsResponse> {
+    return handle<GitShadowsResponse>(await fetch(`/api/git/shadows?repoRoot=${encodeURIComponent(repoRoot)}`));
   },
   /** 0.1.123: switch HEAD to an existing local branch. Never rejects on a
    *  domain outcome (dirty tree, unknown branch, busy) — see `status` on the

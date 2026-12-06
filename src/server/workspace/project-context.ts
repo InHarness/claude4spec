@@ -116,7 +116,7 @@ import { RootRegistry, rootDirAbs } from '../roots/registry.js';
 import { headChangeOriginMarker } from '../fs/head-change-origin.js';
 import { isExcludedSubtree } from '../fs/watch-ignore.js';
 import { mountRelPaths } from '../fs/mount-paths.js';
-import { kindSelects, type RegistryRoot } from '../../shared/root-kinds.js';
+import { kindSelects, type RegistryRoot, type RootKind } from '../../shared/root-kinds.js';
 import { FileVersionCapture } from '../services/file-version-capture.js';
 import { EntityStore } from '../services/entity-store.js';
 import { EntityIndexerService } from '../services/entity-indexer.js';
@@ -342,6 +342,14 @@ export interface ProjectContextDeps {
    */
   runs?: { hosts(): RunRemoteHost[]; projects(): RunReadProject[] };
   /**
+   * 2.1.121 (M28 `88mvpxhp`, `m28l13rt`): the registry roots (absolute dirs,
+   * each with its kind) of the workspace's projects whose context is built —
+   * the shadow list reads the release-flag roots of every project of its
+   * repository, so every project of one repository sees the same list. Read
+   * per call. Absent ⇒ this project's own roots only (hand-built rigs).
+   */
+  repoProjectRoots?: () => ReadonlyArray<{ dir: string; kind: RootKind }>;
+  /**
    * 2.1.95 (M64 `nom564wa`, M31 `m31ctx001`): the workspace's project states —
    * the read of the workspace's project states (`readStates`: the queue order
    * kept, a failed build past its window put back at its end) — and the name
@@ -456,6 +464,13 @@ export interface ProjectContext {
    * Optional so hand-built test contexts need not supply it.
    */
   runProject?: RunReadProject;
+  /**
+   * 2.1.121 (M28 `dadc3w49`, `qdgstq7n`): this context's git service — read by
+   * the process-level shadow list route (`GET /api/git/shadows?repoRoot=`) and
+   * by the other projects of the repository for their registry roots.
+   * Optional so hand-built test contexts need not supply it.
+   */
+  gitService?: GitService;
   /**
    * 2.1.110 (M56 `spu71m1a`, M40 `j37qjvvh` / `kmsqgpvd`): label ABSOLUTE
    * paths lying on THIS context instance's mounts (its registry roots) as
@@ -1469,8 +1484,9 @@ async function buildInner(
   releaseService.setReleaseFlagRootDirs(releaseFlagRootDirs);
   // M28 Git Sync — best-effort mirroring of release create/push into the user's
   // git repo. `detect()` probes the roots of kind `pages` for a worktree; the
-  // staging set is every registry root (those page roots + the system roots) +
-  // config.json. Reads config per-action.
+  // staging set (2.1.121, M28 `svbcdiz8`) is every registry root of THIS project
+  // whose kind carries `zapis` or `release` (page roots, system roots, the code
+  // root), with its kind's exclusions, + config.json. Reads config per-action.
   // 0.1.123: `checkout()` hard-blocks while a turn is live, so it shares the
   // same `activeAdapters` predicate as `ProjectContext.hasInFlightTurn` below.
   // 2.1.10 (M49 7xmafzkd): `git:status-changed` goes to this project's room.
@@ -1508,6 +1524,11 @@ async function buildInner(
   // 2.1.110 (M28 dadc3w49 → M56): the shadow list admits a plan/prompt Run shadow of this project by
   // the plan files the acceptance admits — the rule and the plans roots are the comparison's.
   gitService.setShadowPlanAdmission((shadow, rootPath) => releaseService.shadowListAdmitsByPlans(shadow, rootPath));
+  // 2.1.121 (M28 `88mvpxhp`): the shadow list's pathspecs are the release-flag roots of every project of the repository.
+  if (deps.repoProjectRoots) {
+    const repoProjectRoots = deps.repoProjectRoots;
+    gitService.setRepoProjectRoots(() => repoProjectRoots());
+  }
   // 2.1.100 (M56 → M31): the workspace's projects — where a shadow's entry `plan` may lie.
   releaseService.setWorkspaceProjects(() =>
     listProjects(registry.getWorkspace(workspace.name) ?? workspace).projects.map((p) => p.id),
@@ -2791,6 +2812,7 @@ async function buildInner(
     openThreadAndRunTurn: (input: OpenThreadAndRunTurnInput) => openThreadAndRunTurn(agentDeps, input),
     // 2.1.116 (M55 `x3t8r0bg`): without `pages` the project lists no Remote Run's result.
     runProject: { projectId, git: gitService, hasPages },
+    gitService,
     // 2.1.110 (M56 `spu71m1a`): the acceptance of another project's Run shadow labels its plan files here.
     markOrigin: headChangeOriginMarker(w, () => headChangeMounts, 'agent'),
     ...(hasBriefs

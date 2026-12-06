@@ -14,7 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { GitStatusResponse } from '../../../shared/git.js';
 import type { ConfigResponse } from '../../lib/api.js';
-import type { CardDraft, ConfigKeyPath } from '../settings/registry.js';
+import { assembleSettings, type CardDraft, type ConfigKeyPath } from '../settings/registry.js';
 
 vi.mock('../../lib/project-reload.js', () => ({ reloadProjectRoute: () => {} }));
 
@@ -125,6 +125,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('#git settings card — every project type (2.1.121, M28 4cp5vqa6)', () => {
+  it('[ac:ac-w-projekcie-bez-pages-strona-ustawien] [section:4cp5vqa6] in a project without `pages` the settings page has the `#git` card with its Git integration element', () => {
+    const cardOf = (capabilities: string[]) =>
+      assembleSettings([GIT_SETTINGS], 'project', new Set(capabilities)).find((c) => c.decl.anchor === 'git');
+    const codebase = cardOf(['code-root']);
+    expect(codebase).toBeDefined();
+    expect(codebase!.elements.map((e) => e.id)).toEqual(['git-integration']);
+    // The same card with `pages`.
+    expect(cardOf(['pages'])!.elements.map((e) => e.id)).toEqual(['git-integration']);
+    // Neither the card nor its element names a required capability.
+    expect(GIT_SETTINGS.cards![0]!.requires).toBeUndefined();
+    expect(GIT_SETTINGS.elements![0]!.requires).toBeUndefined();
+  });
+});
+
 describe('#git settings card — repository status from GET /api/git/status', () => {
   it('[ac:ac-gdy-adne-repo-git-nie-jest-wykryte-w-pa] [ac:ac-detect-przy-braku-git-w-path-lub] with no git repository detected (detected: false — no repository or no git in PATH), the #git card shows the empty state without any sub-control', async () => {
     status = NOT_DETECTED;
@@ -134,7 +149,7 @@ describe('#git settings card — repository status from GET /api/git/status', ()
     // The branch list feeds only the hidden commit-target lists — not read.
     expect(requested).not.toContain('/api/git/branches');
     expect(host.textContent).toContain(
-      'No git repository detected. Git sync options are available only when your pages live inside a git repository.',
+      'No git repository detected. Git sync options are available only when this project lives inside a git repository.',
     );
     // No control at all — no master switch either.
     expect(host.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);

@@ -164,7 +164,7 @@ import {
   writeWorkflowRunFile,
   type WorkflowRunsRoot,
 } from './run-file.js';
-import { fileAtHead, headSha, runCommits, type WorkflowRunCommit } from './run-git.js';
+import { changedPaths, fileAtHead, headSha, runCommits, type WorkflowRunCommit, type WorkflowTreeReader } from './run-git.js';
 import { loopRunOf, releaseLoopLock, type LoopRunHandle } from './run-state.js';
 import {
   admitWorkflowStart,
@@ -223,7 +223,7 @@ export interface WorkflowLoopDeps extends WorkflowStartDeps {
    * waits for the turn to end on its own and the loop exits after it.
    */
   abortSubThreadTurns?: (workflowThreadId: string) => void;
-  git?: Pick<GitServiceProjectless, 'pathsClean' | 'commitPaths'>;
+  git?: Pick<GitServiceProjectless, 'commitPaths'> & WorkflowTreeReader;
   results?: PendingWorkflowResults;
   /** Runs one check command of the `Checki` key in the commit repository. Default: the M65 check runner. */
   runCheck?: (check: ImplementationCheck, opts: RunCheckOptions) => Promise<CheckRunResult>;
@@ -474,7 +474,7 @@ interface RunCtx {
   threadId: string;
   /** 2.1.114: the loop's run in process, with its stop marker (M66 `stke4n4t`). */
   handle: LoopRunHandle;
-  git: Pick<GitServiceProjectless, 'pathsClean' | 'commitPaths'>;
+  git: Pick<GitServiceProjectless, 'commitPaths'> & WorkflowTreeReader;
   results: PendingWorkflowResults;
   memory: WorkflowLoopMemory;
   /** `retry-close-actions`: a resume of a `done` run runs the pending `retried` actions and nothing else. */
@@ -569,7 +569,7 @@ function prepare(
     runPath: workflowRunRelPath(file.id),
     threadId,
     handle,
-    git: deps.git ?? projectlessGit,
+    git: deps.git ?? { commitPaths: projectlessGit.commitPaths, changedPaths },
     results: deps.results ?? PENDING_WORKFLOW_RESULTS,
     memory,
     retryCloseOnly: admitted.start === 'retry-close-actions',
@@ -1706,7 +1706,7 @@ async function commitStepNow(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowS
  * commit scope holds no change outside the run file is not committed: it goes
  * back to its writing role for one more round and the run waits with
  * `unclear-state` — the answer becomes the writing role's instruction. Ignored
- * files are no change (`pathsClean` never names them).
+ * files are no change (`changedPaths` never names them).
  *
  * The round limit holds here too: when one more round would pass `Rundy
  * poprawek`, the step goes back to `writing` without a new round and the run

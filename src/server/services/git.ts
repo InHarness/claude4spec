@@ -21,7 +21,8 @@
  * error recovery).
  */
 
-import { KIND_DECLARATIONS, SYSTEM_ROOTS } from '../../shared/root-kinds.js';
+import { KIND_DECLARATIONS, SYSTEM_ROOTS, type RootKind } from '../../shared/root-kinds.js';
+import { GITIGNORE_EXCLUSION as GITIGNORE_EXCLUSION_VALUE } from '../roots/namespace.js';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -197,9 +198,6 @@ function lockForKey(key: string): GitRepoLock {
 
 const BUSY_MESSAGE = 'A background task is running — try again in a moment.';
 
-/** 2.1.64 (M28 ejwze5r4): the fixed subject of a `publishFile` commit; its body carries the path. */
-export const PUBLISH_FILE_SUBJECT = 'c4s: publish file for remote run';
-
 /**
  * 2.1.64 (M28 xp56ebqc, "Oczyszczony remote"): a remote address without
  * credentials. `http(s)`: the whole userinfo goes. SSH (`ssh://` or the
@@ -359,11 +357,6 @@ export type GitRepoRootResult =
 
 export type GitFindFilesResult = { status: 'ok'; paths: string[] } | { status: 'error'; message: string };
 
-export type GitPathsCleanResult =
-  | { status: 'clean' }
-  | { status: 'dirty'; paths: string[] }
-  | { status: 'error'; message: string };
-
 export type GitMovePathsResult =
   | { status: 'moved'; moves: GitMove[] }
   | { status: 'error'; message: string; moved: GitMove[] };
@@ -405,7 +398,6 @@ export type GitCommitPathsResult =
 export interface GitServiceProjectless {
   repoRoot(dir: string): Promise<GitRepoRootResult>;
   findFiles(root: string, pattern: string): Promise<GitFindFilesResult>;
-  pathsClean(root: string, paths: string[]): Promise<GitPathsCleanResult>;
   movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult>;
   commitPaths(root: string, opts: GitCommitPathsOptions): Promise<GitCommitPathsResult>;
   initRepo(dir: string, identity?: GitIdentity): Promise<GitInitRepoResult>;
@@ -431,11 +423,6 @@ function untranslatedGitEnv(): NodeJS.ProcessEnv {
 
 function runGitIn(dir: string, args: string[], env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
   return pexec('git', args, { cwd: dir, maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
-}
-
-/** A pathspec matching `p` literally (no glob, no magic). */
-function literalPathspec(p: string): string {
-  return `:(literal)${p}`;
 }
 
 /** A non-empty value of `key` from the git config seen in `dir` (repository, global, system); `''` when unset. */
@@ -507,41 +494,6 @@ async function findFilesIn(root: string, pattern: string): Promise<GitFindFilesR
       pathspec,
     ]);
     return { status: 'ok', paths: [...new Set(splitNul(stdout))].sort() };
-  } catch (err) {
-    return { status: 'error', message: errMessage(err) };
-  }
-}
-
-/**
- * 2.1.112 (M28 aetxfdew): can `paths` be moved without losing anyone's work?
- * `clean` — no change in tracked files (working tree or index) and no
- * untracked, not ignored file under any of them; otherwise `dirty` with the
- * paths that break it (as `git status` names them). Ignored files never make
- * a path dirty. No paths → `clean`. Reads only, no lock.
- */
-async function pathsCleanIn(root: string, paths: string[]): Promise<GitPathsCleanResult> {
-  if (paths.length === 0) return { status: 'clean' };
-  try {
-    const { stdout } = await runGitIn(root, [
-      '--no-optional-locks',
-      'status',
-      '--porcelain=v1',
-      '-z',
-      '--untracked-files=all',
-      '--',
-      ...paths.map(literalPathspec),
-    ]);
-    const dirty: string[] = [];
-    const entries = splitNul(stdout);
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i]!;
-      const xy = entry.slice(0, 2);
-      dirty.push(entry.slice(3));
-      // A rename/copy carries its source path as the next entry.
-      if ((xy.includes('R') || xy.includes('C')) && i + 1 < entries.length) dirty.push(entries[++i]!);
-    }
-    const unique = [...new Set(dirty.filter((p) => p.length > 0))];
-    return unique.length === 0 ? { status: 'clean' } : { status: 'dirty', paths: unique };
   } catch (err) {
     return { status: 'error', message: errMessage(err) };
   }
@@ -661,8 +613,8 @@ function commitPathsMessage(opts: GitCommitPathsOptions): { message: string } | 
  * release-driven operations. A commit of this operation is never a release:
  * it goes through none of the release entry points (`commitOnRelease`,
  * `commitPull`) and records nothing in the release store — its consumer is
- * the workflow loop (M66 g7e2ozoz). The cleanliness of the paths beforehand
- * is the caller's (`pathsClean`). A dir outside any repository is `error`.
+ * the workflow loop (M66 g7e2ozoz). Which paths to pass is the caller's. A
+ * dir outside any repository is `error`.
  */
 async function commitPathsIn(root: string, opts: GitCommitPathsOptions): Promise<GitCommitPathsResult> {
   const msg = commitPathsMessage(opts);
@@ -839,7 +791,6 @@ async function initRepoIn(dir: string, identity?: GitIdentity): Promise<GitInitR
 export const projectlessGit: GitServiceProjectless = {
   repoRoot: repoRootOf,
   findFiles: findFilesIn,
-  pathsClean: pathsCleanIn,
   movePaths: movePathsIn,
   commitPaths: commitPathsIn,
   initRepo: initRepoIn,
@@ -851,6 +802,13 @@ export const projectlessGit: GitServiceProjectless = {
  * returns exactly this, and a full `detect()` result satisfies it too.
  */
 export type GitRepoRoot = Pick<GitRepoInfo, 'detected' | 'rootPath'>;
+
+/**
+ * 2.1.121 (M28 `svbcdiz8`): one member of the staging set — the realpath'd dir
+ * of a root (or `config.json`) and the `:(exclude,glob)` pathspecs of its
+ * kind's exclusions, relative to the repository root.
+ */
+type StagingTarget = { path: string; excludes: string[] };
 
 const NOT_DETECTED: GitRepoInfo = {
   detected: false,
@@ -867,15 +825,17 @@ const NOT_DETECTED: GitRepoInfo = {
 export interface GitServiceScope {
   /**
    * Dirs of the root of kind `sources` (M62, only with `code-root`) — probed
-   * by `detect()` together with the page roots, never staged (`zapis = nie`).
+   * by `detect()` together with the page roots. 2.1.121 (M28 `svbcdiz8`): a
+   * member of the staging set like every registry root, decided by the flags
+   * of its kind alone (`sources` has `release` = tak), with its exclusions.
    */
   sourceRootDirs?: string[];
   /**
    * Does the project have the `pages` capability? 2.1.111 (M28): no gate of
    * the service reads it — every gate is a detected repository, with or
-   * without pages. 2.1.116 (M55 `x3t8r0bg`): read by the shadow list only —
-   * a Remote Run's result is a shadow to accept only in a project with a
-   * `pages` root, so without one `listShadows()` lists none. Default `true`.
+   * without pages. 2.1.121 (M28 `88mvpxhp`): the shadow list does not read it
+   * either — the list is one per repository, whatever the project's type.
+   * Kept so existing call sites stay valid; read by nothing.
    */
   hasPages?: boolean;
 }
@@ -887,10 +847,18 @@ export class GitService {
   /**
    * 2.1.89 (M28 mm4bidri): `detect()`'s probe locations — the roots of kind
    * `pages` plus the root of kind `sources`, in that order (the first root
-   * inside a worktree wins). Of these only the page roots are staged (kind
-   * `pages` has `zapis = tak`, `sources` has `zapis = nie`).
+   * inside a worktree wins).
    */
   private readonly detectRootDirs: string[];
+
+  /**
+   * 2.1.121 (M28 `svbcdiz8`, `m28l13rt`): the roots of THIS project's registry
+   * as the service knows them — the page roots, the system roots and the code
+   * root — each with its kind. The staging set is the members whose kind
+   * carries `zapis` or `release`; no root is recognised by its kind beyond
+   * reading that kind's flags and exclusions.
+   */
+  private readonly registryRoots: ReadonlyArray<{ dir: string; kind: RootKind }>;
 
   /**
    * 2.1.55 (M28 sw1u84nn): the release commits that CREATED their branch in
@@ -907,7 +875,7 @@ export class GitService {
    * 2.1.110 (M28 `dadc3w49`, `m28l13rt`): the plan admission of the shadow
    * list — does `shadow` (a ref whose diff `merge-base..tip` does not touch
    * the release-flag roots) still go on the list, because it is a Remote Run
-   * shadow of THIS project whose `task` (2.1.116, read by M55 `j8svkkoq`)
+   * shadow (2.1.121, M28 `88mvpxhp`: of any project of the repository) whose `task` (2.1.116, read by M55 `j8svkkoq`)
    * carries an artifact of kind `plan` and whose diff touches a plan file the
    * acceptance admits (the entry plan — 2.1.113: its
    * body, `title` or flag, M56 `88o6tt2w` — or a plan of the set E, M56 `qiujabss` / `vtilrlp4`)? The
@@ -925,12 +893,26 @@ export class GitService {
   }
 
   /**
-   * 2.1.116 (M55 `x3t8r0bg`): does the project have a `pages` root? Reviewing
-   * and accepting a shadow needs the `pages` capability, so without it the
-   * shadow list shows no Remote Run's result — whatever its workflow (the
-   * 2.1.111 exclusion of a Run with a `brief` input is gone with it).
+   * 2.1.121 (M28 `dadc3w49`, `88mvpxhp`, `m28l13rt`): the registry roots of the
+   * workspace's projects, each with its kind — the shadow list's pathspecs are
+   * the release-flag roots of EVERY project of the repository, not of this one
+   * alone, so every project of one repository sees the same list. Roots outside
+   * the repository are left out by the list itself. Wired by the process
+   * (`setRepoProjectRoots`); unwired: this project's roots only.
    */
-  private readonly hasPages: boolean;
+  private repoProjectRoots: () => ReadonlyArray<{ dir: string; kind: RootKind }> = () => [];
+  setRepoProjectRoots(roots: () => ReadonlyArray<{ dir: string; kind: RootKind }>): void {
+    this.repoProjectRoots = roots;
+  }
+
+  /**
+   * 2.1.121 (M28 `m28l13rt`): this project's registry roots as the service
+   * knows them (absolute dirs, each with its kind) — what another project of
+   * the same repository reads for the pathspecs of the shadow list.
+   */
+  projectRegistryRoots(): ReadonlyArray<{ dir: string; kind: RootKind }> {
+    return this.registryRoots;
+  }
 
   /**
    * @param cwd               project root (holds `.claude4spec/config.json`).
@@ -962,9 +944,12 @@ export class GitService {
     scope: GitServiceScope = {},
   ) {
     this.pageRootDirs = pageRootDirs.map((d) => path.resolve(cwd, d));
-    this.hasPages = scope.hasPages ?? true;
-    this.detectRootDirs = [
-      ...new Set([...this.pageRootDirs, ...(scope.sourceRootDirs ?? []).map((d) => path.resolve(cwd, d))]),
+    const sourceRootDirs = (scope.sourceRootDirs ?? []).map((d) => path.resolve(cwd, d));
+    this.detectRootDirs = [...new Set([...this.pageRootDirs, ...sourceRootDirs])];
+    this.registryRoots = [
+      ...this.pageRootDirs.map((dir) => ({ dir, kind: 'pages' as RootKind })),
+      ...SYSTEM_ROOTS.map((r) => ({ dir: path.resolve(cwd, r.dir), kind: r.kind as RootKind })),
+      ...sourceRootDirs.map((dir) => ({ dir, kind: 'sources' as RootKind })),
     ];
   }
 
@@ -1184,11 +1169,6 @@ export class GitService {
     return projectlessGit.findFiles(root, pattern);
   }
 
-  /** 2.1.112 (M28 aetxfdew): see `projectlessGit.pathsClean`. */
-  pathsClean(root: string, paths: string[]): Promise<GitPathsCleanResult> {
-    return projectlessGit.pathsClean(root, paths);
-  }
-
   /** 2.1.112 (M28 l4jdpvxu): see `projectlessGit.movePaths` — waits for the lock of `root`'s repository. */
   movePaths(root: string, moves: GitMove[]): Promise<GitMovePathsResult> {
     return projectlessGit.movePaths(root, moves);
@@ -1246,39 +1226,73 @@ export class GitService {
    * every root of the registry whose KIND carries the `zapis` flag: the `pages`
    * roots, `entities` (entity files + `tags.json`), `releases` (so a new release's
    * identity file lands in the same commit as its marker, for `resolveReleaseCommit`
-   * later), `plans`, `briefs`, `patches` and (2.1.52) `skills`. A root of a
-   * read-only kind (`zapis = nie`: `sources`, and any such system root) never
-   * enters the release commit. Roots of a kind without the `release` flag ride along in the
-   * commit, outside the `release_diff` dimension. A path the repository ignores
-   * is a harmless no-op here (`git add` on an ignored path adds nothing).
+   * later), `plans`, `briefs`, `patches` and (2.1.52) `skills`. 2.1.121 (M28
+   * `svbcdiz8`, `m28l13rt`): plus the dir of every root whose kind carries the
+   * `release` flag, also with `zapis: nie` (the code root `sources`), in every
+   * project type — one rule for the release commit, the pull commit and the
+   * project commit (`commitProject`). Each root enters with the exclusions of
+   * its kind, so a root at the whole project directory takes nothing from
+   * outside itself (`.claude4spec`, `node_modules`, …); `.gitignore` among the
+   * exclusions is git's own ignore rule, which `git add` already applies. Only
+   * this project's roots are staged — an uncommitted file in a root of another
+   * project of the repository stays out. Roots of a kind with `zapis` and
+   * without the `release` flag ride along in the commit, outside the
+   * `release_diff` dimension. A path the repository ignores is a harmless no-op
+   * here (`git add` on an ignored path adds nothing).
    */
-  private resolveStagingTargets(root: string): string[] {
-    // 2.1.107 (M28 svbcdiz8, L13 `zapis`): the staging set is derived from the
-    // ROOT REGISTRY — the dir of every root whose kind has `zapis = tak` (all
-    // `pages` roots, `entities` with `tags.json`, `releases`,
-    // `plans`/`briefs`/`patches`/`skills`) plus `config.json`. No writable user
-    // root is skipped, whatever a legacy `releasable: false` once said; a root of
-    // a read-only kind is never staged. The page roots are the EFFECTIVE ones
-    // this service was built with (`--pages` override applied); the system roots
-    // come from code; the `sources` root (`zapis = nie`) is a probe location only.
-    const writableRootDirs = [
-      ...(KIND_DECLARATIONS.pages.flags.zapis ? this.pageRootDirs : []),
-      ...SYSTEM_ROOTS.filter((r) => KIND_DECLARATIONS[r.kind].flags.zapis).map((r) => path.resolve(this.cwd, r.dir)),
+  private resolveStagingTargets(root: string): StagingTarget[] {
+    // 2.1.121 (M28 svbcdiz8, m28l13rt, L13 `zapis`/`release`): the staging set
+    // is derived from the ROOT REGISTRY — the dir of every root whose kind has
+    // `zapis = tak` or `release = tak` plus `config.json`; membership is decided
+    // by the two flags alone, never by recognising a kind. No user root is
+    // skipped, whatever a legacy `releasable: false` once said. The page roots
+    // are the EFFECTIVE ones this service was built with (`--pages` override
+    // applied); the system roots come from code; the code root comes with the
+    // `code-root` capability.
+    const staged = this.registryRoots.filter((r) => {
+      const flags = KIND_DECLARATIONS[r.kind].flags;
+      return flags.zapis || flags.release;
+    });
+    const candidates: Array<{ dir: string; exclusions: readonly string[] }> = [
+      ...staged.map((r) => ({ dir: r.dir, exclusions: KIND_DECLARATIONS[r.kind].exclusions ?? [] })),
+      { dir: configPath(this.cwd), exclusions: [] },
     ];
-    const targets: string[] = [];
+    const targets: StagingTarget[] = [];
+    const seen = new Set<string>();
     // Canonicalized per root of that set (and `config.json`), each on its own.
-    for (const p of new Set([...writableRootDirs, configPath(this.cwd)])) {
+    for (const { dir: p, exclusions } of candidates) {
       let real: string;
       try {
         real = fs.realpathSync(p);
       } catch {
         continue; // missing path — nothing to stage from it
       }
+      if (seen.has(real)) continue;
       const rel = path.relative(root, real);
-      if (!rel.startsWith('..') && !path.isAbsolute(rel)) targets.push(real);
-      else console.warn(`[git] ${p} lies outside the repository at ${root} — not staged`);
+      if (rel.startsWith('..') || path.isAbsolute(rel)) {
+        console.warn(`[git] ${p} lies outside the repository at ${root} — not staged`);
+        continue;
+      }
+      seen.add(real);
+      const prefix = rel.split(path.sep).join('/');
+      const excludes = exclusions
+        .filter((pattern) => pattern !== GITIGNORE_EXCLUSION_VALUE)
+        .map((pattern) => `:(exclude,glob)${prefix ? `${prefix}/` : ''}${pattern}`);
+      targets.push({ path: real, excludes });
     }
     return targets;
+  }
+
+  /**
+   * 2.1.121: `git add` of the staging targets — one command per target, because
+   * an `:(exclude)` pathspec applies to the whole command: the exclusions of the
+   * code root (`**\/.claude4spec/**`) must not drop the system roots under
+   * `.claude4spec` staged beside it.
+   */
+  private async addStagingTargets(root: string, targets: StagingTarget[], env?: NodeJS.ProcessEnv): Promise<void> {
+    for (const t of targets) {
+      await this.git(['add', '--', t.path, ...t.excludes], root, env);
+    }
   }
 
   /**
@@ -1287,12 +1301,15 @@ export class GitService {
    * `'skipped'` on detached HEAD, `'nothing-to-commit'` when nothing is
    * staged, `'error'` (with `recovery`) on any git failure. `failureKind`
    * (2.1.47: `merge-open` while a merge is open) classifies that failure.
+   * `opts.noHooks` (2.1.121, `commitProject`): no git hook runs — neither the
+   * repository's nor a global one (`core.hooksPath` at an empty directory).
    */
   private async stageAndCommit(
     status: GitRepoInfo,
     message: string,
     operation: GitErrorRecovery['operation'],
     failureKind?: GitErrorRecovery['kind'],
+    opts: { noHooks?: boolean } = {},
   ): Promise<GitCommitResult> {
     if (!status.detected || !status.rootPath) return { status: 'skipped' };
     if (!status.branch) return { status: 'skipped', message: 'detached HEAD' };
@@ -1307,7 +1324,7 @@ export class GitService {
     }
 
     try {
-      await this.git(['add', '--', ...targets], root);
+      await this.addStagingTargets(root, targets);
     } catch (err) {
       return { status: 'error', message: errMessage(err), recovery: this.buildRecovery(operation, err, root, failureKind, { commitMessage: message }) };
     }
@@ -1320,10 +1337,24 @@ export class GitService {
       // non-zero ⇒ there are staged changes; fall through to commit.
     }
 
+    let hooksDir: string | null = null;
     try {
-      await this.git(['commit', '-m', message], root);
+      const hookArgs: string[] = [];
+      if (opts.noHooks) {
+        hooksDir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-no-hooks-'));
+        hookArgs.push('-c', `core.hooksPath=${hooksDir}`);
+      }
+      await this.git([...hookArgs, 'commit', '-m', message], root);
     } catch (err) {
       return { status: 'error', message: errMessage(err), recovery: this.buildRecovery(operation, err, root, failureKind, { commitMessage: message }) };
+    } finally {
+      if (hooksDir) {
+        try {
+          fs.rmSync(hooksDir, { recursive: true, force: true });
+        } catch {
+          // best-effort
+        }
+      }
     }
     // 2.1.55 (M28 contract): a committed result names its commit and the branch
     // it landed on — the current one — so `pushOnRelease` can push it.
@@ -1334,7 +1365,7 @@ export class GitService {
   /**
    * The release commit EXECUTION — reads no config switch of the gate
    * (`enabled`); `commitOnRelease()` is the gated entry that calls it (tests
-   * call it directly). Stages the dir of every root of a kind with `zapis = tak` + `config.json` and
+   * call it directly). Stages the staging set (`resolveStagingTargets`: roots of kinds with `zapis` or `release`, with their exclusions) + `config.json` and
    * commits with `{name}\n\n{description}`. Never throws. `'skipped'` only from
    * the real-index path on detached HEAD (reachable through the config
    * fallback: `named` without `branch` / `new` without `template`) or when the
@@ -1580,7 +1611,7 @@ export class GitService {
         message: 'page roots / config.json are outside the detected repository',
       };
     }
-    const relTargets = targets.map((abs) => path.relative(root, abs).split(path.sep).join('/'));
+    const relTargets = targets.map((t) => path.relative(root, t.path).split(path.sep).join('/'));
 
     let captureTree: string;
     try {
@@ -1625,7 +1656,7 @@ export class GitService {
    * comment: `read-tree HEAD` (or an empty tree on unborn HEAD — a repo with
    * no commits yet) + `git add -- <targets>`, in its own scratch index.
    */
-  private async buildCaptureTree(root: string, targets: string[]): Promise<string> {
+  private async buildCaptureTree(root: string, targets: StagingTarget[]): Promise<string> {
     const tmpIndex = tmpIndexPath();
     const env = { ...process.env, GIT_INDEX_FILE: tmpIndex };
     try {
@@ -1635,7 +1666,7 @@ export class GitService {
       if (headExists) {
         await this.git(['read-tree', 'HEAD'], root, env);
       }
-      await this.git(['add', '--', ...targets], root, env);
+      await this.addStagingTargets(root, targets, env);
       return (await this.git(['write-tree'], root, env)).stdout.trim();
     } finally {
       cleanupTmpIndex(tmpIndex);
@@ -1693,7 +1724,7 @@ export class GitService {
     const targets = this.resolveStagingTargets(root);
     try {
       if (targets.length > 0) {
-        await this.git(['add', '--', ...targets], root);
+        await this.addStagingTargets(root, targets);
       }
       // Force English/portable git messages — the `switch-dirty` vs
       // `switch-failed` classification below pattern-matches git's stderr
@@ -1707,8 +1738,8 @@ export class GitService {
       // (invisible to the caller, and a trap for a later unrelated `git
       // commit` there). `git reset` only touches the index, never the
       // working tree.
-      if (targets.length > 0) {
-        await this.git(['reset', '--', ...targets], root).catch(() => {});
+      for (const t of targets) {
+        await this.git(['reset', '--', t.path, ...t.excludes], root).catch(() => {});
       }
       const stderr = rawStderr(err);
       const kind: GitErrorRecovery['kind'] = /would be overwritten by checkout|commit your changes or stash/i.test(
@@ -1744,6 +1775,57 @@ export class GitService {
     });
     if (result.status === 'committed') this.emitStatusChanged(true);
     return result;
+  }
+
+  /**
+   * 2.1.121 (M28 `av612dpe`, `33dtpmme`): the commit of the scope "the whole
+   * project" on the current HEAD — the same staging set as the release commit
+   * (`resolveStagingTargets`: this project's roots of kinds with `zapis` or
+   * `release`, with their exclusions, + `config.json`; nothing of another
+   * project of the repository) — with `opts.subject`, the optional `opts.body`
+   * and `opts.trailers` last. No marker file is written, so it is no release
+   * and `commitTarget` does not apply. No push, no git hook (neither the
+   * repository's nor a global one), no branch switch.
+   *
+   * Gate: a detected repository with a named HEAD; otherwise `skipped`. Under
+   * the repository lock (M28 `ezudoqef`): with the caller's live handle it runs
+   * under the held lock; a taken lock without a handle is `busy`, no waiting.
+   * Nothing to commit in the staging set → `nothing-to-commit` (no empty
+   * commit). A git failure → `error` with `recovery`. Never throws. Its
+   * consumer is the start commit of a workflow run (M66 `g7e2ozoz`).
+   */
+  async commitProject(
+    opts: { subject: string; body?: string; trailers: Record<string, string> },
+    lockHandle?: GitLockHandle,
+  ): Promise<GitCommitResult | { status: 'busy' }> {
+    try {
+      const pre = await this.detect();
+      if (!pre.detected || !pre.rootPath || !pre.branch) return { status: 'skipped' };
+      const body = async (): Promise<GitCommitResult> => {
+        const status = await this.detect();
+        if (!status.detected || !status.rootPath || !status.branch) return { status: 'skipped' };
+        const msg = commitPathsMessage({ paths: [], subject: opts.subject, body: opts.body, trailers: opts.trailers });
+        if ('error' in msg) {
+          const err = new Error(msg.error.replace(/^commitPaths:/, 'commitProject:'));
+          return { status: 'error', message: err.message, recovery: this.buildRecovery('commit-on-release', err, status.rootPath) };
+        }
+        return this.stageAndCommit(status, msg.message, 'commit-on-release', undefined, { noHooks: true });
+      };
+      const lock = await this.repoLock();
+      let result: GitCommitResult;
+      if (lock.holds(lockHandle)) {
+        result = await body();
+      } else {
+        const run = lock.tryRun(() => body());
+        if (run === null) return { status: 'busy' };
+        result = await run;
+      }
+      if (result.status === 'committed') this.emitStatusChanged(true);
+      return result;
+    } catch (err) {
+      const message = errMessage(err);
+      return { status: 'error', message, recovery: this.buildRecovery('commit-on-release', err, this.cwd) };
+    }
   }
 
   /**
@@ -3003,10 +3085,10 @@ export class GitService {
   }
 
   // --- 2.1.64 (M28): handing work to another machine — a path on the upstream,
-  // publishing one file, the workspace home relative to the repository root ---
+  // the push of the branch, the workspace home relative to the repository root ---
 
   /**
-   * The gate shared by `checkPathOnUpstream`, `publishFile` and `publishBranch`:
+   * The gate shared by `checkPathOnUpstream` and `publishBranch`:
    * a detected repository and a named branch (else
    * `skipped`), then the branch's upstream (else `no-upstream`). Never throws.
    */
@@ -3144,91 +3226,11 @@ export class GitService {
   }
 
   /**
-   * 2.1.64 (M28 ejwze5r4): commit exactly `relPath` (relative to `rootPath`)
-   * and push the current branch to its upstream. Every other change in the
-   * index and the working tree stays as it was — out of the commit, still
-   * staged where it was staged (`git commit --only`). Gate as the release
-   * commit's in mode `current` (no push switches: the caller publishes
-   * explicitly) → `skipped`; no upstream → `no-upstream`. The commit runs
-   * under the repository lock and refuses `busy` without waiting when it is
-   * taken; an agent turn does not block it (the turn itself calls it). A file
-   * unchanged against HEAD gives a push alone; with nothing ahead of the
-   * upstream → `nothing-to-publish`. The push runs after the commit's lock is
-   * released (like the push after a release commit), non-interactive and
-   * time-limited. A failed push — non-fast-forward rejection (`recovery.kind:
-   * 'non-fast-forward'`), missing credentials, network — is `error`; no
-   * `sync()` follows, the local commit stays ahead of the upstream. Never throws.
-   * ASSUMPTION:dev-0008 — `opts.threadId`: the agent thread that asked for
-   * the publication; its commit's `git:status-changed` carries it.
-   */
-  async publishFile(relPath: string, opts: { threadId?: string | null } = {}): Promise<GitPublishResult> {
-    try {
-      const gate = await this.upstreamGate();
-      if ('refusal' in gate) return { status: gate.refusal };
-      const { root, branch } = gate;
-      const rel = normalizeRepoRelPath(relPath);
-      if (rel === null) {
-        const message = `path '${relPath}' is not inside the repository`;
-        return { status: 'error', message, recovery: this.publishRecovery(new Error(message), root) };
-      }
-
-      type CommitStep = { committed: boolean } | { error: GitPublishResult };
-      const run = lockForKey(root).tryRun(async (): Promise<CommitStep> => {
-        try {
-          if (!(await this.pathChanged(root, rel))) return { committed: false };
-          // Stage the one path (a new or deleted file included), then commit
-          // only it: `--only` leaves the rest of the index as it was.
-          await this.git(['add', '-A', '--', `:(literal)${rel}`], root);
-          const staged = await this.git(['diff', '--cached', '--quiet', 'HEAD', '--', `:(literal)${rel}`], root)
-            .then(() => false)
-            .catch(() => true);
-          if (!staged) return { committed: false };
-          await this.git(
-            ['commit', '--only', '-m', PUBLISH_FILE_SUBJECT, '-m', rel, '--', `:(literal)${rel}`],
-            root,
-          );
-          return { committed: true };
-        } catch (err) {
-          return { error: { status: 'error', message: errMessage(err), recovery: this.publishRecovery(err, root) } };
-        }
-      });
-      if (!run) return { status: 'busy' };
-      const step = await run;
-      if ('error' in step) return step.error;
-      // The commit moved the current branch's HEAD — as after commit()/commitPull().
-      if (step.committed) this.emitStatusChanged(true, opts.threadId);
-
-      if (!step.committed) {
-        const { ahead } = await this.aheadBehindAt(root, branch);
-        if (ahead === 0) return { status: 'nothing-to-publish' };
-      }
-
-      // After the commit's lock is released — `push()` takes it again, waiting
-      // like the push after a release commit. Never followed by `sync()`.
-      const pushed = await this.push(branch);
-      if (pushed.status === 'error') {
-        return {
-          status: 'error',
-          message: pushed.message ?? 'git push failed',
-          recovery: pushed.recovery ?? this.publishRecovery(new Error(pushed.message ?? 'git push failed'), root),
-        };
-      }
-      if (pushed.status === 'skipped') return { status: 'skipped' };
-      if (pushed.status === 'nothing-to-push' && !step.committed) return { status: 'nothing-to-publish' };
-      const sha = (await this.git(['rev-parse', 'HEAD'], root)).stdout.trim();
-      return { status: 'published', sha, branch };
-    } catch (err) {
-      const message = errMessage(err);
-      return { status: 'error', message, recovery: this.publishRecovery(err, this.cwd) };
-    }
-  }
-
-  /**
    * 2.1.109 (M28 qq85qs6g): push the current branch to its upstream WITHOUT a
    * commit — so work on another machine sees the same HEAD as here. The index
    * and the working tree are never touched: uncommitted changes do not reach
-   * the upstream. Gate as `publishFile` (the release commit's gate in mode
-   * `current`, no push switches) → `skipped`; no upstream → `no-upstream`.
+   * the upstream. Gate: the release commit's gate in mode `current`, no push
+   * switches → `skipped`; no upstream → `no-upstream`.
    * The branch and its state against the upstream are read under the
    * repository lock; a taken lock → `busy` without waiting (an agent turn does
    * not block it — the turn itself calls it). A branch not ahead of its
@@ -3297,8 +3299,8 @@ export class GitService {
 
   /**
    * ASSUMPTION:dev-0002 — `GitErrorRecovery.operation` has no value for a
-   * publication; a failed `publishFile` commit (or a path outside the
-   * repository), and a failed read of `publishBranch`, reports `operation: 'push'`, the operation the primitive exists for.
+   * publication; a failed read of `publishBranch` reports `operation: 'push'`,
+   * the operation the primitive exists for.
    */
   private publishRecovery(err: unknown, root: string): GitErrorRecovery {
     return this.buildRecovery('push', err, root);
@@ -3636,28 +3638,54 @@ export class GitService {
 
   /**
    * 2.1.46 (M28 dadc3w49): the shadow filter's pathspecs, repository-relative —
-   * the dirs of the roots whose KIND carries the `release` flag (the effective
-   * `pages` roots and the `entities` root today, read from the kind
-   * declarations), minus the `releases` root (a `:(exclude)` pathspec, for a
-   * page root that encloses it). Roots outside the worktree are left out;
-   * `[]` when none is inside.
+   * the dirs of the roots whose KIND carries the `release` flag (read from the
+   * kind declarations), minus the `releases` roots (`:(exclude)` pathspecs, for
+   * a root that encloses one). 2.1.121 (M28 `88mvpxhp`, `m28l13rt`): the roots
+   * of EVERY project of the repository (`repoProjectRoots`, this project's own
+   * included) — the project's type plays no part, so the code root `sources`
+   * (flag `release`) lets a shadow in like any other. A root whose kind
+   * declares exclusions (`sources`: `.git`, `.claude4spec`, `node_modules`)
+   * gets its own group with its `:(exclude,glob)` pathspecs, because an
+   * exclusion applies to the whole command and must not drop the system roots
+   * under `.claude4spec` of the other group. Roots outside the worktree are
+   * left out; `[]` when none is inside. A shadow touches the release content
+   * when ANY group reports a change.
    */
-  private shadowPathspecs(root: string): string[] {
-    const releaseDirs = [
-      ...(KIND_DECLARATIONS.pages.flags.release ? this.pageRootDirs : []),
-      ...SYSTEM_ROOTS.filter((r) => KIND_DECLARATIONS[r.kind].flags.release).map((r) => path.resolve(this.cwd, r.dir)),
-    ];
-    const included = new Set<string>();
-    for (const dir of releaseDirs) {
+  private shadowPathspecGroups(root: string): string[][] {
+    const roots = [...this.registryRoots, ...this.repoProjectRoots()];
+    const relOf = (dir: string): string | null => {
       const real = realpathOfNearestAncestor(dir);
-      if (!real) continue;
+      if (!real) return null;
       const rel = path.relative(root, real);
-      if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
-      included.add(rel === '' ? '.' : rel.split(path.sep).join('/'));
+      if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+      return rel === '' ? '.' : rel.split(path.sep).join('/');
+    };
+    const releasesExcludes = new Set<string>();
+    for (const r of roots) {
+      if (r.kind !== 'releases') continue;
+      const rel = relOf(r.dir);
+      if (rel !== null) releasesExcludes.add(`:(exclude)${rel}`);
     }
-    if (included.size === 0) return [];
-    const releases = this.releasesPathspec(root);
-    return releases === null ? [...included] : [...included, `:(exclude)${releases}`];
+    const plain = new Set<string>();
+    const withExclusions = new Map<string, string[]>();
+    for (const r of roots) {
+      const declaration = KIND_DECLARATIONS[r.kind];
+      if (!declaration?.flags.release) continue;
+      const rel = relOf(r.dir);
+      if (rel === null) continue;
+      const exclusions = (declaration.exclusions ?? []).filter((pattern) => pattern !== GITIGNORE_EXCLUSION_VALUE);
+      if (exclusions.length === 0) {
+        plain.add(rel);
+        continue;
+      }
+      if (withExclusions.has(rel)) continue;
+      const prefix = rel === '.' ? '' : `${rel}/`;
+      withExclusions.set(rel, [rel, ...exclusions.map((pattern) => `:(exclude,glob)${prefix}${pattern}`), ...releasesExcludes]);
+    }
+    const groups: string[][] = [];
+    if (plain.size > 0) groups.push([...plain, ...releasesExcludes]);
+    groups.push(...withExclusions.values());
+    return groups;
   }
 
   /**
@@ -3667,17 +3695,25 @@ export class GitService {
    *   - a common ancestor with HEAD (otherwise skipped, with a log line);
    *   - not an ancestor of HEAD (merge-base === tip — already contained in HEAD);
    *   - `git diff <merge-base> <tip>` touches the release-flag roots, the
-   *     `releases` root excluded (`shadowPathspecs`) — 2.1.110: OR the shadow
-   *     is a Remote Run shadow of this project whose `task` (2.1.116, M55
+   *     `releases` roots excluded (`shadowPathspecGroups`) — 2.1.110: OR the shadow
+   *     is a Remote Run shadow whose `task` (2.1.116, M55
    *     `j8svkkoq`) carries an artifact of kind `plan` and whose diff touches
    *     a plan file admitted by the acceptance (`shadowPlanAdmission`, wired
    *     from M56); a missing record or one without a readable `task` does not
    *     let the shadow in.
-   * No rejection or hiding beyond that; no `current` field. Gate:
-   * a detected repository, else `null`. 2.1.116 (M55 `x3t8r0bg`): a project
-   * without a `pages` root lists no shadow (`[]`) — the result of a Remote Run
-   * stays a ref a human merges or deletes with git. No repository
-   * lock (a read, like the status read). Never throws. One `for-each-ref
+   * No rejection or hiding beyond that; no `current` field.
+   *
+   * 2.1.121 (M28 `dadc3w49`, `88mvpxhp`, endpoint `get-api-git-shadows`): ONE
+   * list per repository. `repoRoot` is the absolute root of the repository (the
+   * `rootPath` of `detect()`), not a project context: the release-flag roots
+   * and the plans roots read are those of every workspace project of that
+   * repository (`repoProjectRoots`, the plan admission's scope), and the
+   * project's type plays no part — the 2.1.116 rule "no `pages` root, no
+   * shadow" is gone. Gate: `repoRoot` is the root of the repository this
+   * project lies in (compared by realpath), else `null`; omitted — an
+   * in-process caller that already stands in its own repository — the
+   * repository of this project. No repository lock (a read, like the status
+   * read). Never throws. One `for-each-ref
    * --no-merged=<HEAD>` for the namespace (drops the ancestors of HEAD in the
    * same subprocess), then — per remaining ref, at most
    * `SHADOW_SCAN_CONCURRENCY` at a time — one `merge-base` and one
@@ -3687,15 +3723,14 @@ export class GitService {
    * computed over the listed shadows); the filter itself is unchanged — a
    * superseded shadow stays on the list.
    */
-  async listShadows(): Promise<GitShadow[] | null> {
+  async listShadows(repoRoot?: string): Promise<GitShadow[] | null> {
     const root = await this.shadowLayerRoot();
     if (!root) return null;
+    if (repoRoot !== undefined && !sameRealDir(repoRoot, root)) return null;
     const headSha = await this.git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], root)
       .then((r) => r.stdout.trim())
       .catch(() => '');
     if (!headSha) return []; // unborn HEAD — no ref can share an ancestor with it
-    // 2.1.116 (M55 `x3t8r0bg`): without a `pages` root no shadow can be reviewed or accepted here.
-    if (!this.hasPages) return [];
     const listed = await this.filteredShadowsAt(root, headSha);
     const superseded = await this.shadowSupersession(root, listed);
     return listed.map((s) => {
@@ -3710,7 +3745,7 @@ export class GitService {
    * field. Never throws.
    */
   private async filteredShadowsAt(root: string, headSha: string): Promise<GitShadow[]> {
-    const pathspecs = this.shadowPathspecs(root);
+    const pathspecGroups = this.shadowPathspecGroups(root);
     const refs = await this.shadowRefs(root, SHADOW_REF_PREFIX, headSha);
     if (refs.length === 0) return [];
     const kept = await mapBounded(refs, SHADOW_SCAN_CONCURRENCY, async (shadow): Promise<GitShadow | null> => {
@@ -3725,9 +3760,12 @@ export class GitService {
         console.warn(`[git] shadow ${shadow.id} has no common ancestor with HEAD — not listed`);
         return null;
       }
-      if (pathspecs.length > 0 && (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id))) return shadow;
+      for (const pathspecs of pathspecGroups) {
+        if (await this.diffTouches(root, base, shadow.tipSha, pathspecs, shadow.id)) return shadow;
+      }
       // 2.1.110 (M28 dadc3w49): a shadow that changes no release content is still listed when it is a
-      // plan/prompt Run shadow of this project carrying plan files the acceptance admits.
+      // Remote Run shadow carrying plan files of a plans root of a project of the repository
+      // (2.1.121, M28 `88mvpxhp`: of any project of the repository, not of this one alone).
       return (await this.shadowAdmittedByPlans(root, { ...shadow, baseSha: base })) ? shadow : null;
     });
     return kept.filter((s): s is GitShadow => s !== null);
@@ -4758,6 +4796,18 @@ function realpathOfNearestAncestor(p: string): string | null {
       current = parent;
     }
   }
+}
+
+/**
+ * 2.1.121 (M28 `dadc3w49`): do `a` and `b` name the same directory? Compared
+ * by realpath (a missing path by its nearest existing ancestor), so a symlinked
+ * temp dir and git's `--show-toplevel` answer agree. Never throws.
+ */
+function sameRealDir(a: string, b: string): boolean {
+  if (!a || !path.isAbsolute(a)) return false;
+  const ra = realpathOfNearestAncestor(a);
+  const rb = realpathOfNearestAncestor(b);
+  return ra !== null && rb !== null && path.resolve(ra) === path.resolve(rb);
 }
 
 /** sha256 (hex) of a git command's whole stdout, streamed. */

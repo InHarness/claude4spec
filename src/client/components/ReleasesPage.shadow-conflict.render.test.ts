@@ -123,7 +123,7 @@ let host: HTMLDivElement;
 let root: Root;
 let qc: QueryClient;
 
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api'));
+const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
 const conflictRequests = () => paths().filter((p) => p.startsWith('/api/shadow-conflict'));
 const diffRequests = () => paths().filter((p) => p.startsWith('/api/shadow-diff'));
 const conflictUrl = (path: string) =>
@@ -181,7 +181,7 @@ beforeEach(() => {
     },
   };
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
     if (path === '/api/releases') return json({ releases: [] });
     if (path === '/api/git/status') {
       return json({ detected: true, rootPath: '/repo', remoteUrl: null, branch: 'main', isDirty: false, ahead: null, behind: null, lastFetchedAt: null });

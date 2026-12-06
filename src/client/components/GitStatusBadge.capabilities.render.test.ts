@@ -6,6 +6,9 @@
  * local branch list and the switch (no shadows, Fetch, Sync or settings link).
  * 2.1.111 (M28 846dmtbu): `git.enabled` is gone from the config; when the
  * branch list cannot be determined the entry is read-only.
+ * 2.1.121 (M28 `9k88kd4v`, `4cp5vqa6`): the entry has the same content in every
+ * project type — without `pages` too: Fetch, Sync, the repository's shadows and
+ * the `Git settings` link.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -78,7 +81,7 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      const p = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+      const p = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
       requested.push(p);
       if (p === '/api/git/status') return json(status);
       if (p === '/api/git/branches') {
@@ -117,7 +120,7 @@ describe('header branch switcher — the pages capability (L19 q0ez9vkq)', () =>
     expect(q('[data-git-fetch]')).not.toBeNull();
   });
 
-  it('[ac:ac-w-projekcie-bez-pages-przy-git-enable] in a project without `pages`, with a detected repository, the entry shows the local branch list', async () => {
+  it('[ac:ac-w-projekcie-bez-pages-przy-git-enable] [section:9k88kd4v] 2.1.121: in a project without `pages`, with a detected repository, the entry has the same content as with `pages` — branches, Fetch, Sync, the shadows and the settings link', async () => {
     cfg.capabilities = ['code-root'];
     status = DETECTED;
     await mount();
@@ -135,12 +138,12 @@ describe('header branch switcher — the pages capability (L19 q0ez9vkq)', () =>
     expect(text).toContain('feature');
     expect(requested).toContain('/api/git/branches');
 
-    // Only the list and the switch: no Fetch, no Sync, no shadows, no settings link.
-    expect(q('[data-git-fetch]')).toBeNull();
-    expect(q('[data-git-sync]')).toBeNull();
-    expect(q('[data-git-shadows]')).toBeNull();
-    expect(requested).not.toContain('/api/git/shadows');
-    expect(text).not.toContain('Git settings');
+    // The project type plays no part: Fetch, Sync, the repository's shadows and the settings link.
+    expect(q('[data-git-fetch]')).not.toBeNull();
+    expect(q('[data-git-sync]')).not.toBeNull();
+    await vi.waitFor(() => expect(q('[data-git-shadows]')).not.toBeNull());
+    expect(requested).toContain('/api/git/shadows');
+    expect(document.body.textContent ?? '').toContain('Git settings');
 
     // No repository → no entry, even without pages.
     status = NOT_DETECTED;

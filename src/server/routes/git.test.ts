@@ -12,7 +12,7 @@ import { GitService } from '../services/git.js';
 import { shadowAdmittedByPlans, type ShadowDiffScope } from '../services/release-shadow-diff.js';
 import { ProjectWsEmitter } from '../ws/project-emitter.js';
 import type { WsGateway } from '../ws/gateway.js';
-import { gitRouter } from './git.js';
+import { gitRouter, gitShadowsRouter } from './git.js';
 import { errorHandler } from './errors.js';
 
 /**
@@ -23,6 +23,26 @@ import { errorHandler } from './errors.js';
  */
 
 const pexec = promisify(execFile);
+
+/**
+ * 2.1.121 (M28 `3buwjux7`): the shadow list is the process's route, outside the
+ * project prefix — mounted here beside the project router and answered by one
+ * project's git service, as the server answers it from a built project.
+ */
+function shadowsRouterOf(svc: GitService): express.Router {
+  return gitShadowsRouter({ listShadows: (repoRoot) => svc.listShadows(repoRoot) });
+}
+
+/** `GET /api/git/shadows?repoRoot=<the repository root of dir>` — the root as git reports it (realpath'd). */
+function shadowsUrl(dir: string): string {
+  let root = dir;
+  try {
+    root = fs.realpathSync(dir);
+  } catch {
+    // a missing dir: the route answers an empty list for it
+  }
+  return `/api/git/shadows?repoRoot=${encodeURIComponent(root)}`;
+}
 
 async function git(args: string[], cwd: string): Promise<string> {
   const { stdout } = await pexec('git', args, { cwd });
@@ -90,7 +110,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
   let other: string;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   beforeEach(async () => {
@@ -467,13 +487,13 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
 
     const app = appFor(new GitService(work, [work]));
     expect((await request(app).post('/api/git/fetch')).body.status).toBe('fetched');
-    const before = (await request(app).get('/api/git/shadows')).body.shadows as Array<Record<string, unknown>>;
+    const before = (await request(app).get(shadowsUrl(work))).body.shadows as Array<Record<string, unknown>>;
     expect(before.find((s) => s.id === 'parent/work')?.supersededBy).toEqual(['child/work']);
 
     await git(['push', '-q', 'origin', ':refs/runs/child/work'], other);
     expect((await request(app).post('/api/git/fetch')).body.status).toBe('fetched');
     expect(await refsUnderRuns()).toEqual(['refs/runs/parent/work']);
-    const after = (await request(app).get('/api/git/shadows')).body.shadows as Array<Record<string, unknown>>;
+    const after = (await request(app).get(shadowsUrl(work))).body.shadows as Array<Record<string, unknown>>;
     expect(after.map((s) => s.id)).toEqual(['parent/work']);
     expect(after[0]).not.toHaveProperty('supersededBy');
   });
@@ -492,7 +512,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
   let n = 0;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   function writeConfig(): void {
@@ -547,7 +567,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
 
   it('[entity:get-api-git-shadows] [entity:git-shadows-response] [ac:ac-get-api-git-shadows-zwraca-ref-refs-r] returns a refs/runs/* ref that shares an ancestor with HEAD, is not its ancestor and changes a release root — 200 { shadows: [{ id, tipSha, tipCommittedAt, tipSubject }] }', async () => {
     const tip = await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' }, 'Shadow turn 1');
-    const res = await request(appFor(service())).get('/api/git/shadows');
+    const res = await request(appFor(service())).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(Object.keys(res.body)).toEqual(['shadows']);
     expect(Array.isArray(res.body.shadows)).toBe(true);
@@ -569,7 +589,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
   it('[ac:ac-get-api-git-shadows-nie-zwraca-refa-b] does not return a ref that is an ancestor of HEAD', async () => {
     await git(['update-ref', 'refs/runs/contained/spec', first], work);
     await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
-    const res = await request(appFor(service())).get('/api/git/shadows');
+    const res = await request(appFor(service())).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual(['run-1/spec']);
   });
@@ -587,7 +607,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      const res = await request(appFor(service())).get('/api/git/shadows');
+      const res = await request(appFor(service())).get(shadowsUrl(work));
       expect(res.status).toBe(200);
       expect(ids(res.body)).toEqual(['run-1/spec']);
       expect(warn.mock.calls.some((c) => String(c[0]).includes('unrelated/spec'))).toBe(true);
@@ -601,7 +621,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     await shadow('releases-only/spec', first, { '.claude4spec/releases/v9.json': '{}\n' });
     await shadow('entities/spec', first, { '.claude4spec/entities/ac/x.json': '{}\n' });
     await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
-    const res = await request(appFor(service())).get('/api/git/shadows');
+    const res = await request(appFor(service())).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     // The entities root carries the `release` flag too; `notes/` and the releases root do not count.
     expect(ids(res.body)).toEqual(['entities/spec', 'run-1/spec']);
@@ -655,7 +675,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       [recordPath('run-plan-0001')]: runRecord('run-plan-0001', PLAN_RUN_APP),
       'other/.claude4spec/plans/new.md': '---\ntitle: New in other\n---\n# New\n',
     });
-    const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
+    const res = await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual(['run-plan-0001/work']);
     const [entry] = res.body.shadows;
@@ -665,25 +685,25 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       [recordPath('run-plan-0002')]: runRecord('run-plan-0002', PLAN_RUN_APP),
       '.claude4spec/plans/own.md': '---\ntitle: Own\n---\n# Own\n',
     });
-    expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual([
+    expect(ids((await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work))).body)).toEqual([
       'run-plan-0001/work',
       'run-plan-0002/work',
     ]);
   });
 
-  it('[ac:ac-cien-runu-dodajacy-wylacznie-plan-w-i-2] [entity:get-api-git-shadows] a Run shadow adding only a plan in another workspace project is not on the shadow list of the project holding that plan', async () => {
+  it('[ac:ac-cien-runu-dodajacy-wylacznie-plan-w-i] [ac:ac-get-api-git-shadows-wywolany-z-dwoch] [entity:get-api-git-shadows] 2.1.121: a Run shadow adding only a plan in another workspace project is on the list of the repository — the project holding that plan reads the same list as the Run\'s project', async () => {
     await shadow('run-plan-0001/work', first, {
       [recordPath('run-plan-0001')]: runRecord('run-plan-0001', PLAN_RUN_APP),
       'other/.claude4spec/plans/new.md': '---\ntitle: New in other\n---\n# New\n',
     });
-    const res = await request(appFor(serviceFor('other-spec'))).get('/api/git/shadows');
+    const res = await request(appFor(serviceFor('other-spec'))).get(shadowsUrl(work));
     expect(res.status).toBe(200);
-    expect(ids(res.body)).toEqual([]);
-    // The same repository, read as the Run's project, lists it.
-    expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-plan-0001/work']);
+    expect(ids(res.body)).toEqual(['run-plan-0001/work']);
+    // The same repository, read from the Run's project: the same list.
+    expect((await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work))).body).toEqual(res.body);
   });
 
-  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest-2] [entity:get-api-git-shadows] a Remote Run shadow (`task` with an artifact of kind `plan`) whose only change is the entry plan (its flag of execution, 2.1.113 also its body and `title`) is on the shadow list of the Run\'s project; `applied: false` is not admitted', async () => {
+  it('[ac:ac-cien-runu-ktorego-jedyna-zmiana-jest-2] [entity:get-api-git-shadows] a Remote Run shadow (`task` with an artifact of kind `plan`) whose only change is the entry plan (its flag of execution, 2.1.113 also its body and `title`) is on the shadow list of the repository; `applied: false` is not admitted', async () => {
     const base = await commit({ '.claude4spec/plans/p.md': '---\ntitle: P\napplied: false\n---\n# P\n\nThe entry plan.\n' }, 'the entry plan');
     const PLAN_APP = taskOf('plan', 'p.md');
     await shadow('run-flag-0001/work', base, {
@@ -701,14 +721,17 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       [recordPath('run-flag-0003')]: runRecord('run-flag-0003', taskOf('plan', 'q.md')),
       '.claude4spec/plans/q.md': '---\ntitle: Q\napplied: false\n---\n# Q\n',
     });
-    const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
+    const res = await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual(['run-flag-0001/work', 'run-flag-0002/work']);
-    // Another project's list does not show it.
-    expect(ids((await request(appFor(serviceFor('other-spec'))).get('/api/git/shadows')).body)).toEqual([]);
+    // 2.1.121: one list per repository — another project of it reads the same.
+    expect(ids((await request(appFor(serviceFor('other-spec'))).get(shadowsUrl(work))).body)).toEqual([
+      'run-flag-0001/work',
+      'run-flag-0002/work',
+    ]);
   });
 
-  it('[ac:ac-wynik-remote-runu-w-projekcie-bez-kor] the result of a Remote Run is on no shadow list of a project without a `pages` root, whatever it changes and whatever its workflow; a project with `pages` lists it', async () => {
+  it('[section:88mvpxhp] 2.1.121: the project type plays no part — a project without a `pages` root (a Codebase) reads the same shadow list of the repository as a project with `pages`', async () => {
     await shadow('run-brief-0002/work', first, {
       [recordPath('run-brief-0002')]: runRecord('run-brief-0002', taskOf('brief', 'b.md')),
       'pages/spec.md': '# spec (by a brief Run)\n',
@@ -719,15 +742,14 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       '.claude4spec/plans/own.md': '---\ntitle: Own\n---\n# Own\n',
     });
     // A project with `pages`: the rule does not depend on the workflow — 2.1.116 no brief exclusion.
-    const withPages = await request(appFor(service())).get('/api/git/shadows');
+    const withPages = await request(appFor(service())).get(shadowsUrl(work));
     expect(withPages.status).toBe(200);
     expect(ids(withPages.body)).toEqual(['run-brief-0002/work', 'run-prmt-0002/work']);
-    // A project without `pages` (e.g. Codebase): the refs stay in the repository, the list shows none.
+    // A project without `pages` (e.g. Codebase): the same list — its code root carries the `release` flag too.
     const codebase = new GitService(work, [], undefined, null, null, { sourceRootDirs: [work], hasPages: false });
-    codebase.setShadowPlanAdmission(async () => true);
-    const res = await request(appFor(codebase)).get('/api/git/shadows');
+    const res = await request(appFor(codebase)).get(shadowsUrl(work));
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ shadows: [] });
+    expect(res.body).toEqual(withPages.body);
     expect((await git(['for-each-ref', '--format=%(refname)', 'refs/runs/'], work)).trim().split('\n')).toEqual([
       'refs/runs/run-brief-0002/work',
       'refs/runs/run-prmt-0002/work',
@@ -739,11 +761,6 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     // An artifact of kind `brief`: another kind of artifact, not admitted.
     await shadow('run-brief-0001/work', first, {
       [recordPath('run-brief-0001')]: runRecord('run-brief-0001', taskOf('brief', 'b.md')),
-      ...plan,
-    });
-    // A task of another project (the plan lies in app-spec's workspace, the Run is other-spec's).
-    await shadow('run-othr-0001/work', first, {
-      [recordPath('run-othr-0001')]: runRecord('run-othr-0001', { ...taskOf('plan', 'entry.md', 'other-spec'), projectId: 'other-spec' }),
       ...plan,
     });
     // An unreadable record.
@@ -764,19 +781,28 @@ describe('GET /api/git/shadows (2.1.46)', () => {
       await git(['branch', '-q', '-D', tmp], work);
     }
     await git(['update-ref', '-d', 'refs/runs/run-del-00001/work'], work);
-    const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
+    const res = await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual([]);
     // A valid plan Run shadow without a workspace home: its record has no path, so it is not let in.
     await shadow('run-home-0001/work', first, { [recordPath('run-home-0001')]: runRecord('run-home-0001', PLAN_RUN_APP), ...plan });
-    expect(ids((await request(appFor(serviceFor('app-spec', { home: null }))).get('/api/git/shadows')).body)).toEqual([]);
-    expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-home-0001/work']);
+    expect(ids((await request(appFor(serviceFor('app-spec', { home: null }))).get(shadowsUrl(work))).body)).toEqual([]);
+    expect(ids((await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work))).body)).toEqual(['run-home-0001/work']);
+    // 2.1.121 (M28 `88mvpxhp`): a task of another project of the repository is no obstacle — the list is the repository's.
+    await shadow('run-othr-0001/work', first, {
+      [recordPath('run-othr-0001')]: runRecord('run-othr-0001', { ...taskOf('plan', 'entry.md', 'other-spec'), projectId: 'other-spec' }),
+      ...plan,
+    });
+    expect(ids((await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work))).body)).toEqual([
+      'run-home-0001/work',
+      'run-othr-0001/work',
+    ]);
   });
 
   it('[ac:ac-get-api-git-shadows-nie-zwraca-refa-c] a shadow outside a Run that adds only a plan file is not on the list, also with the plan admission wired', async () => {
     await shadow('outside/spec', first, { '.claude4spec/plans/x.md': '---\ntitle: X\n---\n# X\n' });
     await shadow('outside-2/work', first, { 'other/.claude4spec/plans/y.md': '# Y\n' });
-    const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
+    const res = await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual([]);
   });
@@ -792,29 +818,83 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     await shadow('run-vers-0001/work', first, { [recordPath('run-vers-0001')]: runRecord('run-vers-0001', { ...PLAN_RUN_APP, version: 2 }), ...plan });
     // A task that is no object.
     await shadow('run-arry-0001/work', first, { [recordPath('run-arry-0001')]: runRecord('run-arry-0001', ['plan-execution']), ...plan });
-    const res = await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows');
+    const res = await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(ids(res.body)).toEqual([]);
     // Control: the same change with a readable `task` is on the list.
     await shadow('run-good-0001/work', first, { [recordPath('run-good-0001')]: runRecord('run-good-0001', PLAN_RUN_APP), ...plan });
-    expect(ids((await request(appFor(serviceFor('app-spec'))).get('/api/git/shadows')).body)).toEqual(['run-good-0001/work']);
+    expect(ids((await request(appFor(serviceFor('app-spec'))).get(shadowsUrl(work))).body)).toEqual(['run-good-0001/work']);
   });
 
   it('[entity:get-api-git-shadows] no repository → 200 { shadows: [] }', async () => {
     await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
     // Control: with the repository detected the shadow is listed.
-    expect(ids((await request(appFor(service())).get('/api/git/shadows')).body)).toEqual(['run-1/spec']);
+    expect(ids((await request(appFor(service())).get(shadowsUrl(work))).body)).toEqual(['run-1/spec']);
 
     const noRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-shadows-norepo-'));
     try {
       fs.mkdirSync(path.join(noRepo, 'pages'));
       writeConfigJson(noRepo, {});
-      const res = await request(appFor(new GitService(noRepo, [path.join(noRepo, 'pages')]))).get('/api/git/shadows');
+      const res = await request(appFor(new GitService(noRepo, [path.join(noRepo, 'pages')]))).get(shadowsUrl(work));
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ shadows: [] });
     } finally {
       fs.rmSync(noRepo, { recursive: true, force: true });
     }
+  });
+
+  it('[ac:ac-get-api-git-shadows-odpowiada-na-scie] [entity:get-api-git-shadows] 2.1.121: GET /api/git/shadows answers on the path without the project prefix; the project router no longer serves it', async () => {
+    await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
+    const svc = service();
+    // Mounted as the server mounts it: the process route beside the project dispatch.
+    const app = express()
+      .use(express.json())
+      .use('/api/git', shadowsRouterOf(svc))
+      .use('/api/projects/:id/git', gitRouter(svc))
+      .use(errorHandler);
+    const res = await request(app).get(shadowsUrl(work));
+    expect(res.status).toBe(200);
+    expect(ids(res.body)).toEqual(['run-1/spec']);
+    // Under the project prefix there is no shadow list any more.
+    expect((await request(app).get(`/api/projects/app-spec/git/shadows?repoRoot=${encodeURIComponent(fs.realpathSync(work))}`)).status).toBe(404);
+  });
+
+  it('[entity:get-api-git-shadows] [entity:git-shadows-response] 2.1.121: a missing `repoRoot`, or one that is not the root of the project\'s repository, answers 200 { shadows: [] }', async () => {
+    await shadow('run-1/spec', first, { 'pages/spec.md': '# spec (shadow)\n' });
+    const app = appFor(service());
+    expect((await request(app).get('/api/git/shadows')).body).toEqual({ shadows: [] });
+    expect((await request(app).get('/api/git/shadows?repoRoot=')).body).toEqual({ shadows: [] });
+    // A sub-directory of the repository is no repository root.
+    const sub = await request(app).get(shadowsUrl(path.join(work, 'pages')));
+    expect(sub.status).toBe(200);
+    expect(sub.body).toEqual({ shadows: [] });
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-git-shadows-elsewhere-'));
+    try {
+      expect((await request(app).get(shadowsUrl(elsewhere))).body).toEqual({ shadows: [] });
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+    // Control: the repository root lists it.
+    expect(ids((await request(app).get(shadowsUrl(work))).body)).toEqual(['run-1/spec']);
+  });
+
+  it('[ac:ac-get-api-git-shadows-wywolany-z-dwoch] [section:88mvpxhp] 2.1.121: two projects of one repository read the same list — a shadow changing only the release root of the second project is on the list of the first too', async () => {
+    // A second project in `other/` with its own page root `other/pages`.
+    fs.mkdirSync(path.join(work, 'other', 'pages'), { recursive: true });
+    const otherBase = await commit({ 'other/pages/o.md': '# o v1\n' }, 'the other project');
+    const app = service();
+    const other = new GitService(path.join(work, 'other'), [path.join(work, 'other', 'pages')]);
+    // Wired as the server wires it: each reads the registry roots of every project of the workspace.
+    const all = () => [...app.projectRegistryRoots(), ...other.projectRegistryRoots()];
+    app.setRepoProjectRoots(all);
+    other.setRepoProjectRoots(all);
+    await shadow('run-other/work', otherBase, { 'other/pages/o.md': '# o (shadow)\n' });
+    await shadow('run-app/work', otherBase, { 'pages/spec.md': '# spec (shadow)\n' });
+    const fromApp = await request(appFor(app)).get(shadowsUrl(work));
+    const fromOther = await request(appFor(other)).get(shadowsUrl(work));
+    expect(fromApp.status).toBe(200);
+    expect(ids(fromApp.body)).toEqual(['run-app/work', 'run-other/work']);
+    expect(fromOther.body).toEqual(fromApp.body);
   });
 
   // 2.1.68 (M28 dadc3w49, dto git-shadows-response): supersession from the
@@ -825,7 +905,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
   it('[entity:git-shadows-response] [ac:ac-pozycja-cienia-ktorego-tip-jest-przod] a shadow whose tip is an ancestor of another, non-superseded listed shadow\'s tip carries supersededBy with that shadow\'s id', async () => {
     const parentTip = await shadow('parent/work', first, { 'pages/spec.md': '# spec (parent)\n' });
     const childTip = await shadow('child/work', parentTip, { 'pages/spec.md': '# spec (child)\n' });
-    const res = await request(appFor(service())).get('/api/git/shadows');
+    const res = await request(appFor(service())).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     expect(Object.keys(res.body)).toEqual(['shadows']);
     const listed = byId(res.body);
@@ -851,7 +931,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     await shadow('lone/work', first, { 'pages/other.md': '# other (lone)\n' });
     // A sibling with the same base as `parent/work`, diverging from it — neither is an ancestor of the other.
     await shadow('sibling/work', first, { 'pages/spec.md': '# spec (sibling)\n' });
-    const res = await request(appFor(service())).get('/api/git/shadows');
+    const res = await request(appFor(service())).get(shadowsUrl(work));
     expect(res.status).toBe(200);
     const listed = byId(res.body);
     expect(Object.keys(listed).sort()).toEqual(['child/work', 'lone/work', 'parent/work', 'sibling/work']);
@@ -866,7 +946,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
     const grandTip = await shadow('grand/work', first, { 'pages/spec.md': '# spec (grandparent)\n' });
     const parentTip = await shadow('parent/work', grandTip, { 'pages/spec.md': '# spec (parent)\n' });
     await shadow('child/work', parentTip, { 'pages/spec.md': '# spec (child)\n' });
-    const chain = byId((await request(appFor(service())).get('/api/git/shadows')).body);
+    const chain = byId((await request(appFor(service())).get(shadowsUrl(work))).body);
     expect(Object.keys(chain).sort()).toEqual(['child/work', 'grand/work', 'parent/work']);
     expect(chain['grand/work']!.supersededBy).toEqual(['child/work']);
     expect(chain['parent/work']!.supersededBy).toEqual(['child/work']);
@@ -874,7 +954,7 @@ describe('GET /api/git/shadows (2.1.46)', () => {
 
     // A second child of the same parent: two terminal shadows.
     await shadow('child2/work', parentTip, { 'pages/other.md': '# other (child 2)\n' });
-    const forked = byId((await request(appFor(service())).get('/api/git/shadows')).body);
+    const forked = byId((await request(appFor(service())).get(shadowsUrl(work))).body);
     expect([...(forked['parent/work']!.supersededBy as string[])].sort()).toEqual(['child/work', 'child2/work']);
     expect([...(forked['grand/work']!.supersededBy as string[])].sort()).toEqual(['child/work', 'child2/work']);
     expect(forked['child/work']).not.toHaveProperty('supersededBy');
@@ -895,7 +975,7 @@ describe('GET /api/git/status + GET /api/git/branches — the settings card and 
   let bare: string;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   beforeEach(async () => {
@@ -1010,7 +1090,7 @@ describe('GET /api/git/status — detection edge cases (2.1.49)', () => {
   let work: string;
 
   function appFor(svc: GitService): express.Express {
-    return express().use(express.json()).use('/api/git', gitRouter(svc)).use(errorHandler);
+    return express().use(express.json()).use('/api/git', gitRouter(svc)).use('/api/git', shadowsRouterOf(svc)).use(errorHandler);
   }
 
   beforeEach(async () => {

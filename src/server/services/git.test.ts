@@ -478,7 +478,7 @@ describe('GitService — 0.1.118 read-only methods', () => {
       }
     });
 
-    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.107: the `sources` root (`zapis = nie`) is a detect() probe location only — its files never enter the release commit', async () => {
+    it('[ac:ac-git-commit-przy-createrelease-obejmuje-w] 2.1.121: the `sources` root (`zapis = nie`, `release` = tak) is in the staging set — its uncommitted files enter the release commit', async () => {
       await initRepo(dir);
       writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
@@ -498,7 +498,8 @@ describe('GitService — 0.1.118 read-only methods', () => {
 
       const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
       expect(tracked).toContain('pages/a.md');
-      expect(tracked).not.toContain('src/code.ts');
+      expect(tracked).toContain('src/code.ts');
+      expect(tracked).toContain('.claude4spec/config.json');
     });
 
     it('2.1.8: a root whose dir resolves outside the repository is skipped with a warning; the rest is still committed', async () => {

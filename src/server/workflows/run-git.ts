@@ -1,9 +1,10 @@
 /**
  * 2.1.113 — M66 (Workflow Runs) — the few repository reads the engine makes
  * itself: HEAD, whether the runs directory is ignored, and the run's commits
- * found by their trailers (the run file carries no SHA, M66 `vhzwphy5`).
- * Commits and the cleanliness of a set of paths go through the git service's
- * projectless operations (M28 `xa4mrhx3`, `aetxfdew`), never through here.
+ * found by their trailers (the run file carries no SHA, M66 `vhzwphy5`), and
+ * the paths changed against HEAD that the engine's tree snapshot reads
+ * ({@link changedPaths}). Commits go through the git service's projectless
+ * `commitPaths` (M28 `xa4mrhx3`), never through here.
  *
  * Read only: never `checkout`, `reset`, `stash`, `amend`, push or a hook.
  */
@@ -40,6 +41,53 @@ async function git(repoRoot: string, args: string[], okCodes: number[] = []): Pr
     throw new WorkflowGitError(`git ${args[0]} failed: ${stderr || e.message || 'unknown error'}`);
   }
 }
+
+/** The answer of {@link changedPaths}. */
+export type WorkflowChangedPathsResult =
+  | { status: 'clean' }
+  | { status: 'dirty'; paths: string[] }
+  | { status: 'error'; message: string };
+
+/** The tree read the engine's snapshot takes; injectable in tests. */
+export interface WorkflowTreeReader {
+  changedPaths(repoRoot: string, paths: string[]): Promise<WorkflowChangedPathsResult>;
+}
+
+/**
+ * 2.1.121 (M66 `vhzwphy5`): the repository-relative paths under `paths` changed
+ * against HEAD (working tree or index) and the untracked, not ignored ones, as
+ * `git status` names them (a rename gives both paths). `clean` when there is
+ * none. Ignored files are never named. Reads only, no lock, never throws.
+ */
+export async function changedPaths(repoRoot: string, paths: string[]): Promise<WorkflowChangedPathsResult> {
+  if (paths.length === 0) return { status: 'clean' };
+  try {
+    const { stdout } = await git(repoRoot, [
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--untracked-files=all',
+      '--',
+      ...paths.map((p) => `:(literal)${p}`),
+    ]);
+    const out: string[] = [];
+    const entries = stdout.split('\0').filter((e) => e.length > 0);
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!;
+      const xy = entry.slice(0, 2);
+      out.push(entry.slice(3));
+      // A rename/copy carries its source path as the next entry.
+      if ((xy.includes('R') || xy.includes('C')) && i + 1 < entries.length) out.push(entries[++i]!);
+    }
+    const unique = [...new Set(out.filter((p) => p.length > 0))];
+    return unique.length === 0 ? { status: 'clean' } : { status: 'dirty', paths: unique };
+  } catch (err) {
+    return { status: 'error', message: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** The default {@link WorkflowTreeReader}. */
+export const workflowTree: WorkflowTreeReader = { changedPaths };
 
 /** HEAD's sha; `null` in a repository without commits. */
 export async function headSha(repoRoot: string): Promise<string | null> {

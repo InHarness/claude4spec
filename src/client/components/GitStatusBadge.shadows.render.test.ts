@@ -68,7 +68,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 const requests = () =>
   fetchMock.mock.calls.map(([url, init]) => ({
-    path: String(url).replace(/^\/api\/projects\/[^/]+/, '/api'),
+    path: String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'),
     method: ((init as RequestInit | undefined)?.method ?? 'GET').toUpperCase(),
   }));
 
@@ -105,7 +105,7 @@ beforeEach(() => {
   useGitOpsStore.setState({ ops: [] });
   window.sessionStorage.clear();
   fetchMock = vi.fn(async (url: string) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
     if (path === '/api/git/status') return new Response(JSON.stringify(status), { status: 200 });
     if (path === '/api/git/branches') {
       return new Response(JSON.stringify({ current: 'main', branches: ['main', 'feature'] }), { status: 200 });

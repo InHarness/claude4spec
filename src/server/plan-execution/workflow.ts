@@ -40,7 +40,6 @@ import matter from 'gray-matter';
 import { KIND_DECLARATIONS, type RegistryRoot } from '../../shared/root-kinds.js';
 import { workflowStepsInOrder, type WorkflowRunFile, type WorkflowRunInput } from '../../shared/workflow-runs.js';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
-import { projectlessGit } from '../services/git.js';
 import { spliceFrontmatter } from '../services/file-serializer.js';
 import type {
   WorkflowCloseAction,
@@ -51,7 +50,7 @@ import type {
   WorkflowStartRefusal,
   WorkflowWaitingReason,
 } from '../workflows/declaration.js';
-import { fileAtHead, repoRelative } from '../workflows/run-git.js';
+import { changedPaths, fileAtHead, repoRelative } from '../workflows/run-git.js';
 import {
   PLAN_INPUT_FILE,
   PLAN_INPUT_KIND,
@@ -242,7 +241,7 @@ const POSTURE: WorkflowPostureRule[] = [
     check: async (ctx) => {
       const paths = releasesPaths(ctx);
       if (paths.length === 0) return null;
-      const r = await projectlessGit.pathsClean(ctx.repoRoot, paths);
+      const r = await changedPaths(ctx.repoRoot, paths);
       if (r.status === 'clean') return null;
       if (r.status === 'error') return `The releases root could not be read: ${r.message}.`;
       return `The releases root changed: ${r.paths.join(', ')}.`;

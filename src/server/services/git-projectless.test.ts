@@ -1,7 +1,7 @@
 /**
- * 2.1.112 (M28 52pqopcf / a43bhnvu / iaghoyxl / aetxfdew / l4jdpvxu / wkbql4d1 /
+ * 2.1.112 (M28 52pqopcf / a43bhnvu / iaghoyxl / l4jdpvxu / wkbql4d1 /
  * q7kn7w0w) — the operations without a project context (`repoRoot`,
- * `findFiles`, `pathsClean`, `movePaths`, `initRepo`; 2.1.113 `commitPaths`,
+ * `findFiles`, `movePaths`, `initRepo`; 2.1.113 `commitPaths`,
  * M28 xa4mrhx3). Against real
  * repositories, with the global and system git config isolated from the
  * machine's (so identity checks are deterministic and nothing global is written).
@@ -156,24 +156,15 @@ describe('findFiles(root, pattern) (M28 iaghoyxl)', () => {
   });
 });
 
-describe('pathsClean(root, paths) (M28 aetxfdew)', () => {
-  it('clean for committed paths; dirty for a modified tracked file or an untracked one; ignored files do not count', async () => {
-    const repo = path.join(base, 'repo');
-    await makeRepo(repo);
-    write(path.join(repo, 'a', 'one.md'));
-    write(path.join(repo, 'b', 'two.md'));
-    write(path.join(repo, '.gitignore'), '*.log\n');
-    await git(['add', '.'], repo);
-    await git(['commit', '--quiet', '-m', 'init'], repo);
-    write(path.join(repo, 'a', 'debug.log'));
+/** `git status --porcelain` under `paths` — empty when they carry no change (ignored files never count). */
+async function statusOf(repo: string, paths: string[]): Promise<string> {
+  return (await git(['status', '--porcelain', '--untracked-files=all', '--', ...paths], repo)).trim();
+}
 
-    expect(await projectlessGit.pathsClean(repo, ['a', 'b'])).toEqual({ status: 'clean' });
-
-    write(path.join(repo, 'a', 'one.md'), 'changed\n');
-    write(path.join(repo, 'b', 'new.md'));
-    const dirty = await projectlessGit.pathsClean(repo, ['a', 'b']);
-    expect(dirty.status).toBe('dirty');
-    if (dirty.status === 'dirty') expect(dirty.paths.sort()).toEqual(['a/one.md', 'b/new.md']);
+describe('the projectless contract (2.1.121)', () => {
+  it('has no `pathsClean`', () => {
+    expect('pathsClean' in projectlessGit).toBe(false);
+    expect('pathsClean' in GitService.prototype).toBe(false);
   });
 });
 
@@ -279,7 +270,7 @@ describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
     const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], repo)).trim().split('\n').sort();
     expect(changed).toEqual(['plans/new.md', 'plans/plan.md']);
     // The committed paths are clean afterwards; the ignored file stays untracked.
-    expect(await projectlessGit.pathsClean(repo, ['plans'])).toEqual({ status: 'clean' });
+    expect(await statusOf(repo, ['plans'])).toBe('');
   });
 
   it('[ac:ac-commit-wskazanych-sciezek-zostawia-po] leaves changes in other paths out of the commit, staged ones included', async () => {
@@ -350,7 +341,7 @@ describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
     const changed = (await git(['show', '--name-only', '--format=', 'HEAD'], repo)).trim().split('\n').sort();
     expect(changed).toEqual(['plans/plan.md', 'src/new.ts']);
     expect(fs.existsSync(path.join(repo, 'debug.log'))).toBe(true);
-    expect(await projectlessGit.pathsClean(repo, ['.'])).toEqual({ status: 'clean' });
+    expect(await statusOf(repo, ['.'])).toBe('');
   });
 
   it('[ac:ac-commit-kroku-nie-uruchamia-hooka-pre] runs no `pre-commit` hook kept in the working tree (core.hooksPath of the repository)', async () => {
@@ -415,7 +406,7 @@ describe('commitPaths(root, opts) (M28 xa4mrhx3, q7kn7w0w)', () => {
     expect(result.status).toBe('committed');
     const rel = path.relative(repo, dir);
     for (const i of [0, 12_345, 24_999]) await git(['cat-file', '-e', `HEAD:${rel}/file-${i}.md`], repo);
-    expect(await projectlessGit.pathsClean(repo, ['.'])).toEqual({ status: 'clean' });
+    expect(await statusOf(repo, ['.'])).toBe('');
     expect((await git(['diff', '--cached', '--name-only'], repo)).trim()).toBe('');
   }, 60_000);
 

@@ -129,7 +129,7 @@ let qc: QueryClient;
 
 const onToast = (e: Event) => toasts.push((e as CustomEvent).detail);
 const onModal = (e: Event) => modals.push((e as CustomEvent).detail);
-const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api'));
+const paths = () => fetchMock.mock.calls.map(([url]) => String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1'));
 const count = (path: string) => paths().filter((p) => p === path).length;
 const diffCount = () => paths().filter((p) => p.startsWith('/api/shadow-diff')).length;
 
@@ -201,7 +201,7 @@ beforeEach(() => {
   toasts = [];
   modals = [];
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api');
+    const path = String(url).replace(/^\/api\/projects\/[^/]+/, '/api').replace(/^(\/api\/git\/shadows)\?repoRoot=.*$/, '$1');
     if (path === '/api/shadow-accept' && init?.method === 'POST') {
       acceptBodies.push(JSON.parse(String(init.body)));
       if (acceptGate) await acceptGate;

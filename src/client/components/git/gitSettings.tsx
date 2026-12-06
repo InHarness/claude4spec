@@ -38,13 +38,12 @@ export const GIT_SETTINGS: SettingsContribution = {
     {
       anchor: 'git',
       title: 'Git',
-      description: 'Mirror release activity into the git repository that holds your pages.',
+      description: 'Mirror release activity into the git repository that holds this project.',
       group: 'Project',
       weight: 30,
       owner: 'git-sync',
       scope: 'project',
-      // 2.1.89 (M28 4cp5vqa6): the card exists only with `pages`.
-      requires: ['pages'],
+      // 2.1.121 (M28 4cp5vqa6): the card exists in every project type — no `requires`.
     },
   ],
   elements: [
@@ -55,8 +54,7 @@ export const GIT_SETTINGS: SettingsContribution = {
       kind: 'custom',
       owner: 'git-sync',
       keys: Object.values(K),
-      // 2.1.89 (M28 4cp5vqa6): `Wymaga możliwości` = `pages`.
-      requires: ['pages'],
+      // 2.1.121 (M28 4cp5vqa6): `Wymaga możliwości` empty — every project type.
       effectMessage: EFFECT.git,
       component: GitIntegrationElement,
     },
@@ -106,7 +104,7 @@ function GitIntegrationElement({ draft }: ElementContext) {
         <EmptyText>Loading…</EmptyText>
       ) : !status?.detected ? (
         <EmptyText>
-          No git repository detected. Git sync options are available only when your pages live inside a git repository.
+          No git repository detected. Git sync options are available only when this project lives inside a git repository.
         </EmptyText>
       ) : (
         <div className="flex flex-col gap-4">

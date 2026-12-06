@@ -394,10 +394,13 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
   // M62 (fxwttx2v) — one root, reserved id `sources`, dir `.` (the whole project
   // directory), only with the `code-root` capability. One `Code` accordion with
   // the tree. Images are raw (the raw preview), everything else is text (the
-  // code preview); both unversioned. Every flag `nie` — `zapis = nie` makes the
-  // facade read-only, which (with the `.claude4spec` exclusion) is what lets a
-  // root at `.` stay disjoint from the other roots (L13 `l13slice0`). No
-  // reactions; the implementor adds the base one.
+  // code preview); both on the version track `HEAD` (2.1.121). Flags: `release`
+  // tak (2.1.121 — the code files are content of the project's releases and of
+  // a shadow acceptance, so the root is in the release commit's staging set,
+  // M28 `svbcdiz8`), every other flag `nie` — `zapis = nie` makes the facade
+  // read-only, which (with the `.claude4spec` exclusion) is what lets a root at
+  // `.` stay disjoint from the other roots (L13 `l13slice0`). No reactions; the
+  // implementor adds the base one.
   sources: {
     kind: 'sources',
     source: 'code',
@@ -406,11 +409,11 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     capability: CODE_ROOT_CAPABILITY_NAME,
     sidebar: 'accordion',
     fileMap: [
-      { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'none' },
-      { pattern: '**/*', format: 'text', track: 'none' },
+      { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'HEAD' },
+      { pattern: '**/*', format: 'text', track: 'HEAD' },
     ],
     exclusions: ['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore'],
-    flags: { release: false, references: false, agentDirectFs: false, zapis: false },
+    flags: { release: true, references: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },
   // M66 (zqxu0hmm) — one root, reserved id `workflow-runs`, fixed dir

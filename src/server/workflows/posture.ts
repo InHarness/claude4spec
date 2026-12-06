@@ -16,7 +16,7 @@
  *
  * The base posture:
  *  - precondition of a step: the scope is clean outside the run file
- *    (`pathsClean`) and HEAD is the run's last commit or a descendant of it
+ *    (`changedPaths`) and HEAD is the run's last commit or a descendant of it
  *    whose commits since then touch neither the scope nor the run file
  *    (2.1.116, a general rule, {@link headFollows}); it holds also at the
  *    resume of an `interrupted` run on the same machine (2.1.115): a dirty
@@ -31,10 +31,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
-import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
 import { WORKFLOW_RUNS_KIND, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRoleKind, WorkflowStartContext } from './declaration.js';
-import { headFollows, headSha, lastRunCommit, repoRelative } from './run-git.js';
+import { headFollows, headSha, lastRunCommit, repoRelative, workflowTree, type WorkflowTreeReader } from './run-git.js';
 import { workflowRunRelPath } from './run-file.js';
 
 /** The commit scope of one run, as repository-relative POSIX paths. */
@@ -95,13 +94,13 @@ function under(p: string, scopePath: string): boolean {
   return scopePath === '.' || p === scopePath || p.startsWith(`${scopePath}/`);
 }
 
-/** The changed paths of the scope (as `pathsClean` names them), the run file and the exceptions left out. */
+/** The changed paths of the scope (as `changedPaths` names them), the run file and the exceptions left out. */
 export async function dirtyScopePaths(
   scope: WorkflowCommitScopePaths,
-  opts: { exclude?: readonly string[]; git?: Pick<GitServiceProjectless, 'pathsClean'> } & { repoRoot: string },
+  opts: { exclude?: readonly string[]; git?: WorkflowTreeReader } & { repoRoot: string },
 ): Promise<{ ok: true; paths: string[] } | { ok: false; message: string }> {
-  const git = opts.git ?? projectlessGit;
-  const result = await git.pathsClean(opts.repoRoot, scope.paths);
+  const git = opts.git ?? workflowTree;
+  const result = await git.changedPaths(opts.repoRoot, scope.paths);
   if (result.status === 'error') return { ok: false, message: result.message };
   if (result.status === 'clean') return { ok: true, paths: [] };
   const excluded = new Set([scope.runFile, ...(scope.excluded ?? []), ...(opts.exclude ?? [])]);
@@ -155,7 +154,7 @@ export async function stepPrecondition(
   decl: Pick<WorkflowDeclaration, 'commitScope' | 'posture'>,
   ctx: WorkflowStartContext,
   file: WorkflowRunFile,
-  git?: Pick<GitServiceProjectless, 'pathsClean'>,
+  git?: WorkflowTreeReader,
 ): Promise<PostureVerdict> {
   const scope = commitScopePaths(decl, ctx, file.id);
   const changed = await dirtyScopePaths(scope, { repoRoot: ctx.repoRoot, ...(git ? { git } : {}) });
@@ -193,7 +192,7 @@ function contentHash(abs: string): string {
 export async function scopeSnapshot(
   scope: WorkflowCommitScopePaths,
   repoRoot: string,
-  git?: Pick<GitServiceProjectless, 'pathsClean'>,
+  git?: WorkflowTreeReader,
 ): Promise<ScopeSnapshot> {
   const changed = await dirtyScopePaths(scope, { repoRoot, ...(git ? { git } : {}) });
   const files: Record<string, string> = {};
@@ -220,7 +219,7 @@ export async function postureAfterRole(
   file: WorkflowRunFile,
   roleKind: WorkflowRoleKind,
   before: ScopeSnapshot,
-  git?: Pick<GitServiceProjectless, 'pathsClean'>,
+  git?: WorkflowTreeReader,
 ): Promise<PostureVerdict> {
   const scope = commitScopePaths(decl, ctx, file.id);
   const after = await scopeSnapshot(scope, ctx.repoRoot, git);

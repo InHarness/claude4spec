@@ -60,7 +60,8 @@ let host: HTMLDivElement;
 let root: Root;
 let fetchMock: ReturnType<typeof vi.fn>;
 const calls = (suffix: string) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix)).length;
-const shadowListCalls = () => calls('/api/git/shadows');
+// 2.1.121 (M28 `3buwjux7`): the shadow list is asked outside the project prefix, with `?repoRoot=`.
+const shadowListCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/git/shadows?repoRoot=')).length;
 const shadowDiffCalls = () => calls('/api/shadow-diff?ref=run-1%2Fspec');
 
 function Probe() {
@@ -90,7 +91,11 @@ beforeEach(() => {
   reload.calls = 0;
   FakeSocket.created = 0;
   fetchMock = vi.fn(async (url: string) => {
-    const body = String(url).endsWith('/api/git/shadows') ? { shadows: [] } : { mode: 'merge', entities: [], pages: [] };
+    const body = String(url).startsWith('/api/git/shadows?')
+      ? { shadows: [] }
+      : String(url).endsWith('/api/git/status')
+        ? { detected: true, rootPath: '/repo', remoteUrl: null, branch: 'main', isDirty: false, ahead: null, behind: null, lastFetchedAt: null }
+        : { mode: 'merge', entities: [], pages: [] };
     return new Response(JSON.stringify(body), { status: 200 });
   });
   vi.stubGlobal('fetch', fetchMock);

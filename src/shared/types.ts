@@ -211,7 +211,7 @@ export type WsEvent =
   | { kind: 'sidebar:accordions-changed'; rootId: string }
   /**
    * 2.1.10 (M49 `7xmafzkd`, M28) — after every M28 operation that changes refs
-   * or HEAD: release commit, "pull" commit, file-publication commit (`publishFile`), push, fetch, sync, checkout. `headChanged` = the current branch's HEAD
+   * or HEAD: release commit, "pull" commit, project commit (`commitProject`), push, fetch, sync, checkout. `headChanged` = the current branch's HEAD
    * moved or the branch switched (sync `fast-forwarded`/`merged`, checkout
    * `switched`). The server emits the event first and THEN invalidates the
    * project's `ProjectContext` (M31 reload contract), so `project:disposed` may

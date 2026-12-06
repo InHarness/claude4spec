@@ -281,21 +281,21 @@ describe('2.1.9 — M52 i5frb6it: the `skills` kind declaration', () => {
 });
 
 describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
-  it('one root from code at `.` (the project directory), only with `code-root`; an `accordion`; images raw, everything else text, both unversioned; the exclusions; every flag `nie` (zapis included); no reactions', () => {
+  it('one root from code at `.` (the project directory), only with `code-root`; an `accordion`; images raw, everything else text, both on the track `HEAD` (2.1.121); the exclusions; `release` tak (2.1.121), every other flag `nie` (zapis included); no reactions', () => {
     const decl = KIND_DECLARATIONS.sources;
     expect(decl.source).toBe('code');
     expect(decl.dir).toBe('.');
     expect(decl.capability).toBe('code-root');
     expect(decl.sidebar).toBe('accordion');
     expect(decl.fileMap).toEqual([
-      { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'none' },
-      { pattern: '**/*', format: 'text', track: 'none' },
+      { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'HEAD' },
+      { pattern: '**/*', format: 'text', track: 'HEAD' },
     ]);
     expect(fileMapEntryOf('sources', 'assets/logo.svg')).toMatchObject({ format: 'raw' });
     expect(fileMapEntryOf('sources', 'src/index.ts')).toMatchObject({ format: 'text' });
     expect(fileMapEntryOf('sources', 'README.md')).toMatchObject({ format: 'text' });
     expect(decl.exclusions).toEqual(['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore']);
-    expect(decl.flags).toEqual({ release: false, references: false, agentDirectFs: false, zapis: false });
+    expect(decl.flags).toEqual({ release: true, references: false, agentDirectFs: false, zapis: false });
     expect(decl.reactions).toEqual([]);
     // The registry: no `sources` root without the capability; with it, id `sources` at `.`.
     const userRoots = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
@@ -305,6 +305,8 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(withCap.system('sources')).toEqual({ id: 'sources', name: 'Code', dir: '.', kind: 'sources', builtin: false });
     expect(withCap.facades().map((r) => r.id)).toContain('sources');
     expect(withCap.withFlag('zapis', false).map((r) => r.id)).toEqual(['sources', 'workflow-runs']);
+    // 2.1.121 (M62 fxwttx2v): the code root is release content.
+    expect(withCap.withFlag('release').map((r) => r.id)).toContain('sources');
   });
 });
 

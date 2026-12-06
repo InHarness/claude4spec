@@ -40,6 +40,8 @@ import { discoverBuiltinEnvelopes, servableEnvelopes } from './core/plugin-host/
 import { RunnerHostStore, runnerHostRecordsOf } from './runner-hosts/host-records.js';
 import { RunnerHostSupervisor } from './runner-hosts/supervisor.js';
 import { runnerHostsRouter } from './routes/runner-hosts.js';
+import { gitShadowsRouter } from './routes/git.js';
+import type { GitService } from './services/git.js';
 import { runHostsFromSupervisor } from './runs/run-remote.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -408,6 +410,15 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
         return live ? [live] : [];
       }),
   };
+  // 2.1.121 (M28 `dadc3w49`, `qdgstq7n`): the git services of the workspace's
+  // built projects — the shadow list is one per repository: its pathspecs are
+  // the release-flag roots of every project of the repository, and the
+  // process-level route answers it from any project lying in that repository.
+  const liveGitServices = (): GitService[] =>
+    (registry.getWorkspace(workspace.name) ?? workspace).projects.flatMap((p) => {
+      const git = cache.getLive(p.id)?.gitService;
+      return git ? [git] : [];
+    });
   const activated = new ActivatedProjects();
   const buildContext = (project: ProjectRecord, projectWrites: 'allowed' | 'none', signal?: AbortSignal) =>
     buildProjectContext({
@@ -426,6 +437,7 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
       signal,
       onTurnFinished: () => cache.reapIdle(),
       runs: runSources,
+      repoProjectRoots: () => liveGitServices().flatMap((git) => git.projectRegistryRoots()),
       // 2.1.95 (M64 `nom564wa`, M31 `m31ctx001`): the read of the workspace's
       // project states — not a request to any project: the queue order stays,
       // and a failed build past its window goes back to the END of the queue
@@ -555,6 +567,21 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   app.use('/api/workspace/project-types', projectTypesRouter({ types: projectTypes }));
   // M54 L4 `pyxt16pa` (2.1.62): the workspace's runner hosts — no project prefix.
   app.use('/api/workspace/runner-hosts', runnerHostsRouter({ supervisor: runnerHosts }));
+  // M28 L4 `3buwjux7` (2.1.121): the shadow list of one repository — no project
+  // prefix, mounted once per process; `?repoRoot=` names the repository. The
+  // first built project lying in it answers (every one gives the same list).
+  app.use(
+    '/api/git',
+    gitShadowsRouter({
+      listShadows: async (repoRoot) => {
+        for (const git of liveGitServices()) {
+          const listed = await git.listShadows(repoRoot);
+          if (listed !== null) return listed;
+        }
+        return null;
+      },
+    }),
+  );
   // M33: process-level plugin endpoints (runtime shims, BASE-tier frontend
   // assets, loader diagnostics) — before the project dispatch so they stay
   // prefix-free. 2.1.22: the frontend manifest and the overlay assets are the

@@ -1492,8 +1492,9 @@ export class ReleaseService {
   /**
    * 2.1.110 (M28 `dadc3w49` → M56): the plan admission of the shadow list,
    * wired into the git service (`GitService.setShadowPlanAdmission`) — is the
-   * shadow, which changes no release content, a plan/prompt Run shadow of this
-   * project carrying plan files the acceptance admits
+   * shadow, which changes no release content, a Remote Run shadow with a `plan`
+   * artifact (2.1.121, M28 `88mvpxhp`: of any project of the repository)
+   * carrying plan files the acceptance admits
    * (`shadowAdmittedByPlans`, over the comparison's scope)? `false` without a
    * git service; a failure rejects (the git service logs it and drops the
    * shadow).

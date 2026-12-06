@@ -211,10 +211,9 @@ export type GitUpstreamPathResult =
   | { status: 'error'; message: string };
 
 /**
- * 2.1.64 (M28 ejwze5r4, `publishFile(path)`): commit of exactly one path and a
- * push of the current branch to its upstream, without any later sync.
- * 2.1.109 (M28 qq85qs6g): also the result of `publishBranch()` — a push of
- * the current branch without a commit; there `sha` is the pushed HEAD.
+ * 2.1.109 (M28 qq85qs6g): the result of `publishBranch()` — a push of the
+ * current branch to its upstream without a commit and without any later sync;
+ * `sha` is the pushed HEAD. 2.1.121: the only producer (`publishFile` is gone).
  */
 export type GitPublishResult =
   | { status: 'published'; sha: string; branch: string }

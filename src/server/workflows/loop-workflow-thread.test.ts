@@ -97,7 +97,7 @@ function deps(): WorkflowLoopDeps {
     registry: new Map([[DECL.workflow.name, DECL]]),
     // The scope is clean: no base commit, and the precondition holds.
     git: {
-      pathsClean: async () => ({ status: 'clean' }),
+      changedPaths: async () => ({ status: 'clean' }),
       commitPaths: async () => {
         throw new Error('no commit is expected before the first role step');
       },

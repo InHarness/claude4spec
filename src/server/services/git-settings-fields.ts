@@ -14,6 +14,9 @@ import type { CrossFieldRule, FieldDeclaration } from '../settings/field-registr
  * 2.1.111 (M28 `vlxf9jw8`): no `git.enabled` — git sync has no switch; a
  * detected repository is the gate. A legacy key in `config.json` is no field:
  * PATCH drops it without an error, and the file keeps it untouched.
+ *
+ * 2.1.121 (M28 `vlxf9jw8`, `Wymaga możliwości` empty): the keys exist in every
+ * project type — a project without `pages` commits on release too.
  */
 const gitField = (key: string, type: FieldDeclaration['type'], def: unknown): FieldDeclaration => ({
   key,
@@ -23,8 +26,6 @@ const gitField = (key: string, type: FieldDeclaration['type'], def: unknown): Fi
   effect: 'per-operation',
   resumeLock: false,
   apiWritable: true,
-  // 2.1.89 (M28 vlxf9jw8, `Wymaga możliwości`): every `git.*` key exists only with `pages`.
-  requires: ['pages'],
 });
 
 export const GIT_SETTINGS_FIELDS: FieldDeclaration[] = [

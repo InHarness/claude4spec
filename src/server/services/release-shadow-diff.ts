@@ -559,20 +559,20 @@ export async function runPlanFiles(
  * the release-flag roots, still listed because it carries plan files the
  * acceptance brings in with it (the items of the comparison's `planFiles`,
  * M56 `zafy2bde`)? `true` only when every condition holds at once:
- *   - it is a Remote Run shadow of THIS project: a `<runId>/work` id whose own
- *     Remote Run's record in the tip (`shadowRunRecord`, read as for the entry
- *     plan, M56 `1kvkuthm`) has a `task` (2.1.116, read by the one rule of M55
- *     `j8svkkoq`, `planTaskRun`) carrying an artifact of kind `plan`, with the
- *     task's project equal to `scope.projectId` — an artifact of another kind,
- *     a missing or unreadable record (no readable `task`) and a Remote Run of
- *     another project are no admission, so a shadow whose
- *     only change is a plan lies on the list of the RUN's project, never on
- *     the list of the project holding the plan;
- *   - its diff touches an admitted plan file: the entry plan (2.1.113: its
- *     admitted change, `entryPlanPaths`, M56 `88o6tt2w`) or a plan of the set E
- *     (`runPlanFiles`, M56 `qiujabss`) — the roots of kind `plans` from the
- *     registries of the Run's project and of the workspace projects of E
- *     (`scope.planRoots`, M56 `vtilrlp4`).
+ *   - it is a Remote Run shadow: a `<runId>/work` id whose own Remote Run's
+ *     record in the tip (`shadowRunRecord`, read as for the entry plan, M56
+ *     `1kvkuthm`) has a `task` (2.1.116, read by the one rule of M55
+ *     `j8svkkoq`, `planTaskRun`) carrying an artifact of kind `plan` — an
+ *     artifact of another kind and a missing or unreadable record (no readable
+ *     `task`) are no admission. 2.1.121 (M28 `88mvpxhp`): the list is one per
+ *     repository, so the task's project is no condition any more — a shadow
+ *     whose only change is a plan is on the list every project of the
+ *     repository reads;
+ *   - its diff touches an admitted plan file in a root of kind `plans` of a
+ *     project of the repository (`scope.planRoots` lying in `rootPath`, M56
+ *     `vtilrlp4`): the entry plan (2.1.113: its admitted change,
+ *     `entryPlanChange`, M56 `88o6tt2w`, in the plans root of the entry
+ *     plan's project) or a plan of the set E (`runPlanFiles`, M56 `qiujabss`).
  * The record directory alone admits nothing. A failed `git diff` → `false`.
  */
 export async function shadowAdmittedByPlans(
@@ -581,15 +581,23 @@ export async function shadowAdmittedByPlans(
   scope: Pick<ShadowDiffScope, 'registryRoots' | 'workspaceHome' | 'workspaceProjectIds' | 'projectId' | 'planRoots'>,
   rootPath: string,
 ): Promise<boolean> {
-  if (scope.projectId === null) return false;
   const repo = { detected: true, rootPath } as const;
   const run = planTaskRun(await shadowRunRecord(git, shadow, scope.workspaceHome, repo));
-  if (!run || run.projectId !== scope.projectId) return false;
+  if (!run) return false;
   const shadowFiles = await git.diffRefs(shadow.baseSha, shadow.tipSha, [rootPath], repo);
   if (!shadowFiles || shadowFiles.files.length === 0) return false;
   const entryPlan = await chainEntryPlan(git, shadow, scope.workspaceHome, repo, scope.workspaceProjectIds);
-  const changedPaths = shadowFiles.files.map((f) => f.path);
-  if ((await entryPlanPaths(git, shadow, scope, repo, changedPaths, entryPlan)).length > 0) return true;
+  if (entryPlan) {
+    // The entry plan in the plans root of ITS project — any project of the repository.
+    const changed = new Set(shadowFiles.files.map((f) => f.path));
+    for (const root of scope.planRoots) {
+      if (root.projectId !== entryPlan.projectId || !isPathWithin(rootPath, root.dir)) continue;
+      const abs = nodePath.join(root.dir, entryPlan.path);
+      if (!changed.has(abs)) continue;
+      const [before, after] = await Promise.all([git.showFile(shadow.baseSha, abs, repo), git.showFile(shadow.tipSha, abs, repo)]);
+      if (entryPlanChange(before, after)) return true;
+    }
+  }
   return (await runPlanFiles(git, shadow, scope, repo, shadowFiles.files, entryPlan)).length > 0;
 }
 
