@@ -74,38 +74,66 @@ describe('c4s plugins reports the server host\'s loader', () => {
     parseArgs([...argv, '--project', projectId, '--workspace', 'default']);
   const printed = () => JSON.parse(stdout) as Record<string, unknown>;
 
-  it('asks the server, and asks the route the UI reads', async () => {
+  it('[section:m11plcmd] asks the server\'s PER-PROJECT route (base ∪ overlay), never the process-level one', async () => {
     reply = {
       hostApiVersion: '2.0.0',
+      localPluginsPresent: true,
+      trust: true,
       packages: [
         { package: '@c4s/builtin', status: 'loaded', layer: 'base', contributedTypes: ['ac'] },
         { package: 'local-thing', status: 'loaded', layer: 'overlay', manifestVersion: '1.2.3', trust: 'trusted' },
       ],
     };
     await runPlugins(args('plugins', 'list'));
-    expect(seen[0]).toMatch(/\/_meta\/plugins$/);
+    expect(seen).toEqual([`/api/projects/${projectId}/_meta/plugins`]);
+    expect(seen).not.toContain('/api/_meta/plugins');
+    expect(printed().trust).toBe(true);
+    expect(printed().localPluginsPresent).toBe(true);
     expect(printed().packages).toEqual([
       { package: '@c4s/builtin', tier: 'base', version: null, contributedTypes: ['ac'] },
       { package: 'local-thing', tier: 'overlay', version: '1.2.3', contributedTypes: [] },
     ]);
   });
 
-  it('status carries the untrusted-skipped label the trust prompt depends on', async () => {
+  it('[section:854vqiup] status keeps an overlay package\'s trust state apart from its status: untrusted AND skipped + PLUGIN_PROJECT_UNTRUSTED, no combined label', async () => {
     reply = {
       hostApiVersion: '2.0.0',
+      localPluginsPresent: true,
+      trust: false,
       packages: [
+        { package: '@c4s/builtin', status: 'loaded', layer: 'base' },
         { package: 'untrusted-one', status: 'skipped', code: 'PLUGIN_PROJECT_UNTRUSTED', reason: 'not trusted', layer: 'overlay', trust: 'untrusted' },
       ],
     };
     await runPlugins(args('plugins', 'status'));
+    expect(seen).toEqual([`/api/projects/${projectId}/_meta/plugins`]);
+    // The project's trust decision, as the route reports it.
+    expect(printed().trust).toBe(false);
     const rows = printed().packages as Array<Record<string, unknown>>;
-    expect(rows[0]!.trust).toBe('untrusted-skipped');
-    expect(rows[0]!.status).toBe('skipped');
+    // A base package has no trust state.
+    expect(rows[0]!.trust).toBeNull();
+    expect(rows[1]).toMatchObject({ trust: 'untrusted', status: 'skipped', code: 'PLUGIN_PROJECT_UNTRUSTED', tier: 'overlay' });
+    expect(stdout).not.toContain('untrusted-skipped');
+  });
+
+  it('[section:mb89ks1x] status reports an undecided project trust as null', async () => {
+    reply = {
+      hostApiVersion: '2.0.0',
+      localPluginsPresent: true,
+      packages: [
+        { package: 'local-one', status: 'skipped', code: 'PLUGIN_PROJECT_UNTRUSTED', layer: 'overlay', trust: 'untrusted' },
+      ],
+    };
+    await runPlugins(args('plugins', 'status'));
+    expect(printed().trust).toBeNull();
+    expect(printed().localPluginsPresent).toBe(true);
   });
 
   it('[ac:ac-per-projekt-api-projects-id-meta-plug] status shows the load status of every base and overlay package — loaded / skipped / incompatible / failed with code and reason — and exits 0 whatever they are', async () => {
     reply = {
       hostApiVersion: '2.0.0',
+      localPluginsPresent: true,
+      trust: true,
       packages: [
         { package: '@c4s/builtin', status: 'loaded', layer: 'base' },
         { package: '@acme/missing', status: 'skipped', code: 'PLUGIN_NOT_INSTALLED', reason: 'not installed', layer: 'base' },
@@ -124,7 +152,9 @@ describe('c4s plugins reports the server host\'s loader', () => {
       ['local-broken', 'overlay', 'failed', 'PLUGIN_IMPORT_FAILED'],
     ]);
     expect(rows[4]!.reason).toBe('boom');
+    expect(rows.map((r) => r.trust)).toEqual([null, null, 'trusted', 'trusted', 'trusted']);
     expect(printed().hostApiVersion).toBe('2.0.0');
+    expect(seen).toEqual([`/api/projects/${projectId}/_meta/plugins`]);
   });
 
   it('doctor lists ref registration warnings without failing (2.1.41)', async () => {
@@ -214,6 +244,28 @@ describe('c4s plugins reports the server host\'s loader', () => {
     await expect(runPlugins(args('plugins', 'doctor'))).rejects.toMatchObject({ code: 'HOST_API_INCOMPATIBLE' });
     const rows = printed().incompatible as Array<Record<string, unknown>>;
     expect(rows[0]!.migrations).toEqual([removed]);
+  });
+
+  it('doctor reports a range unsatisfied within the host\'s major (skipped, no migration) beside an incompatible major', async () => {
+    reply = {
+      hostApiVersion: '2.1.0',
+      localPluginsPresent: true,
+      trust: true,
+      packages: [
+        { package: 'needs-newer-minor', status: 'skipped', code: 'PLUGIN_HOST_API_MISMATCH', reason: 'host API 2.1.0 does not satisfy "^2.5.0"', layer: 'base' },
+        { package: 'local-next-major', status: 'incompatible', code: 'PLUGIN_HOST_API_MISMATCH', reason: 'host API 2.1.0 does not satisfy "^3.0.0"', layer: 'overlay', trust: 'trusted', migration: { targetHostApiVersion: '2.1.0', migrations: [], shimAvailable: false } },
+        { package: 'local-untrusted', status: 'skipped', code: 'PLUGIN_PROJECT_UNTRUSTED', layer: 'overlay', trust: 'untrusted' },
+      ],
+    };
+    await expect(runPlugins(args('plugins', 'doctor'))).rejects.toMatchObject({ code: 'HOST_API_INCOMPATIBLE' });
+    expect(seen).toEqual([`/api/projects/${projectId}/_meta/plugins`]);
+    const rows = printed().incompatible as Array<Record<string, unknown>>;
+    expect(rows.map((r) => [r.package, r.tier, r.status])).toEqual([
+      ['needs-newer-minor', 'base', 'skipped'],
+      ['local-next-major', 'overlay', 'incompatible'],
+    ]);
+    expect(rows[0]!.migration).toBeNull();
+    expect(rows[1]!.migration).toMatchObject({ migrations: [] });
   });
 
   it('a clean host exits 0', async () => {

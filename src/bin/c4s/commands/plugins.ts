@@ -3,7 +3,12 @@ import { CliError } from '../errors.js';
 import { writeOutput } from '../output.js';
 import { delegateGet } from '../delegate.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
-import type { PluginLoadCode, PluginLoadRecord } from '../../../server/core/plugin-host/loader.js';
+import type { PluginLoadCode } from '../../../server/core/plugin-host/loader.js';
+import type {
+  OverlayPackageTrust,
+  ProjectPluginMetaRecord,
+  ProjectPluginsMetaResponse,
+} from '../../../server/core/plugin-host/meta-plugins.js';
 
 /**
  * M11 / M33 — `c4s plugins <list|status|doctor>`.
@@ -24,29 +29,41 @@ import type { PluginLoadCode, PluginLoadRecord } from '../../../server/core/plug
  * asking: `list` would show a package the server never loaded, and `doctor`
  * would pronounce a host-API verdict on a process that serves nothing.
  *
- * So the loader is gone from this process and the subcommands read
- * `GET /_meta/plugins` — the same route the UI reads, answered by the host that
- * actually mounted the types. The three output shapes are unchanged; only the
- * source of truth is.
+ * So the loader is gone from this process and the subcommands read the
+ * server's diagnostics route, answered by the host that actually mounted the
+ * types.
+ *
+ * ## 2.1.120 (M11 `m11plcmd`, M33 `mb89ks1x`, `854vqiup`): the effective pool
+ *
+ * All three subcommands read the PER-PROJECT route
+ * `GET /api/projects/:id/_meta/plugins` (DTO `project-plugins-response`) — the
+ * effective pool, base ∪ the project's overlay — and never the process-level
+ * `GET /api/_meta/plugins`, which knows the base alone. The request goes through
+ * {@link delegateGet}, whose base is the resolved project's `/api/projects/:id`
+ * prefix, so the address is the project route by construction.
+ *
+ * The report follows the route's contract: the project's trust decision
+ * (`trust`: `true` / `false`, `null` while undecided) and, per overlay package,
+ * its own trust state (`trusted` / `untrusted`) kept apart from its status — an
+ * untrusted overlay package is `trust: 'untrusted'` AND `status: 'skipped'` with
+ * `PLUGIN_PROJECT_UNTRUSTED`, two fields, never the old combined
+ * `untrusted-skipped` label. A base package carries no trust state (`null`).
  */
 
-/** What `GET /_meta/plugins` answers (`core/plugin-host/cross-cutting.ts`). */
-interface PluginsMetaResponse {
-  hostApiVersion: string;
-  packages: PluginLoadRecord[];
-}
+/** Where the three subcommands read: relative to the project prefix `/api/projects/:id`. */
+const PROJECT_PLUGINS_ROUTE = '/_meta/plugins';
 
 /**
  * The codes `doctor` aggregates into `HOST_API_INCOMPATIBLE`.
  *
  * Keyed on the CODE, not on `status === 'incompatible'`, and the distinction is
- * load-bearing. `status` answers a different question — it is `incompatible`
- * only when a migration descriptor exists, i.e. when there is a repair path —
- * so two of the three ways a package can be turned away by the compatibility
- * gate come back `skipped`:
+ * load-bearing. `incompatible` (M33 `854vqiup`) is a `hostApiVersion` MAJOR other
+ * than the host's — the one case carrying `migration` — so two of the ways a
+ * package can be turned away by the compatibility gate come back `skipped`:
  *
  *   - an `engines.node` miss (`PLUGIN_ENGINE_UNSATISFIED`), and
- *   - a host-API miss with no migration descriptor to offer.
+ *   - a host-API range unsatisfied within the host's major, or one whose major
+ *     cannot be read (`PLUGIN_HOST_API_MISMATCH` with no migration).
  *
  * Filtering on the status dropped both, which meant `doctor` — the subcommand
  * whose entire job is to explain why a package did not load — stayed silent
@@ -64,12 +81,15 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
     throw new CliError('INVALID_ARGS', `unknown plugins subcommand '${sub}'`, 'use list | status | doctor');
   }
 
-  const diag = (await delegateGet(args, '/_meta/plugins')) as PluginsMetaResponse;
+  const diag = (await delegateGet(args, PROJECT_PLUGINS_ROUTE)) as ProjectPluginsMetaResponse;
+  const projectTrust = projectTrustDecision(diag);
 
   if (sub === 'list') {
     writeOutput(
       {
         hostApiVersion: diag.hostApiVersion,
+        trust: projectTrust,
+        localPluginsPresent: diag.localPluginsPresent ?? false,
         packages: diag.packages.map((p) => ({
           package: p.package,
           tier: p.layer ?? 'base',
@@ -83,12 +103,15 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
   }
 
   if (sub === 'status') {
-    // 2.1.116 (M33): one row per base AND overlay package, its load `status`
-    // (`loaded` / `skipped` / `incompatible` / `failed`) with code and reason, as
-    // the per-project route reports it. Always exit 0, whatever the statuses.
+    // One row per base AND overlay package of the effective pool: its load
+    // `status` (`loaded` / `skipped` / `incompatible` / `failed`) with code and
+    // reason, its layer and — for an overlay package — its trust state, separate
+    // from the status. Always exit 0, whatever the statuses.
     writeOutput(
       {
         hostApiVersion: diag.hostApiVersion,
+        trust: projectTrust,
+        localPluginsPresent: diag.localPluginsPresent ?? false,
         packages: diag.packages.map((p) => ({
           package: p.package,
           tier: p.layer ?? 'base',
@@ -96,7 +119,7 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
           code: p.code ?? null,
           reason: p.reason ?? null,
           hostApiVersion: diag.hostApiVersion,
-          trust: trustLabel(p),
+          trust: packageTrust(p),
         })),
       },
       args,
@@ -110,11 +133,13 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
   writeOutput(
     {
       hostApiVersion: diag.hostApiVersion,
+      trust: projectTrust,
       incompatible: incompatible.map((p) => ({
         package: p.package,
         tier: p.layer ?? 'base',
+        status: p.status,
         code: p.code ?? null,
-        builtAgainst: p.code === 'PLUGIN_HOST_API_MISMATCH' ? p.reason : null,
+        builtAgainst: p.code === 'PLUGIN_HOST_API_MISMATCH' ? p.reason ?? null : null,
         // The only field an `engines` miss has to offer — without it such a
         // package would appear in the report as a name and three nulls.
         reason: p.reason ?? null,
@@ -127,10 +152,11 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
          * which made the one part of the answer a reader acts on the one part
          * they had to go looking for. `migration` stays for what only it carries
          * (`targetHostApiVersion`, `shimAvailable`); the descriptors are the
-         * repair path, so they sit next to the package they repair. Empty for an
-         * `engines` miss, which has no migration path — a Node version is not a
-         * slot you rewrite. Crossing the `2.0.0` major, this list is exactly the
-         * envelope slots that major removed (see `HOST_API_CHANGELOG`).
+         * repair path, so they sit next to the package they repair. Empty for a
+         * `skipped` miss (an `engines` miss, a range unsatisfied within the
+         * host's major), which has no migration path. Crossing the `2.0.0`
+         * major, this list is exactly the envelope slots that major removed
+         * (see `HOST_API_CHANGELOG`).
          */
         migrations: p.migration?.migrations ?? [],
       })),
@@ -157,11 +183,20 @@ export async function runPlugins(args: ParsedArgs): Promise<void> {
   }
 }
 
-/** Overlay trust state for `status` output; base packages are always trusted. */
-function trustLabel(p: PluginLoadRecord): string {
-  if ((p.layer ?? 'base') === 'base') return 'trusted';
-  if (p.code === 'PLUGIN_PROJECT_UNTRUSTED') return 'untrusted-skipped';
-  return p.trust ?? 'trusted';
+/** The project's trust decision as the route carries it; `null` while undecided (no key). */
+function projectTrustDecision(diag: ProjectPluginsMetaResponse): boolean | null {
+  return typeof diag.trust === 'boolean' ? diag.trust : null;
+}
+
+/**
+ * Trust state of one package for `status`: an overlay package's own
+ * `trusted` / `untrusted`, independent of its status; `null` for a base package,
+ * which no trust gate applies to.
+ */
+function packageTrust(p: ProjectPluginMetaRecord): OverlayPackageTrust | null {
+  if (p.layer !== 'overlay') return null;
+  // The route always carries an overlay record's trust state (`toOverlayMetaRecord`).
+  return p.trust;
 }
 
 export const pluginsCommand: CliCommandContribution = {
