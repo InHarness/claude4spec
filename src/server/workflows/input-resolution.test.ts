@@ -83,7 +83,7 @@ describe('input resolution (M66 zayvd1h0)', () => {
   it('[section:zayvd1h0] with capabilities, a workflow the project does not have is outside the registry for it', () => {
     const none = { has: () => false };
     const real = { projectId: 'app', capabilities: none };
-    expect(refusal({ workflow: 'brief-implementation', artifact: 'a.md', artifactProjectId: 'spec' }, real).message).toMatch(
+    expect(refusal({ workflow: 'brief-implementation', artifact: 'a.md' }, real).message).toMatch(
       /not in the workflow registry/,
     );
   });
@@ -123,14 +123,16 @@ describe('input of the registered workflows', () => {
     expect(refusal({ workflow: 'plan-execution', artifact: '../silnik-workflow.md' }, at).message).toMatch(/plans directory/);
   });
 
-  it('[section:zayvd1h0] brief-implementation: a brief of the named specification project', () => {
+  it('[section:zayvd1h0] brief-implementation: 2.1.121 (M65 `zz8f1kjj`) a brief of the current project, relative to its briefs directory', () => {
     expect(BRIEF_IMPLEMENTATION_WORKFLOW.workflow.input.file).toBeDefined();
     const at = { projectId: 'code', registry: WORKFLOW_REGISTRY };
-    expect(resolveWorkflowInput(at, { workflow: 'brief-implementation', artifact: '2-1-99-to-2-1-100.md', artifactProjectId: 'app-spec' })).toEqual({
+    expect(resolveWorkflowInput(at, { workflow: 'brief-implementation', artifact: '2-1-99-to-2-1-100.md' })).toEqual({
       kind: 'brief',
-      projectId: 'app-spec',
+      projectId: 'code',
       path: '2-1-99-to-2-1-100.md',
     });
-    expect(refusal({ workflow: 'brief-implementation', artifact: '2-1-99-to-2-1-100.md' }, at).code).toBe(WORKFLOW_INPUT_INVALID);
+    expect(refusal({ workflow: 'brief-implementation', artifact: '2-1-99-to-2-1-100.md', artifactProjectId: 'app-spec' }, at).code).toBe(
+      WORKFLOW_INPUT_INVALID,
+    );
   });
 });

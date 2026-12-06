@@ -179,7 +179,7 @@ No chaining:
  * `mn0svltc`.
  */
 export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT =
-  '{role_write_rule, by the role of the step pin: builder → "Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need."; planner, verifier, reviewer → "You change no file."}';
+  '{role_write_rule, by the role of the step pin: builder → "Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need. Besides code you write only patches, with create_patch."; auditor → "You change no file; the only thing you write is the brief\'s flag, with mark_brief_implemented."; planner, verifier, reviewer → "You change no file."}';
 
 /**
  * 2.1.109 (M65 `mn0svltc`) — the slot of the role check rule: a line of its own
@@ -187,14 +187,14 @@ export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT =
  * reviewer the whole line (with its `  - ` and newline) is dropped.
  */
 export const BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT =
-  '{role_check_rule, by the role of the step pin: builder → "Findings from: check are the output of a check command for you to fix, also when the error was already there at the base."; verifier → "A fix of a check error outside the unit\'s goal is not a deviation from the goal."; planner, reviewer → no line}';
+  '{role_check_rule, by the role of the step pin: builder → "Findings from: check are the output of a check command for you to fix, also when the error was already there at the base. Report every deviation from the brief with create_patch in this same turn, naming the spec project and the release you read when you found it, and put the patch path in your result; if filing fails, keep your code work and report the deviation in your result without a path."; verifier → "A fix of a check error outside the unit\'s goal is not a deviation from the goal."; planner → "Give every criterion and entity the brief names to exactly one unit. Every `read` entry names a spec project and one of its releases; take release names from get_spec_project_scope. If the brief has no content, ask a role question with reason brief-empty; if it points at a release that does not exist or at a spec that is not ready, ask with reason spec-unreadable — before you submit a plan."; auditor → "After the last step, compare the brief (get_brief) with the diff of the whole run and the step reports. If the brief is realised in full, call mark_brief_implemented and submit complete; otherwise do not call it, submit incomplete and say in findings what is missing."; reviewer → no line}';
 
 export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are the {role} of ONE step of the brief-implementation workflow run by c4s. The workflow engine, not you, decides what happens next, writes the run file and commits.
 
 Your step:
   - Start with load_skill_file("brief-implementation", "modes/{role}.md") and follow it.
   - Read what your step is about with the workflow-tools and implementation-tools listed in <tooling>; you never pass paths or ids, the step pin of this thread decides them.
-  - Read the specification only where your unit's \`read\` points.
+  - Read the specification only in released versions, and only where the brief or your unit's \`read\` points; never read its current state.
   - ${BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT}
 
 Your result:
@@ -208,30 +208,41 @@ Turn invariant:
 
 /** The builder's variant of the role write rule, verbatim from the template's slot. */
 export const BRIEF_IMPLEMENTATION_BUILDER_WRITE_RULE =
-  'Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need.';
+  'Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need. Besides code you write only patches, with create_patch.';
+/** 2.1.121 (M65 `mn0svltc`): the auditor's variant of the role write rule, verbatim from the template's slot. */
+export const BRIEF_IMPLEMENTATION_AUDITOR_WRITE_RULE =
+  "You change no file; the only thing you write is the brief's flag, with mark_brief_implemented.";
 /** The variant of the role write rule for planner, verifier and reviewer, verbatim from the template's slot. */
 export const BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE = 'You change no file.';
 
-/** The builder's variant of the role check rule, verbatim from the template's slot. */
+/** The builder's variant of the role check rule, verbatim from the template's slot (2.1.121: with `create_patch`). */
 export const BRIEF_IMPLEMENTATION_BUILDER_CHECK_RULE =
-  'Findings from: check are the output of a check command for you to fix, also when the error was already there at the base.';
+  'Findings from: check are the output of a check command for you to fix, also when the error was already there at the base. Report every deviation from the brief with create_patch in this same turn, naming the spec project and the release you read when you found it, and put the patch path in your result; if filing fails, keep your code work and report the deviation in your result without a path.';
 /** The verifier's variant of the role check rule, verbatim from the template's slot. */
 export const BRIEF_IMPLEMENTATION_VERIFIER_CHECK_RULE = "A fix of a check error outside the unit's goal is not a deviation from the goal.";
+/** 2.1.121 (M65 `mn0svltc`): the planner's variant of the role check rule, verbatim from the template's slot. */
+export const BRIEF_IMPLEMENTATION_PLANNER_CHECK_RULE =
+  'Give every criterion and entity the brief names to exactly one unit. Every `read` entry names a spec project and one of its releases; take release names from get_spec_project_scope. If the brief has no content, ask a role question with reason brief-empty; if it points at a release that does not exist or at a spec that is not ready, ask with reason spec-unreadable — before you submit a plan.';
+/** 2.1.121 (M65 `mn0svltc`): the auditor's variant of the role check rule, verbatim from the template's slot. */
+export const BRIEF_IMPLEMENTATION_AUDITOR_CHECK_RULE =
+  'After the last step, compare the brief (get_brief) with the diff of the whole run and the step reports. If the brief is realised in full, call mark_brief_implemented and submit complete; otherwise do not call it, submit incomplete and say in findings what is missing.';
 
 /** 2.1.109 (M65 `mn0svltc`) — the role check rule by the pin's role; `null` means the line is not there. */
 export const BRIEF_IMPLEMENTATION_ROLE_CHECK_RULES: Readonly<Record<ImplementationRole, string | null>> = {
-  planner: null,
+  planner: BRIEF_IMPLEMENTATION_PLANNER_CHECK_RULE,
   builder: BRIEF_IMPLEMENTATION_BUILDER_CHECK_RULE,
   verifier: BRIEF_IMPLEMENTATION_VERIFIER_CHECK_RULE,
   reviewer: null,
+  auditor: BRIEF_IMPLEMENTATION_AUDITOR_CHECK_RULE,
 };
 
-/** 2.1.106 (M65 `rcs4dsha`) — the role write rule by the pin's role: the builder's variant, or the other roles'. */
+/** 2.1.106 (M65 `rcs4dsha`) — the role write rule by the pin's role: the builder's, the auditor's or the other roles' variant. */
 export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES: Readonly<Record<ImplementationRole, string>> = {
   planner: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
   builder: BRIEF_IMPLEMENTATION_BUILDER_WRITE_RULE,
   verifier: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
   reviewer: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
+  auditor: BRIEF_IMPLEMENTATION_AUDITOR_WRITE_RULE,
 };
 
 /** The body of one role sub-thread's `<interaction_context>`: the template filled from the step pin's role. */

@@ -400,8 +400,8 @@ Workflow runs (M66 — server-delegating; the engine's start and stop, shared by
                                     <plan>, <plan> relative to the plans root; a plan already
                                     applied is PLAN_ALREADY_APPLIED, an unknown one PLAN_NOT_FOUND.
                                     Brief implementation (M65; a Codebase project with code-write):
-                                    run-workflow brief-implementation <brief> --input-project <spec
-                                    project>, <brief> relative to that project's briefs root
+                                    run-workflow brief-implementation <brief>, <brief> relative to
+                                    the briefs root of the current (Codebase) project
   run-workflow --resume <id> [--answer <text>] [--wait [--handoff <file>]]
                                     resumes the run; --answer answers its current waiting. Without
                                     --wait it prints { id, state, threadId } (POST /api/workflow-runs

@@ -101,6 +101,11 @@
  * text. The answer runs the step again in a fresh sub-thread, with the
  * question and the answer as its instruction.
  *
+ * 2.1.121 (M65 `6kzde6pu`) — a workflow's own reason the role raises
+ * ({@link WorkflowWaitingReason.raisedByRole}): a role's question that starts
+ * with that reason's name and a colon (`brief-empty: …`) writes `waiting`
+ * with that reason instead of `role-question` ({@link roleQuestionReason}).
+ *
  * 2.1.114 (M66 `wkck84tf`, `stke4n4t`) — the stop and the checkpoint.
  * `stop_workflow` sets the stop marker of the loop's run in process
  * (`requestLoopRunStop` of `./run-state.ts`) and aborts the turn of the run's
@@ -660,8 +665,9 @@ function prepare(
         break;
       default: {
         // A workflow's own reason: its effect is the one sentence of `Powody waiting`.
-        ctx.instruction = answer;
         const own = decl.waitingReasons.find((r) => r.reason === w.reason);
+        // 2.1.121: a reason the role raised with its question goes back with the question, as a role question does.
+        ctx.instruction = own?.raisedByRole ? roleQuestionInstruction(w.question, answer) : answer;
         if (own?.answerEffect === 'replan') {
           // The planning role re-divides the steps not `committed`, with the answer as its instruction.
           ctx.replan = true;
@@ -689,7 +695,8 @@ function prepare(
  */
 function prepareFreshTreeAnswer(ctx: RunCtx, file: WorkflowRunFile, w: NonNullable<WorkflowRunFile['waiting']>, answer: string): void {
   const first = workflowStepsInOrder(file.steps).find((s) => s.status !== 'committed') ?? null;
-  ctx.instruction = w.reason === 'role-question' ? roleQuestionInstruction(w.question, answer) : answer;
+  const raisedByRole = w.reason === 'role-question' || ctx.decl.waitingReasons.some((r) => r.reason === w.reason && r.raisedByRole === true);
+  ctx.instruction = raisedByRole ? roleQuestionInstruction(w.question, answer) : answer;
   switch (w.reason) {
     case 'unclear-state':
       ctx.acceptState = true;
@@ -710,6 +717,17 @@ function prepareFreshTreeAnswer(ctx: RunCtx, file: WorkflowRunFile, w: NonNullab
     }
   }
   log(ctx, `answered on a tree without its working layer: ${first ? `step ${first.id} restarts` : 'the run goes on'} with the answer as its instruction`);
+}
+
+/**
+ * 2.1.121 (M65 `6kzde6pu`): the reason of `waiting` a role's question writes —
+ * a workflow's own reason the role raises when the question starts with its
+ * name followed by a colon (`brief-empty: …`), `role-question` otherwise.
+ */
+export function roleQuestionReason(decl: Pick<WorkflowDeclaration, 'waitingReasons'>, question: string): string {
+  const head = question.trimStart();
+  const own = decl.waitingReasons.find((r) => r.raisedByRole === true && head.startsWith(`${r.reason}:`));
+  return own ? own.reason : 'role-question';
 }
 
 /** 2.1.114: the instruction of a step repeated after `waiting: role-question` — the role's question and the answer. */
@@ -1270,7 +1288,7 @@ async function runThread(
       if (!posture.ok) return { waiting: new StepWaiting('unclear-state', at, `${posture.question} The loop undid nothing — take the current tree and HEAD as expected?`) };
       // 2.1.114 (M66 `4wjznbrz`): the turn was aborted on the role's question — no nudge, the
       // result of the aborted turn is dropped, and the run waits with the question.
-      if (question !== undefined) return { waiting: new StepWaiting('role-question', at, question) };
+      if (question !== undefined) return { waiting: new StepWaiting(roleQuestionReason(ctx.decl, question), at, question) };
       const result = ctx.results.take(threadId);
       if (result && result.role === role.name) return { result };
       if (outcome.status !== 'completed') {
@@ -1941,6 +1959,9 @@ async function wholeAndClose(ctx: RunCtx, file: WorkflowRunFile, commits: readon
       write(ctx, fresh);
       return null;
     }
+    // 2.1.121 (M65 `1wchm3xq`): the result that led on stays in the file, for the report.
+    fresh.wholeResult = { ...result.result };
+    write(ctx, fresh);
     ctx.wholePassed = true;
     return null;
   }

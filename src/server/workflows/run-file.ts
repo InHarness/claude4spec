@@ -167,6 +167,8 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
     reviewRound: f.reviewRound,
     // 2.1.121 (M66 `vhzwphy5`): the working layer's snapshot; absent from the durable layer.
     ...(f.treeSnapshot ? { treeSnapshot: { ...f.treeSnapshot } } : {}),
+    // 2.1.121 (M65 `1wchm3xq`): the whole assessment's result that led on; absent without one.
+    ...(f.wholeResult ? { wholeResult: { ...f.wholeResult } } : {}),
     steps: f.steps.map(nodeJson),
     waiting: f.waiting
       ? { at: atJson(f.waiting.at), since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question }
@@ -254,6 +256,7 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
     done: bool(r.done, 'done'),
     reviewRound: reviewRound as number,
     ...(r.treeSnapshot === undefined || r.treeSnapshot === null ? {} : { treeSnapshot: treeSnapshot(r.treeSnapshot, 'treeSnapshot') }),
+    ...(r.wholeResult === undefined || r.wholeResult === null ? {} : { wholeResult: { ...obj(r.wholeResult, 'wholeResult') } }),
     steps,
     waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
     decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),

@@ -40,17 +40,21 @@ export type ImplementationDeviationKind = (typeof IMPLEMENTATION_DEVIATION_KINDS
 export const IMPLEMENTATION_WAITING_REASONS = ['gate', 'max-rounds', 'unclear-state', 'no-valid-result'] as const;
 export type ImplementationWaitingReason = (typeof IMPLEMENTATION_WAITING_REASONS)[number];
 
-/** The four roles of the loop; a role thread is pinned to one (M65 `aj9u2eyh`). */
-export const IMPLEMENTATION_ROLES = ['planner', 'builder', 'verifier', 'reviewer'] as const;
+/**
+ * The roles of the loop; a role thread is pinned to one (M65 `aj9u2eyh`).
+ * 2.1.121 (M65 `y25ecgwj`): `auditor` — the role assessing the whole run.
+ */
+export const IMPLEMENTATION_ROLES = ['planner', 'builder', 'verifier', 'reviewer', 'auditor'] as const;
 export type ImplementationRole = (typeof IMPLEMENTATION_ROLES)[number];
 
-/** `brief` — the brief the implementation implements, in the specification project. */
+/**
+ * `brief` — the brief the implementation implements. 2.1.121 (M65 `spivppxm`):
+ * a path in the `briefs` root of the run's own (Codebase) project.
+ */
 export interface ImplementationBriefRef {
   projectId: string;
-  /** The brief's path in the specification project's briefs root. */
+  /** The brief's path in the project's briefs root. */
   path: string;
-  fromRelease: string;
-  toRelease: string;
 }
 
 /** `settings` — copied from the project config at start; binding for the implementation's life. */
@@ -113,10 +117,15 @@ export function implementationChecksError(value: unknown): string | null {
   return null;
 }
 
-/** One entry of a unit's `read` — what the unit's roles read in the specification. */
+/**
+ * One entry of a unit's `read` — what the unit's roles read in the specification.
+ * 2.1.121 (M65 `yh3s05bw`): every entry names a declared specification project
+ * (`specProject`) and one of its released releases (`release`); the roles never
+ * read a specification in its current state.
+ */
 export type ImplementationRead =
-  | { kind: 'page'; path: string; sections: string[] }
-  | { kind: 'entity'; type: string; slugs: string[] };
+  | { kind: 'page'; specProject: string; release: string; path: string; sections: string[] }
+  | { kind: 'entity'; specProject: string; release: string; type: string; slugs: string[] };
 
 export interface ImplementationPortion {
   id: string;
@@ -131,10 +140,18 @@ export interface ImplementationFinding {
   text: string;
 }
 
+/**
+ * 2.1.121 (M65 `y25ecgwj`, `wynik-roli-brief-implementation-builder`): a
+ * deviation the builder filed in its turn with `create_patch` — its kind and
+ * description, the declared specification project and the release it read when
+ * it found the deviation, and the patch's path; no `patchPath` when filing failed.
+ */
 export interface ImplementationDeviation {
-  projectId: string;
   kind: ImplementationDeviationKind;
-  patchPath: string;
+  description: string;
+  specProject: string;
+  release: string;
+  patchPath?: string;
 }
 
 export interface ImplementationUnit {

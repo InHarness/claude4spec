@@ -139,7 +139,7 @@ import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
-import { buildImplementationToolsServer, specProjectSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
+import { buildImplementationToolsServer, implementationSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
 import { registerBriefAuthoringSkill } from '../services/brief-authoring-skill.js';
 import { registerBriefImplementationSpec } from '../implementations/brief-spec.js';
@@ -2015,7 +2015,8 @@ async function buildInner(
     mounted('M65') && sourcesRoot && specProjectReads
       ? (() => {
           const codeRoot = path.resolve(cwd, sourcesRoot.dir);
-          const sources = specProjectSources(specProjectReads);
+          // 2.1.121 (M65 `spivppxm`): `get_brief` reads this project's briefs; `create_patch` the declared specs.
+          const sources = implementationSources({ briefs: briefService, specProjects: specProjectReads });
           return {
             codeRoot,
             build: ({ threadId, pin }) =>
@@ -2035,12 +2036,14 @@ async function buildInner(
       : undefined;
   /**
    * 2.1.115 (M65 `kr027fcn`, `5zaq4wxl`): the workflow `brief-implementation`
-   * reaches the brief's specification project (the brief's window, the plan
-   * validator's reads, the deviation patches and the brief's mark) through
-   * this project's consented reads (M64) — registered by the project
-   * directory, where the engine's start context finds it.
+   * reaches what lies outside the engine through this port, registered by the
+   * project directory, where the engine's start context finds it. 2.1.121: the
+   * brief from this project's briefs, the plan validator's reads from the
+   * declared specification projects (M64) at the releases the plan names.
    */
-  if (mounted('M65') && specProjectReads) registerBriefImplementationSpec(cwd, briefImplementationSpec(specProjectReads));
+  if (mounted('M65') && specProjectReads) {
+    registerBriefImplementationSpec(cwd, briefImplementationSpec({ briefs: briefService, specProjects: specProjectReads }));
+  }
   /**
    * M66 (`8icfbtzp`): the `workflow-tools` factory — one fresh server per query,
    * built from the workflow sub-thread's `workflow_step_pin`. The run file is

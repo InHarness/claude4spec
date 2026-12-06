@@ -26,7 +26,7 @@ import {
   IMPLEMENTATION_TOOLS_BY_ROLE,
   IMPLEMENTATION_TOOLS_SERVER,
   implementationToolsForRole,
-  specProjectSources,
+  implementationSources,
   type ImplementationBriefInput,
   type ImplementationSpecSources,
 } from './implementation-tools.js';
@@ -68,8 +68,8 @@ const RECORDS: Record<string, WriteToolRecord> = {
   'implementation-tools-get-brief': {
     server: 'implementation-tools',
     name: 'get_brief',
-    description:
-      'Read the brief this implementation turns into a plan, from the specification project that owns it. Takes no arguments.',
+    // 2.1.121 — the brief of this project's briefs.
+    description: "Read the brief this implementation turns into a plan, from this project's briefs. Takes no arguments.",
     params: [],
     hints: READ_HINTS,
   },
@@ -194,9 +194,9 @@ function repo(): { root: string; head: string } {
   return { root, head: git(root, 'rev-parse', 'HEAD').trim() };
 }
 
-/** The brief the run implements — the run file's `input`. */
-const BRIEF_INPUT = { kind: BRIEF_INPUT_KIND, projectId: 'app-spec', path: 'v1-to-v2.md' };
-const BRIEF: ImplementationBriefInput = { projectId: 'app-spec', path: 'v1-to-v2.md' };
+/** The brief the run implements — the run file's `input`: 2.1.121, a brief of the run's own project. */
+const BRIEF_INPUT = { kind: BRIEF_INPUT_KIND, projectId: 'code', path: 'v1-to-v2.md' };
+const BRIEF: ImplementationBriefInput = { projectId: 'code', path: 'v1-to-v2.md' };
 /** The run's id: the brief's file name without `.md`. */
 const RUN_ID = 'v1-to-v2';
 /** The directory of the `workflow-runs` root, relative to the project directory. */
@@ -207,7 +207,7 @@ function unit(id: string, title: string, goal: string, dependsOn: string[], stat
   return {
     id,
     title,
-    fields: { goal, dependsOn, read: [], deviations: [] },
+    fields: { goal, dependsOn, read: [] },
     parts: [{ id: 'p1', status: status === 'committed' ? 'done' : 'pending', fields: { scope: 'all' } }],
     status,
     round: status === 'pending' ? 0 : 1,
@@ -242,17 +242,21 @@ function runFile(baseSha: string): WorkflowRunFile {
   return file;
 }
 
-/** A fake read of the brief's specification project. */
+/** A fake read of the project's briefs. */
 function fakeSources(): ImplementationSpecSources & { briefReads: ImplementationBriefInput[] } {
   const briefReads: ImplementationBriefInput[] = [];
   return {
     briefReads,
     readBrief: async (ref) => {
       briefReads.push(ref);
-      return { body: '# Brief v1 → v2\n\nBuild the tools.\n', fromRelease: 'v1', toRelease: 'v2' };
+      return { body: '# Brief v1 → v2\n\nBuild the tools.\n', origin: { spec: 'app-spec', from: 'v1', to: 'v2' } };
     },
   };
 }
+
+/** The roles without a unit: the planner and the auditor (the whole assessment). */
+const UNITLESS = new Set(['planner', 'auditor']);
+const ALL_ROLES = ['planner', 'builder', 'verifier', 'reviewer', 'auditor'] as const;
 
 /** A registry holding one root of the `workflow-runs` kind at `dir` (relative to the project directory). */
 function rootsOf(dir: string): Pick<RootRegistry, 'byKind' | 'list'> {
@@ -339,25 +343,27 @@ describe('implementation-tools — the server mounted per the step pin\'s role (
     expect(IMPLEMENTATION_TOOLS_SERVER).toBe('implementation-tools');
     const w = world();
     const all = new Set<string>();
-    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
-      const { client, server } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
+    for (const role of ALL_ROLES) {
+      const { client, server } = await connect(w, { role, ...(UNITLESS.has(role) ? {} : { stepId: 'u2' }) });
       expect(server.tools.map((t) => t.name)).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
       expect((await client.listTools()).tools.map((t) => t.name)).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
       IMPLEMENTATION_TOOLS_BY_ROLE[role].forEach((n) => all.add(n));
     }
     expect([...all].sort()).toEqual(Object.values(RECORDS).map((r) => r.name).sort());
     expect([...all].sort()).toEqual([...IMPLEMENTATION_TOOLS].sort());
-    // The planner reads the brief; the writing role changes code; the verifier and the reviewer get no role-specific tool.
+    // The planner and the auditor read the brief; the writing role changes code and files patches;
+    // the verifier and the reviewer get no role-specific tool.
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).toEqual(['get_brief']);
     for (const role of ['builder', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain('get_brief');
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch']) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).toContain(name);
-      for (const role of ['planner', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
+      for (const role of ['planner', 'verifier', 'reviewer', 'auditor'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
     }
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.verifier).toEqual(['get_dependencies']);
-    // 2.1.121: the role that checks the brief as a whole sets its flag.
-    expect(IMPLEMENTATION_TOOLS_BY_ROLE.reviewer).toEqual(['get_dependencies', 'mark_brief_implemented']);
-    for (const role of ['planner', 'builder', 'verifier'] as const) {
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.reviewer).toEqual(['get_dependencies']);
+    // 2.1.121 (M65 `1zgve19j`): the auditor alone rules on the whole and sets the brief's flag.
+    expect(IMPLEMENTATION_TOOLS_BY_ROLE.auditor).toEqual(['get_brief', 'mark_brief_implemented']);
+    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain('mark_brief_implemented');
     }
     // A role this workflow does not have mounts nothing.
@@ -368,8 +374,8 @@ describe('implementation-tools — the server mounted per the step pin\'s role (
     const removed = ['get_my_unit', 'get_implementation_overview', 'get_unit_diff', 'submit_result', 'validate_plan'];
     for (const name of removed) expect(IMPLEMENTATION_TOOLS as readonly string[]).not.toContain(name);
     const w = world();
-    for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
-      const { client } = await connect(w, { role, ...(role === 'planner' ? {} : { stepId: 'u2' }) });
+    for (const role of ALL_ROLES) {
+      const { client } = await connect(w, { role, ...(UNITLESS.has(role) ? {} : { stepId: 'u2' }) });
       const names = (await client.listTools()).tools.map((t) => t.name);
       for (const name of removed) expect(names, `${role}: ${name}`).not.toContain(name);
     }
@@ -406,12 +412,12 @@ describe('implementation-tools — the server mounted per the step pin\'s role (
 });
 
 describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra9`)', () => {
-  it('[entity:implementation-tools-mark-brief-implemented] the record\'s name, description and `path` param; sets `implemented: true` in this project\'s briefs and answers without echoing the brief; reviewer only; no briefs → BRIEF_NOT_FOUND', async () => {
+  it('[entity:implementation-tools-mark-brief-implemented] [ac:ac-podwatek-roli-auditor-przebiegu-brief] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] [ac:ac-podwatek-roli-planner-builder-verifie] the record\'s name, description and `path` param; sets `implemented: true` in this project\'s briefs and answers without echoing the brief; auditor only; no briefs → BRIEF_NOT_FOUND', async () => {
     const w = world();
     const calls: unknown[] = [];
     const server = buildImplementationToolsServer({
       threadId: 't1',
-      pin: pinOf({ role: 'reviewer', stepId: 'u2' }),
+      pin: pinOf({ role: 'auditor' }),
       codeRoot: w.root,
       projectDir: w.root,
       roots: w.roots,
@@ -434,14 +440,22 @@ describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra
     expect(r.body).toEqual({ path: 'v1-to-v2.md', implemented: true });
     expect(calls).toEqual([{ path: 'v1-to-v2.md', patch: { implemented: true }, changedBy: 'agent' }]);
 
+    // The auditor's catalog: `mark_brief_implemented` and `get_brief`.
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['get_brief', 'mark_brief_implemented']);
+
     // Without the project's briefs the tool refuses.
-    const { client: bare } = await connect(w, { role: 'reviewer', stepId: 'u2' });
+    const { client: bare } = await connect(w, { role: 'auditor' });
     const refused = await call(bare, 'mark_brief_implemented', { path: 'v1-to-v2.md' });
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe('BRIEF_NOT_FOUND');
 
     // Not mounted for the other roles.
-    for (const pin of [{ role: 'planner' }, { role: 'builder', stepId: 'u2', partId: 'p1' }, { role: 'verifier', stepId: 'u2' }] as TestPin[]) {
+    for (const pin of [
+      { role: 'planner' },
+      { role: 'builder', stepId: 'u2', partId: 'p1' },
+      { role: 'verifier', stepId: 'u2' },
+      { role: 'reviewer', stepId: 'u2' },
+    ] as TestPin[]) {
       const { client: other } = await connect(w, pin);
       expect((await other.listTools()).tools.map((t) => t.name)).not.toContain('mark_brief_implemented');
     }
@@ -449,7 +463,7 @@ describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra
 });
 
 describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () => {
-  it('[entity:implementation-tools-create-patch] the record\'s name, description, params and hints; the builder files the deviation in the NAMED declared spec project, pinned to the named release, as the run role; answers `{ path }` only', async () => {
+  it('[entity:implementation-tools-create-patch] [ac:ac-podwatek-roli-builder-przebiegu-brief-3] [ac:ac-podwatek-roli-planner-verifier-review] [ac:ac-odchylenie-zgloszone-przez-buildera-s] the record\'s name, description, params and hints; the builder files the deviation in the NAMED declared spec project, pinned to the named release, as the run role; answers `{ path }` only', async () => {
     const w = world();
     const filed: unknown[] = [];
     const sources: ImplementationSpecSources = {
@@ -483,7 +497,7 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     expect(git(w.root, 'status', '--porcelain', '--', 'src')).toBe('');
 
     // Not mounted for the other roles.
-    for (const pin of [{ role: 'planner' }, { role: 'verifier', stepId: 'u2' }, { role: 'reviewer', stepId: 'u2' }] as TestPin[]) {
+    for (const pin of [{ role: 'planner' }, { role: 'verifier', stepId: 'u2' }, { role: 'reviewer', stepId: 'u2' }, { role: 'auditor' }] as TestPin[]) {
       const { client: other } = await connect(w, pin);
       expect((await other.listTools()).tools.map((t) => t.name)).not.toContain('create_patch');
     }
@@ -507,7 +521,7 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
       projectDir: w.root,
       roots: w.roots,
       projectId: 'code',
-      sources: specProjectSources(none),
+      sources: implementationSources({ briefs: { getBrief: async () => Promise.reject(new Error('unused')) }, specProjects: none }),
     });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -525,46 +539,50 @@ describe('implementation-tools — the reads (mcp-tool records)', () => {
     w = world();
   });
 
-  it('[entity:implementation-tools-get-brief] get_brief: the record\'s name, description, no params, readOnly + idempotent hints — the brief of the pinned run\'s `input` (projectId + path), returned as its body with `fromRelease` / `toRelease`; planner only; without the consent the read is refused like the code project\'s own read', async () => {
+  it('[entity:implementation-tools-get-brief] get_brief: the record\'s name, description, no params, readOnly + idempotent hints — the brief of the pinned run\'s `input` in this project\'s briefs, returned as its body with its optional `origin`; planner and auditor only', async () => {
     const { client, server } = await connect(w, { role: 'planner' });
     expectToolMatchesToolRecord(declared(server, 'get_brief'), RECORDS['implementation-tools-get-brief']!);
 
     const r = await call(client, 'get_brief');
     expect(r.isError).toBe(false);
-    expect(r.body).toEqual({ body: '# Brief v1 → v2\n\nBuild the tools.\n', fromRelease: 'v1', toRelease: 'v2' });
+    expect(r.body).toEqual({ body: '# Brief v1 → v2\n\nBuild the tools.\n', origin: { spec: 'app-spec', from: 'v1', to: 'v2' } });
     expect(w.sources.briefReads).toEqual([BRIEF]);
 
-    // The production source goes through M64's read of a declared spec project:
-    // a code project that declares none refuses with the read's own code.
-    const none: SpecProjectReadsDeps = {
-      currentProjectId: 'code',
-      readSpecProjects: () => [],
-      workspaceProjects: () => [],
-      states: () => new Map(),
-      readyName: () => null,
-      capabilitiesOfCopy: () => null,
-      withReleasedSource: async () => ({ state: null }) as never,
-    };
-    const gated = buildImplementationToolsServer({
+    // 2.1.121 (spec-operation `get-brief`): the production source reads this project's briefs —
+    // no spec project is asked; a brief from a conversation has no origin.
+    const asked: string[] = [];
+    const own = buildImplementationToolsServer({
       threadId: 't9',
-      pin: pinOf({ role: 'planner' }),
+      pin: pinOf({ role: 'auditor' }),
       codeRoot: w.root,
       projectDir: w.root,
       roots: w.roots,
       projectId: 'code',
-      sources: specProjectSources(none),
+      sources: implementationSources({
+        briefs: {
+          getBrief: async (p: string) => {
+            asked.push(p);
+            return { path: p, frontmatter: { type: 'brief', generated_at: '2026-12-01T00:00:00.000Z' }, body: '# Own brief\n', content: '', hash: 'h' };
+          },
+        },
+      }),
     });
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const c2 = new Client({ name: 'test-client', version: '0.0.0' });
-    await gated.server.connect(st);
+    await own.server.connect(st);
     await c2.connect(ct);
-    const refused = await call(c2, 'get_brief');
-    expect(refused.isError).toBe(true);
-    expect(refused.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
+    expect((await call(c2, 'get_brief')).body).toEqual({ body: '# Own brief\n', origin: null });
+    expect(asked).toEqual(['v1-to-v2.md']);
 
     // Not mounted for a role with a unit.
-    const { client: builder } = await connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
-    expect((await builder.listTools()).tools.map((t) => t.name)).not.toContain('get_brief');
+    for (const pin of [
+      { role: 'builder', stepId: 'u2', partId: 'p1' },
+      { role: 'verifier', stepId: 'u2' },
+      { role: 'reviewer', stepId: 'u2' },
+    ] as TestPin[]) {
+      const { client: other } = await connect(w, pin);
+      expect((await other.listTools()).tools.map((t) => t.name)).not.toContain('get_brief');
+    }
   });
 
   it('[entity:implementation-tools-get-dependencies] get_dependencies: the record\'s name, description, no params, readOnly + idempotent hints — `units[]` of the pinned step\'s `dependsOn` with id, title, goal, status and `commit` (the SHA of a committed unit, found by the engine\'s trailers; null otherwise); a pin without a step PIN_MISSING', async () => {

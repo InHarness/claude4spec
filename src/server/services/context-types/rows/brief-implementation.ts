@@ -22,8 +22,11 @@
  *   the code-root reads and changed with the builder's code-write tools of
  *   `implementation-tools`; built-in tools would depend on the project setting
  *   and bring a shell the implementation never runs.
- * - `Klasy operacji: read` — it does not cut the builder's code-write tools,
- *   which have no operation record (M44 `3f5ej79s`, M65 `g6kq8zug`).
+ * - `Klasy operacji: read, brief` (2.1.121) — `brief` admits `create_patch` and
+ *   `mark_brief_implemented`, which have operation records and which
+ *   `implementation-tools` mounts only for the builder and the auditor (M65
+ *   `1zgve19j`); neither class cuts the builder's code-write tools, which have
+ *   no operation record (M44 `3f5ej79s`, M65 `g6kq8zug`).
  * - `Subagent: —`; `Zadania w tle: wyłączone` — the engine waits for the end of
  *   the turn, and a background task would outlive the step.
  * - `Reguły domenowe` — M65 `mn0svltc`, rendered as the template
@@ -50,7 +53,7 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the workflow engine decides the step, so a role sub-thread has nothing to plan' },
   builtinGroups: 'all',
-  operationClasses: ['read'],
+  operationClasses: ['read', 'brief'],
   subagent: null,
   backgroundTasks: 'disabled',
   interactionRules: INTERACTION_RULES.brief_implementation,

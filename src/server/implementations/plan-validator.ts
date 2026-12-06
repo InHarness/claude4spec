@@ -12,10 +12,11 @@
  *    `goal`, `dependsOn`, `read`, `portions` (`id`, `scope`);
  *  - unique ids of waves, of units and of the portions of a unit;
  *  - `dependsOn` acyclic and pointing only backward in wave order;
- *  - the pages, sections and entities of `read` existing in the brief's project
- *    (at the brief's `toRelease`, through a {@link PlanReadResolver}; 2.1.118:
- *    a presence read, the current state for a brief without `toRelease`, an
- *    entity refused by the payload upgrade counting as absent);
+ *  - 2.1.121: every entry of `read` naming a declared specification project
+ *    and one of its existing releases, and the pages, sections and entities it
+ *    names existing in that release (through a {@link PlanReadResolver}: a
+ *    presence read, an entity refused by the payload upgrade counting as
+ *    absent; no current state of a specification is read);
  *  - at least one portion per unit;
  *  - the reading of a portion within the `packetKB` threshold ({@link PACKET_KB}),
  *    counted in the bytes of section content the presence read reports.
@@ -42,10 +43,11 @@ export const PACKET_KB = 64;
  */
 export const PLAN_VALIDATOR_RULES: readonly string[] = [
   'wynik planera pasuje do jego schematu wyniku',
+  'plan ma co najmniej jedną falę',
   'identyfikatory fal, unitów i porcji są unikalne',
   'zależności `dependsOn` nie tworzą cyklu',
   'unit zależy wyłącznie od unitów wcześniejszych w kolejności fal',
-  'każda strona, sekcja i encja z `read` istnieje w stanie `to_release` briefu, a dla briefu bez `to_release` w stanie bieżącym projektu specyfikacji',
+  'każde wskazanie `read` nazywa zadeklarowany projekt specyfikacji i jego istniejący release, a strona, sekcja i encja istnieje w tym release\'ie',
   'encja z `read` odmówiona przez upgrade payloadu jest problemem tak samo jak nieistniejąca',
   'każdy unit ma co najmniej jedną porcję',
   'lektura każdej porcji, liczona w bajtach treści sekcji z odczytu obecności, mieści się w progu `packetKB`, stałej paczki',
@@ -88,16 +90,25 @@ export interface PlanReadRejected {
 }
 
 /**
- * What the validator reads of the brief's specification project. A page is
- * addressed by its full key `<rootId>/<path>`; `null` = no such page. An
- * entity read answers the slugs that exist, each with the size of its record,
- * or {@link PlanReadRejected} for one the payload upgrade refused. Sizes are
- * the bytes of content the presence read reports (a section's own body, an
- * entity's file).
+ * What the validator reads of the declared specification projects, always in
+ * a named release (2.1.121, M65 `yh3s05bw`). `release` answers `null` when the
+ * project is declared and ready and the release exists, otherwise the problem
+ * in one sentence. A page is addressed by its full key `<rootId>/<path>`;
+ * `null` = no such page. An entity read answers the slugs that exist, each
+ * with the size of its record, or {@link PlanReadRejected} for one the payload
+ * upgrade refused. Sizes are the bytes of content the presence read reports
+ * (a section's own body, an entity's file).
  */
 export interface PlanReadResolver {
-  page(key: string): Promise<{ sections: Array<{ anchor?: string; size: number }> } | null>;
-  entities(type: string, slugs: readonly string[]): Promise<Map<string, number | PlanReadRejected>>;
+  release(specProject: string, release: string): Promise<string | null>;
+  page(at: PlanReadAt, key: string): Promise<{ sections: Array<{ anchor?: string; size: number }> } | null>;
+  entities(at: PlanReadAt, type: string, slugs: readonly string[]): Promise<Map<string, number | PlanReadRejected>>;
+}
+
+/** The release a read entry names: a declared specification project and one of its releases. */
+export interface PlanReadAt {
+  specProject: string;
+  release: string;
 }
 
 const WAVE_KEYS = ['id', 'title', 'units'];
@@ -191,14 +202,26 @@ export function checkPlanDraftShape(draft: unknown): { problems: PlanProblem[]; 
 
 /**
  * 2.1.115 (M65 `yh3s05bw`) — the part of the plan validator that reads the
- * brief's project: every page, section and entity of a unit's `read` exists
- * there, and the reading of every portion fits the `packetKB` threshold.
- * A refusal of the resolver itself propagates.
+ * specification: every entry of a unit's `read` names a declared specification
+ * project and one of its existing releases (2.1.121), every page, section and
+ * entity it names exists in that release, and the reading of every portion
+ * fits the `packetKB` threshold. A refusal of the resolver itself propagates.
  */
 export async function checkPlanReads(waves: readonly PlanDraftWave[], resolver: PlanReadResolver): Promise<PlanProblem[]> {
   const problems: PlanProblem[] = [];
   const add = (path: string, message: string) => problems.push({ path, message });
   const seen = new Set<string>();
+  // One release check per pair (project, release), however many entries name it.
+  const releases = new Map<string, Promise<string | null>>();
+  const releaseProblem = (at: PlanReadAt) => {
+    const key = `${at.specProject}\u0000${at.release}`;
+    let p = releases.get(key);
+    if (!p) {
+      p = resolver.release(at.specProject, at.release);
+      releases.set(key, p);
+    }
+    return p;
+  };
   for (let wi = 0; wi < waves.length; wi++) {
     const w = waves[wi]!;
     for (let ui = 0; ui < w.units.length; ui++) {
@@ -209,7 +232,14 @@ export async function checkPlanReads(waves: readonly PlanDraftWave[], resolver: 
       const at = { path: UNIT_DRAFT_PATHS.get(u) ?? `waves[${wi}].units[${ui}]` };
       let size = 0;
       for (let ri = 0; ri < u.read.length; ri++) {
-        size += await checkRead(u.read[ri]!, `${at.path}.read[${ri}]`, resolver, add);
+        const r = u.read[ri]!;
+        const rp = `${at.path}.read[${ri}]`;
+        const problem = await releaseProblem(r);
+        if (problem !== null) {
+          add(`${rp}.release`, problem);
+          continue;
+        }
+        size += await checkRead(r, rp, resolver, add);
       }
       if (u.portions.length > 0) {
         // ASSUMPTION:implementation-portion-reading — a portion carries only a
@@ -234,10 +264,12 @@ async function checkRead(
   resolver: PlanReadResolver,
   add: (path: string, message: string) => void,
 ): Promise<number> {
+  const at: PlanReadAt = { specProject: r.specProject, release: r.release };
+  const where = `release '${r.release}' of '${r.specProject}'`;
   if (r.kind === 'page') {
-    const page = await resolver.page(r.path);
+    const page = await resolver.page(at, r.path);
     if (!page) {
-      add(`${path}.path`, `page '${r.path}' does not exist in the brief's state`);
+      add(`${path}.path`, `page '${r.path}' does not exist in ${where}`);
       return 0;
     }
     if (r.sections.length === 0) return page.sections.reduce((n, s) => n + s.size, 0);
@@ -249,16 +281,16 @@ async function checkRead(
     });
     return size;
   }
-  const found = await resolver.entities(r.type, r.slugs);
+  const found = await resolver.entities(at, r.type, r.slugs);
   // ASSUMPTION:dev-0029 — an entity read counts towards the portion's budget
   // with its file's size from the presence read, beside the section bytes.
   let size = 0;
   r.slugs.forEach((slug, si) => {
     const s = found.get(slug);
-    if (s === undefined) add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' does not exist in the brief's state`);
+    if (s === undefined) add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' does not exist in ${where}`);
     else if (typeof s !== 'number') {
       // 2.1.118: a payload the upgrade chain refused is a problem just like an absent entity.
-      add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' is refused by the payload upgrade (${s.rejected}) — it counts as not existing in the brief's state`);
+      add(`${path}.slugs[${si}]`, `entity '${r.type}/${slug}' is refused by the payload upgrade (${s.rejected}) — it counts as not existing in ${where}`);
     } else size += s;
   });
   return size;
@@ -337,18 +369,27 @@ function unitOf(raw: unknown, up: string, add: (path: string, message: string) =
 function readOf(raw: unknown, rp: string, add: (path: string, message: string) => void): ImplementationRead | null {
   const r = asObject(raw, rp, add);
   if (!r) return null;
+  // 2.1.121 (M65 `yh3s05bw`): every entry names a spec project and one of its releases.
   if (r.kind === 'page') {
-    unknownKeys(r, ['kind', 'path', 'sections'], rp, add);
+    unknownKeys(r, ['kind', 'specProject', 'release', 'path', 'sections'], rp, add);
+    const specProject = nonEmptyString(r.specProject, `${rp}.specProject`, add);
+    const release = nonEmptyString(r.release, `${rp}.release`, add);
     const p = nonEmptyString(r.path, `${rp}.path`, add);
     const sections = stringArray(r.sections, `${rp}.sections`, add);
-    return p !== null && sections !== null ? { kind: 'page', path: p, sections } : null;
+    return specProject !== null && release !== null && p !== null && sections !== null
+      ? { kind: 'page', specProject, release, path: p, sections }
+      : null;
   }
   if (r.kind === 'entity') {
-    unknownKeys(r, ['kind', 'type', 'slugs'], rp, add);
+    unknownKeys(r, ['kind', 'specProject', 'release', 'type', 'slugs'], rp, add);
+    const specProject = nonEmptyString(r.specProject, `${rp}.specProject`, add);
+    const release = nonEmptyString(r.release, `${rp}.release`, add);
     const type = nonEmptyString(r.type, `${rp}.type`, add);
     const slugs = stringArray(r.slugs, `${rp}.slugs`, add);
     if (slugs !== null && slugs.length === 0) add(`${rp}.slugs`, 'an entity read names at least one slug');
-    return type !== null && slugs !== null && slugs.length > 0 ? { kind: 'entity', type, slugs } : null;
+    return specProject !== null && release !== null && type !== null && slugs !== null && slugs.length > 0
+      ? { kind: 'entity', specProject, release, type, slugs }
+      : null;
   }
   add(`${rp}.kind`, `expected 'page' or 'entity', got ${JSON.stringify(r.kind)}`);
   return null;

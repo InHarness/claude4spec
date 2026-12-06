@@ -317,6 +317,14 @@ export interface WorkflowWaitingReason {
    */
   holdsBeforeStep?(ctx: WorkflowStartContext, file: WorkflowRunFile, step: WorkflowStep): Promise<boolean> | boolean;
   /**
+   * 2.1.121 (M65 `6kzde6pu`): `true` when a role raises the reason itself, with
+   * a role question that starts with the reason's name and a colon
+   * (`brief-empty: …`); the loop then writes `waiting` with this reason instead
+   * of `role-question`, and the answer goes back to the step together with the
+   * question.
+   */
+  raisedByRole?: boolean;
+  /**
    * How the loop executes the answer's effect:
    *  - `instruction` (default) — the answer goes to the next role thread of the step;
    *  - `replan` — the planning role runs again with the answer as its instruction and

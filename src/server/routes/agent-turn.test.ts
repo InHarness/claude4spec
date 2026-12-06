@@ -6051,7 +6051,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
           projectDir: codeRoot,
           roots: { byKind: () => [], list: () => [] } as never,
           projectId: 'p1',
-          sources: { readBrief: async () => ({ body: '', fromRelease: null, toRelease: null }) },
+          sources: { readBrief: async () => ({ body: '', origin: null }) },
         });
         built.push(server.tools.map((t) => t.name));
         servers.push(server);

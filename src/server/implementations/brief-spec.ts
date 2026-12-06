@@ -1,18 +1,22 @@
 /**
  * 2.1.115 — M65 (Brief Implementation): what the workflow `brief-implementation`
- * (`./workflow.ts`) reads and writes in the brief's specification project.
- * The engine (M66) knows no specification project, so the declaration reaches
- * it through this port: the brief's window and flag (`get-spec-project-brief`),
- * the reads the plan validator checks a unit's `read` against
- * (`spec-project-release-show`, presence, at the brief's `toRelease` or the
- * current state — 2.1.118), the deviation
- * patch (`create-patch`, M23) and the closing mark (`mark-brief-implemented`,
- * M21). Every call goes through the code project's read of its declared spec
- * projects (M64), which checks only the project's membership in the workspace
- * and its state (2.1.116: no confirmation on the machine). The port itself is built by
- * `./brief-spec-reads.ts`.
+ * (`./workflow.ts`) reads outside the engine. The engine (M66) knows no brief
+ * and no specification project, so the declaration reaches them through this
+ * port.
  *
- * The port of a Codebase project is registered by its project context
+ * 2.1.121 (M65 `spivppxm`, `zz8f1kjj`, `yh3s05bw`, `5zaq4wxl`):
+ *  - the brief lives in the `briefs` root of the run's own (Codebase) project
+ *    and is read there (`get-brief`); its optional `origin` is a note for a
+ *    person and conditions nothing in the run;
+ *  - the plan validator reads the declared specification projects only in a
+ *    released release each `read` entry names (`spec-project-release-show`,
+ *    presence), never in their current state;
+ *  - the port no longer writes: the builder files a deviation patch with
+ *    `create_patch` and the auditor marks the brief with
+ *    `mark_brief_implemented`, both role tools of `implementation-tools`.
+ *
+ * The port itself is built by `./brief-spec-reads.ts`. The port of a Codebase
+ * project is registered by its project context
  * ({@link registerBriefImplementationSpec}) and found by the run's project
  * directory ({@link briefImplementationSpecFor}) — a process-wide map,
  * lifetime `proces`, one entry per project directory, replaced when the
@@ -22,41 +26,34 @@
  * loads it at its own import.
  */
 import path from 'node:path';
-import type { ImplementationDeviationKind } from '../../shared/implementations.js';
+import type { BriefOrigin } from '../../shared/entities.js';
 import type { PlanReadResolver } from './plan-validator.js';
 
-/** A brief in its specification project. */
+/** A brief of the run's own project: its path in the project's `briefs` root. */
 export interface BriefRef {
   projectId: string;
-  /** The brief's path in the specification project's briefs root. */
+  /** The brief's path in the project's briefs root. */
   path: string;
 }
 
-/** The brief's window and flag, from its frontmatter. */
-export interface BriefWindow {
-  fromRelease: string | null;
-  toRelease: string | null;
+/** The brief as the workflow reads it. */
+export interface BriefContent {
+  body: string;
+  /** The optional origin — a note for a person; `null` for a brief from a conversation. */
+  origin: BriefOrigin | null;
   implemented: boolean;
 }
 
-/** The brief's specification project, as the workflow `brief-implementation` uses it. */
+/** What the workflow `brief-implementation` reads outside the engine. */
 export interface BriefImplementationSpec {
-  /** The brief's window and flag. Refuses as the M64 read does (`SPEC_PROJECT_UNAVAILABLE`, …). */
-  readBrief(ref: BriefRef): Promise<BriefWindow>;
+  /** The brief in the run's own project (`get-brief`). Refuses as that read does (`BRIEF_NOT_FOUND`, …). */
+  readBrief(ref: BriefRef): Promise<BriefContent>;
   /**
-   * What the plan validator checks `read` against: the presence read at
-   * `toRelease` of the brief, or — `null`, a brief without `to_release` — at
-   * the current state of the brief's project.
+   * What the plan validator checks `read` against: the declared specification
+   * projects, each at the release the entry names (presence reads).
    */
-  planReads(ref: BriefRef & { toRelease: string | null }): PlanReadResolver;
-  /** `create-patch` against the release the brief's window ends at (2.1.121, M23 `m23rel01`); answers the patch's path. */
-  createPatch(ref: BriefRef, input: { kind: ImplementationDeviationKind; desc: string; body: string }): Promise<{ path: string }>;
-  /** `mark-brief-implemented` on the brief. */
-  markBriefImplemented(ref: BriefRef): Promise<void>;
+  planReads(): PlanReadResolver;
 }
-
-/** `createdBy` of the patches the workflow files. */
-export const BRIEF_PATCH_CREATED_BY = 'brief-implementation';
 
 const SPECS = new Map<string, BriefImplementationSpec>();
 
@@ -71,13 +68,13 @@ export function unregisterBriefImplementationSpec(projectDir: string): void {
 }
 
 /**
- * The port of the run's project. A project without one (no M64 reads, no
- * `code-write`) cannot reach a brief: the call throws, naming the project.
+ * The port of the run's project. A project without one (no briefs, no M64
+ * reads, no `code-write`) cannot reach a brief: the call throws, naming the project.
  */
 export function briefImplementationSpecFor(projectDir: string): BriefImplementationSpec {
   const spec = SPECS.get(path.resolve(projectDir));
   if (!spec) {
-    throw new Error(`brief-implementation: the project at ${projectDir} has no read of its declared specification projects`);
+    throw new Error(`brief-implementation: the project at ${projectDir} has no briefs or no read of its declared specification projects`);
   }
   return spec;
 }

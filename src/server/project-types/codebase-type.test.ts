@@ -79,8 +79,9 @@ describe('M61 — the Codebase type entry (2.1.89)', () => {
     expect(entry.starterContent).toBeNull();
     // `code-root` is a declared capability (owner M62), so the entry passes the start check.
     expect(hostCapabilityRegistry().get('code-root')).toEqual({ name: 'code-root', owner: 'M62', dependsOn: [] });
-    // 2.1.103: `code-write` is declared by M65 and depends on `code-root`, which the set carries — the set is closed.
-    expect(hostCapabilityRegistry().get('code-write')).toEqual({ name: 'code-write', owner: 'M65', dependsOn: ['code-root'] });
+    // 2.1.103: `code-write` is declared by M65 and depends on `code-root`; 2.1.121 (M65 `x2soqpwu`): and on
+    // `briefs` — the set carries both, so it is closed.
+    expect(hostCapabilityRegistry().get('code-write')).toEqual({ name: 'code-write', owner: 'M65', dependsOn: ['code-root', 'briefs'] });
     // 2.1.121: `briefs` (owner M21) depends on nothing, so a type without `pages` may carry it.
     expect(hostCapabilityRegistry().get('briefs')).toEqual({ name: 'briefs', owner: 'M21', dependsOn: [] });
     expect(() => hostCapabilityRegistry().assertTypeCapabilities('codebase', entry.capabilities)).not.toThrow();

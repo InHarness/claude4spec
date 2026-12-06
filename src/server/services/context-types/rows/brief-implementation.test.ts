@@ -26,7 +26,7 @@ import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS_BY_ROLE } from '..
  * branches on the pin's role, and no role gets a path scope of its own.
  */
 describe('the brief_implementation row (M65 pj3hrslu)', () => {
-  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups all; read; no subagent; background tasks off; own composition; Wątek —', () => {
+  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups all; read, brief; no subagent; background tasks off; own composition; Wątek —', () => {
     const row = CONTEXT_TYPE_REGISTRY.brief_implementation;
     expect(row).toBe(BRIEF_IMPLEMENTATION_ROW);
     expect(row.owner).toBe('M65');
@@ -40,7 +40,8 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(row.servers).toEqual(['implementation-tools', 'code-tools', 'workflow-tools']);
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
-    expect([...rowOperationClasses(row)]).toEqual(['read']);
+    // 2.1.121 (M65 `pj3hrslu`): `brief` admits create_patch and mark_brief_implemented.
+    expect([...rowOperationClasses(row)]).toEqual(['read', 'brief']);
     expect(row.subagent).toBeNull();
     expect(row.backgroundTasks).toBe('disabled');
     expect(row.builtinGroups).toBe('all');
@@ -64,19 +65,19 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     ).toBe(true);
   });
 
-  it('[section:pj3hrslu] the profile gate (`Klasy operacji: read`) keeps every implementation-tools tool of every role: the server owns no catalog operation', () => {
+  it('[section:pj3hrslu] the profile gate (`Klasy operacji: read, brief`) keeps every implementation-tools tool of every role', () => {
     // `get_brief` shares its name with M21's catalog row (class `brief`); it is not that row's tool.
     expect(effectiveToolClass('get_brief', { server: 'brief-tools' })).toBe('brief');
     expect(effectiveToolClass('get_brief', { server: 'implementation-tools' })).toBeUndefined();
     for (const role of IMPLEMENTATION_ROLES) {
       const server = buildImplementationToolsServer({
         threadId: 't1',
-        pin: { runPath: 'a.json', role, ...(role === 'planner' ? {} : { stepId: 'u1' }) },
+        pin: { runPath: 'a.json', role, ...(role === 'planner' || role === 'auditor' ? {} : { stepId: 'u1' }) },
         codeRoot: '/w',
         projectDir: '/w',
         roots: { byKind: () => [], list: () => [] } as never,
         projectId: 'p1',
-        sources: { readBrief: async () => ({ body: '', fromRelease: null, toRelease: null }) },
+        sources: { readBrief: async () => ({ body: '', origin: null }) },
       });
       const [gated] = gateServers(rowOperationClasses(BRIEF_IMPLEMENTATION_ROW), [{ name: 'implementation-tools', server }]);
       expect(gated?.server.tools?.map((t) => t.name), role).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
@@ -88,7 +89,7 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     for (const g of ['file-read', 'file-write', 'shell'] as const) expect(rowBuiltinGroups(BRIEF_IMPLEMENTATION_ROW)).toContain(g);
   });
 
-  it('[section:pj3hrslu] `Klasy operacji: read` does not cut the builder\'s code-write tools: they have no operation record', () => {
+  it('[section:pj3hrslu] `Klasy operacji: read, brief` does not cut the builder\'s code-write tools: they have no operation record', () => {
     for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
       expect(effectiveToolClass(name, { server: 'implementation-tools' }), name).toBeUndefined();
     }

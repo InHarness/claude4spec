@@ -22,6 +22,7 @@ import type { WsEmitter } from '../ws/project-emitter.js';
 import type { RawDelta, SpecSnapshot } from '../../shared/entities.js';
 import {
   currentPageSections,
+  readSpecProjectBrief,
   specProjectStateShow,
   SpecProjectReadError,
   validateBriefOrigin,
@@ -40,8 +41,7 @@ import { PROJECTION_IDS, ProjectionStatusRegistry } from '../services/projection
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { pageStateSections, type ReleaseStateRead } from '../services/release-read.js';
 import type { Root } from '../../shared/types.js';
-import { BRIEF_PATCH_CREATED_BY as PATCH_CREATED_BY } from '../implementations/brief-spec.js';
-import { briefImplementationSpec as specProjectPort } from '../implementations/brief-spec-reads.js';
+import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
 import { registerBriefImplementationSpec, unregisterBriefImplementationSpec } from '../implementations/brief-spec.js';
 import { validateBriefPlan } from '../implementations/workflow.js';
 import type { WorkflowStartContext } from '../workflows/declaration.js';
@@ -546,17 +546,16 @@ describe('M64 — the brief reads are no tools any more (2.1.121)', () => {
     expect(tools).not.toContain('get_spec_project_brief');
   });
 
-  it('[section:q1eqh2kp] the loop\'s brief read keeps its path guards: `..` is INVALID_ARGUMENT, a link leaving the briefs root BRIEF_NOT_FOUND', async () => {
+  it('[section:q1eqh2kp] the internal brief read keeps its path guards: `..` is INVALID_ARGUMENT, a link leaving the briefs root BRIEF_NOT_FOUND', async () => {
     const w = await world();
-    const port = specProjectPort(w.deps);
     for (const p of ['../outside.md', 'sub/../../outside.md', '..\\outside.md']) {
-      await expect(port.readBrief({ projectId: 'spec-a', path: p })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(readSpecProjectBrief(w.deps, { specProject: 'spec-a', path: p })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
     const a = w.sources.get('spec-a')!;
     const outside = path.join(tmp('c4s-outside-'), 'secret.md');
     fs.writeFileSync(outside, briefFile('v1', 'v2', false, '# Secret of another project\n'));
     fs.symlinkSync(outside, path.join(a.dir, 'escape.md'));
-    await expect(port.readBrief({ projectId: 'spec-a', path: 'escape.md' })).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND' });
+    await expect(readSpecProjectBrief(w.deps, { specProject: 'spec-a', path: 'escape.md' })).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND' });
   });
 });
 
@@ -844,56 +843,57 @@ describe('M64 — the reads of the code project\'s agent have no effects (2.1.95
   });
 });
 
-describe('M65 — the workflow brief-implementation reads and writes the brief project through the M64 gate (2.1.115, m65-requires-m21, m65-requires-m23)', () => {
-  const ref = { projectId: 'spec-a', path: 'v1-to-v2.md', fromRelease: 'v1', toRelease: 'v2' };
-
-  it('[section:q1eqh2kp] create-patch and mark-brief-implemented are called in the brief project with no confirmation on the machine; outside the workspace, nothing is written', async () => {
+/**
+ * 2.1.121 — M65 `spivppxm`, `g6kq8zug`: the workflow `brief-implementation`
+ * reads its brief from the `briefs` root of its OWN (code) project, and the
+ * port writes nothing in a spec project — the patches and the brief's flag are
+ * the roles' tools (`create_patch`, `mark_brief_implemented`).
+ */
+describe('M65 — the workflow brief-implementation reads its brief in its own project (2.1.121, spivppxm)', () => {
+  it('[entity:get-brief] the port reads the brief of the code project\'s briefs root and touches no spec project', async () => {
     const w = await world();
-    const port = specProjectPort(w.deps);
-    const gone = { ...ref, projectId: 'spec-gone' };
-    await expect(port.createPatch(gone, { kind: 'drift', desc: 'd', body: 'b' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
-    await expect(port.markBriefImplemented(gone)).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
-
-    // 2.1.121 (M23 `m23rel01`): the patch is pinned to the release the brief's window ends at.
-    expect(await port.createPatch(ref, { kind: 'missing', desc: 'd', body: 'b' })).toEqual({ path: 'patch-of-v2.md' });
-    await port.markBriefImplemented(ref);
-    expect(w.sources.get('spec-a')!.writeCalls).toEqual([
-      ['createPatch', { release: 'v2', desc: 'd', patchKind: 'missing', body: 'b', createdBy: PATCH_CREATED_BY }],
-      ['markBriefImplemented', 'v1-to-v2.md'],
-    ]);
-    // the other spec project is untouched
-    expect(w.sources.get('spec-b')!.writeCalls).toEqual([]);
-  });
-
-  it('[section:ao0op0lo] the brief read of a start answers the window and the flag with no confirmation on the machine, and refuses a project that is not ready with its status', async () => {
-    const w = await world();
-    const port = specProjectPort(w.deps);
-    await expect(port.readBrief({ projectId: 'spec-n', path: 'v1-to-v2.md' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
-    expect(await port.readBrief({ projectId: 'spec-a', path: 'v1-to-v2.md' })).toEqual({ fromRelease: 'v1', toRelease: 'v2', implemented: false });
-    expect(await port.readBrief({ projectId: 'spec-a', path: 'initial-v1.md' })).toEqual({ fromRelease: null, toRelease: 'v1', implemented: true });
+    const codeBriefs = tmp('c4s-code-briefs-');
+    fs.writeFileSync(
+      path.join(codeBriefs, 'brief-2026-12-01.md'),
+      ['---', 'type: brief', "generated_at: '2026-12-01T00:00:00.000Z'", 'implemented: false', '---', '# From a conversation\n'].join('\n'),
+    );
+    const port = briefImplementationSpec({ briefs: briefsOver(codeBriefs), specProjects: w.deps });
+    expect(await port.readBrief({ projectId: 'code', path: 'brief-2026-12-01.md' })).toEqual({
+      body: '# From a conversation\n',
+      origin: null,
+      implemented: false,
+    });
+    // No spec project was asked for the brief, and nothing was written there.
+    for (const id of ['spec-a', 'spec-b']) {
+      expect(w.sources.get(id)!.writeCalls).toEqual([]);
+      expect(w.sources.get(id)!.showCalls).toEqual([]);
+    }
+    expect(port).not.toHaveProperty('createPatch');
+    expect(port).not.toHaveProperty('markBriefImplemented');
   });
 });
 
 /**
  * 2.1.118 — M65 `yh3s05bw` (`Walidator planu`), `u8q0d4zj` ("Obecność zamiast
  * delty"): the plan validator of `brief-implementation` checks a unit's `read`
- * with a presence read of the brief's project (`spec_project_release_show`,
- * M64) at the brief's `to_release`, or at its current state when the brief has
- * none — through the real port over the M64 gate, registered for a code
- * project as its context registers it.
+ * with a presence read (`spec_project_release_show`, M64) — 2.1.121: of the
+ * declared spec project and at the release each `read` entry names, never at
+ * a current state — through the real port over the M64 gate, registered for a
+ * code project as its context registers it.
  */
-describe('M65 — the plan validator reads the brief project by presence (2.1.118, yh3s05bw)', () => {
+describe('M65 — the plan validator reads the named release by presence (2.1.121, yh3s05bw)', () => {
   const CODE_DIR = '/tmp/m65-plan-validator-presence';
+  const AT = { specProject: 'spec-a', release: 'v2' };
   afterEach(() => unregisterBriefImplementationSpec(CODE_DIR));
 
   async function validator(briefPath: string) {
     const w = await world();
-    registerBriefImplementationSpec(CODE_DIR, specProjectPort(w.deps));
+    registerBriefImplementationSpec(CODE_DIR, briefImplementationSpec({ briefs: briefsOver(tmp('c4s-code-briefs-')), specProjects: w.deps }));
     const ctx = {
       projectId: 'code',
       projectDir: CODE_DIR,
       repoRoot: CODE_DIR,
-      input: { kind: 'brief', projectId: 'spec-a', path: briefPath },
+      input: { kind: 'brief', projectId: 'code', path: briefPath },
     } as unknown as WorkflowStartContext;
     const validate = (read: unknown[]) =>
       validateBriefPlan(ctx, {
@@ -902,21 +902,21 @@ describe('M65 — the plan validator reads the brief project by presence (2.1.11
     return { w, a: w.sources.get('spec-a')!, validate };
   }
 
-  it('[ac:ac-walidator-planu-brief-implementation-4] refuses a unit whose read names a page, a section or an entity absent from the brief\'s to_release state', async () => {
+  it('[ac:ac-walidator-planu-brief-implementation-4] refuses a unit whose read names a page, a section or an entity absent from the release its entry names', async () => {
     const { a, validate } = await validator('v1-to-v2.md');
     // At `v2` the project holds `pages/kept.md` with the section `aaaa1111`, and no entity.
-    expect(await validate([{ kind: 'page', path: 'pages/kept.md', sections: ['#aaaa1111'] }])).toEqual([]);
+    expect(await validate([{ kind: 'page', ...AT, path: 'pages/kept.md', sections: ['#aaaa1111'] }])).toEqual([]);
     const problems = await validate([
-      { kind: 'page', path: 'pages/nope.md', sections: [] },
-      { kind: 'page', path: 'pages/kept.md', sections: ['zzzz1111'] },
-      { kind: 'entity', type: 'endpoint', slugs: ['ep-kept'] },
+      { kind: 'page', ...AT, path: 'pages/nope.md', sections: [] },
+      { kind: 'page', ...AT, path: 'pages/kept.md', sections: ['zzzz1111'] },
+      { kind: 'entity', ...AT, type: 'endpoint', slugs: ['ep-kept'] },
     ]);
     expect(problems.map((p) => p.path)).toEqual([
       'result.waves[0].units[0].read[0].path',
       'result.waves[0].units[0].read[1].sections[0]',
       'result.waves[0].units[0].read[2].slugs[0]',
     ]);
-    // Presence reads at the brief's `to_release`, not the release delta.
+    // Presence reads at the release the entry names, not the release delta.
     expect(a.diffCalls).toEqual([]);
     expect(a.showCalls.length).toBeGreaterThan(0);
     expect(a.showCalls.every((c) => (c as { id: unknown }).id === 'v2')).toBe(true);
@@ -933,42 +933,31 @@ describe('M65 — the plan validator reads the brief project by presence (2.1.11
         { type: 'ac', slug: 'ac-refused', name: 'Refused', size: 12, rejected: { fromVersion: 3, toVersion: 2, reason: 'no step down from v3' } },
       ],
     });
-    const problems = await validate([{ kind: 'entity', type: 'ac', slugs: ['ac-ok', 'ac-refused'] }]);
+    const problems = await validate([{ kind: 'entity', ...AT, type: 'ac', slugs: ['ac-ok', 'ac-refused'] }]);
     expect(problems).toHaveLength(1);
     expect(problems[0]!.path).toBe('result.waves[0].units[0].read[0].slugs[1]');
     expect(problems[0]!.message).toMatch(/refused by the payload upgrade \(no step down from v3\)/);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-8] a brief with from_release and no to_release does not end with INVALID_DIFF_RANGE', async () => {
-    const { a, validate } = await validator('v1-to-next.md');
-    fs.writeFileSync(path.join(a.dir, 'v1-to-next.md'), briefFile('v1', null, false, '# Brief v1 → next\n'));
-    fs.writeFileSync(path.join(a.projectDir, 'pages', 'kept.md'), '<!-- anchor: keptsec1 -->\n# Kept\n\nOn disk.\n');
-    let problems: unknown;
-    let refusal: unknown = null;
-    try {
-      problems = await validate([{ kind: 'page', path: 'pages/kept.md', sections: ['keptsec1'] }]);
-    } catch (err) {
-      refusal = err;
-    }
-    expect((refusal as { code?: unknown } | null)?.code).not.toBe('INVALID_DIFF_RANGE');
-    expect(refusal).toBeNull();
-    expect(problems).toEqual([]);
-    // No release range is formed: neither the delta nor a release state is read.
-    expect(a.diffCalls).toEqual([]);
+  it('[ac:ac-walidator-planu-brief-implementation-10] refuses a unit whose read names a release the declared spec project does not have', async () => {
+    const { a, validate } = await validator('v1-to-v2.md');
+    const problems = await validate([{ kind: 'page', specProject: 'spec-a', release: 'v9', path: 'pages/kept.md', sections: [] }]);
+    expect(problems.map((p) => p.path)).toEqual(['result.waves[0].units[0].read[0].release']);
+    expect(problems[0]!.message).toMatch(/release 'v9' does not exist in the declared spec project 'spec-a'/);
+    // The release is checked first: nothing of the missing release is read.
     expect(a.showCalls).toEqual([]);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-9] a brief with no to_release accepts a read of a page saved and not committed', async () => {
-    const { a, validate } = await validator('v1-to-next.md');
-    fs.writeFileSync(path.join(a.dir, 'v1-to-next.md'), briefFile('v1', null, false, '# Brief v1 → next\n'));
-    uncommittedEdits(a.projectDir);
-    // `pages/new.md` is on disk and in no commit.
-    expect(git(a.projectDir, 'ls-files', 'pages/new.md').trim()).toBe('');
-    expect(await validate([{ kind: 'page', path: 'pages/new.md', sections: [] }])).toEqual([]);
-    // The current state, not the last commit: a page deleted and not committed is absent.
-    expect((await validate([{ kind: 'page', path: 'pages/gone.md', sections: [] }])).map((p) => p.path)).toEqual([
-      'result.waves[0].units[0].read[0].path',
+  it('[section:yh3s05bw] refuses a read of a spec project that is not declared or not ready, and never reads a current state', async () => {
+    const { a, validate } = await validator('v1-to-v2.md');
+    const problems = await validate([
+      { kind: 'page', specProject: 'spec-x', release: 'v2', path: 'pages/kept.md', sections: [] },
+      { kind: 'page', specProject: 'spec-n', release: 'v2', path: 'pages/kept.md', sections: [] },
     ]);
-    expect(a.showCalls).toEqual([]);
+    expect(problems.map((p) => p.path)).toEqual(['result.waves[0].units[0].read[0].release', 'result.waves[0].units[0].read[1].release']);
+    expect(problems[0]!.message).toMatch(/SPEC_PROJECT_NOT_DECLARED|not declared/);
+    // A read with a release is `release_show`'s: the current state is never asked.
+    expect(await validate([{ kind: 'page', ...AT, path: 'pages/kept.md', sections: [] }])).toEqual([]);
+    expect(a.showCalls.every((c) => (c as { id: unknown }).id === 'v2')).toBe(true);
   });
 });

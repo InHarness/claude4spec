@@ -4,62 +4,62 @@
  * by the M66 engine and registered in its registry (`../workflows/registry.ts`).
  * The loop, the run file, the step commit, the waiting, the report, the lock
  * and the role sub-threads are the engine's; the module brings only what the
- * engine has not: the brief's model, the unit's fields, the plan validator,
- * the deviations and the brief's mark (M65 `5zaq4wxl`).
+ * engine has not: the brief's model, the unit's fields, the plan validator and
+ * the roles that file patches and mark the brief (M65 `5zaq4wxl`).
  *
- *  - **Workflow** (`zz8f1kjj`): input — a brief of a specification project,
- *    named by `projectId` + the brief's path (`--input-project` of
- *    `c4s run-workflow`), its `fromRelease`/`toRelease` read from the brief;
- *    commits in the code repository (`kod`); the run id is the brief's file
- *    name without its extension (the engine adds `-2`, `-3` only with `--new`).
- *  - **Start refusals** (`cu4ywshv`): none of its own (2.1.116: the
- *    `422 SPEC_PROJECT_NOT_CONFIRMED` refusal is gone with the confirmations —
- *    the brief's project is read checking only its membership in the
- *    workspace and its state).
+ * 2.1.121 (release delta 2.1.120 → 2.1.121):
+ *  - **Workflow** (`zz8f1kjj`): input — a brief (`brief`) of the run's own
+ *    project, its file a path in that project's `briefs` root; commits in the
+ *    code repository (`kod`); the run id is the brief's file name without its
+ *    extension (the engine adds `-2`, `-3` only with `--new`).
+ *  - **Start refusals** (`cu4ywshv`): none of its own.
  *  - **Roles** (`y25ecgwj`): `planner` (planning), `builder` (writing, with
- *    `get_run_diff`), `verifier` and `reviewer` (step-assessing), all in
+ *    `get_run_diff`), `verifier` and `reviewer` (step-assessing) and `auditor`
+ *    (whole-assessing, `complete` → dalej, `incomplete` → dalej), all in
  *    `brief_implementation` threads with no pinned artifact, instructed by the
  *    skill `brief-implementation` (`modes/<role>.md`), results checked by
- *    `./role-results.ts`. The role tools' mount is u3t's (M65 `pj3hrslu`).
+ *    `./role-results.ts`. The role tools' mount is `implementation-tools`'
+ *    (M65 `1zgve19j`): the builder files deviations with `create_patch`, the
+ *    auditor marks the brief with `mark_brief_implemented`.
  *  - **Step model** (`yh3s05bw`): `grupa` (wave) → `krok` (unit) → `część`
- *    (portion); the plan validator of `./plan-validator.ts`.
+ *    (portion); a unit's `read` names a declared specification project and
+ *    one of its releases; the plan validator of `./plan-validator.ts`.
  *  - **Step run** (`q3lmevyu`): checks `implementation.checks`, step
  *    assessments `verifier` and `reviewer` (off with `implementation.review:
- *    false`), no whole assessment, rounds `implementation.maxRounds`, gates
- *    `implementation.gates` (`wave` → `grupa`, `unit` → `krok`, `none`).
- *  - **Commit scope** (`r6r3dhno`): the whole tree without ignored files,
- *    a dirty scope refuses the start, subject = the unit's title; before a step
- *    commit every deviation of the builder becomes a patch at the brief.
- *  - **Posture** (`w2u5edq5`), **waiting** (`6kzde6pu`): none.
- *  - **Closing** (`8z4hrk73`): done after the last unit's commit;
- *    `mark-brief-implemented` always, retried.
- *  - **Report** (`1wchm3xq`, 2.1.116): `decisions` — the builder's deviations
- *    the verifier accepted (`deviations` of every committed unit); `conflicts`
- *    — empty. A person's answers go to neither.
+ *    false`), whole assessment `auditor`, rounds `implementation.maxRounds`,
+ *    gates `implementation.gates` (`wave` → `grupa`, `unit` → `krok`, `none`).
+ *  - **Commit scope** (`r6r3dhno`): subject = the unit's title; no action
+ *    before a step commit — a patch the builder filed enters the commit of its
+ *    step because the step changed its file. `Ścieżki` and `Brudny zakres przy
+ *    starcie` are gone (the engine computes what a run commits).
+ *  - **Waiting** (`6kzde6pu`): `brief-empty` and `spec-unreadable`, raised by
+ *    the planner with a role question before it hands over a plan.
+ *  - **Closing** (`8z4hrk73`): done after the auditor's whole assessment; the
+ *    brief's flag the auditor set enters the close commit; no closing action.
+ *  - **Report** (`1wchm3xq`): `decisions` — the patches the builder filed in
+ *    the units the verifier accepted, and the auditor's verdict; `conflicts` —
+ *    at `incomplete`, what the auditor found missing. A person's answers go to
+ *    neither.
  */
 import path from 'node:path';
-import {
-  BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
-  type ImplementationDeviation,
-  type ImplementationRole,
-} from '../../shared/implementations.js';
-import { workflowStepsInOrder, type WorkflowRunFile, type WorkflowRunInput, type WorkflowStep } from '../../shared/workflow-runs.js';
+import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE, type ImplementationRole } from '../../shared/implementations.js';
+import { workflowStepsInOrder, type WorkflowRunFile, type WorkflowRunInput } from '../../shared/workflow-runs.js';
 import { MODULE_REQUIREMENTS } from '../project-types/module-requirements.js';
 import { BRIEF_IMPLEMENTATION_SKILL_SLUG } from '../services/system-prompt/compositions/brief-implementation.js';
 import type {
-  WorkflowCloseAction,
   WorkflowDeclaration,
   WorkflowLevel,
   WorkflowResultProblem,
   WorkflowRole,
   WorkflowStartContext,
   WorkflowStartRefusal,
+  WorkflowWaitingReason,
 } from '../workflows/declaration.js';
 import { relativeArtifactPath } from '../workflows/declaration.js';
 import { briefImplementationSpecFor, type BriefRef } from './brief-spec.js';
 import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-settings-fields.js';
 import { PLAN_VALIDATOR_RULES, checkPlanDraftShape, checkPlanReads } from './plan-validator.js';
-import { ROLE_RESULT_SNIPPETS, builderDeviationsOf, roleResultSchemaProblems } from './role-results.js';
+import { ROLE_RESULT_SNIPPETS, auditorVerdictOf, builderDeviationsOf, roleResultSchemaProblems } from './role-results.js';
 
 export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
 
@@ -72,8 +72,12 @@ export const IMPLEMENTATION_REVIEW_KEY = 'implementation.review';
 export const IMPLEMENTATION_MAX_ROUNDS_KEY = 'implementation.maxRounds';
 export const IMPLEMENTATION_GATES_KEY = 'implementation.gates';
 
-/** The name of the closing action. */
-export const MARK_BRIEF_IMPLEMENTED = 'mark-brief-implemented';
+/** 2.1.121 (M65 `y25ecgwj`): the role assessing the whole run. */
+export const AUDITOR_ROLE = 'auditor';
+
+/** 2.1.121 (M65 `6kzde6pu`): the workflow's own reasons of `waiting`. */
+export const BRIEF_EMPTY = 'brief-empty';
+export const SPEC_UNREADABLE = 'spec-unreadable';
 
 // ── Workflow ──────────────────────────────────────────────────────────────────
 
@@ -87,19 +91,14 @@ export function briefImplementationRunId(input: WorkflowRunInput): string {
   return base.endsWith('.md') ? base.slice(0, -'.md'.length) : base;
 }
 
-/** The brief a run implements: the input's project and path. */
+/** The brief a run implements: the input's project (the run's own) and path. */
 export function briefOf(ctx: Pick<WorkflowStartContext, 'input'>): BriefRef {
   return { projectId: ctx.input.projectId, path: ctx.input.path };
 }
 
 // ── Odmowy startu ─────────────────────────────────────────────────────────────
 
-/**
- * 2.1.116 (M65 `cu4ywshv`): the workflow has no start refusal of its own. The
- * brief's specification project needs no confirmation on the machine, so the
- * `422 SPEC_PROJECT_NOT_CONFIRMED` refusal is gone; a brief project outside
- * the workspace or not ready is refused by the M64 read itself.
- */
+/** M65 `cu4ywshv`: the workflow has no start refusal of its own. */
 const START_REFUSALS: WorkflowStartRefusal[] = [];
 
 // ── Role ──────────────────────────────────────────────────────────────────────
@@ -132,6 +131,8 @@ const ROLES: WorkflowRole[] = [
   roleRow('builder', 'writing', ['get_run_diff'], null),
   roleRow('verifier', 'step-assessing', [], { covered: 'next', gaps: 'round' }),
   roleRow('reviewer', 'step-assessing', [], { approve: 'next', changes: 'round' }),
+  // 2.1.121 (M65 `y25ecgwj`): both verdicts lead on — `incomplete` leaves the brief pending.
+  roleRow('auditor', 'whole-assessing', [], { complete: 'next', incomplete: 'next' }),
 ];
 
 // ── Model kroków ──────────────────────────────────────────────────────────────
@@ -141,8 +142,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typ
 /**
  * The skeleton the planner's `{ waves[] }` carries, as the engine's raw step
  * nodes: a wave is a group (`id`, `title`), a unit a step (`id`, `title` and
- * the fields `goal`, `dependsOn[]`, `read[]`, `deviations[]` — empty until the
- * action before the step commit fills it), a portion a part (`id`, `scope`).
+ * the fields `goal`, `dependsOn[]`, `read[]`), a portion a part (`id`, `scope`).
  * Anything not of that shape is left as it is, for the engine to report.
  */
 export function briefPlanSkeleton(result: Record<string, unknown>): unknown {
@@ -163,7 +163,6 @@ export function briefPlanSkeleton(result: Record<string, unknown>): unknown {
           goal: u.goal,
           dependsOn: u.dependsOn,
           read: u.read,
-          deviations: [],
           parts: portions.map((p) => (isObject(p) ? { id: p.id, scope: p.scope } : p)),
         };
       }),
@@ -173,24 +172,20 @@ export function briefPlanSkeleton(result: Record<string, unknown>): unknown {
 
 /**
  * `Walidator planu` over the planner's result: the read-free rules are the
- * planner's `Schemat wyniku` ({@link roleResultSchemaProblems}); here the brief
- * is read for its `toRelease`, and every page, section and entity of a unit's
- * `read` is looked up by a presence read of the brief's project at that
- * release (its current state when the brief has none), an entity refused by
- * the payload upgrade counting as absent, with the `packetKB` threshold of
- * every portion counted in the presence read's section bytes. A draft that does not fit the schema
- * is not read (its problems are already reported).
+ * planner's `Schemat wyniku` ({@link roleResultSchemaProblems}); here every
+ * entry of a unit's `read` is checked against the declared specification
+ * project and the release it names (2.1.121): the release exists, and every
+ * page, section and entity it names exists there (a presence read, an entity
+ * refused by the payload upgrade counting as absent), with the `packetKB`
+ * threshold of every portion counted in the presence read's section bytes. A
+ * draft that does not fit the schema is not read (its problems are already
+ * reported).
  */
 export async function validateBriefPlan(ctx: WorkflowStartContext, result: Record<string, unknown>): Promise<WorkflowResultProblem[]> {
   const shape = checkPlanDraftShape(result.waves);
   if (!shape.waves || shape.problems.length > 0) return [];
   const spec = briefImplementationSpecFor(ctx.projectDir);
-  const brief = briefOf(ctx);
-  const window = await spec.readBrief(brief);
-  // 2.1.118: a presence read at the brief's `to_release`; a brief with none
-  // (`null`) reads the current state of its project — no release range, so
-  // `from_release` alone never makes `INVALID_DIFF_RANGE`.
-  const problems = await checkPlanReads(shape.waves, spec.planReads({ ...brief, toRelease: window.toRelease }));
+  const problems = await checkPlanReads(shape.waves, spec.planReads());
   return problems.map((p) => ({ path: `result.${p.path}`, message: p.message }));
 }
 
@@ -211,89 +206,64 @@ export function briefImplementationSubject(file: WorkflowRunFile, stepId: string
   return step?.title?.trim() || stepId;
 }
 
-/** The patch's `desc`: the first line of the deviation, cut to 80 characters. */
-function shortDesc(description: string): string {
-  const first = description.split('\n')[0]!.trim();
-  return first.length > 80 ? `${first.slice(0, 77)}...` : first || 'deviation';
-}
-
-/** The deviations already filed for a unit (`deviations[]` of the step's own fields). */
-function filedDeviations(step: WorkflowStep): ImplementationDeviation[] {
-  const d = step.fields.deviations;
-  return Array.isArray(d) ? (d as ImplementationDeviation[]) : [];
-}
+// ── Powody waiting ────────────────────────────────────────────────────────────
 
 /**
- * `Akcja przed commitem kroku`: every deviation of the builder's result in
- * this step becomes a patch at the brief (`create-patch` in the brief's
- * project, M23 `m23fmt01`) — of the deviation's kind, its body carrying the
- * deviation's description — and the patch's path goes into the unit's
- * `deviations[]` (`projectId`, kind, path), so it stands in the unit's commit.
- * The deviations already filed are not filed again (a retry files the rest).
- * A failure leaves the rest unfiled: the step commits, the action is retried at
- * a resume (`commit-and-retry`).
+ * 2.1.121 (M65 `6kzde6pu`): both reasons are raised by the planner with a role
+ * question (starting with the reason's name and a colon), before it hands over
+ * a plan, so no unit starts. The answer goes back to the planner together with
+ * its question: the planning starts again, or the person ends the run without
+ * units (`c4s stop-workflow`).
  */
-export async function fileBuilderDeviations(
-  ctx: WorkflowStartContext,
-  file: WorkflowRunFile,
-  stepId: string,
-): Promise<{ ok: true } | { ok: false; message: string }> {
-  const step = workflowStepsInOrder(file.steps).find((s) => s.id === stepId);
-  if (!step) return { ok: true };
-  const reported = builderDeviationsOf(step.result);
-  const filed = filedDeviations(step);
-  if (reported.length <= filed.length) return { ok: true };
-  const spec = briefImplementationSpecFor(ctx.projectDir);
-  const brief = briefOf(ctx);
-  const out = [...filed];
-  try {
-    for (const d of reported.slice(filed.length)) {
-      const { path: patchPath } = await spec.createPatch(brief, {
-        kind: d.kind,
-        desc: shortDesc(d.description),
-        body: `## What I found\n\n${d.description}\n\n## Context\n\nWorkflow run \`${file.id}\`, unit \`${step.id}\`${step.title ? ` (${step.title})` : ''}.\n`,
-      });
-      out.push({ projectId: brief.projectId, kind: d.kind, patchPath });
-    }
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
-  } finally {
-    // The paths filed so far stand in the unit, also when a later one failed.
-    step.fields.deviations = out;
-  }
-}
-
-// ── Zamknięcie ────────────────────────────────────────────────────────────────
-
-/** `mark-brief-implemented` on the brief in its project (M21 `mb8v7ra9`): always, retried. */
-const MARK_BRIEF: WorkflowCloseAction = {
-  name: MARK_BRIEF_IMPLEMENTED,
-  mode: 'retried',
-  when: () => true,
-  run: async (ctx) => {
-    try {
-      await briefImplementationSpecFor(ctx.projectDir).markBriefImplemented(briefOf(ctx));
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : String(err) };
-    }
+const WAITING_REASONS: WorkflowWaitingReason[] = [
+  {
+    reason: BRIEF_EMPTY,
+    question: 'Brief jest pusty — uzupełnij go albo zakończ',
+    effect: 'zakończenie przebiegu bez unitów, z briefem w stanie „oczekuje”, albo wznowienie planowania od nowa',
+    raisedByRole: true,
   },
-};
+  {
+    reason: SPEC_UNREADABLE,
+    question: 'Brief wskazuje release, którego nie ma, albo specyfikację, która nie jest gotowa — pytanie nazywa specyfikację, release i jej status',
+    effect: 'zakończenie przebiegu bez unitów albo wznowienie planowania od nowa',
+    raisedByRole: true,
+  },
+];
 
 // ── Raport ────────────────────────────────────────────────────────────────────
 
 /**
- * `Raport` → `decisions`: the builder's deviations the verifier accepted — the
- * `deviations` of the accepted result of every committed unit (a unit commits
- * only after its assessments let it through), in plan order, one line each:
- * `<unit>: <kind> — <description>`. The person's answers (the file's
- * `decisions[]`) are not read.
+ * `Raport` → `decisions` (M65 `1wchm3xq`, 2.1.121): the patches the builder
+ * filed in the units the verifier accepted — the `deviations` of the accepted
+ * result of every committed unit (a unit commits only after its assessments
+ * let it through), in plan order, one line each:
+ * `<unit>: <kind> — <description> (patch <path> at <spec>@<release>)`, or
+ * `(not filed)` when filing failed — and then the auditor's verdict. The
+ * person's answers (the file's `decisions[]`) are not read.
  */
 export function briefImplementationReportDecisions(file: WorkflowRunFile): string[] {
-  return workflowStepsInOrder(file.steps)
+  const patches = workflowStepsInOrder(file.steps)
     .filter((s) => s.status === 'committed')
-    .flatMap((s) => builderDeviationsOf(s.result).map((d) => `${s.id}: ${d.kind} — ${d.description}`));
+    .flatMap((s) =>
+      builderDeviationsOf(s.result).map((d) => {
+        const where = d.specProject && d.release ? ` at ${d.specProject}@${d.release}` : '';
+        return `${s.id}: ${d.kind} — ${d.description} (${d.patchPath ? `patch ${d.patchPath}${where}` : `not filed${where}`})`;
+      }),
+    );
+  const audit = auditorVerdictOf(file.wholeResult);
+  return audit ? [...patches, `${AUDITOR_ROLE}: ${audit.verdict}`] : patches;
+}
+
+/**
+ * `Raport` → `conflicts` (M65 `1wchm3xq`, 2.1.121): at the auditor's
+ * `incomplete`, what it found missing (its `findings[]`), because the brief
+ * stays pending and the report says why; empty otherwise.
+ */
+export function briefImplementationReportConflicts(file: WorkflowRunFile): string[] {
+  const audit = auditorVerdictOf(file.wholeResult);
+  if (!audit || audit.verdict !== 'incomplete') return [];
+  const lines = audit.findings.map((f) => (f.file ? `${f.file}${f.line > 0 ? `:${f.line}` : ''}: ${f.text}` : f.text));
+  return lines.length > 0 ? lines : [`${AUDITOR_ROLE}: the brief is not realised in full`];
 }
 
 // ── the declaration ───────────────────────────────────────────────────────────
@@ -301,11 +271,11 @@ export function briefImplementationReportDecisions(file: WorkflowRunFile): strin
 export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
   workflow: {
     name: BRIEF_IMPLEMENTATION_WORKFLOW_NAME,
+    // 2.1.121 (M65 `zz8f1kjj`): the brief of the run's own project, in its `briefs` root.
     input: {
       kind: BRIEF_INPUT_KIND,
-      project: 'spec',
-      // 2.1.116 (L22 `nproes48`): the brief's file, relative to the spec project's briefs directory.
-      file: { description: "the brief file, as a path relative to the specification project's briefs directory", pathOf: relativeArtifactPath },
+      project: 'current',
+      file: { description: "the brief file, as a path relative to this project's briefs directory", pathOf: relativeArtifactPath },
     },
     commitRepository: 'code',
     runId: briefImplementationRunId,
@@ -314,7 +284,7 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
   roles: ROLES,
   stepModel: {
     levels: ['group', 'step', 'part'],
-    stepFields: ['title', 'goal', 'dependsOn', 'read', 'deviations', 'scope'],
+    stepFields: ['title', 'goal', 'dependsOn', 'read', 'scope'],
     planRules: PLAN_VALIDATOR_RULES,
     skeletonOf: briefPlanSkeleton,
     validatePlan: (_steps, ctx, result) => validateBriefPlan(ctx, result),
@@ -322,35 +292,30 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
   stepRun: {
     checksKey: IMPLEMENTATION_CHECKS_KEY,
     stepAssessments: [{ role: 'verifier' }, { role: 'reviewer', disabledBy: IMPLEMENTATION_REVIEW_KEY }],
-    wholeAssessment: null,
+    wholeAssessment: { role: AUDITOR_ROLE },
     maxRoundsKey: IMPLEMENTATION_MAX_ROUNDS_KEY,
     gatesKey: IMPLEMENTATION_GATES_KEY,
     gateLevels: briefGateLevels,
   },
+  // 2.1.121 (M65 `r6r3dhno`): no action before a step commit.
   commitScope: {
-    paths: { kind: 'whole-tree' },
-    dirtyAtStart: 'refuse',
     subject: briefImplementationSubject,
-    beforeStepCommit: {
-      description: 'odchylenia buildera jako patche przy briefie (create-patch)',
-      onFailure: 'commit-and-retry',
-      run: fileBuilderDeviations,
-    },
+    beforeStepCommit: null,
   },
   posture: [],
-  waitingReasons: [],
+  waitingReasons: WAITING_REASONS,
   closing: {
+    // `done`: after the auditor's whole assessment (the engine reaches closing only then).
     done: (file) => {
       const steps = workflowStepsInOrder(file.steps);
       return steps.length > 0 && steps.every((s) => s.status === 'committed');
     },
-    actions: [MARK_BRIEF],
+    actions: [],
   },
-  // 2.1.116 (`1wchm3xq`): `decisions` — the accepted deviations; `conflicts` — empty.
   report: {
     kind: 'own',
     decisions: briefImplementationReportDecisions,
-    conflicts: () => [],
+    conflicts: briefImplementationReportConflicts,
   },
   settingsFields: IMPLEMENTATION_SETTINGS_FIELDS,
   // M65 `kku0ujzx` (L19 `Moduł wymaga`): the workflow exists only in a project with `code-write`.

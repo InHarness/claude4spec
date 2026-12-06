@@ -1,26 +1,29 @@
 /**
- * 2.1.115 — M65 (Brief Implementation): the port of `./brief-spec.ts` over the
- * code project's declared spec projects (M64) — the brief read by
- * `readSpecProjectBrief`, the plan validator's reads by
- * `specProjectStateShow` in its presence projection at the brief's
- * `toRelease` (2.1.118; the current state without one), and the two writes
- * over the spec project's own operations (`m65-requires-m21`,
- * `m65-requires-m23`). Built by the Codebase project's context, which
- * registers it ({@link registerBriefImplementationSpec}).
+ * 2.1.115 — M65 (Brief Implementation): the port of `./brief-spec.ts`.
+ *
+ * 2.1.121 (M65 `spivppxm`, `yh3s05bw`, `g6kq8zug`): the brief is read from the
+ * `briefs` root of the run's own project (`get-brief`, the project's
+ * `BriefService`), and the plan validator's reads go to the declared
+ * specification projects (M64) only in the release each `read` entry names —
+ * the release checked by the same gate and release axis as a brief's origin
+ * (`validateBriefOrigin`), the pages and entities by `specProjectStateShow` in
+ * its presence projection at that release. The port writes nothing: the
+ * patches and the brief's flag are the roles' tools. Built by the Codebase
+ * project's context, which registers it ({@link registerBriefImplementationSpec}).
  *
  * Kept apart from `./brief-spec.ts`, which the workflow registry imports at
  * its load: this module reaches the workspace's context cache.
  */
 import { DomainError } from '../services/tags.js';
 import {
-  readSpecProjectBrief,
   specProjectStateShow,
-  specProjectWrite,
+  validateBriefOrigin,
   SpecProjectReadError,
   type SpecProjectReadsDeps,
 } from '../code-spec-projects/spec-project-reads.js';
-import type { CurrentStatePresence, ReleasePresence } from '../mcp/release-tools/types.js';
-import { BRIEF_PATCH_CREATED_BY, type BriefImplementationSpec } from './brief-spec.js';
+import type { ReleasePresence } from '../mcp/release-tools/types.js';
+import type { Brief } from '../../shared/entities.js';
+import type { BriefImplementationSpec } from './brief-spec.js';
 import type { PlanReadRejected, PlanReadResolver } from './plan-validator.js';
 
 /** Entity reads are paged by this many slugs (one presence read each). */
@@ -30,50 +33,61 @@ const ENTITY_READ_CHUNK = 50;
 const MAX_WINDOWS = 100;
 
 /**
- * The presence read's answer that a read names nothing of the brief's project:
- * a page key whose root is no page root of the project (`INVALID_PATHS_FILTER`
- * — a well-formed key that is absent is a row `exists: false`, not an error).
- * Only this becomes "does not exist"; every other refusal — the spec project's
- * own (`SpecProjectReadError`: not declared, unavailable), an
- * unresolvable `toRelease` (`RELEASE_NOT_FOUND`, `RELEASE_CONTENT_UNAVAILABLE`),
- * a stale index of the current state (`INDEX_STALE`) — propagates, so the
+ * The presence read's answer that a read names nothing of the release: a page
+ * key whose root is no page root of the project (`INVALID_PATHS_FILTER` — a
+ * well-formed key that is absent is a row `exists: false`, not an error).
+ * Only this becomes "does not exist"; every other refusal propagates, so the
  * planner sees the real refusal instead of every read reported missing.
  */
 const UNKNOWN_PAGE_CODES: ReadonlySet<string> = new Set(['INVALID_PATHS_FILTER']);
+
+/** The refusals of the release check that are a problem of the plan, not of the read. */
+const RELEASE_PROBLEM_CODES: ReadonlySet<string> = new Set(['RELEASE_NOT_FOUND', 'VALIDATION']);
 
 function isUnknownRead(err: unknown, codes: ReadonlySet<string>): boolean {
   return !(err instanceof SpecProjectReadError) && err instanceof DomainError && codes.has(err.code);
 }
 
 /**
- * 2.1.118 (M65 `yh3s05bw`, `u8q0d4zj` "Obecność zamiast delty") — the plan
- * validator's reads of the brief's project: a PRESENCE read
- * (`spec_project_release_show` with `projection: "presence"`, M64), not the
+ * 2.1.121 (M65 `yh3s05bw`, `u8q0d4zj` "Obecność zamiast delty") — the plan
+ * validator's reads: a PRESENCE read (`spec_project_release_show` with
+ * `projection: "presence"`, M64) at the release a `read` entry names, not the
  * release delta, so the cost grows with the items of `read` and not with the
- * size of the specification. The reference is the brief's `toRelease`; a brief
- * without one reads its project's CURRENT state (its files on disk, saved and
- * not committed included) — no release range is formed, so a brief with
- * `from_release` and no `to_release` never meets `INVALID_DIFF_RANGE`.
+ * size of the specification.
  *
+ *  - the release: declared, in the workspace, ready and released — a spec
+ *    project not declared or not ready, or a release it has not, is the
+ *    entry's problem in one sentence;
  *  - a page: its row `exists`, its sections with their `size` (the UTF-8 bytes
  *    of each section's own body) — what the `packetKB` threshold counts;
  *  - an entity: its row `exists` with its file's `size`; a row carrying
  *    `rejected` (the payload upgrade chain refused it) is answered as refused,
  *    and the validator treats it as not existing.
  */
-export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: string; toRelease: string | null }): PlanReadResolver {
-  const at = ref.toRelease === null ? {} : { releaseName: ref.toRelease };
+export function briefPlanReads(deps: SpecProjectReadsDeps): PlanReadResolver {
   return {
-    page: async (key) => {
+    release: async (specProject, release) => {
+      try {
+        await validateBriefOrigin(deps, { spec: specProject, from: null, to: release });
+        return null;
+      } catch (err) {
+        if (err instanceof SpecProjectReadError) return `spec project '${specProject}' cannot be read: ${err.message}`;
+        if (err instanceof DomainError && RELEASE_PROBLEM_CODES.has(err.code)) {
+          return `release '${release}' does not exist in the declared spec project '${specProject}': ${err.message}`;
+        }
+        throw err;
+      }
+    },
+    page: async (at, key) => {
       try {
         const shown = (await specProjectStateShow(deps, {
-          specProject: ref.projectId,
-          ...at,
+          specProject: at.specProject,
+          releaseName: at.release,
           include: ['pages'],
           paths: [key],
           projection: 'presence',
           limit: 1,
-        })) as ReleasePresence | CurrentStatePresence;
+        })) as ReleasePresence;
         const row = shown.pages?.find((p) => p.exists) ?? null;
         if (!row) return null;
         return {
@@ -84,7 +98,7 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
         throw err;
       }
     },
-    entities: async (type, slugs) => {
+    entities: async (at, type, slugs) => {
       const out = new Map<string, number | PlanReadRejected>();
       const unique = [...new Set(slugs)];
       for (let i = 0; i < unique.length; i += ENTITY_READ_CHUNK) {
@@ -93,15 +107,15 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
         let offset = 0;
         for (let w = 0; w < MAX_WINDOWS; w++) {
           const shown = (await specProjectStateShow(deps, {
-            specProject: ref.projectId,
-            ...at,
+            specProject: at.specProject,
+            releaseName: at.release,
             include: ['entities'],
             entityTypes: [type],
             slugs: chunk,
             projection: 'presence',
             limit: chunk.length,
             offset,
-          })) as ReleasePresence | CurrentStatePresence;
+          })) as ReleasePresence;
           const rows = shown.entities ?? [];
           for (const e of rows) {
             if (!e.exists) continue;
@@ -116,43 +130,25 @@ export function briefPlanReads(deps: SpecProjectReadsDeps, ref: { projectId: str
   };
 }
 
-/** The port over the code project's declared spec projects (M64). */
-export function briefImplementationSpec(deps: SpecProjectReadsDeps): BriefImplementationSpec {
+/** What the port reads: the run project's briefs and its declared specification projects. */
+export interface BriefImplementationSpecDeps {
+  /** The `briefs` root of the run's own project (`get-brief`). */
+  briefs: { getBrief(path: string, opts?: { full?: boolean }): Promise<Brief> };
+  /** The code project's reads of its declared specification projects (M64). */
+  specProjects: SpecProjectReadsDeps;
+}
+
+/** The port over the run project's briefs and its declared spec projects. */
+export function briefImplementationSpec(deps: BriefImplementationSpecDeps): BriefImplementationSpec {
   return {
     readBrief: async (ref) => {
-      const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
+      const brief = await deps.briefs.getBrief(ref.path, { full: true });
       return {
-        // 2.1.121 (M21 `evyvs198`): the window is the brief's optional `origin`.
-        fromRelease: brief.frontmatter.origin?.from ?? null,
-        toRelease: brief.frontmatter.origin?.to ?? null,
+        body: brief.body,
+        origin: brief.frontmatter.origin ?? null,
         implemented: brief.frontmatter.implemented === true,
       };
     },
-    planReads: (ref) => briefPlanReads(deps, ref),
-    /**
-     * 2.1.121 (M23 `m23rel01`): a patch is pinned to a release of the spec project,
-     * not to the brief — the release the brief's window ends at (`origin.to`),
-     * the one the implementation read. A brief without a window has no release
-     * to pin a patch to: `VALIDATION`, nothing filed.
-     */
-    createPatch: async (ref, input) => {
-      const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
-      const release = brief.frontmatter.origin?.to ?? null;
-      if (release === null) {
-        throw new DomainError('VALIDATION', `brief '${ref.path}' has no release window: a patch is pinned to a release of the specification`);
-      }
-      return specProjectWrite(deps, ref.projectId, (w) =>
-        w.createPatch({ release, desc: input.desc, patchKind: input.kind, body: input.body, createdBy: BRIEF_PATCH_CREATED_BY }),
-      );
-    },
-    markBriefImplemented: (ref) =>
-      specProjectWrite(deps, ref.projectId, (w) => {
-        if (!w.markBriefImplemented) {
-          throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${ref.projectId}' has no briefs`, undefined, {
-            status: 'no-releases',
-          });
-        }
-        return w.markBriefImplemented(ref.path);
-      }),
+    planReads: () => briefPlanReads(deps.specProjects),
   };
 }

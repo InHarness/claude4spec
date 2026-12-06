@@ -15,7 +15,10 @@
  *     `smart_replace`, `move_code_file`, `delete_code_file` (its
  *     `get_run_diff` comes from `workflow-tools` through the declaration's
  *     `Narzędzia roli`);
- *   - the planner: `get_brief`;
+ *   - the planner and the auditor: `get_brief` (2.1.121: the brief of this
+ *     project's `briefs` root);
+ *   - the builder alone: `create_patch`; the auditor alone:
+ *     `mark_brief_implemented` (2.1.121, M65 `1zgve19j`);
  *   - the rest of the server (`get_dependencies`) — every role that works on a
  *     unit.
  * Removed at 2.1.115 (read from the release delta 2.1.114 → 2.1.115):
@@ -23,11 +26,11 @@
  * `submit_result` (with its `NO_CHANGES` refusal and the nudges) and
  * `validate_plan`.
  *
- * The module is in the SECOND posture of L3: it owns no catalog operation. Of
- * the specification it only reads (the brief, through the code project's read
- * of its declared spec projects, M64), so the value's profile gate
- * admits class `read` alone; the code-write tools pass it as tools without a
- * record (M44 `3f5ej79s`). The run file is read from the working tree, from
+ * The module is in the SECOND posture of L3: it owns no catalog operation.
+ * 2.1.121 (M65 `g6kq8zug`, `pj3hrslu`): the value's profile gate admits the
+ * classes `read` and `brief` — `create_patch` and `mark_brief_implemented`
+ * have operation records, mounted only for the builder and the auditor; the
+ * code-write tools pass the gate as tools without a record (M44 `3f5ej79s`). The run file is read from the working tree, from
  * the root of the `workflow-runs` kind resolved from the registry BY KIND;
  * nothing here writes it — the engine is its only writer.
  *
@@ -61,12 +64,8 @@ import {
   WorkflowRunIdError,
 } from '../workflows/run-file.js';
 import { runCommits } from '../workflows/run-git.js';
-import {
-  readSpecProjectBrief,
-  specProjectWrite,
-  SpecProjectReadError,
-  type SpecProjectReadsDeps,
-} from '../code-spec-projects/spec-project-reads.js';
+import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import type { Brief } from '../../shared/entities.js';
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
@@ -75,8 +74,9 @@ export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
 // ── the records' text, verbatim ────────────────────────────────────────────────
 
+// 2.1.121 (mcp-tool `implementation-tools-get-brief`): the brief of this project's briefs.
 export const GET_BRIEF_DESCRIPTION =
-  'Read the brief this implementation turns into a plan, from the specification project that owns it. Takes no arguments.';
+  "Read the brief this implementation turns into a plan, from this project's briefs. Takes no arguments.";
 export const GET_DEPENDENCIES_DESCRIPTION =
   'List the units your unit depends on, with their title, goal, status and — for a committed unit — the SHA of its commit, so you can build on what they delivered and read their code as of that commit. Takes no arguments.';
 
@@ -120,26 +120,26 @@ export type ImplementationToolName = (typeof IMPLEMENTATION_TOOLS)[number];
 
 /**
  * The tools each role of the step pin mounts, in the `<tooling>` order, per
- * M65 `1zgve19j` (2.1.115):
+ * M65 `1zgve19j` (2.1.115, 2.1.121):
  *   - the code changes — the builder alone, the one role that changes code;
- *   - `get_brief` — the planner alone;
+ *   - `create_patch` — the builder alone, the one role that files deviations;
+ *   - `get_brief` — the planner, which cuts the brief into a plan, and the
+ *     auditor, which compares the run's outcome with it;
+ *   - `mark_brief_implemented` — the auditor alone, the one role that rules on
+ *     the whole;
  *   - the rest of the server (`get_dependencies`) — every role.
  * ASSUMPTION:implementation-tools-by-role — "every role" is read through the
  * step pin: `get_dependencies` reads the unit of the pinned step, so it goes to
- * the roles pinned to a unit (builder, verifier, reviewer); the planner has no
- * step yet. The verifier and the reviewer thus mount none of the role-specific
- * tools (M65 `y25ecgwj`: `Narzędzia roli` empty).
+ * the roles pinned to a unit (builder, verifier, reviewer); the planner and the
+ * auditor (the whole assessment) have no step. The verifier and the reviewer
+ * thus mount none of the role-specific tools (M65 `y25ecgwj`: `Narzędzia roli` empty).
  */
 export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly ImplementationToolName[]>> = Object.freeze({
   planner: ['get_brief'],
-  // 2.1.121 (M23 `m23mcp01`): the builder also files a deviation as a patch
-  // (`create_patch`) in the declared spec project.
   builder: ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch'],
   verifier: ['get_dependencies'],
-  // 2.1.121 (spec-operation `mark-brief-implemented`): the role that checks
-  // whether the brief is realised as a whole sets the flag.
-  // ASSUMPTION:mark-brief-implemented-role — that role is the reviewer.
-  reviewer: ['get_dependencies', 'mark_brief_implemented'],
+  reviewer: ['get_dependencies'],
+  auditor: ['get_brief', 'mark_brief_implemented'],
 });
 
 /** The tools of the step pin's role; a role this workflow does not have mounts none. */
@@ -162,19 +162,21 @@ export const WORKFLOW_RUN_NOT_FOUND = 'WORKFLOW_RUN_NOT_FOUND';
 
 // ── what the server reads of the specification ────────────────────────────────
 
-/** A brief in its specification project — the run's input. */
+/** The brief of the run — its input: a path in this project's `briefs` root. */
 export interface ImplementationBriefInput {
   projectId: string;
   path: string;
 }
 
-/** The reads of the brief's specification project the tools need. */
+/** What the tools read and write outside the code root. */
 export interface ImplementationSpecSources {
-  /** The brief's text and window (`get_brief`). */
+  /**
+   * The brief's text and optional origin (`get_brief`, operation `get-brief`):
+   * 2.1.121 — from the `briefs` root of this project.
+   */
   readBrief(ref: ImplementationBriefInput): Promise<{
     body: string;
-    fromRelease: string | null;
-    toRelease: string | null;
+    origin: { spec: string; from: string | null; to: string; roots?: string[] } | null;
     truncated?: boolean;
     truncationHint?: string;
   }>;
@@ -198,26 +200,32 @@ export interface ImplementationSpecSources {
 export const CREATE_PATCH_CREATED_BY = 'brief-implementation-builder';
 
 /**
- * M65 requires of M64 (`m65-requires-m64`): the brief is read from the
- * declared specification project through M64's gate (`readSpecProjectBrief`;
- * 2.1.121: an internal read, no longer the agent's `get_spec_project_brief`) —
- * a project outside the workspace or not ready has no brief (2.1.116: no
- * confirmation on the machine).
+ * 2.1.121 (M65 `spivppxm`, `g6kq8zug`): the brief is read from this project's
+ * `briefs` root (`get-brief`, the project's `BriefService`), and a deviation
+ * patch goes to a declared specification project through M64's gate
+ * (`m65-requires-m23`, `m65-requires-m64`). Without the M64 reads
+ * `create_patch` refuses with `SPEC_PROJECT_UNAVAILABLE`.
  */
-export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSpecSources {
-  return {
+export function implementationSources(deps: {
+  briefs: { getBrief(path: string): Promise<Brief> };
+  specProjects?: SpecProjectReadsDeps;
+}): ImplementationSpecSources {
+  const specProjects = deps.specProjects;
+  const sources: ImplementationSpecSources = {
     readBrief: async (ref) => {
-      const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
+      const brief = await deps.briefs.getBrief(ref.path);
       return {
         body: brief.body,
-        // 2.1.121 (M21 `evyvs198`): the window is the brief's optional `origin`.
-        fromRelease: brief.frontmatter?.origin?.from ?? null,
-        toRelease: brief.frontmatter?.origin?.to ?? null,
+        // 2.1.121 (M21 `evyvs198`): the brief's optional origin — a note, not a condition.
+        origin: brief.frontmatter?.origin ?? null,
         ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
       };
     },
-    createPatch: ({ specProject, ...input }) => specProjectWrite(deps, specProject, (w) => w.createPatch(input)),
   };
+  if (specProjects) {
+    sources.createPatch = ({ specProject, ...input }) => specProjectWrite(specProjects, specProject, (w) => w.createPatch(input));
+  }
+  return sources;
 }
 
 // ── the server ────────────────────────────────────────────────────────────────
@@ -321,8 +329,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         const brief = await ctx.sources.readBrief({ projectId: file.input.projectId, path: file.input.path });
         return {
           body: brief.body,
-          fromRelease: brief.fromRelease,
-          toRelease: brief.toRelease,
+          origin: brief.origin,
           ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
         };
       }),

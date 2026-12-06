@@ -30,6 +30,11 @@
  * `Cancel` action cancels it through `POST /api/runs/:runId/cancel`, a refusal
  * being a toast with the route's own message. The unknown state (a host that
  * does not answer) is not a runner state and has no `Cancel`.
+ *
+ * 2.1.121 (M65 `4e4yjrq8`): the host screen is `briefs-list` (`/briefs`) of
+ * the codebase project — the briefs live in its own `briefs` root, so the
+ * input is `{ projectId: <the current project>, path: <the brief> }`. The
+ * `spec-briefs-list` view is gone.
  */
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -52,10 +57,10 @@ import { WORKFLOW_RUN_STATE_COLOR, WORKFLOW_RUN_STATE_LABEL } from '../workflow-
 
 /** The workflow M65 declares in the engine (M65 `zz8f1kjj`). */
 export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
-/** The input kind of that workflow: a brief of a specification project. */
+/** The input kind of that workflow: a brief of the current codebase project. */
 export const BRIEF_INPUT_KIND = 'brief';
 
-/** The input of a `brief-implementation` run on a brief of the spec project `projectId`. */
+/** The input of a `brief-implementation` run on a brief of the project `projectId` (the current one). */
 export function briefWorkflowInput(projectId: string, briefPath: string): WorkflowRunInput {
   return { kind: BRIEF_INPUT_KIND, projectId, path: briefPath };
 }

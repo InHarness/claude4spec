@@ -232,6 +232,12 @@ export interface WorkflowRunFile {
    * no snapshot.
    */
   treeSnapshot?: Record<string, string> | null;
+  /**
+   * 2.1.121 (M65 `1wchm3xq`): the accepted result of the whole assessment whose
+   * verdict led on (`dalej`) — written before the close commit, so the report
+   * can name the verdict and its findings. Absent — no whole assessment ran.
+   */
+  wholeResult?: Record<string, unknown> | null;
   steps: WorkflowStepNode[];
   waiting: WorkflowWaiting | null;
   decisions: WorkflowDecision[];

@@ -94,11 +94,14 @@ export const CODE_ROOT_CAPABILITY_DECLARATION: CapabilityDeclaration = {
  * 2.1.115: it no longer brings the `/api/implementations` routes, the
  * implementation views or the `implementations` root kind — no root kind names
  * this capability, so it adds nothing to the agent turn's deny-list.
+ *
+ * 2.1.121 (M65 `u8q0d4zj` "Wdrożenie wymaga briefów"): it also depends on
+ * `briefs` — the run reads its brief from the `briefs` root of its own project.
  */
 export const CODE_WRITE_CAPABILITY_DECLARATION: CapabilityDeclaration = {
   name: CODE_WRITE_CAPABILITY_NAME,
   owner: 'M65',
-  dependsOn: [CODE_ROOT_CAPABILITY_NAME],
+  dependsOn: [CODE_ROOT_CAPABILITY_NAME, BRIEFS_CAPABILITY.name],
 };
 
 /** The host's declarations, in registration order. */

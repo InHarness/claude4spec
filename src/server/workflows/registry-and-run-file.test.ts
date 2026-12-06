@@ -120,6 +120,17 @@ describe('run file (M66 vhzwphy5)', () => {
     expect(serializeWorkflowRunFile(parseWorkflowRunFile(text))).toBe(text);
   });
 
+  it('[section:1wchm3xq] 2.1.121: the whole assessment\'s result that led on round-trips as `wholeResult` and stays in the durable layer', () => {
+    const file = base();
+    file.wholeResult = { verdict: 'complete', findings: [] };
+    const text = serializeWorkflowRunFile(file);
+    expect(JSON.parse(text).wholeResult).toEqual({ verdict: 'complete', findings: [] });
+    expect(parseWorkflowRunFile(text).wholeResult).toEqual({ verdict: 'complete', findings: [] });
+    expect(durableLayer(file).wholeResult).toEqual({ verdict: 'complete', findings: [] });
+    // A file without one carries no key.
+    expect(JSON.parse(serializeWorkflowRunFile(base()))).not.toHaveProperty('wholeResult');
+  });
+
   it('[ac-plik-przebiegu-nie-zawiera-identyfika] never carries a thread id', () => {
     const raw = JSON.parse(serializeWorkflowRunFile(base()));
     raw.steps = [{ id: 's1', status: 'pending', round: 0, baseSha: null, result: null, findings: [], threadId: 't-1' }];
