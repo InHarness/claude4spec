@@ -40,14 +40,14 @@ export const DEFAULT_COMPOSITION: readonly CompositionEntry[] = [
   { layer: 'B', block: 'project_type' },
   { layer: 'B', block: 'entities' },
   /**
-   * `<available_skills>` IMMEDIATELY BEFORE `<project_writing_skill>`, and the
-   * adjacency is load-bearing rather than tidy: the listing carries the
-   * CONVENTION for opening a skill, and the style block issues an INSTRUCTION to
-   * open one. Reversed, the model is told to call `load_skill_file` before
+   * `<available_skills>` IMMEDIATELY BEFORE `<binding_skill>` (2.1.121; before it,
+   * `<project_writing_skill>`), and the adjacency is load-bearing rather than
+   * tidy: the listing carries the CONVENTION for opening a skill, and the
+   * binding block issues an INSTRUCTION to open one. Reversed, the model is told to call `load_skill_file` before
    * anything has said what that is or that it is the only channel.
    */
   { layer: 'B', block: 'available_skills' },
-  { layer: 'B', block: 'project_writing_skill' },
+  { layer: 'B', block: 'binding_skill' },
 
   // ── C — access ──────────────────────────────────────────────────────────
   { layer: 'C', block: 'tooling' },

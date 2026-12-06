@@ -32,13 +32,36 @@ export type ContextTypePosture =
   | { kind: 'pinned'; planMode: boolean; reason: string }
   | { kind: 'unavailable'; reason: string };
 
+/**
+ * 2.1.121 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Wiążący skill`: where a turn of this
+ * value takes the skill the prompt tells it to open before its first tool call and
+ * treat as binding. The column chooses only the SOURCE; the block that points at
+ * the skill is one for every source (`<binding_skill>`, framed by the M37
+ * registry), and the skill it names is not a listing entry in that turn.
+ *
+ * - `writing-style` — the project's active writing style (`styl pisania
+ *   projektu`), only when its own emission condition holds
+ *   (`config.writingStyle != null` and the style resolves);
+ * - `host-skill` — an entry of the host package (`skill hosta <slug>`) the
+ *   module contributing the value registers;
+ * - `none` — `—`, with its reason.
+ *
+ * A mandatory declaration: the value does not follow from the other columns.
+ */
+export type ContextTypeBindingSkill =
+  | { kind: 'writing-style' }
+  | { kind: 'host-skill'; slug: string }
+  | { kind: 'none'; reason: string };
+
 /** The pool position of the `Serwery` column (M44 `7q3ny9bb`). */
 export const POOL = 'pool';
 
 /**
  * M44 `7q3ny9bb` — the base set: the servers every registry value mounts with no
- * declaration in its row. `skill-tools` is here because the active writing style
- * attaches to every value, so its read channel must be everywhere (M15 `qb6jqwdh`).
+ * declaration in its row. `skill-tools` is here because of the turn's binding
+ * skill (the `Wiążący skill` column, M44 `3f5ej79s`): without the read channel
+ * the `<binding_skill>` block would point at a skill that cannot be opened, so no
+ * row — not even the narrowest — may leave it out.
  */
 export const BASE_SERVER_SET: readonly string[] = ['skill-tools', 'workspace-tools'];
 
@@ -90,6 +113,8 @@ export interface ContextTypeRow {
   interactionRules: string;
   /** `Kompozycja` — `'default'` or the contributor's own recipe. */
   promptComposition: PromptCompositionDecl;
+  /** `Wiążący skill` — the source of the turn's binding skill (2.1.121, L15 `6jkqb2h4`). */
+  bindingSkill: ContextTypeBindingSkill;
   /** `Wątek` — the thread column carrying the artifact reference, or `null` (`—`). */
   threadArtifact: 'plan_path' | 'brief_path' | 'patch_path' | null;
 }

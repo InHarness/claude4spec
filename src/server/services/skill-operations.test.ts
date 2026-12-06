@@ -99,7 +99,7 @@ describe('M37 core — list_skills / load_skill_file', () => {
       // A context type narrows it to the resolver's set — the same answer the turn's
       // `<available_skills>` block is built from.
       expect(listSkills(resolver, 'brief').listing.map((s) => s.slug)).toEqual(['everywhere', 'brief-only']);
-      expect(listSkills(resolver, 'brief')).toEqual(resolver.resolveForContext('brief'));
+      expect(listSkills(resolver, 'brief').listing).toEqual(resolver.resolveForContext('brief').listing);
     });
 
     it('[ac:ac-list-skills-z-contexttype-spoza-enume] refuses a contextType outside the enumeration with INVALID_ARGUMENT', () => {

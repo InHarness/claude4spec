@@ -2,8 +2,6 @@ import type { WritingStyleContribution } from '@c4s/plugin-runtime';
 
 import skillMd from './layered-vertical-slices/SKILL.md?raw';
 import workflowBootstrap from './layered-vertical-slices/workflows/bootstrap.md?raw';
-import workflowBrief from './layered-vertical-slices/workflows/brief.md?raw';
-import workflowBriefWorkflow from './layered-vertical-slices/workflows/brief-workflow.md?raw';
 import workflowPatch from './layered-vertical-slices/workflows/patch.md?raw';
 import workflowRead from './layered-vertical-slices/workflows/read.md?raw';
 import workflowPlan from './layered-vertical-slices/workflows/plan.md?raw';
@@ -11,7 +9,6 @@ import workflowApply from './layered-vertical-slices/workflows/apply.md?raw';
 import templateIndex from './layered-vertical-slices/templates/index.md?raw';
 import templateLayer from './layered-vertical-slices/templates/layer.md?raw';
 import templateModule from './layered-vertical-slices/templates/module.md?raw';
-import templateBriefWorkflow from './layered-vertical-slices/templates/brief-workflow.md?raw';
 import partPlacement from './layered-vertical-slices/parts/placement.md?raw';
 import partAuthoring from './layered-vertical-slices/parts/authoring.md?raw';
 import partReadingSweep from './layered-vertical-slices/parts/reading-sweep.md?raw';
@@ -20,7 +17,6 @@ import partDomainTest from './layered-vertical-slices/parts/domain-test.md?raw';
 import partDomainForm from './layered-vertical-slices/parts/domain-form.md?raw';
 import partModuleVsLayer from './layered-vertical-slices/parts/module-vs-layer.md?raw';
 import partChoices from './layered-vertical-slices/parts/choices.md?raw';
-import partBriefSubstance from './layered-vertical-slices/parts/brief-substance.md?raw';
 
 /**
  * Drop the leading YAML frontmatter block.
@@ -71,21 +67,7 @@ const PARTS: Readonly<Record<string, string>> = {
   'parts/domain-form.md': partDomainForm,
   'parts/module-vs-layer.md': partModuleVsLayer,
   'parts/choices.md': partChoices,
-  'parts/brief-substance.md': partBriefSubstance,
 };
-
-/**
- * The one line the brief workflow borrows from the purpose sweep: the module
- * main-file pattern, read off the sweep's own call so the two cannot drift.
- * A brief thread has no `search_pages`, so it takes the pattern, not the call.
- */
-function modulePathPattern(): string {
-  const match = /^\s*pathInclude:\s*("(?:[^"\\]|\\.)*")/m.exec(partReadingSweep);
-  if (!match) throw new Error('parts/reading-sweep.md no longer carries a `pathInclude:` line');
-  // The line is a JS string literal (`\\2`, `\\.md`); the brief gets the regex
-  // itself, not its source form — parsed, so what it reads is what the sweep runs.
-  return JSON.parse(match[1]) as string;
-}
 
 /**
  * The check list: one source, two projections.
@@ -151,7 +133,6 @@ export function composePart(name: string): string {
 
 /** Derived splices — text computed from a part rather than copied out of it. */
 const DERIVED: Readonly<Record<string, () => string>> = {
-  'module-path-pattern': () => `\`${modulePathPattern()}\``,
   checks: () => checksProjection,
 };
 
@@ -193,7 +174,7 @@ export const layeredVerticalSlicesStyle: WritingStyleContribution = {
   slug: 'layered-vertical-slices',
   title: 'Layered Vertical Slices',
   description:
-    'Layered, vertical-slice specifications: modules crossed with layers, a read → plan → apply workflow for work on an existing spec, and bootstrap, brief and patch workflows that carry the rules of their own steps.',
+    'Layered, vertical-slice specifications: modules crossed with layers, a read → plan → apply workflow for work on an existing spec, and bootstrap and patch workflows that carry the rules of their own steps.',
   /**
    * 2 since the reformat: the quality rules and the reading protocols left
    * `content` for the workflows, which is a change of what a reader of the
@@ -216,11 +197,15 @@ export const layeredVerticalSlicesStyle: WritingStyleContribution = {
    * (protocol 1) and the translation step in `plan.md`, the drift check
    * (`Dom 1`–`Dom 6`, rule 3/3a symptoms) and the closed review-report set in
    * `apply.md`, the `Domain` rules block split between the two.
+   *
+   * 2.1.121 (`x4imgq6m`): the package carries no brief methodology. The brief
+   * thread's binding skill is the host's, not the project's writing style
+   * (M44 column `Wiążący skill`), so `workflows/brief.md`,
+   * `workflows/brief-workflow.md` and `templates/brief-workflow.md` are gone,
+   * together with the substance part and the module-path splice only they used.
    */
   files: {
     'workflows/bootstrap.md': compose(workflowBootstrap),
-    'workflows/brief.md': compose(workflowBrief),
-    'workflows/brief-workflow.md': compose(workflowBriefWorkflow),
     'workflows/patch.md': compose(workflowPatch),
     'workflows/read.md': compose(workflowRead),
     'workflows/plan.md': compose(workflowPlan),
@@ -228,6 +213,5 @@ export const layeredVerticalSlicesStyle: WritingStyleContribution = {
     'templates/index.md': compose(templateIndex),
     'templates/layer.md': compose(templateLayer),
     'templates/module.md': compose(templateModule),
-    'templates/brief-workflow.md': templateBriefWorkflow,
   },
 };

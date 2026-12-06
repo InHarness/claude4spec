@@ -34,13 +34,13 @@ export const SKILL_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'skill-tools',
     name: 'load_skill_file',
     description:
-      'Load an internal skill from the registry. This is the ONLY channel for reading a skill: skills are not on disk for you — never use Read on a skill path, and never open one with the native Skill() tool. Call it with `slug` alone to OPEN the skill: you get the SKILL.md content plus a manifest of every other file in the package (path, bytes, lines, isText), so you can decide what is worth reading before you pay for it. Call it again with `file` to read one of the manifest paths (e.g. workflows/brief.md) — that is how a skill routes you to its own subfiles. For an editable skill the content is the raw file, and `hash` is the value a write expects. A project skill whose SKILL.md header is not valid yet still opens: the response carries `invalid: true` and `invalidReason`. Available skills, with their descriptions, are listed in <available_skills/>; the active writing style is named in <project_writing_skill>. `file` is POSIX-relative to the package root: no absolute path, no `..`.',
+      "Load an internal skill from the registry. This is the ONLY channel for reading a skill: skills are not on disk for you — never use Read on a skill path, and never open one with the native Skill() tool. Call it with `slug` alone to OPEN the skill: you get the SKILL.md content plus a manifest of every other file in the package (path, bytes, lines, isText), so you can decide what is worth reading before you pay for it. Call it again with `file` to read one of the manifest paths (e.g. workflows/brief.md) — that is how a skill routes you to its own subfiles. For an editable skill the content is the raw file, and `hash` is the value a write expects. A project skill whose SKILL.md header is not valid yet still opens: the response carries `invalid: true` and `invalidReason`. Available skills, with their descriptions, are listed in <available_skills/>; the turn's binding skill is named in <binding_skill>. `file` is POSIX-relative to the package root: no absolute path, no `..`.",
     params: [
       {
         name: 'slug',
         type: 'string',
         required: true,
-        description: 'Skill slug from the registry — the value shown in <available_skills/> or <project_writing_skill>.',
+        description: 'Skill slug from the registry — the value shown in <available_skills/> or <binding_skill>.',
       },
       FILE_PARAM,
     ],

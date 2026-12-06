@@ -716,7 +716,7 @@ async function buildInner(
   const styleVerdict = checkWritingStyleAtStart(skillRegistry, initialWritingStyle);
   if (!styleVerdict.ok) throw new Error(styleVerdict.message);
   // 2.1.9: a style of an attached project whose provider is unreachable starts
-  // with a warning and is treated as absent (no `<project_writing_skill/>`).
+  // with a warning and is treated as absent (no `<binding_skill/>`).
   if (styleVerdict.warning) console.warn(`[skill] ${styleVerdict.warning}`);
   // 0.1.51: fail fast on a hand-edited language value outside SUPPORTED_LANGUAGES so
   // a bogus display name never reaches the system prompt. PATCH /config enforces

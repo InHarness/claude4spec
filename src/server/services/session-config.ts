@@ -18,7 +18,7 @@ import { fieldPath, getPath } from '../settings/field-registry.js';
  *    the implicit base of the scope, but is not a locked field — from locking a thread.
  *  - `promptConfig` — the `new-thread` inputs of the system prompt (name, languages,
  *    writing style). A resumed thread keeps them: a changed writing style reaches the
- *    first turn of a NEW thread, and a running one keeps its `<project_writing_skill/>`
+ *    first turn of a NEW thread, and a running one keeps its `<binding_skill/>`
  *    block — WITHOUT refusing the resume.
  *
  * Both are optional on read: a snapshot written before 0.2.113 has neither, and falls

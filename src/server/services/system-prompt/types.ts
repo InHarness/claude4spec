@@ -3,6 +3,7 @@ import type { Root } from '../../../shared/types.js';
 import type { RootKind } from '../../../shared/root-kinds.js';
 import type { ProjectPluginHost } from '../../core/plugin-host/types.js';
 import type { PatchDetail } from '../patch.js';
+import type { BindingSkill } from '../skill-registry.js';
 
 /*
  * M48 — System Prompt Composition: the shapes the composer and the contributing
@@ -179,9 +180,13 @@ export interface SystemPromptInput {
    */
   runnerHostCount?: number;
   /**
-   * M37 (0.2.19): the active writing style, or `null`. Zero or one — NOT a list.
-   * This is the sole source of the prompt's `<project_writing_skill>` block, and there is
-   * therefore at most one such block in every one of the four context types.
+   * M37 (2.1.121, `m37attach`): the turn's binding skill, or `null`. Zero or one —
+   * NOT a list. Its source is chosen by the row's `Wiążący skill` column (the
+   * project's writing style, a host skill, or `—`); the resolver answers it as
+   * `bindingSkill`. This is the sole source of the prompt's `<binding_skill>`
+   * block, so there is at most one such block in every value of the registry.
+   * Before 2.1.121 the field was `writingStyleSkill` and fed
+   * `<project_writing_skill>`, which carried the writing style only.
    *
    * It replaces `forcedSkills: {slug,title}[]`, which was a list because forcing
    * was modelled as a property of a SKILL (`injection: 'forced'`) rather than of
@@ -189,7 +194,7 @@ export interface SystemPromptInput {
    * the plugin fan-out — rides `availableSkills` alone, and the model opens it via
    * `load_skill_file(<slug>)` if the description warrants it.
    */
-  writingStyleSkill?: { slug: string; title: string } | null;
+  bindingSkill?: BindingSkill | null;
   /**
    * 0.2.36: the skill LISTING — `{ slug, description }` per attached skill, from
    * `SkillResolver.resolveForContext`. Rendered as `<available_skills>`, which is
@@ -254,7 +259,7 @@ export interface SystemPromptInput {
  * more often its content changes, the further down it goes.
  *
  *   A — the frame.     Who you are, and which of the four interactions this is.
- *   B — this project.  What exists here: entity types, skills, the writing style.
+ *   B — this project.  What exists here: entity types, skills, the turn's binding skill.
  *   C — access.        What you can call, and where you may reach.
  *   D — conventions.   How to write, including whatever the active types add.
  *   E — current state. This page, these annotations, this plan, this turn's mode.
@@ -275,7 +280,7 @@ export interface PromptContext extends SystemPromptInput {
   currentPageRootId: string;
   planMode: boolean;
   currentPlan: Plan | null;
-  writingStyleSkill: { slug: string; title: string } | null;
+  bindingSkill: BindingSkill | null;
   brief: Brief | null;
   patch: PatchDetail | null;
 }

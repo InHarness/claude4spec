@@ -29,7 +29,7 @@ export function composeSystemPrompt(
     currentPageRootId: input.currentPageRootId ?? input.roots.find((r) => r.builtin)?.id ?? '',
     planMode: input.planMode ?? false,
     currentPlan: input.currentPlan ?? null,
-    writingStyleSkill: input.writingStyleSkill ?? null,
+    bindingSkill: input.bindingSkill ?? null,
     brief: input.brief ?? null,
     patch: input.patch ?? null,
   };

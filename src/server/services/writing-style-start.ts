@@ -22,7 +22,7 @@
  * attachment is unreachable (`provider-unreachable`, reported by the M52
  * `project-exposed` source) starts with a warning, and the style is treated as
  * absent — the resolver skips a slug the registry does not resolve, so no turn
- * gets a `<project_writing_skill/>` block until the provider resolves again.
+ * gets a `<binding_skill/>` block until the provider resolves again.
  */
 
 import type { SkillRegistry, SkillUnresolvedReason } from './skill-registry.js';

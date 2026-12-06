@@ -42,9 +42,11 @@ export const BRIEF_COMPOSITION: readonly CompositionEntry[] = [
   { block: 'tooling' },
   { block: 'brief_tools_usage' },
   { block: 'conversational_language' },
-  // Before the style block, for the same reason as in the default composition.
+  // Before the binding block, for the same reason as in the default composition.
   { block: 'available_skills' },
-  { block: 'project_writing_skill' },
+  // 2.1.121: the same block and position as in the default composition; the row
+  // names the source, so the recipe holds only the position.
+  { block: 'binding_skill' },
   { block: 'brief_scope' },
   { block: 'current_brief' },
   // No `<current_page>` here, so no annotation can borrow its root.

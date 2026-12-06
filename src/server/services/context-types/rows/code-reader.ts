@@ -60,5 +60,7 @@ export const CODE_READER_ROW: ContextTypeRow = {
   // `Kompozycja: własna` — the M48 `y6n9tgta` recipe; what it leaves out and why
   // is M62 `w0mos7e2` (see `compositions/code-reader.ts`).
   promptComposition: { own: CODE_READER_COMPOSITION },
+  // `Wiążący skill: —` (2.1.121, M62 `m62ctxreg`).
+  bindingSkill: { kind: 'none', reason: 'a code project has no writing style, and reading code has no genre methodology' },
   threadArtifact: null,
 };

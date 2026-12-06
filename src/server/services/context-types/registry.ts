@@ -207,6 +207,30 @@ export function assertPlanModeAvailable(contextType: string, planMode: boolean |
 
 export const CONTEXT_TYPE_REGISTRY_INVALID = 'CONTEXT_TYPE_REGISTRY_INVALID';
 
+/**
+ * 2.1.121 (L15 `6jkqb2h4`) — what is wrong with a row's `Wiążący skill`, or null.
+ * The declaration is mandatory: a row without it, with an unknown source, a host
+ * skill without a slug or `—` without a reason does not pass.
+ */
+export function bindingSkillProblem(row: ContextTypeRow): string | null {
+  const decl = (row as { bindingSkill?: unknown }).bindingSkill as { kind?: unknown; slug?: unknown; reason?: unknown } | undefined;
+  if (!decl || typeof decl !== 'object') return 'declares no binding skill (column `Wiążący skill` is mandatory)';
+  switch (decl.kind) {
+    case 'writing-style':
+      return null;
+    case 'host-skill':
+      return typeof decl.slug === 'string' && decl.slug.trim() !== ''
+        ? null
+        : 'declares a host binding skill without a slug';
+    case 'none':
+      return typeof decl.reason === 'string' && decl.reason.trim() !== ''
+        ? null
+        : 'declares no binding skill (`—`) without a reason';
+    default:
+      return `declares an unknown binding-skill source "${String(decl.kind)}"`;
+  }
+}
+
 export class ContextTypeRegistryError extends Error {
   readonly code = CONTEXT_TYPE_REGISTRY_INVALID;
   constructor(
@@ -226,7 +250,9 @@ export class ContextTypeRegistryError extends Error {
  * profile gate narrows them at run time); every `own` composition names an existing
  * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group —
  * its `Grupy wbudowane` is neither `wszystkie` nor a set naming `delegation`
- * (2.1.95). These are construction invariants, not acceptance criteria — a user
+ * (2.1.95); every row declares its `Wiążący skill` (2.1.121, L15 `6jkqb2h4`) —
+ * one of the three sources, a host skill with its slug, `—` with its reason.
+ * These are construction invariants, not acceptance criteria — a user
  * cannot trigger them — so a violation stops the host.
  */
 export function validateContextTypeRegistry(
@@ -273,6 +299,8 @@ export function validateContextTypeRegistry(
       }
       const posture = row.builtinGroups;
       const deniesDelegation = posture === 'all' || (Array.isArray(posture) && posture.includes('delegation'));
+      const bindingProblem = bindingSkillProblem(row);
+      if (bindingProblem) throw new ContextTypeRegistryError(type.slug, `value "${row.value}" ${bindingProblem}`);
       if (row.subagent !== null && deniesDelegation) {
         throw new ContextTypeRegistryError(
           type.slug,

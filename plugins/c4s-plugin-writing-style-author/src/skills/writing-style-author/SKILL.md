@@ -8,9 +8,9 @@ scope: contextual
 
 # Writing Style Author
 
-You are helping the user author a **new writing style** — a project-local skill selectable as `config.writingStyle`. The selected style is the only skill that gets a `<project_writing_skill>` block in a turn, in all four context types (chat/brief/patch/ask) — forcing is a property of that SLOT, not something a skill can ask for — and its `workflows/` sub-files are the sole home of **genre methodology**: how a brief gets written, how a patch gets implemented, for this project's conventions.
+You are helping the user author a **new writing style** — a project-local skill selectable as `config.writingStyle`. The selected style is the turn's binding skill — the one skill that gets a `<binding_skill>` block — in the context types whose binding skill is the project's writing style (chat/patch/ask). Forcing is a property of that SLOT, declared per context type by the host, not something a skill can ask for. Its `workflows/` sub-files are the home of **genre methodology** for those threads: how a change is placed and written in chat, how a patch gets implemented, for this project's conventions. A style carries **no brief methodology**: a `brief` thread's binding skill is not the writing style, so a `workflows/brief.md` would reach no one.
 
-That last point is the thing to get right. The host injects no methodology of its own and does not know your directory layout — it only ships `SKILL.md` as content plus every other file in the package. A style without `workflows/brief.md` leaves the brief agent with its identity and its posture but no method.
+That last point is the thing to get right. The host injects no methodology of its own for these genres and does not know your directory layout — it only ships `SKILL.md` as content plus every other file in the package. A style without `workflows/patch.md` leaves the patch agent with its identity and its posture but no method.
 
 You were not told to use this skill — open it only when the user is actually asking to create, define, or edit a writing style (as opposed to just asking a question about styles).
 
@@ -28,7 +28,7 @@ You were not told to use this skill — open it only when the user is actually a
 
 ### What you're producing
 
-A package `<slug>/` in the project's skills root (`.claude4spec/skills/<slug>/`) containing `SKILL.md` **and** a `workflows/` subdirectory. You never address it by a disk path: every file is one `update_skill_file` call with `slug: "<slug>"` and `file` relative to the package (`"SKILL.md"`, `"workflows/brief.md"`, …), and a new file is created with `expectedHash: ""`.
+A package `<slug>/` in the project's skills root (`.claude4spec/skills/<slug>/`) containing `SKILL.md` **and** a `workflows/` subdirectory. You never address it by a disk path: every file is one `update_skill_file` call with `slug: "<slug>"` and `file` relative to the package (`"SKILL.md"`, `"workflows/patch.md"`, …), and a new file is created with `expectedHash: ""`.
 
 `SKILL.md`, with YAML frontmatter:
 
@@ -46,7 +46,7 @@ scope: writing-style
 
 **Required frontmatter fields** (`update_skill_file` refuses a `SKILL.md` without a non-empty `description`; any other missing/malformed field is written, but the registry skips the package, which silently drops the style from selection): `title` (non-empty string), `description` (non-empty string), `version` (always `1` — it declares compatibility with the host application, not the style's own revision; never bump it when you edit a style), `language` (`"en"` or `"pl"`, must match the actual language of the body). Get these right or the style won't appear at all — there's no error surfaced to the user beyond a server-log warning. Unknown keys are ignored, so a stray field is harmless; note that `injection` used to be one of these and no longer means anything — don't write it, and don't be alarmed by it in an older style.
 
-Below the frontmatter, write the **body**: the style's actual conventions — tone, structure, terminology, what to prioritize, formatting rules — whatever the user described. This becomes the body of the turn's `<project_writing_skill>` block. The prompt does not claim it is a specification of anything — it renders the style's own `description` and says the style governs how the agent writes. What binds is what you write here.
+Below the frontmatter, write the **body**: the style's actual conventions — tone, structure, terminology, what to prioritize, formatting rules — whatever the user described. This is what the agent opens when the turn's `<binding_skill>` block names the style. The prompt does not claim it is a specification of anything — it renders the style's own `description` and says the style governs how the agent writes. What binds is what you write here.
 
 **Slug derivation:** `slug = slugify(title)` — lowercase, transliterate diacritics (ł→l, ó→o, ż/ź→z, ę→e, ą→a, ś→s, ć→c, ń→n via NFD decomposition), replace any run of non-`[a-z0-9]` characters with a single `-`, trim leading/trailing `-`. E.g. `"Terse Engineering"` → `terse-engineering`; `"Krótki i rzeczowy"` → `krotki-i-rzeczowy`. Use this exact algorithm — it must match what the server's own `slugify` (`src/shared/slug.ts`) produces, since that's what other code paths (tag creation) rely on for idempotency.
 
@@ -54,9 +54,10 @@ Below the frontmatter, write the **body**: the style's actual conventions — to
 
 Always create it, even if you only fill one file. Each file answers "how does THIS project produce this genre":
 
-- `workflows/brief.md` — read by the agent in a brief thread. Cover: how to recognise which branch of work this is by the **shape of the window** (`to_release === null` → a brief against the current state, and the workflow does not call `release_diff` at all; both ends non-null → a brief from a release diff; `from_release === null` → a brief from the very beginning; an empty body vs a filled one), the step sequence for generating the narrative, how to partition a heavy `release_diff` across `diff-explore` subagents, and the narrative structure — including which RawDelta entries are spec-format convention and should be dropped.
 - `workflows/patch.md` — read by the agent in a patch thread. Cover: the sequence for implementing a filed deviation, the verification discipline, when to delegate to `spec-explore`, and how to report what was deliberately not implemented.
 - anything else (`bootstrap.md`, `read.md`, `plan.md`, `apply.md`, …) — free-form, for work in `chat`.
+
+Do not write a `workflows/brief.md`: briefs are not this style's genre (see above). If the user asks for brief methodology, say that a brief thread does not take its method from the writing style.
 
 Every file in the package except `SKILL.md` reaches the agent, whatever you name the directory — so `templates/`, `examples/` or `reference/` are all picked up as well. Keep them text: a binary file is skipped with a warning.
 
@@ -82,7 +83,7 @@ Every file in the package except `SKILL.md` reaches the agent, whatever you name
    forbids a class of content must state its scope: name what the prohibition does not cover.
    ```
 
-7. Write the `workflows/` files, one `update_skill_file` call each (`file: "workflows/brief.md"`, …, `expectedHash: ""`). If the user has said nothing about brief or patch methodology, ask — or write a minimal `workflows/brief.md` and say plainly that it's a starting point, rather than leaving the directory empty and the genre without a method.
+7. Write the `workflows/` files, one `update_skill_file` call each (`file: "workflows/patch.md"`, …, `expectedHash: ""`). If the user has said nothing about patch or chat methodology, ask — or write a minimal `workflows/patch.md` and say plainly that it's a starting point, rather than leaving the directory empty and the genre without a method.
 
 8. Tell the user the style is selectable from the very next query — no restart needed (the registry re-reads the project's skills root on demand). They can confirm it in Settings → Project → Writing style, where it is badged as a project skill, or via `GET /api/writing-styles`.
 

@@ -596,7 +596,7 @@ describe('skill-tools — load_skill_file', () => {
       language: 'en',
       content: '# Layered Specification Meta-Prompt\nthe conventions',
       files: {
-        'workflows/brief.md': '# brief workflow\nhow a brief gets written here',
+        'workflows/patch.md': '# patch workflow\nhow a patch gets applied here',
         'templates/module.md': '# module template\nthe shape of a module page',
       },
     });
@@ -612,11 +612,11 @@ describe('skill-tools — load_skill_file', () => {
       const manifest = await call({ slug: 'layered-vertical-slices' });
       expect(manifest.body.files.map((f: { path: string }) => f.path)).toEqual([
         'templates/module.md',
-        'workflows/brief.md',
+        'workflows/patch.md',
       ]);
 
       for (const [file, marker] of [
-        ['workflows/brief.md', 'how a brief gets written here'],
+        ['workflows/patch.md', 'how a patch gets applied here'],
         ['templates/module.md', 'the shape of a module page'],
       ] as const) {
         const { isError, body } = await call({ slug: 'layered-vertical-slices', file });

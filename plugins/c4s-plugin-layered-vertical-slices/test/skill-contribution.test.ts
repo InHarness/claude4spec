@@ -49,14 +49,11 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
     // the style's own prose cross-references, so the map's shape is part of the
     // contribution rather than an implementation detail of it.
     expect(Object.keys(style.files ?? {}).sort()).toEqual([
-      'templates/brief-workflow.md',
       'templates/index.md',
       'templates/layer.md',
       'templates/module.md',
       'workflows/apply.md',
       'workflows/bootstrap.md',
-      'workflows/brief-workflow.md',
-      'workflows/brief.md',
       'workflows/patch.md',
       'workflows/plan.md',
       'workflows/read.md',
@@ -133,11 +130,10 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
     ).toEqual(['- **Dom 2 — T.** s.']);
   });
 
-  it('delivers the reading protocols with the workflows that locate a change, and only the pattern to the brief', () => {
+  it('delivers the reading protocols with the workflows that locate a change', () => {
     const read = style.files?.['workflows/read.md'] ?? '';
     const plan = style.files?.['workflows/plan.md'] ?? '';
     const patch = style.files?.['workflows/patch.md'] ?? '';
-    const brief = style.files?.['workflows/brief.md'] ?? '';
     // A patch thread locates its change alone, with no scout of its own route:
     // it carries both protocols.
     expect(patch).toContain('## Cross-cutting reading protocol 1');
@@ -151,9 +147,6 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
     expect(read).not.toContain('## Cross-cutting reading protocol');
     expect(read).toContain('layered-spec-scout');
     expect(read).toContain('layered-slice-reader');
-    // The brief thread has no `search_pages`: it gets the one line it can use.
-    expect(brief).not.toContain('## Cross-cutting reading protocol');
-    expect(brief).toContain('[Mm]odules/');
     expect(style.content).not.toContain('## Cross-cutting reading protocol');
     expect(style.files?.['workflows/apply.md']).not.toContain('## Cross-cutting reading protocol');
   });
@@ -285,73 +278,25 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
   });
 
   /**
-   * TWO BRIEF GENRES, ONE ROUTE EACH.
+   * 2.1.121 (`x4imgq6m`) — THE STYLE CARRIES NO BRIEF METHODOLOGY.
    *
-   * The delta brief stays the default; the workflow brief is reached when the
-   * user asks for it, or when `brief.md` offers it for a map too large for one
-   * pass. What can break: a route that no longer names the file, an offer that
-   * no longer points at it, or a workflow that no longer points at its template
-   * and at the skill that runs the plan.
+   * A brief thread's binding skill is declared by the context-type registry and
+   * is not the project's writing style, so neither brief genre travels here: no
+   * route for the `brief` thread, no brief workflow, no brief template, and no
+   * part that only those files delivered.
    */
-  it('routes a workflow brief to its own workflow, which hands the plan to the implementer skill', () => {
-    const brief = style.files?.['workflows/brief.md'] ?? '';
-    const workflow = style.files?.['workflows/brief-workflow.md'] ?? '';
-    expect(style.content).toContain('`workflows/brief-workflow.md` when the user asks for a workflow brief');
-    expect(brief).toContain('load `workflows/brief-workflow.md`');
-    expect(brief).toContain('`c4s-workflow-implementer` skill');
-    expect(workflow).toContain('`templates/brief-workflow.md`');
-    expect(workflow).toContain('`c4s-workflow-implementer`');
-    // The loop is the skill's: no handbook travels with the style any more.
-    expect(Object.keys(style.files ?? {}).filter((k) => k.startsWith('handbook/'))).toEqual([]);
-    // Both genres classify the same map with the same table, delivered from one part.
-    expect(includeUsage['parts/brief-substance.md']).toBe(2);
-    for (const doc of [brief, workflow]) expect(doc).toContain('## A. Spec-format vs feature substance');
-  });
-
-  /**
-   * The unit format is the brief → skill contract: the skill's set-up lifts it
-   * into its state once, by these labels. A template that drops one ships a
-   * plan the skill cannot read.
-   */
-  it('gives the workflow-brief template the plan sections and the fixed unit format', () => {
-    const template = style.files?.['templates/brief-workflow.md'] ?? '';
-    for (const heading of ['## Release', '## Conventions', '## Units', '## Order', '## How to run']) {
-      expect({ heading, present: template.includes(heading) }).toEqual({ heading, present: true });
+  it('[ac:ac-load-skill-file-layered-vertical-slic-20] ships no brief workflow, no brief template and no brief route', () => {
+    const keys = Object.keys(style.files ?? {});
+    for (const file of ['workflows/brief.md', 'workflows/brief-workflow.md', 'templates/brief-workflow.md']) {
+      expect({ file, present: keys.includes(file) }).toEqual({ file, present: false });
     }
-    for (const label of ['- Goal:', '- Depends on:', '- Read:']) {
-      expect({ label, present: template.includes(label) }).toEqual({ label, present: true });
-    }
-    // The recipe names what to read; the skill builds the commands. The window
-    // and the identity stand once in ## Release, never per unit.
-    const units = template.slice(template.indexOf('## Units'), template.indexOf('## Order'));
-    expect(units).not.toContain('c4s release-diff');
-    for (const line of ['  - page `<key>` — change:', '  - <entity-type>:', '    - not yet:']) {
-      expect({ line, present: units.includes(line) }).toEqual({ line, present: true });
-    }
-    expect(units).toContain('completes:');
-    // The skill asks the project for its entity types; the brief names no role alias.
-    expect(units).not.toContain('criteria:');
-  });
-
-  /**
-   * The plan is pinned to the brief's window. Every CLI reader of pages and
-   * entities reads the live state, which by implementation time has usually
-   * moved past the window's `to` end; `release-diff` is the only read at a
-   * release. A live reader in a recipe would point the loop at a
-   * specification the brief never described.
-   */
-  it('reads the specification only through release-diff, pinned to the window', () => {
-    const live = /\bc4s (?:get-sections|get-entities|list-entities|get-page-outline|get-page|list-pages|search-pages|search-entities)\b|`(?:get-sections|get-entities|list-entities|get-page-outline)`/;
-    const genre = Object.entries(style.files ?? {}).filter(
-      ([k]) => k === 'workflows/brief-workflow.md' || k === 'templates/brief-workflow.md',
-    );
-    expect(genre.length).toBe(2);
-    for (const [file, text] of genre) {
-      expect({ file, live: live.exec(text)?.[0] ?? null }).toEqual({ file, live: null });
-    }
-    expect(style.files?.['templates/brief-workflow.md']).toContain('c4s release-diff --from initial --to <to>');
-    // The window is the pin: the workflow no longer refuses a specification that moved on.
-    expect(style.files?.['workflows/brief-workflow.md']).not.toMatch(/toIdOrName: "current"/);
+    expect(style.content).not.toContain('`type="brief"`');
+    expect(style.content).not.toMatch(/workflows\/brief/);
+    expect(style.description).not.toMatch(/\bbrief\b/);
+    expect(Object.keys(includeUsage)).not.toContain('parts/brief-substance.md');
+    expect(Object.keys(includeUsage)).not.toContain('module-path-pattern');
+    // The loop is the host's: no handbook travels with the style either.
+    expect(keys.filter((k) => k.startsWith('handbook/'))).toEqual([]);
   });
 
   /**
@@ -366,8 +311,8 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
 
   /**
    * 2.1.15 (M15 `n0fj7m42`) — the reference style's package and its route table.
-   * Chat work on an existing spec is split into read → plan → apply; a brief thread
-   * additionally offers the workflow-brief variant; the one daily workflow is gone.
+   * Chat work on an existing spec is split into read → plan → apply; the one daily
+   * workflow is gone. Since 2.1.121 the style routes no brief thread at all.
    * The routing is the style's own (`SKILL.md`), so the shipped core is the observable.
    */
   describe('[section:n0fj7m42] the reference style branches into read, plan and apply', () => {
@@ -382,25 +327,21 @@ describe('c4s-plugin-layered-vertical-slices — the writing style it contribute
       return line!;
     };
 
-    it('[section:n0fj7m42] carries bootstrap, read, plan, apply, brief, brief-workflow and patch under workflows/', () => {
+    it('[section:n0fj7m42] carries bootstrap, read, plan, apply and patch under workflows/', () => {
       const workflows = Object.keys(style.files ?? {})
         .filter((k) => k.startsWith('workflows/'))
         .sort();
       expect(workflows).toEqual([
         'workflows/apply.md',
         'workflows/bootstrap.md',
-        'workflows/brief-workflow.md',
-        'workflows/brief.md',
         'workflows/patch.md',
         'workflows/plan.md',
         'workflows/read.md',
       ]);
     });
 
-    it('[section:n0fj7m42] SKILL.md routes a brief thread to brief.md, and to brief-workflow.md when the user asks for a workflow brief', () => {
-      const brief = row('`type="brief"`');
-      expect(brief).toContain('`workflows/brief-workflow.md` when the user asks for a workflow brief');
-      expect(brief).toContain('otherwise `workflows/brief.md`');
+    it('[section:x4imgq6m] SKILL.md has no route for a brief thread', () => {
+      expect(route.split('\n').some((l) => l.startsWith('| `type="brief"` |'))).toBe(false);
     });
 
     it('[section:n0fj7m42] SKILL.md routes a patch thread to patch.md and a chat without <index> to bootstrap.md', () => {

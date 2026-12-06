@@ -22,5 +22,8 @@ export const PATCH_ROW: ContextTypeRow = {
   backgroundTasks: 'allowed',
   interactionRules: INTERACTION_RULES.patch,
   promptComposition: 'default',
+  // `Wiążący skill: styl pisania projektu` (2.1.121, M23 `jbcb06l2`) — the patch
+  // methodology is carried by the style's subfile (M15 `0iigej8b`).
+  bindingSkill: { kind: 'writing-style' },
   threadArtifact: 'patch_path',
 };

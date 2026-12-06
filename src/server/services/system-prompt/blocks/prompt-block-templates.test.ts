@@ -71,12 +71,12 @@ const T = {
     "You are a specification writing assistant for project \"{projectName}\". The user is editing a specification that consists of markdown pages on disk. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.",
     "</claude4spec_identity>",
   ].join('\n'),
-  /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.82: only the "Do not call" placeholder's description changed (host tools: class other than `read`/`plan`/`peer` and effects other than `brak`; plugin tools: class other than `read`). */
+  /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.121: the plan conforms to the skill named in `<binding_skill/>` (before it, the writing style in `<project_writing_skill/>`); 2.1.82 changed the "Do not call" placeholder's description. */
   CLAUDE4SPEC_PLAN_MODE: [
     "<claude4spec_plan_mode>",
     "Plan Mode is ACTIVE. Investigate and propose — do not modify.",
     "",
-    "The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.",
+    "The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.",
     "",
     "The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:",
     "  - Denied: {grupy odmówione przez politykę trybu planowania}",

@@ -55,5 +55,8 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   backgroundTasks: 'disabled',
   interactionRules: INTERACTION_RULES.brief_implementation,
   promptComposition: { own: BRIEF_IMPLEMENTATION_COMPOSITION },
+  // `Wiążący skill: —` (2.1.121, M65 `pj3hrslu`) — the role's skill and mode file
+  // are pointed at by the step pin, not by the value (M65 `1zgve19j`).
+  bindingSkill: { kind: 'none', reason: 'the step pin, not the value, points the role at its skill and mode file' },
   threadArtifact: null,
 };

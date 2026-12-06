@@ -443,20 +443,21 @@ describe('a writing style of an attachment whose provider is unreachable (M01 7y
     expect(checkWritingStyleAtStart(reachable().registry, 'house-style')).toEqual({ ok: true });
   });
 
-  it('[ac:ac-config-writingstyle-na-styl-podpieteg-2] `config.writingStyle` on the style of an attached exposed project with an unreachable provider → the prompt of a new thread has no <project_writing_skill> block', () => {
+  it('[ac:ac-config-writingstyle-na-styl-podpieteg-2] `config.writingStyle` on the style of an attached exposed project with an unreachable provider → the prompt of a new thread has no <binding_skill> block', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const { writingStyle } = dangling().resolver.resolveForContext('chat', { writingStyle: 'house-style' });
-    expect(writingStyle).toBeNull();
-    expect(prompt({ writingStyleSkill: writingStyle })).not.toContain('<project_writing_skill');
+    const { bindingSkill } = dangling().resolver.resolveForContext('chat', { writingStyle: 'house-style' });
+    expect(bindingSkill).toBeNull();
+    expect(prompt({ bindingSkill })).not.toContain('<binding_skill');
   });
 
-  it('[ac:ac-gdy-config-writingstyle-wskazuje-styl-2] when `config.writingStyle` points at a style of an exposed project whose provider is unreachable, the first turn of a new thread carries no <project_writing_skill/> block; once the provider resolves it does', () => {
+  it('[ac:ac-gdy-config-writingstyle-wskazuje-styl-2] when `config.writingStyle` points at a style of an exposed project whose provider is unreachable, the first turn of a new thread carries no <binding_skill/> block; once the provider resolves it does', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const down = dangling().resolver.resolveForContext('chat', { writingStyle: 'house-style' });
-    expect(prompt({ writingStyleSkill: down.writingStyle, availableSkills: down.listing })).not.toContain('<project_writing_skill');
+    expect(down.bindingSkill).toBeNull();
+    expect(prompt({ bindingSkill: down.bindingSkill, availableSkills: down.listing })).not.toContain('<binding_skill');
     const up = reachable().resolver.resolveForContext('chat', { writingStyle: 'house-style' });
-    expect(up.writingStyle).toEqual({ slug: 'house-style', title: 'house-style' });
-    expect(prompt({ writingStyleSkill: up.writingStyle })).toContain('<project_writing_skill');
+    expect(up.bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
+    expect(prompt({ bindingSkill: up.bindingSkill })).toContain('<binding_skill slug="house-style"');
   });
 });
 

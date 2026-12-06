@@ -1181,8 +1181,8 @@ export async function runAgentTurn(
         : null;
 
     // 2.1.89 (L19 `Moduł wymaga`): a module the project's capability set does not
-    // mount contributes no block — M10 no `<current_plan>`, M15 no
-    // `<project_writing_skill>` (M05 `9nf8klq0`: the style slot is empty).
+    // mount contributes no block — M10 no `<current_plan>`, M15 no writing style
+    // as the turn's binding skill (M05 `9nf8klq0`: the style slot is empty).
     // Capabilities absent (rigs) = every module mounted.
     const turnMounts = (module: string) => !deps.capabilities || moduleMounted(deps.capabilities, module);
     let currentPlan: Plan | null = null;
@@ -1200,7 +1200,7 @@ export async function runAgentTurn(
      * unconditional fan-out of plugin contextual skills, the active writing style).
      *
      * 0.2.36: it returns METADATA. `listing` becomes the `<available_skills>` block
-     * and `writingStyle` the single `<project_writing_skill>` block — the two are separate
+     * and `bindingSkill` (2.1.121; before it, `writingStyle`) the single binding block — the two are separate
      * fields rather than one list to classify, so nothing here has to infer which
      * entry is binding from a `scope` marker. No skill CONTENT is loaded on this
      * path at all; the model fetches it through `skill-tools` if it wants it.
@@ -1221,7 +1221,10 @@ export async function runAgentTurn(
       ? parseSessionConfigSnapshot(deps.chatService.getInitialArchitectureConfig(thread.id))
       : null;
     const promptConfig = session?.promptConfig ?? captureThreadPromptConfig(cfg);
-    const { listing: availableSkills, writingStyle: writingStyleSkill } =
+    // 2.1.121 (M37 `m37attach`): the resolver answers the turn's `bindingSkill`,
+    // its source chosen by the row's `Wiążący skill` column; the skill it names is
+    // already left out of `availableSkills`. It reaches the prompt as `<binding_skill>`.
+    const { listing: availableSkills, bindingSkill } =
       deps.skillResolver.resolveForContext(thread.contextType, { writingStyle: turnMounts('M15') ? promptConfig.writingStyle : null });
 
     // 0.1.90 (M05): agent FS path scope, read per-turn (hot-reload, same as
@@ -1386,7 +1389,7 @@ export async function runAgentTurn(
       // 2.1.70 (M55): `<remote_execution>` needs ≥ 1 runner-host record AND `run-tools`
       // mounted; the records are counted only when the server is in this turn's mount.
       runnerHostCount: mcpInventory.some((s) => s.name === RUN_TOOLS_SERVER) ? (deps.runnerHosts?.().length ?? 0) : 0,
-      writingStyleSkill,
+      bindingSkill,
       // 0.2.36: the prompt is now the ONLY carrier of the fact that skills exist —
       // `adapter.execute` is handed no `skills` field below.
       availableSkills,

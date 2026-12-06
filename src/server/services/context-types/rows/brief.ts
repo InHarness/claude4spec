@@ -28,5 +28,12 @@ export const BRIEF_ROW: ContextTypeRow = {
   backgroundTasks: 'allowed',
   interactionRules: INTERACTION_RULES.brief,
   promptComposition: { own: BRIEF_COMPOSITION },
+  // `Wiążący skill` (2.1.121): `—` for now — the brief methodology leaves the
+  // writing style, and the host skill `brief-authoring` that carries it arrives
+  // with the unit that moves the brief into the code project.
+  bindingSkill: {
+    kind: 'none',
+    reason: 'the brief methodology no longer lives in the writing style; the host skill that carries it is not registered yet',
+  },
   threadArtifact: 'brief_path',
 };

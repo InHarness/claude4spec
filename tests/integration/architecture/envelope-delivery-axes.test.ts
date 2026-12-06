@@ -371,7 +371,7 @@ describe('the coupling-class envelope — a style that mandates its own type', (
     expect(resolved.metadata.source).toBe('plugin');
     expect(resolved.metadata.path).toBe('');
     expect(resolved.content.length).toBeGreaterThan(0);
-    for (const file of ['workflows/brief.md', 'templates/module.md']) {
+    for (const file of ['workflows/patch.md', 'templates/module.md']) {
       expect(resolved.files[file]?.isText, file).toBe(true);
       expect(resolved.files[file]!.content.length, file).toBeGreaterThan(0);
     }

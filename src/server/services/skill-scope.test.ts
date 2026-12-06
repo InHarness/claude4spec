@@ -11,6 +11,7 @@ import { buildSystemPrompt, contextTypesFor, type SystemPromptInput } from './ch
 import { resolvePluginSubagents } from './plugin-subagents.js';
 import { ProjectRootedSkillSource } from './project-rooted-skills.js';
 import { SkillRegistry, SkillResolver, type SkillRoot } from './skill-registry.js';
+import { CONTEXT_TYPE_REGISTRY } from './context-types/registry.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import type { PluginManifest, PluginSkillContribution } from '../../shared/plugin-host/manifest.js';
 
@@ -55,15 +56,15 @@ function availableSkills(prompt: string): string {
   return /<available_skills>[\s\S]*?<\/available_skills>/.exec(prompt)?.[0] ?? '';
 }
 
-/** The rendered `<project_writing_skill …>` blocks (opening tags with attributes). */
+/** The rendered `<binding_skill …>` blocks (opening tags with attributes); 2.1.121 replaced `<project_writing_skill>`. */
 function writingSkillBlocks(prompt: string): string[] {
-  return prompt.match(/<project_writing_skill slug="[^"]*"/g) ?? [];
+  return prompt.match(/<binding_skill slug="[^"]*"/g) ?? [];
 }
 
 /** A turn's prompt in `contextType`, fed by the resolver the way the turn feeds it. */
 function turnPrompt(resolver: SkillResolver, cwd: string, contextType: ChatContextType): string {
-  const { listing, writingStyle } = resolver.resolveForContext(contextType);
-  return build(cwd, { contextType, availableSkills: listing, writingStyleSkill: writingStyle });
+  const { listing, bindingSkill } = resolver.resolveForContext(contextType);
+  return build(cwd, { contextType, availableSkills: listing, bindingSkill });
 }
 
 function contextual(slug: string, over: Partial<PluginSkillContribution> = {}): PluginSkillContribution {
@@ -253,34 +254,40 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
   });
 
   describe('the forced writing-style slot', () => {
-    it('[ac:ac-aktywny-writing-style-config-writingsty] the active writing style is attached as a <project_writing_skill/> block in every value of the registry', () => {
+    it('[ac:ac-aktywny-writing-style-config-writingsty] the active writing style is attached as the binding block in every value of the registry whose `Wiążący skill` names the writing style', () => {
       writeConfig('house-style');
       const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
           const prompt = turnPrompt(resolver, tmp, contextType);
-          expect(writingSkillBlocks(prompt), `${name}/${contextType}`).toEqual(['<project_writing_skill slug="house-style"']);
+          const bindsStyle = CONTEXT_TYPE_REGISTRY[contextType].bindingSkill.kind === 'writing-style';
+          expect(resolver.resolveForContext(contextType).bindingSkill, `${name}/${contextType}`).toEqual(
+            bindsStyle ? { slug: 'house-style', title: expect.any(String), source: 'writing-style' } : null,
+          );
+          expect(writingSkillBlocks(prompt), `${name}/${contextType}`).toEqual(
+            bindsStyle ? ['<binding_skill slug="house-style"'] : [],
+          );
           // Outside the listing.
           expect(availableSkills(prompt), `${name}/${contextType}`).not.toContain('house-style');
         }
       }
     });
 
-    it('[ac:ac-przy-config-writingstyle-null-blok-pr] with config.writingStyle === null no <project_writing_skill/> block is attached in any value of the registry', () => {
+    it('[ac:ac-przy-config-writingstyle-null-blok-pr] with config.writingStyle === null no <binding_skill/> block naming a writing style is attached in any value of the registry', () => {
       writeConfig(null);
       const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
       fanned(registry, [{ skill: contextual('mockups'), declaredContextTypes: ['chat', 'brief', 'patch', 'ask'] }]);
       for (const { name, values } of REGISTRIES) {
         const resolver = new SkillResolver(registry, tmp, values);
         for (const contextType of resolver.contextTypes) {
-          expect(resolver.resolveForContext(contextType).writingStyle).toBeNull();
+          expect(resolver.resolveForContext(contextType).bindingSkill).toBeNull();
           expect(writingSkillBlocks(turnPrompt(resolver, tmp, contextType)), `${name}/${contextType}`).toEqual([]);
         }
       }
     });
 
-    it('[ac:ac-system-prompt-zawiera-co-najwyzej-jed] the system prompt carries at most one <project_writing_skill> block in every value of the registry', () => {
+    it('[ac:ac-system-prompt-zawiera-co-najwyzej-jed] the system prompt carries at most one <binding_skill> block in every value of the registry', () => {
       // Two selectable styles in the registry (a user root one and a plugin one); one is active.
       writeConfig('house-style');
       const registry = SkillRegistry.load([userRoot], { rescanTtlMs: 0 });
@@ -299,7 +306,9 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
           for (const contextType of resolver.contextTypes) {
             const blocks = writingSkillBlocks(turnPrompt(resolver, tmp, contextType));
             expect(blocks.length, `${name}/${contextType}/${style}`).toBeLessThanOrEqual(1);
-            expect(blocks.length).toBe(style === null ? 0 : 1);
+            // 2.1.121: only a value whose `Wiążący skill` names the style binds to it.
+            const bindsStyle = CONTEXT_TYPE_REGISTRY[contextType].bindingSkill.kind === 'writing-style';
+            expect(blocks.length).toBe(style === null || !bindsStyle ? 0 : 1);
           }
         }
       }
@@ -358,16 +367,16 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
       expect(outside).toBeGreaterThan(0);
     });
 
-    it('[ac:ac-skill-ui-view-mockup-generator-nigdy] the ui-view-mockup-generator skill never gets a <project_writing_skill/> block', () => {
+    it('[ac:ac-skill-ui-view-mockup-generator-nigdy] the ui-view-mockup-generator skill never gets a <binding_skill/> block', () => {
       const registry = withEnvelopes();
       for (const style of [null, 'house-style', 'ui-view-mockup-generator']) {
         writeConfig(style);
         for (const { name, values } of REGISTRIES) {
           const resolver = new SkillResolver(registry, tmp, values);
           for (const contextType of resolver.contextTypes) {
-            expect(resolver.resolveForContext(contextType).writingStyle?.slug).not.toBe('ui-view-mockup-generator');
+            expect(resolver.resolveForContext(contextType).bindingSkill?.slug).not.toBe('ui-view-mockup-generator');
             expect(turnPrompt(resolver, tmp, contextType), `${name}/${contextType}/${style}`).not.toContain(
-              '<project_writing_skill slug="ui-view-mockup-generator"',
+              '<binding_skill slug="ui-view-mockup-generator"',
             );
           }
         }

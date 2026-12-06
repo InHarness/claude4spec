@@ -1,6 +1,9 @@
 import { attrs, selfClose } from '../glue.js';
 import type { PromptBlock, PromptContext } from '../types.js';
 import { M52_AVAILABLE_SKILLS_LINES } from './m52-spec-skills.js';
+import { M15_BINDING_SKILL_SCOPE } from './m15-writing-style.js';
+import { M21_BINDING_SKILL_SCOPE } from './m21-brief.js';
+import type { BindingSkill } from '../../skill-registry.js';
 
 /* M37 — Internal Skills Registry: the skill listing and its only channel. */
 
@@ -77,7 +80,7 @@ function buildAvailableSkills(ctx: PromptContext, onlySlugs?: readonly string[])
   }
   lines.push(
     `  Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.`,
-    `  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("${entries[0]?.slug ?? 'some-skill'}", "workflows/brief.md").`,
+    `  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("${entries[0]?.slug ?? 'some-skill'}", "workflows/patch.md").`,
     `  Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.`,
     `</available_skills>`,
   );
@@ -103,6 +106,53 @@ export interface AvailableSkillsLineContribution {
  */
 export const AVAILABLE_SKILLS_LINES: readonly AvailableSkillsLineContribution[] = [M52_AVAILABLE_SKILLS_LINES];
 
+/**
+ * The scope sentence of `<binding_skill>` — what the binding skill binds. It is
+ * the SOURCE module's contribution, not M37's (M37 `hobladq2`, `km3u513k`): the
+ * writing style's comes from M15, the brief methodology's from M21. `matches`
+ * picks the contribution for the turn's binding skill (its `source`, and for a
+ * host skill its slug); `lines` are the sentence, unindented.
+ */
+export interface BindingSkillScopeContribution {
+  /** The contributing module, e.g. `M15`. */
+  module: string;
+  matches(skill: BindingSkill): boolean;
+  lines: readonly string[];
+}
+
+/**
+ * 2.1.121 (M37 `hobladq2`, template `szablon-binding-skill`) — the frame of
+ * `<binding_skill>`, M37's own contribution: one block for every source. It names
+ * the skill by slug and title, orders it opened with `load_skill_file` before
+ * the thread's first tool call and treated as authoritative, and has a conflict
+ * surfaced rather than settled quietly. The only part that differs by source is
+ * the scope sentence, taken from the first matching contribution of `scopes`.
+ * The block name does not say where the skill comes from: the source is a value
+ * of the row's column, not a kind of block.
+ *
+ * It points at the skill and does not summarise it, and it renders no
+ * `description` — a description serves the decision "open it or not", and here
+ * there is no decision left.
+ */
+export function buildBindingSkill(skill: BindingSkill, scopes: readonly BindingSkillScopeContribution[]): string {
+  const scope = scopes.find((s) => s.matches(skill));
+  return [
+    `<binding_skill ${attrs({ slug: skill.slug, title: skill.title })}>`,
+    ...(scope && scope.lines.length > 0 ? [...scope.lines, ``] : []),
+    `You do not know its content yet, and this block does not summarise it.`,
+    `  1. Before your first tool call in this thread, call load_skill_file("${skill.slug}") and read it.`,
+    `  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.`,
+    `</binding_skill>`,
+  ].join('\n');
+}
+
+/**
+ * The scope sentences of `<binding_skill>`, one per source module (2.1.121):
+ * M15 for the project's writing style, M21 for the host's brief methodology.
+ * Their wording and their conditions are the source module's.
+ */
+export const BINDING_SKILL_SCOPES: readonly BindingSkillScopeContribution[] = [M15_BINDING_SKILL_SCOPE, M21_BINDING_SKILL_SCOPE];
+
 export const M37_PROMPT_BLOCKS: readonly PromptBlock[] = [
   {
     name: 'available_skills',
@@ -111,5 +161,14 @@ export const M37_PROMPT_BLOCKS: readonly PromptBlock[] = [
         c,
         Array.isArray(options?.onlySlugs) ? (options.onlySlugs as unknown[]).filter((s): s is string => typeof s === 'string') : undefined,
       ),
+  },
+  /**
+   * 2.1.121 — the turn's binding skill, zero or one; it replaces
+   * `<project_writing_skill>`. Emitted only when the resolver answered a
+   * `bindingSkill` for the turn (the row's `Wiążący skill` source resolved).
+   */
+  {
+    name: 'binding_skill',
+    render: (c) => (c.bindingSkill ? buildBindingSkill(c.bindingSkill, BINDING_SKILL_SCOPES) : null),
   },
 ];

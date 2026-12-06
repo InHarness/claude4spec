@@ -324,7 +324,8 @@ describe('code-snippet — envelope and system prompt', () => {
    *
    * The prompt carries two slots that could look like rivals for one decision:
    * `<entity type=…>`, carrying a type's `narrativeBlock`, and
-   * `<project_writing_skill>`, carrying the active writing style. The contract
+   * `<binding_skill>` (2.1.121; before it `<project_writing_skill>`), carrying the
+   * active writing style in a value whose row binds to it. The contract
    * settles it by OWNERSHIP, not by position: the type owns *when* content stops
    * being prose or a fence and becomes an entity of that type; the style owns
    * *where* the result lands in the spec's structure and how it is embedded.
@@ -344,7 +345,7 @@ describe('code-snippet — envelope and system prompt', () => {
       roots: [] as Root[],
       currentPagePath: null,
       currentPageBody: null,
-      writingStyleSkill,
+      bindingSkill: writingStyleSkill ? { ...writingStyleSkill, source: 'writing-style' } : null,
     });
 
   const entityRow = (prompt: string) =>
@@ -387,7 +388,7 @@ describe('code-snippet — envelope and system prompt', () => {
     const t = await app();
     try {
       const prompt = promptWith(t, { slug: 'house-style', title: 'House Style' });
-      const style = /<project_writing_skill [\s\S]*?<\/project_writing_skill>/.exec(prompt)?.[0] ?? '';
+      const style = /<binding_skill [\s\S]*?<\/binding_skill>/.exec(prompt)?.[0] ?? '';
       expect(style).not.toBe('');
 
       // The style block carries no copy of any type's threshold — it renders the

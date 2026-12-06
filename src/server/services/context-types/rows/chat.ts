@@ -25,5 +25,7 @@ export const CHAT_ROW: ContextTypeRow = {
   backgroundTasks: 'allowed',
   interactionRules: INTERACTION_RULES.chat,
   promptComposition: 'default',
+  // `Wiążący skill: styl pisania projektu` (2.1.121, M05 `iatop5pj`).
+  bindingSkill: { kind: 'writing-style' },
   threadArtifact: 'plan_path',
 };

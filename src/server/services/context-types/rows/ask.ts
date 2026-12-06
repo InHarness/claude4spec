@@ -31,5 +31,7 @@ export const ASK_ROW: ContextTypeRow = {
   backgroundTasks: 'disabled',
   interactionRules: INTERACTION_RULES.ask,
   promptComposition: 'default',
+  // `Wiążący skill: styl pisania projektu` (2.1.121, M11 `6exnmup9`).
+  bindingSkill: { kind: 'writing-style' },
   threadArtifact: null,
 };

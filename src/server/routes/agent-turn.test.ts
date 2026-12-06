@@ -1001,7 +1001,7 @@ describe('runAgentTurn — M37 per-context skill injection', () => {
           .map((slug) => ({ slug, description: skills[slug]!.description, origin: 'plugin' as const }));
         return {
           listing,
-          writingStyle: styleSlug ? { slug: styleSlug, title: skills[styleSlug]!.title } : null,
+          bindingSkill: styleSlug ? { slug: styleSlug, title: skills[styleSlug]!.title, source: 'writing-style' as const } : null,
         };
       },
     };
@@ -1084,13 +1084,13 @@ describe('runAgentTurn — M37 per-context skill injection', () => {
 
     const prompt = String(hoisted.lastExecute?.systemPrompt);
     expect(prompt).toContain('<skill slug="writing-style-author" description="authors styles" origin="plugin"/>');
-    expect(prompt).not.toContain('<project_writing_skill slug="writing-style-author"');
+    expect(prompt).not.toContain('<binding_skill slug="writing-style-author"');
     // The listing carries the description and NOTHING of the body: that is the
     // release's budget claim, and the only assertion that can falsify it.
     expect(prompt).not.toContain('writing-style-author body');
   });
 
-  it('the active writing style is the one skill that gets the <project_writing_skill> block', async () => {
+  it('the active writing style is the one skill that gets the <binding_skill> block of a chat turn', async () => {
     hoisted.events = [{ type: 'text_delta', text: 'ok' }, { type: 'result', sessionId: 's1' }];
     const { deps } = makeDeps();
     Object.assign(deps, fakeSkillDeps({
@@ -1103,8 +1103,8 @@ describe('runAgentTurn — M37 per-context skill injection', () => {
     await runAgentTurn(deps, input);
 
     const prompt = String(hoisted.lastExecute?.systemPrompt);
-    expect(prompt).toContain('<project_writing_skill slug="house-style"');
-    expect(prompt.match(/<project_writing_skill /g)?.length).toBe(1);
+    expect(prompt).toContain('<binding_skill slug="house-style"');
+    expect(prompt.match(/<binding_skill /g)?.length).toBe(1);
   });
 
   /**
@@ -3448,7 +3448,7 @@ describe('runAgentTurn — writing-style-author scaffolds through update_skill_f
  * keeps the writing style it started with, a new one takes the current config.
  */
 describe('runAgentTurn — a thread keeps the writing style of its first turn (M15, 2.1.9)', () => {
-  it('[ac:ac-edycja-config-json-null-slug-mie] after config.writingStyle changes from null to a slug, the next turn of an existing thread still carries no <project_writing_skill/> block', async () => {
+  it('[ac:ac-edycja-config-json-null-slug-mie] after config.writingStyle changes from null to a slug, the next turn of an existing thread still carries no <binding_skill/> block', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');
     const { writeConfig } = await import('../config.js');
@@ -3458,7 +3458,7 @@ describe('runAgentTurn — a thread keeps the writing style of its first turn (M
       writeConfig(cwd, { writingStyle: 'house-style' });
       const resolveForContext = vi.fn((_ct: string, cfg: { writingStyle: string | null }) => ({
         listing: [],
-        writingStyle: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style' } : null,
+        bindingSkill: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style', source: 'writing-style' as const } : null,
       }));
       // …but the thread's first turn ran under writingStyle: null.
       hoisted.events = [{ type: 'result', sessionId: 's-prev' }];
@@ -3478,7 +3478,7 @@ describe('runAgentTurn — a thread keeps the writing style of its first turn (M
       (input.thread as unknown as { lastSessionId: string }).lastSessionId = 's-prev';
       await runAgentTurn(deps, input);
       expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: null });
-      expect(String(hoisted.lastExecute?.systemPrompt)).not.toContain('<project_writing_skill');
+      expect(String(hoisted.lastExecute?.systemPrompt)).not.toContain('<binding_skill');
 
       // Contrast: a NEW thread under the same config gets the style.
       hoisted.events = [{ type: 'result', sessionId: 's-new' }];
@@ -3487,7 +3487,7 @@ describe('runAgentTurn — a thread keeps the writing style of its first turn (M
       (fresh.deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
       await runAgentTurn(fresh.deps, makeInput());
       expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: 'house-style' });
-      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<project_writing_skill slug="house-style"');
+      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<binding_skill slug="house-style"');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
@@ -3497,7 +3497,7 @@ describe('runAgentTurn — a thread keeps the writing style of its first turn (M
 /**
  * 2.1.89 (L19 `Moduł wymaga`, M05 `9nf8klq0`) — M10 and M15 require `pages`: in a
  * project without it the turn carries neither `<current_plan>` nor
- * `<project_writing_skill>`, whatever the thread and the config say.
+ * `<binding_skill>`, whatever the thread and the config say.
  */
 describe('runAgentTurn — no M10 / M15 prompt block without `pages` (2.1.89)', () => {
   it('[goal:pages-capability] without `pages` the style slot is empty and the plan is not read; with `pages` both reach the prompt', async () => {
@@ -3510,7 +3510,7 @@ describe('runAgentTurn — no M10 / M15 prompt block without `pages` (2.1.89)', 
       writeConfig(cwd, { writingStyle: 'house-style' });
       const resolveForContext = vi.fn((_ct: string, cfg: { writingStyle: string | null }) => ({
         listing: [],
-        writingStyle: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style' } : null,
+        bindingSkill: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style', source: 'writing-style' as const } : null,
       }));
       const run = async (capabilities: ReadonlySet<string>) => {
         hoisted.events = [{ type: 'result', sessionId: 's-cap' }];
@@ -3526,13 +3526,13 @@ describe('runAgentTurn — no M10 / M15 prompt block without `pages` (2.1.89)', 
 
       const none = await run(projectCapabilitySet([]));
       expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: null });
-      expect(none.prompt).not.toContain('<project_writing_skill');
+      expect(none.prompt).not.toContain('<binding_skill');
       expect(none.getByThread).not.toHaveBeenCalled();
       expect(none.prompt).not.toContain('<current_plan');
 
       const spec = await run(projectCapabilitySet(['pages']));
       expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: 'house-style' });
-      expect(spec.prompt).toContain('<project_writing_skill slug="house-style"');
+      expect(spec.prompt).toContain('<binding_skill slug="house-style"');
       expect(spec.getByThread).toHaveBeenCalled();
       expect(spec.prompt).toContain('<current_plan');
     } finally {
@@ -3587,7 +3587,7 @@ describe('runAgentTurn — a writingStyle saved on the settings page reaches the
       };
       const resolveForContext = vi.fn((_ct: string, cfg: { writingStyle: string | null }) => ({
         listing: [],
-        writingStyle: cfg.writingStyle ? { slug: cfg.writingStyle, title: titles[cfg.writingStyle]! } : null,
+        bindingSkill: cfg.writingStyle ? { slug: cfg.writingStyle, title: titles[cfg.writingStyle]!, source: 'writing-style' as const } : null,
       }));
       const onContextConfigChanged = vi.fn();
       // ONE server process for the whole test: the router and the turn deps are built once.
@@ -3604,7 +3604,7 @@ describe('runAgentTurn — a writingStyle saved on the settings page reaches the
       // Before the change: a new thread runs under old-style.
       hoisted.events = [{ type: 'result', sessionId: 's-1' }];
       await runAgentTurn(turnDeps(), makeInput());
-      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<project_writing_skill slug="old-style"');
+      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<binding_skill slug="old-style"');
 
       // The settings page's Project card saves the new style.
       const res = await request(server).patch('/config').send({ writingStyle: 'new-style' });
@@ -3618,7 +3618,7 @@ describe('runAgentTurn — a writingStyle saved on the settings page reaches the
       await runAgentTurn(turnDeps(), makeInput());
       expect(resolveForContext).toHaveBeenLastCalledWith('chat', { writingStyle: 'new-style' });
       const prompt = String(hoisted.lastExecute?.systemPrompt);
-      expect(prompt).toContain('<project_writing_skill slug="new-style"');
+      expect(prompt).toContain('<binding_skill slug="new-style"');
       expect(prompt).not.toContain('slug="old-style"');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
@@ -4109,7 +4109,7 @@ describe('runAgentTurn — session config is settled on the first turn (0.2.113)
     });
     const input = makeInput();
     (input.thread as unknown as { lastSessionId: string }).lastSessionId = 's-prev';
-    const resolveForContext = vi.fn(() => ({ listing: [], writingStyle: null }));
+    const resolveForContext = vi.fn(() => ({ listing: [], bindingSkill: null }));
     (deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
 
     await runAgentTurn(deps, input);
@@ -4687,7 +4687,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
         listing: opts.extraContextual
           ? [{ slug: opts.extraContextual.slug, description: `The ${opts.extraContextual.slug} skill.`, origin: 'plugin' as const }]
           : [],
-        writingStyle: opts.styleActive ? { slug: 'house-style', title: 'House Style' } : null,
+        bindingSkill: opts.styleActive ? { slug: 'house-style', title: 'House Style', source: 'writing-style' as const } : null,
       }),
     };
     return (deps: AgentTurnDeps) => {
@@ -4763,8 +4763,8 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(prompt).not.toContain('BRIEF-AUTHOR SKILL BODY');
     // Neither the style's package nor its brief workflow is pasted in: the agent opens them itself.
     expect(prompt).not.toContain('BRIEF METHODOLOGY');
-    // The row carries no skill to attach — only its rules.
-    expect(Object.keys(CONTEXT_TYPE_REGISTRY.brief).some((k) => /skill/i.test(k))).toBe(false);
+    // The row carries no skill to attach — only its rules: its `Wiążący skill` is `—` (2.1.121, for now).
+    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill.kind).toBe('none');
   });
 
   it('[ac:ac-watek-context-type-patch-nie-dokleja] a patch thread attaches no patch skill — no skill body in the prompt, no skills handed to the adapter', async () => {
@@ -4776,13 +4776,14 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(prompt).not.toContain('<project_skill');
     expect(prompt).not.toContain('PATCH-IMPLEMENTER SKILL BODY');
     expect(prompt).not.toContain('PATCH METHODOLOGY');
-    expect(Object.keys(CONTEXT_TYPE_REGISTRY.patch).some((k) => /skill/i.test(k))).toBe(false);
+    // 2.1.121: the row's only skill source is the project writing style (`Wiążący skill`), never a patch skill.
+    expect(CONTEXT_TYPE_REGISTRY.patch.bindingSkill).toEqual({ kind: 'writing-style' });
   });
 
   it('[ac:ac-agent-watku-brief-czyta-metodologie-b] the brief agent reads the brief methodology from workflows/brief.md of the active writing style, through the mounted skill-tools', async () => {
     const { prompt, servers, toolsOf } = await turnFor('brief', { briefPath: 'b.md', setup: await styleRig({ styleActive: true }) });
     // The prompt names the active style and routes to its brief subfile — the rules hold no methodology.
-    expect(prompt).toContain('<project_writing_skill slug="house-style" title="House Style">');
+    expect(prompt).toContain('<binding_skill slug="house-style" title="House Style">');
     expect(interactionBody(prompt, 'brief')).toContain('`workflows/brief.md` of the active writing style');
     // The one road to it is skill-tools (the thread has no built-ins), and it serves the subfile.
     expect(toolsOf('skill-tools')).toEqual(['load_skill_file']);
@@ -4791,20 +4792,20 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(JSON.stringify(read.body)).toContain('BRIEF METHODOLOGY — partition the diff by module, then narrate.');
     // No active style: the thread runs on its domain rules alone, without error.
     const bare = await turnFor('brief', { briefPath: 'b.md', setup: await styleRig({ styleActive: false }) });
-    expect(bare.prompt).not.toContain('<project_writing_skill');
+    expect(bare.prompt).not.toContain('<binding_skill');
     expect(interactionBody(bare.prompt, 'brief')).toBeDefined();
   });
 
   it('[ac:ac-agent-watku-patch-czyta-metodologie-p] the patch agent reads the patch methodology from workflows/patch.md of the active writing style, through the mounted skill-tools', async () => {
     const { prompt, servers, toolsOf } = await turnFor('patch', { patchPath: 'p.md', setup: await styleRig({ styleActive: true }) });
-    expect(prompt).toContain('<project_writing_skill slug="house-style" title="House Style">');
+    expect(prompt).toContain('<binding_skill slug="house-style" title="House Style">');
     expect(interactionBody(prompt, 'patch')).toContain('`workflows/patch.md` of the active writing style');
     expect(toolsOf('skill-tools')).toEqual(['load_skill_file']);
     const read = await callMounted(servers, 'skill-tools', 'load_skill_file', { slug: 'house-style', file: 'workflows/patch.md' });
     expect(read.isError).toBe(false);
     expect(JSON.stringify(read.body)).toContain('PATCH METHODOLOGY — verify the spec state before every write.');
     const bare = await turnFor('patch', { patchPath: 'p.md', setup: await styleRig({ styleActive: false }) });
-    expect(bare.prompt).not.toContain('<project_writing_skill');
+    expect(bare.prompt).not.toContain('<binding_skill');
     expect(interactionBody(bare.prompt, 'patch')).toBeDefined();
   });
 
@@ -4814,7 +4815,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(prompt).not.toContain('<writing_style_brief_workflow');
     expect(prompt).not.toContain('BRIEF METHODOLOGY');
     // It names the active style, whose subfile holds the methodology…
-    expect(prompt).toContain('<project_writing_skill slug="house-style" title="House Style">');
+    expect(prompt).toContain('<binding_skill slug="house-style" title="House Style">');
     expect(prompt).toContain('load_skill_file');
     // …and the skill read operation is the road to it: no built-in can read files in this thread.
     expect((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[]).toEqual(expect.arrayContaining(['file-read', 'shell']));
@@ -5705,10 +5706,10 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
   /**
    * 2.1.96 (M15 `m15edg001`, M01 `7yzu5k8u`): in a project without `pages` (the
    * Codebase type) the `writingStyle` key is not the project's — a `code_reader`
-   * turn carries no `<project_writing_skill/>` block even though `config.json`
+   * turn carries no `<binding_skill/>` block even though `config.json`
    * names a style the resolver would render.
    */
-  it('[ac:ac-prompt-tury-code-reader-w-projekcie-z] the prompt of a code_reader turn in a project with `writingStyle` in config.json has no <project_writing_skill/> block', async () => {
+  it('[ac:ac-prompt-tury-code-reader-w-projekcie-z] the prompt of a code_reader turn in a project with `writingStyle` in config.json has no <binding_skill/> block', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');
     const { writeConfig } = await import('../config.js');
@@ -5721,7 +5722,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       // A resolver that renders the style whenever it is handed a slug.
       const resolveForContext = vi.fn((_ct: string, cfg: { writingStyle: string | null }) => ({
         listing: [],
-        writingStyle: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style' } : null,
+        bindingSkill: cfg.writingStyle ? { slug: cfg.writingStyle, title: 'House Style', source: 'writing-style' as const } : null,
       }));
       hoisted.events = [{ type: 'result', sessionId: 's-code-style' }];
       hoisted.executes = [];
@@ -5736,7 +5737,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       expect(resolveForContext).toHaveBeenLastCalledWith('code_reader', { writingStyle: null });
       const prompt = String(hoisted.executes.at(-1)!.systemPrompt);
       expect(prompt.length).toBeGreaterThan(0);
-      expect(prompt).not.toContain('<project_writing_skill');
+      expect(prompt).not.toContain('<binding_skill');
 
       // Control: the same config and resolver in a project with `pages` do render the block.
       hoisted.events = [{ type: 'result', sessionId: 's-spec-style' }];
@@ -5745,7 +5746,7 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
       (spec.deps as unknown as { skillResolver: unknown }).skillResolver = { resolveForContext };
       (spec.deps as { capabilities?: ReadonlySet<string> }).capabilities = projectCapabilitySet(['pages']);
       await runAgentTurn(spec.deps, makeInput());
-      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<project_writing_skill slug="house-style"');
+      expect(String(hoisted.lastExecute?.systemPrompt)).toContain('<binding_skill slug="house-style"');
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }

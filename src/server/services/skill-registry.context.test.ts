@@ -83,8 +83,8 @@ describe('SkillRegistry — legacy `injection` frontmatter (0.2.19: retired)', (
     const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user', { injection: 'forced' });
     const registry = SkillRegistry.load([root]);
     writeConfig(tmp, 'house-style');
-    const { writingStyle } = new SkillResolver(registry, tmp).resolveForContext('chat');
-    expect(writingStyle).toEqual({ slug: 'house-style', title: 'house-style' });
+    const { bindingSkill } = new SkillResolver(registry, tmp).resolveForContext('chat');
+    expect(bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
   });
 });
 
@@ -159,10 +159,10 @@ describe('SkillResolver.resolveForContext', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('returns an empty listing and no writing style for a context type with neither', () => {
+  it('returns an empty listing and no binding skill for a context type with neither', () => {
     const registry = SkillRegistry.load([]);
     const resolver = new SkillResolver(registry, tmp);
-    expect(resolver.resolveForContext('brief')).toEqual({ listing: [], writingStyle: null });
+    expect(resolver.resolveForContext('brief')).toEqual({ listing: [], bindingSkill: null });
   });
 
   it('0.2.36: resolves METADATA ONLY — no skill body is loaded on the turn path', () => {
@@ -175,28 +175,28 @@ describe('SkillResolver.resolveForContext', () => {
     writeConfig(tmp, 'house-style');
     const spy = vi.spyOn(registry, 'resolve');
 
-    const { listing, writingStyle } = new SkillResolver(registry, tmp).resolveForContext('chat');
+    const { listing, bindingSkill } = new SkillResolver(registry, tmp).resolveForContext('chat');
 
     expect(spy).not.toHaveBeenCalled();
     expect(listing).toEqual([{ slug: 'writing-style-author', description: 'from plugin', origin: 'plugin' }]);
-    expect(writingStyle).toEqual({ slug: 'house-style', title: 'house-style' });
+    expect(bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
   });
 
-  it('gives a brief thread nothing but the active writing style — the mode skills are gone', () => {
+  it('gives a patch thread the active writing style as its binding skill, and a brief thread none (2.1.121)', () => {
     const root = writeSkill(path.join(tmp, 'styles'), 'house-style', 'user');
     const registry = SkillRegistry.load([root]);
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
 
-    for (const ct of ['brief', 'patch'] as const) {
-      // 0.2.36: the style is its OWN field and is deliberately absent from the
-      // listing — it already has a `<project_writing_skill>` block saying rather more than
-      // a listing row would.
-      expect(resolver.resolveForContext(ct)).toEqual({
-        listing: [],
-        writingStyle: { slug: 'house-style', title: 'house-style' },
-      });
-    }
+    // 0.2.36: the binding skill is its OWN field and is deliberately absent from
+    // the listing — it already has a block saying rather more than a listing row would.
+    expect(resolver.resolveForContext('patch')).toEqual({
+      listing: [],
+      bindingSkill: { slug: 'house-style', title: 'house-style', source: 'writing-style' },
+    });
+    // 2.1.121: the `brief` row's `Wiążący skill` is `—` — the style no longer
+    // carries the brief methodology, so the brief turn binds to nothing yet.
+    expect(resolver.resolveForContext('brief')).toEqual({ listing: [], bindingSkill: null });
   });
 
   it('lists the contextual contributions, and the active writing style in its own field', () => {
@@ -206,9 +206,9 @@ describe('SkillResolver.resolveForContext', () => {
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
 
-    const { listing, writingStyle } = resolver.resolveForContext('chat');
+    const { listing, bindingSkill } = resolver.resolveForContext('chat');
     expect(listing.map((s) => s.slug)).toEqual(['writing-style-author']);
-    expect(writingStyle).toEqual({ slug: 'house-style', title: 'house-style' });
+    expect(bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
   });
 
   /**
@@ -220,7 +220,7 @@ describe('SkillResolver.resolveForContext', () => {
   it('gives a chat turn an empty listing when no plugin is loaded — no hardcoded source is left', () => {
     const registry = SkillRegistry.load([]);
     const resolver = new SkillResolver(registry, tmp);
-    expect(resolver.resolveForContext('chat')).toEqual({ listing: [], writingStyle: null });
+    expect(resolver.resolveForContext('chat')).toEqual({ listing: [], bindingSkill: null });
   });
 
   it('names the active writing style in its own field, never as a listing row', () => {
@@ -229,8 +229,8 @@ describe('SkillResolver.resolveForContext', () => {
     writeConfig(tmp, 'house-style');
     const resolver = new SkillResolver(registry, tmp);
 
-    const { listing, writingStyle } = resolver.resolveForContext('brief');
-    expect(writingStyle).toEqual({ slug: 'house-style', title: 'house-style' });
+    const { listing, bindingSkill } = resolver.resolveForContext('ask');
+    expect(bindingSkill).toEqual({ slug: 'house-style', title: 'house-style', source: 'writing-style' });
     expect(listing).toEqual([]);
   });
 
@@ -369,7 +369,7 @@ describe('SkillResolver.resolveForContext', () => {
         content: 'style body',
       });
       const resolver = new SkillResolver(registry, tmp); // config.writingStyle is null
-      expect(resolver.resolveForContext('chat')).toEqual({ listing: [], writingStyle: null });
+      expect(resolver.resolveForContext('chat')).toEqual({ listing: [], bindingSkill: null });
       expect(registry.listSelectable().map((s) => s.slug)).toEqual(['plugin-style']);
     });
 
@@ -412,8 +412,8 @@ describe('SkillResolver.resolveForContext', () => {
       });
       writeConfig(tmp, 'house-style');
 
-      const { listing, writingStyle } = new SkillResolver(registry, tmp).resolveForContext('chat');
-      expect(writingStyle).toBeNull();
+      const { listing, bindingSkill } = new SkillResolver(registry, tmp).resolveForContext('chat');
+      expect(bindingSkill).toBeNull();
       expect(listing).toEqual([{ slug: 'house-style', description: 'plugin copy', origin: 'plugin' }]);
     });
 
@@ -424,12 +424,12 @@ describe('SkillResolver.resolveForContext', () => {
       const userRoot = writeSkill(path.join(tmp, 'user'), 'writing-style-author', 'user', { scope: 'writing-style' });
       const registry = SkillRegistry.load([userRoot]);
       pushContextual(registry, 'writing-style-author');
-      const { listing, writingStyle } = new SkillResolver(registry, tmp).resolveForContext('chat'); // no style selected
+      const { listing, bindingSkill } = new SkillResolver(registry, tmp).resolveForContext('chat'); // no style selected
 
       expect(listing).toEqual([
         { slug: 'writing-style-author', description: 'from plugin writing-style-author', origin: 'plugin' },
       ]);
-      expect(writingStyle).toBeNull();
+      expect(bindingSkill).toBeNull();
     });
 
     it('emits one entry per slug even when two plugins contribute it', () => {

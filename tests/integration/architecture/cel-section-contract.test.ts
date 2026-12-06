@@ -156,8 +156,8 @@ describe('the layered-vertical-slices package keeps the content contract it prom
     expect(protocol).toContain('[Mm]odules');
   });
 
-  it('[ac:ac-kazdy-z-plikow-workflows-daily-md-wor] carries the protocol into read and patch, and only its pattern into the brief', () => {
-    for (const file of ['workflows/plan.md', 'workflows/brief.md', 'workflows/patch.md']) {
+  it('[ac:ac-kazdy-z-plikow-workflows-daily-md-wor] carries the protocol into the workflows that locate a change, plan and patch', () => {
+    for (const file of ['workflows/plan.md', 'workflows/patch.md']) {
       const body = files[file] ?? '';
       expect({ file, present: body.length > 0 }).toEqual({ file, present: true });
       expect({ file, ref: /cross-cutting reading protocol/i.test(body) }).toEqual({
@@ -174,13 +174,7 @@ describe('the layered-vertical-slices package keeps the content contract it prom
       expect({ file, sweep: body.includes('step of this protocol, not a variant') }).toEqual({ file, sweep: true });
     }
     expect(files['workflows/patch.md']).toMatch(/Step 3 is not optional/);
-    // The brief thread is the one that cannot RUN the protocol — `search_pages`
-    // describes HEAD and a brief is grounded only in `release_diff`. It borrows
-    // the path pattern as a classifier over the delta map, and says so, or the
-    // reference reads as an invitation to break the host's binding on its input.
-    const brief = files['workflows/brief.md'] ?? '';
-    expect(brief).toMatch(/pattern, not the call/i);
-    expect(brief).toContain('[Mm]odules/');
-    expect(brief).not.toContain('search_pages({');
+    // 2.1.121: the style carries no brief methodology, so there is no third file.
+    expect(files['workflows/brief.md']).toBeUndefined();
   });
 });

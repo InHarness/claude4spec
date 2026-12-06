@@ -7,7 +7,8 @@ import { HOST_API_CONTEXT_TYPES } from '../../shared/plugin-host/manifest.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import type { SkillSource } from '../../shared/writing-styles.js';
 import { readConfig } from '../config.js';
-import { CONTEXT_TYPE_ROWS } from './context-types/registry.js';
+import { CONTEXT_TYPE_REGISTRY, CONTEXT_TYPE_ROWS } from './context-types/registry.js';
+import type { ContextTypeBindingSkill } from './context-types/row.js';
 
 export type SkillScope = 'writing-style' | 'contextual';
 
@@ -839,16 +840,38 @@ export class HostSkillSource implements SkillSourceRegistration {
 }
 
 /**
+ * 2.1.121 (M37 `m37attach`) — which source of the `Wiążący skill` column the
+ * turn's binding skill came from: `writing-style` = the project's active writing
+ * style (`styl pisania projektu`), `host-skill` = an entry of the host package
+ * (`skill hosta <slug>`). It only says which module contributes the block's
+ * scope sentence; the block itself is one for every source.
+ */
+export type BindingSkillSource = 'writing-style' | 'host-skill';
+
+/** The turn's binding skill: slug and title only — the decision to use it is already made. */
+export interface BindingSkill {
+  slug: string;
+  title: string;
+  source: BindingSkillSource;
+}
+
+/**
  * What `resolveForContext` hands a turn: the listing that becomes
- * `<available_skills>`, and the at-most-one writing style that becomes
- * `<project_writing_skill>`. Separate fields: "what may I open" versus "what is
- * BINDING here".
+ * `<available_skills>`, and the at-most-one binding skill that becomes
+ * `<binding_skill>`. Separate fields: "what may I open" versus "what is
+ * BINDING here". The binding skill is never a row of the listing of the same turn.
  */
 export interface ContextSkills {
   listing: SkillListingEntry[];
-  /** Slug and title only — the decision to use it is already made. */
-  writingStyle: { slug: string; title: string } | null;
+  /** 2.1.121: the source is chosen by the row's `Wiążący skill` column (M44 `3f5ej79s`). */
+  bindingSkill: BindingSkill | null;
 }
+
+/** Where the resolver reads a value's `Wiążący skill` declaration. Default: the code map of the context-type registry. */
+export type BindingSkillDeclOf = (contextType: ChatContextType) => ContextTypeBindingSkill | undefined;
+
+const registryBindingSkillDecl: BindingSkillDeclOf = (contextType) =>
+  (CONTEXT_TYPE_REGISTRY as Partial<Record<string, { bindingSkill?: ContextTypeBindingSkill }>>)[contextType]?.bindingSkill;
 
 export class SkillResolver {
   /** The values of the project's context-type registry, in registry order. */
@@ -863,6 +886,12 @@ export class SkillResolver {
      * of the code map.
      */
     contextTypes?: readonly ChatContextType[],
+    /**
+     * 2.1.121 (M37 `m37attach`) — the `Wiążący skill` declaration of a value.
+     * Absent = the row of the code map; rigs pass their own to exercise a source
+     * no row declares yet.
+     */
+    private readonly bindingSkillDeclOf: BindingSkillDeclOf = registryBindingSkillDecl,
   ) {
     this.contextTypes = contextTypes ? [...contextTypes] : CONTEXT_TYPE_ROWS.map((row) => row.value);
   }
@@ -897,28 +926,62 @@ export class SkillResolver {
    *      `plugin` entry always carries one — 2.1.88; omitted on another source =
    *      every type), reduce to unique slugs, and give each slug ONE row taken from
    *      the winner of the `contextual` chain — `origin` included.
-   *   2. Writing style — the forced slot, outside the listing.
+   *   2. The turn's binding skill — the forced slot, outside the listing
+   *      (2.1.121). The row's `Wiążący skill` column names the source:
+   *      `writing-style` → the active style when `config.writingStyle` is set and
+   *      the registry has it; `host-skill <slug>` → the host package's entry of
+   *      that slug; anything else → `null`. The skill named here is removed from
+   *      the listing of step 1.
    *
    * Metadata only: nothing here calls `registry.resolve()`; the body is served by
    * `load_skill_file` against the live registry. The filter narrows DISCOVERY,
    * not ACCESS.
+   *
+   * `opts.writingStyle` pins the style a THREAD settled on its first turn;
+   * `undefined` = current config.
    */
   resolveForContext(contextType: ChatContextType, opts: { writingStyle?: string | null } = {}): ContextSkills {
-    return this.resolveListing(contextType, opts.writingStyle);
+    const bindingSkill = this.resolveBindingSkill(contextType, opts.writingStyle);
+    return { listing: this.resolveListing(contextType, bindingSkill?.slug), bindingSkill };
   }
 
   /**
-   * The same resolution with NO context type: the whole registry — every
+   * The same listing with NO context type: the whole registry — every
    * `contextual` entry, whatever its reach, because access is not gated by context.
+   * No value, so no row and no binding skill.
    */
   resolveAll(): ContextSkills {
-    return this.resolveListing(undefined);
+    return { listing: this.resolveListing(undefined, undefined), bindingSkill: null };
   }
 
-  /** `writingStyle` pins the style a THREAD settled on its first turn; `undefined` = current config. */
-  private resolveListing(contextType: ChatContextType | undefined, writingStyle?: string | null): ContextSkills {
-    const style = this.resolveWritingStyle(writingStyle);
-    const styleSlug = style?.slug;
+  /**
+   * 2.1.121 (M37 `m37attach`, `hobladq2`) — the turn's binding skill: the source
+   * the value's `Wiążący skill` column names, when that source resolves; `null`
+   * otherwise (`—`, no active style, a host entry the registry does not hold).
+   */
+  resolveBindingSkill(contextType: ChatContextType, writingStyle?: string | null): BindingSkill | null {
+    const decl = this.bindingSkillDeclOf(contextType);
+    if (!decl) return null;
+    switch (decl.kind) {
+      case 'writing-style': {
+        const style = this.resolveWritingStyle(writingStyle);
+        return style ? { slug: style.slug, title: style.title, source: 'writing-style' } : null;
+      }
+      case 'host-skill': {
+        const entry = this.registry.list().find((m) => m.slug === decl.slug && m.source === 'host');
+        if (!entry) {
+          console.warn(`[skill] binding host skill "${decl.slug}" of context type "${contextType}" not in registry, skipping`);
+          return null;
+        }
+        return { slug: entry.slug, title: entry.title, source: 'host-skill' };
+      }
+      default:
+        return null;
+    }
+  }
+
+  /** The fan-out listing; `bindingSlug` — the turn's binding skill — is left out of it. */
+  private resolveListing(contextType: ChatContextType | undefined, bindingSlug: string | undefined): SkillListingEntry[] {
     const all = this.registry.list();
     const listing: SkillListingEntry[] = [];
 
@@ -929,7 +992,7 @@ export class SkillResolver {
           (contextType === undefined || s.contextTypes === undefined || s.contextTypes.includes(contextType)),
       ),
     )) {
-      if (meta.slug === styleSlug) continue;
+      if (meta.slug === bindingSlug) continue;
       const winner = winnerOf(all, meta.slug) ?? meta;
       listing.push({
         slug: winner.slug,
@@ -940,10 +1003,7 @@ export class SkillResolver {
       });
     }
 
-    return {
-      listing: dedupeBySlug(listing),
-      writingStyle: style ? { slug: style.slug, title: style.title } : null,
-    };
+    return dedupeBySlug(listing);
   }
 }
 

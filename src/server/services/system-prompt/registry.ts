@@ -3,7 +3,6 @@ import { M02_PROMPT_BLOCKS } from './blocks/m02-current-page.js';
 import { M05_PROMPT_BLOCKS } from './blocks/m05-agent-scope.js';
 import { M10_PROMPT_BLOCKS } from './blocks/m10-plan.js';
 import { M13_PROMPT_BLOCKS } from './blocks/m13-entities.js';
-import { M15_PROMPT_BLOCKS } from './blocks/m15-writing-style.js';
 import { M21_PROMPT_BLOCKS } from './blocks/m21-brief.js';
 import { M23_PROMPT_BLOCKS } from './blocks/m23-patch.js';
 import { M31_PROMPT_BLOCKS } from './blocks/m31-workspace.js';
@@ -33,7 +32,6 @@ const DECLARATIONS: readonly (readonly PromptBlock[])[] = [
   M05_PROMPT_BLOCKS,
   M10_PROMPT_BLOCKS,
   M13_PROMPT_BLOCKS,
-  M15_PROMPT_BLOCKS,
   M21_PROMPT_BLOCKS,
   M23_PROMPT_BLOCKS,
   M31_PROMPT_BLOCKS,

@@ -351,9 +351,9 @@ export type ContextType = (typeof HOST_API_CONTEXT_TYPES)[number];
  *     in `contextual` the plugin rung is first, in `writing-style` last, and a
  *     collision across scopes goes to the `contextual` entry.
  *
- * Either way a plugin skill only ever rides the listing — it never earns a
- * `<project_writing_skill>` block, which since 0.2.19 belongs to the
- * writing-style slot alone.
+ * Either way a plugin contextual skill only ever rides the listing — it never
+ * earns the `<binding_skill>` block (2.1.121; before it `<project_writing_skill>`),
+ * whose source is the `Wiążący skill` column of the context-type registry.
  *
  * 2.1.9: a `scope: 'contextual'` skill enters the registry only from a source
  * whose declaration admits that scope — this slot, and the project sources M52

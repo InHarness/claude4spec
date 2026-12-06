@@ -17,7 +17,6 @@ import { DomainError } from './tags.js';
 import { DEFAULT_BUDGET_CHARS } from '../discovery/budget.js';
 import type { ChatContextType } from '../../shared/entities.js';
 import type {
-  ContextSkills,
   InvalidSkillRead,
   ResolvedSkill,
   SkillPackageFile,
@@ -26,13 +25,23 @@ import type {
   SkillScope,
   SkillSource,
   SkillUnresolvedReason,
+  SkillListingEntry,
 } from './skill-registry.js';
 
 /** The default `file` — opening a skill and reading its body are one operation in two modes. */
 export const DEFAULT_SKILL_FILE = 'SKILL.md';
 
-/** `list_skills` — the resolver's set plus the active writing style, which is NOT a listing row. */
-export type SkillListingResponse = ContextSkills;
+/**
+ * `list_skills` — the resolver's listing plus the active writing style, which is
+ * NOT a listing row. 2.1.121: the resolver hands a TURN its `bindingSkill`
+ * (chosen by the row's `Wiążący skill` column); this operation's contract is
+ * unchanged and still answers the project's active writing style, whatever the
+ * value — the style is the project's, not the turn's.
+ */
+export interface SkillListingResponse {
+  listing: SkillListingEntry[];
+  writingStyle: { slug: string; title: string } | null;
+}
 
 /**
  * `load_skill_file` — two shapes of one structure: opening a package (manifest,
@@ -90,7 +99,9 @@ export interface SkillPackageResponse {
  * result through untouched.
  */
 export function listSkills(resolver: SkillResolver, contextType?: string): SkillListingResponse {
-  if (contextType === undefined) return resolver.resolveAll();
+  const style = resolver.resolveWritingStyle();
+  const writingStyle = style ? { slug: style.slug, title: style.title } : null;
+  if (contextType === undefined) return { listing: resolver.resolveAll().listing, writingStyle };
   const registered = resolver.contextTypes;
   if (!(registered as readonly string[]).includes(contextType)) {
     throw new DomainError(
@@ -99,7 +110,7 @@ export function listSkills(resolver: SkillResolver, contextType?: string): Skill
       'omit contextType to list the whole registry',
     );
   }
-  return resolver.resolveForContext(contextType as ChatContextType);
+  return { listing: resolver.resolveForContext(contextType as ChatContextType).listing, writingStyle };
 }
 
 /**

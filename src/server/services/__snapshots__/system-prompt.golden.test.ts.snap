@@ -38,18 +38,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -194,7 +194,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -230,7 +230,7 @@ This project is a Specification: it describes a system in markdown pages and str
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
@@ -403,18 +403,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <brief_scope roots="pages, adr">
 This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the whole release.
@@ -520,18 +520,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <brief_scope roots="pages, adr">
 This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the whole release.
@@ -637,18 +637,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <brief_scope roots="pages, adr">
 This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the whole release.
@@ -697,7 +697,7 @@ brief-tools is scoped automatically to this brief — there is no path parameter
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>"
 `;
@@ -785,18 +785,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <brief_scope roots="pages, adr">
 This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the whole release.
@@ -893,18 +893,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <annotations>
   <annotation page="modules/m01.md" comment="Tighten this">
@@ -995,18 +995,18 @@ brief-tools is scoped automatically to this brief — there is no path parameter
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <brief_scope roots="pages, adr">
 This brief is SCOPED to specific page roots: pages, adr. It does NOT cover the whole release.
@@ -1110,7 +1110,7 @@ Always communicate with the user in Deutsch, regardless of the language they wri
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
@@ -1218,18 +1218,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <current_brief path="0-1-0-to-0-2-0.md" from_release="(initial)" to_release="0.2.0">
 The brief's content is NOT in this prompt — read it with get_brief.
@@ -1328,18 +1328,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <brief_scope roots="adr">
 This brief is SCOPED to specific page roots: adr. It does NOT cover the whole release.
@@ -1445,18 +1445,18 @@ Always communicate with the user in Deutsch, regardless of the language they wri
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <current_brief path="0-1-0-to-0-2-0.md" from_release="0.1.0" to_release="(unreleased)">
 The brief's content is NOT in this prompt — read it with get_brief.
@@ -1497,18 +1497,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -1653,7 +1653,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -1692,18 +1692,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, Skill, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL, Read, Grep, Glob, NotebookRead, Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -1849,7 +1849,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -1888,18 +1888,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -2051,7 +2051,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -2090,18 +2090,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -2248,7 +2248,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -2287,18 +2287,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -2447,7 +2447,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -2485,18 +2485,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -2642,7 +2642,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -2681,18 +2681,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -2843,7 +2843,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -2879,7 +2879,7 @@ This project is a Specification: it describes a system in markdown pages and str
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
@@ -2994,18 +2994,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -3141,7 +3141,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -3179,18 +3179,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -3336,7 +3336,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -3375,18 +3375,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -3537,7 +3537,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -3576,18 +3576,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -3736,7 +3736,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -3775,18 +3775,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -3928,7 +3928,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -3967,18 +3967,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -4123,7 +4123,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -4160,7 +4160,7 @@ This project is a Specification: it describes a system in markdown pages and str
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
@@ -4313,7 +4313,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -4352,18 +4352,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -4514,7 +4514,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -4553,18 +4553,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -4715,7 +4715,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -4754,18 +4754,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -4916,7 +4916,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -4955,18 +4955,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -5117,7 +5117,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -5156,18 +5156,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -5318,7 +5318,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -5357,18 +5357,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -5519,7 +5519,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -5558,18 +5558,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -5720,7 +5720,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -5759,18 +5759,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -5914,7 +5914,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -5953,18 +5953,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -6115,7 +6115,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -6154,18 +6154,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -6316,7 +6316,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -6355,18 +6355,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -6540,18 +6540,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -6698,7 +6698,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -6737,18 +6737,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -6899,7 +6899,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -6936,7 +6936,7 @@ This project is a Specification: it describes a system in markdown pages and str
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
@@ -7083,18 +7083,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -7254,7 +7254,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -7290,7 +7290,7 @@ This project is a Specification: it describes a system in markdown pages and str
 <available_skills>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("some-skill", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
@@ -7424,18 +7424,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -7587,7 +7587,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -7645,18 +7645,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -7816,7 +7816,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL
@@ -7855,18 +7855,18 @@ This project is a Specification: it describes a system in markdown pages and str
   <skill slug="mockup-generator" description="Makes <mockups> &amp; more." origin="plugin"/>
   A <skill_ref slug="x"/> in the user's message means: call load_skill_file("x") first, before anything else.
   Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.
-  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/brief.md").
+  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("layered-vertical-slices", "workflows/patch.md").
   Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.
 </available_skills>
 
-<project_writing_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
+<binding_skill slug="layered-vertical-slices" title="Layered &quot;vertical&quot; slices">
 This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.
 Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.
 
-You do not know its conventions yet, and this block does not summarise them.
+You do not know its content yet, and this block does not summarise it.
   1. Before your first tool call in this thread, call load_skill_file("layered-vertical-slices") and read it.
-  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.
-</project_writing_skill>
+  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.
+</binding_skill>
 
 <tooling>
   <builtin note="what the adapter knows; other blocks in this prompt narrow it">TodoWrite, TaskCreate, TaskGet, TaskUpdate, TaskList, ToolSearch, AskUserQuestion, EnterPlanMode, ExitPlanMode, ListMcpResourcesTool, ListMcpResources, ReadMcpResourceTool, ReadMcpResource, ReadMcpResourceDirTool, ReadMcpResourceDir, RefreshMcpTools, SendUserMessage, Brief, ReportFindings, SendFeedback, ClaudeDesign, Projects, ShowOnboardingRolePicker, ReadNotifications, ProposeSkills, ProposeGoal, Artifact, PushNotification, DesignSync, WebFetch, WebSearch, Agent, Task, SendMessage, ListAgents, ListPeers, Workflow, RemoteTrigger</builtin>
@@ -8026,7 +8026,7 @@ The plan's content is NOT in this prompt — read it with get_plan.
 <claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
 
-The plan you draft must conform to the writing style referenced in <project_writing_skill/> — its conventions constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its conventions, surface the conflict in the plan rather than quietly working around it.
+The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: Write, Edit, MultiEdit, NotebookEdit, EnterWorktree, ExitWorktree, Bash, TaskOutput, BashOutput, AgentOutput, BashOutputTool, AgentOutputTool, TaskStop, KillBash, KillShell, Monitor, REPL

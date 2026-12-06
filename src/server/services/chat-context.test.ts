@@ -209,7 +209,7 @@ describe('buildSystemPrompt — <workspace_projects> (0.1.58)', () => {
   it('renders in layer C, after <tooling> and before the writing conventions', () => {
     const out = withC4s({
       workspaceProjects: PEERS,
-      writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     });
     const toolingIdx = out.indexOf('<tooling>');
     const wsIdx = out.indexOf('<workspace_projects');
@@ -246,15 +246,16 @@ describe('buildSystemPrompt — <workspace_projects> (0.1.58)', () => {
   });
 });
 
-describe('buildSystemPrompt — M37 <project_writing_skill> is the writing-style slot (0.2.19)', () => {
-  it('brief frame: emits exactly one block, for the active writing style', () => {
+describe('buildSystemPrompt — M37 <binding_skill> is the binding-skill slot (2.1.121; before it <project_writing_skill>, 0.2.19)', () => {
+  it('brief frame: emits exactly one block, for the binding skill it is handed', () => {
     const out = build({
       contextType: 'brief',
       brief: null,
-      writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     });
-    expect(out.match(/<project_writing_skill /g)?.length).toBe(1);
-    expect(out).toContain('<project_writing_skill slug="house-style" title="House Style">');
+    expect(out.match(/<binding_skill /g)?.length).toBe(1);
+    expect(out).toContain('<binding_skill slug="house-style" title="House Style">');
+    expect(out).not.toContain('<project_writing_skill');
   });
 
   /**
@@ -269,12 +270,13 @@ describe('buildSystemPrompt — M37 <project_writing_skill> is the writing-style
       // The extra `description` is a probe: the type no longer carries one, so
       // this also fails at compile time if the field comes back — but the cast
       // keeps the runtime guarantee that nothing renders it.
-      writingStyleSkill: { slug: 'house-style', title: 'House Style', description: 'PROBE_DESCRIPTION_TEXT' } as unknown as {
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style', description: 'PROBE_DESCRIPTION_TEXT' } as unknown as {
         slug: string;
         title: string;
+        source: 'writing-style';
       },
     });
-    const block = /<project_writing_skill [\s\S]*?<\/project_writing_skill>/.exec(out)?.[0] ?? '';
+    const block = /<binding_skill [\s\S]*?<\/binding_skill>/.exec(out)?.[0] ?? '';
     expect(block).not.toBe('');
     expect(block).toContain('slug="house-style"');
     expect(block).toContain('title="House Style"');
@@ -284,12 +286,12 @@ describe('buildSystemPrompt — M37 <project_writing_skill> is the writing-style
     expect(block).not.toContain('describes itself as');
   });
 
-  it('brief frame: emits no block at all when no writing style is active', () => {
+  it('brief frame: emits no block at all when the turn has no binding skill', () => {
     // Pre-0.2.19 this frame always carried `brief-author`, so the block count
     // never reached zero here. The genre rules that skill used to carry now
     // arrive in <interaction_context>, which is what makes an empty slot safe.
-    const out = build({ contextType: 'brief', brief: null, writingStyleSkill: null });
-    expect(out).not.toContain('<project_writing_skill');
+    const out = build({ contextType: 'brief', brief: null, bindingSkill: null });
+    expect(out).not.toContain('<binding_skill');
   });
 
   it('brief frame: no longer points at the style\'s internal file layout', () => {
@@ -298,7 +300,7 @@ describe('buildSystemPrompt — M37 <project_writing_skill> is the writing-style
     const out = build({
       contextType: 'brief',
       brief: null,
-      writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     });
     expect(out).not.toContain('<writing_style_brief_workflow');
   });
@@ -307,16 +309,16 @@ describe('buildSystemPrompt — M37 <project_writing_skill> is the writing-style
     for (const contextType of ['chat', 'patch', 'ask'] as const) {
       const out = build({
         contextType,
-        writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+        bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
       });
-      expect(out.match(/<project_writing_skill /g)?.length).toBe(1);
-      expect(out).toContain('<project_writing_skill slug="house-style" title="House Style">');
+      expect(out.match(/<binding_skill /g)?.length).toBe(1);
+      expect(out).toContain('<binding_skill slug="house-style" title="House Style">');
     }
   });
 
-  it('non-brief frame: renders nothing when no writing style is active', () => {
+  it('non-brief frame: renders nothing when the turn has no binding skill', () => {
     const out = build({ contextType: 'ask' });
-    expect(out).not.toContain('<project_writing_skill');
+    expect(out).not.toContain('<binding_skill');
   });
 });
 
@@ -357,20 +359,20 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
   );
 
   it.each(['chat', 'patch', 'ask', 'brief'] as const)(
-    'lands immediately BEFORE <project_writing_skill> in the %s context',
+    'lands immediately BEFORE <binding_skill> in the %s context',
     (contextType) => {
       // The order is load-bearing: <available_skills> carries the convention for
-      // opening a skill, <project_writing_skill> issues an instruction to open one. Reversed,
+      // opening a skill, <binding_skill> issues an instruction to open one. Reversed,
       // the model is told to make a call before anything says what that call is.
       const out = build({
         contextType,
         brief: null,
         availableSkills: LISTING,
-        writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+        bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
       });
       const listingIdx = out.indexOf('<available_skills>');
       const closeIdx = out.indexOf('</available_skills>');
-      const skillIdx = out.indexOf('<project_writing_skill');
+      const skillIdx = out.indexOf('<binding_skill');
       expect(listingIdx).toBeGreaterThanOrEqual(0);
       expect(skillIdx).toBeGreaterThan(listingIdx);
       // IMMEDIATELY before: the two blocks are adjacent parts, nothing in between.
@@ -401,7 +403,7 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
     const out = build({
       contextType: 'chat',
       availableSkills: [{ slug: 'house-rules', description: 'always on' }],
-      writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     });
     expect(out).not.toContain('# How to write specifications');
     expect(out).not.toContain('workflows/brief.md contents');
@@ -410,13 +412,13 @@ describe('buildSystemPrompt — <available_skills> (0.2.36)', () => {
   });
 });
 
-describe('buildSystemPrompt — <project_writing_skill> points at load_skill_file (0.2.36)', () => {
+describe('buildSystemPrompt — <binding_skill> points at load_skill_file (0.2.36, 2.1.121)', () => {
   it('never instructs the model to call the native Skill() tool', () => {
     for (const contextType of ['chat', 'patch', 'ask', 'brief'] as const) {
       const out = build({
         contextType,
         brief: null,
-        writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+        bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
       });
       expect(out).toContain('call load_skill_file("house-style")');
       expect(out).not.toMatch(/call Skill\("house-style"\)/);
@@ -432,13 +434,13 @@ describe('buildSystemPrompt — <project_writing_skill> points at load_skill_fil
         contextType,
         brief: null,
         planMode: true,
-        writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+        bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
       });
-      // 0.2.93: the block defers to <project_writing_skill/> for the loading
+      // 0.2.93: the block defers to <binding_skill/> (2.1.121) for the loading
       // frequency instead of demanding a reload every turn — the system prompt is
       // frozen after the first turn, so a per-turn directive outlives its own
       // premise and re-reads an immutable skill for the rest of the thread.
-      expect(out).toContain('conform to the writing style referenced in <project_writing_skill/>');
+      expect(out).toContain('conform to the skill named in <binding_skill/>');
       expect(out).not.toContain('has been called this turn');
       // Every remaining `Skill(` is the empty-argument prohibition itself.
       expect(out).not.toMatch(/Skill\((?!\))/);
@@ -1095,7 +1097,7 @@ describe('buildSystemPrompt — no <task_tracking> block (2.1.56)', () => {
         expect(out, `${contextType}/${enabled}`).not.toContain('TASK LIST');
       }
     }
-    expect(build({ contextType: 'brief', brief: null, writingStyleSkill: null })).not.toContain('<task_tracking>');
+    expect(build({ contextType: 'brief', brief: null, bindingSkill: null })).not.toContain('<task_tracking>');
     expect(mainPromptBlockNames()).not.toContain('task_tracking');
     expect(DEFAULT_COMPOSITION.some((entry) => entry.block === 'task_tracking')).toBe(false);
   });
@@ -1573,7 +1575,7 @@ describe('buildSystemPrompt — layer order (0.2.50)', () => {
     workspaceProjects: PEERS,
     workspaceName: 'acme',
     availableSkills: [{ slug: 'house-rules', description: 'always on' }],
-    writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+    bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
     specLanguage: 'Polish',
     conversationalLanguage: 'Polish',
     agentPathScope: {
@@ -1742,7 +1744,7 @@ describe('buildSystemPrompt — no project or phantom-tool leaks (0.2.50)', () =
       brief: null,
       planMode: true,
       mcpInventory: CHAT_INVENTORY,
-      writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
       agentPathScope: {
         allowedPaths: [],
         disallowedPaths: [],
@@ -1949,7 +1951,7 @@ describe('buildSystemPrompt — the block table under frames it was not written 
    * The two surfaces get opposite defaults when no row applies, which is the
    * asymmetry the profile gate settles on too. A host tool with no row is not
    * listed — `load_skill_file` is the one, deliberately, and prohibiting it would
-   * contradict `<project_writing_skill>`. An undeclared PLUGIN tool is listed:
+   * contradict `<binding_skill>`. An undeclared PLUGIN tool is listed:
    * the host has never seen that surface and the cost runs the other way.
    */
   it('lists an undeclared plugin tool and still exempts host `load_skill_file`', () => {
@@ -2011,7 +2013,7 @@ describe('prompt composition is declared by the context type (0.2.97)', () => {
       'brief_tools_usage',
       'conversational_language',
       'available_skills',
-      'project_writing_skill',
+      'binding_skill',
       'brief_scope',
       'current_brief',
       'annotations',
@@ -2038,7 +2040,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
       brief: null,
       patch: null,
       interactionRules: CONTEXT_TYPE_REGISTRY[value as keyof typeof CONTEXT_TYPE_REGISTRY].interactionRules,
-      writingStyleSkill: { slug: 'house-style', title: 'House Style' },
+      bindingSkill: { slug: 'house-style', title: 'House Style', source: 'writing-style' },
       agentFilesystemAccess: { enabled: false },
       mcpInventory: CHAT_INVENTORY,
       ...extra,
@@ -2102,7 +2104,7 @@ describe('M48 — composition by the row of the registry (2.1.88)', () => {
       expect(compositionOfRow(row).some((e) => e.block === 'writing_style_brief_workflow'), row.value).toBe(false);
       // …and no prompt carries it, with a writing style active or not.
       expect(promptOf(row.value), row.value).not.toContain('writing_style_brief_workflow');
-      expect(promptOf(row.value, { writingStyleSkill: null }), row.value).not.toContain('writing_style_brief_workflow');
+      expect(promptOf(row.value, { bindingSkill: null }), row.value).not.toContain('writing_style_brief_workflow');
     }
   });
 });

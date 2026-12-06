@@ -2,6 +2,7 @@ import type { Brief } from '../../../../shared/entities.js';
 import type { Root } from '../../../../shared/types.js';
 import { attrs } from '../glue.js';
 import type { PromptBlock } from '../types.js';
+import type { BindingSkillScopeContribution } from './m37-skills.js';
 
 /* M21 — Briefs: the brief-tools surface, the brief's root scope and the brief
  * itself. Rendered only where a brief is pinned; which composition carries them
@@ -88,6 +89,21 @@ function buildCurrentBrief(brief: Brief): string {
     `</current_brief>`,
   ].join('\n');
 }
+
+/**
+ * 2.1.121 (template `szablon-binding-skill`, M37 `hobladq2`) — M21's scope
+ * sentence of `<binding_skill>`, for the source `skill hosta brief-authoring`:
+ * what the brief methodology of the host binds. The frame is M37's; this is the
+ * only line that differs from the other sources. No row names this source yet
+ * (the `brief` row is `—` in 2.1.121), so the sentence waits for its row.
+ */
+export const M21_BINDING_SKILL_SCOPE: BindingSkillScopeContribution = {
+  module: 'M21',
+  matches: (skill) => skill.source === 'host-skill' && skill.slug === 'brief-authoring',
+  lines: [
+    `This turn writes a brief, and the brief methodology of this application is BINDING on how you write it: how you partition the delta, how findings become a narrative, and which changes never become a unit of work. It is the same whatever writing style the specification uses.`,
+  ],
+};
 
 export const M21_PROMPT_BLOCKS: readonly PromptBlock[] = [
   { name: 'brief_tools_usage', render: () => BRIEF_TOOLS_USAGE },

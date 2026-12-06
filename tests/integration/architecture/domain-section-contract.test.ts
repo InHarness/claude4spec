@@ -223,16 +223,12 @@ describe('the layered-vertical-slices package carries the `Domain` section contr
   });
 
   /**
-   * The brief workflow's recognition table decides what reaches an implementer in
-   * another repository. `Domain` is the module's own substance, so a diff in it is
-   * feature substance — classified with `Cel`, not dropped as spec-format the way a
-   * layer file's slice schema is.
+   * 2.1.121 (`x4imgq6m`): the brief recognition table left with the brief
+   * workflows — the style carries no brief methodology, so there is no table here
+   * to classify a `Domain` diff in.
    */
-  it('classifies a `Domain` diff as substantive in the brief recognition table', () => {
-    const brief = files['workflows/brief.md'] ?? '';
-    const row = brief.split('\n').find((l) => l.startsWith('| Diff inside `modules/MXX-*.md` § `Domain`'));
-    expect(row, 'no recognition-table row for a `Domain` diff').toBeDefined();
-    expect(row).toContain('substantive');
-    expect(row).toMatch(/Translate/);
+  it('carries no brief recognition table: the style ships no brief workflow', () => {
+    expect(files['workflows/brief.md']).toBeUndefined();
+    expect(files['workflows/brief-workflow.md']).toBeUndefined();
   });
 });

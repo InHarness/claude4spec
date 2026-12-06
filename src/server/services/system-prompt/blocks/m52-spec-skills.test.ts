@@ -94,7 +94,7 @@ describe('<available_skills> — M52 lines (2.1.9)', () => {
       WRITE_LINE,
       HITS_LINE,
       'Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.',
-      'Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("billing-guide", "workflows/brief.md").',
+      'Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("billing-guide", "workflows/patch.md").',
       'Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.',
     ]);
   });
@@ -191,7 +191,7 @@ describe('<available_skills> — M52 lines (2.1.9)', () => {
       '<available_skills>',
       '  <skill slug="p" description="d" origin="project-exposed" project="billing"/>',
       '  Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.',
-      '  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("p", "workflows/brief.md").',
+      '  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("p", "workflows/patch.md").',
       '  Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.',
       '</available_skills>',
     ]);

@@ -186,7 +186,7 @@ function full(contextType: SystemPromptInput['contextType'], over: Partial<Syste
       contextType === 'brief' ? BRIEF_INVENTORY : contextType === 'patch' ? PATCH_INVENTORY : FULL_INVENTORY,
     workspaceProjects: PEERS_UNIQUE,
     workspaceName: 'default',
-    writingStyleSkill: { slug: 'layered-vertical-slices', title: 'Layered "vertical" slices' },
+    bindingSkill: { slug: 'layered-vertical-slices', title: 'Layered "vertical" slices', source: 'writing-style' },
     availableSkills: [
       { slug: 'layered-vertical-slices', description: 'The style.', origin: 'plugin' },
       { slug: 'mockup-generator', description: 'Makes <mockups> & more.', origin: 'plugin' },
@@ -265,8 +265,8 @@ const SCENARIOS: Record<string, SystemPromptInput> = {
   'chat peers, no workspace name': full('chat', { workspaceName: undefined }),
 
   // ── skills ───────────────────────────────────────────────────────────────
-  'chat no writing style, no skills': full('chat', { writingStyleSkill: null, availableSkills: [] }),
-  'brief no writing style, no skills': full('brief', { writingStyleSkill: null, availableSkills: [] }),
+  'chat no writing style, no skills': full('chat', { bindingSkill: null, availableSkills: [] }),
+  'brief no writing style, no skills': full('brief', { bindingSkill: null, availableSkills: [] }),
 
   // ── entity types ─────────────────────────────────────────────────────────
   'chat endpoint-only': full('chat', { host: endpointOnlyHost }),

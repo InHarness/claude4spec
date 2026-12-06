@@ -7,10 +7,11 @@ import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
  * 2.1.9 — the two prompt-block templates this window changed, asserted VERBATIM
  * against their code-snippet entities, plus the M15 criteria that read them:
  *
- *  - `szablon-project-writing-skill` (M15 L16 `fviol01i`) — the block now carries
- *    the sentence excluding skill packages from the binding style; since 2.1.15
- *    that sentence also routes a writing-style package to `writing-style-author`
- *    (other genres keep `skill-author`);
+ *  - `szablon-binding-skill` (2.1.121; before it `szablon-project-writing-skill`,
+ *    M15 L16 `fviol01i`) — for the source `styl pisania projektu` the block
+ *    carries M15's scope sentence, which excludes skill packages from the binding
+ *    style; since 2.1.15 that sentence also routes a writing-style package to
+ *    `writing-style-author` (other genres keep `skill-author`);
  *  - `szablon-agent-filesystem-access` (M05 L16 `0ffkwcew`) — scaffolding a
  *    writing style is gone from both variants (it writes through
  *    `update_skill_file`, which the flag does not touch).
@@ -33,18 +34,36 @@ function build(overrides: Partial<SystemPromptInput>): string {
 const block = (out: string, tag: string): string =>
   new RegExp(`<${tag}[ >][\\s\\S]*?</${tag}>`).exec(out)?.[0] ?? '';
 
-/** The entity's `code`, placeholders `{slug stylu}` / `{tytuł stylu}` filled. */
-const PROJECT_WRITING_SKILL_TEMPLATE = (slug: string, title: string): string =>
+/**
+ * The entity `szablon-binding-skill`'s `code`, source `styl pisania projektu`:
+ * placeholders `{slug skilla}` / `{tytuł skilla}` filled, M15's scope sentence
+ * in the slot.
+ */
+const BINDING_SKILL_STYLE_TEMPLATE = (slug: string, title: string): string =>
   [
-    `<project_writing_skill slug="${slug}" title="${title}">`,
+    `<binding_skill slug="${slug}" title="${title}">`,
     'This project has an active writing style, and it is BINDING on everything you produce: pages, plans, entity content, and the structure of your answers all follow it.',
     "Skill packages in this project's skills root are outside this binding: when you write or edit one, follow the skill-author skill instead — or writing-style-author when the package is a writing style. The project's pages are always bound, even when the project is itself exposed as a skill or a writing style.",
     '',
-    'You do not know its conventions yet, and this block does not summarise them.',
+    'You do not know its content yet, and this block does not summarise it.',
     `  1. Before your first tool call in this thread, call load_skill_file("${slug}") and read it.`,
-    '  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding the convention.',
-    '</project_writing_skill>',
+    '  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.',
+    '</binding_skill>',
   ].join('\n');
+
+/** The same template, source `skill hosta brief-authoring`: M21's scope sentence in the slot. */
+const BINDING_SKILL_BRIEF_TEMPLATE = (slug: string, title: string): string =>
+  [
+    `<binding_skill slug="${slug}" title="${title}">`,
+    'This turn writes a brief, and the brief methodology of this application is BINDING on how you write it: how you partition the delta, how findings become a narrative, and which changes never become a unit of work. It is the same whatever writing style the specification uses.',
+    '',
+    'You do not know its content yet, and this block does not summarise it.',
+    `  1. Before your first tool call in this thread, call load_skill_file("${slug}") and read it.`,
+    '  2. Treat its content as authoritative. If a request seems to contradict it, surface the conflict rather than quietly overriding it.',
+    '</binding_skill>',
+  ].join('\n');
+
+const STYLE = { slug: 'house-style', title: 'House Style', source: 'writing-style' as const };
 
 /** The entity's `code`, the two variants (comments dropped). */
 const FS_ACCESS_DISABLED = [
@@ -66,16 +85,25 @@ const FS_ACCESS_ENABLED = [
   '</agent_filesystem_access>',
 ].join('\n');
 
-describe('<project_writing_skill> — template (M15 L16, 2.1.9)', () => {
-  it('[entity:szablon-project-writing-skill] the block renders the template verbatim, slug and title filled in', () => {
-    const out = build({ contextType: 'chat', writingStyleSkill: { slug: 'house-style', title: 'House Style' } });
-    expect(block(out, 'project_writing_skill')).toBe(PROJECT_WRITING_SKILL_TEMPLATE('house-style', 'House Style'));
+describe('<binding_skill> — template (M37 `hobladq2`, M15 / M21 scope sentences, 2.1.121)', () => {
+  it('[entity:szablon-binding-skill] the block renders the template verbatim for the writing-style source, slug and title filled in', () => {
+    const out = build({ contextType: 'chat', bindingSkill: STYLE });
+    expect(block(out, 'binding_skill')).toBe(BINDING_SKILL_STYLE_TEMPLATE('house-style', 'House Style'));
   });
 
-  it('[ac:ac-blok-project-writing-skill-zawiera-zd] the block carries the sentence excluding from the binding convention the packages in THIS project\'s skills root, pointing at skill-author and, for a writing-style package, at writing-style-author — in every context type', () => {
-    for (const contextType of ['chat', 'brief', 'patch', 'ask'] as const) {
-      const out = build({ contextType, brief: null, writingStyleSkill: { slug: 'house-style', title: 'House Style' } });
-      const b = block(out, 'project_writing_skill');
+  it('[entity:szablon-binding-skill] the block renders the template verbatim for the host-skill source brief-authoring — only the scope sentence differs', () => {
+    const out = build({
+      contextType: 'brief',
+      brief: null,
+      bindingSkill: { slug: 'brief-authoring', title: 'Brief authoring', source: 'host-skill' },
+    });
+    expect(block(out, 'binding_skill')).toBe(BINDING_SKILL_BRIEF_TEMPLATE('brief-authoring', 'Brief authoring'));
+  });
+
+  it('[ac:ac-blok-project-writing-skill-zawiera-zd] the block carries the sentence excluding from the binding convention the packages in THIS project\'s skills root, pointing at skill-author and, for a writing-style package, at writing-style-author — in every value whose row names the writing style', () => {
+    for (const contextType of ['chat', 'patch', 'ask'] as const) {
+      const out = build({ contextType, bindingSkill: STYLE });
+      const b = block(out, 'binding_skill');
       // 2.1.77: the exclusion names the packages of this project's `skills` root, not "skill packages" at large.
       expect(b, contextType).toContain("Skill packages in this project's skills root are outside this binding");
       expect(b, contextType).toContain('follow the skill-author skill instead');
@@ -86,10 +114,7 @@ describe('<project_writing_skill> — template (M15 L16, 2.1.9)', () => {
   it('[ac:ac-w-projekcie-typu-writing-style-blok-p] in a Writing Style project the block does not exclude the project\'s pages from the binding convention — they are bound, also when the project is itself exposed as a writing style', () => {
     // The block's input carries no project type (the boundary runs by the kind
     // of root, M15 `u7b1qhr1`), so a Writing Style project renders exactly this.
-    const b = block(
-      build({ contextType: 'chat', writingStyleSkill: { slug: 'house-style', title: 'House Style' } }),
-      'project_writing_skill',
-    );
+    const b = block(build({ contextType: 'chat', bindingSkill: STYLE }), 'binding_skill');
     const lines = b.split('\n');
     const exclusion = lines.find((l) => l.includes('outside this binding')) ?? '';
     // The only exclusion is the skills-root packages; pages are named as bound.
@@ -111,8 +136,8 @@ describe('<agent_filesystem_access> — template (M05 L16, 2.1.9)', () => {
 });
 
 describe('config.writingStyle === null in a brief thread (M15 edge cases)', () => {
-  it('[ac:ac-przy-config-writingstyle-null-watek-b] the brief thread keeps the full domain rules of its type (identity, tool whitelist, self-containment invariant) but gets no genre methodology — no <project_writing_skill> block', () => {
-    const out = build({ contextType: 'brief', brief: null, writingStyleSkill: null, interactionRules: INTERACTION_RULES.brief });
+  it('[ac:ac-przy-config-writingstyle-null-watek-b] the brief thread keeps the full domain rules of its type (identity, tool whitelist, self-containment invariant) but gets no genre methodology — no <binding_skill> block', () => {
+    const out = build({ contextType: 'brief', brief: null, bindingSkill: null, interactionRules: INTERACTION_RULES.brief });
     const rules = block(out, 'interaction_context');
     expect(rules).toContain('<interaction_context type="brief">');
     expect(rules).toContain(INTERACTION_RULES.brief);
@@ -121,6 +146,7 @@ describe('config.writingStyle === null in a brief thread (M15 edge cases)', () =
     expect(rules).toContain('only `release-tools` is mounted');
     expect(rules).toContain('THE SELF-CONTAINMENT INVARIANT');
     // No methodology: no style to open, so no order to read one.
+    expect(out).not.toContain('<binding_skill');
     expect(out).not.toContain('<project_writing_skill');
     // (Scoped to the style's read order: M52's always-on `skill_ref` line in
     // <available_skills> also says "call load_skill_file(", and is not methodology.)

@@ -67,7 +67,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
       '  A <skill_ref slug="x"/> in the user\'s message means: call load_skill_file("x") first, before anything else.',
       '  An entry with origin="project-exposed" is read-only here: to change it, propose the change to that project with ask, using its project attribute as the address.',
       '  Open a skill with load_skill_file(slug) — it returns the skill body plus a manifest of its package files.',
-      '  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("mockups", "workflows/brief.md").',
+      '  Read a subfile the skill points you to with load_skill_file(slug, file), e.g. load_skill_file("mockups", "workflows/patch.md").',
       '  Never open a skill with the native Skill() tool and never read one with Read — skills are not files you can reach; load_skill_file is the only channel.',
       '</available_skills>',
     ]);
@@ -75,7 +75,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
     // Empty listing: the frame stands, with the literal example slug.
     const empty = block(build({ contextType: 'brief', brief: null, availableSkills: [] }));
     expect(empty).not.toContain('<skill ');
-    expect(empty).toContain('load_skill_file("some-skill", "workflows/brief.md")');
+    expect(empty).toContain('load_skill_file("some-skill", "workflows/patch.md")');
   });
 
   /**
@@ -137,7 +137,7 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
       const resolver = new SkillResolver(registry, tmp);
 
       for (const contextType of KNOWN_CONTEXT_TYPES) {
-        const { listing, writingStyle } = resolver.resolveForContext(contextType);
+        const { listing, bindingSkill } = resolver.resolveForContext(contextType);
         if (!pluginReached(contextType)) {
           expect(listing, contextType).toEqual([]);
           continue;
@@ -147,12 +147,12 @@ describe('<available_skills> — M37 frame (2.1.9)', () => {
           contextType,
           brief: null,
           availableSkills: listing,
-          writingStyleSkill: writingStyle,
+          bindingSkill,
         });
         // One row, and it is exactly three attributes — nothing else of the skill.
         expect(block(out).match(/<skill /g)).toHaveLength(1);
         expect(block(out)).toContain('<skill slug="mockups" description="author mockups" origin="plugin"/>');
-        expect(out).not.toContain('<project_writing_skill slug="mockups"');
+        expect(out).not.toContain('<binding_skill slug="mockups"');
         expect(out).not.toContain('MOCKUP-BODY-MARKER');
         expect(out).not.toContain('TEMPLATE-MARKER');
       }
