@@ -117,14 +117,16 @@ describe('patch-tools (thread-bound)', () => {
     expect((await call('get_patch', {})).body.path).toBe('p.md');
   });
 
-  it('every patch operation with internal = direct has a tool here, and the counts match', () => {
+  it('every patch operation with internal = direct has a tool here, and the counts match — except `create_patch` (2.1.121), rendered on the run role\'s `implementation-tools`', () => {
     registerCoreOperations();
     const internalDirect = CATALOG.list()
       .filter((op) => op.name.endsWith('_patch') || op.name.includes('_patch_'))
       .filter((op) => op.channels.internal.kind === 'direct')
+      .filter((op) => !(op.renderings?.internal ?? []).every((r) => r.startsWith('implementation-tools.')))
       .map((op) => op.name)
       .sort();
     expect(internalDirect).toEqual([...PATCH_THREAD_TOOL_NAMES].sort());
+    expect(CATALOG.require('create_patch').renderings?.internal).toEqual(['implementation-tools.create_patch']);
   });
 
   /**
@@ -359,45 +361,45 @@ describe('patch-tools (thread-bound)', () => {
   const notAPatch = async (rel: string) =>
     fs.writeFile(path.join(cwd, 'patches', rel), ['---', 'type: plan', 'title: Not a patch', '---', '', '# Plan', ''].join('\n'), 'utf-8');
 
-  it('[entity:create-patch] create_patch as its record declares it: project, direct, internal/mcp n/a with the record\'s reasons, cli/rest direct, file+db+ui-notify, not idempotent, literal content, codes BRIEF_NOT_FOUND, VALIDATION, PATCH_WRITE_FAILED, no renderings — the slug `{brief-slug}-{slugify(desc)}.md` from the server, two filings of one drift two files, an unknown brief BRIEF_NOT_FOUND, a missing brief / empty desc / no body / unknown kind VALIDATION', async () => {
+  it('[entity:create-patch] create_patch as its record declares it (2.1.121): project, direct, internal direct rendered by implementation-tools · create_patch, cli/rest direct, mcp n/a with the record\'s reason, file+db+ui-notify, not idempotent, literal content, codes RELEASE_NOT_FOUND, SPEC_PROJECT_NOT_DECLARED, SPEC_PROJECT_UNAVAILABLE, VALIDATION, PATCH_WRITE_FAILED — the name `{release-slug}-{slugify(desc)}-{marker}.md` from the server, two filings of one drift two files with different names, an unknown release RELEASE_NOT_FOUND with no file, a missing release / empty desc / no body / unknown kind VALIDATION', async () => {
     const op = expectPatchOperationRecord({
       nazwa: 'create_patch',
       channels: {
-        internal: { kind: 'na', reason: 'producentem patcha jest terminalowy agent-implementer, a wątek `patch` patch **stosuje**, zamiast go zgłaszać' },
+        internal: { kind: 'direct' },
         cli: { kind: 'direct' },
-        mcp: { kind: 'na', reason: 'zgłoszenie driftu ma jednego producenta, implementera pracującego kanałem `cli`' },
+        mcp: { kind: 'na', reason: 'zgłoszenie odchylenia ma producentów w kanałach `cli` i `internal`; klient kanału `mcp` nie implementuje briefu' },
         rest: { kind: 'direct' },
       },
       efekty: ['file', 'db', 'ui-notify'],
       idempotencja: false,
       opisTresci: 'literal',
-      kodyBledow: ['BRIEF_NOT_FOUND', 'VALIDATION', 'PATCH_WRITE_FAILED'],
-      narzedzia: {},
+      kodyBledow: ['RELEASE_NOT_FOUND', 'SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_UNAVAILABLE', 'VALIDATION', 'PATCH_WRITE_FAILED'],
+      narzedzia: { internal: ['implementation-tools-create-patch'] },
     });
-    // The intent, not a finished file: brief, desc, kind, body (+ reporter).
-    expect(Object.keys(op.inputSchema).sort()).toEqual(['body', 'brief', 'createdBy', 'desc', 'patchKind']);
+    // The intent, not a finished file: release, desc, kind, body (+ reporter).
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['body', 'createdBy', 'desc', 'patchKind', 'release']);
     // No patch-thread tool files a patch.
     expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('create_patch');
 
-    const briefsDirAbs = path.join(cwd, 'briefs');
     const patchesDirAbs = path.join(cwd, 'patches');
-    await fs.mkdir(briefsDirAbs, { recursive: true });
-    await fs.writeFile(path.join(briefsDirAbs, 'v1-to-v2.md'), '---\ntype: brief\n---\n\n# Brief\n', 'utf-8');
-    const deps = { briefsDirAbs, patchesDirAbs };
-    const input = { brief: 'v1-to-v2.md', desc: 'Missing path', body: 'what drifted' };
+    const deps = { patchesDirAbs, releaseExists: (name: string) => name === '2.1.120' };
+    const input = { release: '2.1.120', desc: 'Missing path', body: 'what drifted' };
 
     const first = await createPatch(deps, input, 'rest');
-    expect(first).toEqual({ path: 'v1-to-v2-missing-path.md' });
+    expect(first.path).toMatch(/^2-1-120-missing-path-\d{8}t\d{6}z-[a-z0-9]{4}\.md$/);
     const second = await createPatch(deps, input, 'rest');
     expect(second.path).not.toBe(first.path);
-    expect((await fs.readdir(patchesDirAbs)).filter((f) => f.startsWith('v1-to-v2-missing-path'))).toHaveLength(2);
+    expect((await fs.readdir(patchesDirAbs)).filter((f) => f.startsWith('2-1-120-missing-path'))).toHaveLength(2);
     const written = await fs.readFile(path.join(patchesDirAbs, first.path), 'utf-8');
     expect(written).toMatch(/type: patch/);
-    expect(written).toMatch(/brief: v1-to-v2\.md/);
+    expect(written).toMatch(/release: 2\.1\.120/);
+    expect(written).not.toMatch(/^brief:/m);
     expect(written).toMatch(/applied: false/);
 
-    await expect(createPatch(deps, { ...input, brief: 'no-such-brief.md' }, 'rest')).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND' });
-    await expect(createPatch(deps, { ...input, brief: undefined }, 'rest')).rejects.toMatchObject({ code: 'VALIDATION' });
+    const before = (await fs.readdir(patchesDirAbs)).length;
+    await expect(createPatch(deps, { ...input, release: '9.9.9' }, 'rest')).rejects.toMatchObject({ code: 'RELEASE_NOT_FOUND' });
+    expect((await fs.readdir(patchesDirAbs)).length).toBe(before);
+    await expect(createPatch(deps, { ...input, release: undefined }, 'rest')).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(createPatch(deps, { ...input, desc: '  ' }, 'rest')).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(createPatch(deps, { ...input, body: undefined }, 'rest')).rejects.toMatchObject({ code: 'VALIDATION' });
     await expect(createPatch(deps, { ...input, patchKind: 'typo' }, 'rest')).rejects.toMatchObject({ code: 'VALIDATION' });

@@ -1387,7 +1387,8 @@ export type PatchKind = 'drift' | 'missing' | 'incorrect' | 'clarification';
  */
 export const PATCH_IMMUTABLE_FRONTMATTER_KEYS = [
   'type',
-  'brief',
+  // 2.1.121 (M23 `m23fmt01`): `release` replaces `brief`.
+  'release',
   'patch_kind',
   'created_at',
   'created_by',
@@ -1395,8 +1396,13 @@ export const PATCH_IMMUTABLE_FRONTMATTER_KEYS = [
 
 export interface PatchFrontmatter {
   type: 'patch';
-  /** Path of the associated brief (relative to the `briefs` root). Absent ⇒ resolve by filename prefix. */
-  brief?: string;
+  /**
+   * 2.1.121 (M23 `m23fmt01`, `m23rel01`) — the NAME of the release of this
+   * specification the deviation was filed against. Absent (a legacy patch with
+   * a `brief` field) or naming a release the project does not have ⇒ the patch's
+   * release is unknown. No fallback by file-name prefix.
+   */
+  release?: string;
   patch_kind: PatchKind;
   created_at: string;
   created_by: string;

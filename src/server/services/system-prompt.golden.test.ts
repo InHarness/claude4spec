@@ -147,11 +147,13 @@ function patch(kind?: string): PatchDetail {
       ...(kind ? { patch_kind: kind } : {}),
       created_at: '2026-01-01',
       created_by: 'agent',
-      brief: '0-1-0-to-0-2-0.md',
+      release: '0.2.0',
     },
     body: 'Patch body',
     content: '---\ntype: patch\n---\nPatch body',
     hash: 'patchhash',
+    // 2.1.121 (M23 `m23rel01`): the release of the pin, known in the project.
+    release: '0.2.0',
   } as unknown as PatchDetail;
 }
 

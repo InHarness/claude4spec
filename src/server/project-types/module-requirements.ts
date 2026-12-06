@@ -36,6 +36,9 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   M14: [PAGES], // Page Links — `89kxcfga`
   M15: [PAGES], // Writing Styles — `ponc12lm`
   M19: [PAGES], // References & Consistency — `l5ti1ui1`
+  // 2.1.121 (M23 `iifnvhtu`): Patches requires `pages` (no longer `briefs`) — a
+  // patch proposes a change of the specification, applied to its pages and entities.
+  M23: [PAGES],
   // 2.1.99 (M22 `me0mgrms` removed): External Skills requires no capability —
   // it exists in every type; its set follows the SOURCE project (`8tvwx2ry`).
   // 2.1.121 (M36 `z89ez33c`): Chat Artifacts requires nothing — each entry of its

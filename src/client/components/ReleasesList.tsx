@@ -1,7 +1,11 @@
 import { Link } from '@tanstack/react-router';
 import { GitCommit, Plus } from 'lucide-react';
 import { useReleaseList } from '../hooks/useReleases.js';
+import { usePatches } from '../hooks/usePatches.js';
+import { useConfig } from '../hooks/useConfig.js';
+import { hasPagesCapability } from '../lib/capabilities.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
+import { groupPatchesByRelease, ReleasePatchesBlock, ReleaseUnknownPatches } from './release/ReleasePatches.js';
 
 interface Props {
   /** 0.1.122: "+ Create release" now lives in the shared ReleasesPage header
@@ -14,6 +18,16 @@ export function ReleasesList({ onCreateClick }: Props) {
   // block — briefs moved to the Codebase project, and the release backend and
   // this screen no longer join them in.
   const { data: releases = [], isLoading } = useReleaseList();
+  // 2.1.121 (M23 `m23ui01`): the "Patches" block of each card and the
+  // "Release unknown" group — patches joined to the cards here, by the release
+  // NAME of their `release` field (one list read, not one per card). M23
+  // requires `pages` (`iifnvhtu`): without it there are no patches to read.
+  const hasPages = hasPagesCapability(useConfig().data?.capabilities);
+  const { data: patches = [] } = usePatches({ enabled: hasPages });
+  const { known: patchesByRelease, unknown: unknownPatches } = groupPatchesByRelease(
+    patches,
+    releases.map((r) => r.name),
+  );
 
   return (
     <div className="flex-1 overflow-auto nice-scroll">
@@ -48,35 +62,43 @@ export function ReleasesList({ onCreateClick }: Props) {
         )}
         <div className="space-y-2">
           {releases.map((r) => (
-            <Link
+            <div
               key={r.id}
-              to="/releases/$name"
-              params={{ name: r.name }}
-              className="flex items-start gap-3 px-4 py-3 rounded-md transition-colors"
+              data-release-card={r.name}
+              className="px-4 py-3 rounded-md"
               style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)' }}
             >
-              <GitCommit size={14} style={{ color: 'var(--c-accent)', marginTop: 3 }} />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-baseline gap-2">
-                  <span className="text-[14px] font-semibold font-mono" style={{ color: 'var(--c-ink)' }}>
-                    {r.name}
-                  </span>
-                  <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-                    by {r.createdBy} · {formatDate(r.createdAt)}
-                  </span>
+              <Link
+                to="/releases/$name"
+                params={{ name: r.name }}
+                className="flex items-start gap-3 transition-colors"
+              >
+                <GitCommit size={14} style={{ color: 'var(--c-accent)', marginTop: 3 }} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-[14px] font-semibold font-mono" style={{ color: 'var(--c-ink)' }}>
+                      {r.name}
+                    </span>
+                    <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
+                      by {r.createdBy} · {formatDate(r.createdAt)}
+                    </span>
+                  </div>
+                  <div
+                    className="text-[12.5px] mt-1"
+                    style={{ color: 'var(--c-muted)' }}
+                  >
+                    {r.description}
+                  </div>
+                  {/* 2.1.47: the card of a release that accepted a shadow names it — `id @ sha7`. */}
+                  <AcceptedShadowLine acceptedShadow={r.acceptedShadow} className="mt-1" />
                 </div>
-                <div
-                  className="text-[12.5px] mt-1"
-                  style={{ color: 'var(--c-muted)' }}
-                >
-                  {r.description}
-                </div>
-                {/* 2.1.47: the card of a release that accepted a shadow names it — `id @ sha7`. */}
-                <AcceptedShadowLine acceptedShadow={r.acceptedShadow} className="mt-1" />
-              </div>
-            </Link>
+              </Link>
+              {/* Outside the card's link: a patch row carries its own "Open" link. */}
+              <ReleasePatchesBlock patches={patchesByRelease.get(r.name) ?? []} />
+            </div>
           ))}
         </div>
+        {!isLoading && <ReleaseUnknownPatches patches={unknownPatches} />}
       </div>
     </div>
   );

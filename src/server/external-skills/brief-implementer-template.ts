@@ -80,11 +80,11 @@ When you discover that the brief diverges from reality — a missing detail, an 
 
 \`\`\`sh
 printf '%s\\n' "$PATCH_BODY" | c4s create-patch \\
-  --brief <brief-path> --desc "<short-desc>" --kind drift \\
+  --release <release-name> --desc "<short-desc>" --kind drift \\
   ${identity}
 \`\`\`
 
-The body (from stdin, or \`--body-file <f>\`) goes below an auto-generated \`# Patch — <short-desc>\` heading. Structure the body as two sections: a \`## What I found\` section (the drift / missing detail / incorrect assumption) and a \`## Suggestion\` section (what the spec-author should consider in a follow-up brief or entity edits). \`c4s create-patch\` records all the metadata for you (which brief it relates to, the kind from \`--kind\`, defaulting to \`drift\`) — you only write the markdown body.
+The body (from stdin, or \`--body-file <f>\`) goes below an auto-generated \`# Patch — <short-desc>\` heading. Structure the body as two sections: a \`## What I found\` section (the drift / missing detail / incorrect assumption) and a \`## Suggestion\` section (what the spec-author should consider in a follow-up brief or entity edits). \`c4s create-patch\` records all the metadata for you (the release of the specification it is filed against — \`--release\`, the release you implemented against, e.g. the brief's \`toRelease\` —, the kind from \`--kind\`, defaulting to \`drift\`) — you only write the markdown body.
 
 \`--kind\` values:
 

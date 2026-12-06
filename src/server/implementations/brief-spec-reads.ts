@@ -129,10 +129,30 @@ export function briefImplementationSpec(deps: SpecProjectReadsDeps): BriefImplem
       };
     },
     planReads: (ref) => briefPlanReads(deps, ref),
-    createPatch: (ref, input) =>
-      specProjectWrite(deps, ref.projectId, (w) =>
-        w.createPatch({ brief: ref.path, desc: input.desc, patchKind: input.kind, body: input.body, createdBy: BRIEF_PATCH_CREATED_BY }),
-      ),
-    markBriefImplemented: (ref) => specProjectWrite(deps, ref.projectId, (w) => w.markBriefImplemented(ref.path)),
+    /**
+     * 2.1.121 (M23 `m23rel01`): a patch is pinned to a release of the spec project,
+     * not to the brief — the release the brief's window ends at (`origin.to`),
+     * the one the implementation read. A brief without a window has no release
+     * to pin a patch to: `VALIDATION`, nothing filed.
+     */
+    createPatch: async (ref, input) => {
+      const brief = await readSpecProjectBrief(deps, { specProject: ref.projectId, path: ref.path });
+      const release = brief.frontmatter.origin?.to ?? null;
+      if (release === null) {
+        throw new DomainError('VALIDATION', `brief '${ref.path}' has no release window: a patch is pinned to a release of the specification`);
+      }
+      return specProjectWrite(deps, ref.projectId, (w) =>
+        w.createPatch({ release, desc: input.desc, patchKind: input.kind, body: input.body, createdBy: BRIEF_PATCH_CREATED_BY }),
+      );
+    },
+    markBriefImplemented: (ref) =>
+      specProjectWrite(deps, ref.projectId, (w) => {
+        if (!w.markBriefImplemented) {
+          throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${ref.projectId}' has no briefs`, undefined, {
+            status: 'no-releases',
+          });
+        }
+        return w.markBriefImplemented(ref.path);
+      }),
   };
 }

@@ -334,8 +334,8 @@ export function backgroundActivationSteps(
  * Returns the ids of the roots whose directory this call created.
  *
  * Skipped: 2.1.77 (M01 `hbib9dy0`, step 8) the entity store without
- * `entities`; (M21 `dcagtfpe`, M23 `iifnvhtu`) the brief and patch roots
- * without `briefs`; and 2.1.89 (`ac-swiezy-bootstrap-tworzy-katalogi-wszy`) a
+ * `entities`; (M21 `dcagtfpe`) the brief root without `briefs`; (2.1.121,
+ * M23 `iifnvhtu`) the patch root without `pages`; and 2.1.89 (`ac-swiezy-bootstrap-tworzy-katalogi-wszy`) a
  * root whose `dir` is the project directory itself (`.`, the `sources` kind) —
  * the project directory is not a fixed directory a bootstrap creates.
  */
@@ -354,7 +354,9 @@ export function createRegistryRootDirs(
     // directory; removing that root from the registry is left open.
     if (root.kind === PAGES_KIND && !capabilities.has(PAGES)) continue;
     if (root.kind === 'entities' && !capabilities.has(ENTITIES)) continue;
-    if ((root.kind === 'briefs' || root.kind === 'patches') && !capabilities.has(BRIEFS)) continue;
+    if (root.kind === 'briefs' && !capabilities.has(BRIEFS)) continue;
+    // 2.1.121 (M23 `iifnvhtu`): the patch module requires `pages`, not `briefs`.
+    if (root.kind === 'patches' && !capabilities.has(PAGES)) continue;
     const abs = path.resolve(cwd, root.dir);
     if (abs === project) continue;
     if (fs.existsSync(abs)) continue;

@@ -21,8 +21,9 @@ import { addressingParam, artifactAddressingShape } from '../operations/addressi
  * Invariant (catalog): every patch operation with `internal = direct` has a tool
  * here, and nothing else does — today `get_patch` and `mark_patch_applied`.
  * `create_patch` is NOT one of them: a patch is filed by the implementing agent
- * in its terminal (`cli`) or over REST, and the patch thread applies a patch, it
- * does not file one.
+ * in its terminal (`cli`), over REST, or (2.1.121) by the builder of a brief
+ * implementation through `implementation-tools`; the patch thread applies a
+ * patch, it does not file one.
  */
 export interface PatchThreadToolsContext {
   threadId: string;

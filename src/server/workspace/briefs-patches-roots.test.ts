@@ -206,7 +206,8 @@ describe('M21 / M23 — the `briefs` and `patches` root kinds (2.1.8)', () => {
     });
     expect(PATCH_HEADER).toEqual({
       type: 'patch',
-      immutable: ['type', 'brief', 'patch_kind', 'created_at', 'created_by'],
+      // 2.1.121 (M23 `yp20j51v`): `release` replaces `brief`.
+      immutable: ['type', 'release', 'patch_kind', 'created_at', 'created_by'],
       mutable: ['applied'],
       // 2.1.102 — `nagłówek w osi wersji: nie`: the header is off the version axis.
       inVersionAxis: false,

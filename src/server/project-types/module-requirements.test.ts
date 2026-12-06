@@ -12,13 +12,15 @@ import { hostProjectTypeRegistry } from './registry.js';
 import { projectCapabilitySet } from './capabilities.js';
 
 describe('L19 `Moduł wymaga` — modules requiring `pages` (2.1.89)', () => {
-  it('the modules whose `Moduł wymaga` lists `pages` (M08, M10, M12, M14, M15, M19, M56, M63) require exactly it, and it is a declared capability owned by M02', () => {
+  it('[section:iifnvhtu] the modules whose `Moduł wymaga` lists `pages` (M08, M10, M12, M14, M15, M19, M23, M56, M63) require exactly it, and it is a declared capability owned by M02', () => {
     const pagesModules = Object.keys(MODULE_REQUIREMENTS).filter((m) => MODULE_REQUIREMENTS[m]!.includes('pages'));
     // 2.1.113 (M63 `gwwpggbk`): Plan Execution joins. 2.1.121: M36 requires nothing
     // (`z89ez33c`), M06 requires `pages` albo `briefs` (`5w73z01e`).
     expect(pagesModules.sort()).toEqual(
-      ['M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M56', 'M63'].sort(),
+      ['M08', 'M10', 'M12', 'M14', 'M15', 'M19', 'M23', 'M56', 'M63'].sort(),
     );
+    // 2.1.121 (M23 `iifnvhtu`): Patches requires `pages`, not `briefs`.
+    expect(moduleMounted(projectCapabilitySet(['code-root', 'code-write', 'briefs']), 'M23')).toBe(false);
     expect(MODULE_REQUIREMENTS).not.toHaveProperty('M36');
     // 2.1.121 (M46 `tu1lzvra` removed): Transagent requires nothing — a Codebase
     // project's `code_reader` orders a brief through it.

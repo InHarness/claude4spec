@@ -84,6 +84,30 @@ describe('bootstrapProject — system roots', () => {
     expect(mkdirs).not.toContain(path.resolve(fresh));
   });
 
+  it('2.1.121 (M23 `iifnvhtu`): the patch root needs `pages`, the brief root `briefs` — a project with `pages` and without `briefs` gets `patches`, not `briefs`', () => {
+    const registry = new RootRegistry([{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
+    const roots = registry.list();
+    const patches = roots.find((r) => r.kind === 'patches');
+    const briefs = roots.find((r) => r.kind === 'briefs');
+    expect(patches).toBeDefined();
+    expect(briefs).toBeDefined();
+
+    const spec = path.join(dir, 'spec');
+    fs.mkdirSync(spec);
+    const createdSpec = createRegistryRootDirs(spec, roots, new Set(['pages', 'entities']));
+    expect(createdSpec).toContain(patches!.id);
+    expect(createdSpec).not.toContain(briefs!.id);
+    expect(fs.statSync(path.join(spec, patches!.dir)).isDirectory()).toBe(true);
+    expect(fs.existsSync(path.join(spec, briefs!.dir))).toBe(false);
+
+    const code = path.join(dir, 'code');
+    fs.mkdirSync(code);
+    const createdCode = createRegistryRootDirs(code, roots, new Set(['briefs']));
+    expect(createdCode).toContain(briefs!.id);
+    expect(createdCode).not.toContain(patches!.id);
+    expect(fs.existsSync(path.join(code, patches!.dir))).toBe(false);
+  });
+
   it('[ac:ac-swiezy-bootstrap-nie-zapisuje-w-confi] a fresh bootstrap writes no system root into config.json — neither as roots[] entries nor as separate keys', () => {
     boot();
     const raw = JSON.parse(fs.readFileSync(path.join(cwd, '.claude4spec', 'config.json'), 'utf8')) as Record<string, unknown>;

@@ -28,18 +28,20 @@ type Envelope<T> = { data: T };
 const encodePatchPath = encodeArtifactPath;
 
 /**
- * Reconstructed list-item view — field-compatible with the old (removed)
- * `PatchListItem` DTO, so `BriefsList.tsx` needs no further changes beyond
- * importing this type from here instead of `shared/entities.js`. `briefRef` is
- * the RAW (unresolved) `frontmatter.brief` value — the by-filename-prefix
- * fallback resolution that `PatchService.resolveBriefPath` does server-side
- * for the *legacy* `briefPath` field is reimplemented client-side in
- * `BriefsList.tsx` (the only consumer that groups patches under a brief),
- * since it needs the full list of known brief paths to do so.
+ * List-item view of a patch, built from the generic `ArtifactListItem`.
+ *
+ * 2.1.121 (M23 `m23rel01`, `m23ui01`): `releaseRef` is the RAW
+ * `frontmatter.release` value — the NAME of the release the patch is pinned
+ * to. Whether that release is known is decided by the screen that joins
+ * patches to releases (`ReleasesList.tsx`, by name), against the project's
+ * release list; absent or naming no release ⇒ "Release unknown". A legacy
+ * `brief` field is ignored: there is no relation patch↔brief any more.
  */
 export interface PatchListItemView {
   path: string;
-  briefRef: string | undefined;
+  /** `frontmatter.title`, else the file-name stem (a list item carries no body to take an H1 from). */
+  title: string;
+  releaseRef: string | undefined;
   patchKind: PatchKind;
   /** 0.2.14: replaced `status: awaiting | completed`. Absent frontmatter key = `false`. */
   applied: boolean;
@@ -70,7 +72,8 @@ function deriveTitle(path: string, frontmatter: Record<string, unknown>, body: s
 
 function toPatchListItemView(item: ArtifactListItem): PatchListItemView {
   const fm = item.frontmatter as {
-    brief?: string;
+    title?: unknown;
+    release?: unknown;
     patch_kind?: unknown;
     applied?: unknown;
     created_at?: unknown;
@@ -79,7 +82,8 @@ function toPatchListItemView(item: ArtifactListItem): PatchListItemView {
   const createdAt = fm.created_at instanceof Date ? fm.created_at.toISOString() : String(fm.created_at ?? '');
   return {
     path: item.path,
-    briefRef: typeof fm.brief === 'string' && fm.brief.length > 0 ? fm.brief : undefined,
+    title: typeof fm.title === 'string' && fm.title.length > 0 ? fm.title : stem(item.path),
+    releaseRef: typeof fm.release === 'string' && fm.release.length > 0 ? fm.release : undefined,
     patchKind: VALID_PATCH_KINDS.has(String(fm.patch_kind)) ? (fm.patch_kind as PatchKind) : 'clarification',
     applied: fm.applied === true,
     createdAt,
@@ -93,9 +97,10 @@ export function toPatchArtifactView(data: ArtifactResponse): PatchArtifactView {
 }
 
 export const patchesApi = {
-  async list(opts: { brief?: string; applied?: boolean } = {}): Promise<PatchListItemView[]> {
+  async list(opts: { release?: string; applied?: boolean } = {}): Promise<PatchListItemView[]> {
     const qs = new URLSearchParams();
-    if (opts.brief !== undefined) qs.set('brief', opts.brief);
+    // 2.1.121 (M23 `m23akc01`): `?release=` replaces `?brief=`.
+    if (opts.release !== undefined) qs.set('release', opts.release);
     if (opts.applied !== undefined) qs.set('applied', String(opts.applied));
     const url = qs.toString() ? `/api/artifacts/patch?${qs.toString()}` : '/api/artifacts/patch';
     const env = await handle<Envelope<ArtifactListItem[]>>(await apiFetch(url));

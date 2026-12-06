@@ -3,7 +3,6 @@ import path from 'node:path';
 import type { ParsedArgs } from '../args.js';
 import { optionalString } from '../args.js';
 import { delegatePost } from '../delegate.js';
-import { AgentError, encodeArtifactPath } from '../../../core/agent/http.js';
 import { CliError } from '../errors.js';
 import { writeOutput } from '../output.js';
 import type { PatchKind } from '../../../core/briefs/index.js';
@@ -14,8 +13,14 @@ const PATCH_KINDS: PatchKind[] = ['drift', 'missing', 'incorrect', 'clarificatio
 /**
  * The only mutating command in the brief/patch family.
  *
- *   printf '%s\n' "$BODY" | c4s create-patch --brief <brief-path> --desc <s> [--kind drift|missing|incorrect|clarification] [--created-by <name>]
- *   c4s create-patch --brief <brief-path> --desc <s> --body-file <f>
+ *   printf '%s\n' "$BODY" | c4s create-patch --release <name> --desc <s> [--kind drift|missing|incorrect|clarification] [--created-by <name>]
+ *   c4s create-patch --release <name> --desc <s> --body-file <f>
+ *
+ * 2.1.121 (M23 `m23rel01`) — the patch is pinned to a RELEASE of the
+ * specification by name (`--release`, into the frontmatter as `release`), no
+ * longer to a brief. A name the project has no release of is the server's
+ * `RELEASE_NOT_FOUND`; the file name (`{release-slug}-{slugify(desc)}-{marker}.md`)
+ * is minted by the server.
  *
  * 0.2.13 — `server-delegating`, over `POST /api/patches`. The file is written by
  * the SERVER: the missing `patches` root dir is created there, the slug is minted
@@ -28,22 +33,9 @@ const PATCH_KINDS: PatchKind[] = ['drift', 'missing', 'incorrect', 'clarificatio
  * shell pipeline in every skill depends on.
  */
 export async function runCreatePatch(args: ParsedArgs): Promise<void> {
-  const briefPath = optionalString(args, 'brief');
-  if (!briefPath) {
-    throw new CliError('INVALID_ARGS', '--brief <brief-path> is required');
-  }
-  /**
-   * 0.2.96 — the traversal guard runs HERE, before the server is called, the
-   * same one `get-brief` uses. `assertBriefExists` refuses `../` server-side
-   * too, but the spec puts the refusal on the CLI: an argument that escapes
-   * the `briefs` root is `INVALID_ARGS` locally, and never becomes a request.
-   * `BRIEF_NOT_FOUND` (with the server's hint) stays the server's answer.
-   */
-  try {
-    encodeArtifactPath(briefPath);
-  } catch (err) {
-    if (err instanceof AgentError) throw new CliError('INVALID_ARGS', err.message, err.hint);
-    throw err;
+  const release = optionalString(args, 'release');
+  if (!release) {
+    throw new CliError('INVALID_ARGS', '--release <name> is required (the release of the specification the implementation read)');
   }
   const desc = optionalString(args, 'desc');
   if (!desc) {
@@ -72,7 +64,7 @@ export async function runCreatePatch(args: ParsedArgs): Promise<void> {
 
   writeOutput(
     await delegatePost(args, '/patches', {
-      brief: briefPath,
+      release,
       desc,
       patchKind: kindRaw,
       body,
@@ -86,7 +78,7 @@ export const createPatchCommand: CliCommandContribution = {
   name: 'create-patch',
   operation: 'create_patch',
   executionMode: 'server-delegating',
-  flags: ['brief', 'desc', 'kind', 'body-file', 'created-by'],
-  errorCodes: [...SERVER_DELEGATING_CODES, 'INVALID_ARGS', 'BRIEF_NOT_FOUND', 'PATCH_WRITE_FAILED'],
+  flags: ['release', 'desc', 'kind', 'body-file', 'created-by'],
+  errorCodes: [...SERVER_DELEGATING_CODES, 'INVALID_ARGS', 'VALIDATION', 'RELEASE_NOT_FOUND', 'PATCH_WRITE_FAILED'],
   handler: runCreatePatch,
 };

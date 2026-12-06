@@ -234,6 +234,13 @@ describe('BriefsList (/briefs)', () => {
     expect(host.textContent).toContain('from conversation');
   });
 
+  it('[entity:briefs-list] 2.1.121 (M23 `m23ui01`): no patches on /briefs — no nested patch rows, no "Orphaned patches" group, and no patch list is read', async () => {
+    await render();
+    expect(host.textContent).toContain(BRIEF);
+    expect(host.textContent).not.toContain('Orphaned patches');
+    expect(server.calls.some((c) => /\/artifacts\/patch/.test(c.url))).toBe(false);
+  });
+
   it('[entity:briefs-list] state `empty`: no briefs yet, with the "Generate brief" action', async () => {
     // The list route answers no brief at all.
     const realFetch = fakeFetch;

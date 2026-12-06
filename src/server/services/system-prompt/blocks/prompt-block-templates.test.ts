@@ -111,13 +111,14 @@ const T = {
   /** `szablon-current-patch-tresc` */
   CURRENT_PATCH_TRESC: [
     "<!-- atrybuty gatunku, wnoszone do ramy nośnika: -->",
-    "patch_kind=\"{rodzaj rozbieżności}\" applied=\"true|false\" brief=\"{powiązany artefakt noty wydania — tylko gdy jest}\"",
+    "patch_kind=\"{rodzaj rozbieżności}\" applied=\"true|false\" release=\"{nazwa release'u przypięcia — tylko gdy jest znany}\"",
     "",
     "<!-- proza postawy agenta wobec artefaktu: -->",
-    "This thread exists to resolve the patch at `path` — a coding agent in another",
-    "terminal filed it as feedback while implementing a brief. Its content is NOT",
-    "in this prompt — read it with get_patch, then apply its findings to the",
-    "specification (edit the relevant pages/entities).",
+    "This thread exists to resolve the patch at `path` — a coding agent filed it",
+    "as feedback while implementing against release `release` of this",
+    "specification. Its content is NOT in this prompt — read it with get_patch,",
+    "then apply its findings to the specification (edit the relevant",
+    "pages/entities).",
     "`applied` says whether this patch was already folded into the spec once.",
   ].join('\n'),
   /** `szablon-discovery-and-impact` */
@@ -579,7 +580,7 @@ describe('M44 / M36 — the carriers', () => {
     expect(lines.at(-1)).toBe(frameClose);
   });
 
-  it('[entity:szablon-current-patch-tresc] M23 contributes the template verbatim to the frame: patch_kind, applied, brief only when set, and the posture prose', () => {
+  it('[entity:szablon-current-patch-tresc] M23 contributes the template verbatim to the frame: patch_kind, applied, release only when known, and the posture prose', () => {
     const [attrsLine, prose] = dropNotes(T.CURRENT_PATCH_TRESC).split(/\n\n+/);
     const frame = (attributes: string): string =>
       fill(T.CURRENT_PATCH_RAMA, [
@@ -587,25 +588,26 @@ describe('M44 / M36 — the carriers', () => {
         ['{atrybuty frontmatteru gatunku — wkład modułu gatunku}', attributes],
         ['{proza postawy agenta wobec artefaktu — wkład modułu gatunku}', prose!],
       ]);
-    const withBrief = block(
-      build({ contextType: 'patch', patch: patch('p-1.md', { patch_kind: 'drift', brief: '0-1-0-to-0-2-0.md' }) }),
+    const withRelease = block(
+      build({ contextType: 'patch', patch: patch('p-1.md', { patch_kind: 'drift', release: '0.2.0' }) }),
       'current_patch',
     );
-    expect(withBrief).toBe(
+    expect(withRelease).toBe(
       frame(
         fill(attrsLine!, [
           ['{rodzaj rozbieżności}', 'drift'],
           ['true|false', 'false'],
-          ['{powiązany artefakt noty wydania — tylko gdy jest}', '0-1-0-to-0-2-0.md'],
+          ["{nazwa release'u przypięcia — tylko gdy jest znany}", '0.2.0'],
         ]),
       ),
     );
-    const appliedNoBrief = block(
-      build({ contextType: 'patch', patch: patch('p-1.md', { patch_kind: 'gap', applied: true }) }),
+    // A legacy patch with `brief` only: release unknown, no `release` attribute, no `brief` one.
+    const appliedUnknown = block(
+      build({ contextType: 'patch', patch: patch('p-1.md', { patch_kind: 'gap', applied: true, brief: '0-1-0-to-0-2-0.md' }) }),
       'current_patch',
     );
-    expect(appliedNoBrief).toBe(
-      frame(fill(attrsLine!.replace(/ brief="[^"]*"$/, ''), [['{rodzaj rozbieżności}', 'gap'], ['true|false', 'true']])),
+    expect(appliedUnknown).toBe(
+      frame(fill(attrsLine!.replace(/ release="[^"]*"$/, ''), [['{rodzaj rozbieżności}', 'gap'], ['true|false', 'true']])),
     );
   });
 });
@@ -624,6 +626,8 @@ function patch(path: string, frontmatter: Record<string, unknown>): PatchDetail 
     body: 'Patch body',
     content: '---\ntype: patch\n---\nPatch body',
     hash: 'patchhash',
+    // 2.1.121 (M23 `m23rel01`): the fixture's `release` is a known release.
+    release: typeof frontmatter.release === 'string' ? frontmatter.release : null,
   } as unknown as PatchDetail;
 }
 

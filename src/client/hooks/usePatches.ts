@@ -6,15 +6,17 @@ import { artifactThreadsKey } from './useArtifactThreads.js';
 import { artifactVersionsKey } from './useArtifactVersions.js';
 
 const keys = {
-  list: (brief?: string, applied?: boolean) =>
-    ['patches', 'list', brief ?? null, applied ?? null] as const,
+  list: (release?: string, applied?: boolean) =>
+    ['patches', 'list', release ?? null, applied ?? null] as const,
   detail: (path: string) => ['patches', 'detail', path] as const,
 };
 
-export function usePatches(opts: { brief?: string; applied?: boolean } = {}) {
+/** 2.1.121 (M23 `m23rel01`): the list filters by release NAME, no longer by brief. */
+export function usePatches(opts: { release?: string; applied?: boolean; enabled?: boolean } = {}) {
   return useQuery({
-    queryKey: keys.list(opts.brief, opts.applied),
-    queryFn: () => patchesApi.list(opts),
+    enabled: opts.enabled ?? true,
+    queryKey: keys.list(opts.release, opts.applied),
+    queryFn: () => patchesApi.list({ release: opts.release, applied: opts.applied }),
   });
 }
 

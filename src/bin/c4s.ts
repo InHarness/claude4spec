@@ -369,13 +369,15 @@ Brief/patch (M11 — server-delegating, like every read above):
                                     <brief-path> relative to the briefs root (.claude4spec/briefs); --range is a 1-based
                                     inclusive line window, sent as written — the server judges it. A cut answer carries
                                     truncated + truncationHint, the hint a runnable get-brief call with --range
-  create-patch --brief <brief-path> --desc <s> [--kind drift|missing|incorrect|clarification]
-             [--body-file <f>]      body from --body-file or stdin; the SERVER writes the
-                                    file under the patches root and mints its slug
-  list-patches [--limit N] [--offset M] [--status applied|pending] [--brief <brief-path>]
+  create-patch --release <name> --desc <s> [--kind drift|missing|incorrect|clarification]
+             [--body-file <f>]      body from --body-file or stdin; --release names the release of
+                                    the specification the implementation read (RELEASE_NOT_FOUND
+                                    otherwise); the SERVER writes the file under the patches root
+                                    and mints its name
+  list-patches [--limit N] [--offset M] [--status applied|pending] [--release <name>]
                                     the project's patches in list_patches order (created_at asc,
-                                    ties by path, undated last); --brief relative to the briefs
-                                    root. Prints { items, total, hasMore }
+                                    ties by path, undated last); --release a release name.
+                                    Prints { items, total, hasMore }
   mark-brief-implemented <brief-path> [--project <id>]
                                      wraps PATCH /api/artifacts/brief/:path/frontmatter
                                      ('implemented' is the only mutable frontmatter key)

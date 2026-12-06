@@ -265,8 +265,8 @@ function sourceServers(deps: ExternalSurfaceDeps): Array<{ name: string; server:
   // surface (M12 requires `pages`) never serves — and the threadless
   // `brief-tools-*-explicit` mount went with it.
 
-  // 2.1.4 (M23): no `patch-tools` here. `create_patch` is `mcp: n/a` — a patch has
-  // one producer, the implementer in the `cli` channel (plus REST) — and the
+  // 2.1.4 (M23): no `patch-tools` here. `create_patch` is `mcp: n/a` — its producers
+  // are in the `cli` channel (plus REST) and, 2.1.121, `internal` — and the
   // thread-bound `get_patch` / `mark_patch_applied` need a thread anchored in a
   // patch, which an external connection never has.
 

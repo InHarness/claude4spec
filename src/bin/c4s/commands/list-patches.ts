@@ -7,19 +7,19 @@ import type { ArtifactListItem } from '../../../shared/entities.js';
 import { SERVER_DELEGATING_CODES, type CliCommandContribution } from '../registry.js';
 
 /**
- *   c4s list-patches [--limit N] [--offset M] [--status <applied|pending>] [--brief <brief-path>]
+ *   c4s list-patches [--limit N] [--offset M] [--status <applied|pending>] [--release <name>]
  *
  * 2.1.74 (M23 `h0njz264`) — the `cli` rendering of the catalog operation
  * `list_patches`, `server-delegating` over `GET /api/artifacts/patch`. Zero patch
  * logic in the bin: that route's patch adapter calls `PatchService.listPatches`,
  * the same function the `transagent-tools · list_patches` tool calls, so the
- * filter semantics (a brief resolved from frontmatter or file-name prefix, a
- * missing `applied` counted as `false`) and the ORDER (`created_at` ascending,
+ * filter semantics (2.1.121: the `release` field matched by name among the
+ * project's releases, a missing `applied` counted as `false`) and the ORDER (`created_at` ascending,
  * ties by `path`, undated last by `path`) are the server's. This command must
  * not filter or sort.
  *
- * - `--brief <brief-path>` (relative to the briefs root, as in `create-patch`)
- *   → `?brief=`; a brief that does not exist is an empty list, not a refusal.
+ * - `--release <name>` (a release name, as in `create-patch`) → `?release=`; a
+ *   release that does not exist is an empty list, not a refusal.
  * - `--status applied` → `?applied=true`, `--status pending` → `?applied=false`.
  *   Any other value is refused here, before addressing the server, with the
  *   same `VALIDATION` code the server would answer — but in the flag's terms
@@ -59,10 +59,10 @@ export async function runListPatches(args: ParsedArgs): Promise<void> {
     throw new CliError('VALIDATION', `--status must be 'applied' or 'pending', got '${status}'`);
   }
   const applied = status === undefined ? undefined : status === 'applied' ? 'true' : 'false';
-  const brief = optionalString(args, 'brief');
+  const release = optionalString(args, 'release');
 
   const rows = (await delegateGet(args, '/artifacts/patch', {
-    ...(brief === undefined ? {} : { brief }),
+    ...(release === undefined ? {} : { release }),
     ...(applied === undefined ? {} : { applied }),
   })) as ArtifactListItem[];
 
@@ -74,7 +74,7 @@ export const listPatchesCommand: CliCommandContribution = {
   name: 'list-patches',
   operation: 'list_patches',
   executionMode: 'server-delegating',
-  flags: ['brief', 'status', 'limit', 'offset'],
+  flags: ['release', 'status', 'limit', 'offset'],
   errorCodes: [...SERVER_DELEGATING_CODES, 'INVALID_ARGS'],
   handler: runListPatches,
 };

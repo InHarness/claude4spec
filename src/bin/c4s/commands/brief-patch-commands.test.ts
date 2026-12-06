@@ -365,13 +365,13 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
   describe('list-patches (2.1.74)', () => {
     const row = (p: string, applied?: boolean) => ({
       path: p,
-      frontmatter: { type: 'patch', brief: 'v1-to-v2.md', patch_kind: 'drift', ...(applied === undefined ? {} : { applied }) },
+      frontmatter: { type: 'patch', release: 'v2', patch_kind: 'drift', ...(applied === undefined ? {} : { applied }) },
       hash: `h-${p}`,
       updatedAt: '2026-01-01T00:00:00.000Z',
     });
     const rows = [row('a.md', false), row('b.md', true), row('c.md')];
 
-    it('[entity:cli-command/list-patches] GETs /artifacts/patch, maps --brief to ?brief= and --status to ?applied=, prints { items, total, hasMore } with the route\'s rows untouched', async () => {
+    it('[entity:cli-command/list-patches] GETs /artifacts/patch, maps --release to ?release= and --status to ?applied=, prints { items, total, hasMore } with the route\'s rows untouched', async () => {
       reply = { data: rows };
       await runListPatches(args('list-patches'));
       expect(seen).toHaveLength(1);
@@ -381,9 +381,10 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       expect(printed()).toEqual({ items: rows, total: 3, hasMore: false });
 
       seen = [];
-      await runListPatches(args('list-patches', '--brief', 'sub/v1-to-v2.md', '--status', 'applied'));
+      await runListPatches(args('list-patches', '--release', '2.1.120', '--status', 'applied'));
       const q = new URL(seen[0]!.url, 'http://x').searchParams;
-      expect(q.get('brief')).toBe('sub/v1-to-v2.md');
+      expect(q.get('release')).toBe('2.1.120');
+      expect(q.has('brief')).toBe(false);
       expect(q.get('applied')).toBe('true');
 
       seen = [];
@@ -431,41 +432,40 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
     };
     const paths = () => (printed().items as Array<{ path: string }>).map((i) => i.path);
     /** The operation's own answer: `PatchService.listPatches`, the function REST and the agent tool call. */
-    const operation = (opts: { brief?: string; applied?: boolean }) =>
+    const operation = (opts: { release?: string; applied?: boolean }) =>
       testApp.patchService.listPatches(opts).map((p) => p.path);
 
     beforeEach(async () => {
       testApp = await createTestApp();
       forward = testApp.app;
-      await write('briefs', 'v1-to-v2.md', 'type: brief\nfrom_release: v1\nto_release: v2\n');
-      await write('briefs', 'v2-to-v3.md', 'type: brief\nfrom_release: v2\nto_release: v3\n');
-      // Declared brief, applied.
-      await write('patches', 'x-late.md', 'type: patch\nbrief: v1-to-v2.md\npatch_kind: drift\ncreated_at: 2026-01-05T00:00:00.000Z\napplied: true\n');
-      // Declared brief, pending.
-      await write('patches', 'x-early.md', 'type: patch\nbrief: v1-to-v2.md\npatch_kind: drift\ncreated_at: 2026-01-02T00:00:00.000Z\napplied: false\n');
-      // Brief by file-name prefix only, no `applied` field (counts as pending), undated.
-      await write('patches', 'v1-to-v2-undated.md', 'type: patch\npatch_kind: missing\n');
-      // Another brief, pending.
-      await write('patches', 'y-other.md', 'type: patch\nbrief: v2-to-v3.md\npatch_kind: drift\ncreated_at: 2026-01-03T00:00:00.000Z\napplied: false\n');
-      // Orphan, pending.
+      // Release v2 (a release of the harness), applied.
+      await write('patches', 'x-late.md', 'type: patch\nrelease: v2\npatch_kind: drift\ncreated_at: 2026-01-05T00:00:00.000Z\napplied: true\n');
+      // Release v2, pending.
+      await write('patches', 'x-early.md', 'type: patch\nrelease: v2\npatch_kind: drift\ncreated_at: 2026-01-02T00:00:00.000Z\napplied: false\n');
+      // A file name carrying the release's slug but no `release` field: release unknown — no
+      // fallback by prefix (M23 `m23rel01`). No `applied` field (counts as pending), undated.
+      await write('patches', 'v2-undated.md', 'type: patch\npatch_kind: missing\n');
+      // Another release, pending.
+      await write('patches', 'y-other.md', 'type: patch\nrelease: v3\npatch_kind: drift\ncreated_at: 2026-01-03T00:00:00.000Z\napplied: false\n');
+      // A legacy patch with `brief` and no `release`: release unknown, pending.
       await write('patches', 'z-orphan.md', 'type: patch\nbrief: gone.md\npatch_kind: drift\ncreated_at: 2026-01-01T00:00:00.000Z\n');
     });
     afterEach(() => {
       testApp.cleanup();
     });
 
-    it('[ac:ac-c4s-list-patches-brief-brief-path-zwr] --brief <brief-path> returns the same set as list_patches with brief = <brief-path>', async () => {
-      await runListPatches(args('list-patches', '--brief', 'v1-to-v2.md'));
-      const expected = operation({ brief: 'v1-to-v2.md' });
-      // Non-trivial: the declared and the prefix-resolved patch, nothing of the other brief or the orphan.
-      expect([...expected].sort()).toEqual(['v1-to-v2-undated.md', 'x-early.md', 'x-late.md']);
+    it('[ac:ac-c4s-list-patches-brief-brief-path-zwr] --release <name> returns the same set as list_patches with release = <name>', async () => {
+      await runListPatches(args('list-patches', '--release', 'v2'));
+      const expected = operation({ release: 'v2' });
+      // Non-trivial: the two pinned to v2, nothing of the other release, the prefix-named one or the legacy one.
+      expect([...expected].sort()).toEqual(['x-early.md', 'x-late.md']);
       expect(paths()).toEqual(expected);
       expect(printed().total).toBe(expected.length);
 
-      // A brief that does not exist is an empty list, exactly as the operation answers it.
+      // A release that does not exist is an empty list, exactly as the operation answers it.
       stdout = '';
-      await runListPatches(args('list-patches', '--brief', 'nope.md'));
-      expect(operation({ brief: 'nope.md' })).toEqual([]);
+      await runListPatches(args('list-patches', '--release', 'nope'));
+      expect(operation({ release: 'nope' })).toEqual([]);
       expect(printed()).toEqual({ items: [], total: 0, hasMore: false });
     });
 
@@ -473,7 +473,7 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       await runListPatches(args('list-patches', '--status', 'pending'));
       const expected = operation({ applied: false });
       // A patch with no `applied` field is pending; the applied one is not in the set.
-      expect([...expected].sort()).toEqual(['v1-to-v2-undated.md', 'x-early.md', 'y-other.md', 'z-orphan.md']);
+      expect([...expected].sort()).toEqual(['v2-undated.md', 'x-early.md', 'y-other.md', 'z-orphan.md']);
       expect(paths()).toEqual(expected);
       expect(printed().total).toBe(expected.length);
       expect((printed().items as Array<{ frontmatter: { applied?: boolean } }>).every((i) => i.frontmatter.applied !== true)).toBe(true);
@@ -492,7 +492,7 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       expect(printed().hasMore).toBe(false);
       const full = operation({});
       // The operation's order: created_at ascending, ties by path, undated last.
-      expect(full).toEqual(['z-orphan.md', 'x-early.md', 'y-other.md', 'x-late.md', 'v1-to-v2-undated.md']);
+      expect(full).toEqual(['z-orphan.md', 'x-early.md', 'y-other.md', 'x-late.md', 'v2-undated.md']);
       expect([...first, ...second]).toEqual(full);
     });
   });
@@ -631,16 +631,17 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
 
     it('[ac:ac-c4s-file-patch-brief-brief-path-d] POSTs the patch and lets the SERVER write the file', async () => {
       status = 201;
-      reply = { data: { path: 'a-md-thing.md' } };
+      reply = { data: { path: '2-1-120-thing-20261206t120000z-ab12.md' } };
       await withStdin('the body', () =>
         runCreatePatch(
-          args('create-patch', '--brief', 'a.md', '--desc', 'thing', '--body-file', path.join(projectDir, 'body.md')),
+          args('create-patch', '--release', '2.1.120', '--desc', 'thing', '--body-file', path.join(projectDir, 'body.md')),
         ),
       );
       expect(seen[0]!.method).toBe('POST');
       expect(seen[0]!.url).toMatch(/\/patches$/);
+      // 2.1.121 (M23 `m23rel01`): `release`, no `brief`.
       expect(JSON.parse(seen[0]!.body)).toEqual({
-        brief: 'a.md',
+        release: '2.1.120',
         desc: 'thing',
         patchKind: 'drift',
         body: 'the body',
@@ -656,19 +657,22 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       reply = { data: { path: 'p.md' } };
       await withStdin('b', () =>
         runCreatePatch(
-          args('create-patch', '--brief', 'a.md', '--desc', 'd', '--kind', 'missing', '--created-by', 'claude', '--body-file', path.join(projectDir, 'body.md')),
+          args('create-patch', '--release', '2.1.120', '--desc', 'd', '--kind', 'missing', '--created-by', 'claude', '--body-file', path.join(projectDir, 'body.md')),
         ),
       );
       expect(JSON.parse(seen[0]!.body)).toMatchObject({ patchKind: 'missing', createdBy: 'claude' });
     });
 
-    it('refuses a bad kind and a missing brief/desc before addressing the server', async () => {
+    it('refuses a bad kind and a missing release/desc before addressing the server; --brief is no flag of the command any more', async () => {
       const bodyFile = path.join(projectDir, 'body.md');
       fs.writeFileSync(bodyFile, 'x', 'utf8');
+      expect(createPatchCommand.flags).toContain('release');
+      expect(createPatchCommand.flags).not.toContain('brief');
       for (const argv of [
         ['create-patch', '--desc', 'd', '--body-file', bodyFile],
-        ['create-patch', '--brief', 'a.md', '--body-file', bodyFile],
-        ['create-patch', '--brief', 'a.md', '--desc', 'd', '--kind', 'nonsense', '--body-file', bodyFile],
+        ['create-patch', '--brief', 'a.md', '--desc', 'd', '--body-file', bodyFile],
+        ['create-patch', '--release', '2.1.120', '--body-file', bodyFile],
+        ['create-patch', '--release', '2.1.120', '--desc', 'd', '--kind', 'nonsense', '--body-file', bodyFile],
       ]) {
         await expect(runCreatePatch(args(...argv))).rejects.toMatchObject({ code: 'INVALID_ARGS' });
       }
@@ -681,36 +685,21 @@ describe('[ac:ac-rodzina-brief-patch-list-briefs-read] the brief/patch family de
       await withStdin('b', () =>
         expect(
           runCreatePatch(
-            args('create-patch', '--brief', 'a.md', '--desc', 'd', '--body-file', path.join(projectDir, 'body.md')),
+            args('create-patch', '--release', '2.1.120', '--desc', 'd', '--body-file', path.join(projectDir, 'body.md')),
           ),
         ).rejects.toMatchObject({ code: 'PATCH_WRITE_FAILED' }),
       );
     });
 
-    it('[ac:ac-brief-path-escapujacy-briefsdir-sciez] refuses a --brief escaping briefsDir locally, before any request', async () => {
-      const bodyFile = path.join(projectDir, 'body.md');
-      fs.writeFileSync(bodyFile, 'x', 'utf8');
-      for (const brief of ['../outside.md', '../../etc/passwd', '/etc/passwd', 'sub/../../x.md']) {
-        const err = await runCreatePatch(
-          args('create-patch', '--brief', brief, '--desc', 'd', '--body-file', bodyFile),
-        ).catch((e: unknown) => e);
-        // CliError, not just the code — only a CliError reaches codeToExit (exit 4).
-        expect(err, brief).toBeInstanceOf(CliError);
-        expect((err as { code?: string }).code, brief).toBe('INVALID_ARGS');
-      }
-      expect(seen).toEqual([]);
-    });
-
-    it('[ac:ac-c4s-read-brief-brief-path-c4s-fil] a missing brief is the server\'s BRIEF_NOT_FOUND, hint included', async () => {
+    it('[ac:ac-post-api-patches-z-release-em-ktorego] an unknown release is the server\'s RELEASE_NOT_FOUND, hint included', async () => {
       status = 404;
       reply = {
-        error: { code: 'BRIEF_NOT_FOUND', message: 'brief not found: ghost.md', hint: 'available briefs: a.md' },
+        error: { code: 'RELEASE_NOT_FOUND', message: "release '9.9.9' not found in this specification", hint: 'name a release of this specification' },
       };
       const bodyFile = path.join(projectDir, 'body.md');
       fs.writeFileSync(bodyFile, 'x', 'utf8');
-      await expect(
-        runCreatePatch(args('create-patch', '--brief', 'ghost.md', '--desc', 'd', '--body-file', bodyFile)),
-      ).rejects.toMatchObject({ code: 'BRIEF_NOT_FOUND', hint: 'available briefs: a.md' });
+      const err = await runCreatePatch(args('create-patch', '--release', '9.9.9', '--desc', 'd', '--body-file', bodyFile)).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'RELEASE_NOT_FOUND', hint: 'name a release of this specification' });
       expect(seen).toHaveLength(1);
     });
   });

@@ -86,6 +86,8 @@ let releaseList: Array<ReturnType<typeof release>>;
 let summaryTotal: { entities: number; pages: number; files?: number };
 /** The raw delta the Compare tab renders, per `from` release name. */
 let rawDiffs: Record<string, unknown>;
+/** 2.1.121 — the patches `GET /api/artifacts/patch` lists (generic `ArtifactListItem` rows). */
+let patchRows: Array<{ path: string; frontmatter: Record<string, unknown>; hash: string; updatedAt: string }>;
 let fetchMock: ReturnType<typeof vi.fn>;
 let host: HTMLDivElement;
 let root: Root;
@@ -156,6 +158,7 @@ function typeInto(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
 
 beforeEach(() => {
   nav.calls = [];
+  patchRows = [];
   releaseList = [release(2, 'v2'), release(1, 'v1')];
   summaryTotal = { entities: 1, pages: 2 };
   rawDiffs = {
@@ -186,6 +189,7 @@ beforeEach(() => {
     const raw = path.match(/^\/api\/releases\/([^/]+)\/diff\/current$/);
     if (raw) return json(rawDiffs[decodeURIComponent(raw[1]!)]);
     if (/\/snapshot$/.test(path)) return json({ entities: [], pages: [] });
+    if (path === '/api/artifacts/patch' && method === 'GET') return json({ data: patchRows });
     return json({});
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -515,5 +519,101 @@ describe('/releases screen — 2.1.121: every project type, files dimension, no 
     expect(cards).toHaveLength(2);
     for (const card of cards) expect(card.textContent).not.toContain('Briefs');
     expect(paths().some((r) => r.path.includes('brief'))).toBe(false);
+  });
+});
+
+/**
+ * 2.1.121 (M23 `m23ui01`, `m23rel01`) — the patches' contribution to the List
+ * tab: a "Patches" block on the card of the release a patch is pinned to (by
+ * the NAME in its `release` field, joined on the screen), and a "Release
+ * unknown" group at the bottom of the list for a patch without a known release.
+ */
+describe('/releases screen — 2.1.121: the Patches block and the "Release unknown" group', () => {
+  const patchRow = (path: string, frontmatter: Record<string, unknown>) => ({
+    path,
+    frontmatter: { type: 'patch', patch_kind: 'drift', created_at: '2026-10-01T10:00:00.000Z', created_by: 'agent', ...frontmatter },
+    hash: 'h',
+    updatedAt: '2026-10-01T10:00:00.000Z',
+  });
+  const card = (name: string) => host.querySelector<HTMLElement>(`[data-release-card="${name}"]`)!;
+  const rowsOf = (el: Element | null) =>
+    el ? Array.from(el.querySelectorAll('[data-patch-row]')).map((r) => r.getAttribute('data-patch-row')) : [];
+  const unknownGroup = () => host.querySelector('[data-testid="release-unknown-patches"]');
+
+  it('[ac:ac-karta-release-u-na-releases-pokazuje] a release card shows, in its Patches block, the patches whose `release` equals the name of that release', async () => {
+    patchRows = [
+      patchRow('v2-route-drifted-20261001t100000z-ab12.md', { release: 'v2', title: 'Route drifted' }),
+      patchRow('v2-missing-error-20261001t100001z-cd34.md', { release: 'v2', patch_kind: 'missing', applied: true }),
+      patchRow('v1-unclear-20261001t100002z-ef56.md', { release: 'v1', patch_kind: 'clarification' }),
+    ];
+    await mount();
+
+    // One list read for every card, not one per card.
+    expect(paths().filter((r) => r.path.startsWith('/api/artifacts/patch'))).toEqual([
+      { path: '/api/artifacts/patch', method: 'GET' },
+    ]);
+
+    const v2Block = card('v2').querySelector('[data-testid="release-patches"]');
+    expect(v2Block?.textContent).toContain('Patches');
+    expect(rowsOf(v2Block)).toEqual([
+      'v2-route-drifted-20261001t100000z-ab12.md',
+      'v2-missing-error-20261001t100001z-cd34.md',
+    ]);
+    expect(rowsOf(card('v1').querySelector('[data-testid="release-patches"]'))).toEqual([
+      'v1-unclear-20261001t100002z-ef56.md',
+    ]);
+
+    // A row: Title, the `patch_kind` badge, the Applied badge, and "Open" → the patch page.
+    const first = card('v2').querySelector<HTMLElement>('[data-patch-row="v2-route-drifted-20261001t100000z-ab12.md"]')!;
+    expect(first.textContent).toContain('Route drifted');
+    expect(first.textContent).toContain('drift');
+    expect(first.textContent).toContain('pending ⏳');
+    const open = first.querySelector('a[data-to="/patches/$path"]');
+    expect(open?.textContent).toBe('Open');
+    const second = card('v2').querySelector<HTMLElement>('[data-patch-row="v2-missing-error-20261001t100001z-cd34.md"]')!;
+    expect(second.textContent).toContain('missing');
+    expect(second.textContent).toContain('applied ✅');
+
+    // The patch rows are not inside the card's own link to the release detail.
+    for (const link of Array.from(host.querySelectorAll('a[data-to="/releases/$name"]'))) {
+      expect(link.querySelector('[data-patch-row]')).toBeNull();
+    }
+    // Every patch has a known release: no "Release unknown" group.
+    expect(unknownGroup()).toBeNull();
+  });
+
+  it('[entity:releases-list] a release without patches shows no Patches block', async () => {
+    patchRows = [patchRow('v2-a-20261001t100000z-ab12.md', { release: 'v2' })];
+    await mount();
+    expect(card('v2').querySelector('[data-testid="release-patches"]')).not.toBeNull();
+    expect(card('v1').querySelector('[data-testid="release-patches"]')).toBeNull();
+  });
+
+  it('[ac:ac-patch-z-polem-brief-i-bez-pola-releas] a patch with a `brief` field and no `release` field stands in the "Release unknown" group', async () => {
+    patchRows = [patchRow('v1-to-v2-old-drift.md', { brief: 'v1-to-v2.md' })];
+    await mount();
+
+    const group = unknownGroup();
+    expect(group?.textContent).toContain('Release unknown');
+    expect(group?.querySelector('[data-testid="release-unknown-banner"]')?.textContent).toBe('No matching release');
+    expect(rowsOf(group)).toEqual(['v1-to-v2-old-drift.md']);
+    // No fallback by file-name prefix: no card claims it.
+    for (const name of ['v1', 'v2']) expect(card(name).querySelector('[data-testid="release-patches"]')).toBeNull();
+  });
+
+  it('[ac:ac-patch-ktorego-release-wskazuje-usunie] a patch whose `release` names a deleted release stands in the "Release unknown" group', async () => {
+    patchRows = [
+      patchRow('v0-gone-20261001t100000z-ab12.md', { release: 'v0' }),
+      patchRow('v2-kept-20261001t100001z-cd34.md', { release: 'v2' }),
+    ];
+    await mount();
+
+    expect(rowsOf(unknownGroup())).toEqual(['v0-gone-20261001t100000z-ab12.md']);
+    expect(rowsOf(card('v2').querySelector('[data-testid="release-patches"]'))).toEqual([
+      'v2-kept-20261001t100001z-cd34.md',
+    ]);
+    // The group sits at the bottom of the list, after the last card.
+    const cards = Array.from(host.querySelectorAll('[data-release-card]'));
+    expect(cards.at(-1)!.compareDocumentPosition(unknownGroup()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

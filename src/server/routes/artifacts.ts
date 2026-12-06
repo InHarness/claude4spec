@@ -183,11 +183,12 @@ function buildPatchAdapter(deps: ArtifactsRouterDeps & { patch: PatchService }):
   const { patch: patches } = deps;
   return {
     list(query) {
-      const brief = typeof query.brief === 'string' ? query.brief : undefined;
+      // 2.1.121 (M23 `m23akc01`): `?release=` replaces `?brief=`.
+      const release = typeof query.release === 'string' ? query.release : undefined;
       const applied = parseAppliedFilter(query.applied);
       // Maps listPatches()'s already-fetched frontmatter/hash directly — no
       // second frontmatter-indexer lookup or file_version query per row.
-      return patches.listPatches({ brief, applied }).map((item) => ({
+      return patches.listPatches({ release, applied }).map((item) => ({
         path: item.path,
         frontmatter: item.frontmatter,
         hash: item.hash,

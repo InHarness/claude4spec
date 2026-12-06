@@ -61,6 +61,9 @@ import { registerFixtureEnvelope } from './fixture-envelope.js';
 /** One synthetic context scope for the whole harness — production uses `context:<projectId>`. */
 const TEST_SCOPE: WatchScope = 'context:test';
 
+/** 2.1.121 — the release names the harness's patches resolve among (it has no release service). */
+export const TEST_APP_RELEASES: readonly string[] = ['v1', 'v2', 'v3'];
+
 export interface TestApp {
   app: express.Express;
   db: Database.Database;
@@ -320,9 +323,11 @@ export async function createTestApp(opts: { extraModules?: BackendModule[] } = {
   // same empty list — the factory is here so the route's shape matches
   // production, not so the override can be exercised without page fixtures.
   router.use('/references', referencesRouter(host, referencesService, discovery, () => discovery));
+  // 2.1.121 (M23 `m23rel01`): a patch is pinned to a release by name; the harness
+  // has no release service, so its releases are the fixed TEST_APP_RELEASES.
   const patchWriteDeps = {
-    briefsDirAbs: path.join(cwd, 'briefs'),
     patchesDirAbs: path.join(cwd, 'patches'),
+    releaseExists: (name: string) => TEST_APP_RELEASES.includes(name),
   };
   router.use('/patches', patchesRouter(patchWriteDeps));
 
@@ -388,6 +393,7 @@ export async function createTestApp(opts: { extraModules?: BackendModule[] } = {
     pageVersions,
     chatService,
     frontmatterIndexer,
+    releaseNames: () => new Set(TEST_APP_RELEASES),
   });
   const planService = new PlanService({
     plansPages,

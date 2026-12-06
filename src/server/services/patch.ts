@@ -1,11 +1,11 @@
 /**
  * M23 PatchService — thin wrapper over the `MarkdownFileStore` primitive
  * of the system root `patches` (no `PagesService` facade). Patches are markdown files with mandatory YAML
- * frontmatter (`type: patch`, `brief`, `patch_kind`, `created_at`,
- * `created_by`, `applied`). They are authored by coding agents in *other*
- * terminals during brief implementation — claude4spec only reads them, lets
- * the spec author flip `applied`, and spins up a chat thread to fold the
- * patch's findings back into the spec.
+ * frontmatter (`type: patch`, `release`, `patch_kind`, `created_at`,
+ * `created_by`, `applied`). They are filed by an implementation — a role of a
+ * run in a code project or an agent outside C4S — against a release of this
+ * specification; claude4spec reads them, lets the spec author flip `applied`,
+ * and spins up a chat thread to fold the patch's findings back into the spec.
  *
  * Design notes (parallel to BriefService):
  *   - **Zero new tables**. Listing comes from PagesFrontmatterIndexer.
@@ -14,8 +14,10 @@
  *     only `applied` is mutable from the claude4spec side (0.2.14 — it
  *     replaced the `status: awaiting | completed` enum with the same boolean
  *     the plan carries).
- *   - A patch links to a brief via the `brief` frontmatter field, or — when
- *     absent — by filename prefix. Unresolvable ⇒ orphan (`briefPath: null`).
+ *   - 2.1.121 (M23 `m23rel01`): a patch is pinned to a release of this project
+ *     by NAME (`release`). No field (a legacy patch with `brief`) or a name the
+ *     project does not have ⇒ release unknown (`release: null`). No fallback by
+ *     file-name prefix: the name carries no identity of the target.
  */
 
 import fs from 'node:fs/promises';
@@ -23,7 +25,6 @@ import path from 'node:path';
 import matter from 'gray-matter';
 import type { PatchFrontmatter, PatchKind } from '../../shared/entities.js';
 import { PATCH_IMMUTABLE_FRONTMATTER_KEYS } from '../../shared/entities.js';
-import { systemRootId } from '../../shared/root-kinds.js';
 import type { MarkdownFileStore } from './markdown-file-store.js';
 import type { RecordStore } from '../fs/record-store.js';
 import type { MarkdownRecord } from '../fs/record-adapters.js';
@@ -64,11 +65,20 @@ export interface PatchServiceDeps {
   pageVersions: FileVersionService;
   chatService: ChatService;
   frontmatterIndexer: PagesFrontmatterIndexer;
+  /**
+   * 2.1.121 (M23 `m23rel01`, `m23-requires-m17`) — the names of this project's
+   * releases, read per call; a patch's `release` resolves among them. Absent:
+   * no release is known.
+   */
+  releaseNames?: () => ReadonlySet<string>;
 }
 
 export interface PatchListOpts {
-  /** Filter to a single brief (its path relative to the `briefs` root). */
-  brief?: string;
+  /**
+   * 2.1.121 — filter to the patches whose `release` field equals this release
+   * name. A name with no release gives an empty list, not a refusal.
+   */
+  release?: string;
   /** 0.2.14: narrow to applied (`true`) or pending (`false`). Omit for all. */
   applied?: boolean;
   /**
@@ -113,6 +123,11 @@ export interface PatchDetail {
   /** sha256 hex of the WHOLE file — used for optimistic concurrency, unaffected by `range`. */
   hash: string;
   /**
+   * 2.1.121 (M23 `m23rel01`) — the release the patch is pinned to, when it is
+   * KNOWN in this project; `null` when the field is absent or names no release.
+   */
+  release: string | null;
+  /**
    * 0.2.40 — present IFF `content` was cut by the response budget (the artifact
    * read family's shared marker). `truncationHint` always points at `range`.
    */
@@ -127,8 +142,8 @@ export interface PatchDetail {
 export interface PatchListItem {
   path: string;
   title: string;
-  /** `null` = orphan (no resolvable brief). */
-  briefPath: string | null;
+  /** 2.1.121: the release the patch is pinned to; `null` = release unknown (`m23rel01`). */
+  release: string | null;
   patchKind: PatchKind;
   applied: boolean;
   createdAt: string;
@@ -197,6 +212,7 @@ export class PatchService {
       );
     }
     const hash = hashContent(content);
+    const release = this.resolveRelease(frontmatter, this.knownReleaseNames());
     // `full` is the WRITER's read — see BriefService.getBrief: a writer that
     // recomposes the file from a budget-cut body would delete the rest of it.
     if (opts?.full === true) {
@@ -207,6 +223,7 @@ export class PatchService {
         body: parsed.content,
         content,
         hash,
+        release,
       };
     }
     const windowed = readArtifactWindow(
@@ -226,6 +243,7 @@ export class PatchService {
       body,
       content: windowed.content,
       hash,
+      release,
       ...(windowed.truncated
         ? { truncated: windowed.truncated, truncationHint: windowed.truncationHint }
         : {}),
@@ -233,7 +251,7 @@ export class PatchService {
   }
 
   listPatches(opts: PatchListOpts = {}): PatchListItem[] {
-    const briefPaths = this.knownBriefPaths();
+    const releaseNames = this.knownReleaseNames();
     const records = this.deps.frontmatterIndexer.findByFrontmatterType('patch', {
       rootId: this.deps.patchesPages.rootId,
     });
@@ -243,15 +261,17 @@ export class PatchService {
       // 0.2.14: a legacy `status` key is an unknown field — even
       // `status: completed` reads as `applied: false`. Files are not migrated.
       const applied = fm.applied === true;
-      const briefPath = this.resolveBriefPath(rec.path, fm, briefPaths);
-      if (opts.brief !== undefined && opts.brief !== briefPath) continue;
+      const release = this.resolveRelease(fm, releaseNames);
+      // The filter compares the FIELD: a name with no release matches nothing
+      // that is known, so it gives an empty list (`m23brsv01`).
+      if (opts.release !== undefined && opts.release !== release) continue;
       if (opts.applied !== undefined && opts.applied !== applied) continue;
       const lastVersion = this.deps.pageVersions.getLatestForPath(rec.path, undefined, this.deps.patchesPages.rootId);
       const createdAt = toIso(fm.created_at);
       out.push({
         path: rec.path,
         title: extractTitleFromFrontmatter(fm, rec.path),
-        briefPath,
+        release,
         patchKind: normalizeKind(fm.patch_kind),
         applied,
         createdAt,
@@ -422,35 +442,19 @@ export class PatchService {
     return path.join(this.deps.patchesPages.root, relPath);
   }
 
-  private knownBriefPaths(): string[] {
-    return this.deps.frontmatterIndexer
-      .findByFrontmatterType('brief', { rootId: systemRootId('briefs') })
-      .map((r) => r.path);
+  private knownReleaseNames(): ReadonlySet<string> {
+    return this.deps.releaseNames?.() ?? new Set<string>();
   }
 
   /**
-   * Resolve the brief a patch belongs to: the `brief` frontmatter field if it
-   * names an existing brief, else the brief whose filename stem is the longest
-   * prefix of the patch filename stem, else `null` (orphan).
+   * 2.1.121 (M23 `m23rel01`) — the release a patch is pinned to: the `release`
+   * frontmatter field when it names a release of this project, else `null`
+   * (release unknown: no field — a legacy patch with `brief` included — or a
+   * release deleted or renamed). No fallback by file-name prefix.
    */
-  private resolveBriefPath(
-    patchPath: string,
-    fm: PatchFrontmatter,
-    briefPaths: string[],
-  ): string | null {
-    if (typeof fm.brief === 'string' && fm.brief.length > 0) {
-      const declared = fm.brief;
-      if (briefPaths.includes(declared)) return declared;
-    }
-    const patchStem = stem(patchPath);
-    let best: string | null = null;
-    for (const bp of briefPaths) {
-      const briefStem = stem(bp);
-      if (patchStem === briefStem || patchStem.startsWith(briefStem + '-')) {
-        if (best === null || stem(bp).length > stem(best).length) best = bp;
-      }
-    }
-    return best;
+  private resolveRelease(fm: PatchFrontmatter, releaseNames: ReadonlySet<string>): string | null {
+    const declared = fm.release;
+    return typeof declared === 'string' && declared.length > 0 && releaseNames.has(declared) ? declared : null;
   }
 }
 

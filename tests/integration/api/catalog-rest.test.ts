@@ -424,43 +424,44 @@ describe('the plugin-tool proxy', () => {
 describe('POST /api/patches', () => {
   let t: TestApp;
   beforeEach(async () => {
+    // 2.1.121 (M23 `m23rel01`): the harness's releases are TEST_APP_RELEASES (v1, v2, v3).
     t = await createTestApp();
-    fs.mkdirSync(path.join(t.cwd, 'briefs'), { recursive: true });
-    fs.writeFileSync(path.join(t.cwd, 'briefs', 'b1.md'), '---\ntype: brief\n---\nbody\n', 'utf8');
   });
   afterEach(() => t.cleanup());
 
   it('[ac:ac-post-api-patches-tworzy-plik-patcha-z] writes the file and answers 201 with the path relative to patchesDir', async () => {
     const res = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: 'route drifted', body: '## What I found\nx' })
+      .send({ release: 'v2', desc: 'route drifted', body: '## What I found\nx' })
       .expect(201);
 
-    expect(res.body.data.path).toBe('b1-route-drifted.md');
+    // `{release-slug}-{slugify(desc)}-{marker}.md` (M23 `hshupdgo`).
+    expect(res.body.data.path).toMatch(/^v2-route-drifted-\d{8}t\d{6}z-[a-z0-9]{4}\.md$/);
     const written = fs.readFileSync(path.join(t.cwd, 'patches', res.body.data.path), 'utf8');
     expect(written).toMatch(/type: patch/);
-    expect(written).toMatch(/brief: b1\.md/);
+    expect(written).toMatch(/release: v2/);
+    expect(written).not.toMatch(/^brief:/m);
     expect(written).toMatch(/patch_kind: drift/);
     expect(written).toMatch(/applied: false/);
     expect(written).toMatch(/# Patch — route drifted/);
   });
 
-  it('is NOT idempotent — two filings of the same drift are two SEPARATE files', async () => {
+  it('[ac:ac-dwa-zgloszenia-tego-samego-driftu-prz] is NOT idempotent — two filings of the same drift are two SEPARATE files with different names', async () => {
     const a = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: 'same drift', body: 'first report' })
+      .send({ release: 'v2', desc: 'same drift', body: 'first report' })
       .expect(201);
     const b = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: 'same drift', body: 'second report' })
+      .send({ release: 'v2', desc: 'same drift', body: 'second report' })
       .expect(201);
 
-    // Distinct paths: `desc` drives the slug, so the naive filename collides —
-    // and writing through it destroyed the first report while answering 201 as
-    // though nothing had happened. A second report of the same drift is a real
-    // event the spec author has to see.
-    expect(a.body.data.path).toBe('b1-same-drift.md');
-    expect(b.body.data.path).toBe('b1-same-drift-2.md');
+    // Distinct names without looking at the directory: the marker (UTC second +
+    // four random characters) separates them. A second report of the same drift
+    // is a real event the spec author has to see.
+    expect(a.body.data.path).not.toBe(b.body.data.path);
+    expect(a.body.data.path).toMatch(/^v2-same-drift-/);
+    expect(b.body.data.path).toMatch(/^v2-same-drift-/);
     expect(fs.readFileSync(path.join(t.cwd, 'patches', a.body.data.path), 'utf8')).toMatch(/first report/);
     expect(fs.readFileSync(path.join(t.cwd, 'patches', b.body.data.path), 'utf8')).toMatch(/second report/);
   });
@@ -468,23 +469,33 @@ describe('POST /api/patches', () => {
   it('400s VALIDATION on a non-string createdBy rather than 500ing on it', async () => {
     const res = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: 'x', body: 'y', createdBy: 42 })
+      .send({ release: 'v2', desc: 'x', body: 'y', createdBy: 42 })
       .expect(400);
     expect(res.body.error.code).toBe('VALIDATION');
   });
 
-  it('404s BRIEF_NOT_FOUND when the brief does not exist — the N:1 guard', async () => {
+  it('[ac:ac-post-api-patches-z-release-em-ktorego] 404s RELEASE_NOT_FOUND when the project has no such release, and writes no file', async () => {
     const res = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'nope.md', desc: 'x', body: 'y' })
+      .send({ release: '9.9.9', desc: 'x', body: 'y' })
       .expect(404);
-    expect(res.body.error.code).toBe('BRIEF_NOT_FOUND');
+    expect(res.body.error.code).toBe('RELEASE_NOT_FOUND');
+    const dir = path.join(t.cwd, 'patches');
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')) : []).toEqual([]);
+  });
+
+  it('400s VALIDATION without a release — a `brief` alone is no longer an address', async () => {
+    const res = await request(t.app)
+      .post('/api/patches')
+      .send({ brief: 'b1.md', desc: 'x', body: 'y' })
+      .expect(400);
+    expect(res.body.error.code).toBe('VALIDATION');
   });
 
   it('400s VALIDATION on an empty desc', async () => {
     const res = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: '   ', body: 'y' })
+      .send({ release: 'v2', desc: '   ', body: 'y' })
       .expect(400);
     expect(res.body.error.code).toBe('VALIDATION');
   });
@@ -492,7 +503,7 @@ describe('POST /api/patches', () => {
   it('400s VALIDATION on a patchKind outside the dictionary', async () => {
     const res = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: 'x', body: 'y', patchKind: 'invented' })
+      .send({ release: 'v2', desc: 'x', body: 'y', patchKind: 'invented' })
       .expect(400);
     expect(res.body.error.code).toBe('VALIDATION');
     expect(res.body.error.message).toMatch(/drift/);
@@ -501,7 +512,7 @@ describe('POST /api/patches', () => {
   it('defaults patchKind to drift and createdBy to the calling channel', async () => {
     const res = await request(t.app)
       .post('/api/patches')
-      .send({ brief: 'b1.md', desc: 'defaults', body: 'y' })
+      .send({ release: 'v2', desc: 'defaults', body: 'y' })
       .expect(201);
     const written = fs.readFileSync(path.join(t.cwd, 'patches', res.body.data.path), 'utf8');
     expect(written).toMatch(/patch_kind: drift/);

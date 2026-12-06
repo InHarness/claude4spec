@@ -1,16 +1,11 @@
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { FileText, FileWarning, MessageSquarePlus, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { FileText, MessageSquarePlus, Plus } from 'lucide-react';
 import { useBriefs, useCreateBriefThread } from '../hooks/useBriefs.js';
-import { usePatches, useCreatePatchThread } from '../hooks/usePatches.js';
 import { encodeBriefPath, type BriefListItemView } from '../lib/briefs-api.js';
-import { encodePatchPath, type PatchListItemView } from '../lib/patches-api.js';
-import { stem } from '../lib/artifact-path.js';
 import { useChatStore } from '../state/chat.js';
-import { usePersistedState, projectKey } from '../state/persisted.js';
 import { SegmentedControl } from './SegmentedControl.js';
-import { AppliedBadge } from './AppliedBadge.js';
 import { TitledBadge } from './TitledBadge.js';
 import {
   CODE_SPEC_PROJECTS_QUERY_KEY,
@@ -41,8 +36,10 @@ type ImplementedFilter = 'all' | 'done' | 'pending';
  * brief's `origin` — spec and window, or "from conversation" — with a warning
  * when the spec is no longer declared or a release of the window is gone.
  *
- * M23: patches are shown nested under their originating brief. Patches with no
- * resolvable brief land in a separate "Orphaned patches" group at the bottom.
+ * 2.1.121 (M23 `m23ui01`, `m23rel01`): no patches here. A patch is pinned to a
+ * release of the specification, not to a brief — its rows (and the "Release
+ * unknown" group) live on the release cards of `/releases`; the nested patch
+ * rows and the "Orphaned patches" group of this list are gone.
  */
 export function BriefsList() {
   const [filter, setFilter] = useState<ImplementedFilter>('all');
@@ -50,7 +47,6 @@ export function BriefsList() {
   const implementedFilter =
     filter === 'all' ? undefined : filter === 'done';
   const { data: briefs = [], isLoading } = useBriefs({ implemented: implementedFilter });
-  const { data: patches = [] } = usePatches();
   const specsQuery = useQuery({
     queryKey: CODE_SPEC_PROJECTS_QUERY_KEY,
     queryFn: () => codeSpecProjectsApi.list(),
@@ -61,36 +57,6 @@ export function BriefsList() {
     briefs.map((b) => b.origin),
     specsQuery.isSuccess ? specs : null,
   );
-  const [collapsed, setCollapsed] = usePersistedState<string[]>(
-    projectKey('c4s:briefs:collapsed-patches'),
-    [],
-    1,
-  );
-  const toggleCollapsed = (path: string) =>
-    setCollapsed(
-      collapsed.includes(path)
-        ? collapsed.filter((p) => p !== path)
-        : [...collapsed, path],
-    );
-
-  // Group patches by their resolved brief; unresolved ⇒ orphan. `ArtifactListItem`
-  // has no top-level `briefPath` (only raw `frontmatter` survives at the list
-  // level, see patches-api.ts) — the server's by-filename-prefix fallback
-  // (`PatchService.resolveBriefPath`) is reimplemented here since this is the
-  // only place that still needs the resolved grouping.
-  const briefPaths = briefs.map((b) => b.path);
-  const patchesByBrief = new Map<string, PatchListItemView[]>();
-  const orphans: PatchListItemView[] = [];
-  for (const p of patches) {
-    const briefPath = resolvePatchBriefPath(p.path, p.briefRef, briefPaths);
-    if (briefPath) {
-      const arr = patchesByBrief.get(briefPath) ?? [];
-      arr.push(p);
-      patchesByBrief.set(briefPath, arr);
-    } else {
-      orphans.push(p);
-    }
-  }
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -107,7 +73,6 @@ export function BriefsList() {
         </h2>
         <span className="font-mono text-[11.5px]" style={{ color: 'var(--c-subtle)' }}>
           {briefs.length} {briefs.length === 1 ? 'brief' : 'briefs'}
-          {patches.length > 0 && ` · ${patches.length} ${patches.length === 1 ? 'patch' : 'patches'}`}
         </span>
         <span className="flex-1" />
         <SegmentedControl
@@ -169,47 +134,10 @@ export function BriefsList() {
             </div>
           )}
           <div className="space-y-2">
-            {briefs.map((b) => {
-              const briefPatches = patchesByBrief.get(b.path) ?? [];
-              const isCollapsed = collapsed.includes(b.path);
-              return (
-                <div key={b.path}>
-                  <BriefRow
-                    brief={b}
-                    originWarning={originWarning(b.origin)}
-                    patchCount={briefPatches.length}
-                    isCollapsed={isCollapsed}
-                    onToggleCollapsed={() => toggleCollapsed(b.path)}
-                  />
-                  {briefPatches.length > 0 && !isCollapsed && (
-                    <div className="mt-1 ml-6 space-y-1">
-                      {briefPatches.map((p) => (
-                        <PatchRow key={p.path} patch={p} />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {briefs.map((b) => (
+              <BriefRow key={b.path} brief={b} originWarning={originWarning(b.origin)} />
+            ))}
           </div>
-
-          {orphans.length > 0 && (
-            <div className="mt-8">
-              <div
-                className="flex items-center gap-2 mb-2 text-[12px] font-semibold uppercase tracking-wide"
-                style={{ color: 'var(--c-subtle)' }}
-              >
-                <FileWarning size={13} />
-                Orphaned patches
-                <span className="font-mono font-normal">({orphans.length})</span>
-              </div>
-              <div className="space-y-1">
-                {orphans.map((p) => (
-                  <PatchRow key={p.path} patch={p} />
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -218,23 +146,16 @@ export function BriefsList() {
 
 /**
  * Brief row — wydzielony komponent, by `useCreateBriefThread` mogło żyć w hook
- * scope na poziomie wiersza. Wyświetla `brief.path` jako tytuł (font-mono),
- * obsługuje chevron toggle dla listy patchy oraz ikoniczny przycisk „Run new
- * thread" otwierający chat side panel.
+ * scope na poziomie wiersza. Wyświetla `brief.path` jako tytuł (font-mono) oraz
+ * ikoniczny przycisk „Run new thread" otwierający chat side panel.
  */
 function BriefRow({
   brief,
   originWarning,
-  patchCount,
-  isCollapsed,
-  onToggleCollapsed,
 }: {
   brief: BriefListItemView;
   /** Why the origin is shown with a warning; `null` = nothing to warn about. */
   originWarning: string | null;
-  patchCount: number;
-  isCollapsed: boolean;
-  onToggleCollapsed(): void;
 }) {
   const createThread = useCreateBriefThread(brief.path);
   const setChatThreadId = useChatStore((s) => s.setChatThreadId);
@@ -251,19 +172,6 @@ function BriefRow({
       className="flex items-start gap-3 px-4 py-3 rounded-md"
       style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)' }}
     >
-      {patchCount > 0 ? (
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          className="rounded p-0.5 btn-ghost shrink-0"
-          style={{ marginTop: 1 }}
-          title={isCollapsed ? `Show ${patchCount} ${patchCount === 1 ? 'patch' : 'patches'}` : 'Hide patches'}
-        >
-          {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-        </button>
-      ) : (
-        <span style={{ width: 22 }} aria-hidden />
-      )}
       <FileText size={14} style={{ color: 'var(--c-accent)', marginTop: 3 }} />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline gap-2 flex-wrap">
@@ -297,78 +205,6 @@ function BriefRow({
       </button>
     </div>
   );
-}
-
-/**
- * M23 patch row — nested under a brief, or in the "Orphaned patches" group.
- * Tytuł = `patch.path` (font-mono). Ikoniczny „Run new thread" zamiast długiego
- * tekstowego przycisku; usunięto informację o thread count.
- */
-function PatchRow({ patch }: { patch: PatchListItemView }) {
-  const createThread = useCreatePatchThread(patch.path);
-  const setChatThreadId = useChatStore((s) => s.setChatThreadId);
-  const setChatOpen = useChatStore((s) => s.setChatOpen);
-  const setSeedPrompt = useChatStore((s) => s.setSeedPrompt);
-
-  const handleNewThread = async () => {
-    const result = await createThread.mutateAsync(undefined);
-    // Seed input z predefiniowanym promptem PRZED przelaczeniem watku, by
-    // draft-restore effect w ChatOverlay go podstawil. Nie auto-wysylamy.
-    setSeedPrompt('Please analyze this patch');
-    setChatThreadId(result.threadId);
-    setChatOpen(true);
-  };
-
-  return (
-    <div
-      className="flex items-start gap-2.5 px-3 py-2 rounded-md"
-      style={{ background: 'var(--c-panel)', border: '1px solid var(--c-hair)' }}
-    >
-      <FileWarning size={12} style={{ color: 'var(--c-muted)', marginTop: 3 }} />
-      <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-2 flex-wrap">
-          <Link
-            to="/patches/$path"
-            params={{ path: encodePatchPath(patch.path) }}
-            className="text-[12px] font-mono font-medium truncate"
-            style={{ color: 'var(--c-ink)' }}
-          >
-            {patch.path}
-          </Link>
-          <PatchAppliedBadge applied={patch.applied} />
-        </div>
-        <div
-          className="flex items-center gap-2.5 mt-0.5 text-[10.5px]"
-          style={{ color: 'var(--c-subtle)' }}
-        >
-          <span>{patch.patchKind}</span>
-          <span>·</span>
-          <span>by {patch.createdBy || 'unknown'}</span>
-          <span>·</span>
-          <span>modified {formatRelative(patch.lastModified)}</span>
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={handleNewThread}
-        disabled={createThread.isPending}
-        className="rounded-md p-1 btn-ghost shrink-0"
-        style={{ opacity: createThread.isPending ? 0.5 : 1 }}
-        title="Run new thread"
-      >
-        <MessageSquarePlus size={12} />
-      </button>
-    </div>
-  );
-}
-
-/**
- * 0.2.14: `applied` boolean, was the `status: awaiting | completed` enum. A
- * denser variant of the shared `AppliedBadge` — these rows nest under a brief,
- * so they run one step smaller than the badge on a detail header.
- */
-function PatchAppliedBadge({ applied }: { applied: boolean }) {
-  return <AppliedBadge applied={applied} small />;
 }
 
 /** The "Generate brief" action of the list — opens the `brief-generate` window. */
@@ -489,31 +325,6 @@ export function ImplementedBadge({ implemented }: { implemented: boolean }) {
       title="Brief pending — not yet implemented"
     />
   );
-}
-
-/**
- * Client-side mirror of the server's `PatchService.resolveBriefPath`: the
- * `brief` frontmatter field if it names an existing brief, else the brief
- * whose filename stem is the longest prefix of the patch filename stem, else
- * `null` (orphan). Reimplemented here (not sourced from the server) since the
- * generic artifact list no longer resolves this server-side — see the
- * `patchesByBrief` grouping above.
- */
-function resolvePatchBriefPath(
-  patchPath: string,
-  briefRef: string | undefined,
-  briefPaths: string[],
-): string | null {
-  if (briefRef && briefPaths.includes(briefRef)) return briefRef;
-  const patchStem = stem(patchPath);
-  let best: string | null = null;
-  for (const bp of briefPaths) {
-    const briefStem = stem(bp);
-    if (patchStem === briefStem || patchStem.startsWith(briefStem + '-')) {
-      if (best === null || stem(bp).length > stem(best).length) best = bp;
-    }
-  }
-  return best;
 }
 
 function formatRelative(iso: string): string {

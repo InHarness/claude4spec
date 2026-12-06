@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * M23, ui-view `patch-page` — the patch page at `/patches/$`: header (title,
- * `patch_kind` badge, applied/pending badge, link to the brief), the Settings
+ * `patch_kind` badge, applied/pending badge, the release of the pin with a link
+ * to the release detail — or "Release unknown", 2.1.121), the Settings
  * popover with the `applied` toggle — which states that the user sets both
  * values while the patch thread's agent can only set it to `true`
  * (`mark_patch_applied`) — the artifact panel whose editor loads the WHOLE
@@ -123,8 +124,12 @@ vi.mock('./FileVersionHistory.js', () => ({
     createElement('div', { 'data-testid': 'file-version-history' }, `${props?.kind}:${props?.path}`),
 }));
 vi.mock('@tanstack/react-router', () => ({
-  Link: (props: { children?: unknown; title?: string }) =>
-    createElement('a', { 'data-testid': 'brief-link', title: props?.title }, props?.children as never),
+  Link: (props: { children?: unknown; title?: string; to?: string; params?: unknown; 'data-testid'?: string }) =>
+    createElement(
+      'a',
+      { 'data-testid': props?.['data-testid'], 'data-to': props?.to, 'data-params': JSON.stringify(props?.params), title: props?.title },
+      props?.children as never,
+    ),
 }));
 
 import { PatchDetail } from './PatchDetail.js';
@@ -133,7 +138,7 @@ import { PatchDetail } from './PatchDetail.js';
 
 const LAST = 'LAST LINE OF THE PATCH';
 const FRONTMATTER =
-  '---\ntype: patch\nbrief: v1-to-v2.md\npatch_kind: drift\ncreated_at: 2026-10-01T10:00:00.000Z\ncreated_by: agent\n---\n';
+  '---\ntype: patch\nrelease: v2\npatch_kind: drift\ncreated_at: 2026-10-01T10:00:00.000Z\ncreated_by: agent\n---\n';
 const BODY =
   '# Drift in M23\n\n' +
   Array.from({ length: Math.ceil(DEFAULT_BUDGET_CHARS / 30) }, (_, i) => `Line ${i} ${'x'.repeat(40)}`).join('\n\n') +
@@ -146,6 +151,8 @@ const server = {
   frontmatter: {} as Record<string, unknown>,
   calls: [] as Array<{ method: string; url: string; body?: string }>,
   conflict: false,
+  /** 2.1.121 — the project's releases (`GET /api/releases`), newest first. */
+  releases: ['v2', 'v1'] as string[],
 };
 
 const json = (status: number, body: unknown) =>
@@ -155,6 +162,18 @@ async function fakeFetch(input: unknown, init?: RequestInit): Promise<Response> 
   const url = String(input);
   const method = init?.method ?? 'GET';
   server.calls.push({ method, url, ...(typeof init?.body === 'string' ? { body: init.body } : {}) });
+  if (method === 'GET' && /\/releases$/.test(url)) {
+    return json(200, {
+      releases: server.releases.map((name, i) => ({
+        id: server.releases.length - i,
+        name,
+        slug: name,
+        description: '',
+        createdBy: 'user',
+        createdAt: '2026-10-01T10:00:00.000Z',
+      })),
+    });
+  }
   if (method === 'GET' && /\/artifacts\/patch\/big\.md$/.test(url)) {
     return json(200, {
       data: {
@@ -228,9 +247,10 @@ const detailReads = () =>
 beforeEach(() => {
   server.file = FRONTMATTER + BODY;
   server.hash = 'h1';
+  server.releases = ['v2', 'v1'];
   server.frontmatter = {
     type: 'patch',
-    brief: 'v1-to-v2.md',
+    release: 'v2',
     patch_kind: 'drift',
     created_at: '2026-10-01T10:00:00.000Z',
     created_by: 'agent',
@@ -254,16 +274,22 @@ afterEach(() => {
 });
 
 describe('PatchDetail (/patches/$)', () => {
-  it('[entity:patch-page] default state: header with kind and pending badge, brief link, settings popover whose applied toggle states that the agent can only set the flag and the user unsets it, the artifact panel loading the whole patch from the default projection, autosave, the 409 banner with only "Reload", and the "Change spec according to patch" action', async () => {
+  it('[entity:patch-page] default state: header with kind and pending badge, the release of the pin linking to its detail, settings popover whose applied toggle states that the agent can only set the flag and the user unsets it, the artifact panel loading the whole patch from the default projection, autosave, the 409 banner with only "Reload", and the "Change spec according to patch" action', async () => {
     expect(server.file.length).toBeGreaterThan(DEFAULT_BUDGET_CHARS);
     await render();
 
-    // Header: title (the body's first heading), kind, pending (no `applied` key), brief link.
+    // Header: title (the body's first heading), kind, pending (no `applied` key), the release of the pin.
     const header = host.querySelector('header')!;
     expect(header.textContent).toContain('Drift in M23');
     expect(header.textContent).toContain('drift');
     expect(header.textContent).toContain('pending ⏳');
-    expect(host.querySelector('[data-testid="brief-link"]')?.textContent).toContain('v1-to-v2.md');
+    const releaseLink = host.querySelector('[data-testid="patch-release-link"]');
+    expect(releaseLink?.textContent).toContain('v2');
+    expect(releaseLink?.getAttribute('data-to')).toBe('/releases/$name');
+    expect(JSON.parse(releaseLink!.getAttribute('data-params')!)).toEqual({ name: 'v2' });
+    expect(host.querySelector('[data-testid="patch-release-unknown"]')).toBeNull();
+    // No relation patch↔brief any more: nothing on the header points at a brief.
+    expect(host.querySelector('a[data-to="/briefs/$path"]')).toBeNull();
 
     // Artifact panel: the editor holds the whole body, read from the default projection.
     expect(detailReads().length).toBeGreaterThan(0);
@@ -319,6 +345,22 @@ describe('PatchDetail (/patches/$)', () => {
     await click(button('Change spec according to patch'));
     expect(server.calls.filter((c) => c.method === 'POST' && /\/threads$/.test(c.url))).toHaveLength(1);
     expect(h.chat).toEqual({ threadId: 'thread-new', open: true });
+  });
+
+  it('[entity:patch-page] "Release unknown" in place of the release link: a legacy patch with `brief` and no `release`, and a patch whose release was deleted', async () => {
+    server.frontmatter = { ...server.frontmatter, release: undefined, brief: 'v1-to-v2.md' };
+    await render();
+    expect(host.querySelector('[data-testid="patch-release-unknown"]')?.textContent).toBe('Release unknown');
+    expect(host.querySelector('[data-testid="patch-release-link"]')).toBeNull();
+    expect(host.querySelector('a[data-to="/briefs/$path"]')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    qc.clear();
+    server.frontmatter = { ...server.frontmatter, release: '0.9.0' };
+    await render();
+    expect(host.querySelector('[data-testid="patch-release-unknown"]')?.textContent).toBe('Release unknown');
+    expect(host.querySelector('[data-testid="patch-release-link"]')).toBeNull();
   });
 
   it('[entity:patch-page] applied patch: applied badge, and the toggle offers to unset it (user-driven)', async () => {

@@ -61,7 +61,13 @@ import {
   WorkflowRunIdError,
 } from '../workflows/run-file.js';
 import { runCommits } from '../workflows/run-git.js';
-import { readSpecProjectBrief, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
+import {
+  readSpecProjectBrief,
+  specProjectWrite,
+  SpecProjectReadError,
+  type SpecProjectReadsDeps,
+} from '../code-spec-projects/spec-project-reads.js';
+import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 
@@ -85,6 +91,9 @@ export const MOVE_CODE_FILE_DESCRIPTION =
 // 2.1.121 (M21 `mb8v7ra9`, mcp-tool `implementation-tools-mark-brief-implemented`).
 export const MARK_BRIEF_IMPLEMENTED_DESCRIPTION =
   'Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.';
+// 2.1.121 (M23 `m23mcp01`, mcp-tool `implementation-tools-create-patch`) — the builder's deviation, filed to a declared spec project.
+export const CREATE_PATCH_DESCRIPTION =
+  'File a deviation you found while implementing against a release of a declared spec project: the code had to differ from what that release specifies, or the release is missing, wrong or unclear about something. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe the deviation in one line, and put the details in the body.';
 export const DELETE_CODE_FILE_DESCRIPTION =
   "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.";
 
@@ -104,6 +113,7 @@ export const IMPLEMENTATION_TOOLS = [
   'smart_replace',
   'move_code_file',
   'delete_code_file',
+  'create_patch',
   'mark_brief_implemented',
 ] as const;
 export type ImplementationToolName = (typeof IMPLEMENTATION_TOOLS)[number];
@@ -122,7 +132,9 @@ export type ImplementationToolName = (typeof IMPLEMENTATION_TOOLS)[number];
  */
 export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly ImplementationToolName[]>> = Object.freeze({
   planner: ['get_brief'],
-  builder: ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file'],
+  // 2.1.121 (M23 `m23mcp01`): the builder also files a deviation as a patch
+  // (`create_patch`) in the declared spec project.
+  builder: ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch'],
   verifier: ['get_dependencies'],
   // 2.1.121 (spec-operation `mark-brief-implemented`): the role that checks
   // whether the brief is realised as a whole sets the flag.
@@ -166,7 +178,24 @@ export interface ImplementationSpecSources {
     truncated?: boolean;
     truncationHint?: string;
   }>;
+  /**
+   * 2.1.121 (M23 `m23mcp01`) — `create_patch` in a declared spec project, through
+   * M64's gate (`SPEC_PROJECT_NOT_DECLARED`, `SPEC_PROJECT_UNAVAILABLE`); the
+   * patch lands in that project's `patches` root, never in the code project.
+   * Absent: the tool refuses with `SPEC_PROJECT_UNAVAILABLE`.
+   */
+  createPatch?(input: {
+    specProject: string;
+    release: string;
+    desc: string;
+    patchKind: string;
+    body: string;
+    createdBy: string;
+  }): Promise<{ path: string }>;
 }
+
+/** `createdBy` of a patch the builder files: the identity of the calling channel — the run role (M23 `m23fmt01`). */
+export const CREATE_PATCH_CREATED_BY = 'brief-implementation-builder';
 
 /**
  * M65 requires of M64 (`m65-requires-m64`): the brief is read from the
@@ -187,6 +216,7 @@ export function specProjectSources(deps: SpecProjectReadsDeps): ImplementationSp
         ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
       };
     },
+    createPatch: ({ specProject, ...input }) => specProjectWrite(deps, specProject, (w) => w.createPatch(input)),
   };
 }
 
@@ -366,6 +396,42 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       },
       guarded('delete_code_file', (args) => writer.deleteFile({ path: args.path })),
       WRITE_HINTS,
+    ),
+    // 2.1.121 (mcp-tool `implementation-tools-create-patch`, M23 `m23mcp01`): files
+    // a deviation as a patch in the named declared spec project, pinned to the
+    // named release (`create_patch` of that project: `RELEASE_NOT_FOUND`,
+    // `VALIDATION`, `PATCH_WRITE_FAILED`). Answers `{ path }` only.
+    create_patch: mcpTool(
+      'create_patch',
+      CREATE_PATCH_DESCRIPTION,
+      {
+        specProject: z.string().describe('The `id` of a spec project declared by this codebase.'),
+        release: z.string().describe('Name of the release of that spec project you read while implementing.'),
+        desc: z.string().describe('One-line description of the deviation; it also shapes the file name.'),
+        patchKind: z
+          .enum(PATCH_KINDS)
+          .default('drift')
+          .describe(
+            'Kind of deviation: drift (code differs from the spec), missing (spec lacks it), incorrect (spec is wrong), clarification (spec is ambiguous).',
+          ),
+        body: z.string().describe('Markdown body of the patch: what the spec says, what the code does and why.'),
+      },
+      guarded('create_patch', async (args) => {
+        const specProject = typeof args.specProject === 'string' ? args.specProject : '';
+        if (!ctx.sources.createPatch) {
+          throw new SpecProjectReadError('SPEC_PROJECT_UNAVAILABLE', `spec project '${specProject}' takes no patches from here`, undefined);
+        }
+        const { path } = await ctx.sources.createPatch({
+          specProject,
+          release: typeof args.release === 'string' ? args.release : '',
+          desc: typeof args.desc === 'string' ? args.desc : '',
+          patchKind: typeof args.patchKind === 'string' ? args.patchKind : 'drift',
+          body: typeof args.body === 'string' ? args.body : '',
+          createdBy: CREATE_PATCH_CREATED_BY,
+        });
+        return { path };
+      }),
+      { readOnlyHint: false, idempotentHint: false },
     ),
     // 2.1.121 (mcp-tool `implementation-tools-mark-brief-implemented`): sets
     // `implemented: true` in a brief of this Codebase project; a repeat is a

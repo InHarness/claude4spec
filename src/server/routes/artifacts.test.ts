@@ -132,6 +132,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       pageVersions,
       chatService,
       frontmatterIndexer,
+      // 2.1.121 (M23 `m23rel01`): the releases a patch's `release` resolves among.
+      releaseNames: () => new Set(['v1', 'v2']),
     });
     const planService = new PlanService({
       plansPages,
@@ -179,7 +181,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     await writeArtifact(
       'patch',
       'v1-to-v2-drift.md',
-      { type: 'patch', brief: 'v1-to-v2.md', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'implementer', applied: false },
+      { type: 'patch', release: 'v2', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'implementer', applied: false },
       '# Patch — drift\n',
     );
 
@@ -188,7 +190,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       .send({ frontmatter: { roots: ['docs'] } });
     const patchBrief = await request(app)
       .patch('/api/artifacts/patch/v1-to-v2-drift.md/frontmatter')
-      .send({ frontmatter: { brief: 'other.md' } });
+      .send({ frontmatter: { release: 'v3' } });
     const detail = await request(app).get('/api/artifacts/brief/v1-to-v2.md');
     const briefContent = await request(app)
       .put('/api/artifacts/brief/v1-to-v2.md/content')
@@ -199,7 +201,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
 
     const refusals = [
       [briefRoots, 'roots'],
-      [patchBrief, 'brief'],
+      [patchBrief, 'release'],
       [briefContent, 'origin'],
     ] as const;
     for (const [res, field] of refusals) {
@@ -804,7 +806,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         'v1-to-v2-drift.md',
         {
           type: 'patch',
-          brief: 'v1-to-v2.md',
+          release: 'v2',
           patch_kind: 'drift',
           created_at: '2026-01-02T00:00:00.000Z',
           created_by: 'agent',
@@ -831,7 +833,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       expect(bogus.body.error.code).toBe('VALIDATION');
     });
 
-    it('[entity:list-patches] list_patches as its record declares it: project, direct, internal/cli/rest direct (cli rendered by c4s list-patches), mcp n/a with the record\'s reason, no effects, idempotent, filters `brief` / `applied` + window, code VALIDATION, rendered by transagent-tools · list_patches (internal) — created_at ascending with ties by path and undated last, a brief that does not exist an empty list rather than a refusal, an invalid applied filter VALIDATION', async () => {
+    it('[entity:list-patches] [ac:ac-list-patches-z-filtrem-brief-zwraca-w] list_patches as its record declares it: project, direct, internal/cli/rest direct (cli rendered by c4s list-patches), mcp n/a with the record\'s reason, no effects, idempotent, filters `release` / `applied` + window, code VALIDATION, rendered by transagent-tools · list_patches (internal) — created_at ascending with ties by path and undated last, the `release` filter only the patches pinned to that release, a release that does not exist an empty list rather than a refusal, an invalid applied filter VALIDATION', async () => {
       const op = expectPatchOperationRecord({
         nazwa: 'list_patches',
         channels: {
@@ -847,14 +849,12 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
         narzedzia: { internal: ['transagent-tools-list-patches'] },
       });
       expect(op.opClass).toBe('read');
-      expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'brief', 'limit', 'offset']);
+      expect(Object.keys(op.inputSchema).sort()).toEqual(['applied', 'limit', 'offset', 'release']);
 
-      // The brief the patches name exists, so the `brief` filter resolves to it.
-      await writeArtifact('brief', 'v1-to-v2.md', { type: 'brief', from_release: 'v1', to_release: 'v2' }, '# Brief\n');
       // The order: created_at ascending, ties by path, a patch without created_at last.
       const fm = (created_at?: string) => ({
         type: 'patch',
-        brief: 'v1-to-v2.md',
+        release: 'v2',
         patch_kind: 'drift',
         ...(created_at ? { created_at } : {}),
         applied: false,
@@ -875,12 +875,24 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
       // Idempotent: the same query answers the same rows.
       expect((await request(app).get('/api/artifacts/patch')).body.data).toEqual(all.body.data);
 
-      const ofBrief = await request(app).get('/api/artifacts/patch?brief=v1-to-v2.md');
-      expect(ofBrief.status).toBe(200);
-      expect(ofBrief.body.data).toHaveLength(5);
-      const noSuchBrief = await request(app).get('/api/artifacts/patch?brief=no-such-brief.md');
-      expect(noSuchBrief.status).toBe(200);
-      expect(noSuchBrief.body.data).toEqual([]);
+      // A patch pinned to another release, and a legacy one with `brief` only.
+      await writeArtifact('patch', 'other.md', { ...fm('2026-01-04T00:00:00.000Z'), release: 'v1' }, '# Patch — other\n');
+      await writeArtifact(
+        'patch',
+        'legacy.md',
+        { type: 'patch', brief: 'v1-to-v2.md', patch_kind: 'drift', created_at: '2026-01-04T00:00:00.000Z', applied: false },
+        '# Patch — legacy\n',
+      );
+      const ofRelease = await request(app).get('/api/artifacts/patch?release=v2');
+      expect(ofRelease.status).toBe(200);
+      expect(ofRelease.body.data).toHaveLength(5);
+      expect((ofRelease.body.data as Array<{ path: string }>).map((r) => r.path)).not.toContain('other.md');
+      expect((ofRelease.body.data as Array<{ path: string }>).map((r) => r.path)).not.toContain('legacy.md');
+      const noSuchRelease = await request(app).get('/api/artifacts/patch?release=9.9.9');
+      expect(noSuchRelease.status).toBe(200);
+      expect(noSuchRelease.body.data).toEqual([]);
+      // No `?brief=` filter any more: the parameter is ignored.
+      expect((await request(app).get('/api/artifacts/patch?brief=v1-to-v2.md')).body.data).toHaveLength(7);
 
       const bogus = await request(app).get('/api/artifacts/patch?applied=maybe');
       expect(bogus.status).toBe(400);
@@ -1171,7 +1183,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     type Row = { context_type: string; patch_path: string | null };
     const row = (id: string): Row => db.prepare('SELECT context_type, patch_path FROM chat_thread WHERE id = ?').get(id) as Row;
     const writePatch = (p: string, applied: boolean) =>
-      writeArtifact('patch', p, { type: 'patch', brief: BRIEF, patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'agent', applied }, '# Patch — drift\n');
+      writeArtifact('patch', p, { type: 'patch', release: 'v2', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z', created_by: 'agent', applied }, '# Patch — drift\n');
     const agentPatch = (patchPath: string) => runAgent({ ...PEER, message: 'Wdroz patch', contextType: 'patch', patchPath });
 
     it('[ac:ac-c4s-agent-msg-ct-patch-patch-path-zwr] returns the threadId of a thread that appears on the patch\'s thread list', async () => {
@@ -1222,8 +1234,8 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     it('[ac:ac-path-zwrocony-przez-c4s-create-patch] the `path` create-patch returns is taken by --patch untransformed', async () => {
       // The core behind `c4s create-patch` (POST /api/patches answers its `{ path }`).
       const created = await createPatch(
-        { briefsDirAbs: path.join(cwd, briefsDir), patchesDirAbs: path.join(cwd, patchesDir) },
-        { brief: BRIEF, desc: 'endpoint drift', patchKind: 'drift', body: 'details\n' },
+        { patchesDirAbs: path.join(cwd, patchesDir), releaseExists: (name) => name === 'v2' },
+        { release: 'v2', desc: 'endpoint drift', patchKind: 'drift', body: 'details\n' },
         'rest',
       );
       const result = await agentPatch(created.path);
@@ -1243,7 +1255,7 @@ describe('artifactsRouter — /api/artifacts/:kind/*', () => {
     const BRIEF_FILE = 'v1-to-v2.md';
     const PATCH_FM = {
       type: 'patch',
-      brief: BRIEF_FILE,
+      release: 'v2',
       patch_kind: 'drift',
       created_at: '2026-01-02T00:00:00.000Z',
       created_by: 'implementer',

@@ -49,7 +49,7 @@ export interface BriefImplementationSpec {
    * the current state of the brief's project.
    */
   planReads(ref: BriefRef & { toRelease: string | null }): PlanReadResolver;
-  /** `create-patch` at the brief; answers the patch's path. */
+  /** `create-patch` against the release the brief's window ends at (2.1.121, M23 `m23rel01`); answers the patch's path. */
   createPatch(ref: BriefRef, input: { kind: ImplementationDeviationKind; desc: string; body: string }): Promise<{ path: string }>;
   /** `mark-brief-implemented` on the brief. */
   markBriefImplemented(ref: BriefRef): Promise<void>;

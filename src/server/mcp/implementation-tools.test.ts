@@ -33,6 +33,7 @@ import {
 import type { RootRegistry } from '../roots/registry.js';
 import type { SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
 import { expectToolMatchesToolRecord, type WriteToolRecord } from '../../../tests/helpers/write-tool-records.js';
+import { PATCH_TOOL_RECORDS } from '../../../tests/helpers/patch-tool-records.js';
 import { CodeRootReader } from '../code-root/code-root-reader.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
 import { unitDiff } from '../implementations/unit-diff.js';
@@ -161,6 +162,8 @@ const RECORDS: Record<string, WriteToolRecord> = {
     ],
     hints: { readOnlyHint: null, destructiveHint: null, idempotentHint: null, openWorldHint: null },
   },
+  // 2.1.121 (M23 `m23mcp01`) — the builder's deviation, filed to a declared spec project.
+  'implementation-tools-create-patch': PATCH_TOOL_RECORDS['implementation-tools-create-patch']!,
 };
 
 // ── a code repository with an implementation file ────────────────────────────
@@ -347,7 +350,7 @@ describe('implementation-tools — the server mounted per the step pin\'s role (
     // The planner reads the brief; the writing role changes code; the verifier and the reviewer get no role-specific tool.
     expect(IMPLEMENTATION_TOOLS_BY_ROLE.planner).toEqual(['get_brief']);
     for (const role of ['builder', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain('get_brief');
-    for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']) {
+    for (const name of ['write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch']) {
       expect(IMPLEMENTATION_TOOLS_BY_ROLE.builder).toContain(name);
       for (const role of ['planner', 'verifier', 'reviewer'] as const) expect(IMPLEMENTATION_TOOLS_BY_ROLE[role]).not.toContain(name);
     }
@@ -442,6 +445,77 @@ describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra
       const { client: other } = await connect(w, pin);
       expect((await other.listTools()).tools.map((t) => t.name)).not.toContain('mark_brief_implemented');
     }
+  });
+});
+
+describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () => {
+  it('[entity:implementation-tools-create-patch] the record\'s name, description, params and hints; the builder files the deviation in the NAMED declared spec project, pinned to the named release, as the run role; answers `{ path }` only', async () => {
+    const w = world();
+    const filed: unknown[] = [];
+    const sources: ImplementationSpecSources = {
+      ...w.sources,
+      createPatch: async (input) => {
+        filed.push(input);
+        return { path: '2-1-120-x-20261206t120000z-ab12.md' };
+      },
+    };
+    const server = buildImplementationToolsServer({
+      threadId: 't1',
+      pin: pinOf({ role: 'builder', stepId: 'u2', partId: 'p1' }),
+      codeRoot: w.root,
+      projectDir: w.root,
+      roots: w.roots,
+      projectId: 'code',
+      sources,
+    });
+    expectToolMatchesToolRecord(declared(server, 'create_patch'), RECORDS['implementation-tools-create-patch']!);
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(st);
+    await client.connect(ct);
+    const r = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.1.120', desc: 'x', body: 'details' });
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({ path: '2-1-120-x-20261206t120000z-ab12.md' });
+    expect(filed).toEqual([
+      { specProject: 'app-spec', release: '2.1.120', desc: 'x', patchKind: 'drift', body: 'details', createdBy: 'brief-implementation-builder' },
+    ]);
+    // Nothing lands in the code project.
+    expect(git(w.root, 'status', '--porcelain', '--', 'src')).toBe('');
+
+    // Not mounted for the other roles.
+    for (const pin of [{ role: 'planner' }, { role: 'verifier', stepId: 'u2' }, { role: 'reviewer', stepId: 'u2' }] as TestPin[]) {
+      const { client: other } = await connect(w, pin);
+      expect((await other.listTools()).tools.map((t) => t.name)).not.toContain('create_patch');
+    }
+  });
+
+  it('[ac:ac-patch-utworzony-narzedziem-create-pat] the production source writes through M64\'s gate into the spec project: an undeclared project is SPEC_PROJECT_NOT_DECLARED', async () => {
+    const w = world();
+    const none: SpecProjectReadsDeps = {
+      currentProjectId: 'code',
+      readSpecProjects: () => [],
+      workspaceProjects: () => [],
+      states: () => new Map(),
+      readyName: () => null,
+      capabilitiesOfCopy: () => null,
+      withReleasedSource: async () => ({ state: null }) as never,
+    };
+    const server = buildImplementationToolsServer({
+      threadId: 't1',
+      pin: pinOf({ role: 'builder', stepId: 'u2', partId: 'p1' }),
+      codeRoot: w.root,
+      projectDir: w.root,
+      roots: w.roots,
+      projectId: 'code',
+      sources: specProjectSources(none),
+    });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.server.connect(st);
+    await client.connect(ct);
+    const refused = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.1.120', desc: 'x', body: 'b' });
+    expect(refused.isError).toBe(true);
+    expect(refused.body.code).toBe('SPEC_PROJECT_NOT_DECLARED');
   });
 });
 

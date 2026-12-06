@@ -18,23 +18,22 @@ import { expectToolMatchesToolRecord } from '../../../tests/helpers/write-tool-r
  * `fm.applied === true`, the domain order) over an in-memory frontmatter index
  * whose records are parsed from raw patch files by gray-matter — the same parse
  * the real indexer does, so an unquoted `created_at` arrives as a `Date`.
+ *
+ * 2.1.121 (M23 `m23rel01`) — the filter is `release` (a release name of the
+ * project), the row's `release` is `null` for a patch whose release is unknown.
  */
 
 type Rec = { rootId: string; path: string; frontmatter: Record<string, unknown> };
 
 const PATCHES = systemRootId('patches');
-const BRIEFS = systemRootId('briefs');
 
 function patchFile(fm: Record<string, string | boolean>): Record<string, unknown> {
   const lines = Object.entries(fm).map(([k, v]) => `${k}: ${String(v)}`);
   return matter(['---', 'type: patch', ...lines, '---', '', '# Patch', ''].join('\n')).data;
 }
 
-function serviceOver(patches: Record<string, Record<string, unknown>>, briefs: string[] = []) {
-  const records: Rec[] = [
-    ...Object.entries(patches).map(([p, frontmatter]) => ({ rootId: PATCHES, path: p, frontmatter })),
-    ...briefs.map((p) => ({ rootId: BRIEFS, path: p, frontmatter: { type: 'brief' } })),
-  ];
+function serviceOver(patches: Record<string, Record<string, unknown>>, releases: string[] = ['r1']) {
+  const records: Rec[] = Object.entries(patches).map(([p, frontmatter]) => ({ rootId: PATCHES, path: p, frontmatter }));
   const frontmatterIndexer = {
     // The real indexer answers sorted by path — the order listPatches must NOT keep.
     findByFrontmatterType: (type: string, opts: { rootId?: string } = {}) =>
@@ -47,6 +46,7 @@ function serviceOver(patches: Record<string, Record<string, unknown>>, briefs: s
     frontmatterIndexer,
     pageVersions: { getLatestForPath: () => null },
     chatService: { threadCountForPatch: () => 0 },
+    releaseNames: () => new Set(releases),
   } as unknown as ConstructorParameters<typeof PatchService>[0]);
 }
 
@@ -75,23 +75,23 @@ async function list(service: PatchService, args: Record<string, unknown> = {}) {
 const paths = (body: Record<string, any>) => (body.patches as Array<{ path: string }>).map((p) => p.path);
 
 describe('transagent-tools · list_patches (2.1.18)', () => {
-  it('[section:m23mcp01] is registered on transagent-tools beside runTransagent, read-only, with optional brief / applied / limit / offset', () => {
+  it('[section:m23mcp01] is registered on transagent-tools beside runTransagent, read-only, with optional release / applied / limit / offset', () => {
     const { server, tool } = listTool(serviceOver({}));
     expect(server.tools.map((t) => t.name)).toEqual([...TRANSAGENT_TOOL_NAMES]);
     const shape = tool.inputSchema as Record<string, { isOptional(): boolean }>;
-    expect(Object.keys(shape).sort()).toEqual(['applied', 'brief', 'limit', 'offset']);
+    expect(Object.keys(shape).sort()).toEqual(['applied', 'limit', 'offset', 'release']);
     for (const k of Object.keys(shape)) expect(shape[k]!.isOptional(), k).toBe(true);
     expect(tool.annotations?.readOnlyHint).toBe(true);
   });
 
   it('[ac:ac-list-patches-zwraca-patche-w-porzadku] returns patches ordered by created_at ascending, ties by path, undated last by path', async () => {
     const service = serviceOver({
-      'a-late.md': patchFile({ brief: 'b.md', patch_kind: 'drift', created_at: '2026-10-03T00:00:00.000Z' }),
-      'b-early.md': patchFile({ brief: 'b.md', patch_kind: 'drift', created_at: '2026-10-01T00:00:00.000Z' }),
-      'z-tie.md': patchFile({ brief: 'b.md', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
-      'c-tie.md': patchFile({ brief: 'b.md', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
-      'y-undated.md': patchFile({ brief: 'b.md', patch_kind: 'drift' }),
-      'd-undated.md': patchFile({ brief: 'b.md', patch_kind: 'drift' }),
+      'a-late.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-03T00:00:00.000Z' }),
+      'b-early.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-01T00:00:00.000Z' }),
+      'z-tie.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
+      'c-tie.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
+      'y-undated.md': patchFile({ release: 'r1', patch_kind: 'drift' }),
+      'd-undated.md': patchFile({ release: 'r1', patch_kind: 'drift' }),
     });
     const { isError, body } = await list(service);
     expect(isError).toBe(false);
@@ -105,9 +105,9 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
 
   it('[ac:ac-list-patches-z-applied-false-zwraca-w] with applied: false returns only patches without applied: true', async () => {
     const service = serviceOver({
-      'p1.md': patchFile({ brief: 'b.md', patch_kind: 'drift', applied: true, created_at: '2026-10-01T00:00:00.000Z' }),
-      'p2.md': patchFile({ brief: 'b.md', patch_kind: 'drift', applied: false, created_at: '2026-10-02T00:00:00.000Z' }),
-      'p3.md': patchFile({ brief: 'b.md', patch_kind: 'missing', created_at: '2026-10-03T00:00:00.000Z' }),
+      'p1.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: true, created_at: '2026-10-01T00:00:00.000Z' }),
+      'p2.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: false, created_at: '2026-10-02T00:00:00.000Z' }),
+      'p3.md': patchFile({ release: 'r1', patch_kind: 'missing', created_at: '2026-10-03T00:00:00.000Z' }),
     });
     const { body } = await list(service, { applied: false });
     expect(paths(body)).toEqual(['p2.md', 'p3.md']);
@@ -117,27 +117,47 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(paths((await list(service, { applied: true })).body)).toEqual(['p1.md']);
   });
 
-  it('[ac:ac-list-patches-z-filtrem-brief-zwraca-w] with the brief filter returns only that brief\'s patches', async () => {
+  it('[ac:ac-list-patches-z-filtrem-brief-zwraca-w] with the release filter returns only the patches pinned to that release; no fallback by file-name prefix; a name with no release is an empty list', async () => {
     const service = serviceOver(
       {
-        'one-a.md': patchFile({ brief: 'one.md', patch_kind: 'drift', created_at: '2026-10-01T00:00:00.000Z' }),
-        'two-a.md': patchFile({ brief: 'two.md', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
-        'one-b.md': patchFile({ brief: 'one.md', patch_kind: 'drift', created_at: '2026-10-03T00:00:00.000Z' }),
-        // No `brief:` key — resolved by filename prefix to `one.md`.
+        'one-a.md': patchFile({ release: 'one', patch_kind: 'drift', created_at: '2026-10-01T00:00:00.000Z' }),
+        'two-a.md': patchFile({ release: 'two', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
+        'one-b.md': patchFile({ release: 'one', patch_kind: 'drift', created_at: '2026-10-03T00:00:00.000Z' }),
+        // No `release:` key — NOT resolved by its file-name prefix (`m23rel01`).
         'one-c.md': patchFile({ patch_kind: 'drift', created_at: '2026-10-04T00:00:00.000Z' }),
       },
-      ['one.md', 'two.md'],
+      ['one', 'two'],
     );
-    const { body } = await list(service, { brief: 'one.md' });
-    expect(paths(body)).toEqual(['one-a.md', 'one-b.md', 'one-c.md']);
-    expect((body.patches as Array<{ brief: string }>).every((p) => p.brief === 'one.md')).toBe(true);
-    expect(paths((await list(service, { brief: 'two.md' })).body)).toEqual(['two-a.md']);
+    const { body } = await list(service, { release: 'one' });
+    expect(paths(body)).toEqual(['one-a.md', 'one-b.md']);
+    expect((body.patches as Array<{ release: string }>).every((p) => p.release === 'one')).toBe(true);
+    expect(paths((await list(service, { release: 'two' })).body)).toEqual(['two-a.md']);
+    expect(paths((await list(service, { release: 'three' })).body)).toEqual([]);
+  });
+
+  it('[ac:ac-patch-z-polem-brief-i-bez-pola-releas] [ac:ac-patch-ktorego-release-wskazuje-usunie] a legacy patch with `brief` and no `release`, and a patch whose release was deleted, both answer `release: null` (release unknown)', async () => {
+    const service = serviceOver(
+      {
+        'legacy.md': patchFile({ brief: 'v1-to-v2.md', patch_kind: 'drift', created_at: '2026-10-01T00:00:00.000Z' }),
+        'gone.md': patchFile({ release: 'deleted', patch_kind: 'drift', created_at: '2026-10-02T00:00:00.000Z' }),
+        'known.md': patchFile({ release: 'r1', patch_kind: 'drift', created_at: '2026-10-03T00:00:00.000Z' }),
+      },
+      ['r1'],
+    );
+    const rows = (await list(service)).body.patches as Array<{ path: string; release: string | null }>;
+    expect(rows.map((r) => [r.path, r.release])).toEqual([
+      ['legacy.md', null],
+      ['gone.md', null],
+      ['known.md', 'r1'],
+    ]);
+    // A deleted release in the filter matches nothing.
+    expect(paths((await list(service, { release: 'deleted' })).body)).toEqual([]);
   });
 
   it('[ac:ac-patch-legacy-ze-status-completed-i-be] a legacy patch with status: completed and no applied field is in list_patches({ applied: false })', async () => {
     const service = serviceOver({
-      'legacy.md': patchFile({ brief: 'b.md', patch_kind: 'drift', status: 'completed', created_at: '2026-01-02T00:00:00.000Z' }),
-      'done.md': patchFile({ brief: 'b.md', patch_kind: 'drift', applied: true, created_at: '2026-01-03T00:00:00.000Z' }),
+      'legacy.md': patchFile({ release: 'r1', patch_kind: 'drift', status: 'completed', created_at: '2026-01-02T00:00:00.000Z' }),
+      'done.md': patchFile({ release: 'r1', patch_kind: 'drift', applied: true, created_at: '2026-01-03T00:00:00.000Z' }),
     });
     const { body } = await list(service, { applied: false });
     expect(paths(body)).toEqual(['legacy.md']);
@@ -148,7 +168,7 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     const many: Record<string, Record<string, unknown>> = {};
     for (let i = 0; i < DEFAULT_LIMITS.listPatches + 5; i++) {
       const n = String(i).padStart(3, '0');
-      many[`p-${n}.md`] = patchFile({ brief: 'b.md', patch_kind: 'drift', created_at: `2026-01-01T00:00:00.${n}Z` });
+      many[`p-${n}.md`] = patchFile({ release: 'r1', patch_kind: 'drift', created_at: `2026-01-01T00:00:00.${n}Z` });
     }
     const service = serviceOver(many);
 
@@ -167,7 +187,7 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(tail.hasMore).toBe(false);
   });
 
-  it('[entity:transagent-tools-list-patches] transagent-tools · list_patches: the record\'s name, description, `brief` (string) + `applied` (boolean) + `limit` / `offset` (integers), all optional, readOnlyHint — `{ patches, total, hasMore }` rows of { path, title, brief, patchKind, applied, createdAt } without content, total after the filters and before the window, default limit 50 and maximum 1000, default offset 0, an empty createdAt answered as null', async () => {
+  it('[entity:transagent-tools-list-patches] transagent-tools · list_patches: the record\'s name, description, `release` (string) + `applied` (boolean) + `limit` / `offset` (integers), all optional, readOnlyHint — `{ patches, total, hasMore }` rows of { path, title, release, patchKind, applied, createdAt } without content, total after the filters and before the window, default limit 50 and maximum 1000, default offset 0, an empty createdAt answered as null', async () => {
     const record = PATCH_TOOL_RECORDS['transagent-tools-list-patches'];
     expect(record).toBeDefined();
     const { server, tool } = listTool(serviceOver({}));
@@ -183,25 +203,25 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     const many: Record<string, Record<string, unknown>> = {};
     for (let i = 0; i < 60; i++) {
       const n = String(i).padStart(3, '0');
-      many[`p-${n}.md`] = patchFile({ brief: 'b.md', patch_kind: 'drift', created_at: `2026-01-01T00:00:00.${n}Z` });
+      many[`p-${n}.md`] = patchFile({ release: 'r1', patch_kind: 'drift', created_at: `2026-01-01T00:00:00.${n}Z` });
     }
-    // Another brief's patches: filtered out before the window, so not in `total`.
-    many['zz-other.md'] = patchFile({ brief: 'other.md', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z' });
-    const service = serviceOver(many, ['b.md', 'other.md']);
-    const first = (await list(service, { brief: 'b.md' })).body;
+    // Another release's patches: filtered out before the window, so not in `total`.
+    many['zz-other.md'] = patchFile({ release: 'r2', patch_kind: 'drift', created_at: '2026-01-02T00:00:00.000Z' });
+    const service = serviceOver(many, ['r1', 'r2']);
+    const first = (await list(service, { release: 'r1' })).body;
     expect(Object.keys(first).sort()).toEqual(['hasMore', 'patches', 'total']);
     // Default limit 50, default offset 0: the window starts at the head of the list.
     expect(DEFAULT_LIMITS.listPatches).toBe(50);
     expect(first.patches).toHaveLength(50);
     expect(first.total).toBe(60);
     expect(first.hasMore).toBe(true);
-    expect(paths(first)).toEqual(paths((await list(service, { brief: 'b.md', offset: 0, limit: 50 })).body));
+    expect(paths(first)).toEqual(paths((await list(service, { release: 'r1', offset: 0, limit: 50 })).body));
     expect(paths(first)[0]).toBe('p-000.md');
-    // A row: the address, the brief, the kind, the flag and the creation time — no content.
+    // A row: the address, the release, the kind, the flag and the creation time — no content.
     expect(first.patches[0]).toEqual({
       path: 'p-000.md',
       title: expect.any(String),
-      brief: 'b.md',
+      release: 'r1',
       patchKind: 'drift',
       applied: false,
       createdAt: '2026-01-01T00:00:00.000Z',
@@ -217,7 +237,7 @@ describe('transagent-tools · list_patches (2.1.18)', () => {
     expect(over.body.hasMore).toBe(false);
 
     // A patch with no created_at: `createdAt` comes back as null.
-    const undated = serviceOver({ 'bare.md': patchFile({ brief: 'b.md', patch_kind: 'drift' }) }, ['b.md']);
+    const undated = serviceOver({ 'bare.md': patchFile({ release: 'r1', patch_kind: 'drift' }) });
     const bare = (await list(undated)).body.patches as Array<Record<string, unknown>>;
     expect(bare).toHaveLength(1);
     expect(bare[0]!.createdAt).toBeNull();

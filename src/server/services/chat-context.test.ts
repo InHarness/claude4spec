@@ -1529,10 +1529,11 @@ describe('buildSystemPrompt — <current_patch applied=…>', () => {
       patch: {
         path: 'p1.md',
         title: 'p1',
-        frontmatter: { type: 'patch', patch_kind: 'drift', brief: 'b1.md', ...frontmatter },
+        frontmatter: { type: 'patch', patch_kind: 'drift', release: '1.0.0', ...frontmatter },
         body: 'body',
         content: 'body',
         hash: 'deadbeef',
+        release: '1.0.0',
       },
     } as Partial<SystemPromptInput>);
 
@@ -1546,7 +1547,7 @@ describe('buildSystemPrompt — <current_patch applied=…>', () => {
   it('[ac:ac-artefakt-rozbieznosci-bez-zadeklarowa] a patch with no declared kind carries no patch_kind attribute at all — never an empty one', () => {
     for (const out of [patchWith({ patch_kind: undefined }), patchWith({ patch_kind: '' }), patchWith({ patch_kind: null })]) {
       const open = out.match(/<current_patch[^>]*>/)?.[0];
-      expect(open).toBe('<current_patch path="p1.md" applied="false" brief="b1.md">');
+      expect(open).toBe('<current_patch path="p1.md" applied="false" release="1.0.0">');
     }
     // With a kind declared the attribute is there.
     expect(patchWith({})).toContain('patch_kind="drift"');
@@ -1563,13 +1564,14 @@ describe('buildSystemPrompt — <current_patch applied=…>', () => {
       patch: {
         path: 'p1.md',
         title: 'p1',
-        frontmatter: { type: 'patch', patch_kind: 'drift', brief: 'b1.md', applied: false },
+        frontmatter: { type: 'patch', patch_kind: 'drift', release: '1.0.0', applied: false },
         body: 'UNIQUE-PATCH-BODY-MARKER',
         content: '---\ntype: patch\n---\nUNIQUE-PATCH-BODY-MARKER',
         hash: 'deadbeefcafe',
+        release: '1.0.0',
       },
     } as Partial<SystemPromptInput>);
-    expect(out).toContain('<current_patch path="p1.md" patch_kind="drift" applied="false" brief="b1.md">');
+    expect(out).toContain('<current_patch path="p1.md" patch_kind="drift" applied="false" release="1.0.0">');
     expect(out).toContain('read it with get_patch');
     expect(out).not.toContain('UNIQUE-PATCH-BODY-MARKER');
     expect(out).not.toContain('deadbeefcafe');

@@ -801,18 +801,22 @@ export function registerCoreOperations(): void {
 
   registerRow({
     name: 'create_patch',
-    summary: 'File a patch against a brief: which brief, what class of deviation, what drifted. Takes the INTENT, not a finished file — the server writes it.',
+    summary:
+      'File a patch against a release of this specification: which release, what class of deviation, what drifted. Takes the INTENT, not a finished file — the server writes it.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'brief',
     inputSchema: {
-      brief: z.string().describe('Brief path relative to the briefs root (.claude4spec/briefs). Must name a real file.'),
-      desc: z.string().min(1).describe('Short description of the drift. Drives the file slug and the body heading.'),
+      // 2.1.121 (M23 `m23rel01`): `release` (a release NAME) replaces `brief`.
+      release: z.string().describe('Name of the release of this specification the implementation read. No such release is RELEASE_NOT_FOUND.'),
+      desc: z.string().min(1).describe('Short description of the drift. Drives the descriptive part of the file name and the body heading.'),
       patchKind: z.enum(PATCH_KINDS).optional().describe('Default `drift`.'),
       body: z.string().describe('The patch body — what drifted and what the spec author should consider.'),
       createdBy: z.string().optional().describe('Reporter identity. Defaults to the calling channel.'),
     },
-    errorCodes: ['BRIEF_NOT_FOUND', 'VALIDATION', 'PATCH_WRITE_FAILED'],
+    // 2.1.121 — the record's `kodyBledow`: the two `SPEC_PROJECT_*` codes are the
+    // `internal` rendering's, which addresses a declared spec project.
+    errorCodes: ['RELEASE_NOT_FOUND', 'SPEC_PROJECT_NOT_DECLARED', 'SPEC_PROJECT_UNAVAILABLE', 'VALIDATION', 'PATCH_WRITE_FAILED'],
     // 2.1.26 — the `create-patch` record's `efekty`: the in-band M42 chain
     // (`writePatchRecord`) ends in the frontmatter indexer's `patches:changed`.
     sideEffects: ['file', 'db', 'ui-notify'],
@@ -823,18 +827,19 @@ export function registerCoreOperations(): void {
      * question the field asks has only one answer this operation can give.
      */
     contentInput: 'literal',
-    // Two filings of the same drift produce two files — `desc` drives the slug.
+    // Two filings of the same drift produce two files with different names (M23 `hshupdgo`).
     idempotent: false,
     channels: {
-      // 2.1.4: a patch has ONE producer — the implementer, in its terminal (and
-      // REST under it). The patch thread applies a patch, it never files one, and
-      // no agent channel renders this operation. 2.1.26 — the `create-patch`
-      // record's `powody`, verbatim; `narzedzia` is empty, so no `renderings`.
-      internal: na('producentem patcha jest terminalowy agent-implementer, a wątek `patch` patch **stosuje**, zamiast go zgłaszać'),
+      // 2.1.121 (M23 `m23mcp01`): producers in `cli` (and REST under it) and in
+      // `internal` — the builder of a brief implementation in a Codebase project,
+      // through `implementation-tools · create_patch`, addressing a declared spec
+      // project. The `mcp` reason is the record's, verbatim.
+      internal: direct(),
       cli: direct(),
-      mcp: na('zgłoszenie driftu ma jednego producenta, implementera pracującego kanałem `cli`'),
+      mcp: na('zgłoszenie odchylenia ma producentów w kanałach `cli` i `internal`; klient kanału `mcp` nie implementuje briefu'),
       rest: direct(),
     },
+    renderings: { internal: ['implementation-tools.create_patch'] },
   });
 
   /**
@@ -849,7 +854,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'get_patch',
     summary:
-      'Read a patch: path, frontmatter (patch_kind, applied, brief), markdown content and sha256 hash, optionally through a 1-based inclusive line window (`range`). A patch over the response budget comes back `truncated: true` with a `truncationHint` pointing at `range`.',
+      'Read a patch: path, frontmatter (patch_kind, applied, release), markdown content and sha256 hash, optionally through a 1-based inclusive line window (`range`). A patch over the response budget comes back `truncated: true` with a `truncationHint` pointing at `range`.',
     scope: 'project',
     mediation: 'direct',
     opClass: 'read',
@@ -924,17 +929,17 @@ export function registerCoreOperations(): void {
 
   /**
    * 2.1.26 (M23 `m23mcp01`) — `list_patches`, the read family's list position:
-   * the project's patch set, optionally narrowed to one brief (`brief`, a path
-   * relative to the briefs root) or to the applied state (`applied`). Its one
+   * the project's patch set, optionally narrowed to one release (`release`, a
+   * release name — 2.1.121, was `brief`) or to the applied state (`applied`). Its one
    * rendering is `transagent-tools · list_patches` (internal), mounted only on a
    * top-level `chat` thread — the orchestrator plans a patch series from it and
    * re-checks the flag after every banka. A `patch` thread, closed on one patch,
-   * never has it. `rest` is `GET /api/artifacts/patch` (`?brief`, `?applied`);
+   * never has it. `rest` is `GET /api/artifacts/patch` (`?release`, `?applied`);
    * 2.1.74 — `cli` is `c4s list-patches`, delegating to that route.
    *
    * The order is the domain's (`PatchService.listPatches`: `created_at`
    * ascending, ties by `path`, undated last by `path`); the window is M39's
-   * implicit matrix. A brief in the filter that does not exist yields an empty
+   * implicit matrix. A release in the filter that does not exist yields an empty
    * list, not a refusal; an invalid `applied` value is VALIDATION (the REST
    * query parser — the internal rendering's schema admits a boolean only).
    *
@@ -944,15 +949,15 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'list_patches',
     summary:
-      "The project's patches — path, title, brief, kind, applied flag and creation time, never content — optionally narrowed to one brief or to the applied state.",
+      "The project's patches — path, title, release, kind, applied flag and creation time, never content — optionally narrowed to one release or to the applied state.",
     scope: 'project',
     mediation: 'direct',
     opClass: 'read',
     inputSchema: {
-      brief: z
+      release: z
         .string()
         .optional()
-        .describe('Brief path relative to the briefs root (.claude4spec/briefs). Omit for every brief.'),
+        .describe('Release name of this specification. Omit for every release; a name with no release returns an empty list.'),
       applied: z
         .boolean()
         .optional()

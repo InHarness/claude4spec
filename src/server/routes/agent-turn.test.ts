@@ -1054,10 +1054,11 @@ describe('runAgentTurn — M37 per-context skill injection', () => {
         return {
           path: p,
           title: 'drift',
-          frontmatter: { type: 'patch', patch_kind: 'drift', brief: 'v1-to-v2.md', applied: false },
+          frontmatter: { type: 'patch', patch_kind: 'drift', release: 'v2', applied: false },
           body: 'b',
           content: 'b',
           hash: 'h',
+          release: 'v2',
         };
       },
     };
@@ -6097,11 +6098,12 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     for (const tools of builder.built) {
       // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the builder's code changes are mounted with them.
       // 2.1.115 (M65 `1zgve19j`): the loop's own tools are the engine's (`workflow-tools`).
-      expect(tools).toEqual(['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file']);
+      // 2.1.121 (M23 `m23mcp01`): and `create_patch`, the deviation filed to a declared spec project.
+      expect(tools).toEqual(['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch']);
     }
     // The `<tooling>` line names exactly what the role mounts.
     expect(builder.prompt).toContain(
-      '  <mcp name="implementation-tools">get_dependencies, write_code_file, smart_replace, move_code_file, delete_code_file</mcp>',
+      '  <mcp name="implementation-tools">get_dependencies, write_code_file, smart_replace, move_code_file, delete_code_file, create_patch</mcp>',
     );
     const planner = await roleTurn('planner');
     expect(planner.prompt).toContain('  <mcp name="implementation-tools">get_brief</mcp>');

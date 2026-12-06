@@ -111,11 +111,10 @@ export interface SpecProjectReadSource {
    */
   current?: SpecProjectCurrentSource;
   /**
-   * 2.1.103 (M65 `q1eqh2kp`, `g6kq8zug`) — the two writes the brief
-   * implementation loop of a Codebase project calls in the brief's project:
-   * `create-patch` (a builder's deviation) and `mark-brief-implemented` (after
-   * the last unit). The loop is their caller, not their owner. Absent on
-   * hand-built sources.
+   * 2.1.103 (M65 `q1eqh2kp`, `g6kq8zug`) — the writes a Codebase project calls
+   * in the spec project: `create-patch` (a builder's deviation, 2.1.121 pinned
+   * to a release, M23 `m23mcp01`) and `mark-brief-implemented` (only where the
+   * project has briefs). The caller is not their owner. Absent on hand-built sources.
    */
   writes?: SpecProjectWriteSource;
 }
@@ -145,8 +144,10 @@ export interface SpecProjectCurrentSource {
 
 /** The spec project's own operations, as the loop calls them in that project. */
 export interface SpecProjectWriteSource {
-  createPatch(input: { brief: string; desc: string; patchKind: string; body: string; createdBy: string }): Promise<{ path: string }>;
-  markBriefImplemented(path: string): Promise<void>;
+  /** 2.1.121 (M23 `m23rel01`): `release` is a release NAME of the spec project; unknown → `RELEASE_NOT_FOUND`. */
+  createPatch(input: { release: string; desc: string; patchKind: string; body: string; createdBy: string }): Promise<{ path: string }>;
+  /** Absent in a spec project without the capability `briefs`. */
+  markBriefImplemented?(path: string): Promise<void>;
 }
 
 /** Everything the three reads read — each source as it stands at the call, none waited for. */

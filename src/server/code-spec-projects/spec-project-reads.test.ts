@@ -262,7 +262,7 @@ async function world(opts: { specProjects?: string[] } = {}) {
     const writes = {
       createPatch: async (input: Record<string, unknown>) => {
         writeCalls.push(['createPatch', input]);
-        return { path: `patch-of-${String(input.brief)}` };
+        return { path: `patch-of-${String(input.release)}.md` };
       },
       markBriefImplemented: async (briefPath: string) => {
         writeCalls.push(['markBriefImplemented', briefPath]);
@@ -854,10 +854,11 @@ describe('M65 — the workflow brief-implementation reads and writes the brief p
     await expect(port.createPatch(gone, { kind: 'drift', desc: 'd', body: 'b' })).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
     await expect(port.markBriefImplemented(gone)).rejects.toMatchObject({ code: 'SPEC_PROJECT_UNAVAILABLE' });
 
-    expect(await port.createPatch(ref, { kind: 'missing', desc: 'd', body: 'b' })).toEqual({ path: 'patch-of-v1-to-v2.md' });
+    // 2.1.121 (M23 `m23rel01`): the patch is pinned to the release the brief's window ends at.
+    expect(await port.createPatch(ref, { kind: 'missing', desc: 'd', body: 'b' })).toEqual({ path: 'patch-of-v2.md' });
     await port.markBriefImplemented(ref);
     expect(w.sources.get('spec-a')!.writeCalls).toEqual([
-      ['createPatch', { brief: 'v1-to-v2.md', desc: 'd', patchKind: 'missing', body: 'b', createdBy: PATCH_CREATED_BY }],
+      ['createPatch', { release: 'v2', desc: 'd', patchKind: 'missing', body: 'b', createdBy: PATCH_CREATED_BY }],
       ['markBriefImplemented', 'v1-to-v2.md'],
     ]);
     // the other spec project is untouched

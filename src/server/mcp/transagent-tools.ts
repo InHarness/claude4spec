@@ -260,7 +260,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
 
 /**
  * 2.1.18 (M23 `m23brsv01` / `m23mcp01`) — `list_patches`, the patch set as the
- * orchestrator reads it. Filters `brief` and `applied` (a patch without the
+ * orchestrator reads it. Filters `release` (2.1.121, was `brief`) and `applied` (a patch without the
  * `applied` key — a legacy `status: completed` one included — counts as
  * `false`); the ORDER is `patchService.listPatches`' own (`created_at`
  * ascending, tie by `path`, undated last); the WINDOW follows M39's implicit
@@ -269,7 +269,7 @@ export function buildTransagentToolsServer(ctx: TransagentToolsContext): Capture
  *
  * 2.1.26 — the `internal` rendering of the `list_patches` catalog row (M23's
  * read-family list, `transagent-tools-list-patches`): its input is the row's
- * (`brief?`, `applied?`, `limit?`, `offset?`); default `limit` 50, maximum
+ * (`release?`, `applied?`, `limit?`, `offset?`); default `limit` 50, maximum
  * 1000, default `offset` 0, as the record states; an empty `createdAt`
  * answers `null`.
  */
@@ -279,15 +279,19 @@ function buildListPatchesTool(patches: Pick<PatchService, 'listPatches'>, projec
     [
       'List the patches of this specification — the set a patch series is planned from.',
       'Ordered by `created_at` ascending (ties by `path`; a patch without `created_at` comes last).',
-      'Filter with `brief` (a brief path relative to the briefs root — only that brief\'s patches)',
+      'Filter with `release` (a release name of this specification — only the patches filed against it)',
       'and `applied` (`false` = not yet applied; a patch with no `applied` field counts as false).',
-      'Each row: { path, title, brief, patchKind, applied, createdAt }; `path` is what',
+      'Each row: { path, title, release, patchKind, applied, createdAt }; `release` is null for a patch',
+      'whose release is unknown. `path` is what',
       "runTransagent({ contextType: 'patch', payload: { patchPath } }) takes. Paged: `limit` / `offset`,",
       'answered with `total` and `hasMore`. Re-list with `applied: false` after each banka — a patch the',
       'banka found already applied is flagged by it and drops out of that list.',
     ].join('\n'),
     {
-      brief: z.string().optional().describe('Brief path relative to the briefs root (.claude4spec/briefs). Omit for every brief.'),
+      release: z
+        .string()
+        .optional()
+        .describe('Release name of this specification. Omit for every release; a name with no release returns an empty list.'),
       applied: z.boolean().optional().describe('Narrow to applied (true) or not yet applied (false). Omit for all.'),
       limit: z.number().int().positive().optional(),
       offset: z.number().int().nonnegative().optional(),
@@ -296,13 +300,13 @@ function buildListPatchesTool(patches: Pick<PatchService, 'listPatches'>, projec
       try {
         const rows = patches
           .listPatches({
-            ...(typeof args.brief === 'string' ? { brief: args.brief } : {}),
+            ...(typeof args.release === 'string' ? { release: args.release } : {}),
             ...(typeof args.applied === 'boolean' ? { applied: args.applied } : {}),
           })
           .map((p) => ({
             path: p.path,
             title: p.title,
-            brief: p.briefPath,
+            release: p.release,
             patchKind: p.patchKind,
             applied: p.applied,
             createdAt: p.createdAt === '' ? null : p.createdAt,

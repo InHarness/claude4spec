@@ -3,7 +3,7 @@ import { SegmentedControl } from './SegmentedControl.js';
 import { Link } from '@tanstack/react-router';
 import { FileWarning, Settings, Check, Circle } from 'lucide-react';
 import { usePatch, useCreatePatchThread, useSetPatchApplied } from '../hooks/usePatches.js';
-import { encodeBriefPath } from '../lib/briefs-api.js';
+import { useReleaseList } from '../hooks/useReleases.js';
 import { useChatStore } from '../state/chat.js';
 import { useArtifactThreads } from '../hooks/useArtifactThreads.js';
 import { PatchEditor } from './PatchEditor.js';
@@ -28,9 +28,16 @@ type ViewTab = 'artifact' | 'threads' | 'history';
  * generic `GET /api/artifacts/patch/<path>/versions`. It shows content changes
  * only: flipping `applied` adds no entry (the `patches` axis is the body,
  * M36 `m10appl1`).
+ *
+ * 2.1.121 (ui-view `patch-page`, M23 `m23rel01`) — the header names the
+ * release the patch is pinned to (its `release` field) with a link to the
+ * release detail, or "Release unknown" when the field is absent (a legacy
+ * patch with `brief` included) or names no release of this project. No link
+ * to a brief: the relation patch↔brief is gone.
  */
 export function PatchDetail({ patchPath }: Props) {
   const { data: patch, isLoading } = usePatch(patchPath);
+  const { data: releases } = useReleaseList();
   const createThread = useCreatePatchThread(patchPath);
   // 0.1.139: the panel owns its list (generic GET /api/artifacts/patch/:path/threads)
   // instead of reading `.threads` off the detail response.
@@ -54,7 +61,11 @@ export function PatchDetail({ patchPath }: Props) {
   const fm = patch.frontmatter;
   // 0.2.14: a legacy `status: completed` key does not count — it reads as pending.
   const applied = fm.applied === true;
-  const briefPath = typeof fm.brief === 'string' && fm.brief.length > 0 ? fm.brief : null;
+  const releaseField = typeof fm.release === 'string' && fm.release.length > 0 ? fm.release : null;
+  // Known only once the release list is read and names it; until then nothing is claimed.
+  const release =
+    releaseField !== null && releases?.some((r) => r.name === releaseField) ? releaseField : null;
+  const releaseUnknown = releases !== undefined && release === null;
 
   const handleNewThread = async () => {
     const result = await createThread.mutateAsync(undefined);
@@ -86,16 +97,31 @@ export function PatchDetail({ patchPath }: Props) {
           <AppliedBadge applied={applied} />
         </div>
         <span className="flex-1" />
-        {briefPath && (
+        {release !== null && (
           <Link
-            to="/briefs/$path"
-            params={{ path: encodeBriefPath(briefPath) }}
+            to="/releases/$name"
+            params={{ name: release }}
             className="text-[11.5px] font-mono"
             style={{ color: 'var(--c-accent)' }}
-            title="Open the brief this patch belongs to"
+            title="Open the release this patch is pinned to"
+            data-testid="patch-release-link"
           >
-            ↗ {briefPath}
+            ↗ {release}
           </Link>
+        )}
+        {releaseUnknown && (
+          <span
+            className="text-[11.5px]"
+            style={{ color: 'var(--c-yellow-ink)' }}
+            title={
+              releaseField !== null
+                ? `The release ${releaseField} does not exist in this project`
+                : 'This patch names no release'
+            }
+            data-testid="patch-release-unknown"
+          >
+            Release unknown
+          </span>
         )}
         <SegmentedControl
           value={view}
@@ -153,7 +179,7 @@ export function PatchDetail({ patchPath }: Props) {
               </div>
               <div className="text-[11px] font-mono space-y-0.5" style={{ color: 'var(--c-muted)' }}>
                 <div>type: {String(fm.type)}</div>
-                <div>brief: {briefPath ?? '(unresolved)'}</div>
+                <div>release: {releaseField ?? '(none)'}</div>
                 <div>patch_kind: {String(fm.patch_kind)}</div>
                 <div>created_at: {String(fm.created_at)}</div>
                 <div>created_by: {String(fm.created_by)}</div>

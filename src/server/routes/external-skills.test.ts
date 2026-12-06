@@ -425,26 +425,25 @@ describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
 
   it('[ac:ac-claude4spec-patches-powstaje-wylaczn] `.claude4spec/patches/` is created lazily by the server process at the first patch filed through `POST /patches` (what `c4s create-patch` delegates to) — absent after a skill generation, present after the first patch', async () => {
     // ASSUMPTION:dev-9902 — "lazy" is read as the server's patch write creating the directory when it is
-    // missing; activation of a project with `briefs` also creates every registry root directory (M31).
+    // missing; activation of a project with `pages` (2.1.121, M23 `iifnvhtu`) also creates every registry root directory (M31).
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-lazy-patches-'));
     try {
-      const briefsDirAbs = path.join(project, '.claude4spec', 'briefs');
       const patchesDirAbs = path.join(project, '.claude4spec', 'patches');
-      fs.mkdirSync(briefsDirAbs, { recursive: true });
-      fs.writeFileSync(path.join(briefsDirAbs, 'v1-to-v2.md'), '---\ntype: brief\n---\n\n# Brief\n', 'utf8');
       // A skill generation (the CLI path, the FileSet written into the project) does not create it.
       writeFileSet(path.join(project, '.claude', 'skills'), buildExternalSkillsBundle(harnessContext(spec, spec.projectId)));
       expect(fs.existsSync(patchesDirAbs)).toBe(false);
 
-      const server = express().use(express.json()).use('/patches', patchesRouter({ briefsDirAbs, patchesDirAbs }));
+      // 2.1.121 (M23 `m23rel01`): a patch is pinned to a release of the project.
+      const releaseExists = (name: string) => name === 'v2';
+      const server = express().use(express.json()).use('/patches', patchesRouter({ patchesDirAbs, releaseExists }));
       const res = await request(server)
         .post('/patches')
-        .send({ brief: 'v1-to-v2.md', desc: 'First drift', body: 'what drifted' });
+        .send({ release: 'v2', desc: 'First drift', body: 'what drifted' });
       expect(res.status).toBe(201);
-      expect(res.body).toEqual({ data: { path: 'v1-to-v2-first-drift.md' } });
+      expect(res.body.data.path).toMatch(/^v2-first-drift-\d{8}t\d{6}z-[a-z0-9]{4}\.md$/);
       // `mkdir -p` by the server at the first patch: the directory now exists and holds it.
       expect(fs.statSync(patchesDirAbs).isDirectory()).toBe(true);
-      expect(fs.readdirSync(patchesDirAbs)).toEqual(['v1-to-v2-first-drift.md']);
+      expect(fs.readdirSync(patchesDirAbs)).toEqual([res.body.data.path]);
     } finally {
       fs.rmSync(project, { recursive: true, force: true });
     }

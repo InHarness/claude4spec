@@ -1,18 +1,16 @@
 /**
  * M23 — `create_patch`, as ONE function, the way the catalog requires.
  *
- * The operation had two renderings and one of them did not exist: the catalog
- * declared `channels.mcp: direct()`, REST answered `POST /api/patches`, the CLI
- * delegated to that route, and no MCP tool was ever built. So an agent — the
- * caller most likely to notice drift while reading a brief — was the one caller
- * that could not report it.
+ * Every rendering — `POST /api/patches` (and `c4s create-patch` over it), and
+ * since 2.1.121 the `internal` tool `implementation-tools · create_patch` of a
+ * brief implementation in a Codebase project — is an adapter onto this
+ * function: it translates its own wire shape and its own refusal envelope, and
+ * nothing else. The checks live here, so no channel is a laxer door onto the
+ * same writer.
  *
- * Adding the tool meant deciding where validation lives. It used to live in the
- * Express handler, which would have made the MCP rendering either a second copy
- * of the same six checks or a laxer door onto the same writer. Both are the
- * drift this release exists to remove, so the checks moved here and both
- * channels became adapters: they translate their own wire shape and their own
- * refusal envelope, and nothing else.
+ * 2.1.121 (M23 `m23rel01`) — a patch is pinned to a RELEASE of this
+ * specification by name (`release`), no longer to a brief: an unknown name is
+ * `RELEASE_NOT_FOUND`, and no file is written.
  */
 
 import { writePatchFs } from '../../core/briefs/create-patch.js';
@@ -22,23 +20,23 @@ import { DomainError } from './tags.js';
 const PATCH_KINDS: readonly PatchKind[] = ['drift', 'missing', 'incorrect', 'clarification'];
 
 export interface PatchWriteDeps {
-  briefsDirAbs: string;
   patchesDirAbs: string;
   /**
+   * 2.1.121 — whether this project has a release of that name (M17's list of
+   * releases, `m23-requires-m17`). Absent: no release is known, every filing
+   * is `RELEASE_NOT_FOUND`.
+   */
+  releaseExists?: (name: string) => boolean;
+  /**
    * 0.2.76 — the M42 write for `artifacts:patch`, when the caller has a mount.
-   *
-   * This one runs the FULL chain, unlike the other artifact writes: `create_patch`
-   * never authored its own `file_version` row or index entry — it always left
-   * both to the watcher. Running the chain in-band keeps that arrangement and
-   * simply stops it waiting for a debounce, so the patch is listable the moment
-   * the call returns.
+   * Runs the full chain so the patch is listable the moment the call returns.
    */
   writePatchRecord?: (relPath: string, content: string) => Promise<void>;
 }
 
-/** The operation's input, channel-independent. `brief` is relative to the `briefs` root. */
+/** The operation's input, channel-independent. `release` is a release NAME of this specification. */
 export interface CreatePatchInput {
-  brief?: unknown;
+  release?: unknown;
   desc?: unknown;
   patchKind?: unknown;
   body?: unknown;
@@ -47,7 +45,8 @@ export interface CreatePatchInput {
 
 /**
  * The answer is `{ path }` and nothing else — the patch's own text is not echoed
- * back at the caller that just sent it.
+ * back at the caller that just sent it. The path itself is returned because it
+ * is not derivable from the input: it carries a timestamp and a random suffix.
  */
 export interface CreatePatchResult {
   path: string;
@@ -55,16 +54,15 @@ export interface CreatePatchResult {
 
 /**
  * @param fallbackActor identity of last resort when the caller does not name
- * itself: `'rest'`, `'agent'`, and so on. A caller that stays anonymous still
- * leaves a truthful record of HOW it arrived.
+ * itself: `'rest'`, `'agent'`, and so on.
  */
 export async function createPatch(
   deps: PatchWriteDeps,
   input: CreatePatchInput,
   fallbackActor: string,
 ): Promise<CreatePatchResult> {
-  if (typeof input.brief !== 'string' || input.brief.trim() === '') {
-    throw new DomainError('VALIDATION', 'brief is required (path relative to the briefs root, .claude4spec/briefs)');
+  if (typeof input.release !== 'string' || input.release.trim() === '') {
+    throw new DomainError('VALIDATION', 'release is required (the name of a release of this specification)');
   }
   if (typeof input.desc !== 'string' || input.desc.trim() === '') {
     throw new DomainError('VALIDATION', 'desc is required and must not be empty');
@@ -72,9 +70,6 @@ export async function createPatch(
   if (typeof input.body !== 'string' || input.body === '') {
     throw new DomainError('VALIDATION', 'body is required');
   }
-  // Checked rather than trusted because it is optional: `createdBy?.trim()` on a
-  // non-string threw a TypeError the handler could not attribute, so a client bug
-  // surfaced as 500 INTERNAL with no indication of which field was wrong.
   if (input.createdBy !== undefined && typeof input.createdBy !== 'string') {
     throw new DomainError('VALIDATION', 'createdBy must be a string when present');
   }
@@ -85,23 +80,24 @@ export async function createPatch(
       `patchKind must be one of ${PATCH_KINDS.join(' | ')} — got '${String(input.patchKind)}'`,
     );
   }
+  const release = input.release.trim();
+  if (!(deps.releaseExists?.(release) ?? false)) {
+    throw new DomainError(
+      'RELEASE_NOT_FOUND',
+      `release '${release}' not found in this specification`,
+      'name a release of this specification — the one the implementation read',
+    );
+  }
 
   /**
-   * The same core writer the CLI has always used, unchanged: it asserts the brief
-   * exists (→ BRIEF_NOT_FOUND), slugifies the WHOLE relative brief path so two
-   * briefs sharing a filename in different subdirectories cannot collide, creates
-   * the `patches` root's directory when it is missing, and writes the frontmatter (`type: patch`, `brief`,
-   * `patch_kind`, `created_at`, `created_by`, `applied: false`) under a
-   * `# Patch — <desc>` heading.
-   *
-   * No explicit indexing call: the `patches` root is mounted as the `artifacts:patch`
-   * filesystem source, so the watcher indexes the new file and captures it in
-   * `file_version` by the same reaction that handles a hand-written one.
+   * No explicit indexing call beyond the record write: the `patches` root is
+   * mounted as the `artifacts:patch` filesystem source, so the file is indexed
+   * and captured in `file_version` by the same reaction that handles a
+   * hand-written one.
    */
   return await writePatchFs({
-    briefsDirAbs: deps.briefsDirAbs,
     patchesDirAbs: deps.patchesDirAbs,
-    briefRelPath: input.brief,
+    release,
     desc: input.desc,
     kind,
     body: input.body,

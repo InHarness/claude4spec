@@ -21,12 +21,14 @@ function buildCurrentPatch(patch: PatchDetail): string {
       // 0.2.14: was `status="awaiting|completed"`. A missing key reads `false`,
       // and so does a legacy `status: completed` — that key is unknown now.
       applied: String(fm.applied === true),
-      brief: typeof fm.brief === 'string' ? fm.brief : undefined,
+      // 2.1.121 (M23 `8zniateo`): the release of the pin — only when it is known.
+      release: patch.release ?? undefined,
     })}>`,
-    `This thread exists to resolve the patch at \`path\` — a coding agent in another`,
-    `terminal filed it as feedback while implementing a brief. Its content is NOT`,
-    `in this prompt — read it with get_patch, then apply its findings to the`,
-    `specification (edit the relevant pages/entities).`,
+    `This thread exists to resolve the patch at \`path\` — a coding agent filed it`,
+    `as feedback while implementing against release \`release\` of this`,
+    `specification. Its content is NOT in this prompt — read it with get_patch,`,
+    `then apply its findings to the specification (edit the relevant`,
+    `pages/entities).`,
     `\`applied\` says whether this patch was already folded into the spec once.`,
     `</current_patch>`,
   ].join('\n');

@@ -1,6 +1,7 @@
 /**
  * 2.1.26 — the `mcp-tool` records of the M23 patch tools, as the specification
- * states them at release 2.1.26: `transagent-tools · list_patches` (the internal
+ * states them at release 2.1.26 (2.1.121: `list_patches` filters by `release`,
+ * and `implementation-tools · create_patch` joins): `transagent-tools · list_patches` (the internal
  * rendering of `list_patches`) and the two `patch-tools` tools of the patch
  * thread (`get_patch`, `mark_patch_applied`). Name, server, the description the
  * model reads, the declared parameters and the annotation hints. Copied from the
@@ -15,14 +16,30 @@ import { expectOperationMatchesRecord, type OperationRecord } from './operation-
 import type { WriteToolRecord } from './write-tool-records.js';
 
 export const PATCH_TOOL_RECORDS: Record<string, WriteToolRecord> = {
+  // 2.1.121 (M23 `m23mcp01`) — the `internal` rendering of `create_patch`, on the run role's server.
+  "implementation-tools-create-patch": {
+    server: "implementation-tools",
+    name: "create_patch",
+    description:
+      "File a deviation you found while implementing against a release of a declared spec project: the code had to differ from what that release specifies, or the release is missing, wrong or unclear about something. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe the deviation in one line, and put the details in the body.",
+    params: [
+      { name: "specProject", type: "string", required: true, description: "The `id` of a spec project declared by this codebase." },
+      { name: "release", type: "string", required: true, description: "Name of the release of that spec project you read while implementing." },
+      { name: "desc", type: "string", required: true, description: "One-line description of the deviation; it also shapes the file name." },
+      { name: "patchKind", type: "enum(drift, missing, incorrect, clarification)", required: false, description:
+          "Kind of deviation: drift (code differs from the spec), missing (spec lacks it), incorrect (spec is wrong), clarification (spec is ambiguous)." },
+      { name: "body", type: "string", required: true, description: "Markdown body of the patch: what the spec says, what the code does and why." },
+    ],
+    hints: { readOnlyHint: false, destructiveHint: null, idempotentHint: false, openWorldHint: null },
+  },
   "transagent-tools-list-patches": {
     server: "transagent-tools",
     name: "list_patches",
     description:
-      "List the patches of this specification — the set a patch series is planned from.\nOrdered by `created_at` ascending (ties by `path`; a patch without `created_at` comes last).\nFilter with `brief` (a brief path relative to the briefs root — only that brief's patches)\nand `applied` (`false` = not yet applied; a patch with no `applied` field counts as false).\nEach row: { path, title, brief, patchKind, applied, createdAt }; `path` is what\nrunTransagent({ contextType: 'patch', payload: { patchPath } }) takes. Paged: `limit` / `offset`,\nanswered with `total` and `hasMore`. Re-list with `applied: false` after each banka — a patch the\nbanka found already applied is flagged by it and drops out of that list.",
+      "List the patches of this specification — the set a patch series is planned from.\nOrdered by `created_at` ascending (ties by `path`; a patch without `created_at` comes last).\nFilter with `release` (a release name of this specification — only the patches filed against it)\nand `applied` (`false` = not yet applied; a patch with no `applied` field counts as false).\nEach row: { path, title, release, patchKind, applied, createdAt }; `release` is null for a patch\nwhose release is unknown. `path` is what\nrunTransagent({ contextType: 'patch', payload: { patchPath } }) takes. Paged: `limit` / `offset`,\nanswered with `total` and `hasMore`. Re-list with `applied: false` after each banka — a patch the\nbanka found already applied is flagged by it and drops out of that list.",
     params: [
-      { name: "brief", type: "string", required: false, description:
-          "Brief path relative to the briefs root (.claude4spec/briefs). Omit for every brief." },
+      { name: "release", type: "string", required: false, description:
+          "Release name of this specification. Omit for every release; a name with no release returns an empty list." },
       { name: "applied", type: "boolean", required: false, description:
           "Narrow to applied (true) or not yet applied (false). Omit for all." },
       { name: "limit", type: "integer", required: false },

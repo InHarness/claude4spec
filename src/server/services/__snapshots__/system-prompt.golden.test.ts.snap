@@ -7131,11 +7131,12 @@ Write all specification content (pages, entity descriptions, briefs) in Polski. 
 Always communicate with the user in Deutsch, regardless of the language they write in.
 </conversational_language>
 
-<current_patch path="p-1.md" patch_kind="drift" applied="false" brief="0-1-0-to-0-2-0.md">
-This thread exists to resolve the patch at \`path\` — a coding agent in another
-terminal filed it as feedback while implementing a brief. Its content is NOT
-in this prompt — read it with get_patch, then apply its findings to the
-specification (edit the relevant pages/entities).
+<current_patch path="p-1.md" patch_kind="drift" applied="false" release="0.2.0">
+This thread exists to resolve the patch at \`path\` — a coding agent filed it
+as feedback while implementing against release \`release\` of this
+specification. Its content is NOT in this prompt — read it with get_patch,
+then apply its findings to the specification (edit the relevant
+pages/entities).
 \`applied\` says whether this patch was already folded into the spec once.
 </current_patch>
 
@@ -7693,11 +7694,12 @@ Write all specification content (pages, entity descriptions, briefs) in Polski. 
 Always communicate with the user in Deutsch, regardless of the language they write in.
 </conversational_language>
 
-<current_patch path="p-1.md" applied="false" brief="0-1-0-to-0-2-0.md">
-This thread exists to resolve the patch at \`path\` — a coding agent in another
-terminal filed it as feedback while implementing a brief. Its content is NOT
-in this prompt — read it with get_patch, then apply its findings to the
-specification (edit the relevant pages/entities).
+<current_patch path="p-1.md" applied="false" release="0.2.0">
+This thread exists to resolve the patch at \`path\` — a coding agent filed it
+as feedback while implementing against release \`release\` of this
+specification. Its content is NOT in this prompt — read it with get_patch,
+then apply its findings to the specification (edit the relevant
+pages/entities).
 \`applied\` says whether this patch was already folded into the spec once.
 </current_patch>
 
@@ -7903,11 +7905,12 @@ Write all specification content (pages, entity descriptions, briefs) in Polski. 
 Always communicate with the user in Deutsch, regardless of the language they write in.
 </conversational_language>
 
-<current_patch path="p-1.md" patch_kind="drift" applied="false" brief="0-1-0-to-0-2-0.md">
-This thread exists to resolve the patch at \`path\` — a coding agent in another
-terminal filed it as feedback while implementing a brief. Its content is NOT
-in this prompt — read it with get_patch, then apply its findings to the
-specification (edit the relevant pages/entities).
+<current_patch path="p-1.md" patch_kind="drift" applied="false" release="0.2.0">
+This thread exists to resolve the patch at \`path\` — a coding agent filed it
+as feedback while implementing against release \`release\` of this
+specification. Its content is NOT in this prompt — read it with get_patch,
+then apply its findings to the specification (edit the relevant
+pages/entities).
 \`applied\` says whether this patch was already folded into the spec once.
 </current_patch>
 

@@ -58,7 +58,10 @@ export interface HostToolLocation {
  * 2.1.121: `implementation-tools.mark_brief_implemented` is the declared
  * internal rendering of M21's `mark_brief_implemented` (a `brief`-class row),
  * yet it stays outside the gate's classification here: the server is mounted
- * per the step pin's role, which is what decides who may set the flag.
+ * per the step pin's role, which is what decides who may set the flag. The same
+ * holds for `implementation-tools.create_patch` (M23 `m23mcp01`), the declared
+ * internal rendering of `create_patch`: the builder files it (the exception to
+ * the role's write rule stands in M65).
  */
 export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools', 'workflow-tools']);
 

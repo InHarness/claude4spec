@@ -657,7 +657,6 @@ async function buildInner(
       }),
     ),
   );
-  const briefsRootDir = rootRegistry.system('briefs').dir;
   const patchesRootDir = rootRegistry.system('patches').dir;
   const entitiesRootDir = rootRegistry.system('entities').dir;
   const releasesRootDir = rootRegistry.system('releases').dir;
@@ -705,11 +704,9 @@ async function buildInner(
   // Non-entity envelope contributions (commands, subagents, skills, writing
   // styles) are not part of a type and stay (`m13plset`).
   const hasEntities = capabilities.has(ENTITIES);
-  // 2.1.77 (M21 `msujcqhu`, M23 `iifnvhtu`): M21 and M23 exist only with the
-  // capability `briefs`. Without it neither module is reachable from the context:
-  // no `/briefs` or `/patches` route, no `brief`/`patch` artifact kind in the
-  // generic family (M36 `ff7ootuy`), no `brief`/`patch` context type (M44
-  // `1j39ajh8`) and no patch/brief lists on `transagent-tools` (M46 `qq84x14h`).
+  // 2.1.77 (M21 `msujcqhu`): M21 exists only with the capability `briefs`.
+  // 2.1.121 (M23 `iifnvhtu`): M23 requires `pages`, not `briefs` — its `/patches`
+  // route, `patch` artifact kind and context type and `list_patches` follow `pages`.
   const hasBriefs = capabilities.has(BRIEFS);
   // 2.1.89 (L19 `Moduł wymaga`, M02 `6h6zkenb`): the modules requiring `pages`
   // are mounted only when the project has it; read once, at build.
@@ -1673,6 +1670,8 @@ async function buildInner(
     pageVersions,
     chatService,
     frontmatterIndexer: pagesFrontmatterIndexer,
+    // 2.1.121 (M23 `m23rel01`): the release names a patch's `release` resolves among.
+    releaseNames: () => new Set(releaseService.releaseRankByName().keys()),
   });
 
   // 0.1.127 M10: PlanService — filesystem-backed as of the plan -> file
@@ -1794,9 +1793,10 @@ async function buildInner(
   );
   /**
    * 0.2.13 — `POST /api/patches`. A slice-specific route, deliberately outside
-   * the generic `/api/artifacts/:kind/*` family: a patch's provenance is DRIFT
-   * AGAINST A BRIEF, so the route takes the intention (which brief, what class of
-   * deviation, what drifted) rather than a finished file. The server writes the
+   * the generic `/api/artifacts/:kind/*` family: a patch's provenance is a
+   * DEVIATION AGAINST A RELEASE of this specification (2.1.121, M23 `m23rel01`),
+   * so the route takes the intention (which release, what class of deviation,
+   * what drifted) rather than a finished file. The server writes the
    * file; the caller never composes one.
    *
    * This is the hard prerequisite for taking `fs-scoped` away from
@@ -1805,8 +1805,10 @@ async function buildInner(
    * the specification.
    */
   const patchWriteDeps = {
-    briefsDirAbs: path.resolve(cwd, briefsRootDir),
     patchesDirAbs: path.resolve(cwd, patchesRootDir),
+    // 2.1.121 (M23 `m23rel01`, `m23-requires-m17`): a patch is pinned to a release
+    // of this project by name; an unknown name is `RELEASE_NOT_FOUND`.
+    releaseExists: (name: string) => releaseService.releaseRankByName().has(name),
     ...(patchesMount.store.records
       ? {
           writePatchRecord: async (relPath: string, content: string): Promise<void> => {
@@ -2930,18 +2932,20 @@ async function buildInner(
                 }
               },
             },
-            // 2.1.103 (M65 `q1eqh2kp`): the loop of a Codebase project calls these two operations here.
-            ...(hasBriefs
-              ? {
-                  writes: {
-                    createPatch: (input: { brief: string; desc: string; patchKind: string; body: string; createdBy: string }) =>
-                      createPatchOperation(patchWriteDeps, input, input.createdBy),
+            // 2.1.103 (M65 `q1eqh2kp`): the writes a Codebase project calls here.
+            // 2.1.121 (M23 `m23mcp01`, `iifnvhtu`): `create-patch` needs `pages` only
+            // (a patch is pinned to a release); the brief's mark needs `briefs`.
+            writes: {
+              createPatch: (input: { release: string; desc: string; patchKind: string; body: string; createdBy: string }) =>
+                createPatchOperation(patchWriteDeps, input, input.createdBy),
+              ...(hasBriefs
+                ? {
                     markBriefImplemented: async (briefPath: string) => {
                       await briefService.updateFrontmatter({ path: briefPath, patch: { implemented: true }, changedBy: 'agent' });
                     },
-                  },
-                }
-              : {}),
+                  }
+                : {}),
+            },
           },
         }
       : {}),

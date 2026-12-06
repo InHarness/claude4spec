@@ -5,8 +5,9 @@
  *
  * Reading and updating a patch already generalizes: `GET/PUT/PATCH /api/artifacts/
  * patch/*` handles it alongside briefs and plans. CREATING one does not, because a
- * patch's provenance is DRIFT AGAINST A BRIEF. The route takes an intention —
- * which brief, what class of deviation, what actually drifted — and the server
+ * patch's provenance is a DEVIATION AGAINST A RELEASE of this specification
+ * (2.1.121, M23 `m23rel01`). The route takes an intention — which release, what
+ * class of deviation, what actually drifted — and the server
  * composes the file. A generic "here is a finished artifact, store it" door would
  * have let a caller invent the frontmatter, and the frontmatter is the part that
  * makes a patch findable by the spec author.
@@ -23,9 +24,10 @@
  *
  * ## Not idempotent, deliberately
  *
- * Two filings of the same drift produce two files: `desc` drives the slug, and a
- * second report of the same drift is a real event the spec author should see,
- * not a duplicate to swallow. There is no dedup key.
+ * Two filings of the same drift produce two files with different names (the
+ * name carries a UTC timestamp and a random suffix, M23 `hshupdgo`): a second
+ * report of the same drift is a real event the spec author should see, not a
+ * duplicate to swallow. There is no dedup key.
  */
 
 import { Router } from 'express';
@@ -38,13 +40,13 @@ export type PatchesRouterDeps = PatchWriteDeps;
 /**
  * The wire shape of `POST /api/patches`.
  *
- * `brief` is a path RELATIVE to the `briefs` root, mirroring how briefs are addressed
- * everywhere else — portable across machines, unlike an absolute path.
+ * `release` is the NAME of a release of this specification — the one the
+ * implementation read; it lands in the frontmatter as `release`.
  */
 export interface PatchCreateRequest {
-  /** Brief path relative to the `briefs` root. Must name a real file → else 404 BRIEF_NOT_FOUND. */
-  brief: string;
-  /** Concise description of the drift. Drives the file slug and the body heading. Empty → 400. */
+  /** Release name of this specification. No such release → 404 RELEASE_NOT_FOUND, no file written. */
+  release: string;
+  /** Concise description of the drift. Drives the descriptive part of the file name and the body heading. Empty → 400. */
   desc: string;
   /** Default `drift`. A value outside the dictionary → 400. */
   patchKind?: PatchKind;

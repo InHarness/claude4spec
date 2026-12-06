@@ -41,7 +41,7 @@ import { WelcomePage } from './components/onboarding/WelcomePage.js';
 import { CreateProjectPage } from './components/CreateProjectPage.js';
 import { SettingsPage } from './components/settings/SettingsPage.js';
 import { WorkspaceSettingsPage } from './components/settings/WorkspaceSettingsPage.js';
-import { useBaseRootId, useConfig, useHasBriefs, useRoots } from './hooks/useConfig.js';
+import { useBaseRootId, useConfig, useHasBriefs, useHasPages, useRoots } from './hooks/useConfig.js';
 import { EditorBridgeProvider } from './tiptap/EditorContext.js';
 import { usePageViewStore } from './state/pageView.js';
 import { usePersistLastPageOnOpen } from './hooks/useLastPage.js';
@@ -640,9 +640,10 @@ function PlansIndexRoute() {
 }
 
 /**
- * 2.1.77 (M21 `dcagtfpe`, M23 `iifnvhtu`) — the brief list, brief detail and
- * patch detail views exist only in a project with the capability `briefs`;
- * without it their URLs are the ordinary not-found (`useHasBriefs`).
+ * 2.1.77 (M21 `dcagtfpe`) — the brief list and brief detail views exist only
+ * in a project with the capability `briefs`; without it their URLs are the
+ * ordinary not-found (`useHasBriefs`). 2.1.121 (M23 `iifnvhtu`): the patch
+ * detail view requires `pages` instead (`useHasPages`).
  */
 
 function BriefsIndexRoute() {
@@ -685,9 +686,9 @@ function BriefDetailRoute() {
 }
 
 function PatchDetailRoute() {
-  const hasBriefs = useHasBriefs();
+  const hasPages = useHasPages();
   const { path } = useParams({ from: '/patches/$path' });
-  if (!hasBriefs) return <RouteNotFound />;
+  if (!hasPages) return <RouteNotFound />;
   // path comes URL-encoded (encodePatchPath splits on '/'); decode each segment.
   const decoded = path.split('/').map(decodeURIComponent).join('/');
   return (
