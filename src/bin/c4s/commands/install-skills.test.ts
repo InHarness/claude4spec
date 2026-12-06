@@ -52,7 +52,7 @@ describe('runInstallSkills', () => {
 
   const projectName = () => projectId;
 
-  it('writes all four skills by default', async () => {
+  it('writes the whole set by default — 2.1.121: two skills, the context has no `codebase`', async () => {
     const args = parseArgs([
       'install-skills',
       '--project', projectName(),
@@ -61,9 +61,9 @@ describe('runInstallSkills', () => {
     ]);
     await runInstallSkills(args);
     expect(fs.existsSync(path.join(targetDir, 'c4s-spec-reader', 'SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(targetDir, 'c4s-brief-implementer', 'SKILL.md'))).toBe(true);
     expect(fs.existsSync(path.join(targetDir, 'c4s-refactor', 'SKILL.md'))).toBe(true);
-    expect(fs.existsSync(path.join(targetDir, 'c4s-workflow-implementer', 'SKILL.md'))).toBe(true);
+    expect(fs.existsSync(path.join(targetDir, 'c4s-brief-implementer', 'SKILL.md'))).toBe(false);
+    expect(fs.existsSync(path.join(targetDir, 'c4s-workflow-implementer', 'SKILL.md'))).toBe(false);
   });
 
   it('[entity:cli-command/install-skills] fs-scoped leaf with own flags --dir and --skills (value set spec-reader|brief-implementer|refactor|workflow-implementer), no catalog operation, CLI codes INVALID_ARGS and SKILLS_WRITE_FAILED; the payload is the written paths', async () => {
@@ -72,8 +72,9 @@ describe('runInstallSkills', () => {
     expect(installSkillsCommand.operation).toBeUndefined();
     expect([...installSkillsCommand.flags].sort()).toEqual(['dir', 'skills']);
     expect(installSkillsCommand.errorCodes).toEqual(expect.arrayContaining(['INVALID_ARGS', 'SKILLS_WRITE_FAILED']));
-    // `--skills` accepts exactly the four short slugs; each one alone writes its package.
-    for (const slug of ['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']) {
+    // `--skills` accepts the short slugs of the set; each one alone writes its package.
+    // 2.1.121: the CLI renders without `codebase`, so the set is the two non-implementers.
+    for (const slug of ['spec-reader', 'refactor']) {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-install-skills-one-'));
       try {
         await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--workspace', 'default', '--dir', dir, '--skills', slug]));
@@ -82,8 +83,8 @@ describe('runInstallSkills', () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     }
-    // A package name, or anything else outside the set, is INVALID_ARGS.
-    for (const bad of ['c4s-workflow-implementer', 'bogus']) {
+    // A package name, an implementer, or anything else outside the set, is INVALID_ARGS.
+    for (const bad of ['c4s-workflow-implementer', 'brief-implementer', 'workflow-implementer', 'bogus']) {
       await expect(
         runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--dir', targetDir, '--skills', bad])),
       ).rejects.toMatchObject({ code: 'INVALID_ARGS' });
@@ -118,12 +119,7 @@ describe('runInstallSkills', () => {
       process.chdir(cwdDir);
       await runInstallSkills(parseArgs(['install-skills', '--project', projectId]));
       const target = path.join(fs.realpathSync(cwdDir), '.claude', 'skills');
-      expect(dirEntries(target).sort()).toEqual([
-        'c4s-brief-implementer',
-        'c4s-refactor',
-        'c4s-spec-reader',
-        'c4s-workflow-implementer',
-      ]);
+      expect(dirEntries(target).sort()).toEqual(['c4s-refactor', 'c4s-spec-reader']);
       expect(fs.existsSync(path.join(cwdDir, '.claude4spec', 'skills'))).toBe(false);
       // The files are exactly the builder's FileSet for this project.
       const ctx = buildExternalSkillContext({ id: projectId }, { name: 'default', defaultPort: 4500 }, undefined, SPEC_CAPABILITIES);
@@ -131,13 +127,13 @@ describe('runInstallSkills', () => {
         expect(fs.readFileSync(path.join(target, rel), 'utf8'), rel).toBe(content);
       }
       // Unconditional overwrite of a hand-edited managed file.
-      const edited = path.join(target, 'c4s-workflow-implementer', 'SKILL.md');
+      const edited = path.join(target, 'c4s-refactor', 'SKILL.md');
       fs.writeFileSync(edited, 'hand edit');
-      await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--skills', 'workflow-implementer,refactor']));
+      await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--skills', 'spec-reader,refactor']));
       expect(fs.readFileSync(edited, 'utf8')).not.toBe('hand edit');
       // --dir overrides the target; --skills narrows it.
-      await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--dir', targetDir, '--skills', 'spec-reader,workflow-implementer']));
-      expect(dirEntries(targetDir).sort()).toEqual(['c4s-spec-reader', 'c4s-workflow-implementer']);
+      await runInstallSkills(parseArgs(['install-skills', '--project', projectId, '--dir', targetDir, '--skills', 'refactor']));
+      expect(dirEntries(targetDir).sort()).toEqual(['c4s-refactor']);
     } finally {
       process.chdir(prevCwd);
       vi.unstubAllGlobals();
@@ -204,7 +200,7 @@ describe('runInstallSkills', () => {
       );
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       expect(String(fetchSpy.mock.calls[0]![0])).toBe('https://c4s.firma.dev/api/workspace');
-      const body = fs.readFileSync(path.join(targetDir, 'c4s-brief-implementer', 'SKILL.md'), 'utf8');
+      const body = fs.readFileSync(path.join(targetDir, 'c4s-refactor', 'SKILL.md'), 'utf8');
       expect(body).toContain(`--server 'https://c4s.firma.dev' --project 'remote-spec'`);
     });
 

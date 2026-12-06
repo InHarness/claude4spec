@@ -3,6 +3,7 @@ import archiver from 'archiver';
 import {
   buildExternalSkillContext,
   buildExternalSkillsBundle,
+  codebaseOf,
   externalSkillsMetadata,
   skillSlugsFor,
   SPEC_CAPABILITIES,
@@ -23,7 +24,9 @@ export interface ExternalSkillsRouterDeps {
   projectId: string;
   /**
    * 2.1.77 (M22 `8tvwx2ry`): the current project's capability set. Absent (rigs)
-   * = `spec`'s. Read only by the default {@link sourceProject}.
+   * = `spec`'s. Read by the default {@link sourceProject} and — 2.1.121 — for
+   * the set: with `briefs` the implementers are in it and the context gets
+   * `codebase` = {@link projectId}.
    */
   capabilities?: ReadonlySet<string>;
   /**
@@ -106,12 +109,25 @@ function parseSelection(raw: unknown, available: readonly SkillSlug[]): SkillSlu
 export function externalSkillsRouter(deps: ExternalSkillsRouterDeps): Router {
   const router = Router();
   const sourceProject = deps.sourceProject ?? currentProjectSource(deps);
+  // 2.1.121 (M22 `8tvwx2ry`, `s5l2ulpz`): the set follows `briefs` of the CURRENT
+  // project, and with it the context gets `codebase` = this project's id.
+  const currentCapabilities = deps.capabilities ?? SPEC_CAPABILITIES;
+  const codebase = codebaseOf(deps.projectId, currentCapabilities);
+  const contextFor = (source: SourceProject) =>
+    buildExternalSkillContext(
+      { id: source.id },
+      // Live workspace record: `publicUrl` may have changed since server start.
+      deps.registry.getWorkspace(deps.workspace.name) ?? deps.workspace,
+      undefined,
+      source.capabilities,
+      codebase,
+    );
 
   router.get('/', (_req, res, next) => {
     try {
       const source = sourceProject();
       const body: ExternalSkillsListResponse = {
-        skills: source ? externalSkillsMetadata(source.capabilities) : [],
+        skills: source ? externalSkillsMetadata(currentCapabilities) : [],
         sourceProject: source ? { id: source.id, name: source.name } : null,
       };
       res.json(body);
@@ -123,23 +139,14 @@ export function externalSkillsRouter(deps: ExternalSkillsRouterDeps): Router {
   router.get('/bundle', (req, res, next) => {
     try {
       const source = sourceProject();
-      const selection = parseSelection(req.query.skills, source ? skillSlugsFor(source.capabilities) : []);
+      const selection = parseSelection(req.query.skills, source ? skillSlugsFor(currentCapabilities) : []);
       if (!Array.isArray(selection)) {
         return res.status(400).json({ error: { code: 'VALIDATION', message: selection.error } });
       }
 
-      // Live workspace record: `publicUrl` may have changed since server start.
-      // The identity is the SOURCE project's (`s5l2ulpz`).
+      // The identity is the SOURCE project's (`s5l2ulpz`), plus `codebase`.
       const files = source
-        ? buildExternalSkillsBundle(
-            buildExternalSkillContext(
-              { id: source.id },
-              deps.registry.getWorkspace(deps.workspace.name) ?? deps.workspace,
-              undefined,
-              source.capabilities,
-            ),
-            selection.length > 0 ? selection : undefined,
-          )
+        ? buildExternalSkillsBundle(contextFor(source), selection.length > 0 ? selection : undefined)
         : new Map<string, string>();
 
       res.setHeader('Content-Type', 'application/zip');
@@ -167,16 +174,11 @@ export function externalSkillsRouter(deps: ExternalSkillsRouterDeps): Router {
     try {
       const body: SaveExternalSkillsLocallyResponse = await saveExternalSkillsLocally(
         {
-          // 2.1.103 (M22 `8tvwx2ry`): with `code-write` the implementers are not copied.
-          currentCapabilities: deps.capabilities,
+          // 2.1.103 (M22 `8tvwx2ry`): with `code-write` the implementers are not copied;
+          // 2.1.121: without `briefs` they are not in the set at all.
+          currentCapabilities,
           sourceProject,
-          contextFor: (source) =>
-            buildExternalSkillContext(
-              { id: source.id },
-              deps.registry.getWorkspace(deps.workspace.name) ?? deps.workspace,
-              undefined,
-              source.capabilities,
-            ),
+          contextFor,
           skillsRoot: deps.skillsRoot ?? (() => undefined),
           readOnlyReason: deps.skillReadOnlyReason,
         },

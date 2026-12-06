@@ -2,9 +2,10 @@
  * 2.1.99 — M22 «Projekt źródłowy specyfikacji» (`r1fh1q44`, `s5l2ulpz`,
  * `xu6wkpw8`, read table `8tvwx2ry`): the skills render for the SOURCE project
  * of the specification — the current project, or in a code project the first
- * assigned specification whose M64 status is not `not-in-workspace` and whose
- * type has `briefs` (2.1.121: M64's `no-briefs` status is gone) — never for
- * the requesting project.
+ * assigned specification whose M64 status is neither `not-in-workspace` nor
+ * `no-releases` (2.1.121) — never for the requesting project. 2.1.121
+ * (`s5l2ulpz`): the set follows `briefs` of the CURRENT project, whose id the
+ * context carries as `codebase`.
  *
  * Proven against real temporary project directories and a real workspace
  * registry (the resolver and the router as the project context wires them),
@@ -29,7 +30,7 @@ import {
   buildExternalSkillContext,
   buildExternalSkillsBundle,
   capabilitiesOfProjectType,
-  renderBriefImplementerSkill,
+  renderRefactorSkill,
   SPEC_CAPABILITIES,
 } from './external-skills-service.js';
 import type { ExternalSkillsListResponse } from './types.js';
@@ -167,20 +168,38 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
     expect(body.sourceProject!.name).toBe('Shop Spec');
   });
 
-  it('[ac:ac-w-projekcie-codebase-z-dwiema-przypis] in a Codebase project with two assigned specifications with `briefs` the rendered `c4s-brief-implementer` has `--project` equal to the `id` of the first', async () => {
+  it('[ac:ac-w-projekcie-codebase-z-dwiema-przypis] in a Codebase project with two assigned specifications the rendered skills address the specification by the `id` of the first', async () => {
     const first = addProject('First Spec', 'spec');
     const second = addProject('Second Spec', 'spec');
     assign([first, second]);
-    const res = await fetchZip(app(), '/bundle?skills=brief-implementer');
+    const res = await fetchZip(app(), '/bundle?skills=spec-reader,brief-implementer');
     expect(res.status).toBe(200);
     const files = readZip(res.body as Buffer);
-    expect([...files.keys()]).toEqual(['c4s-brief-implementer/SKILL.md']);
-    const text = files.get('c4s-brief-implementer/SKILL.md')!;
-    const projects = [...text.matchAll(/--project '([^']+)'/g)].map((m) => m[1]);
+    expect([...files.keys()].sort()).toEqual(['c4s-brief-implementer/SKILL.md', 'c4s-spec-reader/SKILL.md']);
+    // The reader knows the specification alone: every `--project` is the first entry.
+    const reader = files.get('c4s-spec-reader/SKILL.md')!;
+    const projects = [...reader.matchAll(/--project '([^']+)'/g)].map((m) => m[1]);
     expect(projects.length).toBeGreaterThan(0);
     expect(new Set(projects)).toEqual(new Set([first]));
-    expect(text).not.toContain(`--project '${second}'`);
-    expect(text).not.toContain(`--project '${codeId}'`);
+    // 2.1.121 (`s5l2ulpz`): the implementer may address the codebase project too
+    // (its brief commands), never the second specification.
+    const implementer = files.get('c4s-brief-implementer/SKILL.md')!;
+    const implementerProjects = new Set([...implementer.matchAll(/--project '([^']+)'/g)].map((m) => m[1]));
+    for (const p of implementerProjects) expect([first, codeId]).toContain(p);
+    expect(implementer).not.toContain(`--project '${second}'`);
+  });
+
+  it('[section:s5l2ulpz] the bundle\'s context carries `codebase` = the current Codebase project\'s id, next to the source project\'s `id`', async () => {
+    const shop = addProject('Shop Spec', 'spec');
+    assign([shop]);
+    const spy = new Map<string, string>();
+    const files = readZip((await fetchZip(app(), '/bundle')).body as Buffer);
+    for (const [k, v] of files) spy.set(k, v);
+    const expected = buildExternalSkillsBundle(
+      buildExternalSkillContext({ id: shop }, registry.getWorkspace('default')!, undefined, capabilitiesOfProjectType('spec')!, codeId),
+    );
+    expect([...spy.keys()].sort()).toEqual([...expected.keys()].sort());
+    for (const [k, v] of expected) expect(spy.get(k), k).toBe(v);
   });
 
   it('[ac:ac-w-projekcie-codebase-ktorego-pierwszy] in a Codebase project whose first `code.specProjects` entry is not in the workspace, the skills render for the second entry with `briefs`', async () => {
@@ -191,9 +210,10 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
     expect(body.skills.map((s) => s.slug)).toEqual(['spec-reader', 'brief-implementer', 'refactor', 'workflow-implementer']);
     const files = readZip((await fetchZip(app(), '/bundle')).body as Buffer);
     expect(files.get('c4s-spec-reader/SKILL.md')).toContain(`--project '${shop}'`);
-    // An entry whose type has no `briefs` (a `skill` project) is skipped the same way.
-    const skill = addProject('Some Skill', 'skill');
-    assign([skill, shop]);
+    // 2.1.121: an entry in status `no-releases` (ready, no release) is skipped the same way.
+    const empty = addProject('Empty Spec', 'spec');
+    states.set(empty, 'ready');
+    assign([empty, shop]);
     expect(((await request(app()).get('/')).body as ExternalSkillsListResponse).sourceProject?.id).toBe(shop);
   });
 
@@ -217,14 +237,16 @@ describe('M22 source project in a Codebase project (2.1.99)', () => {
     assign([first]);
     const one = readZip((await fetchZip(a, '/bundle?skills=spec-reader')).body as Buffer).get('c4s-spec-reader/SKILL.md')!;
     expect(one).toContain(`--project '${first}'`);
-    expect(one).not.toContain(codeId);
+    // The reader's commands address the specification, never the codebase project.
+    expect(one).not.toContain(`--project '${codeId}'`);
     // Per invocation: the same router, the list changed between two requests.
     assign([second]);
     const two = readZip((await fetchZip(a, '/bundle?skills=spec-reader')).body as Buffer).get('c4s-spec-reader/SKILL.md')!;
     expect(two).toContain(`--project '${second}'`);
-    // The bundle is exactly the builder's FileSet for the source project's context.
+    // The bundle is exactly the builder's FileSet for the source project's context
+    // (2.1.121: with the current Codebase project as `codebase`).
     const expected = buildExternalSkillsBundle(
-      buildExternalSkillContext({ id: second }, registry.getWorkspace('default')!, undefined, capabilitiesOfProjectType('spec')!),
+      buildExternalSkillContext({ id: second }, registry.getWorkspace('default')!, undefined, capabilitiesOfProjectType('spec')!, codeId),
       ['spec-reader'],
     );
     expect(two).toBe(expected.get('c4s-spec-reader/SKILL.md'));
@@ -281,7 +303,8 @@ describe('M22 list and bundle in a Specification project (2.1.99)', () => {
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(['skills', 'sourceProject']);
     expect(res.body.sourceProject).toEqual({ id: projectId, name: 'Shop Spec' });
-    expect(res.body.skills).toHaveLength(4);
+    // 2.1.121: a Specification has no `briefs` — two skills.
+    expect(res.body.skills).toHaveLength(2);
     for (const s of res.body.skills) {
       expect(Object.keys(s).sort()).toEqual(['description', 'name', 'slug']);
       for (const v of Object.values(s)) expect(typeof v).toBe('string');
@@ -299,21 +322,20 @@ describe('M22 list and bundle in a Specification project (2.1.99)', () => {
     expect(bad.status).toBe(400);
   });
 
-  it('[ac:ac-reczny-zip-z-settings-get-api-externa] the ZIP (in memory, no write on the server FS) has one SKILL.md folder per chosen skill; `?skills=` takes the four slugs within the source project\'s set, no parameter → the whole set', async () => {
+  it('[ac:ac-reczny-zip-z-settings-get-api-externa] the ZIP (in memory, no write on the server FS) has one SKILL.md folder per chosen skill; `?skills=` takes the slugs within the set, no parameter → the whole set', async () => {
     const before = (fs.readdirSync(projectDir, { recursive: true }) as string[]).map(String).sort();
     const all = readZip((await fetchZip(app(), '/bundle')).body as Buffer);
-    expect([...all.keys()].sort()).toEqual([
-      'c4s-brief-implementer/SKILL.md',
-      'c4s-refactor/SKILL.md',
-      'c4s-spec-reader/SKILL.md',
-      'c4s-workflow-implementer/SKILL.md',
-    ]);
-    expect(all.get('c4s-brief-implementer/SKILL.md')).toBe(
-      renderBriefImplementerSkill(buildExternalSkillContext({ id: projectId }, workspace, undefined, SPEC_CAPABILITIES)),
+    // 2.1.121 (`8tvwx2ry`): a Specification has no `briefs`, so no implementer.
+    expect([...all.keys()].sort()).toEqual(['c4s-refactor/SKILL.md', 'c4s-spec-reader/SKILL.md']);
+    expect(all.get('c4s-refactor/SKILL.md')).toBe(
+      renderRefactorSkill(buildExternalSkillContext({ id: projectId }, workspace, undefined, SPEC_CAPABILITIES)),
     );
-    const two = readZip((await fetchZip(app(), '/bundle?skills=refactor,workflow-implementer')).body as Buffer);
-    expect([...two.keys()].sort()).toEqual(['c4s-refactor/SKILL.md', 'c4s-workflow-implementer/SKILL.md']);
-    // Within the set: a `skill` source has no briefs skills, so the slug is unknown there.
+    const one = readZip((await fetchZip(app(), '/bundle?skills=refactor')).body as Buffer);
+    expect([...one.keys()]).toEqual(['c4s-refactor/SKILL.md']);
+    // Outside the set: the implementers are unknown slugs without `briefs`.
+    expect((await request(app()).get('/bundle?skills=refactor,workflow-implementer')).status).toBe(400);
+    expect((await request(app()).get('/bundle?skills=brief-implementer')).status).toBe(400);
+    // A `skill` source renders the same two.
     const skillApp = express().use(
       externalSkillsRouter({ registry, workspace, projectId, capabilities: capabilitiesOfProjectType('skill')! }),
     );
@@ -385,8 +407,8 @@ describe('M22 on real project contexts (2.1.99)', () => {
     expect(list.status).toBe(200);
     expect(list.body.sourceProject).toEqual({ id: specId, name: 'Ctx Spec' });
     expect((list.body.skills as Array<{ name: string }>).map((s) => s.name)).toContain('c4s-workflow-implementer');
-    const files = readZip((await fetchZip(code.app, `${code.baseUrl}/external-skills/bundle?skills=brief-implementer`)).body as Buffer);
-    expect(files.get('c4s-brief-implementer/SKILL.md')).toContain(`--project '${specId}'`);
-    expect(files.get('c4s-brief-implementer/SKILL.md')).not.toContain(`--project '${code.projectId}'`);
+    const files = readZip((await fetchZip(code.app, `${code.baseUrl}/external-skills/bundle?skills=spec-reader`)).body as Buffer);
+    expect(files.get('c4s-spec-reader/SKILL.md')).toContain(`--project '${specId}'`);
+    expect(files.get('c4s-spec-reader/SKILL.md')).not.toContain(`--project '${code.projectId}'`);
   });
 });

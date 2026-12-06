@@ -9,7 +9,7 @@ import {
   buildExternalSkillContext,
   buildExternalSkillsBundle,
   capabilitiesOfProjectType,
-  skillSlugsFor,
+  skillSlugsOfContext,
   writeFileSet,
   type SkillSlug,
 } from '../../../server/external-skills/external-skills-service.js';
@@ -32,8 +32,11 @@ const PAGES = PAGES_CAPABILITY.name;
  *                                                    write (id present + workspace name)
  *
  *   c4s install-skills --project app-spec --skills spec-reader,refactor
- *   c4s install-skills --project app-spec --skills brief-implementer,workflow-implementer
  *   c4s install-skills --server https://c4s.example.com --project app-spec
+ *
+ * 2.1.121 (M22 `s5l2ulpz`, `stegqpdx`): the context is built WITHOUT `codebase`
+ * — briefs live in a codebase project the command does not address — so the
+ * set never has the implementers (a Specification has no `briefs` either).
  */
 export async function runInstallSkills(args: ParsedArgs): Promise<void> {
   const server = optionalString(args, 'server');
@@ -63,13 +66,14 @@ export async function runInstallSkills(args: ParsedArgs): Promise<void> {
     });
     ctx = buildExternalSkillContext(project, workspace, undefined, typeCapabilities(project.projectType));
   }
-  // 2.1.77 (M22 `8tvwx2ry`): the selectable slugs are the project's skills — without
-  // `briefs`, `brief-implementer` and (2.1.99) `workflow-implementer` are unknown slugs.
+  // 2.1.77 (M22 `8tvwx2ry`): the selectable slugs are the set's — 2.1.121: the
+  // context's, which has no `codebase`, so `brief-implementer` and
+  // `workflow-implementer` are unknown slugs.
   // 2.1.99 (`me0mgrms` removed, `r1fh1q44`): the command does not resolve a source
   // project — the `--project` it is given is the specification. A project without
   // `pages` is no specification: its set is empty, every `--skills` slug is unknown,
   // and nothing is written.
-  const available = ctx.capabilities.has(PAGES) ? skillSlugsFor(ctx.capabilities) : [];
+  const available = ctx.capabilities.has(PAGES) ? skillSlugsOfContext(ctx) : [];
 
   const skillsRaw = optionalStringList(args, 'skills');
   let selection: SkillSlug[] | undefined;

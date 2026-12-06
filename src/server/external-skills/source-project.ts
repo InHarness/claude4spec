@@ -7,10 +7,10 @@
  * read table:
  *
  *  - `code-root` of the current project: the source is the FIRST entry of
- *    `code.specProjects` whose status (M64 `d6q5w2hz`) is not
- *    `not-in-workspace` and whose type has `briefs` (2.1.121: M64's `no-briefs`
- *    status is gone, so its condition is read here from the type's
- *    capabilities, unchanged); without such an entry there is none;
+ *    `code.specProjects` whose status (M64 `d6q5w2hz`) is neither
+ *    `not-in-workspace` nor `no-releases` (2.1.121: `no-releases` replaces
+ *    `no-briefs`; `briefs` lives in the codebase project, not in the
+ *    specification); without such an entry there is none;
  *  - without `code-root`: the source is the current project when it has
  *    `pages`; without `pages` there is none.
  *
@@ -24,7 +24,6 @@ import type { CodeSpecProjectRow, CodeSpecProjectStatus } from '../../shared/cod
 import { PAGES_CAPABILITY, projectCapabilitySet } from '../project-types/capabilities.js';
 import { CODE_ROOT_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { listCodeSpecProjects } from '../code-spec-projects/list-code-spec-projects.js';
-import { BRIEFS } from '../project-types/resolve.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
 import { normalizeCodeConfig, readConfig } from '../config.js';
 import { readPeerConfigSummary } from '../workspace/peer-config.js';
@@ -38,12 +37,12 @@ export interface SourceProject {
   id: string;
   /** Display name — the source-project note of the settings element. */
   name: string;
-  /** The source project's capability set — decides the set and the texts. */
+  /** The source project's capability set — decides the texts (2.1.121: the set follows the current project's `briefs`). */
   capabilities: ReadonlySet<string>;
 }
 
-/** The status that disqualifies an entry as the source (M22 `8tvwx2ry`). */
-const NOT_A_SOURCE: ReadonlySet<CodeSpecProjectStatus> = new Set(['not-in-workspace']);
+/** The statuses that disqualify an entry as the source (M22 `8tvwx2ry`, 2.1.121). */
+const NOT_A_SOURCE: ReadonlySet<CodeSpecProjectStatus> = new Set(['not-in-workspace', 'no-releases']);
 
 export interface ResolveSourceProjectInput {
   /** The current project — its registry id (`null` when not registered), name and capabilities. */
@@ -72,12 +71,7 @@ const UNKNOWN_TYPE_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet([PAG
 export function resolveSourceProject(input: ResolveSourceProjectInput): SourceProject | null {
   const { current } = input;
   if (current.capabilities.has(CODE_ROOT_CAPABILITY_NAME)) {
-    const entry = input.specProjects().find((row) => {
-      if (NOT_A_SOURCE.has(row.status)) return false;
-      // A known type without `briefs` is skipped — the former `no-briefs` (an unknown type falls through, dev-9901).
-      const caps = input.capabilitiesOfCopy(row.projectType ?? undefined);
-      return caps === null || caps.has(BRIEFS);
-    });
+    const entry = input.specProjects().find((row) => !NOT_A_SOURCE.has(row.status));
     if (!entry) return null;
     return {
       id: entry.id,
@@ -101,6 +95,13 @@ export interface SourceProjectResolverDeps {
   states?: () => ReadonlyMap<string, ProjectBuildState>;
   /** The name of a READY project from its context; absent = none. */
   readyName?: (projectId: string) => string | null;
+  /**
+   * 2.1.121 (M64 `nom564wa`): the number of releases of a READY project from its
+   * context, without waiting — the condition of `no-releases`, which disqualifies
+   * an entry as the source. Absent = not known for any project (a ready entry
+   * then reads as `no-releases`).
+   */
+  readyReleaseCount?: (projectId: string) => number | null;
 }
 
 /**
@@ -130,6 +131,7 @@ export function sourceProjectResolver(deps: SourceProjectResolverDeps): () => So
           workspaceProjects: deps.registry.getWorkspace(deps.workspace.name)?.projects ?? [],
           states: deps.states?.() ?? new Map(),
           readyName,
+          ...(deps.readyReleaseCount ? { readyReleaseCount: deps.readyReleaseCount } : {}),
           capabilitiesOfCopy,
         }).projects,
       capabilitiesOfCopy,

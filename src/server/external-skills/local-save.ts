@@ -79,13 +79,16 @@ export function localSaveSlugs(
   return sourceSet.filter((s) => !BUILT_IN_IMPLEMENTATION_SKIPPED.includes(s));
 }
 
+const NO_CAPABILITIES: { has(name: string): boolean } = { has: () => false };
+
 /** 2.1.103 (`ix972143` point 2): the context types every saved `SKILL.md` declares. */
 export const LOCAL_SKILL_CONTEXT_TYPES = ['chat'] as const;
 
 export interface SaveExternalSkillsLocallyDeps {
   /**
    * 2.1.103 (M22 `8tvwx2ry`): the CURRENT project's capability set — with
-   * `code-write` the implementers are not copied. Absent = no `code-write`.
+   * `code-write` the implementers are not copied. 2.1.121: without `briefs`
+   * they are not in the set. Absent = neither.
    */
   currentCapabilities?: { has(name: string): boolean };
   /** The source project, resolved per request (`source-project.ts`); `null` = none. */
@@ -155,9 +158,9 @@ export async function saveExternalSkillsLocally(
   }
   const body = (input ?? {}) as { skills?: unknown };
   const source = deps.sourceProject();
-  // The selection is checked against the source project's set (`8tvwx2ry` row
-  // `Zestaw skilli`): the implementers are known slugs whenever it has `briefs`.
-  const sourceSet = source ? skillSlugsFor(source.capabilities) : [];
+  // The selection is checked against the set (`8tvwx2ry` row `Zestaw skilli`):
+  // 2.1.121 — the implementers are known slugs whenever the CURRENT project has `briefs`.
+  const sourceSet = source ? skillSlugsFor(deps.currentCapabilities ?? NO_CAPABILITIES) : [];
   const selection = parseSelection(body.skills, sourceSet);
 
   // No source project → an empty set: nothing to write, the root untouched.

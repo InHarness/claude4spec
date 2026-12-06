@@ -1,26 +1,53 @@
 import type { ExternalSkillContext } from './types.js';
-import { SERVER_REQUIRED_BLOCK, skillIdentity, staleAddressBlock, WORKSPACE_NOT_REGISTERED_STOP } from './server-required.js';
+import {
+  codebaseIdentity,
+  SERVER_REQUIRED_BLOCK,
+  skillIdentity,
+  staleAddressBlock,
+  WORKSPACE_NOT_REGISTERED_STOP,
+} from './server-required.js';
 
+/**
+ * Skill 2 of the set: `c4s-brief-implementer` (M22 `m22dimpl`, page
+ * `c4s-brief-implementer.md`).
+ *
+ * 2.1.121 (M22 `m22dimpl`, `s5l2ulpz`, `k2neuedv`): the skill knows two
+ * projects. Briefs live in the codebase project, so the brief commands
+ * (`list-briefs`, `get-brief`, `mark-brief-implemented`, `agent --ct brief`)
+ * carry `--project <codebase>`; the specification the brief points at is read
+ * in the releases the brief names (`release-diff`) and deviations go to it as
+ * patches pinned to the release read (`create-patch --release`), so those
+ * commands — and `ask` — carry `--project <id>`. The "do not read the main
+ * specification" rule and the self-contained brief are gone. The skill is in
+ * the set only when the context has `codebase` (`8tvwx2ry`), so the renderer
+ * asks for the codebase identity unconditionally.
+ *
+ * The 2.1.99 "workflow brief is the exception" paragraph is gone too: a brief
+ * is of one kind, and the choice between this skill and
+ * `c4s-workflow-implementer` is the user's (`jegk03ql`).
+ */
 export const BRIEF_IMPLEMENTER_FRONTMATTER = `---
 name: c4s-brief-implementer
-description: Implement features described in claude4spec briefs. Briefs are self-contained markdown files (entity snapshots, section diffs, narrative) that live in the companion specification repository, reached from your code repo via the c4s CLI (c4s list-briefs / get-brief, with --server and --project baked in). After implementation, if you discover drift between the brief and reality (missing details, incorrect assumptions, edge cases not covered), file a patch via c4s create-patch as feedback for the specification author. Use when implementing a claude4spec brief in a code repository.
+description: Implement features described in claude4spec briefs. Briefs are markdown files that live in this code project on the claude4spec server and point at the specification releases they implement; you reach both through the c4s CLI (c4s list-briefs / get-brief in the code project, c4s release-diff in the specification, with --server and --project baked in). If you discover drift between the brief and reality (missing details, incorrect assumptions, edge cases not covered), file a patch via c4s create-patch against the specification release you read, as feedback for the specification author. Use when implementing a claude4spec brief in a code repository.
 ---
 `;
 
 export function briefImplementerBody(ctx: ExternalSkillContext): string {
-  // 2.1.0: `--server <publicUrl> --project <id>` in every command.
+  // Specification commands: `--server <publicUrl> --project <id>`.
   const identity = skillIdentity(ctx);
+  // Brief commands: `--server <publicUrl> --project <codebase>` (2.1.121).
+  const codebase = codebaseIdentity(ctx);
   return `# c4s-brief-implementer
 
-This skill describes how to implement a release brief in **your code repository** (not the spec repo). A brief is a self-contained markdown file that captures everything you need to ship the change: entity snapshots, section diffs, narrative, acceptance criteria. Briefs live in the **spec** repository, a different repo from the one you are working in — you never touch it directly; the \`c4s\` CLI reaches everything for you.
+This skill describes how to implement a brief in **your code repository** (not the spec repo). A brief is a markdown file that captures the change you need to ship: the narrative of what changes, acceptance criteria, and the specification releases it implements. Briefs live in this code project on the claude4spec server (project \`${ctx.codebase}\`); the specification is a separate project (\`${ctx.id}\`). You never touch either project's files directly — the \`c4s\` CLI reaches everything for you.
 
-**Reaching the briefs.** This skill is **CLI-only**: it reaches the briefs and writes patches solely through the \`c4s\` CLI, with the spec project's identity baked into this skill (\`${identity}\`) — \`c4s list-briefs\` / \`c4s get-brief\` / \`c4s create-patch\` work from any directory, and each of them delegates to the server (see below). If \`c4s\` is not installed, **stop** and ask the user to install it — do not read or write the spec repo's files by hand. There is no fallback **even when a \`c4s\` command fails**: a failed command ends the work and asks the user to intervene; it is never a reason to go read the specification's files instead. ${WORKSPACE_NOT_REGISTERED_STOP}
+**Reaching the briefs and the specification.** This skill is **CLI-only**: it reaches the briefs, reads the specification and writes patches solely through the \`c4s\` CLI, with the server address and both project ids baked into this skill — \`${codebase}\` for brief commands (\`c4s list-briefs\` / \`c4s get-brief\` / \`c4s mark-brief-implemented\` / \`c4s agent --ct brief\`) and \`${identity}\` for specification commands (\`c4s release-diff\` / \`c4s ask\` / \`c4s create-patch\`). These commands work from any directory, and each of them delegates to the server (see below). If \`c4s\` is not installed, **stop** and ask the user to install it — do not read or write the projects' files by hand. There is no fallback **even when a \`c4s\` command fails**: a failed command ends the work and asks the user to intervene; it is never a reason to go read the specification's files instead. ${WORKSPACE_NOT_REGISTERED_STOP}
 
 ${SERVER_REQUIRED_BLOCK}
 
 ${staleAddressBlock(ctx)}
 
-**The brief is self-contained.** You do not need to read the main specification or query the entity database — everything is in the brief body. If the brief references something you cannot find in its body, treat that as drift and file a patch (step 4 below).
+**The brief points at the specification.** The brief names the specification releases it implements. Read the specification **as of those releases** — \`c4s release-diff --from … --to …\` and the specification read commands in project \`${ctx.id}\` — never as its current state, which may already be ahead of the brief. If something the brief relies on cannot be found in it or in those releases, treat that as a deviation and file a patch (step 4 below).
 
 ## Workflow
 
@@ -29,44 +56,49 @@ ${staleAddressBlock(ctx)}
 List the briefs through \`c4s\` (paginated — briefs accumulate over time, so filter and page rather than dumping everything):
 
 \`\`\`sh
-c4s list-briefs --status pending --limit 10 ${identity}
+c4s list-briefs --status pending --limit 10 ${codebase}
 \`\`\`
 
 \`--status pending\` hides briefs already marked \`implemented: true\`; drop it to see all. Use \`--offset\` to page. Output lists each brief's \`path\` (which you pass to \`get-brief\`) and whether it is already implemented.
 
 **Which brief do I implement?** If the user named a brief, use it. If not — and \`list-briefs\` returns more than one pending brief — **ask the user which one**; do NOT guess. Picking the wrong brief wastes an implementation pass. Only proceed automatically when there is exactly one obvious candidate (a single pending brief, or the user pointed at one).
 
-### 2. Read the brief as self-contained input
+### 2. Read the brief and its releases
 
 Read the full brief by the \`path\` printed by \`list-briefs\`:
 
 \`\`\`sh
-c4s get-brief <brief-path> ${identity}
+c4s get-brief <brief-path> ${codebase}
 \`\`\`
 
-The body contains everything you need — entity snapshots, section diffs, the narrative of what changes, and acceptance criteria. Read it and implement it; you do not need to understand how the brief was produced. **Do not read the main specification.**
+The body describes what changes — the narrative, acceptance criteria — and names the specification releases it implements. Read those releases in the specification project, lightweight first, then in windows:
 
-**A workflow brief is the exception.** When the brief's heading reads \`# Workflow brief:\` or \`# Initial workflow brief:\`, it is not a one-pass narrative but a **plan of work units**: each with a goal, a reading recipe of \`c4s release-diff\` commands pinned to the brief's window, and its dependencies, ordered in waves. Implement it with the **\`c4s-workflow-implementer\`** skill, not with the steps below. If that skill is not installed in this repo, **stop and tell the user** that this brief needs it — do not implement a plan brief as a narrative, and do not read the specification to fill the gap.
+\`\`\`sh
+c4s release-diff --from <from-release> --to <to-release> --summary-only ${identity}
+c4s release-diff --from <from-release> --to <to-release> --paths <page> ${identity}
+\`\`\`
+
+When the output is cut, it carries \`truncated\` and a \`truncationHint\` — a ready command for the next window. Remember the release you were reading: a patch is pinned to it (step 4). Read the specification as of those releases, never its current state.
 
 If the brief is unclear — a missing detail, an ambiguous wording, a decision you'd otherwise have to guess — you have two paths.
 
-**Ask the spec (the normal path).** Ask the specification agent in the same terminal and continue once you have an answer. Two distinct commands, by what context you need.
+**Ask (the normal path).** Ask an agent in the same terminal and continue once you have an answer. Two distinct commands, by what context you need.
 
-Preferred — context of THIS brief plus its release diff (the agent sees only the change window of the brief you are implementing):
+Preferred — a \`brief\` thread in the code project, with THIS brief as its context:
 
 \`\`\`bash
-c4s agent "Brief nie precyzuje X — czy chodzi o A czy B?" --ct brief --brief <brief-path> ${identity}
+c4s agent "Brief nie precyzuje X — czy chodzi o A czy B?" --ct brief --brief <brief-path> ${codebase}
 \`\`\`
 
-Alternative — read-only peer-consult of the CURRENT spec state (may be ahead of the brief you are implementing); no brief context, no \`--ct\`/\`--brief\`:
+Alternative — read-only peer-consult of the CURRENT specification state (may be ahead of the releases of the brief you are implementing); no brief context, no \`--ct\`/\`--brief\`:
 
 \`\`\`bash
 c4s ask "Jak dziala Y w aktualnej specce?" ${identity}
 \`\`\`
 
-Continue the brief thread with \`c4s agent "..." --thread <threadId> ${identity}\` (the \`threadId\` is printed with the answer).
+Continue the brief thread with \`c4s agent "..." --thread <threadId> ${codebase}\` (the \`threadId\` is printed with the answer).
 
-**Asynchronous.** If the agent cannot answer — an \`AGENT_UNAVAILABLE\`, or a question the spec genuinely does not settle — proceed with your best judgement and file a patch afterwards (step 4) so the spec-author can fold the clarification into the next brief. This is not the fallback for a server that is down: with no server you never read the brief in the first place, so there is nothing to proceed with. Stop and ask for the server instead.
+**Asynchronous.** If the agent cannot answer — an \`AGENT_UNAVAILABLE\`, or a question the spec genuinely does not settle — proceed with your best judgement and file a patch afterwards (step 4) so the spec-author can fold the clarification into the specification. This is not the fallback for a server that is down: with no server you never read the brief in the first place, so there is nothing to proceed with. Stop and ask for the server instead.
 
 ### 3. Implement
 
@@ -76,29 +108,29 @@ Standard code flow in your target repository: read existing code, plan, edit, te
 
 ### 4. Feedback loop (patches)
 
-When you discover that the brief diverges from reality — a missing detail, an incorrect assumption, an edge case not covered, or anything else the spec-author should know — file a patch. Use \`c4s create-patch\`, which records the patch on the spec side for you:
+When you discover that the brief or the specification releases it implements diverge from reality — a missing detail, an incorrect assumption, an edge case not covered, or anything else the spec-author should know — file a patch. Use \`c4s create-patch\`, which records the patch in the specification project for you, pinned to the specification release you were reading when you found the deviation:
 
 \`\`\`sh
 printf '%s\\n' "$PATCH_BODY" | c4s create-patch \\
-  --release <release-name> --desc "<short-desc>" --kind drift \\
+  --release <release-you-read> --desc "<short-desc>" --kind drift \\
   ${identity}
 \`\`\`
 
-The body (from stdin, or \`--body-file <f>\`) goes below an auto-generated \`# Patch — <short-desc>\` heading. Structure the body as two sections: a \`## What I found\` section (the drift / missing detail / incorrect assumption) and a \`## Suggestion\` section (what the spec-author should consider in a follow-up brief or entity edits). \`c4s create-patch\` records all the metadata for you (the release of the specification it is filed against — \`--release\`, the release you implemented against, e.g. the brief's \`toRelease\` —, the kind from \`--kind\`, defaulting to \`drift\`) — you only write the markdown body.
+The body (from stdin, or \`--body-file <f>\`) goes below an auto-generated \`# Patch — <short-desc>\` heading. Structure the body as two sections: a \`## What I found\` section (the drift / missing detail / incorrect assumption) and a \`## Suggestion\` section (what the spec-author should consider in the specification). \`c4s create-patch\` records all the metadata for you (the release it is pinned to, the kind from \`--kind\`, defaulting to \`drift\`) — you only write the markdown body. A \`RELEASE_NOT_FOUND\` error means the release name is wrong — check it against the brief; do not guess another one.
 
 \`--kind\` values:
 
-- \`drift\` — the brief described behavior X, but the codebase already does Y.
-- \`missing\` — the brief is silent on a detail you had to decide yourself.
-- \`incorrect\` — the brief is factually wrong about existing code.
-- \`clarification\` — the brief is ambiguous; you guessed but it should be made explicit for next time.
+- \`drift\` — the specification described behavior X, but the codebase already does Y.
+- \`missing\` — the brief and the specification are silent on a detail you had to decide yourself.
+- \`incorrect\` — the specification is factually wrong about existing code.
+- \`clarification\` — the specification is ambiguous; you guessed but it should be made explicit for next time.
 
 ### 5. Mark brief as implemented
 
 When the implementation is genuinely finished — code committed, tests green, merged to main / accepted by the user — mark the brief as implemented (\`implemented: true\`):
 
 \`\`\`sh
-c4s mark-brief-implemented <brief-path> ${identity}
+c4s mark-brief-implemented <brief-path> ${codebase}
 \`\`\`
 
 Like every other command in this skill, this one goes through the server — see "Server required" above. There is no by-hand file edit: this skill is CLI-only.
@@ -107,7 +139,7 @@ Like every other command in this skill, this one goes through the server — see
 
 ### 6. Hand-off
 
-The spec-author picks up your patches on the spec side and folds each deviation back into the specification. That lifecycle lives entirely in the spec repo; you only write the raw markdown patch body via \`c4s create-patch\`.
+The spec-author sees your patches in the specification project, grouped under the release you pinned them to, and folds each deviation back into the specification. That lifecycle lives entirely on the specification side; you only write the raw markdown patch body via \`c4s create-patch\`.
 
 ## Notes
 

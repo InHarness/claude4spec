@@ -1872,9 +1872,10 @@ async function buildInner(
   };
   // 2.1.99 (M22 `r1fh1q44`, `8tvwx2ry`): M22 requires no capability any more —
   // the set is rendered for the SOURCE project, read per request: in a project
-  // with `code-root` the first assigned specification whose M64 status is not
-  // `not-in-workspace` and whose type has `briefs` (2.1.121: M64's `no-briefs`
-  // is gone), otherwise the project itself when it has `pages`.
+  // with `code-root` the first assigned specification whose M64 status is
+  // neither `not-in-workspace` nor `no-releases` (2.1.121), otherwise the
+  // project itself when it has `pages`. 2.1.121 (`s5l2ulpz`): with `briefs` of
+  // this project the set has the implementers and the context `codebase`.
   if (mounted('M22')) {
     router.use(
       '/external-skills',
@@ -1891,6 +1892,7 @@ async function buildInner(
           capabilities,
           states: () => deps.projectStates?.states() ?? new Map(),
           readyName: (id) => deps.projectStates?.readyName(id) ?? null,
+          readyReleaseCount: (id) => deps.projectStates?.readyReleaseCount?.(id) ?? null,
         }),
         // 2.1.99 (M22 `ix972143`): the local save writes through the M52 facade.
         skillsRoot: skillsRootFacade,

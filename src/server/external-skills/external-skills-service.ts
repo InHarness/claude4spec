@@ -32,23 +32,48 @@ export type { ExternalSkillContext, ExternalSkillSummary, FileSet, SkillSlug } f
  * id and the workspace's effective `publicUrl` (never a directory, never a
  * request header). `publicUrl` overrides it when the address is already known
  * (`c4s install-skills --server <url>`).
+ *
+ * 2.1.121 (M22 `s5l2ulpz`): `codebase` is the id of the CURRENT project when it
+ * has `briefs` — the project the brief commands address. The server passes it;
+ * `c4s install-skills` never does (its set has no implementers).
  */
-/** The capability set of a Specification (`spec`) — the full skill set and texts. */
-export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(['pages', 'entities', 'briefs', 'multi-root']);
+/**
+ * The capability set of a Specification (`spec`) — the full texts. 2.1.121:
+ * without `briefs`, which moved to the `codebase` type (M21).
+ */
+export const SPEC_CAPABILITIES: ReadonlySet<string> = projectCapabilitySet(['pages', 'entities', 'multi-root']);
+
+/** 2.1.121 (M22 `8tvwx2ry`): the capability of the CURRENT project that brings the implementers and `codebase`. */
+export const BRIEFS_CAPABILITY_NAME = 'briefs';
 
 export function buildExternalSkillContext(
   project: Pick<ProjectRecord, 'id'>,
   workspace: WorkspaceNetwork & { name: string },
   publicUrl?: string,
-  /** 2.1.77 (M22 `m22dserv`): the project's capability set; absent = a Specification's. */
+  /** 2.1.77 (M22 `m22dserv`): the source project's capability set; absent = a Specification's. */
   capabilities: ReadonlySet<string> = SPEC_CAPABILITIES,
+  /** 2.1.121 (M22 `s5l2ulpz`): the current project's id when it has `briefs`; absent = no `codebase`. */
+  codebase?: string,
 ): ExternalSkillContext {
-  return {
+  const ctx: ExternalSkillContext = {
     id: project.id,
     workspace: workspace.name,
     publicUrl: (publicUrl ?? effectivePublicUrl(workspace)).replace(/\/+$/, ''),
     capabilities,
   };
+  if (codebase !== undefined) ctx.codebase = codebase;
+  return ctx;
+}
+
+/**
+ * 2.1.121 (M22 `s5l2ulpz`): the `codebase` field for a current project — its id
+ * when it has `briefs`, otherwise `undefined` (the field is absent).
+ */
+export function codebaseOf(
+  currentProjectId: string,
+  currentCapabilities: { has(name: string): boolean } | undefined,
+): string | undefined {
+  return currentCapabilities?.has(BRIEFS_CAPABILITY_NAME) ? currentProjectId : undefined;
 }
 
 /**
@@ -78,7 +103,10 @@ export function renderRefactorSkill(ctx: ExternalSkillContext): string {
 
 /**
  * 2.1.99 (M22 `xu6wkpw8`, `pky5t1o1`): the fourth renderer — `c4s-workflow-implementer`.
- * In the set with `briefs` of the source project (`8tvwx2ry`).
+ * 2.1.121: in the set with `briefs` of the current project (`8tvwx2ry`), i.e.
+ * only for a context with `codebase` — its brief commands carry
+ * `--project <codebase>`, its specification commands `--project <id>`; it
+ * takes every brief and implements it in waves.
  */
 export function renderWorkflowImplementerSkill(ctx: ExternalSkillContext): string {
   return WORKFLOW_IMPLEMENTER_FRONTMATTER + '\n' + workflowImplementerBody(ctx);
@@ -90,8 +118,11 @@ interface SkillMeta {
   name: string;
   description: string;
   render: (ctx: ExternalSkillContext) => string;
-  /** 2.1.77 (M22 `8tvwx2ry`): capabilities the project must have for the skill to exist. */
-  requires: readonly string[];
+  /**
+   * 2.1.121 (M22 `8tvwx2ry`): the skill exists only with `briefs` of the CURRENT
+   * project — in the render, only when the context has `codebase`.
+   */
+  requiresBriefs: boolean;
 }
 
 // 0.1.104 M22 — short, UI-facing descriptions (distinct from each SKILL.md's
@@ -104,7 +135,7 @@ const SKILL_META: SkillMeta[] = [
     name: 'c4s-spec-reader',
     description: 'Read spec entities (XML tags, c4s CLI/MCP) from a foreign code repo.',
     render: renderSpecReaderSkill,
-    requires: [],
+    requiresBriefs: false,
   },
   {
     slug: 'brief-implementer',
@@ -112,7 +143,7 @@ const SKILL_META: SkillMeta[] = [
     name: 'c4s-brief-implementer',
     description: 'Implement M21 briefs in a code repo with a patches feedback loop.',
     render: renderBriefImplementerSkill,
-    requires: ['briefs'],
+    requiresBriefs: true,
   },
   {
     slug: 'refactor',
@@ -120,17 +151,17 @@ const SKILL_META: SkillMeta[] = [
     name: 'c4s-refactor',
     description: 'Drift-router spec↔code for a given topic (hard dependency on c4s + running server).',
     render: renderRefactorSkill,
-    requires: [],
+    requiresBriefs: false,
   },
   // 2.1.99 (M22 `8tvwx2ry`): the fourth skill — like `brief-implementer`, only
-  // with `briefs` of the source project.
+  // with `briefs` (2.1.121: of the current project).
   {
     slug: 'workflow-implementer',
     dirName: 'c4s-workflow-implementer',
     name: 'c4s-workflow-implementer',
-    description: 'Implement workflow briefs in a code repo; any other brief goes to c4s-brief-implementer.',
+    description: 'Implement any brief in a code repo in waves with roles, like the brief-implementation run.',
     render: renderWorkflowImplementerSkill,
-    requires: ['briefs'],
+    requiresBriefs: true,
   },
 ];
 
@@ -140,16 +171,25 @@ export function isSkillSlug(x: string): x is SkillSlug {
   return (ALL_SKILL_SLUGS as string[]).includes(x);
 }
 
-const availableMeta = (capabilities: ReadonlySet<string>) =>
-  SKILL_META.filter((m) => m.requires.every((c) => capabilities.has(c)));
+const availableMeta = (withBriefs: boolean) => SKILL_META.filter((m) => withBriefs || !m.requiresBriefs);
 
 /**
  * 2.1.77 (M22 `8tvwx2ry`): the skill slugs of a project with these capabilities —
- * 2.1.99: four with `briefs`, two (`spec-reader`, `refactor`) without. A slug outside
- * this list is, for a selection (`--skills`, `?skills=`), an unknown slug.
+ * 2.1.99: four with `briefs`, two (`spec-reader`, `refactor`) without. 2.1.121:
+ * the capabilities are the CURRENT project's (`briefs` lives in the codebase
+ * project), not the source project's. A slug outside this list is, for a
+ * selection (`--skills`, `?skills=`), an unknown slug.
  */
-export function skillSlugsFor(capabilities: ReadonlySet<string>): SkillSlug[] {
-  return availableMeta(capabilities).map((m) => m.slug);
+export function skillSlugsFor(currentCapabilities: { has(name: string): boolean }): SkillSlug[] {
+  return availableMeta(currentCapabilities.has(BRIEFS_CAPABILITY_NAME)).map((m) => m.slug);
+}
+
+/**
+ * 2.1.121 (M22 `s5l2ulpz`, `8tvwx2ry`): the skill slugs a context renders —
+ * four when it has `codebase`, two without.
+ */
+export function skillSlugsOfContext(ctx: ExternalSkillContext): SkillSlug[] {
+  return availableMeta(ctx.codebase !== undefined).map((m) => m.slug);
 }
 
 /**
@@ -162,9 +202,16 @@ export function skillPackageDir(slug: SkillSlug): string {
   return meta.dirName;
 }
 
-/** Metadata for `GET /api/external-skills` — no SKILL.md content; the project's skills only. */
-export function externalSkillsMetadata(capabilities: ReadonlySet<string>): ExternalSkillSummary[] {
-  return availableMeta(capabilities).map(({ slug, name, description }) => ({ slug, name, description }));
+/**
+ * Metadata for `GET /api/external-skills` — no SKILL.md content; the project's
+ * skills only (2.1.121: by `briefs` of the CURRENT project).
+ */
+export function externalSkillsMetadata(currentCapabilities: { has(name: string): boolean }): ExternalSkillSummary[] {
+  return availableMeta(currentCapabilities.has(BRIEFS_CAPABILITY_NAME)).map(({ slug, name, description }) => ({
+    slug,
+    name,
+    description,
+  }));
 }
 
 /**
@@ -179,8 +226,9 @@ export function externalSkillsMetadata(capabilities: ReadonlySet<string>): Exter
 export function buildExternalSkillsBundle(ctx: ExternalSkillContext, selection?: SkillSlug[]): FileSet {
   const wanted = selection && selection.length > 0 ? new Set(selection) : new Set(ALL_SKILL_SLUGS);
   const files: FileSet = new Map();
-  // 2.1.77 (M22 `8tvwx2ry`): a skill the project's capabilities exclude is never rendered.
-  for (const meta of availableMeta(ctx.capabilities)) {
+  // 2.1.121 (M22 `8tvwx2ry`, `s5l2ulpz`): the implementers are rendered only when
+  // the context has `codebase` — the project their brief commands address.
+  for (const meta of availableMeta(ctx.codebase !== undefined)) {
     if (!wanted.has(meta.slug)) continue;
     files.set(`${meta.dirName}/SKILL.md`, meta.render(ctx));
   }

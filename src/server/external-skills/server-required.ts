@@ -68,14 +68,35 @@ export function skillIdentity(ctx: ExternalSkillContext): string {
 }
 
 /**
+ * 2.1.121 (M22 `k2neuedv`, `s5l2ulpz`): the second form of the identity string —
+ * the codebase project's, `--server '<publicUrl>' --project '<codebase>'`,
+ * appended to every brief command (`list-briefs`, `get-brief`,
+ * `mark-brief-implemented`, `create-brief`, `agent --ct brief`). Only skills
+ * whose context has `codebase` carry it; asking for it without one is a bug of
+ * the renderer, not a text to emit.
+ */
+export function codebaseIdentity(ctx: ExternalSkillContext): string {
+  if (ctx.codebase === undefined) {
+    throw new Error('codebaseIdentity: the context has no `codebase` — brief commands are rendered only with `briefs` of the current project');
+  }
+  return `--server '${ctx.publicUrl}' --project '${ctx.codebase}'`;
+}
+
+/**
  * 2.1.0 (M22; 2.1.14 `m22dserv`, page section `h4vfz91m`) — identical hint in every skill of the set: PROJECT_NOT_IN_WORKSPACE
  * means the baked-in address is stale (the server at `publicUrl` does not serve
  * project `id`); the only repair is regenerating the skill. 2.1.99 (`k2neuedv`):
  * shared by all four renderers, and it sends the user to the External Skills
- * settings card — the old External Integrations card is gone.
+ * settings card — the old External Integrations card is gone. 2.1.121
+ * (`k2neuedv`): with `codebase` in the context the block names both projects —
+ * the address is stale when the server does not serve either of them.
  */
 export function staleAddressBlock(ctx: ExternalSkillContext): string {
+  const projects =
+    ctx.codebase === undefined
+      ? `the project \`${ctx.id}\``
+      : `the project \`${ctx.codebase}\` or the project \`${ctx.id}\``;
   return `## Stale address — \`PROJECT_NOT_IN_WORKSPACE\`
 
-\`PROJECT_NOT_IN_WORKSPACE\` means the server at \`${ctx.publicUrl}\` does not serve the project \`${ctx.id}\` — the address baked into this skill is stale. **Stop and ask the user to regenerate this skill** (Settings → External Skills, or \`c4s install-skills\`). Do not guess another \`--project\` or \`--server\` value.`;
+\`PROJECT_NOT_IN_WORKSPACE\` means the server at \`${ctx.publicUrl}\` does not serve ${projects} — the address baked into this skill is stale. **Stop and ask the user to regenerate this skill** (Settings → External Skills, or \`c4s install-skills\`). Do not guess another \`--project\` or \`--server\` value.`;
 }

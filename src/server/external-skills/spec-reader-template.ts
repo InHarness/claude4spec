@@ -23,8 +23,9 @@ description: Read claude4spec specification entities (endpoints, DTOs, tables, A
  * never reaches the text). Sections in page order: preamble (`coz7bila`),
  * Server required (`sws0pnrn`) and Stale address (`h4vfz91m`) — the shared
  * blocks of `m22dserv` — then Resolving a tag (`t8xj5140`), Expanding a whole
- * page (`foj9tbk4`), Navigating (`dw3xlkgn`), Discovery (`wy9a0mdr`), Asking
- * the spec agent (`a28ukbcn`) and Errors (`zvd7wn4t`).
+ * page (`foj9tbk4`), Navigating (`dw3xlkgn`), Discovery (`wy9a0mdr`), 2.1.121:
+ * Reading a release delta (`cmn5o5jb`) and Reporting a deviation (`8y6vz1o7`),
+ * then Asking the spec agent (`a28ukbcn`) and Errors (`zvd7wn4t`).
  *
  * ASSUMPTION:m22-dev-0001 — one line departs from the page: the
  * `c4s resolve --format json` comment names the shape the command really
@@ -151,6 +152,7 @@ transport over it. The mapping, when you need to read the operation's contract:
 | \`c4s search-pages\` / \`c4s search-entities\` | \`search_pages\` / \`search_entities\` |
 | \`c4s check-consistency\` / \`c4s resolve-identity\` | \`check_consistency\` / \`resolve_identity\` |
 | \`c4s find-references\` | \`find_references\` |
+| \`c4s release-list\` / \`c4s release-diff\` | \`release_list\` / \`release_diff\` (see "Reading a release delta" below) |
 
 All output is JSON (pretty) by default. Use \`--compact\` for pipelines and
 \`--format text\` for terminal-friendly output. Errors go to stderr as JSON with
@@ -160,6 +162,8 @@ an exit code > 0, and an error is navigable rather than merely a refusal: a
 before guessing again.
 
 None of these commands mutates the project: they render read operations of the specification, and \`c4s\` opens no database of its own.
+
+${releaseDeltaSections(identity)}
 
 ## Asking the spec agent
 
@@ -285,6 +289,7 @@ transport over it. The mapping, when you need to read the operation's contract:
 | \`c4s get-page-outline\` / \`c4s get-sections\` | \`get_page_outline\` / \`get_sections\` |
 | \`c4s search-pages\` | \`search_pages\` |
 | \`c4s check-consistency\` | \`check_consistency\` |
+| \`c4s release-list\` / \`c4s release-diff\` | \`release_list\` / \`release_diff\` (see "Reading a release delta" below) |
 
 All output is JSON (pretty) by default. Use \`--compact\` for pipelines and
 \`--format text\` for terminal-friendly output. Errors go to stderr as JSON with
@@ -294,6 +299,8 @@ an exit code > 0, and an error is navigable rather than merely a refusal: a
 before guessing again.
 
 None of these commands mutates the project: they render read operations of the specification, and \`c4s\` opens no database of its own.
+
+${releaseDeltaSections(identity)}
 
 ## Asking the spec agent
 
@@ -323,4 +330,40 @@ home directory that is not registered on this machine. Do not start the server
 yourself: tell the user to run \`claude4spec\` in the workspace home directory (the directory
 holding \`.claude4spec/workspace.json\`), then retry.
 `;
+}
+
+/**
+ * 2.1.121 (M22 `m22dread`; page sections `cmn5o5jb` "Reading a release delta"
+ * and `8y6vz1o7` "Reporting a deviation"): the release delta and the one write
+ * of the skill — a patch pinned to the release the agent read
+ * (`c4s create-patch --release`, never `--brief`). Rendered in both bodies, with
+ * and without `entities`: neither section depends on entities. Every command
+ * carries the specification's identity (`--project <id>`).
+ */
+function releaseDeltaSections(identity: string): string {
+  return `## Reading a release delta
+
+The specification is published in named releases. When your work is pinned to releases — a brief names them, or you are catching up on what changed — read the change between two releases instead of the whole current state:
+
+\`\`\`sh
+c4s release-list ${identity}                                                 # releases, newest first
+c4s release-diff --from <a> --to <b> --summary-only ${identity}              # the map of the delta, no bodies
+c4s release-diff --from <a> --to <b> --paths <page> --section-limit 20 ${identity}   # one window of section changes
+\`\`\`
+
+\`--from\` takes a release name or \`initial\`; \`--to\` takes a release name or \`current\` (the unreleased working state — ask for it only when you deliberately want what is not released yet). Start with \`--summary-only\`, then narrow with \`--paths\`, \`--roots\`, \`--entity-types\` or \`--slugs\` and page through sections with \`--section-offset\` / \`--section-limit\`. A cut answer carries \`truncated\` and a \`truncationHint\` — a ready-to-run command for the next window; run it rather than guessing flags. Remember which release you read: a deviation is reported against it.
+
+## Reporting a deviation
+
+If what you read in a release disagrees with reality — the code already does something else, a detail is missing, a statement is wrong or ambiguous — report it to the spec author as a patch pinned to the release you read:
+
+\`\`\`sh
+printf '%s\\n' "$PATCH_BODY" | c4s create-patch \\
+  --release <release-you-read> --desc "<short-desc>" --kind drift \\
+  ${identity}
+\`\`\`
+
+The body (stdin, or \`--body-file <f>\`) goes below an auto-generated \`# Patch — <short-desc>\` heading. Structure it as two sections: \`## What I found\` (the drift / missing detail / incorrect assumption) and \`## Suggestion\` (what the spec author should consider). \`--kind\` is \`drift\` (default), \`missing\`, \`incorrect\` or \`clarification\`. \`RELEASE_NOT_FOUND\` means the release name is wrong — check it with \`c4s release-list\`; do not guess another one.
+
+This is the only write this skill makes, and it goes through the server. **Never write the specification's files** — not pages, not entities, not patch files by hand.`;
 }

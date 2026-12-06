@@ -1,15 +1,22 @@
 import type { ExternalSkillContext } from './types.js';
-import { SERVER_REQUIRED_BLOCK, skillIdentity, staleAddressBlock, WORKSPACE_NOT_REGISTERED_STOP } from './server-required.js';
+import {
+  codebaseIdentity,
+  SERVER_REQUIRED_BLOCK,
+  skillIdentity,
+  staleAddressBlock,
+  WORKSPACE_NOT_REGISTERED_STOP,
+} from './server-required.js';
 
 export const REFACTOR_FRONTMATTER = `---
 name: c4s-refactor
-description: Detect drift between the claude4spec specification and the code for a given topic, then route the fix — to the spec (a read-only plan via \`c4s ask\`) or to the code (a brief against the current state via \`c4s create-brief\`). Use when reconciling spec with implementation ("check spec vs code for X", "reconcile topic Y"). Optional argument — the topic/scope (module, entity, slug, tag).
+description: Detect drift between the claude4spec specification and the code for a given topic, then route the fix — to the spec (a read-only plan via \`c4s ask\`) or to the code (a brief in the code project via \`c4s create-brief\`). Use when reconciling spec with implementation ("check spec vs code for X", "reconcile topic Y"). Optional argument — the topic/scope (module, entity, slug, tag).
 ---
 `;
 
 /**
  * 2.1.77 (M22 `8tvwx2ry`): the frontmatter of a project without `briefs` — no
- * Path 2, so no `c4s create-brief` in the description either.
+ * Path 2, so no `c4s create-brief` in the description either. 2.1.121: chosen
+ * by the absence of `codebase` in the context.
  */
 export const REFACTOR_FRONTMATTER_NO_BRIEFS = `---
 name: c4s-refactor
@@ -18,16 +25,21 @@ description: Detect drift between the claude4spec specification and the code for
 `;
 
 export function refactorFrontmatter(ctx: ExternalSkillContext): string {
-  return ctx.capabilities.has('briefs') ? REFACTOR_FRONTMATTER : REFACTOR_FRONTMATTER_NO_BRIEFS;
+  return ctx.codebase !== undefined ? REFACTOR_FRONTMATTER : REFACTOR_FRONTMATTER_NO_BRIEFS;
 }
 
 /**
- * 2.1.77 (M22 `8tvwx2ry`) — the text follows two capabilities:
- *  - `briefs`: Path 2 (code-fix → `c4s create-brief`, `briefPath` for
- *    `c4s-brief-implementer`). Without it `code-fix` and the code side of `both`
- *    go to Report + STOP as a description for a human (what the spec says, what
- *    the code does, what to change) — nothing saved, no `briefPath`. Path 1 and
- *    the `none` bucket unchanged.
+ * 2.1.77 (M22 `8tvwx2ry`) — the text follows two conditions:
+ *  - `codebase` in the context (2.1.121: `briefs` of the CURRENT project, no
+ *    longer of the source): Path 2 (code-fix → `c4s create-brief --body-file`
+ *    with `--project <codebase>`, a brief with no specification origin, the
+ *    `briefPath` for `c4s-brief-implementer`). Without it `code-fix` goes to
+ *    Report + STOP as a description for a human (what the spec says, what the
+ *    code does, what to change) — nothing saved, no `briefPath`.
+ *    2.1.121 (`2a8tgd5w`, `z2pc6w74`): in both variants `both` runs Path 1
+ *    only — the code brief comes later, generated from the release that
+ *    carries the spec change — and the report says so. Path 1 and the `none`
+ *    bucket unchanged.
  *    ASSUMPTION:refactor-names-brief-implementer (dev-0006) — the text names
  *    `c4s-brief-implementer` as the brief's consumer, as M22 at 2.1.103 says,
  *    also in a copy saved into a `code-write` project, where the local save
@@ -40,9 +52,12 @@ export function refactorFrontmatter(ctx: ExternalSkillContext): string {
  * With both (a Specification) the text is the full one, unchanged.
  */
 export function refactorBody(ctx: ExternalSkillContext): string {
-  // 2.1.0: `--server <publicUrl> --project <id>` in every command.
+  // 2.1.0: `--server <publicUrl> --project <id>` in every specification command.
   const identity = skillIdentity(ctx);
-  const briefs = ctx.capabilities.has('briefs');
+  // 2.1.121 (M22 `s5l2ulpz`): Path 2 follows `codebase`, and `create-brief`
+  // carries `--server <publicUrl> --project <codebase>`.
+  const briefs = ctx.codebase !== undefined;
+  const codebase = briefs ? codebaseIdentity(ctx) : '';
   const entities = ctx.capabilities.has('entities');
   return `# c4s-refactor
 
@@ -55,13 +70,19 @@ and hands off:
    (\`c4s ask\`),
 ${
     briefs
-      ? `2. drift that needs a **code** change → describe it in a **brief against the
-   current state** (\`c4s create-brief\`).
+      ? `2. drift that needs a **code** change → describe it in a **brief in this code
+   project** (\`c4s create-brief\`).
+
+Drift on **both** sides goes to the spec plan only: the code brief comes later,
+from the release that carries the spec change.
 
 Execution is downstream: a human continues the spec plan thread, and the
 \`c4s-brief-implementer\` skill implements the brief.`
       : `2. drift that needs a **code** change → describe it in the **report** for a
    human: what the specification says, what the code does, what to change.
+
+Drift on **both** sides goes to the spec plan only: the code side waits for the
+release that carries the spec change.
 
 Execution is downstream: a human continues the spec plan thread and makes the
 code change the report describes.`
@@ -69,9 +90,17 @@ code change the report describes.`
 
 **CLI only — never call \`curl\` or the HTTP API directly.**
 
-This skill is bound to one specification project — every \`c4s\` command below
+${
+    briefs
+      ? `This skill is bound to one specification project and one code project — every
+\`c4s\` command below carries an identity: the specification's
+(\`${identity}\`) for reading the spec and \`c4s ask\`, this code project's
+(\`${codebase}\`) for \`c4s create-brief\` — so it works from any cwd. Do NOT
+\`cd\` into the spec repo; the identity is baked in, not derived from cwd.`
+      : `This skill is bound to one specification project — every \`c4s\` command below
 carries its identity (\`${identity}\`), so it works from any cwd. Do NOT \`cd\`
-into the spec repo; the identity is baked in, not derived from cwd.
+into the spec repo; the identity is baked in, not derived from cwd.`
+  }
 
 ## Input — a topic is required
 
@@ -148,14 +177,15 @@ exactly one bucket:
 ${
     briefs
       ? `- **code-fix** — the spec is the intended contract; the code doesn't meet it →
-  **Path 2**.
-- **both** — run both paths; note the priority (usually reconcile the spec first,
-  then the code).`
+  **Path 2**.`
       : `- **code-fix** — the spec is the intended contract; the code doesn't meet it →
-  **Report + STOP**, described for a human (step 6).
-- **both** — run Path 1 for the spec side and describe the code side in the
-  report; note the priority (usually reconcile the spec first, then the code).`
+  **Report + STOP**, described for a human (step 6).`
   }
+- **both** — spec and code are each partly wrong → run **Path 1 only**, for the
+  spec side. Do not route the code side now: the code brief is generated later
+  from the release that carries the spec change ("Generate brief" in the code
+  project). A brief written before that release would implement a state the
+  spec does not have yet.
 - **none** — report "in sync" and **STOP**.
 
 ### 5. Path 1 — spec-fix → read-only plan (\`c4s ask\`)
@@ -176,9 +206,10 @@ ${
     briefs
       ? `### 6. Path 2 — code → brief (\`c4s create-brief\`)
 
-Route a code fix into a **brief against the current state** that the
+Route a code fix into a **brief in this code project** that the
 \`c4s-brief-implementer\` skill implements later. You write the body yourself;
-no agent turn is involved at any point.
+no agent turn is involved at any point. This path is for **code-fix** only — a
+**both** divergence never reaches it.
 
 **Step 1 — write the body to a file.** The implementer starts in a fresh
 terminal with none of your findings, so the body must be **self-contained**.
@@ -193,28 +224,30 @@ Four parts, in this order:
 **Step 2 — save the brief.** One call, no turn:
 
 \`\`\`sh
-c4s create-brief --body-file /tmp/drift-<topic>.md ${identity}
+c4s create-brief --body-file /tmp/drift-<topic>.md ${codebase}
 \`\`\`
 
-It prints \`briefPath\` (and the brief's \`hash\`). Passing no release window is
-what makes this a brief **against the current state**: the window's \`to\` end
-stays open, so there is no second release to diff against.
+It prints \`briefPath\` (and the brief's \`hash\`). This writes the brief in
+**this code project**, where briefs live — a brief with no specification
+origin, the same kind as one written from a conversation. \`--suffix <slug>\`
+disambiguates the filename. Do not pass \`--spec\`, \`--from\`, \`--to\` or
+\`--roots\`: they describe a brief generated from specification releases, and
+this one is not.
 
 Hard rules for this path:
 
 - **\`--body-file\`, never an inline body.** Multi-line markdown full of
   backticks does not survive a shell.
 - **Path 2 calls \`c4s agent\` in no mode** — not create, not attach. A turn in a
-  \`brief\` thread operates on \`release_diff\` alone: it sees neither the current
-  specification nor the code, so it may legitimately refuse to write anything,
+  \`brief\` thread sees neither your code nor what you read in the
+  specification, so it may legitimately refuse to write anything,
   and the caller is handed exit 0 and a brief containing only a heading. Feeding
   it the context you already hold does not improve the result, it only adds a
   point of failure. \`c4s create-patch\` is the precedent for the shape: it, too,
   takes the caller's intent rather than a turn's output.
-- **\`VALIDATION\` from \`c4s create-brief\` is usually the body file:** it was
-  empty, or whitespace only. It also fires when the project has **no releases at
-  all** — a window needs an end, and there is none to resolve — which no rewrite
-  of the body will fix; cut a release first.
+- **\`VALIDATION\` from \`c4s create-brief\` means the body file:** it was
+  empty, or whitespace only — the server refuses to create a brief with no
+  content, so no half-written artifact is left behind.
 
 `
       : ''
@@ -227,6 +260,9 @@ Print and **finish** (no execution):
 - the topic and the drift classification (spec-fix / code-fix / both / none),
 - the created \`threadId\` (Path 1) and/or the \`briefPath\` returned by
   \`c4s create-brief\` (Path 2),
+- for **both**: the \`threadId\` of the plan for the spec side, plus a note that
+  the code brief comes later, generated from the release that carries the spec
+  change,
 - next step: a human continues the spec plan thread;
   \`c4s-brief-implementer\` implements the brief.`
       : `### 6. Report + STOP
@@ -235,7 +271,9 @@ Print and **finish** (no execution, nothing saved):
 
 - the topic and the drift classification (spec-fix / code-fix / both / none),
 - the created \`threadId\` (Path 1),
-- for **code-fix** and the code side of **both** — the drift described for a
+- for **both**: the \`threadId\` of the plan for the spec side, plus a note that
+  the code side waits for the release that carries the spec change,
+- for **code-fix** — the drift described for a
   human: what the specification says (${entities ? 'the quote and the slugs that carry it' : 'the quote, the page and the section anchor'}), what
   the code does (files with line numbers), and what to change, file by file,
 - next step: a human continues the spec plan thread and makes the code change.`
@@ -255,9 +293,16 @@ ${
 
 ## Hard dependency & gotchas
 
-- **The identity is baked in — never \`cd\`.** \`${identity}\` is injected into every
+${
+    briefs
+      ? `- **The identity is baked in — never \`cd\`.** \`${identity}\` is injected into
+  every spec read and \`c4s ask\`, \`${codebase}\` into \`c4s create-brief\` — ids,
+  not filesystem paths; \`cd\`-ing into the spec repo is unnecessary and, if it's
+  reached through a symlink, can even break resolution.`
+      : `- **The identity is baked in — never \`cd\`.** \`${identity}\` is injected into every
   command above; \`cd\`-ing into the spec repo is unnecessary and, if it's reached
-  through a symlink, can even break resolution.
+  through a symlink, can even break resolution.`
+  }
 - **\`c4s ask\` is read-only** — it yields a plan only and never mutates the spec;
   execution is a separate, human-driven step.
 ${
@@ -265,10 +310,12 @@ ${
       ? `- **Path 2 mints the brief itself; it starts no turn.** \`c4s create-brief\`
   writes the body you hand it and nothing else. The older route, which minted
   the file and then asked a brief-scoped turn to fill it, is not an alternative
-  here: such a turn sees only \`release_diff\`, so it can legitimately decline and
-  leave you a heading.`
+  here: such a turn sees neither your repository nor what you read in the spec,
+  so it can legitimately decline and leave you a heading.`
       : '- **A code-side drift is reported, never saved.** This project has no briefs, so\n  the report is the whole hand-off.'
   }
+- **\`both\` routes the spec side only.** Never write a code brief for a \`both\`
+  divergence: it waits for the release that carries the spec change.
 
 ## Notes
 

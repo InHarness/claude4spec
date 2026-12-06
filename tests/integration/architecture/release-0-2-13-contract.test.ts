@@ -508,9 +508,16 @@ describe('no skill claims a command that works without a server', () => {
    */
   const skillTexts = async (): Promise<Array<{ file: string; text: string }>> => {
     // 2.1.77 (M22 `8tvwx2ry`): the texts follow the project's capabilities — the
-    // full set (a Specification) renders every command any skill can claim.
+    // full set renders every command any skill can claim. 2.1.121 (`s5l2ulpz`): the
+    // full set is a Specification's rendered in a codebase project (`codebase` set).
     const { SPEC_CAPABILITIES } = await import('../../../src/server/external-skills/external-skills-service.js');
-    const ctx = { id: 'demo', workspace: 'default', publicUrl: 'http://localhost:4500', capabilities: SPEC_CAPABILITIES };
+    const ctx = {
+      id: 'demo',
+      workspace: 'default',
+      publicUrl: 'http://localhost:4500',
+      capabilities: SPEC_CAPABILITIES,
+      codebase: 'demo-code',
+    };
     const { briefImplementerBody } = await import('../../../src/server/external-skills/brief-implementer-template.js');
     const { refactorBody } = await import('../../../src/server/external-skills/refactor-template.js');
     const { specReaderBody } = await import('../../../src/server/external-skills/spec-reader-template.js');

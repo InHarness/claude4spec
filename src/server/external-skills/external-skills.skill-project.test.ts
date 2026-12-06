@@ -43,13 +43,13 @@ function entityReadCommandsIn(text: string): string[] {
 
 const skillCaps = capabilitiesOfProjectType('skill')!;
 const specCaps = capabilitiesOfProjectType('spec')!;
-const ctxOf = (caps: ReadonlySet<string>) =>
-  buildExternalSkillContext({ id: 'proj-x' }, { name: 'ws', defaultPort: 4500 }, 'https://c4s.example.test', caps);
+const ctxOf = (caps: ReadonlySet<string>, codebase?: string) =>
+  buildExternalSkillContext({ id: 'proj-x' }, { name: 'ws', defaultPort: 4500 }, 'https://c4s.example.test', caps, codebase);
 
 describe('M22 skills rendered for a `skill` project (2.1.77)', () => {
-  it('the `skill` type has neither `briefs` nor `entities`; `spec` has both', () => {
+  it('the `skill` type has neither `briefs` nor `entities`; `spec` has `entities` (2.1.121: `briefs` is the codebase type\'s)', () => {
     expect([skillCaps.has('briefs'), skillCaps.has('entities')]).toEqual([false, false]);
-    expect([specCaps.has('briefs'), specCaps.has('entities')]).toEqual([true, true]);
+    expect([specCaps.has('briefs'), specCaps.has('entities')]).toEqual([false, true]);
     expect(skillSlugsFor(skillCaps)).toEqual(['spec-reader', 'refactor']);
     expect([...buildExternalSkillsBundle(ctxOf(skillCaps)).keys()]).toEqual([
       'c4s-spec-reader/SKILL.md',
@@ -69,8 +69,8 @@ describe('M22 skills rendered for a `skill` project (2.1.77)', () => {
     expect(skillText).toContain('### 5. Path 1');
     expect(skillText).toMatch(/\*\*code-fix\*\*[^\n]*\n\s+\*\*Report \+ STOP\*\*/);
     expect(skillText).toContain('### 6. Report + STOP');
-    // Control: a `spec` project's refactor skill carries Path 2.
-    expect(renderRefactorSkill(ctxOf(specCaps))).toContain('c4s create-brief --body-file');
+    // Control: rendered with `codebase` (a Codebase project's set), the refactor skill carries Path 2.
+    expect(renderRefactorSkill(ctxOf(specCaps, 'code-x'))).toContain('c4s create-brief --body-file');
   });
 
   it('[ac:ac-w-projekcie-typu-skill-wyrenderowany-2] in a `skill` project the rendered `c4s-spec-reader/SKILL.md` contains no entity read command', () => {
@@ -125,13 +125,11 @@ describe('GET /api/external-skills in a `skill` project (2.1.77)', () => {
     // `?skills=` naming it is an unknown slug → 400.
     const bundle = await request(skill.app).get(`${skill.baseUrl}/external-skills/bundle?skills=brief-implementer`);
     expect(bundle.status).toBe(400);
-    // Control: a `spec` project lists all four (2.1.99).
+    // Control: a `spec` project has no `briefs` either (2.1.121) — the same two.
     const control = await request(spec.app).get(`${spec.baseUrl}/external-skills`);
     expect((control.body.skills as Array<{ name: string }>).map((s) => s.name)).toEqual([
       'c4s-spec-reader',
-      'c4s-brief-implementer',
       'c4s-refactor',
-      'c4s-workflow-implementer',
     ]);
   });
 });

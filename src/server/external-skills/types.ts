@@ -29,13 +29,24 @@ export interface ExternalSkillContext {
   publicUrl: string;
   /**
    * 2.1.77 (M22 `m22dserv`, `8tvwx2ry`): the project's capability set.
-   * 2.1.99 (M22 `s5l2ulpz`): all four fields are the SOURCE project's
-   * (`r1fh1q44`), never the requesting project's. Decides the
-   * skill set (`c4s-brief-implementer` only with `briefs`) and the sections of the
-   * texts that depend on briefs (Path 2 of `c4s-refactor`) or on entities (the
-   * entity reads of `c4s-spec-reader` and `c4s-refactor`). Never reaches the text.
+   * 2.1.99 (M22 `s5l2ulpz`): the four fields above are the SOURCE project's
+   * (`r1fh1q44`), never the requesting project's. 2.1.121: decides only the
+   * sections of the texts that depend on entities (the entity reads of
+   * `c4s-spec-reader` and `c4s-refactor`) — the skill set and Path 2 of
+   * `c4s-refactor` follow {@link codebase}. Never reaches the text.
    */
   capabilities: ReadonlySet<string>;
+  /**
+   * 2.1.121 (M22 `s5l2ulpz`): the registry id of the CURRENT project when it
+   * has the `briefs` capability; absent otherwise (and always absent in the
+   * context `c4s install-skills` builds). Briefs live only in the codebase
+   * project, so the brief commands (`list-briefs`, `get-brief`,
+   * `mark-brief-implemented`, `create-brief`, `agent --ct brief`) carry
+   * `--project <codebase>`, while the specification commands keep
+   * `--project <id>`. Its presence decides the skill set (the two implementers)
+   * and Path 2 of `c4s-refactor` (`8tvwx2ry`).
+   */
+  codebase?: string;
 }
 
 /**
