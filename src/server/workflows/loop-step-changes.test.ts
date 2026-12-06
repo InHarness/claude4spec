@@ -12,6 +12,12 @@
  * role turn runs. A plain resume of the interrupted run (M66 `surkms5e`)
  * starts the step anew on a clean scope and waits `unclear-state` on a dirty
  * one; the answer to that question starts the step anew on those changes.
+ *
+ * 2.1.121 (M66 `g7e2ozoz`, `vhzwphy5`): the step commit carries the files
+ * changed in the step's turn — the tree's difference against the run file's
+ * `treeSnapshot` — in any project of the repository, and the run file without
+ * its snapshot; a file changed before the run that the turn left as it was,
+ * an ignored file and the Remote Run records directory stay out of it.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Database from 'better-sqlite3';
@@ -24,6 +30,7 @@ import { ChatService } from '../services/chat.js';
 import { createWorkflowThread } from '../services/server-turn.js';
 import { STEP_PLAN, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
+import { takeTreeSnapshot } from './posture.js';
 import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
 import { PendingWorkflowResults } from './role-results.js';
@@ -74,7 +81,7 @@ function runsRootAbs() {
   return { rootId: 'workflow-runs', dir: path.join(codeRepo, RUNS_DIR) };
 }
 
-function project(): WorkflowStartProject {
+function project(over: Partial<WorkflowStartProject> = {}): WorkflowStartProject {
   const runsRoot = { id: 'workflow-runs', kind: 'workflow-runs', dir: RUNS_DIR };
   const roots = {
     byKind: (kind: string) => (kind === 'workflow-runs' ? [runsRoot] : []),
@@ -87,6 +94,7 @@ function project(): WorkflowStartProject {
     capabilities: { has: () => true },
     repoRootFor: (repository) => (repository === 'code' ? codeRepo : null),
     readSetting: () => undefined,
+    ...over,
   };
 }
 
@@ -140,6 +148,22 @@ function plannedRun(round: number, waitingUnclear = true): void {
 }
 
 const ANSWER = 'Take the tree as it is.';
+
+const RUN_FILE = `${RUNS_DIR}/${RUN_ID}.json`;
+
+/** 2.1.121: the snapshot of the tree as the loop takes it before the step's first sub-thread, written into the working layer. */
+async function snapshotNow(excluded: string[] = []): Promise<Record<string, string>> {
+  const taken = await takeTreeSnapshot({ runFile: RUN_FILE, excluded }, codeRepo);
+  if (!taken.ok) throw new Error(taken.message);
+  const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+  file.treeSnapshot = taken.snapshot;
+  writeWorkflowRunFile(runsRootAbs(), file);
+  return taken.snapshot;
+}
+
+function headFiles(): string[] {
+  return gitIn('show', '--name-only', '--format=', 'HEAD').split('\n').filter(Boolean).sort();
+}
 
 function commitCount(): number {
   return Number(gitIn('rev-list', '--count', 'HEAD').trim());
@@ -238,8 +262,106 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
   });
 });
 
+describe('the step commit carries the files changed in the turn (M66 g7e2ozoz, vhzwphy5)', () => {
+  it('[ac:ac-plik-zmieniony-przed-startem-przebieg] [ac:ac-commit-kroku-niesie-plik-zmieniony-w] a file changed before the snapshot and left alone stays out; a file of another project changed in the turn goes in', async () => {
+    fs.mkdirSync(path.join(codeRepo, 'other'), { recursive: true });
+    fs.writeFileSync(path.join(codeRepo, 'other', 'before.md'), 'changed before the run\n');
+    plannedRun(1);
+    const snapshot = await snapshotNow();
+    expect(Object.keys(snapshot)).toEqual(['other/before.md']);
+    // The turn: a file of the run's project and a file of another project of the repository.
+    fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+    fs.writeFileSync(path.join(codeRepo, 'other', 'during.md'), 'changed in the turn\n');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STEP}: s1`);
+    expect(headFiles()).toEqual(['other/during.md', RUN_FILE, 'src.ts'].sort());
+    // The file changed before the run is still uncommitted, untouched.
+    expect(gitIn('status', '--porcelain', '--', 'other/before.md').trim()).not.toBe('');
+  });
+
+  it('a file changed before the snapshot and changed again in the turn goes in', async () => {
+    fs.writeFileSync(path.join(codeRepo, 'README.md'), '# code, before\n');
+    plannedRun(1);
+    await snapshotNow();
+    fs.writeFileSync(path.join(codeRepo, 'README.md'), '# code, in the turn\n');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    expect(headFiles()).toEqual(['README.md', RUN_FILE].sort());
+  });
+
+  it('a turn that changed only files changed before the run counts as no change: no step commit, `waiting: unclear-state`', async () => {
+    fs.writeFileSync(path.join(codeRepo, 'before.md'), 'changed before the run\n');
+    plannedRun(1);
+    await snapshotNow();
+    const count = commitCount();
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(commitCount()).toBe(count + 1);
+    expectWaitingCommit('unclear-state');
+  });
+
+  it('[ac:ac-przy-zakresie-commitu-cale-drzewo-bez] an ignored file changed in the turn stays out of the step commit', async () => {
+    fs.writeFileSync(path.join(codeRepo, '.gitignore'), 'dist/\n');
+    gitIn('add', '.gitignore');
+    gitIn('commit', '-q', '-m', 'ignore dist');
+    plannedRun(1);
+    await snapshotNow();
+    fs.mkdirSync(path.join(codeRepo, 'dist'), { recursive: true });
+    fs.writeFileSync(path.join(codeRepo, 'dist', 'out.js'), 'built\n');
+    fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    expect(headFiles()).toEqual([RUN_FILE, 'src.ts'].sort());
+  });
+
+  it('[ac:ac-plik-w-katalogu-rekordow-remote-runow] a file of the Remote Run records directory changed in the turn stays out of the step commit', async () => {
+    plannedRun(1);
+    await snapshotNow(['records']);
+    fs.mkdirSync(path.join(codeRepo, 'records', 'run-1'), { recursive: true });
+    fs.writeFileSync(path.join(codeRepo, 'records', 'run-1', 'record.json'), '{}\n');
+    fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+    const records = project({ remoteRunRecordsDir: () => path.join(codeRepo, 'records') });
+    const started = await startWorkflowRun(records, { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    expect(headFiles()).toEqual([RUN_FILE, 'src.ts'].sort());
+    expect(gitIn('status', '--porcelain', '--', 'records').trim()).not.toBe('');
+  });
+
+  it('the snapshot is working layer only: the committed run file has none, and the commit clears it from the tree', async () => {
+    plannedRun(1);
+    await snapshotNow();
+    fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    const committed = JSON.parse(gitIn('show', `HEAD:${RUN_FILE}`)) as Record<string, unknown>;
+    expect('treeSnapshot' in committed).toBe(false);
+    expect(readWorkflowRunFile(runsRootAbs(), RUN_ID)!.treeSnapshot ?? null).toBeNull();
+  });
+
+  it('[ac:ac-commit-kroku-nie-zmienia-refa-biezace] the step commit moves the current branch only locally: nothing is pushed', async () => {
+    const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-step-changes-remote-'));
+    try {
+      execFileSync('git', ['init', '-q', '--bare'], { cwd: remote });
+      gitIn('remote', 'add', 'origin', remote);
+      const branch = gitIn('rev-parse', '--abbrev-ref', 'HEAD').trim();
+      gitIn('push', '-q', 'origin', branch);
+      const upstream = execFileSync('git', ['rev-parse', branch], { cwd: remote, encoding: 'utf8' }).trim();
+      plannedRun(1);
+      await snapshotNow();
+      fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+      const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+      await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+      expect(gitIn('log', '-1', '--format=%B')).toContain(`${TRAILER_STEP}: s1`);
+      expect(execFileSync('git', ['rev-parse', branch], { cwd: remote, encoding: 'utf8' }).trim()).toBe(upstream);
+    } finally {
+      fs.rmSync(remote, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('a resume of an interrupted run on the same machine (M66 surkms5e)', () => {
-  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t-2] on a clean scope the interrupted step starts anew in a fresh sub-thread', async () => {
+  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t-2] on a clean tree the interrupted step starts anew in a fresh sub-thread', async () => {
     plannedRun(2, false);
     const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     // The writing role's turn is ordered (and fails here): the step did not go on to its commit.
@@ -253,7 +375,7 @@ describe('a resume of an interrupted run on the same machine (M66 surkms5e)', ()
     expect(file.waiting).toBeNull();
   });
 
-  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t] [ac:ac-krok-przerwanego-przebiegu-powtarza-s] on a dirty scope the run waits `unclear-state`, the step unchanged; after the answer the step starts anew on those changes', async () => {
+  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t] [ac:ac-krok-przerwanego-przebiegu-powtarza-s] with a changed file and no snapshot (a run file of an older version) the run waits `unclear-state`, the step unchanged; after the answer the step starts anew on those changes', async () => {
     plannedRun(1, false);
     const count = commitCount();
     fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
@@ -282,5 +404,48 @@ describe('a resume of an interrupted run on the same machine (M66 surkms5e)', ()
     expect(file.waiting).toBeNull();
     // The engine undid nothing in the tree.
     expect(fs.existsSync(path.join(codeRepo, 'src.ts'))).toBe(true);
+  });
+
+  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t-2] 2.1.121: files changed before the step\'s snapshot and left as they were do not stop the restart — the step starts anew in a fresh sub-thread', async () => {
+    fs.mkdirSync(path.join(codeRepo, 'other'), { recursive: true });
+    fs.writeFileSync(path.join(codeRepo, 'other', 'before.md'), 'changed before the run\n');
+    fs.writeFileSync(path.join(codeRepo, 'README.md'), '# code, before the step\n');
+    plannedRun(2, false);
+    const snapshot = await snapshotNow();
+    expect(Object.keys(snapshot).sort()).toEqual(['README.md', 'other/before.md']);
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(turns).toBe(1);
+    const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(file.waiting).toBeNull();
+    expect((file.steps[0] as { status: string; round: number }).status).toBe('writing');
+    // The restarted step keeps the snapshot it was interrupted with.
+    expect(file.treeSnapshot).toEqual(snapshot);
+  });
+
+  it('[ac:ac-wznowienie-przebiegu-interrupted-na-t] 2.1.121: files changed since the step\'s snapshot give `waiting: unclear-state` naming only them; after the answer the step repeats with the same snapshot', async () => {
+    fs.writeFileSync(path.join(codeRepo, 'before.md'), 'changed before the run\n');
+    plannedRun(1, false);
+    const snapshot = await snapshotNow();
+    const count = commitCount();
+    // What the interrupted role left in the tree.
+    fs.writeFileSync(path.join(codeRepo, 'src.ts'), 'export {};\n');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect(turns).toBe(0);
+    expect(commitCount()).toBe(count + 1);
+    expectWaitingCommit('unclear-state');
+    let file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(file.waiting?.question).toContain('src.ts');
+    expect(file.waiting?.question).not.toContain('before.md');
+    expect((file.steps[0] as { status: string }).status).toBe('assessing');
+    // The answer takes the tree as expected: the step repeats, its snapshot unchanged, so its
+    // commit will carry the files changed since that same snapshot.
+    const answered = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(answered.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(turns).toBe(1);
+    file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect((file.steps[0] as { status: string }).status).toBe('writing');
+    expect(file.treeSnapshot).toEqual(snapshot);
   });
 });

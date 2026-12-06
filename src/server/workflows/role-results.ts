@@ -382,7 +382,7 @@ export async function submitWorkflowResult(
       if (!changed) {
         throw new DomainError(
           NO_CHANGES,
-          'your result is `finished`, but nothing in the commit scope changed during this thread',
+          'your result is `finished`, but no file in the tree changed during this thread',
           'make the changes you meant to make and submit again, or — if the step really needs no change — submit the same result with confirmNoChanges: true',
         );
       }

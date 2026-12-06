@@ -14,7 +14,9 @@
  *    `oceniająca kroku` → `step-assessing`, `oceniająca całości` → `whole-assessing`;
  *  - verdict transitions: `dalej` → `next`, `runda` → `round`;
  *  - `Poziomy`: `grupa` → `group`, `krok` → `step`, `część` → `part`;
- *  - `Brudny zakres przy starcie`: `odmowa` → `refuse`, `commit bazowy` → `base-commit`;
+ *  - `Brudny zakres przy starcie`: `odmowa` → `refuse`, `commit bazowy` → `base-commit`
+ *    (2.1.121: optional and read by no part of the engine — every new start makes
+ *    the start commit of the whole project, M66 `g7e2ozoz`);
  *  - akcja przed commitem kroku, skutek porażki: `krok się zatwierdza, akcja
  *    ponawiana przy wznowieniu` → `commit-and-retry`, `waiting: unclear-state` → `unclear-state`;
  *  - akcje zamknięcia: `ponawiana` → `retried`, `jednorazowa` → `once`.
@@ -268,9 +270,18 @@ export type WorkflowCommitPaths =
 
 /** `Zakres commitu`. */
 export interface WorkflowCommitScope {
-  paths: WorkflowCommitPaths;
-  /** `Brudny zakres przy starcie`. */
-  dirtyAtStart: 'refuse' | 'base-commit';
+  /**
+   * `Ścieżki`. 2.1.121 (M66 `0funew1v`, `g7e2ozoz`): optional — what a run
+   * commits is the engine's to compute (the start commit of the whole project,
+   * then the files changed in each turn), never the declaration's. Absent — the
+   * whole tree; present, it narrows only the reading of `get_run_diff`.
+   */
+  paths?: WorkflowCommitPaths;
+  /**
+   * `Brudny zakres przy starcie`. 2.1.121: optional and unread — the start
+   * checks no cleanliness and refuses for no uncommitted change (M66 `1rjdg8u6`).
+   */
+  dirtyAtStart?: 'refuse' | 'base-commit';
   /** `Temat`: what the first line of a step commit is made of. */
   subject(file: WorkflowRunFile, stepId: string): string;
   /** `Akcja przed commitem kroku`: `null` for `brak`. */

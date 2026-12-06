@@ -19,9 +19,11 @@
  *  - **Step run** (`ixyl2v2i`): no checks, no step assessments, the reviewer as
  *    the whole assessment switched by `planExecution.review`, rounds from
  *    `planExecution.maxRounds`, no gates.
- *  - **Commit scope** (`6pm8gnla`): „zakres wykonania planu” (`en3lclvs`) with a
- *    base commit; subject = the stage's title, `Plan review fixes <n>` for a
- *    step of fixes after the review.
+ *  - **Commit scope** (`6pm8gnla`): subject = the stage's title, `Plan review
+ *    fixes <n>` for a step of fixes after the review. 2.1.121 (M63 `6pm8gnla`,
+ *    `tghf9720`): no `Ścieżki` and no `Brudny zakres przy starcie` — the
+ *    engine's start commit takes the project's uncommitted plan and pages
+ *    (M66 `g7e2ozoz`), and a stage commits the files it changed.
  *  - **Posture** (`vzw3zun8`), **waiting** (`fio4nsfk`), **closing**
  *    (`hx4nlv5i`), **report** (`ik7aq89c`).
  *
@@ -37,9 +39,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
-import { KIND_DECLARATIONS, type RegistryRoot } from '../../shared/root-kinds.js';
 import { workflowStepsInOrder, type WorkflowRunFile, type WorkflowRunInput } from '../../shared/workflow-runs.js';
-import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
+import { rootDirAbs } from '../roots/registry.js';
 import { spliceFrontmatter } from '../services/file-serializer.js';
 import type {
   WorkflowCloseAction,
@@ -105,11 +106,8 @@ export const PLANNER_ROLE = 'planner';
 export const EXECUTOR_ROLE = 'executor';
 export const REVIEWER_ROLE = 'reviewer';
 
-/** The label of `Ścieżki` (M63 L13 `en3lclvs`). */
-export const PLAN_EXECUTION_SCOPE_LABEL = 'zakres wykonania planu';
-
+/** The kind the posture recognizes the releases root by (M63 L13 `en3lclvs`). */
 const RELEASES_KIND = 'releases';
-const BRIEFS_KIND = 'briefs';
 
 /**
  * The prefix of the steps the engine adds after a whole assessment's `changes`
@@ -127,17 +125,6 @@ export function planExecutionRunId(input: WorkflowRunInput): string {
 }
 
 // ── Zakres commitu ────────────────────────────────────────────────────────────
-
-/**
- * „Zakres wykonania planu” (M63 `en3lclvs`, `Root iteration`): the roots of
- * kinds with the flag `zapis`, minus the roots of the kinds `releases` and
- * `briefs` — by flag and kind only, never by id or directory.
- */
-export function planExecutionScopeRoots(roots: Pick<RootRegistry, 'byKind' | 'list'>): RegistryRoot[] {
-  return roots
-    .list()
-    .filter((r) => KIND_DECLARATIONS[r.kind].flags.zapis && r.kind !== RELEASES_KIND && r.kind !== BRIEFS_KIND);
-}
 
 /** `Temat`: the stage's title; for a step of fixes after the review `Plan review fixes <n>`. */
 export function planExecutionSubject(file: WorkflowRunFile, stepId: string): string {
@@ -345,8 +332,6 @@ export const PLAN_EXECUTION_WORKFLOW: WorkflowDeclaration = {
     gatesKey: null,
   },
   commitScope: {
-    paths: { kind: 'roots', label: PLAN_EXECUTION_SCOPE_LABEL, select: planExecutionScopeRoots },
-    dirtyAtStart: 'base-commit',
     subject: planExecutionSubject,
     beforeStepCommit: null,
   },

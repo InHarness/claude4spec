@@ -95,7 +95,7 @@ const threads = (): WorkflowThreadPort => ({
 function deps(): WorkflowLoopDeps {
   return {
     registry: new Map([[DECL.workflow.name, DECL]]),
-    // The scope is clean: no base commit, and the precondition holds.
+    // The tree is clean and the project has no `commitProject`: no start commit, and the precondition holds.
     git: {
       changedPaths: async () => ({ status: 'clean' }),
       commitPaths: async () => {

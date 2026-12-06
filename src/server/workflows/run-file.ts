@@ -18,7 +18,8 @@
  *    reason (2.1.116: each `waiting` is committed, M66 `g7e2ozoz`), `done`
  *    ({@link durableLayer});
  *  - WORKING — the same file in the tree between commits: rounds, findings
- *    and statuses in progress.
+ *    and statuses in progress, and (2.1.121, M66 `vhzwphy5`) `treeSnapshot`,
+ *    the snapshot of the tree before the turn that ends with a commit.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -164,6 +165,8 @@ function toJson(f: WorkflowRunFile): Record<string, unknown> {
     settings: { ...f.settings },
     done: f.done,
     reviewRound: f.reviewRound,
+    // 2.1.121 (M66 `vhzwphy5`): the working layer's snapshot; absent from the durable layer.
+    ...(f.treeSnapshot ? { treeSnapshot: { ...f.treeSnapshot } } : {}),
     steps: f.steps.map(nodeJson),
     waiting: f.waiting
       ? { at: atJson(f.waiting.at), since: f.waiting.since, reason: f.waiting.reason, question: f.waiting.question }
@@ -250,6 +253,7 @@ export function toWorkflowRunFile(raw: unknown): WorkflowRunFile {
     settings: r.settings === undefined ? {} : { ...obj(r.settings, 'settings') },
     done: bool(r.done, 'done'),
     reviewRound: reviewRound as number,
+    ...(r.treeSnapshot === undefined || r.treeSnapshot === null ? {} : { treeSnapshot: treeSnapshot(r.treeSnapshot, 'treeSnapshot') }),
     steps,
     waiting: r.waiting === null || r.waiting === undefined ? null : waiting(r.waiting, 'waiting'),
     decisions: (r.decisions === undefined ? [] : arr(r.decisions, 'decisions')).map((d, i) => decision(d, `decisions[${i}]`)),
@@ -346,6 +350,13 @@ function decision(raw: unknown, at: string): WorkflowDecision {
   };
 }
 
+function treeSnapshot(raw: unknown, at: string): Record<string, string> {
+  const o = obj(raw, at);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(o)) out[k] = str(v, `${at}[${JSON.stringify(k)}]`);
+  return out;
+}
+
 function obj(v: unknown, at: string): Record<string, unknown> {
   if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new WorkflowRunFileError(at, 'expected an object');
   return v as Record<string, unknown>;
@@ -410,7 +421,8 @@ export function newWorkflowRunFile(args: {
  * as they were; every other step is back to `pending`, from scratch — round 0,
  * no base sha, no result, no findings, every part `pending`. 2.1.116: the
  * `waiting` of every reason stays (the commit `waiting`, M66 `g7e2ozoz`);
- * `reviewRound` is a round, so it is back to 0. The skeleton, `settings`,
+ * `reviewRound` is a round, so it is back to 0, and `treeSnapshot` goes
+ * (2.1.121). The skeleton, `settings`,
  * `decisions` and `done` are untouched. With `committedSteps` given, a step
  * `committed` in the file whose commit is not among them (its commit failed)
  * is back to `pending` too. Pure.
@@ -431,6 +443,8 @@ export function durableLayer(file: WorkflowRunFile, committedSteps?: ReadonlySet
         };
   copy.steps = copy.steps.map((n) => (isWorkflowGroup(n) ? { ...n, steps: n.steps.map(reset) } : reset(n)));
   copy.reviewRound = 0;
+  // 2.1.121 (M66 `vhzwphy5`): the tree snapshot is working layer only.
+  delete copy.treeSnapshot;
   return copy;
 }
 

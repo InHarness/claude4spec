@@ -2529,7 +2529,6 @@ describe('workflow run — the fourth form of a turn (2.1.114)', () => {
         'ANSWER_NOT_EXPECTED',
         'ANSWER_REQUIRED',
         'WORKFLOW_DIR_IGNORED',
-        'WORKFLOW_DIRTY_TREE',
         'WORKFLOW_DONE',
         'WORKFLOW_HEAD_MOVED',
         'WORKFLOW_NOT_FOUND',

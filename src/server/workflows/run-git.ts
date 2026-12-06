@@ -147,7 +147,7 @@ export async function runsDirIgnored(repoRoot: string, runsDirAbs: string): Prom
 export interface WorkflowRunCommit {
   sha: string;
   subject: string;
-  /** The `C4s-Step` value: a step id, `base`, `plan`, `waiting` or `close`. */
+  /** The `C4s-Step` value: a step id, `start` (2.1.121), `plan`, `waiting` or `close` (`base` in runs before 2.1.121). */
   step: string | null;
 }
 
@@ -206,6 +206,21 @@ export async function headFollows(
   ];
   const touched = await git(repoRoot, ['log', '--format=%H', `${expected}..HEAD`, '--', ...pathspecs]);
   return touched.stdout.trim().length === 0;
+}
+
+/**
+ * 2.1.121 (M66 `surkms5e`): the repository-relative paths the commits `shas`
+ * changed, each commit against its first parent (renames as a deletion and an
+ * addition, so both paths count). `[]` for no commit.
+ */
+export async function commitsChangedPaths(repoRoot: string, shas: readonly string[]): Promise<string[]> {
+  if (shas.length === 0) return [];
+  const { stdout } = await git(repoRoot, ['log', '--no-walk=unsorted', '--format=', '--name-only', '--no-renames', '-z', ...shas]);
+  const out = stdout
+    .split('\0')
+    .map((p) => p.replace(/^\n+/, ''))
+    .filter((p) => p.length > 0);
+  return [...new Set(out)].sort();
 }
 
 /** The last commit of run `runId` reachable from HEAD; `null` when it has none. */

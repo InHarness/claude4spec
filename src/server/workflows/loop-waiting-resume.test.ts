@@ -9,7 +9,8 @@
  *    step that is not `committed` in a fresh sub-thread, with the answer as its
  *    instruction, at every reason;
  *  - `surkms5e`, `1rjdg8u6`: HEAD may be a descendant of the run's last commit
- *    whose commits touch neither the commit scope nor the run file;
+ *    whose commits touch none of the run's files (2.1.121: the run file and
+ *    the files the run's commits changed since `baseSha`, the start commit aside);
  *  - `0funew1v`: the directory of the Remote Run records lies outside the
  *    commit scope and the cleanliness check, also with the whole tree.
  *
@@ -26,7 +27,7 @@ import { runMigrations } from '../db/migrate.js';
 import { ChatService } from '../services/chat.js';
 import { createWorkflowThread, type OpenThreadAndRunTurnInput, type OpenThreadAndRunTurnResult } from '../services/server-turn.js';
 import { homeRunsDir } from '../workspace/home-workspace.js';
-import { STEP_PLAN, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { STEP_PLAN, STEP_START, STEP_WAITING, TRAILER_STEP, TRAILER_WORKFLOW_RUN, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { stepResultsReport } from './report.js';
 import { startWorkflowRun, WorkflowLoopMemory, type WorkflowLoopDeps } from './loop.js';
@@ -281,23 +282,39 @@ describe('the HEAD rule (M66 surkms5e, 1rjdg8u6)', () => {
     expect(turns[0]!.thread).toMatchObject({ workflowStepPin: { stepId: 's1' } });
   });
 
-  it('[section:surkms5e] a commit above the run\'s last commit outside the commit scope is no move either (a general rule)', async () => {
-    // A scope of one root: a commit of a file outside it does not move the run's HEAD.
-    const narrow: WorkflowDeclaration = { ...DECL, commitScope: { ...DECL.commitScope, paths: { kind: 'roots', label: 'workflow-runs only', select: () => [] } } };
+  it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-3] a resume with HEAD whose commits above the run\'s last commit change only files the run never committed does not give `409 WORKFLOW_HEAD_MOVED`', async () => {
     plannedRun();
+    // README.md and NOTES.md are no files of the run: neither was committed by it.
+    fs.writeFileSync(path.join(repo, 'README.md'), '# changed outside the run\n');
     fs.writeFileSync(path.join(repo, 'NOTES.md'), 'notes\n');
-    gitIn('add', 'NOTES.md');
-    gitIn('commit', '-q', '-m', 'notes');
-    const d = deps();
-    d.registry = new Map([[narrow.workflow.name, narrow]]);
-    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, d);
+    gitIn('add', 'README.md', 'NOTES.md');
+    gitIn('commit', '-q', '-m', 'outside the run');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
+    await started.run;
+    // The step's precondition held too: the writing role's turn was ordered.
+    expect(turns).toHaveLength(1);
+  });
+
+  it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-4] a resume with HEAD whose commit above the run\'s last commit changes only a file the start commit brought in does not give `WORKFLOW_HEAD_MOVED`', async () => {
+    // The start commit of the run: the project's uncommitted brief, before `baseSha`.
+    fs.writeFileSync(path.join(repo, 'b.md'), '# brief\n');
+    gitIn('add', 'b.md');
+    gitIn('commit', '-q', '-m', `Start of workflow run ${RUN_ID}`, '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: ${STEP_START}`);
+    plannedRun();
+    fs.writeFileSync(path.join(repo, 'b.md'), '# brief, edited after the start\n');
+    gitIn('commit', '-q', '-am', 'edit of the brief');
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps());
     await started.run;
     expect(turns).toHaveLength(1);
   });
 
-  it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-2] a resume with HEAD that has, above the run\'s last commit, a commit changing a file of the commit scope gives `409 WORKFLOW_HEAD_MOVED`', async () => {
+  it('[ac:ac-wznowienie-z-head-ktory-nad-ostatnim-2] a resume with HEAD that has, above the run\'s last commit, a commit changing a file the run committed earlier gives `409 WORKFLOW_HEAD_MOVED`', async () => {
     plannedRun();
-    fs.writeFileSync(path.join(repo, 'README.md'), '# changed\n');
+    // A step commit of the run: src.ts is a file of the run from here on.
+    fs.writeFileSync(path.join(repo, 'src.ts'), 'export {};\n');
+    gitIn('add', 'src.ts');
+    gitIn('commit', '-q', '-m', 'step', '-m', `${TRAILER_WORKFLOW_RUN}: ${RUN_ID}\n${TRAILER_STEP}: s1`);
+    fs.writeFileSync(path.join(repo, 'src.ts'), 'export const x = 1;\n');
     gitIn('commit', '-q', '-am', 'outside the run');
     const err = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID }, deps()).then(
       () => null,
@@ -324,7 +341,7 @@ describe('the Remote Run records directory (M66 0funew1v)', () => {
     const record = path.join(homeRunsDir(repo), 'run-2', 'record.json');
     fs.mkdirSync(path.dirname(record), { recursive: true });
     fs.writeFileSync(record, '{}\n');
-    // A dirty record does not make the whole-tree scope dirty: no `WORKFLOW_DIRTY_TREE`.
+    // A dirty record enters no commit of the run (2.1.121: the start checks no cleanliness at all).
     const started = await startWorkflowRun(project(), { kind: 'new', workflow: DECL.workflow.name, input: INPUT }, deps());
     await started.run;
     // No commit of the run took the record.

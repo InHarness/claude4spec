@@ -2,12 +2,13 @@
  * 2.1.113 — M66 (Workflow Runs) — the commit scope and the base posture
  * (M66 `0funew1v`, `surkms5e`).
  *
- * The commit scope is the set from the declaration's `Ścieżki` (a `Root
- * iteration` form answered by the registry) plus the roots of the
- * `workflow-runs` kind; for `całe drzewo bez ignorowanych` it is the whole
- * repository tree. It is both what a run commit takes and what the
- * cleanliness check reads. It is assembled from the registry's answers, never
- * from a list of directories (no-hardcode assert).
+ * 2.1.121 (M66 `0funew1v`, `g7e2ozoz`): what a run commits is no longer the
+ * declaration's — the start commit takes the whole project, a step commit the
+ * files changed in its turn. The scope below names the run file and the
+ * records directory every read leaves out; its `paths` (the whole tree, or
+ * the roots of a declaration that still names `Ścieżki`) only narrow the
+ * reading of `get_run_diff`. The roots come from the registry's answers,
+ * never from a list of directories (no-hardcode assert).
  *
  * 2.1.116 (M66 `0funew1v`): the directory of the Remote Run records (M31
  * `t97gncju`) lies outside the commit scope and outside the cleanliness check
@@ -15,25 +16,36 @@
  * from the description of the home directory (`WorkflowStartContext.remoteRunRecordsDir`).
  *
  * The base posture:
- *  - precondition of a step: the scope is clean outside the run file
- *    (`changedPaths`) and HEAD is the run's last commit or a descendant of it
- *    whose commits since then touch neither the scope nor the run file
- *    (2.1.116, a general rule, {@link headFollows}); it holds also at the
- *    resume of an `interrupted` run on the same machine (2.1.115): a dirty
- *    scope there — changes the interrupted role left — is `waiting:
- *    unclear-state`, a clean one starts the step anew (`loop.ts`);
- *  - after a role: a change in the scope after a NON-writing role, or a new
- *    commit after ANY role, is `waiting: unclear-state`;
+ *  - precondition of a step: HEAD is the run's last commit or a descendant of
+ *    it whose commits since then touch none of the run's files (2.1.116, a
+ *    general rule, {@link headFollowsRun}; 2.1.121: the run's files are the run
+ *    file and the files the run's commits changed since `baseSha`, the start
+ *    commit aside, {@link runFilesPaths}). 2.1.121 (M66 `surkms5e`):
+ *    the cleanliness of the tree is the precondition of no step — the start
+ *    commit takes the project's changes, and the changes of the other
+ *    projects of the repository stay uncommitted;
+ *  - after a role: a change of a file in the tree (ignored files and the
+ *    Remote Run records directory aside) after the planning role or a step's
+ *    assessing role, or a new commit after ANY role, is `waiting:
+ *    unclear-state`; a change after the whole assessment belongs to its turn
+ *    and enters the next commit of the run (2.1.121, M66 `g7e2ozoz`);
  *  - the workflow adds conditions and exceptions in its `Postura` field;
  *  - the engine never undoes anything.
+ *
+ * 2.1.121 (M66 `vhzwphy5`, `g7e2ozoz`) — the tree snapshot: every path of the
+ * repository changed against HEAD and every untracked, not ignored one, each
+ * with a fingerprint of its content, the run file and the records directory
+ * left out ({@link takeTreeSnapshot}). The files changed in a turn are the
+ * difference of the tree against the snapshot taken before the turn
+ * ({@link filesChangedSince}), in any project of the repository.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
-import { WORKFLOW_RUNS_KIND, type WorkflowRunFile } from '../../shared/workflow-runs.js';
+import { STEP_BASE, STEP_START, WORKFLOW_RUNS_KIND, type WorkflowRunFile } from '../../shared/workflow-runs.js';
 import type { WorkflowDeclaration, WorkflowRoleKind, WorkflowStartContext } from './declaration.js';
-import { headFollows, headSha, lastRunCommit, repoRelative, workflowTree, type WorkflowTreeReader } from './run-git.js';
+import { commitsChangedPaths, headFollows, headSha, lastRunCommit, repoRelative, runCommits, workflowTree, type WorkflowTreeReader } from './run-git.js';
 import { workflowRunRelPath } from './run-file.js';
 
 /** The commit scope of one run, as repository-relative POSIX paths. */
@@ -50,9 +62,11 @@ export interface WorkflowCommitScopePaths {
 }
 
 /**
- * The commit scope of a run of `decl` in the project: the roots of `Ścieżki`
- * plus the `workflow-runs` roots, or the whole tree. A root outside the
- * repository is left out (it cannot enter a commit of it).
+ * The scope of a run of `decl` in the project: the run file, the records
+ * directory left out of every read, and the paths — the whole tree, or (a
+ * declaration that still names `Ścieżki`) its roots plus the `workflow-runs`
+ * roots. A root outside the repository is left out. 2.1.121: no commit is
+ * made of `paths`; they narrow only the reading of `get_run_diff`.
  */
 export function commitScopePaths(
   decl: Pick<WorkflowDeclaration, 'commitScope'>,
@@ -70,7 +84,8 @@ export function commitScopePaths(
   const excluded = recordsRel !== null && recordsRel !== '.' ? [recordsRel] : [];
 
   const scope = decl.commitScope.paths;
-  if (scope.kind === 'whole-tree') return { paths: ['.'], runFile, excluded };
+  // 2.1.121: a declaration without `Ścieżki` reads the whole tree.
+  if (!scope || scope.kind === 'whole-tree') return { paths: ['.'], runFile, excluded };
   const selected = [...scope.select(ctx.roots as Pick<RootRegistry, 'byKind' | 'list'>), ...runsRoots];
   const rels = selected
     .map((r) => repoRelative(ctx.repoRoot, rootDirAbs(ctx.projectDir, r)))
@@ -81,17 +96,58 @@ export function commitScopePaths(
 }
 
 /**
+ * 2.1.121 (M66 `surkms5e`): the run's files — the run file and the files the
+ * run's commits changed since its `baseSha`, i.e. every commit of the run but
+ * the start commit `baseSha` stands on (and the base commit of a run before
+ * 2.1.121). Repository-relative, sorted.
+ */
+export async function runFilesPaths(
+  scope: Pick<WorkflowCommitScopePaths, 'runFile' | 'excluded'>,
+  repoRoot: string,
+  runId: string,
+): Promise<string[]> {
+  const commits = (await runCommits(repoRoot, runId)).filter((c) => c.step !== STEP_START && c.step !== STEP_BASE);
+  const changed = await commitsChangedPaths(
+    repoRoot,
+    commits.map((c) => c.sha),
+  );
+  const excluded = scope.excluded ?? [];
+  return [...new Set([scope.runFile, ...changed.filter((p) => !excluded.some((e) => under(p, e)))])].sort();
+}
+
+/**
  * 2.1.116 (M66 `surkms5e`): whether HEAD satisfies the HEAD rule against
  * `expected` — equal to it, or its descendant whose commits since then touch
- * neither the commit scope nor the run file (the records directory excluded).
+ * none of the run's files (2.1.121, {@link runFilesPaths}): a commit above the
+ * run that changes only files the run never committed — a Remote Run record,
+ * a file of another project, a file the start commit brought in — does not
+ * move the run's HEAD.
  */
-export function headFollowsRun(scope: WorkflowCommitScopePaths, repoRoot: string, expected: string): Promise<boolean> {
-  return headFollows(repoRoot, expected, [...scope.paths, scope.runFile], scope.excluded);
+export async function headFollowsRun(scope: WorkflowCommitScopePaths, repoRoot: string, expected: string, runId: string): Promise<boolean> {
+  const runFiles = await runFilesPaths(scope, repoRoot, runId);
+  return headFollows(repoRoot, expected, runFiles, scope.excluded);
 }
 
 /** `true` when the repository-relative `p` is `scopePath` or lies under it. */
 function under(p: string, scopePath: string): boolean {
   return scopePath === '.' || p === scopePath || p.startsWith(`${scopePath}/`);
+}
+
+/**
+ * 2.1.121 (M66 `vhzwphy5`): the paths of the whole repository tree changed
+ * against HEAD and the untracked, not ignored ones, as `changedPaths` names
+ * them — the run file and the records directory (`scope.excluded`) left out.
+ */
+export async function changedTreePaths(
+  scope: Pick<WorkflowCommitScopePaths, 'runFile' | 'excluded'>,
+  opts: { repoRoot: string; git?: WorkflowTreeReader },
+): Promise<{ ok: true; paths: string[] } | { ok: false; message: string }> {
+  const git = opts.git ?? workflowTree;
+  const result = await git.changedPaths(opts.repoRoot, ['.']);
+  if (result.status === 'error') return { ok: false, message: result.message };
+  if (result.status === 'clean') return { ok: true, paths: [] };
+  const excluded = [scope.runFile, ...(scope.excluded ?? [])];
+  return { ok: true, paths: result.paths.filter((p) => !excluded.some((e) => under(p, e))) };
 }
 
 /** The changed paths of the scope (as `changedPaths` names them), the run file and the exceptions left out. */
@@ -146,9 +202,11 @@ async function postureConditions(
 export type PostureVerdict = { ok: true } | { ok: false; reason: 'unclear-state'; question: string };
 
 /**
- * The precondition of a step (M66 `surkms5e`): the scope is clean outside the
- * run file and HEAD equals the run's last commit. A run without a commit yet
- * compares HEAD with the file's `baseSha`.
+ * The precondition of a step (M66 `surkms5e`): HEAD equals the run's last
+ * commit or is its descendant whose commits leave the run's files untouched
+ * ({@link runFilesPaths}). A run without a commit yet compares HEAD with the file's
+ * `baseSha`. 2.1.121: the cleanliness of the tree is no precondition; the
+ * workflow's `Postura` conditions still read the paths changed in the tree.
  */
 export async function stepPrecondition(
   decl: Pick<WorkflowDeclaration, 'commitScope' | 'posture'>,
@@ -157,28 +215,32 @@ export async function stepPrecondition(
   git?: WorkflowTreeReader,
 ): Promise<PostureVerdict> {
   const scope = commitScopePaths(decl, ctx, file.id);
-  const changed = await dirtyScopePaths(scope, { repoRoot: ctx.repoRoot, ...(git ? { git } : {}) });
-  if (!changed.ok) return unclear(`The commit scope could not be read: ${changed.message}`);
-  const exceptions = await postureExceptions(decl, ctx, file, changed.paths);
-  const dirty = changed.paths.filter((p) => !exceptions.some((e) => under(p, e)));
-  if (dirty.length > 0) return unclear(`The commit scope has changes outside the run: ${dirty.join(', ')}.`);
+  const changed = await changedTreePaths(scope, { repoRoot: ctx.repoRoot, ...(git ? { git } : {}) });
+  if (!changed.ok) return unclear(`The tree could not be read: ${changed.message}`);
   const expected = (await lastRunCommit(ctx.repoRoot, file.id))?.sha ?? file.baseSha;
-  if (!(await headFollowsRun(scope, ctx.repoRoot, expected))) {
+  if (!(await headFollowsRun(scope, ctx.repoRoot, expected, file.id))) {
     const head = await headSha(ctx.repoRoot);
     return unclear(
-      `HEAD is ${head ?? 'unborn'}, but the last commit of the run is ${expected}, and HEAD is not a descendant of it whose commits leave the commit scope and the run file untouched.`,
+      `HEAD is ${head ?? 'unborn'}, but the last commit of the run is ${expected}, and HEAD is not a descendant of it whose commits leave the run's files untouched.`,
     );
   }
   const conditions = await postureConditions(decl, ctx, file, changed.paths);
   return conditions.length > 0 ? unclear(conditions.join(' ')) : { ok: true };
 }
 
-/** What a role left behind is compared against: HEAD and the content of every changed path of the scope. */
+/**
+ * What a role left behind is compared against: HEAD and the content of every
+ * path of the tree changed against HEAD (2.1.121: the whole repository tree,
+ * the run file and the records directory left out).
+ */
 export interface ScopeSnapshot {
   head: string | null;
   /** Repository-relative path → content hash (`deleted` for a missing file). */
   files: Record<string, string>;
 }
+
+/** 2.1.121 (M66 `vhzwphy5`): the `treeSnapshot` of the run file — path → fingerprint of its content. */
+export type WorkflowTreeSnapshot = Record<string, string>;
 
 function contentHash(abs: string): string {
   try {
@@ -188,16 +250,54 @@ function contentHash(abs: string): string {
   }
 }
 
-/** A snapshot of the scope before a role (the run file left out). */
+/**
+ * 2.1.121 (M66 `vhzwphy5`): the snapshot of the tree — every path changed
+ * against HEAD and every untracked, not ignored one, in any project of the
+ * repository, with the fingerprint of its content; the run file and the
+ * records directory left out.
+ */
+export async function takeTreeSnapshot(
+  scope: Pick<WorkflowCommitScopePaths, 'runFile' | 'excluded'>,
+  repoRoot: string,
+  git?: WorkflowTreeReader,
+): Promise<{ ok: true; snapshot: WorkflowTreeSnapshot } | { ok: false; message: string }> {
+  const changed = await changedTreePaths(scope, { repoRoot, ...(git ? { git } : {}) });
+  if (!changed.ok) return changed;
+  const snapshot: WorkflowTreeSnapshot = {};
+  for (const p of [...changed.paths].sort()) snapshot[p] = contentHash(path.join(repoRoot, p));
+  return { ok: true, snapshot };
+}
+
+/**
+ * 2.1.121 (M66 `g7e2ozoz`): the files changed in a turn — the paths whose
+ * content differs between `snapshot` (taken before the turn) and the tree now,
+ * in any project of the repository; ignored files, the run file and the
+ * records directory never. A file the turn did not change is not among them,
+ * also when it was changed before the run started.
+ */
+export async function filesChangedSince(
+  snapshot: WorkflowTreeSnapshot,
+  scope: Pick<WorkflowCommitScopePaths, 'runFile' | 'excluded'>,
+  repoRoot: string,
+  git?: WorkflowTreeReader,
+): Promise<{ ok: true; paths: string[] } | { ok: false; message: string }> {
+  const now = await takeTreeSnapshot(scope, repoRoot, git);
+  if (!now.ok) return now;
+  const excluded = [scope.runFile, ...(scope.excluded ?? [])];
+  const paths = snapshotChanges({ head: null, files: snapshot }, { head: null, files: now.snapshot }).filter(
+    (p) => !excluded.some((e) => under(p, e)),
+  );
+  return { ok: true, paths };
+}
+
+/** A snapshot of the tree before a role (the run file and the records directory left out). */
 export async function scopeSnapshot(
   scope: WorkflowCommitScopePaths,
   repoRoot: string,
   git?: WorkflowTreeReader,
 ): Promise<ScopeSnapshot> {
-  const changed = await dirtyScopePaths(scope, { repoRoot, ...(git ? { git } : {}) });
-  const files: Record<string, string> = {};
-  for (const p of changed.ok ? changed.paths : []) files[p] = contentHash(path.join(repoRoot, p));
-  return { head: await headSha(repoRoot), files };
+  const taken = await takeTreeSnapshot(scope, repoRoot, git);
+  return { head: await headSha(repoRoot), files: taken.ok ? taken.snapshot : {} };
 }
 
 /** The repository-relative paths whose content differs between two snapshots. */
@@ -208,10 +308,12 @@ export function snapshotChanges(before: ScopeSnapshot, after: ScopeSnapshot): st
 
 /**
  * The base posture after a role (M66 `surkms5e`): a new commit after any role,
- * or a change in the scope after a role that is not `writing`, gives
- * `waiting: unclear-state`; the workflow's `Postura` adds conditions and
- * exceptions. A writing role's changes — a person's edit during its turn
- * included — are the step's to commit.
+ * or a change of a file in the tree after the planning role or a step's
+ * assessing role, gives `waiting: unclear-state`; the workflow's `Postura`
+ * adds conditions and exceptions. A writing role's changes — a person's edit
+ * during its turn included — are the step's to commit; 2.1.121 (M66
+ * `g7e2ozoz`): the changes of the whole assessment's turn (`wholeAssessment`)
+ * are no discrepancy either — they enter the next commit of the run.
  */
 export async function postureAfterRole(
   decl: Pick<WorkflowDeclaration, 'commitScope' | 'posture'>,
@@ -220,6 +322,7 @@ export async function postureAfterRole(
   roleKind: WorkflowRoleKind,
   before: ScopeSnapshot,
   git?: WorkflowTreeReader,
+  opts: { wholeAssessment?: boolean } = {},
 ): Promise<PostureVerdict> {
   const scope = commitScopePaths(decl, ctx, file.id);
   const after = await scopeSnapshot(scope, ctx.repoRoot, git);
@@ -229,8 +332,8 @@ export async function postureAfterRole(
   const changes = snapshotChanges(before, after);
   const exceptions = await postureExceptions(decl, ctx, file, changes);
   const relevant = changes.filter((p) => !exceptions.some((e) => under(p, e)));
-  if (roleKind !== 'writing' && relevant.length > 0) {
-    return unclear(`The commit scope changed during a role that does not write: ${relevant.join(', ')}.`);
+  if (roleKind !== 'writing' && opts.wholeAssessment !== true && relevant.length > 0) {
+    return unclear(`The tree changed during a role that does not write: ${relevant.join(', ')}.`);
   }
   const conditions = await postureConditions(decl, ctx, file, changes);
   return conditions.length > 0 ? unclear(conditions.join(' ')) : { ok: true };

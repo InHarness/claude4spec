@@ -449,7 +449,6 @@ export const runWorkflowCommand: CliCommandContribution = {
     'WORKFLOW_RUNNING',
     'WORKFLOW_DONE',
     'WORKFLOW_DIR_IGNORED',
-    'WORKFLOW_DIRTY_TREE',
     'WORKFLOW_HEAD_MOVED',
     'WORKFLOW_NOT_FOUND',
     'WORKFLOW_RUN_NOT_FOUND',

@@ -13,7 +13,6 @@ import {
   PLAN_EXECUTION_WORKFLOW,
   PLAN_NOT_FOUND,
   planExecutionRunId,
-  planExecutionScopeRoots,
   planExecutionSubject,
 } from './workflow.js';
 import { renderExecutorMessage, renderPlannerMessage, renderRoleTemplate } from './templates.js';
@@ -313,13 +312,10 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(close.when(withPoint)).toBe(false);
   });
 
-  it('[ac:ac-commit-etapu-zawiera-zmiany-stron-i-e] the commit scope is the zapis roots without releases and briefs, with a base commit at start', () => {
-    const mk = (id: string, kind: string) => ({ id, name: id, dir: id, builtin: false, kind });
-    const roots = [mk('pages', 'pages'), mk('entities', 'entities'), mk('plans', 'plans'), mk('releases', 'releases'), mk('briefs', 'briefs'), mk('sources', 'sources')];
-    const reg = { byKind: (k: string) => roots.filter((r) => r.kind === k), list: () => roots } as never;
-    expect(planExecutionScopeRoots(reg).map((r) => r.id)).toEqual(['pages', 'entities', 'plans']);
-    expect(PLAN_EXECUTION_WORKFLOW.commitScope.dirtyAtStart).toBe('base-commit');
-    expect(PLAN_EXECUTION_WORKFLOW.commitScope.paths).toMatchObject({ kind: 'roots', label: 'zakres wykonania planu' });
+  it('[section:6pm8gnla] 2.1.121: the commit scope declares no `Ścieżki` and no `Brudny zakres przy starcie` — the engine computes what a stage commits', () => {
+    expect('paths' in PLAN_EXECUTION_WORKFLOW.commitScope).toBe(false);
+    expect('dirtyAtStart' in PLAN_EXECUTION_WORKFLOW.commitScope).toBe(false);
+    expect(workflowDeclarationProblems(PLAN_EXECUTION_WORKFLOW)).toEqual([]);
   });
 
   it('[section:6pm8gnla] the subject is the stage title, and Plan review fixes <n> for a step of fixes', () => {

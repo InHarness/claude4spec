@@ -21,10 +21,10 @@
  *  - **Rounds.** A step assessment's `round` verdict sends the step back to the
  *    writing role with the findings; a whole assessment's `round` adds a step
  *    `fix-<n>` with the open findings. Beyond the limit: `waiting: max-rounds`.
- *  - **Base posture.** Before a step: the scope is clean outside the run file
- *    and HEAD is the run's last commit; after a role: a change in the scope
- *    after a non-writing role, or a new commit after any role, is
- *    `waiting: unclear-state`. The engine undoes nothing.
+ *  - **Base posture.** Before a step: HEAD is the run's last commit (2.1.121:
+ *    the tree need not be clean); after a role: a change in the tree after
+ *    the planning role or a step's assessing role, or a new commit after any
+ *    role, is `waiting: unclear-state`. The engine undoes nothing.
  *  - **Parts** (2.1.115, M66 `rj12047l`). At the level `część` the parts divide
  *    only the first pass of the writing role: one sub-thread per part, with
  *    `partId` in its pin; `stopped-early` repeats the same part. Checks, step
@@ -44,9 +44,10 @@
  *    `waiting` is in the run file of that step's commit.
  *  - **Resume of an `interrupted` run** (2.1.115, M66 `surkms5e`). The step
  *    the run stopped in starts anew in a fresh sub-thread, from its first part,
- *    when the commit scope is clean; a dirty scope — changes the interrupted
- *    role left — is `waiting: unclear-state`, and the step repeats on them only
- *    after the answer. A resume without the workflow thread on this machine
+ *    when no file changed since its snapshot (2.1.121: the run file's
+ *    `treeSnapshot`); files changed since it — changes the interrupted role
+ *    left — are `waiting: unclear-state`, and the step repeats on them only
+ *    after the answer, its commit counted from the same snapshot. A resume without the workflow thread on this machine
  *    founds a new one ({@link ensureWorkflowThread}).
  *  - **Commits.** `plan`, every step, `close` — each through the git service's
  *    commit of the given paths (M28 `xa4mrhx3`), under the repository lock,
@@ -54,8 +55,15 @@
  *    also `C4s-Done: true`). A failed commit is `waiting: unclear-state`.
  *    No git hook runs; ignored files never enter a commit. Save `plan`,
  *    `waiting` and `close`, no commit changes the run file alone: a step with
- *    no change in its scope goes back to its writing role (`waiting:
- *    unclear-state`). 2.1.116: every `waiting` that does not enter a step
+ *    no file changed in its turn goes back to its writing role (`waiting:
+ *    unclear-state`). 2.1.121 (M66 `g7e2ozoz`, `vhzwphy5`): the start commit
+ *    of the whole project is the admission's (`./start.ts`); a step commit
+ *    and the close commit carry the files changed in the turn — the tree's
+ *    difference against the run file's `treeSnapshot`, taken before the
+ *    step's first sub-thread or before the whole assessment's, in any project
+ *    of the repository — and the run file. The snapshot is cleared at the
+ *    commit that closes the turn; after a whole assessment's `round` it stays
+ *    for the step `fix-<n>`. 2.1.116: every `waiting` that does not enter a step
  *    commit gets its own commit `C4s-Step: waiting` — the run file alone, in
  *    its durable layer ({@link commitWaiting}). The Remote Run records
  *    directory never enters a commit (M66 `0funew1v`). With
@@ -136,11 +144,12 @@ import type {
 import type { WorkflowAssessmentRef, WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
 import {
   commitScopePaths,
-  dirtyScopePaths,
+  filesChangedSince,
   headFollowsRun,
   postureAfterRole,
   scopeSnapshot,
   stepPrecondition,
+  takeTreeSnapshot,
   type ScopeSnapshot,
 } from './posture.js';
 import {
@@ -504,14 +513,15 @@ interface RunCtx {
   /**
    * 2.1.115 (M66 `surkms5e`): the start resumes an `interrupted` run. The
    * first step of the loop that finds a step in progress does not go on with
-   * it on its changes: on a clean scope the step starts anew in a fresh
-   * sub-thread, from its first part; on a dirty one the run waits with
-   * `unclear-state`. Consumed by the first step of the loop.
+   * it on its changes: with no file changed since the step's snapshot
+   * (2.1.121) the step starts anew in a fresh sub-thread, from its first part;
+   * with files changed since it the run waits with `unclear-state`. Consumed
+   * by the first step of the loop.
    */
   resumeInterrupted: boolean;
   /**
    * 2.1.115 (M66 `surkms5e`, `2cfcivj6`): the step whose `unclear-state` came from a
-   * resume of an `interrupted` run on a dirty scope, now answered. The step then
+   * resume of an `interrupted` run with files changed since the step's snapshot, now answered. The step then
    * starts anew on the changes in the tree — as on a clean scope — instead of
    * going on with its interrupted phase. Consumed by the step that sees it.
    */
@@ -980,9 +990,9 @@ function lastSha(commits: readonly WorkflowRunCommit[], file: WorkflowRunFile): 
 
 async function expectHead(ctx: RunCtx, expected: string, at: WorkflowPosition): Promise<void> {
   // 2.1.116 (M66 `surkms5e`): HEAD is `expected` or its descendant whose commits leave the
-  // commit scope and the run file untouched — a general rule.
+  // run's files untouched (2.1.121: the run file and the files the run committed) — a general rule.
   const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
-  if (!(await headFollowsRun(scope, ctx.repoRoot, expected))) {
+  if (!(await headFollowsRun(scope, ctx.repoRoot, expected, ctx.id))) {
     const head = await headSha(ctx.repoRoot);
     throw new StepWaiting(
       'unclear-state',
@@ -1005,18 +1015,22 @@ async function expectHeadUnlessAccepted(
   await expectHead(ctx, lastSha(commits, file), at);
 }
 
-/** The opening of the `unclear-state` question of an interrupted step on a dirty scope; its answer restarts the step. */
+/** The opening of the `unclear-state` question of an interrupted step with files changed since its snapshot; its answer restarts the step. */
 const INTERRUPTED_STEP_QUESTION = 'The run was interrupted in step';
 
 /**
  * 2.1.115 (M66 `surkms5e`, `wkck84tf`): the step an `interrupted` run stopped
- * in, at the resume on the same machine. The precondition of a step holds
- * here too: a dirty commit scope — the changes the interrupted role left —
- * is `waiting: unclear-state` with the step's status unchanged, and the step
- * repeats on those changes only after the person's answer takes the tree as
- * expected (M66 `2cfcivj6`; {@link RunCtx.restartAnsweredStep}). On a clean
- * scope the step starts anew at once ({@link restartStep}). The engine undoes
- * nothing in the tree.
+ * in, at the resume on the same machine. 2.1.121: the loop compares the tree
+ * with the interrupted step's snapshot (`treeSnapshot` of the run file's
+ * working layer, M66 `vhzwphy5`). Files changed since it — the changes the
+ * interrupted role left — are `waiting: unclear-state` with the step's status
+ * unchanged, and the step repeats on those changes only after the person's
+ * answer takes the tree as expected (M66 `2cfcivj6`;
+ * {@link RunCtx.restartAnsweredStep}); the snapshot stays, so the step's
+ * commit then carries the files changed since that same snapshot. With none
+ * the step starts anew at once ({@link restartStep}). A file changed before
+ * the run, or in another project before the step, is no change here. The
+ * precondition of a step (HEAD) holds too. The engine undoes nothing.
  */
 async function restartInterruptedStep(ctx: RunCtx, file: WorkflowRunFile, current: WorkflowStep, at: WorkflowPosition): Promise<void> {
   const verdict = await stepPrecondition(ctx.decl, ctx.wctx, file, ctx.git);
@@ -1025,6 +1039,23 @@ async function restartInterruptedStep(ctx: RunCtx, file: WorkflowRunFile, curren
       'unclear-state',
       at,
       `${INTERRUPTED_STEP_QUESTION} ${current.id}. ${verdict.question} Repeat the step on the current tree, taking it and HEAD as expected?`,
+    );
+  }
+  // Without a snapshot (a run file of an older version) every path changed against HEAD counts.
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  const changed = await filesChangedSince(file.treeSnapshot ?? {}, scope, ctx.repoRoot, ctx.git);
+  if (!changed.ok) {
+    throw new StepWaiting(
+      'unclear-state',
+      at,
+      `${INTERRUPTED_STEP_QUESTION} ${current.id}. The tree could not be compared with the step's snapshot: ${changed.message}. Repeat the step on the current tree, taking it and HEAD as expected?`,
+    );
+  }
+  if (changed.paths.length > 0) {
+    throw new StepWaiting(
+      'unclear-state',
+      at,
+      `${INTERRUPTED_STEP_QUESTION} ${current.id}. Files changed since the step's snapshot: ${changed.paths.join(', ')}. Repeat the step on the current tree, taking it and HEAD as expected?`,
     );
   }
   await restartStep(ctx, file, current);
@@ -1232,7 +1263,10 @@ async function runThread(
       // 2.1.114 (M66 `wkck84tf`): the checkpoint after every turn — the result of the
       // interrupted turn is dropped (the `finally` discards it), with no nudge.
       checkpoint(ctx);
-      const posture = await postureAfterRole(ctx.decl, ctx.wctx, file, role.kind, before, ctx.git);
+      // 2.1.121 (M66 `surkms5e`): the whole assessment's changes belong to its turn — no discrepancy.
+      const posture = await postureAfterRole(ctx.decl, ctx.wctx, file, role.kind, before, ctx.git, {
+        wholeAssessment: at.step === WHOLE_ASSESSMENT_POSITION,
+      });
       if (!posture.ok) return { waiting: new StepWaiting('unclear-state', at, `${posture.question} The loop undid nothing — take the current tree and HEAD as expected?`) };
       // 2.1.114 (M66 `4wjznbrz`): the turn was aborted on the role's question — no nudge, the
       // result of the aborted turn is dropped, and the run waits with the question.
@@ -1378,6 +1412,9 @@ async function planCommit(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
  * step with parts ends with one step commit.
  */
 async function writingPhase(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep, at: WorkflowPosition): Promise<void> {
+  // 2.1.121 (M66 `vhzwphy5`): the snapshot of the tree before the step's first sub-thread;
+  // a later round, or a fix step after a whole assessment's `round`, keeps the one it finds.
+  await ensureTreeSnapshot(ctx, file, at);
   const role = writingRoleOf(ctx, step);
   const writtenKey = ctx.memory.key(ctx.repoRoot, ctx.id, step.id);
   // The answer to a check's `127`: the writing role of this round already ended, only the checks run again.
@@ -1701,12 +1738,48 @@ async function commitStepNow(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowS
 }
 
 /**
+ * 2.1.121 (M66 `vhzwphy5`): writes the snapshot of the tree into the run
+ * file's working layer, unless it already holds one. A tree that cannot be
+ * read is `waiting: unclear-state`.
+ */
+async function ensureTreeSnapshot(ctx: RunCtx, file: WorkflowRunFile, at: WorkflowPosition): Promise<void> {
+  if (file.treeSnapshot) return;
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  const taken = await takeTreeSnapshot(scope, ctx.repoRoot, ctx.git);
+  if (!taken.ok) {
+    throw new StepWaiting('unclear-state', at, `The tree could not be read for the snapshot before the turn: ${taken.message}. Take the current tree and HEAD as expected?`);
+  }
+  file.treeSnapshot = taken.snapshot;
+  write(ctx, file);
+}
+
+/**
+ * 2.1.121 (M66 `g7e2ozoz`): the files changed in the turn — the tree's
+ * difference against the run file's `treeSnapshot`, in any project of the
+ * repository, ignored files, the run file and the records directory aside.
+ * Without a snapshot (a run file of an older version) every path changed
+ * against HEAD counts.
+ */
+async function filesChangedInTurn(
+  ctx: RunCtx,
+  at: WorkflowPosition,
+): Promise<string[]> {
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  const changed = await filesChangedSince(read(ctx).treeSnapshot ?? {}, scope, ctx.repoRoot, ctx.git);
+  if (!changed.ok) {
+    throw new StepWaiting('unclear-state', at, `The tree could not be read before the commit at ${at.step}: ${changed.message}. Take the current tree and HEAD as expected and commit again?`);
+  }
+  return changed.paths;
+}
+
+/**
  * 2.1.115 (M66 `g7e2ozoz`): the loop never makes a commit that changes only
- * the run file, save the plan commit and the close commit. A step whose
- * commit scope holds no change outside the run file is not committed: it goes
- * back to its writing role for one more round and the run waits with
- * `unclear-state` — the answer becomes the writing role's instruction. Ignored
- * files are no change (`changedPaths` never names them).
+ * the run file, save the plan commit and the close commit. A step with no
+ * file changed in its turn (2.1.121: against the tree snapshot) is not
+ * committed: it goes back to its writing role for one more round and the run
+ * waits with `unclear-state` — the answer becomes the writing role's
+ * instruction. Ignored files are no change (`changedPaths` never names them),
+ * nor is a file changed before the run started that the turn left as it was.
  *
  * The round limit holds here too: when one more round would pass `Rundy
  * poprawek`, the step goes back to `writing` without a new round and the run
@@ -1716,13 +1789,9 @@ async function commitStepNow(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowS
  * answer (to `unclear-state` or `max-rounds`) tells the writing role what to
  * change, or the person stops the run.
  */
-async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPosition): Promise<void> {
-  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
-  const changed = await dirtyScopePaths(scope, { repoRoot: ctx.repoRoot, git: ctx.git });
-  if (!changed.ok) {
-    throw new StepWaiting('unclear-state', at, `The commit scope could not be read before the commit of step ${stepId}: ${changed.message}. Take the current tree and HEAD as expected and commit again?`);
-  }
-  if (changed.paths.length > 0) return;
+async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPosition): Promise<string[]> {
+  const changed = await filesChangedInTurn(ctx, at);
+  if (changed.length > 0) return changed;
   const fresh = read(ctx);
   const s = findStep(fresh, stepId);
   if (s) {
@@ -1736,7 +1805,7 @@ async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPositi
       throw new StepWaiting(
         'max-rounds',
         at,
-        `Step ${stepId} reached the limit of ${limit} rounds and still left no change in the commit scope outside the run file; the loop makes no commit of the run file alone. How should the step go on?`,
+        `Step ${stepId} reached the limit of ${limit} rounds and still changed no file in its turn; the loop makes no commit of the run file alone. How should the step go on?`,
       );
     }
     // A round above the first takes the step as a whole, its parts included.
@@ -1746,17 +1815,14 @@ async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPositi
   throw new StepWaiting(
     'unclear-state',
     at,
-    `Step ${stepId} left no change in the commit scope outside the run file, and the loop makes no commit of the run file alone. The step goes back to its writing role with your answer as its instruction — what should it change?`,
+    `Step ${stepId} changed no file in its turn, and the loop makes no commit of the run file alone. The step goes back to its writing role with your answer as its instruction — what should it change?`,
   );
 }
 
-/** The commit of a step: the commit scope's changes since its base and the run file. */
+/** The commit of a step: the files changed in the step's turn (2.1.121) and the run file. */
 async function stepCommit(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Promise<WorkflowRunEnd | null> {
-  await expectStepChanges(ctx, step.id, { step: step.id });
-  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
-  await loopCommit(ctx, { step: step.id }, {
-    paths: scope.paths,
-    exclude: scope.excluded,
+  const changed = await expectStepChanges(ctx, step.id, { step: step.id });
+  await turnCommit(ctx, { step: step.id }, changed, {
     subject: stepSubject(ctx, file, step),
     body: stepBody(ctx, step),
     trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: step.id },
@@ -1797,6 +1863,41 @@ function stepBody(ctx: RunCtx, step: WorkflowStep): string {
   return parts.join('\n\n');
 }
 
+/**
+ * 2.1.121 (M66 `g7e2ozoz`, `vhzwphy5`): the commit that closes a turn — the
+ * files changed in it and the run file. The run file enters it without its
+ * `treeSnapshot` (working layer only); a failed commit puts the snapshot back,
+ * so the repeated commit counts the same files.
+ */
+async function turnCommit(
+  ctx: RunCtx,
+  at: WorkflowPosition,
+  changed: readonly string[],
+  opts: { subject: string; body: string; trailers: Record<string, string> },
+): Promise<string | null> {
+  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  const current = read(ctx);
+  const snapshot = current.treeSnapshot ?? null;
+  if (snapshot) {
+    current.treeSnapshot = null;
+    write(ctx, current);
+  }
+  try {
+    return await loopCommit(ctx, at, {
+      paths: [...new Set([...changed, scope.runFile])],
+      exclude: scope.excluded,
+      ...opts,
+    });
+  } catch (err) {
+    if (snapshot) {
+      const back = read(ctx);
+      back.treeSnapshot = snapshot;
+      write(ctx, back);
+    }
+    throw err;
+  }
+}
+
 /** A commit of the loop; a failed one is `waiting: unclear-state`. */
 async function loopCommit(
   ctx: RunCtx,
@@ -1819,6 +1920,9 @@ async function wholeAndClose(ctx: RunCtx, file: WorkflowRunFile, commits: readon
   if (whole && assessmentActive(file, whole) && !ctx.wholePassed) {
     if (ctx.acceptState) ctx.acceptState = false;
     else await precondition(ctx, file, at);
+    // 2.1.121 (M66 `vhzwphy5`, `g7e2ozoz`): the snapshot before the whole assessment's sub-thread;
+    // its turn's files enter the close commit, or the commit of the step `fix-<n>`.
+    await ensureTreeSnapshot(ctx, file, at);
     const role = roleNamed(ctx, whole.role);
     const result = await runRole(ctx, file, role, null, at);
     const verdict = result.verdict!;
@@ -1846,6 +1950,9 @@ async function wholeAndClose(ctx: RunCtx, file: WorkflowRunFile, commits: readon
   }
   if (ctx.acceptState) ctx.acceptState = false;
   else await expectHead(ctx, lastSha(commits, file), { step: STEP_CLOSE });
+  // 2.1.121 (M66 `g7e2ozoz`): the closing actions' changes enter the close commit —
+  // a run without a whole assessment takes its snapshot here, before them.
+  await ensureTreeSnapshot(ctx, read(ctx), { step: STEP_CLOSE });
   if (!ctx.closeActionsRan) {
     await runCloseActions(ctx, file, () => true);
     ctx.closeActionsRan = true;
@@ -1877,12 +1984,17 @@ async function runCloseActions(
   }
 }
 
+/**
+ * The close commit: the run file with `done: true` and (2.1.121, M66
+ * `g7e2ozoz`) the files changed in the turn that closes the run — the whole
+ * assessment's turn with the verdict `dalej` and the closing actions — against
+ * the run file's snapshot (taken before the whole assessment, or before the
+ * closing actions when there is none).
+ */
 async function closeCommit(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
-  const scope = commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
   try {
-    await loopCommit(ctx, { step: STEP_CLOSE }, {
-      paths: scope.paths,
-      exclude: scope.excluded,
+    const changed = await filesChangedInTurn(ctx, { step: STEP_CLOSE });
+    await turnCommit(ctx, { step: STEP_CLOSE }, changed, {
       subject: `Close of workflow run ${ctx.id}`,
       body: `Workflow ${ctx.decl.workflow.name} is done: ${workflowStepsInOrder(file.steps).length} step(s) committed.`,
       trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_CLOSE, [TRAILER_DONE]: 'true' },

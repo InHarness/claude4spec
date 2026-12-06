@@ -1,19 +1,27 @@
 /**
  * 2.1.113 — M66 (Workflow Runs) — the admission of a start: the engine's
  * refusals (M66 `1rjdg8u6`) and the first part of a new start's order — the
- * loop lock, the cleanliness of the scope through `changedPaths`, and, with
- * `commit bazowy` and a dirty scope, the commit `C4s-Step: base`. What follows
+ * loop lock and (2.1.121, M66 `g7e2ozoz`) the start commit `C4s-Step: start`
+ * of the whole project through M28 `commitProject` (`av612dpe`). What follows
  * (the planning role, the skeleton's validation, the plan commit) is the
  * loop's.
+ *
+ * 2.1.121: the start checks no cleanliness of the tree and refuses for no
+ * uncommitted change: the start commit takes every uncommitted file of the
+ * project's roots, the input file included, and the changes of the other
+ * projects of the repository stay uncommitted. A project with no uncommitted
+ * change makes no start commit. `baseSha` is HEAD after that commit, so the
+ * start commit is the run's base, not part of its change. A resume is no
+ * start and makes no start commit.
  *
  * Refusals:
  *  - `409 WORKFLOW_RUNNING` — the loop lock of the repository is taken;
  *  - `409 WORKFLOW_DONE` — the run is `done` with no pending `retried` closing action;
  *  - `409 WORKFLOW_DIR_IGNORED` — the runs root's directory is ignored by git;
- *  - `409 WORKFLOW_DIRTY_TREE` — the scope is dirty and the declaration says `odmowa`;
  *  - `409 WORKFLOW_HEAD_MOVED` — a resume with a HEAD that breaks the HEAD rule (2.1.116, M66
  *    `surkms5e`): neither the run's last commit nor its descendant whose commits since then
- *    leave the commit scope and the run file untouched (not an answer to `waiting:
+ *    leave the run's files (2.1.121: the run file and the files the run committed since
+ *    `baseSha`) untouched (not an answer to `waiting:
  *    unclear-state`, which takes the current HEAD as expected);
  *  - `422 WORKFLOW_NOT_FOUND` — a name outside the project's workflow registry;
  *  - `422 ANSWER_REQUIRED` — a resume of a `waiting` run without an answer;
@@ -24,9 +32,10 @@
  * On success the loop lock is HELD for the admitted run; the caller hands it to
  * the loop, which releases it on every exit ({@link releaseLoopLock}).
  */
-import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
+import type { GitServiceProjectless } from '../services/git.js';
+import type { GitCommitResult } from '../../shared/git.js';
 import {
-  STEP_BASE,
+  STEP_START,
   TRAILER_STEP,
   TRAILER_WORKFLOW_RUN,
   WORKFLOW_REFUSALS,
@@ -37,7 +46,7 @@ import {
 import type { RootRegistry } from '../roots/registry.js';
 import type { WorkflowDeclaration, WorkflowStartContext } from './declaration.js';
 import { stepRunSettingKeys } from './declaration.js';
-import { commitScopePaths, dirtyScopePaths, headFollowsRun } from './posture.js';
+import { commitScopePaths, headFollowsRun } from './posture.js';
 import { findWorkflow, WORKFLOW_REGISTRY } from './registry.js';
 import {
   isValidWorkflowRunId,
@@ -47,7 +56,7 @@ import {
   workflowRunsRoot,
   type WorkflowRunsRoot,
 } from './run-file.js';
-import { changedPaths, headSha, lastRunCommit, repoRelative, runsDirIgnored, type WorkflowTreeReader } from './run-git.js';
+import { headSha, lastRunCommit, repoRelative, runsDirIgnored, type WorkflowTreeReader } from './run-git.js';
 import { releaseLoopLock, resumeTransition, tryTakeLoopLock, workflowRunState, type WorkflowStartKind } from './run-state.js';
 
 /** A refusal of a start: the engine's code with its status, or a workflow's own code with the declared status. */
@@ -86,6 +95,15 @@ export interface WorkflowStartProject {
    * absent without a home. It stays outside the commit scope and the cleanliness check.
    */
   remoteRunRecordsDir?(): string | null;
+  /**
+   * 2.1.121 (M66 `g7e2ozoz`, M28 `av612dpe`): the commit of the scope "the
+   * whole project" — the project's git service `commitProject`: every
+   * uncommitted file of this project's roots, nothing of another project of the
+   * repository. The start commit of a new run goes through it. Absent — the
+   * project has no git service to commit with, and a new start makes no start
+   * commit.
+   */
+  commitProject?(opts: { subject: string; body?: string; trailers: Record<string, string> }): Promise<GitCommitResult | { status: 'busy' }>;
 }
 
 /**
@@ -108,11 +126,12 @@ export interface AdmittedWorkflowStart {
   start: 'new' | WorkflowStartKind;
   /** The answer of a resume from `waiting`. */
   answer: string | null;
-  /** The SHA of the `C4s-Step: base` commit made at a new start, when one was made. */
-  baseCommit: string | null;
+  /** 2.1.121: the SHA of the `C4s-Step: start` commit made at a new start, when one was made. */
+  startCommit: string | null;
 }
 
 export interface WorkflowStartDeps {
+  /** The loop's commits of given paths and its tree read; the start itself commits through `project.commitProject`. */
   git?: Pick<GitServiceProjectless, 'commitPaths'> & WorkflowTreeReader;
   registry?: ReadonlyMap<string, WorkflowDeclaration>;
   now?: () => Date;
@@ -142,7 +161,6 @@ export async function admitWorkflowStart(
   request: WorkflowStartRequest,
   deps: WorkflowStartDeps = {},
 ): Promise<AdmittedWorkflowStart> {
-  const git = deps.git ?? { commitPaths: projectlessGit.commitPaths, changedPaths };
   const registry = deps.registry ?? WORKFLOW_REGISTRY;
 
   const runsRoot = workflowRunsRoot(project.projectDir, project.roots);
@@ -243,38 +261,24 @@ export async function admitWorkflowStart(
       // the HEAD that moved is exactly what the person answers, so it is not refused here.
       const acceptsHead = start === 'answer' && existing.waiting?.reason === 'unclear-state';
       const last = (await lastRunCommit(repoRoot, runId))?.sha ?? existing.baseSha;
-      if (!acceptsHead && !(await headFollowsRun(commitScopePaths(decl, ctx, runId), repoRoot, last))) {
+      // 2.1.121 (M66 `surkms5e`): "touch" means the run's files — the run file and the files the
+      // run's commits changed since `baseSha`; a file only the start commit brought in is not one.
+      if (!acceptsHead && !(await headFollowsRun(commitScopePaths(decl, ctx, runId), repoRoot, last, runId))) {
         const head = await headSha(repoRoot);
         refuse(
           'WORKFLOW_HEAD_MOVED',
-          `HEAD is ${head ?? 'unborn'}, but the last commit of workflow run ${runId} is ${last}, and the commits above it touch the commit scope or the run file.`,
+          `HEAD is ${head ?? 'unborn'}, but the last commit of workflow run ${runId} is ${last}, and the commits above it touch the run's files (the run file or a file the run committed).`,
         );
       }
-      return { decl, ctx, runsRoot, file: existing, start, answer, baseCommit: null };
+      return { decl, ctx, runsRoot, file: existing, start, answer, startCommit: null };
     }
 
-    // A new run: the scope must be clean, or a base commit makes it so.
-    const scope = commitScopePaths(decl, ctx, runId);
-    const dirty = await dirtyScopePaths(scope, { repoRoot, git });
-    if (!dirty.ok) throw new Error(`workflow engine: the commit scope could not be read: ${dirty.message}`);
-    // `baseSha` is HEAD before the first commit of the run — before the base commit, when one is made.
+    // 2.1.121 (M66 `g7e2ozoz`): a new run — the start commit of the whole project, the same
+    // for every workflow; no cleanliness check, no refusal for uncommitted changes.
+    const startCommit = await commitStart(project, runId, decl, input);
+    // `baseSha` is HEAD after the start commit: the start commit is the run's base.
     const head = await headSha(repoRoot);
     if (!head) throw new Error('workflow engine: the commit repository has no commit');
-    let baseCommit: string | null = null;
-    if (dirty.paths.length > 0) {
-      if (decl.commitScope.dirtyAtStart === 'refuse') {
-        refuse('WORKFLOW_DIRTY_TREE', `The commit scope has uncommitted changes: ${dirty.paths.join(', ')}.`);
-      }
-      const committed = await git.commitPaths(repoRoot, {
-        paths: scope.paths.filter((p) => p !== scope.runFile),
-        exclude: scope.excluded,
-        subject: `Base of workflow run ${runId}`,
-        body: `Uncommitted changes in the commit scope of workflow ${decl.workflow.name}, committed before the run starts.`,
-        trailers: { [TRAILER_WORKFLOW_RUN]: runId, [TRAILER_STEP]: STEP_BASE },
-      });
-      if (committed.status === 'error') throw new Error(`workflow engine: the base commit failed: ${committed.message}`);
-      if (committed.status === 'committed') baseCommit = committed.sha;
-    }
 
     const settings: Record<string, unknown> = {};
     for (const key of stepRunSettingKeys(decl)) {
@@ -293,10 +297,41 @@ export async function admitWorkflowStart(
       settings,
       ...(deps.now ? { now: deps.now() } : {}),
     });
-    return { decl, ctx, runsRoot, file, start: 'new', answer: null, baseCommit };
+    return { decl, ctx, runsRoot, file, start: 'new', answer: null, startCommit };
   } catch (err) {
     releaseLoopLock(repoRoot, runId);
     throw err;
   }
+}
+
+/**
+ * 2.1.121 (M66 `g7e2ozoz`): the start commit `C4s-Step: start` through the
+ * project's `commitProject` (M28 `av612dpe`) — every uncommitted file of the
+ * project's roots, the input file included; nothing of another project of the
+ * repository. Its SHA, or `null` when the project has nothing uncommitted (no
+ * empty commit) or no git service to commit with. A failed commit fails the
+ * start.
+ */
+async function commitStart(
+  project: WorkflowStartProject,
+  runId: string,
+  decl: WorkflowDeclaration,
+  input: WorkflowRunInput,
+): Promise<string | null> {
+  if (!project.commitProject) return null;
+  const result = await project.commitProject({
+    subject: `Start of workflow run ${runId}`,
+    body: `Uncommitted changes of project ${project.projectId}, committed before workflow ${decl.workflow.name} starts on ${input.kind} ${input.path}.`,
+    trailers: { [TRAILER_WORKFLOW_RUN]: runId, [TRAILER_STEP]: STEP_START },
+  });
+  if (result.status === 'committed') return result.sha ?? null;
+  if (result.status === 'busy') {
+    throw new Error('workflow engine: the start commit failed: the repository is busy with another git operation');
+  }
+  if (result.status === 'error') {
+    throw new Error(`workflow engine: the start commit failed: ${result.message ?? 'unknown error'}`);
+  }
+  // `nothing-to-commit`: the project has no uncommitted change; `skipped`: no repository to commit in.
+  return null;
 }
 

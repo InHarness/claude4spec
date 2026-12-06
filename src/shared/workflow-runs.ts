@@ -95,7 +95,11 @@ export type WorkflowRunState = (typeof WORKFLOW_RUN_STATES)[number];
 export const TRAILER_WORKFLOW_RUN = 'C4s-Workflow-Run';
 export const TRAILER_STEP = 'C4s-Step';
 export const TRAILER_DONE = 'C4s-Done';
-/** The `C4s-Step` values of the engine's own commits; a step commit carries the step id. */
+/**
+ * The `C4s-Step` values of the engine's own commits; a step commit carries the step id.
+ * `base` is the base commit of runs before 2.1.121; the engine no longer makes it (the
+ * start commit replaced it) and only reads it in the history of older runs.
+ */
 export const STEP_BASE = 'base';
 /** 2.1.121 (M66 `g7e2ozoz`): the start commit — the whole project of the run, before the planning role. */
 export const STEP_START = 'start';
@@ -109,7 +113,6 @@ export const WORKFLOW_REFUSALS = {
   WORKFLOW_RUNNING: 409,
   WORKFLOW_DONE: 409,
   WORKFLOW_DIR_IGNORED: 409,
-  WORKFLOW_DIRTY_TREE: 409,
   WORKFLOW_HEAD_MOVED: 409,
   WORKFLOW_NOT_FOUND: 422,
   ANSWER_REQUIRED: 422,
@@ -211,12 +214,24 @@ export interface WorkflowRunFile {
   input: WorkflowRunInput;
   createdAt: string;
   createdBy: string;
-  /** HEAD before the first commit of the run. */
+  /**
+   * HEAD before the first commit of the run's change — 2.1.121 (M66 `g7e2ozoz`): HEAD after
+   * the start commit, which is the run's base and not part of its change.
+   */
   baseSha: string;
   /** The values of the keys named in `Przebieg kroku`, copied at start. */
   settings: Record<string, unknown>;
   done: boolean;
   reviewRound: number;
+  /**
+   * 2.1.121 (M66 `vhzwphy5`): the snapshot of the tree before the turn that
+   * ends with a commit — repository-relative path changed against HEAD or
+   * untracked (not ignored) → fingerprint of its content. WORKING layer only:
+   * the loop writes it before the sub-thread and clears it at the commit that
+   * closes the turn, so it never enters the durable layer. Absent or `null` —
+   * no snapshot.
+   */
+  treeSnapshot?: Record<string, string> | null;
   steps: WorkflowStepNode[];
   waiting: WorkflowWaiting | null;
   decisions: WorkflowDecision[];

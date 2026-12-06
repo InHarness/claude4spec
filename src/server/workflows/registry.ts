@@ -128,12 +128,11 @@ export function workflowDeclarationProblems(
     if (!declaredKeys.has(key)) problems.push(`Przebieg kroku names the settings key ${key}, which the module's L17 section does not declare`);
   }
 
-  // Zakres commitu.
+  // Zakres commitu. 2.1.121 (M66 `g7e2ozoz`): `Ścieżki` and `Brudny zakres przy starcie` are
+  // no longer validated — the engine computes what a run commits.
   const scope = decl.commitScope;
   if (!scope) problems.push('Zakres commitu is missing');
-  else if (scope.dirtyAtStart !== 'refuse' && scope.dirtyAtStart !== 'base-commit') {
-    problems.push('Zakres commitu.Brudny zakres przy starcie must be odmowa | commit bazowy');
-  }
+  else if (typeof scope.subject !== 'function') problems.push('Zakres commitu.Temat is missing');
 
   if (!decl.closing || typeof decl.closing.done !== 'function') problems.push('Zamknięcie.done is missing');
   if (!decl.report) problems.push('Raport is missing');

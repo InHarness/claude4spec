@@ -2288,6 +2288,9 @@ async function buildInner(
         const home = liveWorkspaceRecord().home;
         return home ? homeRunsDir(home) : null;
       },
+      // 2.1.121 (M66 `g7e2ozoz`, M28 `av612dpe`): the start commit of a new run — the scope
+      // "the whole project" of this project's git service, nothing of another project.
+      commitProject: (opts) => gitService.commitProject(opts),
     };
     // 2.1.113 (`get-api-workflow-runs`): the Runs with a workflow input of this project, read in
     // process — the registry and the host's state, never the REST channel; finished ones kept.

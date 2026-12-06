@@ -1621,7 +1621,6 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
       'WORKFLOW_RUNNING',
       'WORKFLOW_DONE',
       'WORKFLOW_DIR_IGNORED',
-      'WORKFLOW_DIRTY_TREE',
       'WORKFLOW_HEAD_MOVED',
       'WORKFLOW_NOT_FOUND',
       'ANSWER_REQUIRED',
