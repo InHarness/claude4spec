@@ -12,6 +12,17 @@ export function workspaceShadowsHref(ref: string, repoRoot?: string | null): str
   return `/workspace/shadows?${params.toString()}`;
 }
 
+/**
+ * 2.1.124 (M55 L5 `odxso9ah`) — the address of the workspace screen
+ * `/workspace/runs` (ui-view `workspace-runs`); `runId` presets its „Linked
+ * run”. A workspace route like `/workspace/shadows`: a project route reaches it
+ * through {@link workspaceNavigation}, not through its router.
+ */
+export function workspaceRunsHref(runId?: string | null): string {
+  if (!runId) return '/workspace/runs';
+  return `/workspace/runs?${new URLSearchParams({ runId }).toString()}`;
+}
+
 /** Loads the workspace document at `href` (a seam the tests replace). */
 export const workspaceNavigation = {
   assign(href: string): void {
