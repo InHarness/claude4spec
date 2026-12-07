@@ -87,8 +87,11 @@ export interface WorkflowIdentity {
    * other value names an artifact of another project, which the order names.
    * 2.1.116 (L22 `nproes48`): `file` is the artifact's file — without it, a
    * relative POSIX markdown path ({@link relativeArtifactPath}).
+   * 2.1.122 (M65 `1zgve19j`): `read` is how a role reads the run's input
+   * (`workflow-tools · get_run_input`); without it the input has no content
+   * the engine can hand a role.
    */
-  input: { kind: string; project: string; file?: WorkflowInputFile };
+  input: { kind: string; project: string; file?: WorkflowInputFile; read?: WorkflowInputRead };
   /** `Repozytorium commitów`. */
   commitRepository: WorkflowCommitRepository;
   /**
@@ -98,6 +101,13 @@ export interface WorkflowIdentity {
    */
   runId(input: WorkflowRunInput): string;
 }
+
+/**
+ * 2.1.122 (M65 `1zgve19j`) — the read of a run's input artifact: what
+ * `get_run_input` answers. The engine knows no artifact's content, so the
+ * declaration reads it; a refusal is thrown as a `DomainError`.
+ */
+export type WorkflowInputRead = (ctx: Pick<WorkflowStartContext, 'projectId' | 'projectDir' | 'input'>) => Promise<unknown> | unknown;
 
 /**
  * 2.1.116 (L22 `nproes48`, M66 `zayvd1h0`) — `Wejście` → the file of the

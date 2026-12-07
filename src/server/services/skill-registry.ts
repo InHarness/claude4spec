@@ -809,8 +809,9 @@ export interface HostSkillPackage {
 
 /**
  * 2.1.103 (M37 `zscui1qz`, `fgehgc8h`, `ddj327uy`) — the `host` registration
- * (`source: "host"`), declared by the module that brings the process the skill
- * serves (M65 for `brief-implementation`): admits `contextual` only, not
+ * (`source: "host"`), brought — together with its entries — by the modules of
+ * the processes the skills serve (2.1.122: M21 for `brief-authoring`; M65 no
+ * longer declares it and has no host package): admits `contextual` only, not
  * writable, scan push at process start (the packages are handed to the
  * constructor and never change), file read from memory — body without
  * frontmatter, no `hash`, no manifest limit. `contextTypes` comes from the
@@ -834,7 +835,7 @@ export class HostSkillSource implements SkillSourceRegistration {
 
   /**
    * 2.1.121 (M37 `fgehgc8h`) — one `host` registration serves every module that
-   * brings a host package (M65 `brief-implementation`, M21 `brief-authoring`):
+   * brings a host package (today M21 `brief-authoring`):
    * a later module adds its packages here instead of registering a second
    * source of the same name. A slug already held is refused.
    */

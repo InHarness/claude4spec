@@ -1396,8 +1396,8 @@ export async function runAgentTurn(
       availableSkills,
       // M05 m05ctxreg dim 6 (0.2.19): domain rules of this interaction type, owned by
       // the genre's module and rendered verbatim as <interaction_context type="…">.
-      // 2.1.103 (M65 `rcs4dsha`): a role sub-thread fills `{role}` and its rules from its step pin (2.1.115).
-      interactionRules: interactionRulesForTurn(thread.contextType, roleStepPin),
+      // 2.1.122 (M65 `rcs4dsha`): a `brief_implementation` thread has one body for every node, nothing filled from its pin.
+      interactionRules: interactionRulesForTurn(thread.contextType),
       // 2.1.89 (M01 `kt5gesnm`): `<spec_language>` goes away with the `language`
       // key — a project without `pages` has no spec language.
       specLanguage: !deps.capabilities || deps.capabilities.has('pages') ? (promptConfig.language ?? undefined) : undefined,
@@ -1745,8 +1745,10 @@ export async function runAgentTurn(
         [RUN_TOOLS_SERVER]: () => (deps.runTools ? deps.runTools.build(thread.id) : null),
         // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with `code-root` (its owner's condition).
         [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
-        // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a role sub-thread with a step
-        // pin (2.1.115), with the tools of the pin's role; only with `code-write` (its owner's condition).
+        // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a `brief_implementation` workflow
+        // sub-thread (2.1.115), with the whole set whatever the node (2.1.122, M65 `1zgve19j`);
+        // only with `code-write` (its owner's condition). A `code_reader` thread never has it —
+        // the reading nodes of the run (planner, verifier, reviewer) are `code_reader` threads.
         [IMPLEMENTATION_TOOLS_SERVER]: () =>
           deps.implementationTools && roleStepPin
             ? deps.implementationTools.build({ threadId: thread.id, pin: roleStepPin })

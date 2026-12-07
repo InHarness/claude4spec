@@ -6008,8 +6008,8 @@ describe('runAgentTurn — code_reader (2.1.89)', () => {
 /**
  * 2.1.103 (unit role-context) — the `brief_implementation` turn (M65 `pj3hrslu`,
  * `iwlvtnj7`, `8042q158`, `rcs4dsha`; M44 `k3gkrn09`): the row mounts
- * `implementation-tools` (the pin's role's tools) and `code-tools`, and the
- * rules body is filled from the pin.
+ * `implementation-tools` (2.1.122: the whole set, whatever the node) and
+ * `code-tools`, and the rules body is the type's, one for every node (2.1.122).
  * 2.1.106 (unit u9): no role thread has built-in file tools or a shell, whatever
  * `agent.disableDirectFilesystemAccess` says; the builder changes code with the
  * server's code-write tools; no role gets a path scope of its own.
@@ -6021,9 +6021,9 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
   });
 
   async function roleTurn(
-    role: 'planner' | 'builder' | 'verifier' | 'reviewer',
+    role: 'planner' | 'builder' | 'verifier' | 'reviewer' | 'fixer' | 'finalize',
     capabilities = ['code-root', 'code-write'],
-    turnOpts: { blockDirectFs?: boolean; codeRoot?: string } = {},
+    turnOpts: { blockDirectFs?: boolean; codeRoot?: string; contextType?: 'brief_implementation' | 'code_reader' } = {},
   ) {
     hoisted.events = [{ type: 'result', sessionId: `s-${role}` }];
     hoisted.executes = [];
@@ -6035,7 +6035,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(capabilities);
     (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'brief_implementation'];
     // 2.1.115 (M65 `u8q0d4zj`): a role is a sub-thread pinned by the engine's step pin (`runPath` relative to the `workflow-runs` root).
-    const pin = { runPath: 'v1-to-v2.json', role, ...(role === 'planner' ? {} : { stepId: 'u1' }) };
+    const pin = { runPath: 'v1-to-v2.json', role, ...(role === 'planner' || role === 'finalize' ? {} : { stepId: 'u1' }) };
     (deps.chatService as unknown as { getWorkflowStepPin: (id: string) => unknown }).getWorkflowStepPin = () => pin;
     const { buildImplementationToolsServer } = await import('../mcp/implementation-tools.js');
     const codeRoot = turnOpts.codeRoot ?? process.cwd();
@@ -6051,7 +6051,8 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
           projectDir: codeRoot,
           roots: { byKind: () => [], list: () => [] } as never,
           projectId: 'p1',
-          sources: { readBrief: async () => ({ body: '', origin: null }) },
+          // 2.1.122: no brief read on this server (`get_brief` removed).
+          sources: {},
         });
         built.push(server.tools.map((t) => t.name));
         servers.push(server);
@@ -6076,7 +6077,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
         }),
     };
     const input = makeInput();
-    (input.thread as { contextType: string }).contextType = 'brief_implementation';
+    (input.thread as { contextType: string }).contextType = turnOpts.contextType ?? 'brief_implementation';
     await runAgentTurn(deps, input);
     const opts = hoisted.executes.at(-1)!;
     return {
@@ -6089,27 +6090,37 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     };
   }
 
-  it('[section:pj3hrslu] [section:217rn60s] a role turn mounts implementation-tools with the tools of the pin\'s role, and code-tools', async () => {
-    const builder = await roleTurn('builder');
-    expect(builder.servers).toEqual(expect.arrayContaining(['implementation-tools', 'code-tools', 'skill-tools']));
-    // `buildMcpEntries` runs twice per turn by design (the `<tooling>` inventory and
-    // the mount, each with fresh handles), so every build carries the role's tools.
-    expect(builder.built.length).toBeGreaterThan(0);
-    for (const tools of builder.built) {
-      // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the builder's code changes are mounted with them.
-      // 2.1.115 (M65 `1zgve19j`): the loop's own tools are the engine's (`workflow-tools`).
-      // 2.1.121 (M23 `m23mcp01`): and `create_patch`, the deviation filed to a declared spec project.
-      expect(tools).toEqual(['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch']);
+  it('[section:pj3hrslu] [section:217rn60s] [section:1zgve19j] a brief_implementation turn mounts implementation-tools with the whole set, whatever the node of the pin, and code-tools', async () => {
+    // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the code changes; 2.1.115: the loop's own tools are the
+    // engine's (`workflow-tools`); 2.1.121 (M23 `m23mcp01`, M21 `mb8v7ra9`): `create_patch` and
+    // `mark_brief_implemented`; 2.1.122 (M65 `1zgve19j`): one set for every node, no `get_brief`.
+    const WHOLE = ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch', 'mark_brief_implemented'];
+    for (const node of ['builder', 'fixer', 'finalize'] as const) {
+      const turn = await roleTurn(node);
+      expect(turn.servers, node).toEqual(expect.arrayContaining(['implementation-tools', 'code-tools', 'skill-tools']));
+      // `buildMcpEntries` runs twice per turn by design (the `<tooling>` inventory and
+      // the mount, each with fresh handles), so every build carries the whole set.
+      expect(turn.built.length, node).toBeGreaterThan(0);
+      for (const tools of turn.built) expect(tools, node).toEqual(WHOLE);
+      // The `<tooling>` line names exactly what is mounted — the same line for every node.
+      expect(turn.prompt, node).toContain(`  <mcp name="implementation-tools">${WHOLE.join(', ')}</mcp>`);
     }
-    // The `<tooling>` line names exactly what the role mounts.
-    expect(builder.prompt).toContain(
-      '  <mcp name="implementation-tools">get_dependencies, write_code_file, smart_replace, move_code_file, delete_code_file, create_patch</mcp>',
-    );
-    const planner = await roleTurn('planner');
-    expect(planner.prompt).toContain('  <mcp name="implementation-tools">get_brief</mcp>');
-    // The verifier and the reviewer get no role-specific tool, only the read of the unit's dependencies.
-    const verifier = await roleTurn('verifier');
-    expect(verifier.prompt).toContain('  <mcp name="implementation-tools">get_dependencies</mcp>');
+  });
+
+  it('[section:1zgve19j] [section:m62ctxreg] the reading nodes (planner, verifier, reviewer) run in code_reader: their step-pinned turn mounts code-tools but no implementation-tools', async () => {
+    const { BRIEF_IMPLEMENTATION_WORKFLOW } = await import('../implementations/workflow.js');
+    const contextTypeOf = (name: string) => BRIEF_IMPLEMENTATION_WORKFLOW.roles.find((r) => r.name === name)!.contextType;
+    for (const node of ['planner', 'verifier', 'reviewer'] as const) {
+      expect(contextTypeOf(node), node).toBe('code_reader');
+      const turn = await roleTurn(node, undefined, { contextType: 'code_reader' });
+      expect(turn.servers, node).toContain('code-tools');
+      expect(turn.servers, node).not.toContain('implementation-tools');
+      expect(turn.built, node).toEqual([]);
+      // The `<tooling>` inventory names no code-write, patch or brief-flag tool.
+      expect(turn.prompt, node).not.toContain('<mcp name="implementation-tools"');
+    }
+    // The writing node stays a brief_implementation thread with the whole set.
+    expect(contextTypeOf('builder')).toBe('brief_implementation');
   });
 
   it('[section:pj3hrslu] completes implementation-data: without code-write the turn mounts no implementation-tools', async () => {
@@ -6192,24 +6203,25 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     }
   });
 
-  it('[section:rcs4dsha] [section:mn0svltc] the rules body is the template filled from the pin\'s role', async () => {
-    const builder = await roleTurn('builder');
-    expect(builder.prompt.startsWith('<interaction_context type="brief_implementation">\nYou are the builder of ONE step')).toBe(true);
-    expect(builder.prompt).toContain('load_skill_file("brief-implementation", "modes/builder.md")');
-    expect(builder.prompt).not.toContain('{role}');
-    expect(builder.prompt).not.toContain('{role_write_rule}');
-    expect(builder.prompt).toContain('Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing.');
-    const verifier = await roleTurn('verifier');
-    expect(verifier.prompt).toContain('You are the verifier of ONE step');
-    expect(verifier.prompt).toContain('  - You change no file.\n');
+  it('[section:rcs4dsha] [section:mn0svltc] the rules body is the type\'s, one variant for every node: nothing is filled from the pin', async () => {
+    const { INTERACTION_RULES } = await import('../services/interaction-rules.js');
+    const block = `<interaction_context type="brief_implementation">\n${INTERACTION_RULES.brief_implementation}\n</interaction_context>`;
+    for (const node of ['planner', 'builder', 'verifier', 'reviewer', 'finalize'] as const) {
+      const turn = await roleTurn(node);
+      expect(turn.prompt.startsWith(block), node).toBe(true);
+      expect(turn.prompt, node).toContain('You are one node of a brief-implementation workflow run by c4s');
+      expect(turn.prompt, node).not.toContain('{role');
+      expect(turn.prompt, node).not.toContain('modes/');
+    }
   });
 
-  it('[section:8042q158] no role gets <agent_path_scope> or <agent_filesystem_access>; no identity, discovery or plan-mode block', async () => {
+  it('[section:8042q158] no node gets <agent_path_scope> or <agent_filesystem_access>; no identity, discovery, plan-mode block or skill listing', async () => {
     for (const role of ['planner', 'builder', 'verifier', 'reviewer'] as const) {
       const turn = await roleTurn(role);
       expect(turn.prompt, role).not.toContain('<agent_path_scope');
       expect(turn.prompt, role).not.toContain('<agent_filesystem_access');
-      for (const tag of ['<claude4spec_identity>', '<discovery_and_impact', '<claude4spec_plan_mode']) {
+      // 2.1.122: the value attaches no skill.
+      for (const tag of ['<claude4spec_identity>', '<discovery_and_impact', '<claude4spec_plan_mode', '<available_skills']) {
         expect(turn.prompt, role).not.toContain(tag);
       }
     }

@@ -13,9 +13,10 @@
  *  - `plugin` — contributed by a plugin envelope;
  *  - `project-rooted` — a package of this project's `skills` root (M52);
  *  - `project-exposed` — an attached project exposed as a skill (M52);
- *  - `host` — 2.1.103 (M37 `zscui1qz`, M65 `1zgve19j`): the host's own package,
- *    literals in the host's code registered by the module whose process the skill
- *    serves (today only `brief-implementation`); read-only, never a writing style.
+ *  - `host` — 2.1.103, 2.1.122 (M37 `zscui1qz`, `fgehgc8h`): the host's own package,
+ *    literals in the host's code; the registration and its entries are brought by
+ *    the modules whose processes the skills serve (today only M21's
+ *    `brief-authoring`); read-only, never a writing style.
  *
  * `bundled` is not a source: the npm package carries no skills root.
  */

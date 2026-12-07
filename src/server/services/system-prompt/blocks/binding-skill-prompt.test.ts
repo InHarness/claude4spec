@@ -9,11 +9,7 @@ import { PROMPT_BLOCKS } from '../registry.js';
 import { DEFAULT_COMPOSITION } from '../compositions/default.js';
 import { BRIEF_COMPOSITION } from '../compositions/brief.js';
 import { BINDING_SKILL_SCOPES } from './m37-skills.js';
-import {
-  BRIEF_IMPLEMENTATION_SKILL,
-  BRIEF_IMPLEMENTATION_SKILL_SLUG,
-  registerBriefImplementationSkill,
-} from '../../../implementations/brief-implementation-skill.js';
+import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from '../../brief-authoring-skill.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 
 /**
@@ -102,19 +98,20 @@ describe('the binding skill is no row of the listing of the same turn (M37, 2.1.
   });
 
   it('[ac:ac-skill-wskazany-jako-wiazacy-w-bloku-b] the skill named in <binding_skill> is not a <skill> row of <available_skills> in the same prompt', () => {
+    // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`.
     const registry = SkillRegistry.load([]);
-    registerBriefImplementationSkill(registry);
-    const resolver = new SkillResolver(registry, dir, undefined, () => ({ kind: 'host-skill', slug: BRIEF_IMPLEMENTATION_SKILL_SLUG }));
+    registerBriefAuthoringSkill(registry);
+    const resolver = new SkillResolver(registry, dir);
     // Without the binding declaration the host entry IS a listing row of this value …
-    const plain = new SkillResolver(registry, dir).resolveForContext('brief_implementation');
-    expect(plain.listing.map((e) => e.slug)).toContain(BRIEF_IMPLEMENTATION_SKILL_SLUG);
+    const plain = new SkillResolver(registry, dir, undefined, () => ({ kind: 'none', reason: 'rig: no binding declaration' })).resolveForContext('brief');
+    expect(plain.listing.map((e) => e.slug)).toContain(BRIEF_AUTHORING_SKILL_SLUG);
     // … and once the row names it as binding, the prompt points at it and does not list it.
-    const { listing, bindingSkill } = resolver.resolveForContext('brief_implementation');
-    const out = build({ contextType: 'brief_implementation', availableSkills: listing, bindingSkill });
-    expect(out).toContain(`<binding_skill slug="${BRIEF_IMPLEMENTATION_SKILL_SLUG}"`);
-    expect(out).toContain(`title="${BRIEF_IMPLEMENTATION_SKILL.title}"`);
+    const { listing, bindingSkill } = resolver.resolveForContext('brief');
+    const out = build({ contextType: 'brief', brief: null, availableSkills: listing, bindingSkill });
+    expect(out).toContain(`<binding_skill slug="${BRIEF_AUTHORING_SKILL_SLUG}"`);
+    expect(out).toContain(`title="${BRIEF_AUTHORING_SKILL.title}"`);
     const listingBlock = /<available_skills>[\s\S]*?<\/available_skills>/.exec(out)?.[0] ?? '';
-    expect(listingBlock).not.toContain(`<skill slug="${BRIEF_IMPLEMENTATION_SKILL_SLUG}"`);
+    expect(listingBlock).not.toContain(`<skill slug="${BRIEF_AUTHORING_SKILL_SLUG}"`);
   });
 
   it('[ac:ac-przy-config-writingstyle-null-blok-pr] with config.writingStyle === null no value of the registry gets a <binding_skill> naming a writing style', () => {

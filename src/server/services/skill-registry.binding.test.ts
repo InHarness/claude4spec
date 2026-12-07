@@ -5,11 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SkillRegistry, SkillResolver, type BindingSkillDeclOf } from './skill-registry.js';
 import { listSkills } from './skill-operations.js';
 import { CONTEXT_TYPE_REGISTRY } from './context-types/registry.js';
-import {
-  BRIEF_IMPLEMENTATION_SKILL,
-  BRIEF_IMPLEMENTATION_SKILL_SLUG,
-  registerBriefImplementationSkill,
-} from '../implementations/brief-implementation-skill.js';
+import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from './brief-authoring-skill.js';
 import { buildBindingSkill, type BindingSkillScopeContribution } from './system-prompt/blocks/m37-skills.js';
 
 /**
@@ -78,19 +74,20 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
     writeStyle(stylesRoot, 'house-style');
     writeConfig(dir, 'house-style');
     const registry = SkillRegistry.load([{ dir: stylesRoot, source: 'user' }]);
-    registerBriefImplementationSkill(registry);
-    const declOf: BindingSkillDeclOf = (ct) =>
-      ct === 'brief_implementation' ? { kind: 'host-skill', slug: BRIEF_IMPLEMENTATION_SKILL_SLUG } : CONTEXT_TYPE_REGISTRY[ct]?.bindingSkill;
+    // 2.1.122 (M37 `fgehgc8h`): the one host entry is M21's `brief-authoring`, bound by the `brief` row.
+    registerBriefAuthoringSkill(registry);
+    const declOf: BindingSkillDeclOf = (ct) => CONTEXT_TYPE_REGISTRY[ct]?.bindingSkill;
     const resolver = new SkillResolver(registry, dir, undefined, declOf);
 
-    expect(resolver.resolveForContext('brief_implementation').bindingSkill).toEqual({
-      slug: BRIEF_IMPLEMENTATION_SKILL_SLUG,
-      title: BRIEF_IMPLEMENTATION_SKILL.title,
+    expect(CONTEXT_TYPE_REGISTRY.brief.bindingSkill).toEqual({ kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG });
+    expect(resolver.resolveForContext('brief').bindingSkill).toEqual({
+      slug: BRIEF_AUTHORING_SKILL_SLUG,
+      title: BRIEF_AUTHORING_SKILL.title,
       source: 'host-skill',
     });
     // Config null changes nothing for a host-skill row.
     writeConfig(dir, null);
-    expect(resolver.resolveForContext('brief_implementation').bindingSkill?.slug).toBe(BRIEF_IMPLEMENTATION_SKILL_SLUG);
+    expect(resolver.resolveForContext('brief').bindingSkill?.slug).toBe(BRIEF_AUTHORING_SKILL_SLUG);
   });
 
   it('[section:hobladq2] a host skill the registry does not hold does not resolve: no binding skill', () => {
@@ -101,17 +98,17 @@ describe('the turn binding skill (M37 m37attach, 2.1.121)', () => {
 
   it('[ac:ac-skill-wskazany-jako-wiazacy-w-bloku-b] the skill named as binding is not a row of the listing of the same turn', () => {
     const registry = SkillRegistry.load([]);
-    registerBriefImplementationSkill(registry);
-    const plain = new SkillResolver(registry, dir);
+    registerBriefAuthoringSkill(registry);
+    const plain = new SkillResolver(registry, dir, undefined, () => ({ kind: 'none', reason: 'rig: no binding declaration' }));
     // Without a binding declaration the host entry is an ordinary listing row …
-    expect(plain.resolveForContext('brief_implementation').listing.map((e) => e.slug)).toEqual([BRIEF_IMPLEMENTATION_SKILL_SLUG]);
+    expect(plain.resolveForContext('brief').listing.map((e) => e.slug)).toEqual([BRIEF_AUTHORING_SKILL_SLUG]);
     // … and once the row names it as binding, it leaves the listing.
-    const bound = new SkillResolver(registry, dir, undefined, () => ({ kind: 'host-skill', slug: BRIEF_IMPLEMENTATION_SKILL_SLUG }));
-    const { listing, bindingSkill } = bound.resolveForContext('brief_implementation');
-    expect(bindingSkill?.slug).toBe(BRIEF_IMPLEMENTATION_SKILL_SLUG);
-    expect(listing.map((e) => e.slug)).not.toContain(BRIEF_IMPLEMENTATION_SKILL_SLUG);
+    const bound = new SkillResolver(registry, dir);
+    const { listing, bindingSkill } = bound.resolveForContext('brief');
+    expect(bindingSkill?.slug).toBe(BRIEF_AUTHORING_SKILL_SLUG);
+    expect(listing.map((e) => e.slug)).not.toContain(BRIEF_AUTHORING_SKILL_SLUG);
     // Discovery, not access: the whole-registry listing still names it.
-    expect(bound.resolveAll().listing.map((e) => e.slug)).toContain(BRIEF_IMPLEMENTATION_SKILL_SLUG);
+    expect(bound.resolveAll().listing.map((e) => e.slug)).toContain(BRIEF_AUTHORING_SKILL_SLUG);
   });
 
   it('[section:d015saim] list_skills keeps its contract: the listing plus the project active writing style', () => {

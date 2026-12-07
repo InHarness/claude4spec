@@ -8,8 +8,10 @@ import { smartReplaceText, type MatchMode, type SmartEditReport, type SmartTextE
 
 /**
  * 2.1.106 (M65 `qcaf58bk`–`bvtqn4qk`, `eyds5h71`–`y0vekwau`, M62 `dntcorie`) —
- * the code changes of the builder role: `write_code_file`, `smart_replace`,
- * `move_code_file`, `delete_code_file` of the `implementation-tools` server.
+ * the code changes of a `brief_implementation` thread: `write_code_file`,
+ * `smart_replace`, `move_code_file`, `delete_code_file` of the
+ * `implementation-tools` server (2.1.122: the exception belongs to the thread
+ * type, not to a role — M65 `1zgve19j`, M62 `dntcorie`).
  *
  * - **Outside the roots facade.** The `sources` root keeps `zapis = nie`: its
  *   facade stays read-only for every other write. These writes are the one

@@ -12,11 +12,10 @@ import { contextTypeShellRowsFor, KNOWN_CONTEXT_TYPES } from '../../chat-context
 import { turnServerNames } from '../../turn-mcp-servers.js';
 import { HOST_PROJECT_TYPE_ENTRIES } from '../../../project-types/entries.js';
 import { MODULE_REQUIREMENTS } from '../../../project-types/module-requirements.js';
-import { IMPLEMENTATION_ROLES } from '../../../../shared/implementations.js';
 import { BRIEF_IMPLEMENTATION_COMPOSITION } from '../../system-prompt/compositions/brief-implementation.js';
 import { BRIEF_IMPLEMENTATION_ROW } from './brief-implementation.js';
 import { effectiveToolClass, gateServers } from '../../../operations/profile-gate.js';
-import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS_BY_ROLE } from '../../../mcp/implementation-tools.js';
+import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS } from '../../../mcp/implementation-tools.js';
 
 /**
  * 2.1.103 — unit `role-context`: the `brief_implementation` row (M65 `pj3hrslu`)
@@ -65,22 +64,21 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     ).toBe(true);
   });
 
-  it('[section:pj3hrslu] the profile gate (`Klasy operacji: read, brief`) keeps every implementation-tools tool of every role', () => {
-    // `get_brief` shares its name with M21's catalog row (class `brief`); it is not that row's tool.
-    expect(effectiveToolClass('get_brief', { server: 'brief-tools' })).toBe('brief');
-    expect(effectiveToolClass('get_brief', { server: 'implementation-tools' })).toBeUndefined();
-    for (const role of IMPLEMENTATION_ROLES) {
+  it('[section:pj3hrslu] [section:1zgve19j] the profile gate (`Klasy operacji: read, brief`) keeps the whole implementation-tools set of every brief_implementation node', () => {
+    // 2.1.122: one set for every node (M65 `1zgve19j`); `get_brief` is gone from this server.
+    expect(IMPLEMENTATION_TOOLS as readonly string[]).not.toContain('get_brief');
+    for (const node of ['builder', 'fixer', 'finalize']) {
       const server = buildImplementationToolsServer({
         threadId: 't1',
-        pin: { runPath: 'a.json', role, ...(role === 'planner' || role === 'auditor' ? {} : { stepId: 'u1' }) },
+        pin: { runPath: 'a.json', role: node, ...(node === 'finalize' ? {} : { stepId: 'u1' }) },
         codeRoot: '/w',
         projectDir: '/w',
         roots: { byKind: () => [], list: () => [] } as never,
         projectId: 'p1',
-        sources: { readBrief: async () => ({ body: '', origin: null }) },
+        sources: {},
       });
       const [gated] = gateServers(rowOperationClasses(BRIEF_IMPLEMENTATION_ROW), [{ name: 'implementation-tools', server }]);
-      expect(gated?.server.tools?.map((t) => t.name), role).toEqual([...IMPLEMENTATION_TOOLS_BY_ROLE[role]]);
+      expect(gated?.server.tools?.map((t) => t.name), node).toEqual([...IMPLEMENTATION_TOOLS]);
     }
   });
 

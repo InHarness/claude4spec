@@ -352,7 +352,11 @@ describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
     expect(row.moduleRequires).toEqual(['code-root']);
     expect(row.entry).toEqual(['default', 'consultation']);
     // 2.1.96 (M62 `m62ctxreg`): `+ code-tools + spec-skill-tools`; 2.1.121: `+ transagent-tools`.
-    expect(row.servers).toEqual(['code-tools', 'spec-skill-tools', 'transagent-tools']);
+    // 2.1.122 (M65 `1zgve19j`): `+ workflow-tools`, for the reading nodes of a workflow — mounted only with a step pin.
+    expect(row.servers).toEqual(['code-tools', 'spec-skill-tools', 'transagent-tools', 'workflow-tools']);
+    expect(turnServerNames(row, { parentThreadId: null }).has('workflow-tools')).toBe(false);
+    expect(turnServerNames(row, { parentThreadId: 'p', workflowStep: true }).has('workflow-tools')).toBe(true);
+    expect(row.servers).not.toContain('implementation-tools');
     expect(row.servers).not.toContain('pool');
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');

@@ -140,7 +140,6 @@ import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
 import { buildWorkflowToolsServer, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { buildCodeToolsServer, type CodeToolsFactory } from '../mcp/code-tools.js';
 import { buildImplementationToolsServer, implementationSources, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
-import { registerBriefImplementationSkill } from '../implementations/brief-implementation-skill.js';
 import { registerBriefAuthoringSkill } from '../services/brief-authoring-skill.js';
 import { registerBriefImplementationSpec } from '../implementations/brief-spec.js';
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
@@ -682,13 +681,13 @@ async function buildInner(
   // envelopes that did not load — into this project's SkillRegistry. Overlay
   // skills only on the trusted path (see `fanPluginSkills`).
   fanPluginSkills(skillRegistry, deps.pluginRegistry, overlayResult);
-  // 2.1.103 (M37 `zscui1qz`, M65 `1zgve19j`): the `host` source with the
-  // `brief-implementation` package — registered by M65, so only where M65 is
-  // mounted (`code-write`); pushed once, at the context's start.
-  if (moduleMounted(capabilities, 'M65')) registerBriefImplementationSkill(skillRegistry);
-  // 2.1.121 (M21 `r3fozhs4`, M37 `fgehgc8h`): the `brief-authoring` package — the
-  // one brief methodology, the binding skill of the `brief` row — registered by
-  // M21, so only where M21 exists (capability `briefs`); it joins the same `host` source.
+  // 2.1.122 (M37 `zscui1qz`, `fgehgc8h`): the `host` source and its entries are
+  // brought by the modules of the processes the skills serve; M65 has no host
+  // package any more (no `brief-implementation` skill), so the one entry is
+  // M21's. 2.1.121 (M21 `r3fozhs4`): the `brief-authoring` package — the one
+  // brief methodology, the binding skill of the `brief` row — registered by
+  // M21, so only where M21 exists (capability `briefs`); pushed once, at the
+  // context's start.
   if (capabilities.has(BRIEFS)) registerBriefAuthoringSkill(skillRegistry);
 
   // 2.1.77 (M13 L19 `pmm7cm4c`, M31 m31ctx001): without the capability
@@ -2007,9 +2006,10 @@ async function buildInner(
   /**
    * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`): the
    * `implementation-tools` factory — only where M65 is mounted (`code-write`),
-   * over the `sources` root as the code root, the brief read through M64's
+   * over the `sources` root as the code root, the patch filed through M64's
    * consented reads (`m65-requires-m64`). One fresh server per query, built
-   * from the role sub-thread's step pin (2.1.115, `workflow_step_pin`): the
+   * from the sub-thread's pin (2.1.115, `workflow_step_pin`), with the whole
+   * set whatever the node (2.1.122, M65 `1zgve19j`): the
    * run file is read from the root of the `workflow-runs` kind, resolved from
    * the registry BY KIND inside the server.
    */
@@ -2017,8 +2017,8 @@ async function buildInner(
     mounted('M65') && sourcesRoot && specProjectReads
       ? (() => {
           const codeRoot = path.resolve(cwd, sourcesRoot.dir);
-          // 2.1.121 (M65 `spivppxm`): `get_brief` reads this project's briefs; `create_patch` the declared specs.
-          const sources = implementationSources({ briefs: briefService, specProjects: specProjectReads });
+          // 2.1.122 (M65 `1zgve19j`): no brief read here (`get_run_input` of the engine); `create_patch` the declared specs.
+          const sources = implementationSources({ specProjects: specProjectReads });
           return {
             codeRoot,
             build: ({ threadId, pin }) =>

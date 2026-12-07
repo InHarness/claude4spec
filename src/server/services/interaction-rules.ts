@@ -1,5 +1,4 @@
 import type { ChatContextType } from '../../shared/entities.js';
-import { IMPLEMENTATION_ROLES, type ImplementationRole } from '../../shared/implementations.js';
 
 /* ─────────────────── 0.2.19: domain rules per interaction type ───────────────────
  *
@@ -168,107 +167,43 @@ No chaining:
   - Opening a \`brief\` child is not a consultation chain.`;
 
 /**
- * 2.1.103, 2.1.106 (M65 `rcs4dsha`, `mn0svltc`) — the body of
+ * 2.1.122 (M65 `rcs4dsha`, `mn0svltc`) — the body of
  * `<interaction_context type="brief_implementation">`, code-snippet
- * `szablon-interaction-context-brief-implementation` verbatim. It is a template:
- * `{role}` and the variant of the role write rule (the
- * {@link BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT} line — one for the builder,
- * one for the other roles) come from the `role` field of the role sub-thread's
- * step pin (2.1.115: `chat_thread.workflow_step_pin`, M66 `666gobpq`), filled
- * per turn by {@link briefImplementationRules}. The rules of each role are M65
- * `mn0svltc`.
+ * `szablon-interaction-context-brief-implementation`: the rules of the TYPE,
+ * one variant for every node of a workflow run, with nothing filled per turn —
+ * what a node does is said by its first message (the node's prompt in the
+ * description), not by the block. The 2.1.106–2.1.121 role template (`{role}`,
+ * the role write rule and the role check rule, filled from the step pin's
+ * `role`) is gone.
+ *
+ * As in 2.1.121, the builder runs nothing in this codebase: there are no
+ * command tools (`list_commands`, `run_command`) in `implementation-tools`, so
+ * the write line keeps "you have no shell and run nothing" where the snippet
+ * says "you have no shell, and you run only the project's commands, with
+ * run_command".
  */
-export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT =
-  '{role_write_rule, by the role of the step pin: builder → "Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need. Besides code you write only patches, with create_patch."; auditor → "You change no file; the only thing you write is the brief\'s flag, with mark_brief_implemented."; planner, verifier, reviewer → "You change no file."}';
+export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.
 
-/**
- * 2.1.109 (M65 `mn0svltc`) — the slot of the role check rule: a line of its own
- * in `Your step:` for the builder and the verifier; for the planner and the
- * reviewer the whole line (with its `  - ` and newline) is dropped.
- */
-export const BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT =
-  '{role_check_rule, by the role of the step pin: builder → "Findings from: check are the output of a check command for you to fix, also when the error was already there at the base. Report every deviation from the brief with create_patch in this same turn, naming the spec project and the release you read when you found it, and put the patch path in your result; if filing fails, keep your code work and report the deviation in your result without a path."; verifier → "A fix of a check error outside the unit\'s goal is not a deviation from the goal."; planner → "Give every criterion and entity the brief names to exactly one unit. Every `read` entry names a spec project and one of its releases; take release names from get_spec_project_scope. If the brief has no content, ask a role question with reason brief-empty; if it points at a release that does not exist or at a spec that is not ready, ask with reason spec-unreadable — before you submit a plan."; auditor → "After the last step, compare the brief (get_brief) with the diff of the whole run and the step reports. If the brief is realised in full, call mark_brief_implemented and submit complete; otherwise do not call it, submit incomplete and say in findings what is missing."; reviewer → no line}';
-
-export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are the {role} of ONE step of the brief-implementation workflow run by c4s. The workflow engine, not you, decides what happens next, writes the run file and commits.
-
-Your step:
-  - Start with load_skill_file("brief-implementation", "modes/{role}.md") and follow it.
-  - Read what your step is about with the workflow-tools and implementation-tools listed in <tooling>; you never pass paths or ids, the step pin of this thread decides them.
-  - Read the specification only in released versions, and only where the brief or your unit's \`read\` points; never read its current state.
-  - ${BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT}
+Your node:
+  - Your first message says what this node does; follow it.
+  - Read the specification only in released versions, and only where your first message points; never read its current state.
+  - When you cannot do what your first message asks, ask your question instead of submitting a result.
 
 Your result:
-  - End the turn by calling submit_result exactly once with your role's result. A result that fails validation is fixed and submitted again in this same turn.
-  - A turn without an accepted submit_result is a failed step.
+  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.
+  - A turn without an accepted submit_result is a failed node.
 
 Turn invariant:
+  - Change code only with the code-write tools listed in <tooling>; you have no shell and run nothing. Read a refusal before retrying: it carries what you need.
   - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.
-  - ${BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT}
   - Leave the working tree as it is when you finish; never revert changes you did not make.`;
 
-/** The builder's variant of the role write rule, verbatim from the template's slot. */
-export const BRIEF_IMPLEMENTATION_BUILDER_WRITE_RULE =
-  'Change code only with smart_replace, write_code_file, move_code_file and delete_code_file; you have no shell and run nothing. Prefer smart_replace over rewriting a file. Read a refusal before retrying: it carries what you need. Besides code you write only patches, with create_patch.';
-/** 2.1.121 (M65 `mn0svltc`): the auditor's variant of the role write rule, verbatim from the template's slot. */
-export const BRIEF_IMPLEMENTATION_AUDITOR_WRITE_RULE =
-  "You change no file; the only thing you write is the brief's flag, with mark_brief_implemented.";
-/** The variant of the role write rule for planner, verifier and reviewer, verbatim from the template's slot. */
-export const BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE = 'You change no file.';
-
-/** The builder's variant of the role check rule, verbatim from the template's slot (2.1.121: with `create_patch`). */
-export const BRIEF_IMPLEMENTATION_BUILDER_CHECK_RULE =
-  'Findings from: check are the output of a check command for you to fix, also when the error was already there at the base. Report every deviation from the brief with create_patch in this same turn, naming the spec project and the release you read when you found it, and put the patch path in your result; if filing fails, keep your code work and report the deviation in your result without a path.';
-/** The verifier's variant of the role check rule, verbatim from the template's slot. */
-export const BRIEF_IMPLEMENTATION_VERIFIER_CHECK_RULE = "A fix of a check error outside the unit's goal is not a deviation from the goal.";
-/** 2.1.121 (M65 `mn0svltc`): the planner's variant of the role check rule, verbatim from the template's slot. */
-export const BRIEF_IMPLEMENTATION_PLANNER_CHECK_RULE =
-  'Give every criterion and entity the brief names to exactly one unit. Every `read` entry names a spec project and one of its releases; take release names from get_spec_project_scope. If the brief has no content, ask a role question with reason brief-empty; if it points at a release that does not exist or at a spec that is not ready, ask with reason spec-unreadable — before you submit a plan.';
-/** 2.1.121 (M65 `mn0svltc`): the auditor's variant of the role check rule, verbatim from the template's slot. */
-export const BRIEF_IMPLEMENTATION_AUDITOR_CHECK_RULE =
-  'After the last step, compare the brief (get_brief) with the diff of the whole run and the step reports. If the brief is realised in full, call mark_brief_implemented and submit complete; otherwise do not call it, submit incomplete and say in findings what is missing.';
-
-/** 2.1.109 (M65 `mn0svltc`) — the role check rule by the pin's role; `null` means the line is not there. */
-export const BRIEF_IMPLEMENTATION_ROLE_CHECK_RULES: Readonly<Record<ImplementationRole, string | null>> = {
-  planner: BRIEF_IMPLEMENTATION_PLANNER_CHECK_RULE,
-  builder: BRIEF_IMPLEMENTATION_BUILDER_CHECK_RULE,
-  verifier: BRIEF_IMPLEMENTATION_VERIFIER_CHECK_RULE,
-  reviewer: null,
-  auditor: BRIEF_IMPLEMENTATION_AUDITOR_CHECK_RULE,
-};
-
-/** 2.1.106 (M65 `rcs4dsha`) — the role write rule by the pin's role: the builder's, the auditor's or the other roles' variant. */
-export const BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES: Readonly<Record<ImplementationRole, string>> = {
-  planner: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
-  builder: BRIEF_IMPLEMENTATION_BUILDER_WRITE_RULE,
-  verifier: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
-  reviewer: BRIEF_IMPLEMENTATION_OTHER_ROLES_WRITE_RULE,
-  auditor: BRIEF_IMPLEMENTATION_AUDITOR_WRITE_RULE,
-};
-
-/** The body of one role sub-thread's `<interaction_context>`: the template filled from the step pin's role. */
-export function briefImplementationRules(role: ImplementationRole): string {
-  const checkRule = BRIEF_IMPLEMENTATION_ROLE_CHECK_RULES[role];
-  const withCheckRule =
-    checkRule === null
-      ? BRIEF_IMPLEMENTATION_RULES_TEMPLATE.replaceAll(`  - ${BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT}\n`, '')
-      : BRIEF_IMPLEMENTATION_RULES_TEMPLATE.replaceAll(BRIEF_IMPLEMENTATION_ROLE_CHECK_RULE_SLOT, checkRule);
-  return withCheckRule.replaceAll(BRIEF_IMPLEMENTATION_ROLE_WRITE_RULE_SLOT, BRIEF_IMPLEMENTATION_ROLE_WRITE_RULES[role]).replaceAll('{role}', role);
-}
-
 /**
- * 2.1.103 (M65 `rcs4dsha`) — the rules a turn renders: the row's, and for a
- * `brief_implementation` sub-thread with a step pin (2.1.115) the template
- * filled from the pin's role. A role this workflow does not have, or the row
- * reached without a pin, keeps the unfilled template (never a turn's real
- * state: the engine founds every such sub-thread with its step pin).
+ * The rules a turn renders: the row's, verbatim. 2.1.122 (M65 `rcs4dsha`): a
+ * `brief_implementation` thread has one body for every node, so nothing is
+ * filled from the thread's pin.
  */
-export function interactionRulesForTurn(
-  contextType: ChatContextType,
-  pin: { role: string } | null | undefined,
-): string {
-  if (pin && contextType === 'brief_implementation' && (IMPLEMENTATION_ROLES as readonly string[]).includes(pin.role)) {
-    return briefImplementationRules(pin.role as ImplementationRole);
-  }
+export function interactionRulesForTurn(contextType: ChatContextType): string {
   return INTERACTION_RULES[contextType];
 }
 
@@ -283,6 +218,6 @@ export const INTERACTION_RULES: Record<ChatContextType, string> = {
   patch: PATCH_RULES,
   ask: ASK_RULES,
   code_reader: CODE_READER_RULES,
-  // 2.1.103 (M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc`): the template, filled per turn from the step pin.
+  // M65 `pj3hrslu` → `Reguły domenowe`: `mn0svltc` (2.1.122: one body for every node, nothing filled per turn).
   brief_implementation: BRIEF_IMPLEMENTATION_RULES_TEMPLATE,
 };

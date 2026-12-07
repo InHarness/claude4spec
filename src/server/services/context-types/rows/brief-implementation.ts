@@ -13,24 +13,26 @@
  *   `workflow-tools` is a row position because the engine's server is mounted
  *   only in a turn of a value whose row names it (M66 `8icfbtzp`); it carries
  *   the loop's tools (the step, the result, the run diff). `implementation-tools`
- *   is mounted per the `role` of the step pin (`IMPLEMENTATION_TOOLS_BY_ROLE`) —
- *   the declaration's `Narzędzia roli` column takes only the engine's tools,
- *   so it cannot express that.
+ *   mounts its whole set in every thread of this value, whatever the node
+ *   (2.1.122, M65 `1zgve19j`); a `code_reader` thread never has it. The reading
+ *   nodes (planner, verifier, reviewer) run in `code_reader`; only the builder
+ *   and — until the node graph (u4 of the brief 2.1.121 → 2.1.122) moves the
+ *   brief's flag to a `finalize` node — the auditor are threads of this value.
  * - `Postura: niedostępna` — the workflow engine decides the step, so a role
  *   sub-thread has nothing to plan.
- * - `Grupy wbudowane: wszystkie` — for every role (2.1.106): code is read with
- *   the code-root reads and changed with the builder's code-write tools of
+ * - `Grupy wbudowane: wszystkie` — for every node (2.1.106, 2.1.122): code is read with
+ *   the code-root reads and changed with the code-write tools of
  *   `implementation-tools`; built-in tools would depend on the project setting
  *   and bring a shell the implementation never runs.
  * - `Klasy operacji: read, brief` (2.1.121) — `brief` admits `create_patch` and
- *   `mark_brief_implemented`, which have operation records and which
- *   `implementation-tools` mounts only for the builder and the auditor (M65
- *   `1zgve19j`); neither class cuts the builder's code-write tools, which have
+ *   `mark_brief_implemented`, which have operation records (M65 `1zgve19j`);
+ *   neither class cuts the code-write tools, which have
  *   no operation record (M44 `3f5ej79s`, M65 `g6kq8zug`).
  * - `Subagent: —`; `Zadania w tle: wyłączone` — the engine waits for the end of
  *   the turn, and a background task would outlive the step.
- * - `Reguły domenowe` — M65 `mn0svltc`, rendered as the template
- *   `szablon-interaction-context-brief-implementation` filled from the step pin.
+ * - `Reguły domenowe` — M65 `mn0svltc`, the snippet
+ *   `szablon-interaction-context-brief-implementation`: the rules of the type,
+ *   one variant for every node, nothing filled from the pin (2.1.122).
  * - `Kompozycja: własna` — M65 `8042q158` (`compositions/brief-implementation.ts`).
  * - `Wątek: —` (2.1.115) — the step pin belongs to the engine, not to an artifact.
  */
@@ -58,8 +60,8 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   backgroundTasks: 'disabled',
   interactionRules: INTERACTION_RULES.brief_implementation,
   promptComposition: { own: BRIEF_IMPLEMENTATION_COMPOSITION },
-  // `Wiążący skill: —` (2.1.121, M65 `pj3hrslu`) — the role's skill and mode file
-  // are pointed at by the step pin, not by the value (M65 `1zgve19j`).
-  bindingSkill: { kind: 'none', reason: 'the step pin, not the value, points the role at its skill and mode file' },
+  // `Wiążący skill: —` (2.1.122, M65 `pj3hrslu`) — a node's instructions are its prompt
+  // in the description (M65 `zz8f1kjj`); a skill would repeat them in a second place.
+  bindingSkill: { kind: 'none', reason: "the node's prompt in the description carries its instructions; a skill would repeat them in a second place" },
   threadArtifact: null,
 };

@@ -3,7 +3,8 @@
  * workflow sub-thread (M66 `vk0kul02`, `4wjznbrz`, `rj12047l`, `8icfbtzp`;
  * mcp-tools `workflow-tools-get-my-step`, `workflow-tools-validate-result`,
  * `workflow-tools-submit-result`, `workflow-tools-get-run-overview`,
- * `workflow-tools-get-run-diff`).
+ * `workflow-tools-get-run-diff`; 2.1.122, M65 `1zgve19j`: `get_run_input`,
+ * the read of the run's input artifact, which replaced `implementation-tools · get_brief`).
  *
  * The thread is pinned (`chat_thread.workflow_step_pin`, M66 `666gobpq`) to
  * `{ runPath, role, stepId?, partId? }`, and the tools know the pin: none takes
@@ -16,7 +17,8 @@
  * Its tools follow the role kind of the pin ({@link workflowToolsForRole}):
  * every role gets `get_my_step`, `validate_result` and `submit_result`; the
  * assessing roles also `get_run_overview` and `get_run_diff`; beyond that only
- * the tools of the declaration's `Narzędzia roli` column.
+ * the tools of the declaration's `Narzędzia roli` column (`get_run_input` is
+ * given only that way).
  *
  * The tools are outside the operation catalog and pass the turn's profile gate
  * as tools without a record (M44 `3f5ej79s`). They read the run file from the
@@ -70,6 +72,8 @@ export const SUBMIT_RESULT_DESCRIPTION =
   "Hand your role's result for the pinned step to the workflow loop. This is the only way your work is recorded. The result is validated against your role's schema and the workflow's validator; on error you get every problem at once — fix the result and call again in the same turn. A writing role reporting `finished` without having changed anything in the commit scope during this thread is refused: make the changes you meant to make and submit again, or — if the step really needs no change — submit the same result with `confirmNoChanges: true`.";
 export const GET_RUN_OVERVIEW_DESCRIPTION =
   'Read the whole run: every step with its status and round, the decisions taken so far and the open findings. Use it as an assessing role to see where the step you judge sits in the run.';
+export const GET_RUN_INPUT_DESCRIPTION =
+  "Read the artifact this run works on (its input, e.g. the brief it implements): its kind, project and path, and its content as the workflow reads it. The thread's pin decides which run; you pass nothing.";
 export const GET_RUN_DIFF_DESCRIPTION =
   'Read the changes made in the commit scope, without the run file itself. Pass `stepId` to see what one step changed since it started; omit it to see everything the run changed since its base commit. Pass `stat: true` first to get only the list of files with line counts. A diff over the response budget ends on a whole file with `truncated: true` and `nextPath`; call again with `fromPath` set to it to read the rest.';
 
@@ -78,7 +82,7 @@ const READ_HINTS = { readOnlyHint: true, idempotentHint: true } as const;
 const SUBMIT_HINTS = { idempotentHint: false } as const;
 
 /** Every tool of the server, in the order of the `<tooling>` line (`szablon-tooling-workflow-tools`). */
-export const WORKFLOW_TOOLS = ['get_my_step', 'validate_result', 'submit_result', 'get_run_overview', 'get_run_diff'] as const;
+export const WORKFLOW_TOOLS = ['get_my_step', 'validate_result', 'submit_result', 'get_run_input', 'get_run_overview', 'get_run_diff'] as const;
 export type WorkflowToolName = (typeof WORKFLOW_TOOLS)[number];
 
 /** The tools every role gets (M66 `rj12047l`). */
@@ -115,6 +119,11 @@ export const STEP_NOT_FOUND = 'STEP_NOT_FOUND';
  */
 export const WORKFLOW_RUN_NOT_FOUND = 'WORKFLOW_RUN_NOT_FOUND';
 export const STEP_NOT_STARTED = 'STEP_NOT_STARTED';
+/**
+ * ASSUMPTION:workflow-tools-refusals — `get_run_input` of a run whose
+ * workflow declares no read of its input (`Wejście.read`).
+ */
+export const RUN_INPUT_UNREADABLE = 'RUN_INPUT_UNREADABLE';
 
 // ── the server ────────────────────────────────────────────────────────────────
 
@@ -277,6 +286,25 @@ export function buildWorkflowToolsServer(ctx: WorkflowToolsContext): CapturedMcp
         return answer.accepted ? { accepted: true } : { accepted: false, problems: answer.problems };
       }),
       SUBMIT_HINTS,
+    ),
+    get_run_input: mcpTool(
+      'get_run_input',
+      GET_RUN_INPUT_DESCRIPTION,
+      {},
+      guarded('get_run_input', async () => {
+        const file = readPinnedRun(ctx);
+        const reg = registered(ctx);
+        const decl = reg ? reg.thread.decl : (ctx.registry ?? WORKFLOW_REGISTRY).get(file.workflow);
+        const read = decl?.workflow?.input?.read;
+        if (!read) {
+          throw new DomainError(RUN_INPUT_UNREADABLE, `workflow '${file.workflow}' declares no read of its input`);
+        }
+        const input = { ...file.input };
+        const projectDir = reg ? reg.thread.ctx.projectDir : ctx.projectDir;
+        const projectId = reg ? reg.thread.ctx.projectId : (ctx.projectId ?? input.projectId);
+        return { input, content: await read({ projectId, projectDir, input }) };
+      }),
+      READ_HINTS,
     ),
     get_run_overview: mcpTool(
       'get_run_overview',

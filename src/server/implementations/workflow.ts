@@ -15,9 +15,12 @@
  *  - **Start refusals** (`cu4ywshv`): none of its own.
  *  - **Roles** (`y25ecgwj`): `planner` (planning), `builder` (writing, with
  *    `get_run_diff`), `verifier` and `reviewer` (step-assessing) and `auditor`
- *    (whole-assessing, `complete` → dalej, `incomplete` → dalej), all in
- *    `brief_implementation` threads with no pinned artifact, instructed by the
- *    skill `brief-implementation` (`modes/<role>.md`), results checked by
+ *    (whole-assessing, `complete` → dalej, `incomplete` → dalej), with no
+ *    pinned artifact — 2.1.122: the reading nodes (planner, verifier,
+ *    reviewer) in `code_reader` threads, builder and auditor in
+ *    `brief_implementation` threads — instructed by the
+ *    first message (`./role-instructions.ts`; 2.1.122: the host skill
+ *    `brief-implementation` is gone), results checked by
  *    `./role-results.ts`. The role tools' mount is `implementation-tools`'
  *    (M65 `1zgve19j`): the builder files deviations with `create_patch`, the
  *    auditor marks the brief with `mark_brief_implemented`.
@@ -45,7 +48,6 @@ import path from 'node:path';
 import { BRIEF_IMPLEMENTATION_CONTEXT_TYPE, type ImplementationRole } from '../../shared/implementations.js';
 import { workflowStepsInOrder, type WorkflowRunFile, type WorkflowRunInput } from '../../shared/workflow-runs.js';
 import { MODULE_REQUIREMENTS } from '../project-types/module-requirements.js';
-import { BRIEF_IMPLEMENTATION_SKILL_SLUG } from '../services/system-prompt/compositions/brief-implementation.js';
 import type {
   WorkflowDeclaration,
   WorkflowLevel,
@@ -56,9 +58,10 @@ import type {
   WorkflowWaitingReason,
 } from '../workflows/declaration.js';
 import { relativeArtifactPath } from '../workflows/declaration.js';
-import { briefImplementationSpecFor, type BriefRef } from './brief-spec.js';
+import { briefImplementationSpecFor, type BriefContent, type BriefRef } from './brief-spec.js';
 import { IMPLEMENTATION_SETTINGS_FIELDS } from './implementation-settings-fields.js';
 import { PLAN_VALIDATOR_RULES, checkPlanDraftShape, checkPlanReads } from './plan-validator.js';
+import { ROLE_INSTRUCTIONS, roleInstructionSnippet } from './role-instructions.js';
 import { ROLE_RESULT_SNIPPETS, auditorVerdictOf, builderDeviationsOf, roleResultSchemaProblems } from './role-results.js';
 
 export const BRIEF_IMPLEMENTATION_WORKFLOW_NAME = 'brief-implementation';
@@ -96,6 +99,15 @@ export function briefOf(ctx: Pick<WorkflowStartContext, 'input'>): BriefRef {
   return { projectId: ctx.input.projectId, path: ctx.input.path };
 }
 
+/**
+ * 2.1.122 (M65 `1zgve19j`) — `Wejście.read`: the input brief as `get_run_input`
+ * hands it to the planner and the auditor (body, origin, implemented), read
+ * through the project's port; it refuses as `get-brief` does.
+ */
+export async function readBriefInput(ctx: Pick<WorkflowStartContext, 'projectDir' | 'input'>): Promise<BriefContent> {
+  return briefImplementationSpecFor(ctx.projectDir).readBrief(briefOf(ctx));
+}
+
 // ── Odmowy startu ─────────────────────────────────────────────────────────────
 
 /** M65 `cu4ywshv`: the workflow has no start refusal of its own. */
@@ -103,23 +115,35 @@ const START_REFUSALS: WorkflowStartRefusal[] = [];
 
 // ── Role ──────────────────────────────────────────────────────────────────────
 
-/** The mode file of a role in the skill `brief-implementation`. */
-function modeOf(role: ImplementationRole): string {
-  return `modes/${role}.md`;
-}
+/**
+ * 2.1.122 (M65 `1zgve19j`, M62): the context type a node runs in. A node that only reads (planner,
+ * verifier, reviewer) is a `code_reader` thread — code-tools and, with its step pin, workflow-tools,
+ * but no `implementation-tools`. A node that writes is a `brief_implementation` thread with the whole
+ * set: the builder, and — until the node graph (u4) moves the brief's flag to a `finalize` node — the
+ * auditor, whose `mark_brief_implemented` lives on that server, so until u4 it also holds the
+ * code-write tools and `create_patch`, which its instructions forbid it to use. The auditor is
+ * not yet a `code_reader` node, against M65 `1zgve19j` and M62: the brief's flag is declared as
+ * `implementation-tools.mark_brief_implemented` (M21 catalog rendering) and has no other mount
+ * until u4. This gap is a `missing` deviation in the `deviations` of u3's builder result; the
+ * node graph of u4 closes it by moving the flag to `finalize`.
+ */
+export const CODE_READER_CONTEXT_TYPE = 'code_reader';
 
 function roleRow(
   name: ImplementationRole,
   kind: WorkflowRole['kind'],
+  contextType: string,
   roleTools: readonly string[],
   verdicts: WorkflowRole['verdicts'],
 ): WorkflowRole {
   return {
     name,
     kind,
-    contextType: BRIEF_IMPLEMENTATION_CONTEXT_TYPE,
+    contextType,
     pinnedArtifact: null,
-    instructions: { kind: 'skill', slug: BRIEF_IMPLEMENTATION_SKILL_SLUG, mode: modeOf(name) },
+    // 2.1.122 (M65 `rcs4dsha`; M37): the host skill `brief-implementation` is gone and the rules
+    // block is one body for every node, so the first message carries what the role does.
+    instructions: { kind: 'template', snippet: roleInstructionSnippet(name), template: ROLE_INSTRUCTIONS[name] },
     roleTools,
     resultSchema: { snippet: ROLE_RESULT_SNIPPETS[name], validate: (result) => roleResultSchemaProblems(name, result) },
     verdicts,
@@ -127,12 +151,14 @@ function roleRow(
 }
 
 const ROLES: WorkflowRole[] = [
-  roleRow('planner', 'planning', [], null),
-  roleRow('builder', 'writing', ['get_run_diff'], null),
-  roleRow('verifier', 'step-assessing', [], { covered: 'next', gaps: 'round' }),
-  roleRow('reviewer', 'step-assessing', [], { approve: 'next', changes: 'round' }),
+  // 2.1.122 (M65 `1zgve19j`): the input brief is read with the engine's `get_run_input`
+  // (`Wejście.read` below), now that `get_brief` left `implementation-tools`.
+  roleRow('planner', 'planning', CODE_READER_CONTEXT_TYPE, ['get_run_input', 'get_run_overview'], null),
+  roleRow('builder', 'writing', BRIEF_IMPLEMENTATION_CONTEXT_TYPE, ['get_run_diff'], null),
+  roleRow('verifier', 'step-assessing', CODE_READER_CONTEXT_TYPE, [], { covered: 'next', gaps: 'round' }),
+  roleRow('reviewer', 'step-assessing', CODE_READER_CONTEXT_TYPE, [], { approve: 'next', changes: 'round' }),
   // 2.1.121 (M65 `y25ecgwj`): both verdicts lead on — `incomplete` leaves the brief pending.
-  roleRow('auditor', 'whole-assessing', [], { complete: 'next', incomplete: 'next' }),
+  roleRow('auditor', 'whole-assessing', BRIEF_IMPLEMENTATION_CONTEXT_TYPE, ['get_run_input'], { complete: 'next', incomplete: 'next' }),
 ];
 
 // ── Model kroków ──────────────────────────────────────────────────────────────
@@ -276,6 +302,8 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
       kind: BRIEF_INPUT_KIND,
       project: 'current',
       file: { description: "the brief file, as a path relative to this project's briefs directory", pathOf: relativeArtifactPath },
+      // 2.1.122 (M65 `1zgve19j`): what `get_run_input` answers — the brief read in the run's own project.
+      read: readBriefInput,
     },
     commitRepository: 'code',
     runId: briefImplementationRunId,

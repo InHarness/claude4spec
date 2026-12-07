@@ -46,22 +46,26 @@ export interface HostToolLocation {
 
 /**
  * 2.1.103 (M65 L3, second posture) — host servers whose module owns NO catalog
- * operation: none of their tools has a record, by name or by rendering. Without
- * this, `implementation-tools.get_brief` (the planner's read of the brief in the
- * spec project) would be classed by M21's `get_brief` row (`brief`) merely by
- * sharing its name, and the `read`-only `brief_implementation` profile would cut
- * it. ASSUMPTION:catalog-free-host-servers (dev-0011).
+ * operation: none of their tools has a record, by name or by rendering, so a
+ * tool is never classed by another module's row merely by sharing its name.
+ * (2.1.122: `implementation-tools.get_brief`, the case this was made for, is
+ * gone — the engine's `get_run_input` reads the input brief.)
+ * ASSUMPTION:catalog-free-host-servers (dev-0011).
  *
  * M66 (`vk0kul02`): the tools of `workflow-tools` are outside the catalog too and
  * pass the turn's profile gate as tools without a record.
  *
  * 2.1.121: `implementation-tools.mark_brief_implemented` is the declared
  * internal rendering of M21's `mark_brief_implemented` (a `brief`-class row),
- * yet it stays outside the gate's classification here: the server is mounted
- * per the step pin's role, which is what decides who may set the flag. The same
+ * yet it stays outside the gate's classification here: 2.1.122 (M65
+ * `1zgve19j`) the server mounts its whole set in every `brief_implementation`
+ * thread, and which node sets the flag is said by the description's prompts
+ * (a soft gate). The reading nodes (planner, verifier, reviewer) run in
+ * `code_reader`, which has no such server; builder and auditor run in
+ * `brief_implementation` — the auditor until the node graph of the description
+ * (u4 of the brief 2.1.121 → 2.1.122) moves the flag to a `finalize` node. The same
  * holds for `implementation-tools.create_patch` (M23 `m23mcp01`), the declared
- * internal rendering of `create_patch`: the builder files it (the exception to
- * the role's write rule stands in M65).
+ * internal rendering of `create_patch`: the builder files it (M65).
  */
 export const CATALOG_FREE_HOST_SERVERS: ReadonlySet<string> = new Set(['implementation-tools', 'workflow-tools']);
 

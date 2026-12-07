@@ -1,7 +1,7 @@
 /**
- * `implementation-tools` — M65's in-process MCP server: the role tools of a
- * sub-thread of the workflow `brief-implementation` (M65 L3 `g6kq8zug`,
- * `1zgve19j`, L15 `pj3hrslu`).
+ * `implementation-tools` — M65's in-process MCP server: the tools of a
+ * `brief_implementation` sub-thread of the workflow `brief-implementation`
+ * (M65 L3 `g6kq8zug`, `1zgve19j`, L15 `pj3hrslu`).
  *
  * 2.1.115 (M65 `u8q0d4zj` "Bez własnego przypięcia"): the module has no pin of
  * its own. A role runs as a sub-thread of a workflow run, pinned by the engine
@@ -10,17 +10,21 @@
  * a path or an id. The loop's own tools — reading the step, the overview, the
  * run diff, validating and submitting the result — are the engine's
  * (`workflow-tools`, M66 `8icfbtzp`); this server keeps only what the engine
- * has not, mounted per the step pin's role ({@link IMPLEMENTATION_TOOLS_BY_ROLE}):
- *   - the writing role (`builder`): the code changes — `write_code_file`,
- *     `smart_replace`, `move_code_file`, `delete_code_file` (its
- *     `get_run_diff` comes from `workflow-tools` through the declaration's
- *     `Narzędzia roli`);
- *   - the planner and the auditor: `get_brief` (2.1.121: the brief of this
- *     project's `briefs` root);
- *   - the builder alone: `create_patch`; the auditor alone:
- *     `mark_brief_implemented` (2.1.121, M65 `1zgve19j`);
- *   - the rest of the server (`get_dependencies`) — every role that works on a
- *     unit.
+ * has not.
+ *
+ * 2.1.122 (M65 `1zgve19j` "Cały zestaw `implementation-tools`"): the server
+ * mounts its WHOLE set ({@link IMPLEMENTATION_TOOLS}) in every
+ * `brief_implementation` thread, with no distinction between the nodes — the
+ * code changes (`write_code_file`, `smart_replace`, `move_code_file`,
+ * `delete_code_file`), `create_patch`, `mark_brief_implemented` and
+ * `get_dependencies`. Which node calls what is said only by the description's
+ * prompts (a soft gate). The reading nodes (planner, verifier, reviewer) run
+ * in `code_reader`, with no such server at all (`implementations/workflow.ts`);
+ * the auditor stays a `brief_implementation` thread until the node graph of
+ * the description (u4 of the brief 2.1.121 → 2.1.122) moves the brief's flag
+ * to a `finalize` node. The mount by the pin's role and
+ * `get_brief` are gone: the input brief is read by the engine's
+ * `workflow-tools · get_run_input`.
  * Removed at 2.1.115 (read from the release delta 2.1.114 → 2.1.115):
  * `get_my_unit`, `get_implementation_overview`, `get_unit_diff`,
  * `submit_result` (with its `NO_CHANGES` refusal and the nudges) and
@@ -29,14 +33,15 @@
  * The module is in the SECOND posture of L3: it owns no catalog operation.
  * 2.1.121 (M65 `g6kq8zug`, `pj3hrslu`): the value's profile gate admits the
  * classes `read` and `brief` — `create_patch` and `mark_brief_implemented`
- * have operation records, mounted only for the builder and the auditor; the
+ * have operation records; the
  * code-write tools pass the gate as tools without a record (M44 `3f5ej79s`). The run file is read from the working tree, from
  * the root of the `workflow-runs` kind resolved from the registry BY KIND;
  * nothing here writes it — the engine is its only writer.
  *
  * The builder's code changes run in the host process on the code root
  * ({@link CodeWriter}, M65 `qcaf58bk`–`y0vekwau`), past the `sources` root's
- * facade (the one exception to its `zapis = nie`, M62 `dntcorie`). They never
+ * facade (the one exception to its `zapis = nie`, M62 `dntcorie`, 2.1.122: granted
+ * to the thread type `brief_implementation`, not to a role). They never
  * touch `.claude4spec/`, commit nothing and leave the git index alone.
  */
 import { z } from 'zod';
@@ -44,7 +49,6 @@ import { createMcpServer, mcpTool, type CapturedMcpServer } from '../plugin-runt
 import { toolError, toolFailure, toolSuccess } from '../operations/envelope.js';
 import { DomainError } from '../services/tags.js';
 import type { RootRegistry } from '../roots/registry.js';
-import { type ImplementationRole, IMPLEMENTATION_ROLES } from '../../shared/implementations.js';
 import {
   STEP_BASE,
   STEP_CLOSE,
@@ -65,7 +69,6 @@ import {
 } from '../workflows/run-file.js';
 import { runCommits } from '../workflows/run-git.js';
 import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } from '../code-spec-projects/spec-project-reads.js';
-import type { Brief } from '../../shared/entities.js';
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
@@ -74,9 +77,6 @@ export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
 // ── the records' text, verbatim ────────────────────────────────────────────────
 
-// 2.1.121 (mcp-tool `implementation-tools-get-brief`): the brief of this project's briefs.
-export const GET_BRIEF_DESCRIPTION =
-  "Read the brief this implementation turns into a plan, from this project's briefs. Takes no arguments.";
 export const GET_DEPENDENCIES_DESCRIPTION =
   'List the units your unit depends on, with their title, goal, status and — for a committed unit — the SHA of its commit, so you can build on what they delivered and read their code as of that commit. Takes no arguments.';
 
@@ -105,10 +105,13 @@ const MOVE_HINTS = { readOnlyHint: false, destructiveHint: true, idempotentHint:
 /** `smart_replace`'s record: not read-only, destructive, not idempotent (a repeat misses its `find`), closed world. */
 const EDIT_HINTS = MOVE_HINTS;
 
-/** Every tool of the server, in the order of the `<tooling>` line (`szablon-tooling-implementation-tools`). */
+/**
+ * Every tool of the server, in the order of the `<tooling>` line
+ * (`szablon-tooling-implementation-tools`, 2.1.122: a constant list). Each
+ * `brief_implementation` thread mounts all of them (M65 `1zgve19j`).
+ */
 export const IMPLEMENTATION_TOOLS = [
   'get_dependencies',
-  'get_brief',
   'write_code_file',
   'smart_replace',
   'move_code_file',
@@ -118,38 +121,9 @@ export const IMPLEMENTATION_TOOLS = [
 ] as const;
 export type ImplementationToolName = (typeof IMPLEMENTATION_TOOLS)[number];
 
-/**
- * The tools each role of the step pin mounts, in the `<tooling>` order, per
- * M65 `1zgve19j` (2.1.115, 2.1.121):
- *   - the code changes — the builder alone, the one role that changes code;
- *   - `create_patch` — the builder alone, the one role that files deviations;
- *   - `get_brief` — the planner, which cuts the brief into a plan, and the
- *     auditor, which compares the run's outcome with it;
- *   - `mark_brief_implemented` — the auditor alone, the one role that rules on
- *     the whole;
- *   - the rest of the server (`get_dependencies`) — every role.
- * ASSUMPTION:implementation-tools-by-role — "every role" is read through the
- * step pin: `get_dependencies` reads the unit of the pinned step, so it goes to
- * the roles pinned to a unit (builder, verifier, reviewer); the planner and the
- * auditor (the whole assessment) have no step. The verifier and the reviewer
- * thus mount none of the role-specific tools (M65 `y25ecgwj`: `Narzędzia roli` empty).
- */
-export const IMPLEMENTATION_TOOLS_BY_ROLE: Readonly<Record<ImplementationRole, readonly ImplementationToolName[]>> = Object.freeze({
-  planner: ['get_brief'],
-  builder: ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch'],
-  verifier: ['get_dependencies'],
-  reviewer: ['get_dependencies'],
-  auditor: ['get_brief', 'mark_brief_implemented'],
-});
-
-/** The tools of the step pin's role; a role this workflow does not have mounts none. */
-export function implementationToolsForRole(role: string): readonly ImplementationToolName[] {
-  return (IMPLEMENTATION_ROLES as readonly string[]).includes(role) ? IMPLEMENTATION_TOOLS_BY_ROLE[role as ImplementationRole] : [];
-}
-
 // ── refusals ──────────────────────────────────────────────────────────────────
 
-/** The step pin has no step (the planner) and the tool needs one. */
+/** The thread's pin names no unit (e.g. `finalize`) and the tool needs one. */
 export const PIN_MISSING = 'PIN_MISSING';
 /**
  * ASSUMPTION:implementation-tools-refusals — the record of `get_dependencies`
@@ -160,26 +134,13 @@ export const PIN_MISSING = 'PIN_MISSING';
 export const PIN_INVALID = 'PIN_INVALID';
 export const WORKFLOW_RUN_NOT_FOUND = 'WORKFLOW_RUN_NOT_FOUND';
 
-// ── what the server reads of the specification ────────────────────────────────
+// ── what the server writes outside the code root ──────────────────────────────
 
-/** The brief of the run — its input: a path in this project's `briefs` root. */
-export interface ImplementationBriefInput {
-  projectId: string;
-  path: string;
-}
-
-/** What the tools read and write outside the code root. */
+/**
+ * What the tools write outside the code root. 2.1.122: no brief read — the
+ * input brief is read by the engine's `get_run_input` (M65 `1zgve19j`).
+ */
 export interface ImplementationSpecSources {
-  /**
-   * The brief's text and optional origin (`get_brief`, operation `get-brief`):
-   * 2.1.121 — from the `briefs` root of this project.
-   */
-  readBrief(ref: ImplementationBriefInput): Promise<{
-    body: string;
-    origin: { spec: string; from: string | null; to: string; roots?: string[] } | null;
-    truncated?: boolean;
-    truncationHint?: string;
-  }>;
   /**
    * 2.1.121 (M23 `m23mcp01`) — `create_patch` in a declared spec project, through
    * M64's gate (`SPEC_PROJECT_NOT_DECLARED`, `SPEC_PROJECT_UNAVAILABLE`); the
@@ -196,32 +157,27 @@ export interface ImplementationSpecSources {
   }): Promise<{ path: string }>;
 }
 
-/** `createdBy` of a patch the builder files: the identity of the calling channel — the run role (M23 `m23fmt01`). */
-export const CREATE_PATCH_CREATED_BY = 'brief-implementation-builder';
+/**
+ * `createdBy` of a patch filed from a `brief_implementation` thread: the
+ * identity of the calling channel — 2.1.122 (M23 `m23fmt01`,
+ * `patch-frontmatter-contract`): the context agent of the workflow run's node,
+ * named by the node of the thread's pin (any node may file, the set is mounted
+ * whole), e.g. `brief-implementation-builder`.
+ */
+export function createPatchCreatedBy(node: string): string {
+  return `brief-implementation-${node}`;
+}
 
 /**
- * 2.1.121 (M65 `spivppxm`, `g6kq8zug`): the brief is read from this project's
- * `briefs` root (`get-brief`, the project's `BriefService`), and a deviation
- * patch goes to a declared specification project through M64's gate
- * (`m65-requires-m23`, `m65-requires-m64`). Without the M64 reads
- * `create_patch` refuses with `SPEC_PROJECT_UNAVAILABLE`.
+ * 2.1.121 (M65 `g6kq8zug`): a deviation patch goes to a declared
+ * specification project through M64's gate (`m65-requires-m23`,
+ * `m65-requires-m64`). Without the M64 reads `create_patch` refuses with
+ * `SPEC_PROJECT_UNAVAILABLE`. 2.1.122: the brief read is gone (`get_brief`
+ * removed; the engine's `get_run_input` reads the input brief).
  */
-export function implementationSources(deps: {
-  briefs: { getBrief(path: string): Promise<Brief> };
-  specProjects?: SpecProjectReadsDeps;
-}): ImplementationSpecSources {
+export function implementationSources(deps: { specProjects?: SpecProjectReadsDeps }): ImplementationSpecSources {
   const specProjects = deps.specProjects;
-  const sources: ImplementationSpecSources = {
-    readBrief: async (ref) => {
-      const brief = await deps.briefs.getBrief(ref.path);
-      return {
-        body: brief.body,
-        // 2.1.121 (M21 `evyvs198`): the brief's optional origin — a note, not a condition.
-        origin: brief.frontmatter?.origin ?? null,
-        ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
-      };
-    },
-  };
+  const sources: ImplementationSpecSources = {};
   if (specProjects) {
     sources.createPatch = ({ specProject, ...input }) => specProjectWrite(specProjects, specProject, (w) => w.createPatch(input));
   }
@@ -264,7 +220,7 @@ function readPinnedRun(ctx: ImplementationToolsContext): WorkflowRunFile {
 function pinnedStep(ctx: ImplementationToolsContext, file: WorkflowRunFile): WorkflowStep {
   const stepId = ctx.pin.stepId;
   if (stepId === undefined) {
-    throw new DomainError(PIN_MISSING, `this sub-thread is pinned without a unit (role ${ctx.pin.role})`, 'the planner has no unit: read the brief with get_brief');
+    throw new DomainError(PIN_MISSING, `this sub-thread is pinned without a unit (node ${ctx.pin.role})`, 'this node has no unit, so it has no dependencies to list');
   }
   const step = workflowStepsInOrder(file.steps).find((s) => s.id === stepId);
   if (!step) throw new DomainError(PIN_INVALID, `the pinned unit '${stepId}' is not in the workflow run`);
@@ -317,21 +273,6 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
           commit: s.status === 'committed' ? (shas.get(s.id) ?? null) : null,
         }));
         return { units };
-      }),
-      READ_HINTS,
-    ),
-    get_brief: mcpTool(
-      'get_brief',
-      GET_BRIEF_DESCRIPTION,
-      {},
-      guarded('get_brief', async () => {
-        const file = readPinnedRun(ctx);
-        const brief = await ctx.sources.readBrief({ projectId: file.input.projectId, path: file.input.path });
-        return {
-          body: brief.body,
-          origin: brief.origin,
-          ...(brief.truncated ? { truncated: true, truncationHint: brief.truncationHint } : {}),
-        };
       }),
       READ_HINTS,
     ),
@@ -434,7 +375,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
           desc: typeof args.desc === 'string' ? args.desc : '',
           patchKind: typeof args.patchKind === 'string' ? args.patchKind : 'drift',
           body: typeof args.body === 'string' ? args.body : '',
-          createdBy: CREATE_PATCH_CREATED_BY,
+          createdBy: createPatchCreatedBy(ctx.pin.role),
         });
         return { path };
       }),
@@ -458,7 +399,8 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
     ),
   };
 
-  const tools = implementationToolsForRole(ctx.pin.role).map((name) => all[name]);
+  // 2.1.122 (M65 `1zgve19j`): the whole set in every `brief_implementation` thread, whatever its node.
+  const tools = IMPLEMENTATION_TOOLS.map((name) => all[name]);
   return createMcpServer({ name: IMPLEMENTATION_TOOLS_SERVER, tools });
 }
 
@@ -466,7 +408,9 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
  * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`) — the owner's mount
  * condition: the server exists only with the capability `code-write`, like the
  * value whose row names it. Absent capability set (rigs) = mounted. The turn
- * builds it only on a sub-thread with a step pin (`agent-turn.ts`).
+ * builds it only on a workflow sub-thread of the `brief_implementation` value
+ * (`agent-turn.ts`); a thread of any other value, `code_reader` included,
+ * never has it — that is where the reading nodes run (see the header).
  */
 export function implementationToolsMountCondition(turn: { capabilities?: ReadonlySet<string> }): boolean {
   return turn.capabilities === undefined || turn.capabilities.has(CODE_WRITE_CAPABILITY_NAME);

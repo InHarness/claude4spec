@@ -41,6 +41,10 @@
  *   so in a project with `code-root` and without `pages` (Codebase) `code_reader`
  *   is the one consultation value: a consultation of that project runs here and,
  *   having no `plan` class, answers without a plan line (`routes/threads.ts`).
+ * - `+ workflow-tools` (2.1.122, M65 `1zgve19j`) — the nodes of `brief-implementation`
+ *   that only read (planner, verifier, reviewer) run in `code_reader`, without
+ *   `implementation-tools`; their step tools come from `workflow-tools`, mounted
+ *   by its owner only in a workflow sub-thread (`workflow_step_pin`).
  */
 import { CODE_READER_COMPOSITION } from '../../system-prompt/compositions/code-reader.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';
@@ -55,7 +59,10 @@ export const CODE_READER_ROW: ContextTypeRow = {
   moduleRequires: CODE_READER_MODULE_REQUIRES,
   requiresCapabilities: [],
   entry: ['default', 'consultation'],
-  servers: ['code-tools', 'spec-skill-tools', 'transagent-tools'],
+  // 2.1.122 (M65 `1zgve19j`, M62): `+ workflow-tools` — the reading nodes of a workflow run in this
+  // value; the server's owner (M66 `8icfbtzp`) mounts it only in a thread with `workflow_step_pin`, so
+  // an ordinary code_reader conversation never has it.
+  servers: ['code-tools', 'spec-skill-tools', 'transagent-tools', 'workflow-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the agent changes no code, so there is nothing to plan; a skill package write does not go through a plan' },
   builtinGroups: 'all',

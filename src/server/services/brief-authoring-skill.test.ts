@@ -5,10 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HostSkillSource, SkillRegistry, SkillResolver } from './skill-registry.js';
 import { loadSkillFile } from './skill-operations.js';
 import { BRIEF_AUTHORING_SKILL, BRIEF_AUTHORING_SKILL_SLUG, registerBriefAuthoringSkill } from './brief-authoring-skill.js';
-import {
-  BRIEF_IMPLEMENTATION_SKILL_SLUG,
-  registerBriefImplementationSkill,
-} from '../implementations/brief-implementation-skill.js';
 import { CONTEXT_TYPE_REGISTRY, projectContextTypeRows, rowOperationClasses } from './context-types/registry.js';
 import { rowRequiredCapabilities } from './context-types/row.js';
 
@@ -67,19 +63,26 @@ describe('the host skill brief-authoring (M21 r3fozhs4, M37 fgehgc8h)', () => {
     expect(registry.listSelectable().map((m) => m.slug)).not.toContain(BRIEF_AUTHORING_SKILL_SLUG);
   });
 
-  it('[section:zscui1qz] shares the one host source with brief-implementation, whichever registers first', () => {
-    const a = registerBriefImplementationSkill(registry);
-    const b = registerBriefAuthoringSkill(registry);
-    expect(b).toBe(a);
-    const hostSlugs = registry.list().filter((m) => m.source === 'host').map((m) => m.slug).sort();
-    expect(hostSlugs).toEqual([BRIEF_AUTHORING_SKILL_SLUG, BRIEF_IMPLEMENTATION_SKILL_SLUG].sort());
+  /**
+   * 2.1.122 (M37 `zscui1qz`, `fgehgc8h`): the `host` registration and its
+   * entries are brought by the modules of the processes the skills serve; M65
+   * brings none any more, so `brief-authoring` is the one host entry, and a
+   * module registering the source alone gets the same one registration.
+   */
+  it('[section:zscui1qz] brought by the process module itself: the one host entry, one registration shared by later packages', () => {
+    const a = registerBriefAuthoringSkill(registry);
+    const hostSlugs = registry.list().filter((m) => m.source === 'host').map((m) => m.slug);
+    expect(hostSlugs).toEqual([BRIEF_AUTHORING_SKILL_SLUG]);
+    expect(registry.list().some((m) => m.slug === 'brief-implementation')).toBe(false);
 
-    const other = SkillRegistry.load([{ dir: path.join(dir, 'other'), source: 'user' }], { rescanTtlMs: 0 });
-    const c = registerBriefAuthoringSkill(other);
-    expect(registerBriefImplementationSkill(other)).toBe(c);
-    expect(other.list().filter((m) => m.source === 'host')).toHaveLength(2);
+    // A later module's package joins the same registration instead of a second source.
+    const b = registry.registerHostPackages([
+      { slug: 'other-process', title: 'Other', description: 'other', version: 1, language: 'en', contextTypes: ['chat'], content: 'other', files: {} },
+    ]);
+    expect(b).toBe(a);
+    expect(registry.list().filter((m) => m.source === 'host')).toHaveLength(2);
     // The same package twice is refused.
-    expect(() => registerBriefAuthoringSkill(other)).toThrow(/already registered/);
+    expect(() => registerBriefAuthoringSkill(registry)).toThrow(/already registered/);
   });
 
   it('[section:7do85jgj] is the binding skill of a brief turn, whatever the writing style, and is not listed there', () => {

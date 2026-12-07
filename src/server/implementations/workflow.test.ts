@@ -9,6 +9,7 @@ import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.j
 import { registerBriefImplementationSpec, unregisterBriefImplementationSpec, type BriefImplementationSpec } from './brief-spec.js';
 import {
   BRIEF_IMPLEMENTATION_WORKFLOW,
+  readBriefInput,
   briefGateLevels,
   briefImplementationRunId,
   briefImplementationSubject,
@@ -136,6 +137,17 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(BRIEF_IMPLEMENTATION_WORKFLOW.workflow.input.project).toBe('current');
   });
 
+  it('[section:1zgve19j] 2.1.122: `Wejście.read` reads the input brief through the project\'s port — what get_run_input answers the planner and the auditor', async () => {
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.workflow.input.read).toBe(readBriefInput);
+    let asked: unknown = null;
+    spec.readBrief = async (ref) => {
+      asked = ref;
+      return { body: '# Brief', origin: null, implemented: false };
+    };
+    await expect(readBriefInput(ctx)).resolves.toEqual({ body: '# Brief', origin: null, implemented: false });
+    expect(asked).toEqual({ projectId: 'code', path: '2-1-114-to-2-1-115.md' });
+  });
+
   it('[section:zz8f1kjj] 2.1.121: the input is `{ projectId: the current project, path }`; another project is a mismatch', () => {
     const at = { projectId: 'code', registry: WORKFLOW_REGISTRY };
     expect(resolveWorkflowInput(at, { workflow: 'brief-implementation', artifact: '2-1-120-to-2-1-121.md' })).toEqual({
@@ -157,14 +169,25 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
   it('[section:y25ecgwj] five roles: planner, builder with get_run_diff, verifier and reviewer as step assessments, auditor as the whole assessment', () => {
     const rows = BRIEF_IMPLEMENTATION_WORKFLOW.roles.map((r) => [r.name, r.kind, r.contextType, r.roleTools, r.verdicts]);
     expect(rows).toEqual([
-      ['planner', 'planning', 'brief_implementation', [], null],
+      // 2.1.122 (M65 `1zgve19j`, M62): the reading nodes run in `code_reader`, without implementation-tools.
+      ['planner', 'planning', 'code_reader', ['get_run_input', 'get_run_overview'], null],
       ['builder', 'writing', 'brief_implementation', ['get_run_diff'], null],
-      ['verifier', 'step-assessing', 'brief_implementation', [], { covered: 'next', gaps: 'round' }],
-      ['reviewer', 'step-assessing', 'brief_implementation', [], { approve: 'next', changes: 'round' }],
-      ['auditor', 'whole-assessing', 'brief_implementation', [], { complete: 'next', incomplete: 'next' }],
+      ['verifier', 'step-assessing', 'code_reader', [], { covered: 'next', gaps: 'round' }],
+      ['reviewer', 'step-assessing', 'code_reader', [], { approve: 'next', changes: 'round' }],
+      ['auditor', 'whole-assessing', 'brief_implementation', ['get_run_input'], { complete: 'next', incomplete: 'next' }],
     ]);
+    for (const name of ['planner', 'auditor']) {
+      // 2.1.122 (M65 `1zgve19j`): the input brief is read with the engine's get_run_input, not get_brief.
+      const r = role(name);
+      expect(r.instructions.kind === 'template' ? r.instructions.template : '').toContain('get_run_input');
+    }
     for (const r of BRIEF_IMPLEMENTATION_WORKFLOW.roles) {
-      expect(r.instructions).toEqual({ kind: 'skill', slug: 'brief-implementation', mode: `modes/${r.name}.md` });
+      // 2.1.122: the host skill `brief-implementation` is gone — the first message carries the role's work.
+      expect(r.instructions.kind).toBe('template');
+      const template = r.instructions.kind === 'template' ? r.instructions.template : '';
+      expect(template).toContain(`# Node: ${r.name}`);
+      expect(template).toContain('submit_result');
+      expect(template).not.toMatch(/load_skill_file|get_brief\b/);
       expect(r.resultSchema.snippet).toBe(`wynik-roli-brief-implementation-${r.name}`);
     }
   });
