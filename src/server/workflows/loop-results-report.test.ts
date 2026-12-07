@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
 import { stepSubject } from './loop.js';
-import { reportOutcome, stepResultsReport, workflowRunReport } from './report.js';
+import { failedWorkflowReport, reportOutcome, stepResultsReport, workflowRunReport } from './report.js';
 import {
   NO_CHANGES,
   PendingWorkflowResults,
@@ -127,5 +127,23 @@ describe('report (M66 6eai970x)', () => {
     const report = workflowRunReport(declaration(), f, { state: 'done' }, ['c1', 'c2']);
     expect(report).toMatchObject({ outcome: 'done', commits: ['c1', 'c2'], decisions: ['chose A'], conflicts: [] });
     expect(report.decisions).not.toContain('yes');
+  });
+
+  it('[ac:ac-raport-przebiegu-zatrzymanego-na-pyta] the report of a run stopped on a question carries `runState: waiting`', () => {
+    const f = file();
+    f.steps = [step({ status: 'writing' })];
+    f.waiting = { at: { step: 's1' }, since: 'now', reason: 'question', question: 'Which way?' };
+    const report = workflowRunReport(declaration(), f, { state: 'waiting' }, []);
+    expect(report).toMatchObject({ outcome: 'partial', runState: 'waiting' });
+    expect(report.summary).toContain('Which way?');
+  });
+
+  it('[section:6eai970x] `runState` is the state at the loop\'s exit; a `failed` report has none', () => {
+    const f = file();
+    f.done = true;
+    expect(workflowRunReport(declaration(), f, { state: 'done' }, []).runState).toBe('done');
+    expect(workflowRunReport(declaration(), f, { state: 'interrupted' }, []).runState).toBe('interrupted');
+    expect(workflowRunReport(declaration(), f, { state: 'failed', error: 'x' }, [])).not.toHaveProperty('runState');
+    expect(failedWorkflowReport('refused')).not.toHaveProperty('runState');
   });
 });

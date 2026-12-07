@@ -68,8 +68,17 @@ export interface RunWorkflowRunOptions {
   signals?: WorkflowSignalSource;
 }
 
-/** The final report of `run-workflow`: the server's report plus the run's `id`, at `failed` its `code` and `message`. */
-export type RunWorkflowReport = WorkflowRunReportView & { id?: string; code?: string; message?: string };
+/**
+ * The final report of `run-workflow`: the server's report plus the run's `id`,
+ * at `failed` its `code` and `message`. 2.1.124 (M66 `6eai970x`): `runState`
+ * as the server's report carries it (`waiting`, `interrupted`, `done`).
+ */
+export type RunWorkflowReport = WorkflowRunReportView & {
+  id?: string;
+  runState?: 'waiting' | 'interrupted' | 'done';
+  code?: string;
+  message?: string;
+};
 
 /** The termination signals `--wait` turns into a stop of the run (M66 `wkck84tf`). */
 export const RUN_WORKFLOW_STOP_SIGNALS = ['SIGTERM', 'SIGINT'] as const;
@@ -381,6 +390,7 @@ function withRunId(report: RunWorkflowReport, id: string): RunWorkflowReport {
     decisions: report.decisions,
     conflicts: report.conflicts,
     commits: report.commits,
+    ...(report.runState !== undefined ? { runState: report.runState } : {}),
     ...(report.code !== undefined ? { code: report.code } : {}),
     ...(report.message !== undefined ? { message: report.message } : {}),
   };
@@ -400,6 +410,7 @@ export function pickWorkflowReport(v: unknown): RunWorkflowReport | null {
     decisions: strings(r.decisions),
     conflicts: strings(r.conflicts),
     commits: strings(r.commits),
+    ...(r.runState === 'waiting' || r.runState === 'interrupted' || r.runState === 'done' ? { runState: r.runState } : {}),
     ...(typeof r.code === 'string' ? { code: r.code } : {}),
     ...(typeof r.message === 'string' ? { message: r.message } : {}),
   };
@@ -437,7 +448,7 @@ export const runWorkflowCommand: CliCommandContribution = {
   operation: 'run_workflow',
   output: {
     unit: 'one ordered workflow run; with --wait its final report',
-    fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'code', 'message'],
+    fields: ['id', 'state', 'threadId', 'outcome', 'summary', 'decisions', 'conflicts', 'commits', 'runState', 'code', 'message'],
   },
   flags: ['input-project', 'new', 'resume', 'answer', 'wait', 'handoff'],
   errorCodes: [

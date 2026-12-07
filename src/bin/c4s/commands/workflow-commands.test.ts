@@ -300,6 +300,18 @@ describe('c4s run-workflow / stop-workflow', () => {
       expect(printed()).toEqual({ ...report, id: 'silnik-workflow' });
     });
 
+    it('[ac:ac-raport-przebiegu-zatrzymanego-na-pyta] [section:6eai970x] the report of a run stopped on a question carries `runState: waiting`, printed and in `<file>` after `commits`', async () => {
+      const report = { outcome: 'partial', runState: 'waiting', summary: 'Waiting (question) at step s1: Which way?', commits: ['abc'], decisions: [], conflicts: [] };
+      details = [{ state: 'running' }, { state: 'waiting', report }];
+      const handoff = path.join(projectDir, 'handoff-waiting.json');
+      await runRunWorkflow(runArgs('--resume', 'silnik-workflow', '--wait', '--handoff', handoff), { pollMs: 1 });
+      expect(printed()).toMatchObject({ outcome: 'partial', id: 'silnik-workflow', runState: 'waiting' });
+      const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
+      expect(written).toMatchObject({ outcome: 'partial', id: 'silnik-workflow', runState: 'waiting' });
+      const keys = Object.keys(written);
+      expect(keys.indexOf('runState')).toBe(keys.indexOf('commits') + 1);
+    });
+
     it('[entity:run-workflow] [ac:ac-odmowa-startu-przebiegu-daje-raport-z] a refused start with --wait --handoff writes a `failed` report and ends with the refusal', async () => {
       status = 409;
       reply = { error: { code: 'WORKFLOW_RUNNING', message: 'already running' } };
@@ -326,6 +338,7 @@ describe('c4s run-workflow / stop-workflow', () => {
       const written = JSON.parse(fs.readFileSync(handoff, 'utf8')) as Record<string, unknown>;
       expect(written).toMatchObject({ outcome: 'failed', code: 'WORKFLOW_NOT_FOUND', message: (err as CliError).message, commits: [], decisions: [], conflicts: [] });
       expect(written).not.toHaveProperty('id');
+      expect(written).not.toHaveProperty('runState');
     });
 
     it('[entity:run-workflow] a refused resume of a run that exists names the run: `id` with `code` and `message`', async () => {

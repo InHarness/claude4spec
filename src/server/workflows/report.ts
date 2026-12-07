@@ -35,9 +35,18 @@ import { runCommits } from './run-git.js';
 
 export type WorkflowReportOutcome = 'done' | 'partial' | 'failed';
 
+/** 2.1.124 (M66 `6eai970x`): the run's state at the loop's exit, as the report carries it. */
+export type WorkflowReportRunState = 'waiting' | 'interrupted' | 'done';
+
 /** The report of a run: the runner's handoff plus its outcome. */
 export interface WorkflowRunReport extends RunHandoff {
   outcome: WorkflowReportOutcome;
+  /**
+   * 2.1.124 (M66 `6eai970x`): the run's state at the loop's exit (`waiting`,
+   * `interrupted` or `done`). A `failed` report from before the loop started
+   * has none.
+   */
+  runState?: WorkflowReportRunState;
 }
 
 /** How the run ended, as the report reads it. */
@@ -105,6 +114,7 @@ export function workflowRunReport(
   const { decisions, conflicts } = reportLists(decl, file);
   return {
     outcome: reportOutcome(end, file, conflicts),
+    ...(end.state !== 'failed' ? { runState: end.state } : {}),
     summary: summaryOf(file, end),
     commits: [...commits],
     decisions,
