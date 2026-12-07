@@ -9,7 +9,29 @@ import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.j
 import { describedNodes, type WorkflowDescriptionNode } from '../workflows/description.js';
 import { registerBriefImplementationSpec, unregisterBriefImplementationSpec, type BriefImplementationSpec, type BriefRef } from './brief-spec.js';
 import { nodeOfRole, nodePrompt, renderNodePrompt, renderRoleInstructions } from './role-instructions.js';
-import { BRIEF_IMPLEMENTATION_DESCRIPTION, BRIEF_IMPLEMENTATION_WORKFLOW, FINALIZE_ROLE_DECLARATION } from './workflow.js';
+import {
+  BRIEF_IMPLEMENTATION_DESCRIPTION,
+  BRIEF_IMPLEMENTATION_WORKFLOW,
+  FINALIZE_ROLE_DECLARATION,
+  briefImplementationReportDecisions,
+} from './workflow.js';
+
+/** The built-in tools of the agent SDK: no prompt of a writing node may name one. */
+const BUILT_IN_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task', 'TodoWrite', 'Agent', 'Skill'];
+
+/** The tools the builder and the fixer may name: their MCP mounts' tools. */
+const WRITING_NODE_TOOLS = new Set([
+  'smart_replace',
+  'write_code_file',
+  'move_code_file',
+  'delete_code_file',
+  'create_patch',
+  'mark_brief_implemented',
+  'get_dependencies',
+  'get_run_diff',
+  'list_commands',
+  'run_command',
+]);
 
 const DIR = '/tmp/brief-implementation-node-prompts-test';
 
@@ -100,6 +122,16 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(p).toMatch(/Checka nie osłabiasz/);
   });
 
+  it('[ac:ac-plik-trybu-buildera-skilla-brief-impl] the builder\'s prompt (and the fixer\'s, its round of fixes) names no built-in tool', () => {
+    for (const id of ['builder', 'fixer']) {
+      const p = agent(id).prompt;
+      for (const tool of BUILT_IN_TOOLS) expect(p, `${id} names ${tool}`).not.toMatch(new RegExp(`\\b${tool}\\b`));
+      const named = [...p.matchAll(/`([a-z][a-z_]*)`/g)].map((m) => m[1]!).filter((t) => t.includes('_'));
+      expect(named.length, id).toBeGreaterThan(0);
+      for (const tool of named) expect(WRITING_NODE_TOOLS.has(tool), `${id} names ${tool}`).toBe(true);
+    }
+  });
+
   it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] [ac:ac-porazka-create-patch-nie-zatrzymuje-k] the builder files a deviation with create_patch and keeps it in `deviations` without a path when filing failed', () => {
     const p = agent('builder').prompt;
     expect(p).toMatch(/Odchylenie od briefu zgłaszasz `create_patch` w tej turze, z projektem i wydaniem/);
@@ -110,6 +142,34 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
       required: ['deviations'],
       properties: { deviations: { type: 'array', items: { type: 'object', required: ['kind', 'description'] } } },
     });
+  });
+
+  it('[ac:ac-porazka-create-patch-nie-zatrzymuje-k] a failed create_patch does not stop the builder: its result with a deviation without `patchPath` is accepted and the report says the patch was not filed', () => {
+    const builder = BRIEF_IMPLEMENTATION_WORKFLOW.roles.find((r) => r.name === 'builder')!;
+    const result = {
+      status: 'finished',
+      deviations: [{ kind: 'drift', description: 'the tool takes stepId, not scope', specProject: 'app-spec', release: '2.1.122' }],
+    };
+    expect(builder.resultSchema.validate(result)).toEqual([]);
+    const decisions = briefImplementationReportDecisions(runFile([unit({ status: 'committed', result })]));
+    expect(decisions).toEqual(['u4: drift — the tool takes stepId, not scope (not filed at app-spec@2.1.122)']);
+  });
+
+  it('[ac:ac-patch-zgloszony-przez-buildera-jest-w] a patch the builder filed enters the commit of its unit: no action stands before the unit commit, and the report names the patch on its unit', () => {
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.commitScope.beforeStepCommit).toBeNull();
+    const units = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === 'units')?.node;
+    if (units?.type !== 'forEach') throw new Error('units is not a forEach');
+    // The portions (where the builder files) run before the fixes and the unit commit, in the same unit.
+    expect(units.body.edges).toEqual(
+      expect.arrayContaining([
+        { from: 'portions', port: 'next', to: 'fixes' },
+        { from: 'fixes', port: 'next', to: 'unitCommit' },
+      ]),
+    );
+    const result = { deviations: [{ kind: 'missing', description: 'x', specProject: 'app-spec', release: '2.1.122', patchPath: 'patches/x.md' }] };
+    expect(briefImplementationReportDecisions(runFile([unit({ status: 'committed', result })]))).toEqual([
+      'u4: missing — x (patch patches/x.md at app-spec@2.1.122)',
+    ]);
   });
 
   it('[ac:ac-wezel-fixer-przebiegu-brief-implement] [ac:ac-prompt-wezla-fixer-przebiegu-brief-im] the fixer works through the findings of the previous pass, `from: check` first, and files deviations with create_patch', () => {
@@ -129,6 +189,9 @@ describe('the prompts of the nodes of brief-implementation (M65 zz8f1kjj)', () =
     expect(v.contextType).toBe('code_reader');
     expect(v.prompt).toMatch(/Niczego nie zapisujesz/);
     expect(v.prompt).toMatch(/gdy lektury nie przeczytasz, pytasz/);
+    expect(v.prompt).toContain('Czytasz zmianę unitu (`get_run_diff`, `scope: {{$path}}`)');
+    expect(v.prompt).toMatch(/inaczej `gaps` z uwagami: czego brakuje i gdzie/);
+    expect(renderRoleInstructions('verifier', message(unit()))).toContain('(`get_run_diff`, `scope: u4`)');
     expect(v.prompt).toMatch(/Naprawa błędu checka spoza celu nie jest odchyleniem/);
     expect(v.result).toMatchObject({ required: ['verdict', 'findings'], properties: { verdict: { enum: ['covered', 'gaps'] } } });
   });
