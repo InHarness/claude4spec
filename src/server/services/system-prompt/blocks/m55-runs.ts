@@ -8,7 +8,8 @@ import type { PromptBlock } from '../types.js';
  * `szablon-remote-runs` code snippet (it replaces the former
  * `<remote_execution>`). Static text: no placeholders, nothing is filled per
  * turn. The result of a Remote Run is reviewed and accepted on the workspace
- * Shadows screen (M56 `workspace-shadows`).
+ * Shadows screen (M56 `workspace-shadows`). 2.1.124: the user follows a Remote
+ * Run's state on the workspace Remote runs screen (M55 `workspace-runs`).
  */
 export const REMOTE_RUNS_BLOCK = [
   '<remote_runs>',
@@ -21,10 +22,11 @@ export const REMOTE_RUNS_BLOCK = [
   "  - The plan attached to this thread is not a default. To execute it, start the workflow plan-execution with that plan's path as the artifact.",
   "  - Write a continuation's instruction so that the run completes on its own: answer what the run is waiting on, and leave out any step that waits for a human decision. The user reviews those decisions when accepting the result.",
   '  - Leave the host out unless the user names one. On RUN_HOST_REQUIRED, show the hosts and ask the user to choose; report any other refusal as returned.',
-  '  - Then give the runId, the host and any warnings, and hand the conversation back. Do not wait, and do not poll get_run.',
+  '  - Then give the runId, the host and any warnings, and hand the conversation back. The user follows the Remote Run on the workspace Remote runs screen. Do not wait, and do not poll get_run.',
   '  - If the answer is unconfirmed, say the order may not have reached the host, and do not order it again unasked: a new run_remote starts a second Remote Run.',
   '',
   'Reporting — only when asked',
+  '  - The user sees the state on the workspace Remote runs screen without asking you.',
   "  - Pass on get_run's state, outcome, reason and hints as returned, without reinterpreting them.",
   '  - resultSha decides whether there is a result: with it, say that the result can be reviewed on the workspace Shadows screen, or that it is already accepted or superseded; without it, say the Remote Run left no result.',
   '',

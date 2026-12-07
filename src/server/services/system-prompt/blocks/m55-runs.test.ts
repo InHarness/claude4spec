@@ -53,6 +53,16 @@ describe('<remote_runs> (M55, 2.1.121)', () => {
     expect(REMOTE_RUNS_BLOCK).not.toContain('Releases');
   });
 
+  it('[entity:szablon-remote-runs] points at the workspace Remote runs screen (2.1.124)', () => {
+    const lines = REMOTE_RUNS_BLOCK.split('\n');
+    expect(lines).toContain(
+      '  - Then give the runId, the host and any warnings, and hand the conversation back. The user follows the Remote Run on the workspace Remote runs screen. Do not wait, and do not poll get_run.',
+    );
+    const reporting = lines.indexOf('Reporting — only when asked');
+    expect(lines[reporting + 1]).toBe('  - The user sees the state on the workspace Remote runs screen without asking you.');
+    expect(lines[reporting + 2]).toBe("  - Pass on get_run's state, outcome, reason and hints as returned, without reinterpreting them.");
+  });
+
   it('stands behind <workspace_projects> and before <agent_path_scope>', () => {
     const out = build({});
     const at = (tag: string) => out.indexOf(`<${tag}`);
