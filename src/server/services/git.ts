@@ -1606,14 +1606,16 @@ export class GitService {
    *    `git ls-tree -r`) — NEVER a wholesale `git rm`/replace of the path
    *    first. This only ever ADDS/UPDATES paths the capture actually has;
    *    anything parentSha already has under a staging-target path that the
-   *    capture DOESN'T have (unrelated content — e.g. a page that exists on
-   *    a long-lived named branch's own accumulated history but was never on
-   *    the current branch) is left completely untouched, never deleted.
-   *    The one asymmetric trade-off: an outright removal (current branch no
-   *    longer has a file ANYWHERE) does not propagate as a deletion onto
-   *    the named/new target — accepted deliberately, since silently
-   *    destroying unrelated target content is a far worse failure mode than
-   *    occasionally leaving a stale file on a side branch.
+   *    capture DOESN'T have is left untouched — EXCEPT a path tracked in
+   *    HEAD and absent from the capture tree (`git diff-tree -r
+   *    --diff-filter=D HEAD <captureTree> -- <targets>`): that is a removal
+   *    the user made in the working tree, so it is dropped from the graft
+   *    index (`git update-index --force-remove`) and disappears from the
+   *    new commit's tree (M28 `btcf34xj`). A file present only on the
+   *    target tip and never tracked in HEAD (e.g. a release file from
+   *    another machine on a long-lived named branch) stays: what HEAD never
+   *    had, this commit has no grounds to delete. On an unborn HEAD there is
+   *    nothing tracked, so nothing is removed.
    *
    * `'nothing-to-commit'` when the resulting tree equals `parentSha`'s tree.
    */
@@ -1659,6 +1661,25 @@ export class GitService {
           if (m) {
             await this.git(['update-index', '--add', '--cacheinfo', `${m[1]},${m[2]},${m[3]}`], root, env);
           }
+        }
+      }
+      // Propagate the working-tree removals: staging-set paths tracked in
+      // HEAD but absent from the capture tree leave the graft index too.
+      const headExists = await this.git(['rev-parse', '--verify', 'HEAD'], root)
+        .then(() => true)
+        .catch(() => false);
+      if (headExists) {
+        const removed = new Set<string>();
+        for (const rel of relTargets) {
+          const diffArgs = ['diff-tree', '-r', '-z', '--name-only', '--diff-filter=D', 'HEAD', captureTree];
+          if (rel !== '') diffArgs.push('--', rel);
+          const out = (await this.git(diffArgs, root)).stdout;
+          for (const p of out.split('\0')) {
+            if (p) removed.add(p);
+          }
+        }
+        if (removed.size > 0) {
+          await this.git(['update-index', '--force-remove', '--', ...removed], root, env);
         }
       }
       const treeSha = (await this.git(['write-tree'], root, env)).stdout.trim();

@@ -1145,6 +1145,119 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(tracked).toContain('sub/fileB.txt'); // the actual release delta
     });
 
+    it.each([
+      ['named', { mode: 'named', branch: 'release-target' }],
+      ['new', { mode: 'new', template: 'release/{release_slug}', base: 'release-target' }],
+    ] as const)(
+      '[ac:ac-plik-usuniety-z-drzewa-roboczego-prze] mode "%s": a file deleted from the working tree before the release is absent from the marker tree',
+      async (_mode, commitTarget) => {
+        const subDir = path.join(dir, 'sub');
+        fs.mkdirSync(subDir, { recursive: true });
+        await initRepo(dir);
+        fs.writeFileSync(path.join(subDir, 'gone.md'), 'to be removed');
+        fs.writeFileSync(path.join(subDir, 'kept.md'), 'kept');
+        await git(['add', '.'], dir);
+        await git(['commit', '-m', 'seed'], dir);
+        await git(['branch', 'release-target'], dir);
+
+        writeConfigJson(dir, { enabled: true, commitTarget }, [
+          { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
+        ]);
+        // The user removes a tracked page in the working tree (not staged).
+        fs.rmSync(path.join(subDir, 'gone.md'));
+        fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
+
+        const svc = new GitService(dir, [subDir]);
+        const result = await svc.commit({ name: 'v1', description: '' });
+        expect(result.status).toBe('committed');
+
+        const tracked = (await git(['ls-tree', '-r', '--name-only', result.branch!], dir)).split('\n');
+        expect(tracked).not.toContain('sub/gone.md');
+        expect(tracked).toContain('sub/kept.md');
+        expect(tracked).toContain('sub/new.md');
+        // HEAD still tracks the file; the deletion stays an unstaged working-tree change.
+        expect((await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n')).toContain('sub/gone.md');
+        expect((await git(['diff', '--cached', '--name-only'], dir)).trim()).toBe('');
+      },
+    );
+
+    it.each([
+      ['named', { mode: 'named', branch: 'release-target' }],
+      ['new', { mode: 'new', template: 'release/{release_slug}', base: 'release-target' }],
+    ] as const)(
+      '[ac:ac-plik-obecny-tylko-na-galezi-docelowej] mode "%s": a file present only on the target branch and untracked in HEAD stays in the marker tree',
+      async (_mode, commitTarget) => {
+        const subDir = path.join(dir, 'sub');
+        fs.mkdirSync(subDir, { recursive: true });
+        await initRepo(dir);
+        fs.writeFileSync(path.join(subDir, 'base.md'), 'base');
+        await git(['add', '.'], dir);
+        await git(['commit', '-m', 'seed'], dir);
+
+        // The target branch gains a file the current branch never had
+        // (e.g. a release file from another machine).
+        await git(['checkout', '-b', 'release-target'], dir);
+        fs.writeFileSync(path.join(subDir, 'target-only.md'), 'from elsewhere');
+        await git(['add', '.'], dir);
+        await git(['commit', '-m', 'target-only file'], dir);
+        await git(['checkout', 'main'], dir);
+        expect(fs.existsSync(path.join(subDir, 'target-only.md'))).toBe(false);
+
+        writeConfigJson(dir, { enabled: true, commitTarget }, [
+          { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
+        ]);
+        fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
+
+        const svc = new GitService(dir, [subDir]);
+        const result = await svc.commit({ name: 'v1', description: '' });
+        expect(result.status).toBe('committed');
+
+        const tracked = (await git(['ls-tree', '-r', '--name-only', result.branch!], dir)).split('\n');
+        expect(tracked).toContain('sub/target-only.md');
+        expect(tracked).toContain('sub/base.md');
+        expect(tracked).toContain('sub/new.md');
+      },
+    );
+
+    it('[ac:ac-w-trybie-config-git-committarget-mode-n] mode "named" commits onto the existing branch tip via a temp index, leaving the working tree, HEAD and the real index untouched — also with a working-tree deletion', async () => {
+      const subDir = path.join(dir, 'sub');
+      fs.mkdirSync(subDir, { recursive: true });
+      await initRepo(dir);
+      fs.writeFileSync(path.join(subDir, 'gone.md'), 'to be removed');
+      fs.writeFileSync(path.join(subDir, 'edited.md'), 'v0');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'seed'], dir);
+      await git(['branch', 'release-target'], dir);
+      const targetTipBefore = (await git(['rev-parse', 'release-target'], dir)).trim();
+      const headBefore = (await git(['rev-parse', 'HEAD'], dir)).trim();
+
+      writeConfigJson(dir, { enabled: true, commitTarget: { mode: 'named', branch: 'release-target' } }, [
+        { id: 'pages', name: 'Pages', dir: 'sub', builtin: true },
+      ]);
+      fs.rmSync(path.join(subDir, 'gone.md'));
+      fs.writeFileSync(path.join(subDir, 'edited.md'), 'v1');
+      fs.writeFileSync(path.join(subDir, 'new.md'), 'release delta');
+      const statusBefore = await git(['status', '--porcelain', '--untracked-files=all'], dir);
+      const indexBefore = await git(['ls-files', '--stage'], dir);
+
+      const svc = new GitService(dir, [subDir]);
+      const result = await svc.commit({ name: 'v1', description: '' });
+      expect(result.status).toBe('committed');
+      expect(result.branch).toBe('release-target');
+      expect(result.switched ?? false).toBe(false);
+
+      // The commit sits on the existing branch tip.
+      expect((await git(['rev-parse', 'release-target~1'], dir)).trim()).toBe(targetTipBefore);
+      // HEAD, the real index and the working tree are untouched.
+      expect((await git(['rev-parse', '--abbrev-ref', 'HEAD'], dir)).trim()).toBe('main');
+      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(headBefore);
+      expect(await git(['ls-files', '--stage'], dir)).toBe(indexBefore);
+      expect(await git(['status', '--porcelain', '--untracked-files=all'], dir)).toBe(statusBefore);
+      expect(fs.existsSync(path.join(subDir, 'gone.md'))).toBe(false);
+      expect(fs.readFileSync(path.join(subDir, 'edited.md'), 'utf8')).toBe('v1');
+      expect(fs.readFileSync(path.join(subDir, 'new.md'), 'utf8')).toBe('release delta');
+    });
+
     it('mode "named" targeting the CURRENTLY CHECKED-OUT branch commits via the real index, leaving git status clean (code review regression)', async () => {
       await initRepo(dir);
       fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
