@@ -906,7 +906,7 @@ function artifactRootOf(project: ReturnType<RunRemoteDeps['projects']>[number], 
 }
 
 /**
- * 2.1.122 (`co15xdon` step 3, M66 `1rjdg8u6`) — the id of the run a first
+ * 2.1.122 (M55 `co15xdon` step 3, M66 `1rjdg8u6`) — the id of the run a first
  * order starts, by the rule of a new run's id the local start uses
  * ({@link newWorkflowRunIdOf}): the declaration's id of the artifact, and with
  * `forceNew` the first free `<id>-2`, `<id>-3`, … among the run files of the
