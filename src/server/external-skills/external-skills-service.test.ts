@@ -733,6 +733,12 @@ describe('M22 set of four renderers (2.1.99)', () => {
     const workflow = renderWorkflowImplementerSkill(leakCtxFor('c4s-workflow-implementer'));
     // workflow-implementer: the same brief as c4s-brief-implementer, in waves with the work divided among agents (2.1.122)
     expect(workflow).toContain('## Workflow\n');
+    expect(workflow).toMatch(/^description: [^\n]*in waves[^\n]*with the work divided among agents[^\n]*the way the built-in brief-implementation run divides it among its nodes/m);
+    expect(workflow).toContain('with the work divided among agents**, the way the built-in `brief-implementation` run divides it among its nodes');
+    expect(workflow).not.toMatch(/with roles/);
+    const wfMeta = externalSkillsMetadata(capabilitiesOfProjectType('codebase')!).find((m) => m.slug === 'workflow-implementer');
+    expect(wfMeta?.description).toMatch(/in waves, with the work divided among agents the way the brief-implementation run divides it among its nodes/);
+    expect(wfMeta?.description).not.toMatch(/with roles/);
     expect(workflow).toContain('### 3. Plan the waves');
     expect(workflow).toContain('### 4. Implement wave by wave');
     expect(workflow).not.toContain('c4s create-brief');
