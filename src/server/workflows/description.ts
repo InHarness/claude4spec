@@ -8,7 +8,11 @@
  *    by its id alone; a path `all.nodes.<id>.<field>` names a node in ANY
  *    container of the description — the same, an ancestor's or a descendant's at
  *    any depth, also the body of a `forEach` or `loop` that may never run — with
- *    no precedence required, and its field is a field of that node's result;
+ *    no precedence required; a path `nodes.<id>` names a node that precedes the
+ *    reading node on every path of its container or of an ancestor container;
+ *    the field of every path to a node is a field of that node's result;
+ *    `previous.` and `loop.round` stand only in the body of a `loop`, and the
+ *    name `as`, `$index`, `$isLast` and `$path` only in the body of its `forEach`;
  *  - evaluation (M66 `metjxutm`): `all.nodes.<id>.<field>` is the list of the
  *    field's values from every instance of the node finished before the read, in
  *    the whole run and in every container, in execution order; an empty list
@@ -179,22 +183,204 @@ export function parseAllNodesPath(path: string): { nodeId: string; field: string
 }
 
 /**
- * The fields of a node's result, or `null` when any field is admitted (the
- * notes of `checks`, a person's answer to `wait`, a `context-agent` whose
- * result schema names no `properties`). A node type with no result gives `[]`.
+ * The output fields of a node's result (M66 `qkwk4tui`):
+ *  - `context-agent`: `status` plus the `properties` of its result schema, or
+ *    `null` (any field admitted) when that schema names no `properties`;
+ *  - `checks`: `findings`;
+ *  - `loop`: `round`;
+ *  - `wait`: `answer`.
+ * Any other node type has no result and gives `[]`.
  */
 function resultFields(node: WorkflowDescriptionNode): readonly string[] | null {
+  // M66 `qkwk4tui`: the output data of each node type; a `context-agent` result carries `status`.
   switch (node.type) {
     case 'context-agent': {
       const props = node.result?.properties;
-      return props && typeof props === 'object' ? Object.keys(props) : null;
+      return props && typeof props === 'object' ? ['status', ...Object.keys(props)] : null;
     }
     case 'checks':
+      return ['findings'];
+    case 'loop':
+      return ['round'];
     case 'wait':
-      return null;
+      return ['answer'];
     default:
       return [];
   }
+}
+
+/** The problem of the field segments of a path to `target`, or `null` when they name one field of its result. */
+function fieldProblem(at: string, nodeId: string, target: WorkflowDescriptionNode, fieldSegments: readonly string[]): string | null {
+  if (fieldSegments.length !== 1) return `${at} reaches deeper than one field of the result`;
+  const fields = resultFields(target);
+  if (fields === null || fields.includes(fieldSegments[0]!)) return null;
+  return fields.length === 0
+    ? `${at} reads node ${nodeId} of type ${target.type}, which has no result`
+    : `${at} reads field ${fieldSegments[0]}, which is not a field of the result of node ${nodeId}`;
+}
+
+/**
+ * The dominators of every node of one container: `dom.get(n)` holds each node
+ * that lies on every path from `entry` to `n`, `n` included. Only edges between
+ * nodes of the container count (`@break` and `@continue` lead out of it). A node
+ * no path reaches holds every node — no path breaks the rule.
+ */
+export function containerDominators(body: Pick<WorkflowDescriptionBody, 'entry' | 'nodes' | 'edges'>): Map<string, ReadonlySet<string>> {
+  const ids = Object.keys(body.nodes ?? {});
+  const all = new Set(ids);
+  const preds = new Map<string, string[]>(ids.map((id) => [id, []]));
+  for (const e of body.edges ?? []) if (all.has(e.from) && all.has(e.to)) preds.get(e.to)!.push(e.from);
+  const dom = new Map<string, Set<string>>(ids.map((id) => [id, id === body.entry ? new Set([id]) : new Set(all)]));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of ids) {
+      if (id === body.entry) continue;
+      const ps = preds.get(id)!;
+      if (ps.length === 0) continue;
+      const predDoms: Set<string>[] = ps.map((p) => dom.get(p)!);
+      const first: string[] = Array.from(predDoms[0]!);
+      const next = new Set<string>(first.filter((x) => predDoms.every((d) => d.has(x))));
+      next.add(id);
+      if (next.size !== dom.get(id)!.size) {
+        dom.set(id, next);
+        changed = true;
+      }
+    }
+  }
+  return dom;
+}
+
+/**
+ * M66 `j50xaclv`, the rules of paths other than `all.`:
+ *  - `nodes.<id>.<field>` names a node of the reader's container or of an
+ *    ancestor container that precedes the reader — or, in an ancestor, the
+ *    container the reader lies in — on every path of that container;
+ *  - `previous.nodes.<id>.<field>` and `loop.round` stand only in the body of a
+ *    `loop`, and `previous.` names a node of the nearest `loop`'s body;
+ *  - the name `as` of a `forEach`, `$index`, `$isLast` and `$path` stand only in
+ *    the body of their `forEach` (its `where` reads its own `as`);
+ *  - the field of a path to a node is one field of that node's result.
+ * `input.`, `run.`, `settings.` and `all.` are not checked here; `outputs` read
+ * after the run, so `nodes.` there needs no precedence.
+ */
+export function descriptionPathRuleProblems(desc: Pick<WorkflowDescription, 'entry' | 'nodes' | 'edges' | 'outputs'>): string[] {
+  const nodes = describedNodes(desc);
+  const byId = new Map<string, DescribedNode>();
+  for (const d of nodes) if (!byId.has(d.id)) byId.set(d.id, d);
+  const nodeOf = (id: string) => byId.get(id)?.node;
+  const asNames = new Set<string>();
+  for (const { node } of nodes) if (node?.type === 'forEach' && typeof node.as === 'string') asNames.add(node.as);
+
+  const domCache = new Map<string, Map<string, ReadonlySet<string>> | null>();
+  const dominators = (chain: readonly string[]) => {
+    const key = chain.join('/');
+    if (!domCache.has(key)) {
+      let body: Pick<WorkflowDescriptionBody, 'entry' | 'nodes' | 'edges'> | undefined;
+      if (chain.length === 0) body = { entry: desc.entry, nodes: desc.nodes, edges: desc.edges };
+      else {
+        const n = nodeOf(chain[chain.length - 1]!);
+        body = n && (n.type === 'forEach' || n.type === 'loop') ? n.body : undefined;
+      }
+      domCache.set(key, body ? containerDominators(body) : null);
+    }
+    return domCache.get(key)!;
+  };
+
+  const reads: { reader: string; chain: readonly string[]; where: string; path: string; ownScope: boolean; afterRun: boolean }[] = [];
+  for (const { id, node, containers } of nodes) {
+    if (!node) continue;
+    for (const r of nodePaths(node)) {
+      reads.push({ reader: id, chain: containers, ...r, ownScope: node.type === 'forEach' && r.where === 'where', afterRun: false });
+    }
+  }
+  for (const key of ['decisions', 'conflicts'] as const) {
+    const v = desc.outputs?.[key];
+    for (const path of v === undefined ? [] : typeof v === 'string' ? [v] : v) {
+      reads.push({ reader: 'outputs', chain: [], where: key, path, ownScope: false, afterRun: true });
+    }
+  }
+
+  const problems: string[] = [];
+  for (const { reader, chain, where, path, ownScope, afterRun } of reads) {
+    const segs = path.trim().split('.');
+    const root = segs[0]!;
+    const at = `${reader}.${where}: ${path}`;
+    const scope = ownScope ? [...chain, reader] : [...chain];
+    const scopeNodes = scope.map(nodeOf);
+    const loops = scope.filter((id) => nodeOf(id)?.type === 'loop');
+    switch (root) {
+      case 'input':
+      case 'run':
+      case 'settings':
+      case 'all':
+        break;
+      case '$index':
+      case '$isLast':
+      case '$path':
+        if (!scopeNodes.some((n) => n?.type === 'forEach')) problems.push(`${at} stands outside the body of a forEach`);
+        break;
+      case 'loop':
+        if (loops.length === 0) problems.push(`${at} stands outside the body of a loop`);
+        break;
+      case 'previous': {
+        if (loops.length === 0) {
+          problems.push(`${at} stands outside the body of a loop`);
+          break;
+        }
+        if (segs[1] !== 'nodes' || segs.length < 4) {
+          problems.push(`${at} is not a path previous.nodes.<id>.<field>`);
+          break;
+        }
+        const target = byId.get(segs[2]!);
+        if (!target) {
+          problems.push(`${at} names node ${segs[2]}, which no container of the description declares`);
+          break;
+        }
+        const nearest = loops[loops.length - 1]!;
+        if (!target.containers.includes(nearest)) {
+          problems.push(`${at} names node ${target.id}, which is not in the body of loop ${nearest}`);
+          break;
+        }
+        const fp = fieldProblem(at, target.id, target.node, segs.slice(3));
+        if (fp) problems.push(fp);
+        break;
+      }
+      case 'nodes': {
+        if (segs.length < 3) {
+          problems.push(`${at} is not a path nodes.<id>.<field>`);
+          break;
+        }
+        const target = byId.get(segs[1]!);
+        if (!target) {
+          problems.push(`${at} names node ${segs[1]}, which no container of the description declares`);
+          break;
+        }
+        if (!afterRun) {
+          const tc = target.containers;
+          const inScope = tc.length <= chain.length && tc.every((c, i) => chain[i] === c);
+          if (!inScope) {
+            problems.push(`${at} names node ${target.id}, which lies in neither the reader's container nor an ancestor's`);
+            break;
+          }
+          const before = tc.length === chain.length ? reader : chain[tc.length]!;
+          if (target.id === before || !dominators(tc)?.get(before)?.has(target.id)) {
+            problems.push(`${at} names node ${target.id}, which does not precede ${before} on every path of ${containerLabel(tc)}`);
+            break;
+          }
+        }
+        const fp = fieldProblem(at, target.id, target.node, segs.slice(2));
+        if (fp) problems.push(fp);
+        break;
+      }
+      default:
+        if (asNames.has(root) && !scopeNodes.some((n) => n?.type === 'forEach' && n.as === root)) {
+          problems.push(`${at} reads ${root}, which stands only in the body of its forEach`);
+        }
+        break;
+    }
+  }
+  return problems;
 }
 
 /**
@@ -229,14 +415,8 @@ export function descriptionAllNodesPathProblems(desc: Pick<WorkflowDescription, 
       problems.push(`${at} names node ${parsed.nodeId}, which no container of the description declares`);
       continue;
     }
-    const fields = resultFields(target);
-    if (fields !== null && !fields.includes(parsed.field)) {
-      problems.push(
-        fields.length === 0
-          ? `${at} reads node ${parsed.nodeId} of type ${target.type}, which has no result`
-          : `${at} reads field ${parsed.field}, which is not a field of the result of node ${parsed.nodeId}`,
-      );
-    }
+    const fp = fieldProblem(at, parsed.nodeId, target, [parsed.field]);
+    if (fp) problems.push(fp);
   }
   return problems;
 }
@@ -245,7 +425,7 @@ export function descriptionAllNodesPathProblems(desc: Pick<WorkflowDescription, 
 export function workflowDescriptionProblems(desc: WorkflowDescription): string[] {
   const problems: string[] = [];
   if (desc.$schema !== 'c4s-workflow/1') problems.push(`$schema must be c4s-workflow/1, got ${JSON.stringify(desc.$schema)}`);
-  return [...problems, ...descriptionNodeIdProblems(desc), ...descriptionAllNodesPathProblems(desc)];
+  return [...problems, ...descriptionNodeIdProblems(desc), ...descriptionAllNodesPathProblems(desc), ...descriptionPathRuleProblems(desc)];
 }
 
 /**

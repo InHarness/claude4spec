@@ -455,8 +455,12 @@ export interface WorkflowDeclaration {
    * `c4s-workflow/1` (code-snippet `schemat-opisu-workflow`), when the module
    * carries one. The registry checks it with the rules of
    * {@link import('./description.js').workflowDescriptionProblems}: a node id
-   * unique across every container, and `all.nodes.<id>` naming a node of any
-   * container without precedence. Absent — nothing to check.
+   * unique across every container, `nodes.<id>` naming a node that precedes the
+   * reader on every path of its container or an ancestor's, `all.nodes.<id>`
+   * naming a node of any container without precedence, the field of every path
+   * to a node a field of its result, `previous.` and `loop.round` only in a
+   * `loop` body, and `as`, `$index`, `$isLast`, `$path` only in the body of
+   * their `forEach`. Absent — nothing to check.
    */
   description?: WorkflowDescription;
 }

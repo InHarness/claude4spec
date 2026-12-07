@@ -6,8 +6,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  containerDominators,
   descriptionAllNodesPathProblems,
   descriptionNodeIdProblems,
+  descriptionPathRuleProblems,
   evaluateAllNodes,
   renderAllNodesPlaceholders,
   runFileNodeInstances,
@@ -104,6 +106,142 @@ describe('description registration (M66 j50xaclv)', () => {
     expect(workflowDeclarationProblems(bad).join('\n')).toMatch(/Opis: node id builder is declared 2 times/);
     const good = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: d };
     expect(workflowDeclarationProblems(good).filter((p) => p.startsWith('Opis:'))).toEqual([]);
+  });
+});
+
+describe('the path rules of a description (M66 j50xaclv)', () => {
+  const flow = (nodes: Record<string, WorkflowDescriptionNode>, edges: { from: string; port: string; to: string }[]): WorkflowDescription =>
+    description({ entry: 'planner', nodes, edges, outputs: undefined });
+
+  it('admits the description of brief-implementation the host package carries', () => {
+    expect(workflowDescriptionProblems(BRIEF_IMPLEMENTATION_WORKFLOW.description!)).toEqual([]);
+  });
+
+  it('computes the dominators of a container: a node reached on two paths keeps only what both share', () => {
+    const dom = containerDominators({
+      entry: 'a',
+      nodes: { a: { type: 'end' }, b: { type: 'end' }, c: { type: 'end' }, d: { type: 'end' }, lone: { type: 'end' } },
+      edges: [
+        { from: 'a', port: 'true', to: 'b' },
+        { from: 'a', port: 'false', to: 'c' },
+        { from: 'b', port: 'next', to: 'd' },
+        { from: 'c', port: 'next', to: 'd' },
+        { from: 'd', port: 'next', to: '@break' },
+      ],
+    });
+    expect([...dom.get('d')!].sort()).toEqual(['a', 'd']);
+    expect([...dom.get('b')!].sort()).toEqual(['a', 'b']);
+    expect(dom.get('lone')!.size).toBe(5);
+  });
+
+  it('admits nodes.<id> of a node that precedes the reader on every path, here or in an ancestor container', () => {
+    const d = flow(
+      {
+        planner: agent('Plan', ['stages']),
+        stages: {
+          type: 'forEach',
+          items: 'nodes.planner.stages',
+          as: 'stage',
+          body: { entry: 'builder', nodes: { builder: agent('Build {{stage.id}} after {{nodes.planner.status}} ({{$index}}, {{$path}})') } },
+        },
+      },
+      [{ from: 'planner', port: 'next', to: 'stages' }],
+    );
+    expect(descriptionPathRuleProblems(d)).toEqual([]);
+  });
+
+  it('refuses nodes.<id> of a node that runs on one branch only, after the reader, or in another container', () => {
+    const d = flow(
+      {
+        planner: agent('Plan', ['stages']),
+        pick: { type: 'branch', predicate: { path: 'nodes.planner.stages', is: 'empty' } },
+        side: agent('Side', ['note']),
+        join: agent('{{nodes.side.note}} {{nodes.later.note}} {{nodes.inner.deviations}} {{nodes.join.note}}', ['note']),
+        later: agent('Later', ['note']),
+        stages: { type: 'forEach', items: 'nodes.planner.stages', as: 'stage', body: { entry: 'inner', nodes: { inner: agent('In') } } },
+      },
+      [
+        { from: 'planner', port: 'next', to: 'pick' },
+        { from: 'pick', port: 'true', to: 'side' },
+        { from: 'pick', port: 'false', to: 'join' },
+        { from: 'side', port: 'next', to: 'join' },
+        { from: 'join', port: 'next', to: 'later' },
+        { from: 'later', port: 'next', to: 'stages' },
+      ],
+    );
+    const problems = descriptionPathRuleProblems(d).join('\n');
+    expect(problems).toMatch(/nodes\.side\.note names node side, which does not precede join/);
+    expect(problems).toMatch(/nodes\.later\.note names node later, which does not precede join/);
+    expect(problems).toMatch(/nodes\.inner\.deviations names node inner, which lies in neither/);
+    expect(problems).toMatch(/nodes\.join\.note names node join, which does not precede join/);
+  });
+
+  it('refuses a field outside the result of the node a path names, and a deeper field', () => {
+    const d = flow(
+      { planner: agent('Plan', ['stages']), next: agent('{{nodes.planner.nope}} {{nodes.planner.stages.id}}') },
+      [{ from: 'planner', port: 'next', to: 'next' }],
+    );
+    const problems = descriptionPathRuleProblems(d).join('\n');
+    expect(problems).toMatch(/field nope, which is not a field of the result of node planner/);
+    expect(problems).toMatch(/deeper than one field/);
+  });
+
+  it('refuses previous. and loop.round outside a loop, and previous. naming a node outside the nearest loop', () => {
+    const d = flow(
+      {
+        planner: agent('{{loop.round}} {{previous.nodes.fixer.deviations}}', ['stages']),
+        rounds: {
+          type: 'loop',
+          max: 3,
+          body: { entry: 'fixer', nodes: { fixer: agent('{{loop.round}} {{previous.nodes.fixer.deviations}} {{previous.nodes.planner.stages}}') } },
+        },
+      },
+      [{ from: 'planner', port: 'next', to: 'rounds' }],
+    );
+    const problems = descriptionPathRuleProblems(d);
+    expect(problems.filter((p) => p.startsWith('planner.'))).toHaveLength(2);
+    expect(problems.join('\n')).toMatch(/planner\.prompt: loop\.round stands outside the body of a loop/);
+    expect(problems.join('\n')).toMatch(/fixer\.prompt: previous\.nodes\.planner\.stages names node planner, which is not in the body of loop rounds/);
+    expect(problems.filter((p) => p.startsWith('fixer.'))).toHaveLength(1);
+  });
+
+  it('refuses the name as, $index, $isLast and $path outside the body of their forEach; where reads its own as', () => {
+    const d = flow(
+      {
+        planner: agent('{{stage.id}} {{$index}} {{$isLast}} {{$path}}', ['stages']),
+        stages: {
+          type: 'forEach',
+          items: 'nodes.planner.stages',
+          as: 'stage',
+          where: { path: 'stage.id', is: 'nonEmpty' },
+          body: { entry: 'builder', nodes: { builder: agent('{{stage.id}}') } },
+        },
+      },
+      [{ from: 'planner', port: 'next', to: 'stages' }],
+    );
+    const problems = descriptionPathRuleProblems(d);
+    expect(problems).toHaveLength(4);
+    expect(problems.every((p) => p.startsWith('planner.prompt'))).toBe(true);
+    expect(problems.join('\n')).toMatch(/reads stage, which stands only in the body of its forEach/);
+  });
+
+  it('admits the outputs of checks, loop and wait and refuses another field of theirs', () => {
+    const d = flow(
+      {
+        planner: agent('Plan', ['stages']),
+        checks: { type: 'checks', kind: 'check' },
+        ask: { type: 'wait', reason: 'r', question: '{{nodes.checks.findings}} {{nodes.checks.exitCode}}' },
+        tail: agent('{{nodes.ask.answer}}'),
+      },
+      [
+        { from: 'planner', port: 'next', to: 'checks' },
+        { from: 'checks', port: 'pass', to: 'ask' },
+        { from: 'ask', port: 'answer', to: 'tail' },
+      ],
+    );
+    const problems = descriptionPathRuleProblems(d);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/field exitCode, which is not a field of the result of node checks/);
   });
 });
 
