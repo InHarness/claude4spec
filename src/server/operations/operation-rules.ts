@@ -3,7 +3,7 @@
  * `reguly` (identifiers of the M43 vocabulary; an exclusion carries the
  * record's `wykluczenie` verbatim). Keyed by canonical name and attached by
  * `registerCoreOperations()`; `register()` validates every list against
- * `rules.ts`. One entry per record of the window — 77 (2.1.46 adds `shadow_diff`, 2.1.47 `accept_shadow`, 2.1.55 drops the three M25 release-push rows; 80 since 2.1.64 adds `run_remote`, `get_run`, `cancel_run`; 88 since 2.1.89 adds the eight M62 code-root reads; 89 since 2.1.93 adds M64's `list_code_spec_projects`; 92 since 2.1.95 adds M64's three agent reads; 93 since 2.1.97 adds M56's `reject_shadow`; 94 since 2.1.98 adds M56's `shadow_conflict`; 2.1.106 adds M56's `shadow_file_diff`) — and none for the plugin
+ * `rules.ts`. One entry per record of the window — 77 (2.1.46 adds `shadow_diff`, 2.1.47 `accept_shadow`, 2.1.55 drops the three M25 release-push rows; 80 since 2.1.64 adds `run_remote`, `get_run`, `cancel_run`; 88 since 2.1.89 adds the eight M62 code-root reads; 89 since 2.1.93 adds M64's `list_code_spec_projects`; 92 since 2.1.95 adds M64's three agent reads; 93 since 2.1.97 adds M56's `reject_shadow`; 94 since 2.1.98 adds M56's `shadow_conflict`; 2.1.106 adds M56's `shadow_file_diff`; 2.1.124 adds M55's `list_runs`) — and none for the plugin
  * rows the window has no record for.
  */
 
@@ -99,6 +99,8 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   run_remote: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
   get_run: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
   cancel_run: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
+  // 2.1.124 (M55) — the window of the workspace's Remote Runs.
+  list_runs: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   // 2.1.114 (M66 `vk0kul02`) — the start and the stop of a workflow run.
   run_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],
   stop_workflow: [{ id: 'error-code-once' }, { id: 'echo-free' }, { id: 'explicit-addressing' }],

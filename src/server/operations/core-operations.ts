@@ -65,6 +65,7 @@ import { RUN_REMOTE_ERROR_CODES } from '../runs/run-remote.js';
 import { RUN_REMOTE_INPUT_SCHEMA, RUN_REMOTE_SUMMARY } from '../runs/run-remote-schema.js';
 import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES } from '../runs/run-read.js';
 import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../runs/run-read-schema.js';
+import { LIST_RUNS_ERROR_CODES } from '../runs/run-list.js';
 import * as CODE from '../code-root/code-tools-schema.js';
 import {
   RUN_WORKFLOW_ERROR_CODES,
@@ -3406,8 +3407,8 @@ export function registerCoreOperations(): void {
       internal: direct(),
       cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił'),
       mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił'),
-      // 2.1.111: the reason is the record's new `powody.rest`; 2.1.115: the badge reads the workflow-runs list.
-      rest: na('badge przy briefie bierze stan z listy przebiegów workflow razem z Remote Runami, więc osobna trasa nie miałaby konsumenta; inne Remote Runy czyta agent'),
+      // 2.1.111: the reason is the record's new `powody.rest`; 2.1.124: the UI reads the state through `list_runs`.
+      rest: na('stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta'),
     },
     renderings: { internal: ['run-tools.get_run'] },
   });
@@ -3424,6 +3425,10 @@ export function registerCoreOperations(): void {
    * `warunkowa` (`'conditional'`): outside `running` a repeat returns the
    * Remote Run unchanged, in `running` a second call escalates to a hard stop.
    * `RUN_HOST_PROTOCOL_MISMATCH` joins the codes (`g9939pj0`).
+   * 2.1.124 (endpoint `post-api-workspace-runs-run-id-cancel`): a second REST
+   * route, `POST /api/workspace/runs/:runId/cancel`, for any Remote Run of the
+   * registry whatever its project; the `cli`/`mcp` reasons name the windows of
+   * the application.
    */
   registerRow({
     name: 'cancel_run',
@@ -3437,11 +3442,44 @@ export function registerCoreOperations(): void {
     idempotent: 'conditional',
     channels: {
       internal: direct(),
-      cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu'),
-      mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu'),
+      cli: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji'),
+      mcp: na('operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji'),
+      // restEndpoints: `post-api-runs-run-id-cancel`, `post-api-workspace-runs-run-id-cancel`.
       rest: direct(),
     },
     renderings: { internal: ['run-tools.cancel_run'] },
+  });
+  /**
+   * 2.1.124 — `list_runs` (record `list-runs`, M55): one window of the
+   * workspace's Remote Runs, newest first, with the state of each and the
+   * status of its shadow (dto `remote-run-row`). Owning core: `listRuns`
+   * (`src/server/runs/run-list.ts`), rendered only on `rest` by
+   * `GET /api/workspace/runs` (endpoint `get-api-workspace-runs`) for the
+   * `workspace-runs` screen. Workspace scope, direct mediation, effect `none`,
+   * idempotent; a refused row is the row's `readError`, never a refusal of the
+   * list, so its one code is `INVALID_ARGS`. The `n/a` reasons are the
+   * record's `powody`, verbatim.
+   */
+  registerRow({
+    name: 'list_runs',
+    summary: "Podaje okno Remote Runów workspace'u od najnowszego, ze stanem każdego i statusem jego cienia.",
+    scope: 'workspace',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: {
+      limit: z.number().int().min(1).max(200).optional().describe('At most this many rows, 1–200; default 50.'),
+      before: z.string().optional().describe('Only the Remote Runs strictly older than this runId — the cursor of the next window.'),
+      runId: z.string().optional().describe('Only the row of this Remote Run.'),
+    },
+    errorCodes: [...LIST_RUNS_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: na('agent czyta Remote Run po runId, który zlecił; listy agentowi faza 1 nie daje'),
+      cli: na('lista ma konsumenta tylko w ekranie aplikacji'),
+      mcp: na('lista ma konsumenta tylko w ekranie aplikacji'),
+      rest: direct(),
+    },
   });
 
   /**

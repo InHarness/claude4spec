@@ -605,9 +605,10 @@ describe('run-tools · get_run and cancel_run (mcp-tools run-tools-get-run, run-
 });
 
 const GET_RUN_CHANNEL_REASON = 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu, który Remote Run zlecił';
-// 2.1.111: cancel_run has the REST channel of the project window too (`post-api-runs-run-id-cancel`).
+// 2.1.111: cancel_run has the REST channel of the project window too (`post-api-runs-run-id-cancel`);
+// 2.1.124: and of the workspace Remote Runs screen (`post-api-workspace-runs-run-id-cancel`).
 const CANCEL_RUN_CHANNEL_REASON =
-  'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okna projektu';
+  'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji';
 
 const READ_ROW = (nazwa: 'get_run' | 'cancel_run', tool: string, rest: string | null): OperationRecord => ({
   nazwa,
@@ -647,7 +648,7 @@ describe('the catalog rows get_run and cancel_run (spec-operations get-run, canc
       READ_ROW(
         'get_run',
         'run-tools-get-run',
-        'badge przy briefie bierze stan z listy przebiegów workflow razem z Remote Runami, więc osobna trasa nie miałaby konsumenta; inne Remote Runy czyta agent',
+        'stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta',
       ),
       RUN_TOOL_RECORDS,
     );

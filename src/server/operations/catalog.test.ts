@@ -1905,9 +1905,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 98 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(98);
-    expect(byName.size).toBe(98);
+  it('every one of the 99 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(99);
+    expect(byName.size).toBe(99);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))
@@ -2496,6 +2496,32 @@ describe('Run on a runner host — the third form of a turn (2.1.64)', () => {
     for (const name of ['run_remote', 'get_run', 'cancel_run']) {
       expect(toolAdmittedByProfile('chat', name)).toBe(true);
     }
+  });
+
+  it('[entity:list-runs] list_runs (2.1.124): workspace, direct, rest direct (GET /api/workspace/runs) and internal/cli/mcp n/a with the record\'s reasons, effect none, idempotent, the one code INVALID_ARGS, rules error-code-once and echo-free excluded as non-mutating', () => {
+    const op = CATALOG.require('list_runs');
+    expect(op.scope).toBe('workspace');
+    expect(op.mediation).toBe('direct');
+    expect(op.channels.rest.kind).toBe('direct');
+    expect(op.channels.internal).toEqual(na('agent czyta Remote Run po runId, który zlecił; listy agentowi faza 1 nie daje'));
+    expect(op.channels.cli).toEqual(na('lista ma konsumenta tylko w ekranie aplikacji'));
+    expect(op.channels.mcp).toEqual(na('lista ma konsumenta tylko w ekranie aplikacji'));
+    expect(op.renderings?.internal ?? []).toEqual([]);
+    expect(op.sideEffects).toEqual(['none']);
+    expect(op.idempotent).toBe(true);
+    expect([...op.errorCodes]).toEqual(['INVALID_ARGS']);
+    expect(op.rules).toEqual([{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }]);
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['before', 'limit', 'runId']);
+  });
+
+  it('[entity:get-run] [entity:cancel-run] 2.1.124: get_run\'s rest reason points at list_runs; cancel_run\'s cli/mcp reasons name the windows of the application', () => {
+    expect(CATALOG.require('get_run').channels.rest).toEqual(
+      na('stan dla UI podaje `list_runs`, także dla jednego Remote Runu (filtr `runId`), więc osobna trasa nie miałaby konsumenta'),
+    );
+    const reason = 'operacje Remote Runu mają wyłącznie kanał agenta wątku czatu najwyższego poziomu i kanał okien aplikacji';
+    expect(CATALOG.require('cancel_run').channels.cli).toEqual(na(reason));
+    expect(CATALOG.require('cancel_run').channels.mcp).toEqual(na(reason));
+    expect(CATALOG.require('cancel_run').channels.rest.kind).toBe('direct');
   });
 });
 
