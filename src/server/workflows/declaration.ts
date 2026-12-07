@@ -281,6 +281,14 @@ export interface WorkflowStepRun {
    * whole assessment's turn enters the close commit.
    */
   wholeAssessmentCommit?: { subject(file: WorkflowRunFile): string };
+  /**
+   * 2.1.122 (M65 `zz8f1kjj`, the port `empty` of a step's `commit` node leading on): when
+   * `true`, a step whose turn changed no file passes on without a commit of its own and without
+   * `waiting` — it is `committed` with `committedEmpty` in the run file, and the gate after it
+   * (if any) still stands. Absent or `false` — such a step goes back to its writing role and the
+   * run waits with `unclear-state` (or `max-rounds`).
+   */
+  emptyStepPassesOn?: boolean;
 }
 
 /** `Ścieżki` of `Zakres commitu`. */

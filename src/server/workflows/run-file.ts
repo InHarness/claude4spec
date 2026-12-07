@@ -204,6 +204,8 @@ function stepJson(s: WorkflowStep): Record<string, unknown> {
     baseSha: s.baseSha,
     result: s.result,
     findings: s.findings.map((x) => ({ from: x.from, text: x.text })),
+    // 2.1.122 (M65 `zz8f1kjj`): a step committed through the port `empty`; absent otherwise.
+    ...(s.committedEmpty ? { committedEmpty: true } : {}),
   };
 }
 
@@ -225,7 +227,7 @@ export function parseWorkflowRunFile(text: string): WorkflowRunFile {
 }
 
 /** Envelope keys of a step and keys a run file never carries; everything else of a step is the workflow's own field. */
-const STEP_ENVELOPE = new Set(['id', 'title', 'parts', 'status', 'round', 'baseSha', 'result', 'findings', 'steps']);
+const STEP_ENVELOPE = new Set(['id', 'title', 'parts', 'status', 'round', 'baseSha', 'result', 'findings', 'committedEmpty', 'steps']);
 /** Keys that would carry a thread id — never read into the file (M66 `h1ln6guh`). */
 const FORBIDDEN_KEYS = new Set(['threadId', 'threadIds', 'thread', 'threads']);
 
@@ -310,6 +312,9 @@ function step(raw: unknown, at: string): WorkflowStep {
     baseSha: s.baseSha === null || s.baseSha === undefined ? null : str(s.baseSha, `${at}.baseSha`),
     result: s.result === null || s.result === undefined ? null : { ...obj(s.result, `${at}.result`) },
     findings: (s.findings === undefined ? [] : arr(s.findings, `${at}.findings`)).map((f, i) => finding(f, `${at}.findings[${i}]`)),
+    ...(s.committedEmpty === undefined || s.committedEmpty === null || s.committedEmpty === false
+      ? {}
+      : { committedEmpty: bool(s.committedEmpty, `${at}.committedEmpty`) }),
   };
 }
 
@@ -431,12 +436,13 @@ export function newWorkflowRunFile(args: {
  * (2.1.121). The skeleton, `settings`,
  * `decisions` and `done` are untouched. With `committedSteps` given, a step
  * `committed` in the file whose commit is not among them (its commit failed)
- * is back to `pending` too. Pure.
+ * is back to `pending` too — unless it is `committedEmpty` (2.1.122): such a step has
+ * no commit of its own by design. Pure.
  */
 export function durableLayer(file: WorkflowRunFile, committedSteps?: ReadonlySet<string>): WorkflowRunFile {
   const copy = parseWorkflowRunFile(serializeWorkflowRunFile(file));
   const reset = (s: WorkflowStep): WorkflowStep =>
-    s.status === 'committed' && (!committedSteps || committedSteps.has(s.id))
+    s.status === 'committed' && (!committedSteps || s.committedEmpty === true || committedSteps.has(s.id))
       ? s
       : {
           ...s,

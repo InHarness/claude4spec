@@ -270,6 +270,22 @@ export function briefGateLevels(value: unknown): readonly WorkflowLevel[] {
   return [];
 }
 
+/** The `commit` node of the description after the fixes of a unit. */
+export const UNIT_COMMIT_NODE = 'unitCommit';
+
+/**
+ * 2.1.122 (M65 `zz8f1kjj`): whether the port `empty` of the node `unitCommit` has an edge in
+ * its container — then a unit that changed nothing passes on without a commit and without
+ * `waiting` (the engine's `stepRun.emptyStepPassesOn`).
+ */
+export function unitCommitEmptyLeadsOn(desc: WorkflowDescription = BRIEF_IMPLEMENTATION_DESCRIPTION): boolean {
+  const container = describedNodes(desc).find(
+    (n) => (n.node.type === 'forEach' || n.node.type === 'loop') && n.node.body?.nodes?.[UNIT_COMMIT_NODE]?.type === 'commit',
+  );
+  if (!container || (container.node.type !== 'forEach' && container.node.type !== 'loop')) return false;
+  return (container.node.body.edges ?? []).some((e) => e.from === UNIT_COMMIT_NODE && e.port === 'empty');
+}
+
 /** The `wait` nodes of the description the gates are: after a unit and after a wave. */
 export const UNIT_GATE_NODE = 'unitGate';
 export const WAVE_GATE_NODE = 'waveGate';
@@ -512,6 +528,8 @@ export const BRIEF_IMPLEMENTATION_WORKFLOW: WorkflowDeclaration = {
     gateQuestion: briefGateQuestion,
     // 2.1.122 (M65 `zz8f1kjj`): the node `auditCommit` — `Audit <run id>`.
     wholeAssessmentCommit: { subject: (file) => describedCommitSubject(AUDIT_COMMIT_NODE, file) },
+    // 2.1.122 (M65 `zz8f1kjj`): `unitCommit`/`empty` → `unitGateOn` — an empty unit goes on.
+    emptyStepPassesOn: unitCommitEmptyLeadsOn(),
   },
   // 2.1.121 (M65 `r6r3dhno`): no action before a step commit.
   commitScope: {

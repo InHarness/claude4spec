@@ -99,9 +99,9 @@ function project(over: Partial<WorkflowStartProject> = {}): WorkflowStartProject
 }
 
 /** Real git (no `git` stub): the commit of the step is made, or not, in the temporary repository. */
-function deps(): WorkflowLoopDeps {
+function deps(decl: WorkflowDeclaration = DECL): WorkflowLoopDeps {
   return {
-    registry: new Map([[DECL.workflow.name, DECL]]),
+    registry: new Map([[decl.workflow.name, decl]]),
     results: new PendingWorkflowResults(),
     memory: new WorkflowLoopMemory(),
     workflowThreads: {
@@ -120,7 +120,7 @@ function deps(): WorkflowLoopDeps {
  * (no step assessment, so the loop goes to its commit), `s2` pending — so a
  * gate after `s1` is set together with `committed`.
  */
-function plannedRun(round: number, waitingUnclear = true): void {
+function plannedRun(round: number, waitingUnclear = true, gates: string[] = ['step']): void {
   const initial = gitIn('rev-parse', 'HEAD').trim();
   const file = newWorkflowRunFile({
     id: RUN_ID,
@@ -128,7 +128,7 @@ function plannedRun(round: number, waitingUnclear = true): void {
     input: INPUT,
     createdBy: 'user',
     baseSha: initial,
-    settings: { 'demo.maxRounds': MAX_ROUNDS, 'demo.gates': ['step'] },
+    settings: { 'demo.maxRounds': MAX_ROUNDS, 'demo.gates': gates },
   });
   file.steps = [
     { id: 's1', fields: {}, status: 'assessing', round, baseSha: null, result: { status: 'finished' }, findings: [] },
@@ -259,6 +259,62 @@ describe('a step commit needs a change outside the run file (M66 g7e2ozoz)', () 
     expect((file.steps[0] as { status: string }).status).toBe('committed');
     expect(file.waiting?.reason).toBe('gate');
     expect(turns).toBe(0);
+  });
+});
+
+/**
+ * 2.1.122 (M65 `zz8f1kjj`): a workflow whose step commit node leads on from its port `empty`
+ * (brief-implementation: `unitCommit`/`empty` → `unitGateOn`) — a step that changed no file
+ * passes on to the next step without a commit and without `waiting`.
+ */
+const EMPTY_PASSES: WorkflowDeclaration = { ...DECL, stepRun: { ...DECL.stepRun, emptyStepPassesOn: true } };
+
+function commitsOfStep(stepId: string): number {
+  return gitIn('log', '--format=%B').split('\n').filter((line) => line.trim() === `${TRAILER_STEP}: ${stepId}`).length;
+}
+
+describe('the port `empty` of the step commit node leads on (M65 zz8f1kjj)', () => {
+  it('[ac:ac-unit-przebiegu-brief-implementation-k] a step that changed nothing goes on to the next step: no commit, no `waiting`', async () => {
+    plannedRun(1, true, []);
+    await snapshotNow();
+    const count = commitCount();
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps(EMPTY_PASSES));
+    // The next step entered `writing` and its writing role's turn was ordered (and fails here).
+    await expect(started.run).resolves.toMatchObject({ state: 'interrupted' });
+    expect(turns).toBe(1);
+    // No commit at all: neither a step commit of s1 nor a commit `waiting`.
+    expect(commitCount()).toBe(count);
+    expect(commitsOfStep('s1')).toBe(0);
+    const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(file.waiting).toBeNull();
+    const [s1, s2] = file.steps as { status: string; committedEmpty?: boolean; round: number }[];
+    expect(s1).toMatchObject({ status: 'committed', committedEmpty: true });
+    expect(s2).toMatchObject({ status: 'writing', round: 1 });
+  });
+
+  it('[ac:ac-unit-przebiegu-brief-implementation-k] the gate after an empty step still stands: `waiting: gate`, committed alone, the step kept as committed', async () => {
+    plannedRun(1);
+    await snapshotNow();
+    const count = commitCount();
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps(EMPTY_PASSES));
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'gate' });
+    expect(turns).toBe(0);
+    expect(commitCount()).toBe(count + 1);
+    expectWaitingCommit('gate');
+    expect(commitsOfStep('s1')).toBe(0);
+    // The durable layer keeps the empty step committed: it has no commit of its own by design.
+    const committed = JSON.parse(gitIn('show', `HEAD:${RUN_FILE}`)) as { steps: { status: string; committedEmpty?: boolean }[] };
+    expect(committed.steps[0]).toMatchObject({ status: 'committed', committedEmpty: true });
+    const file = readWorkflowRunFile(runsRootAbs(), RUN_ID)!;
+    expect(file.waiting).toMatchObject({ reason: 'gate', at: { step: 's1' } });
+  });
+
+  it('without the port `empty` leading on, the same step still waits with `unclear-state`', async () => {
+    plannedRun(1, true, []);
+    await snapshotNow();
+    const started = await startWorkflowRun(project(), { kind: 'resume', id: RUN_ID, answer: ANSWER }, deps());
+    await expect(started.run).resolves.toEqual({ state: 'waiting', reason: 'unclear-state' });
+    expect((readWorkflowRunFile(runsRootAbs(), RUN_ID)!.steps[0] as { committedEmpty?: boolean }).committedEmpty).toBeUndefined();
   });
 });
 

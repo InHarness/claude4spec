@@ -179,6 +179,44 @@ describe('the description of brief-implementation (M65 zz8f1kjj, L22 nproes48)',
     expect([...settings].sort()).toEqual(['implementation.gates', 'implementation.maxRounds', 'implementation.review']);
   });
 
+  it('[ac:ac-odrzucenie-bramki-przebiegu-brief-imp] a rejected gate, unit or wave, leads to an end with stopped-at-gate — never to an edge-less port', () => {
+    for (const [container, gate] of [
+      [units, 'unitGate'],
+      [waves, 'waveGate'],
+    ] as const) {
+      const stop = edge(container, gate, 'reject');
+      expect(stop).toBeDefined();
+      expect(container.nodes[stop!]).toEqual({ type: 'end', reason: 'stopped-at-gate' });
+    }
+  });
+
+  it('[ac:ac-unit-przebiegu-brief-implementation-k] a unit that changed nothing goes on: the empty port of its commit leads on, as its next port does', () => {
+    expect(edge(units, 'unitCommit', 'empty')).toBe(edge(units, 'unitCommit', 'next'));
+    expect(describedNodes(units).some(({ node }) => node.type === 'wait' && !node.gate)).toBe(false);
+    // The engine reads that edge: the declaration lets an empty unit pass on (brief-run-loop.test.ts runs it).
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.stepRun.emptyStepPassesOn).toBe(true);
+  });
+
+  it('[ac:ac-po-zakonczeniu-implementacji-brief-w] [ac:ac-rola-sprawdzajaca-calosc-w-przebiegu] only the verdict complete reaches finalize, and the close commit stands after it', () => {
+    expect(edge(top, 'complete', 'true')).toBe('finalize');
+    expect(D.nodes.finalize).toMatchObject({ type: 'context-agent', contextType: 'brief_implementation' });
+    expect(D.nodes.finalize?.type === 'context-agent' ? D.nodes.finalize.prompt : '').toContain('mark_brief_implemented');
+    expect(edge(top, 'finalize', 'next')).toBe('closeCommit');
+    // The close commit's `empty` port has no edge: a finalize that marked nothing is a wait no-changes.
+    expect(edge(top, 'closeCommit', 'empty')).toBeUndefined();
+  });
+
+  it('[ac:ac-tura-roli-petli-implementacji-biegnie] [section:9db3elwt] no node sets a model or an effort: every turn runs on the defaults', () => {
+    for (const { id, node } of describedNodes(D)) {
+      expect(node, id).not.toHaveProperty('model');
+      expect(node, id).not.toHaveProperty('effort');
+    }
+    for (const r of BRIEF_IMPLEMENTATION_WORKFLOW.roles) {
+      expect(r, r.name).not.toHaveProperty('model');
+      expect(r, r.name).not.toHaveProperty('effort');
+    }
+  });
+
   it('[section:zz8f1kjj] outputs: decisions are the deviations of every builder and fixer, conflicts the auditor\'s findings', () => {
     expect(D.outputs).toEqual({
       decisions: ['all.nodes.builder.deviations', 'all.nodes.fixer.deviations'],

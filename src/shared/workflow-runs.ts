@@ -177,6 +177,12 @@ export interface WorkflowStep {
   /** The last accepted result of the writing role; `null` before. */
   result: Record<string, unknown> | null;
   findings: WorkflowFinding[];
+  /**
+   * 2.1.122 (M65 `zz8f1kjj`): `true` when the step is `committed` through its commit node's
+   * port `empty` — its turn changed no file, so it has no commit of its own in history.
+   * Absent otherwise.
+   */
+  committedEmpty?: boolean;
 }
 
 /** A group (level `grupa`): an id, a title, its own fields and its steps. */

@@ -995,7 +995,8 @@ async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
 
   // A step `committed` in the working file but absent from history: its commit failed or was cut off.
   const steps = workflowStepsInOrder(file.steps);
-  const uncommittedCommit = steps.find((s) => s.status === 'committed' && !commits.some((c) => c.step === s.id));
+  // 2.1.122: a step committed through its commit node's port `empty` has no commit by design.
+  const uncommittedCommit = steps.find((s) => s.status === 'committed' && s.committedEmpty !== true && !commits.some((c) => c.step === s.id));
   if (uncommittedCommit) {
     await expectHeadUnlessAccepted(ctx, commits, file, { step: uncommittedCommit.id });
     if (!file.waiting) {
@@ -1880,10 +1881,15 @@ async function filesChangedInTurn(
  * commits the run file alone, so such a step cannot end by itself — a person's
  * answer (to `unclear-state` or `max-rounds`) tells the writing role what to
  * change, or the person stops the run.
+ *
+ * 2.1.122 (M65 `zz8f1kjj`): a workflow whose step commit node leads on from its
+ * port `empty` (`stepRun.emptyStepPassesOn`) gets `null` instead — the step
+ * passes on without a commit and without `waiting`.
  */
-async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPosition): Promise<string[]> {
+async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPosition): Promise<string[] | null> {
   const changed = await filesChangedInTurn(ctx, at);
   if (changed.length > 0) return changed;
+  if (ctx.decl.stepRun.emptyStepPassesOn === true) return null;
   const fresh = read(ctx);
   const s = findStep(fresh, stepId);
   if (s) {
@@ -1914,6 +1920,7 @@ async function expectStepChanges(ctx: RunCtx, stepId: string, at: WorkflowPositi
 /** The commit of a step: the files changed in the step's turn (2.1.121) and the run file. */
 async function stepCommit(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Promise<WorkflowRunEnd | null> {
   const changed = await expectStepChanges(ctx, step.id, { step: step.id });
+  if (changed === null) return emptyStepPasses(ctx, step);
   await turnCommit(ctx, { step: step.id }, changed, {
     subject: stepSubject(ctx, file, step),
     body: stepBody(ctx, step),
@@ -1922,6 +1929,29 @@ async function stepCommit(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep
   ctx.memory.stepLog.delete(ctx.memory.key(ctx.repoRoot, ctx.id, step.id));
   const after = read(ctx);
   return after.waiting ? { state: 'waiting', reason: after.waiting.reason } : null;
+}
+
+/**
+ * 2.1.122 (M65 `zz8f1kjj`, the port `empty` of the step's commit node): a step
+ * whose turn changed no file is `committed` with `committedEmpty` and no commit
+ * of its own; the run goes on to the next step without `waiting`. The tree
+ * snapshot of the turn goes, as at a commit. A gate written after the step
+ * still stands: it is committed as every `waiting` that enters no step commit.
+ */
+async function emptyStepPasses(ctx: RunCtx, step: WorkflowStep): Promise<WorkflowRunEnd | null> {
+  const fresh = read(ctx);
+  const s = findStep(fresh, step.id);
+  if (s) {
+    s.status = 'committed';
+    s.committedEmpty = true;
+  }
+  fresh.treeSnapshot = null;
+  write(ctx, fresh);
+  ctx.memory.stepLog.delete(ctx.memory.key(ctx.repoRoot, ctx.id, step.id));
+  log(ctx, `step ${step.id} changed no file in its turn; it passes on without a commit`);
+  if (!fresh.waiting) return null;
+  await commitWaiting(ctx, fresh).catch((err: unknown) => log(ctx, 'the commit of waiting failed', err));
+  return { state: 'waiting', reason: fresh.waiting.reason };
 }
 
 /** The subject from the declaration's `Temat`: one line, never starting with `run <runId>: ` (M56 `cd3mxjn7`). */
