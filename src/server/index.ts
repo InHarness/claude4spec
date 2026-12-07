@@ -40,6 +40,9 @@ import { discoverBuiltinEnvelopes, servableEnvelopes } from './core/plugin-host/
 import { RunnerHostStore, runnerHostRecordsOf } from './runner-hosts/host-records.js';
 import { RunnerHostSupervisor } from './runner-hosts/supervisor.js';
 import { runnerHostsRouter } from './routes/runner-hosts.js';
+import { NO_REPOSITORY_RUN_GIT, workspaceRunsRouter } from './routes/workspace-runs.js';
+import { remoteRunRegistry } from './runs/remote-run-registry.js';
+import { openWorkspaceDb } from './db/workspace-db.js';
 import { gitShadowsRouter } from './routes/git.js';
 import { shadowDiffRouter } from './routes/shadow-diff.js';
 import { shadowConflictRouter } from './routes/shadow-conflict.js';
@@ -584,6 +587,21 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   app.use('/api/workspace/project-types', projectTypesRouter({ types: projectTypes }));
   // M54 L4 `pyxt16pa` (2.1.62): the workspace's runner hosts — no project prefix.
   app.use('/api/workspace/runner-hosts', runnerHostsRouter({ supervisor: runnerHosts }));
+  // M55 L4 `eqw9gsqt` (2.1.124): the workspace's Remote Runs — the list and the
+  // cancellation of any Remote Run of the registry; no project prefix, mounted
+  // once per process. The repository is the first built project's (every
+  // project of the repository sees the same shadows); none built, no repository.
+  const workspaceRunsRegistry = remoteRunRegistry(() => openWorkspaceDb(registry.getWorkspace(workspace.name) ?? workspace));
+  app.use(
+    '/api/workspace/runs',
+    workspaceRunsRouter(() => ({
+      workspace: () => registry.getWorkspace(workspace.name) ?? workspace,
+      git: liveGitServices()[0] ?? NO_REPOSITORY_RUN_GIT,
+      hosts: () => runSources.hosts(),
+      registry: () => workspaceRunsRegistry,
+      hostRecords: () => runnerHosts.list().map((view) => view.record),
+    })),
+  );
   // M28 L4 `3buwjux7` (2.1.121): the shadow list of one repository — no project
   // prefix, mounted once per process; `?repoRoot=` names the repository. The
   // first built project lying in it answers (every one gives the same list).
