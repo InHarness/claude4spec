@@ -139,7 +139,8 @@ describe('GET /api/releases/:from/diff/:to — "current" sentinel (0.1.122)', ()
   let app: express.Express;
 
   beforeEach(() => {
-    // 2.1.111: `current` is the uncommitted working tree, read from git.
+    // 2.1.125 (M17 `0v4jn7hz`): `current` is the working tree against the tree
+    // of `:from`'s marker — committed and uncommitted changes alike — read from git.
     rig = gitRig('c4s-rel-current-');
     app = rig.app;
   });
@@ -159,6 +160,72 @@ describe('GET /api/releases/:from/diff/:to — "current" sentinel (0.1.122)', ()
     expect(res.body.to).toEqual({ id: 0, name: 'current' });
     expect(res.body.entities).toEqual([]);
     expect(res.body.pages).toEqual([]);
+  });
+
+  /** `[rootId, path, op]` of the raw delta's pages, sorted. */
+  const pageOps = (body: { pages: Array<{ rootId?: string; path: string; op: string }> }) =>
+    body.pages.map((p) => [p.rootId, p.path, p.op]).sort();
+
+  it('[ac:ac-diff-current-literal-przed-resolucja-nazwy] with a release NAMED current on the axis, :to=current is still the delta to the working tree', async () => {
+    // `createRelease` refuses the name; a legacy row can still carry it. It sits
+    // earlier on the axis, so v1 stays the newest.
+    rig.db
+      .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .run('current', 'current', 'legacy', 'user', '2000-01-01T00:00:00.000Z');
+    const create = await request(app).post('/api/releases').send({ name: 'v1', description: 'first' });
+    expect(create.status).toBe(201);
+    fs.writeFileSync(path.join(rig.cwd, 'pages', 'a.md'), '# a edited');
+
+    const res = await request(app).get('/api/releases/v1/diff/current');
+
+    expect(res.status).toBe(200);
+    expect(res.body.to).toEqual({ id: 0, name: 'current' });
+    expect(pageOps(res.body)).toEqual([['pages', 'a.md', 'modified']]);
+  });
+
+  it('[ac:ac-diff-current-obejmuje-zmiane-niezacommitowana] [ac:ac-diff-current-obejmuje-zmiane-zacommitowana] the delta covers a change committed after the :from marker and an uncommitted one', async () => {
+    const create = await request(app).post('/api/releases').send({ name: 'v1', description: 'first' });
+    expect(create.status).toBe(201);
+    // Committed after v1's marker, with no release of its own.
+    fs.writeFileSync(path.join(rig.cwd, 'pages', 'c.md'), '# c committed');
+    rig.git('add', '-A');
+    rig.git('commit', '-q', '-m', 'terminal commit');
+    // Uncommitted.
+    fs.writeFileSync(path.join(rig.cwd, 'pages', 'a.md'), '# a uncommitted');
+
+    const res = await request(app).get('/api/releases/v1/diff/current');
+
+    expect(res.status).toBe(200);
+    expect(pageOps(res.body)).toEqual([
+      ['pages', 'a.md', 'modified'],
+      ['pages', 'c.md', 'created'],
+    ]);
+  });
+
+  it('[ac:ac-diff-current-rowna-sie-getunreleaseddiff] the raw delta equals getUnreleasedDiff(:from), for the newest and an older :from alike', async () => {
+    const v1 = await request(app).post('/api/releases').send({ name: 'v1', description: 'first' });
+    expect(v1.status).toBe(201);
+    fs.writeFileSync(path.join(rig.cwd, 'pages', 'b.md'), '# b in v2');
+    const v2 = await request(app).post('/api/releases').send({ name: 'v2', description: 'second' });
+    expect(v2.status).toBe(201);
+    fs.writeFileSync(path.join(rig.cwd, 'pages', 'c.md'), '# c committed');
+    rig.git('add', '-A');
+    rig.git('commit', '-q', '-m', 'terminal commit');
+    fs.writeFileSync(path.join(rig.cwd, 'pages', 'a.md'), '# a uncommitted');
+
+    for (const [name, id] of [['v1', v1.body.id], ['v2', v2.body.id]] as const) {
+      const res = await request(app).get(`/api/releases/${name}/diff/current`);
+      expect(res.status).toBe(200);
+      const direct = JSON.parse(JSON.stringify(await rig.releases.getUnreleasedDiff(id)));
+      expect(res.body).toEqual(direct);
+    }
+    // One formula: the older :from also carries what v2 released.
+    const older = await request(app).get('/api/releases/v1/diff/current');
+    expect(pageOps(older.body)).toEqual([
+      ['pages', 'a.md', 'modified'],
+      ['pages', 'b.md', 'created'],
+      ['pages', 'c.md', 'created'],
+    ]);
   });
 
   it('2.1.11 — the empty state + current is 400 INVALID_DIFF_RANGE, also on the raw projection', async () => {

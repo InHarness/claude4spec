@@ -1279,8 +1279,10 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
   });
 
   /**
-   * 2.1.45 (M17 L2 zbc9jdnr, d8871ce9; L5 m17ui001 "Stan") — with git ON the
-   * unreleased counter counts only uncommitted work. A git change made outside
+   * 2.1.45 (M17 L2 zbc9jdnr, d8871ce9; L5 m17ui001 "Stan") — the unreleased
+   * counter is the delta of the working tree against the tree of the newest
+   * release's marker (2.1.125, `0v4jn7hz`): work committed after the marker
+   * and uncommitted work alike, so a commit leaves it as it was. A git change made outside
    * the app emits no event, so the `/releases` list shows it on its next fetch:
    * these tests read the counter exactly as that fetch does — the newest release
    * from `GET /api/releases` (head of the newest-first list), then the light
@@ -1309,7 +1311,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       return { newest, count: unreleasedCountOf(res.body.data.total) };
     }
 
-    it('committing from a terminal the changes made since the last release leaves them unreleased — the counter the reopened list reads stays as it was', async () => {
+    it('[ac:ac-licznik-niezreleasowanych-zmian-ma-te] committing from a terminal the changes made since the last release leaves them unreleased — the counter the reopened list reads stays as it was', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -1375,9 +1377,10 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'v2 with content'], dir);
 
-      // Meanwhile on main: an unrelated committed change, so the merge is a real merge commit.
+      // Meanwhile on main: an unrelated committed change outside the release's
+      // roots, so the merge is a real merge commit without touching the counter.
       await git(['checkout', 'main'], dir);
-      fs.writeFileSync(path.join(pagesDir, 'c.md'), '# C changed on main');
+      fs.writeFileSync(path.join(dir, 'notes.txt'), 'notes on main');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'main work'], dir);
 
@@ -1388,7 +1391,9 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
 
       // The merge brought content changes alongside the release file…
       const merged = (await git(['diff', '--name-only', v1Sha, 'HEAD'], dir)).split('\n');
-      expect(merged).toEqual(expect.arrayContaining(['pages/a.md', 'pages/d.md', '.claude4spec/releases/v2.json']));
+      expect(merged).toEqual(expect.arrayContaining(['pages/a.md', 'pages/d.md', '.claude4spec/releases/v2.json', 'notes.txt']));
+      const parents = (await git(['rev-list', '--parents', '-n', '1', 'HEAD'], dir)).trim().split(' ');
+      expect(parents).toHaveLength(3);
       // …and the pulled release is the newest: the counter reads 0.
       expect(await counterAsListFetchesIt(releaseService)).toEqual({ newest: 'v2', count: 0 });
     });

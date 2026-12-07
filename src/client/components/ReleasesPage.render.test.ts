@@ -422,32 +422,13 @@ describe('/releases screen (M17 releases-list, 2.1.45)', () => {
   });
 
   /**
-   * A git change made outside the app (terminal commit, merge) emits no WS
-   * event; the list shows it on its next fetch. The server half — the light
-   * delta newest → current is 0 after the commit / the merge — is in
-   * `src/server/services/release-diff-git.test.ts`. Here: the reopened list
-   * (same app-wide query cache, as in the app) fetches the counter afresh and
-   * shows the server's 0, not the stale count from before.
+   * A git change made outside the app (a merge) emits no WS event; the list
+   * shows it on its next fetch. The server half — the light delta newest →
+   * current after the merge — is in `src/server/services/release-diff-git.test.ts`.
+   * 2.1.125 (M17 `0v4jn7hz`): a plain terminal commit changes no file of the
+   * working tree, so it leaves the counter as it was — that case has no client
+   * half (server: the same file).
    */
-  async function reopenAfterOutsideGitChange() {
-    await mount();
-    expect(compareTab().textContent).toBe('Changes (3)');
-    expect(counterRequests()).toHaveLength(1);
-
-    // Leave the list; the server's delta is now empty.
-    act(() => root.unmount());
-    summaryTotal = { entities: 0, pages: 0 };
-
-    root = createRoot(host);
-    await mount();
-    expect(counterRequests()).toHaveLength(2);
-    expect(compareTab().textContent).toBe('Changes');
-  }
-
-  it('[ac:ac-po-commicie-z-terminala-zmian-zrobion] after a terminal commit of the changes since the last release, the reopened /releases list shows the unreleased counter at 0', async () => {
-    await reopenAfterOutsideGitChange();
-  });
-
   it("[ac:ac-po-merge-u-gita-ktory-przyniosl-plik] after a git merge bringing a release file that becomes the newest with content changes, the reopened /releases list shows the unreleased counter at 0", async () => {
     releaseList = [release(1, 'v1')];
     await mount();

@@ -178,8 +178,12 @@ export function releasesRouter(
   router.get('/:from/diff/:to', async (req, res, next) => {
     try {
       // 2.1.11 — `:from` takes `initial` / `null` for the empty state, `:to` takes
-      // `current` for HEAD. Both projections share the literal matrix with the
+      // `current` for the working tree (2.1.125, M17 `0v4jn7hz`: against the tree
+      // of `:from`'s marker, committed and uncommitted changes alike —
+      // `getUnreleasedDiff`). Both projections share the literal matrix with the
       // operation, so `initial → current` is a 400 here too, `view` or not.
+      // The literal is matched BEFORE any name resolution: `current` is reserved,
+      // so even a legacy release carrying that name never shadows it.
       const fromSeg = req.params.from;
       const toSeg = req.params.to;
       if (readView(req, DIFF_PARAMS) !== null) {

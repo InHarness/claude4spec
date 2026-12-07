@@ -29,8 +29,9 @@ import { releasesRouter } from '../routes/releases.js';
 import { errorHandler } from '../routes/errors.js';
 import { unreleasedCountOf } from '../../shared/unreleased-counter.js';
 
-// 2.1.111 (M17 `m27h3z7a`, `0v4jn7hz`): `current` is the uncommitted working
-// tree and every state is read from git — the fixtures write files into a real
+// 2.1.125 (M17 `m27h3z7a`, `0v4jn7hz`): `current` is the working tree against
+// the tree of the newest release's marker — work committed after the marker and
+// uncommitted work alike — and every state is read from git — the fixtures write files into a real
 // repository and commit them; the version tables play no part in a diff.
 // 0.2.31: `host.diff` delegates to the real `diffEntity` so entity `op` values
 // match production semantics — and the fake type has to declare a
@@ -88,19 +89,25 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
   let entitiesDir: string;
   let releases: ReleaseService;
 
-  /** A release service over the repository in `cwd`, with `rootIds` as its `pages` roots (dir = `<cwd>/<id>`). */
-  function make(rootIds: string[]): ReleaseService {
+  /**
+   * A release service over the repository in `cwd`, with `rootIds` as its `pages` roots (dir = `<cwd>/<id>`).
+   * `opts` swaps in a real version table and a pages service — what a restore needs.
+   */
+  function make(
+    rootIds: string[],
+    opts: { fileVersions?: FileVersionService; pagesService?: PagesService } = {},
+  ): ReleaseService {
     const dirs = rootIds.map((id) => path.join(cwd, id));
     for (const d of dirs) fs.mkdirSync(d, { recursive: true });
     const service = new ReleaseService(
       db,
       fakeHost,
       fakeVersions,
-      fakeFileVersions,
+      opts.fileVersions ?? fakeFileVersions,
       fakeFileSerializer,
       fakeRawReader,
       fakeTagsService,
-      fakePagesService,
+      opts.pagesService ?? fakePagesService,
       // 0.2.101: `pagesKindRootIds` lost its `['pages']` default — the base
       // root's identifier is the project's to choose, so the scope is passed in.
       () => null,
@@ -169,10 +176,13 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
   }
 
   describe('getWorkingTreeSnapshot', () => {
-    it('is the uncommitted working tree — tracked edits and untracked files alike, read off disk', async () => {
+    it('is the working tree — committed and uncommitted edits, tracked and untracked files alike, read off disk', async () => {
       writeEntity('e1', { title: 'released' });
       writePage('a.md', 'released');
       release('v1');
+      // 2.1.125: committed after the marker — still a file of the working tree.
+      writePage('c.md', 'committed after v1');
+      commit('terminal commit');
       writeEntity('e1', { title: 'unreleased' });
       writePage('a.md', 'unreleased');
       writePage('b.md', 'untracked');
@@ -186,7 +196,22 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       expect(snap.pages).toEqual([
         { path: 'a.md', op: 'create', data: { content: 'unreleased' } },
         { path: 'b.md', op: 'create', data: { content: 'untracked' } },
+        { path: 'c.md', op: 'create', data: { content: 'committed after v1' } },
       ]);
+    });
+
+    it('a commit leaves it as it was — a commit changes no file of the working tree', async () => {
+      writePage('a.md', 'released');
+      release('v1');
+      writePage('a.md', 'edited');
+      writePage('b.md', 'new');
+      const before = await releases.getWorkingTreeSnapshot();
+      commit('terminal commit');
+
+      const after = await releases.getWorkingTreeSnapshot();
+      expect(after.entities).toEqual(before.entities);
+      expect(after.pages).toEqual(before.pages);
+      expect(after.pages.map((p) => p.path)).toEqual(['a.md', 'b.md']);
     });
 
     it('an entity deleted in the working tree is absent', async () => {
@@ -540,6 +565,177 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       expect(data.total).toEqual({ entities: 0, pages: 0, files: 0 });
       expect(data.entities).toEqual([]);
       expect(data.pages).toEqual([]);
+    });
+
+    it('[ac:ac-licznik-niezreleasowanych-zmian-ma-te] a terminal commit of the work since the newest release leaves the counter as it was', async () => {
+      writeEntity('e1', { title: 'released' });
+      writePage('a.md', 'released');
+      release('v1');
+      writeEntity('e1', { title: 'edited' });
+      writePage('b.md', 'new');
+      const before = await counter('v1');
+      expect(before.count).toBe(2);
+
+      commit('terminal commit');
+
+      const after = await counter('v1');
+      expect(after.count).toBe(before.count);
+      expect(after.data.entities).toEqual(before.data.entities);
+      expect(after.data.pages).toEqual(before.data.pages);
+    });
+
+    it('[ac:ac-zmiana-nazwy-najnowszego-wydania-nie] renaming the newest release and editing its description leave the counter as it was — a modified release file is no delta content', async () => {
+      writeEntity('e1', { title: 'released' });
+      writePage('a.md', 'released');
+      release('v1.0');
+      writeEntity('e1', { title: 'edited' });
+      writePage('b.md', 'new');
+      const before = await counter('v1.0');
+      expect(before.count).toBe(2);
+
+      // Both names derive the slug `v1-0`: the release file is rewritten in
+      // place — a modification of an existing release file — and keeps its marker.
+      await releases.updateRelease({ releaseName: 'v1.0', name: 'v1-0', description: 'renamed and redescribed' });
+      const releaseFile = '.claude4spec/releases/v1-0.json';
+      expect(execFileSync('git', ['status', '--porcelain', '--', releaseFile], { cwd, encoding: 'utf8' })).toContain(
+        'v1-0.json',
+      );
+
+      const afterRename = await counter('v1-0');
+      expect(afterRename.count).toBe(before.count);
+      expect(afterRename.data.entities).toEqual(before.data.entities);
+      expect(afterRename.data.pages).toEqual(before.data.pages);
+
+      // Committed together with the work: neither the commit nor the edited
+      // release file moves the counter.
+      commit('rename v1.0');
+      expect((await counter('v1-0')).count).toBe(before.count);
+    });
+  });
+
+  /**
+   * 2.1.125 (M17 `1f607ym1`, `7chaquq9`, `0v4jn7hz`): a restore writes the
+   * page's file — a change of the working tree — so it is a change of `current`
+   * against the newest release.
+   */
+  describe('restore of a page is a change of current (2.1.125)', () => {
+    it('[ac:ac-restore-decyzja-7-tworzy-zmiany-w-current] after restoring a page from a release where its content differs from the newest one, release_diff(newest, current) carries the restored page as a change', async () => {
+      const pagesDir = path.join(cwd, 'pages');
+      const serializer = {
+        ...(fakeFileSerializer as unknown as Record<string, unknown>),
+        snapshot: async (rel: string) => ({ content: fs.readFileSync(path.join(pagesDir, rel), 'utf8') }),
+      } as unknown as FileSerializer;
+      const fileVersions = new FileVersionService(db, serializer);
+      const pagesService = {
+        rootId: 'pages',
+        root: pagesDir,
+        records: null,
+        exists: async (rel: string) => fs.existsSync(path.join(pagesDir, rel)),
+      } as unknown as PagesService;
+      const service = make(['pages'], { fileVersions, pagesService });
+      const writeVersioned = async (content: string, op: 'create' | 'update') => {
+        writePage('a.md', content);
+        await fileVersions.recordVersion('a.md', op, 'user', undefined, undefined, 'pages');
+      };
+
+      await writeVersioned('# A as in v1', 'create');
+      const v1 = release('v1', service);
+      await writeVersioned('# A as in v2', 'update');
+      const v2 = release('v2', service);
+      expect((await service.getUnreleasedDiff(v2)).pages).toEqual([]);
+
+      const restored = await service.restorePage({ path: 'a.md', releaseId: v1 });
+      expect(restored.op).toBe('updated');
+      expect(fs.readFileSync(path.join(pagesDir, 'a.md'), 'utf8')).toBe('# A as in v1');
+
+      const server = createReleaseToolsServer({
+        releaseService: service,
+        gitService: {} as GitService,
+        ws: { broadcast: () => {} } as unknown as WsEmitter,
+        roots: () => [{ id: 'pages' }],
+      });
+      const tool = server.tools.find((t) => t.name === 'release_diff')!;
+      const res = (await tool.handler({ fromReleaseName: 'v2', toReleaseName: 'current', limit: 50 }, {} as never)) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(res.isError === true).toBe(false);
+      const body = JSON.parse(res.content[0]!.text) as { pages: Array<Record<string, unknown>> };
+      expect(body.pages).toEqual([expect.objectContaining({ rootId: 'pages', path: 'a.md', op: 'update' })]);
+      // The right side of that change is the restored content, read off the working tree.
+      const current = await service.getWorkingTreeSnapshot();
+      expect(current.pages).toEqual([{ path: 'a.md', op: 'create', data: { content: '# A as in v1' } }]);
+    });
+
+    it('[ac:ac-restore-decyzja-7-niezmieniony-resto] restoring a page from a release where its content equals the newest one is a noop and leaves release_diff(newest, current) without that page', async () => {
+      const pagesDir = path.join(cwd, 'pages');
+      const serializer = {
+        ...(fakeFileSerializer as unknown as Record<string, unknown>),
+        snapshot: async (rel: string) => ({ content: fs.readFileSync(path.join(pagesDir, rel), 'utf8') }),
+      } as unknown as FileSerializer;
+      const fileVersions = new FileVersionService(db, serializer);
+      const pagesService = {
+        rootId: 'pages',
+        root: pagesDir,
+        records: null,
+        exists: async (rel: string) => fs.existsSync(path.join(pagesDir, rel)),
+      } as unknown as PagesService;
+      const service = make(['pages'], { fileVersions, pagesService });
+
+      writePage('a.md', '# A same in v1 and v2');
+      await fileVersions.recordVersion('a.md', 'create', 'user', undefined, undefined, 'pages');
+      const v1 = release('v1', service);
+      writeEntity('e1', { title: 'only v2 moves' });
+      const v2 = release('v2', service);
+
+      const restored = await service.restorePage({ path: 'a.md', releaseId: v1 });
+      expect(restored.op).toBe('noop');
+      expect(fs.readFileSync(path.join(pagesDir, 'a.md'), 'utf8')).toBe('# A same in v1 and v2');
+
+      const server = createReleaseToolsServer({
+        releaseService: service,
+        gitService: {} as GitService,
+        ws: { broadcast: () => {} } as unknown as WsEmitter,
+        roots: () => [{ id: 'pages' }],
+      });
+      const tool = server.tools.find((t) => t.name === 'release_diff')!;
+      const res = (await tool.handler({ fromReleaseName: 'v2', toReleaseName: 'current', limit: 50 }, {} as never)) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(res.isError === true).toBe(false);
+      const body = JSON.parse(res.content[0]!.text) as { pages: Array<Record<string, unknown>> };
+      expect(body.pages).toEqual([]);
+      expect((await service.getUnreleasedDiff(v2)).pages).toEqual([]);
+    });
+  });
+
+  /**
+   * 2.1.125 (M17 `0v4jn7hz`): `current` is the working tree against the newest
+   * release's marker — work committed after the marker is still in it.
+   */
+  describe('release_diff(newest, current) after a terminal commit (2.1.125)', () => {
+    it('[ac:ac-release-diff-najnowszy-current-obejmu] a page change committed after the newest release\'s marker is in release_diff(newest, current)', async () => {
+      writePage('a.md', 'released');
+      release('v1');
+      writePage('a.md', 'edited after v1');
+      commit('terminal commit');
+
+      const server = createReleaseToolsServer({
+        releaseService: releases,
+        gitService: {} as GitService,
+        ws: { broadcast: () => {} } as unknown as WsEmitter,
+        roots: () => [{ id: 'pages' }],
+      });
+      const tool = server.tools.find((t) => t.name === 'release_diff')!;
+      const res = (await tool.handler({ fromReleaseName: 'v1', toReleaseName: 'current', limit: 50 }, {} as never)) as {
+        isError?: boolean;
+        content: Array<{ text: string }>;
+      };
+      expect(res.isError === true).toBe(false);
+      const body = JSON.parse(res.content[0]!.text) as { to: unknown; pages: Array<Record<string, unknown>> };
+      expect(body.to).toEqual({ id: null, name: 'current' });
+      expect(body.pages).toEqual([expect.objectContaining({ rootId: 'pages', path: 'a.md', op: 'update' })]);
     });
   });
 

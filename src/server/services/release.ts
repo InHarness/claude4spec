@@ -1445,12 +1445,13 @@ export class ReleaseService {
   }
 
   /**
-   * 2.1.111 (M17 `0v4jn7hz`): the uncommitted working tree over the release
-   * pathspecs, in the shape of a release snapshot — what `release_diff`
-   * projects its right side against for `toReleaseName: "current"`. Listed by
-   * git (tracked and untracked files alike) and read off disk; never composed
-   * from the version tables, which are a local log of writes, not the carrier
-   * of `current`.
+   * 2.1.125 (M17 `0v4jn7hz`): the working tree over the release pathspecs —
+   * every file on disk, whatever is committed — in the shape of a release
+   * snapshot: what `release_diff` projects its right side against for
+   * `toReleaseName: "current"`. A commit changes no file of the working tree,
+   * so it leaves this snapshot as it was. Listed by git (tracked and untracked
+   * files alike) and read off disk; never composed from the version tables,
+   * which are a local log of writes, not the carrier of `current`.
    */
   async getWorkingTreeSnapshot(scope?: SnapshotScope): Promise<SpecSnapshot> {
     return this.readSnapshot(
@@ -1612,10 +1613,12 @@ export class ReleaseService {
   }
 
   /**
-   * 2.1.111 (M17 `phk61eqo`): `snapshot(from)..working-tree`. The right side is
+   * 2.1.125 (M17 `phk61eqo`): `tree(refA)..working-tree`. The right side is
    * the live working tree — not a state of the repository — so this is not the
-   * two-state core: it lists files with `diffRefToWorkingTree` (tracked changes
-   * plus untracked files) and reads the NEW side straight off disk. It reuses the
+   * two-state core: it lists files with `diffRefToWorkingTree` (every file whose
+   * working-tree content differs from `refA`'s tree: changes committed after
+   * `refA` and uncommitted ones alike, untracked files included) and reads the
+   * NEW side straight off disk. It reuses the
    * core's classification and per-file diffs, so both paths classify and diff a
    * changed file the same way. `refA` is a release's marker, or git's empty tree.
    */
@@ -1927,6 +1930,14 @@ export class ReleaseService {
    * attribution, the `entities` root, and the dirs that are never delta
    * content (`releases`; the briefs/patches system roots).
    *
+   * 2.1.125 (M17 `x6t0b4q4`, `87eua06x`): the `releases` root is a pathspec but
+   * an EXCLUDED dir, so `classifyChangedFiles` drops every release file of a
+   * delta — a modified one (a rename or a new description of the latest
+   * release) never enters `current` nor the unreleased counter. Only adding or
+   * removing a release file — a release appearing on or leaving the axis —
+   * moves `current`, and it does so by changing which marker is the latest
+   * (`resolveReleaseCommit`, `--diff-filter=A`), never as a delta entry.
+   *
    * 0.2.102: the page filter becomes a list of `pathspecs` for `diffRefs` —
    * a root in `opts.roots` → its `dir`, an element of `opts.paths` →
    * `<dir>/<relPath>`; no filter → every `kind: pages` root. `dir` comes from the
@@ -2110,14 +2121,21 @@ export class ReleaseService {
   }
 
   /**
-   * 2.1.111 (M17 `m27h3z7a`, `phk61eqo`): diff a release against the current
-   * state — the uncommitted working tree — read from git alone:
-   * `snapshot(against)..working-tree`. For the latest release this is just the
-   * changes since its marker, committed or not; for an older one it also
-   * covers every release after it. `fromId === null` diffs from git's empty
-   * tree (the channels refuse that pairing with `INVALID_DIFF_RANGE` before
-   * reaching here). A missing marker of `against` ⇒
-   * `RELEASE_CONTENT_UNAVAILABLE`.
+   * 2.1.125 (M17 `m27h3z7a`, `phk61eqo`, `0v4jn7hz`): diff a release against
+   * the current state — the working tree — read from git alone:
+   * `tree(M_against)..working-tree`, from the tree of `against`'s own
+   * commit-marker (`resolveReleaseState`, `x6t0b4q4`) to the files on disk.
+   * ONE formula for every `against`, the latest or an older one: the delta
+   * covers the changes committed after the marker and the uncommitted ones
+   * together, so a commit (from a terminal, of a run) changes neither this
+   * delta nor the unreleased counter read off it for the latest release. The
+   * `releases` root is no delta content (`resolveGitDiffScope`): editing an
+   * existing release file (`name`/`description` of the latest) never enters
+   * it — only adding or removing a release file, by changing the latest
+   * release and so its marker, moves `current`.
+   * `fromId === null` diffs from git's empty tree (the channels refuse that
+   * pairing with `INVALID_DIFF_RANGE` before reaching here). A missing marker
+   * of `against` ⇒ `RELEASE_CONTENT_UNAVAILABLE`.
    */
   async getUnreleasedDiff(
     fromId: number | null,
@@ -2155,7 +2173,9 @@ export class ReleaseService {
    *     either state, with or without migration.
    *   - A refused upgrade keeps its row with `rejected`; the refusals of the
    *     call are logged at most once per entity type, when the pass ends.
-   *   - `toId === null` is `current`, the uncommitted working tree: never cached.
+   *   - `toId === null` is `current`, the working tree against the tree of
+   *     `fromId`'s marker (committed and uncommitted changes alike, M17
+   *     `0v4jn7hz`): never cached.
    *     Otherwise the pass is cached under the SHAs of both sides' markers
    *     (`initial` for the empty state), the pathspecs, the page serializer's
    *     version and the identity of the active types' upgrade chains — never
