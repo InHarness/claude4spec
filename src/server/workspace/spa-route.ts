@@ -13,7 +13,7 @@ export const PROJECT_ROUTE_RE = /^\/p\/([a-z0-9][a-z0-9-]{0,47})(\/|$)/;
  * `create-project-page`) and, 2.1.121, the workspace shadows screen (M56
  * ui-view `workspace-shadows`).
  */
-export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows'];
+export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs'];
 
 export type SpaResolution =
   | { kind: 'project'; project: ProjectRecord }

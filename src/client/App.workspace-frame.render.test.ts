@@ -152,16 +152,18 @@ describe('workspace routes are mounted outside the project prefix (M31 eb95ery1)
       '/create-project',
       '/workspace/settings',
       '/workspace/shadows',
+      '/workspace/runs',
     ]);
 
     const projectPaths = routesForDocument(BASE_ROUTE_CHILDREN, 'alpha').map(pathOf);
     expect(projectPaths).not.toContain('/welcome');
     expect(projectPaths).not.toContain('/workspace/settings');
     expect(projectPaths).not.toContain('/workspace/shadows');
+    expect(projectPaths).not.toContain('/workspace/runs');
     expect(projectPaths).not.toContain('/create-project');
     expect(projectPaths).toEqual(expect.arrayContaining(['/', '/space/$rootId/$', '/settings', '/onboarding']));
     // Every base route is mounted by exactly one of the two documents.
-    expect(projectPaths.length + 4).toBe(BASE_ROUTE_CHILDREN.length);
+    expect(projectPaths.length + 5).toBe(BASE_ROUTE_CHILDREN.length);
   });
 });
 

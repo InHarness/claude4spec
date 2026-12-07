@@ -1,0 +1,328 @@
+// @vitest-environment happy-dom
+/**
+ * 2.1.124 (M55 L5 `odxso9ah`, ui-view `workspace-runs`) — the workspace screen
+ * `/workspace/runs`: the Remote Runs of this workspace read from
+ * `GET /api/workspace/runs` in cursor windows (`before`), the host labels from
+ * `GET /api/workspace/runner-hosts`; the states `runs-loading`, `runs-empty`,
+ * `runs-error`; `?runId` highlights a loaded row or shows it as „Linked run”
+ * (read with the filter `runId`); the shadow labels and actions, the waiting
+ * handoff, „Gone” / „State unknown”, rows without a task; the poll interval
+ * 5 s / 30 s / off and the host label.
+ *
+ * The screen and its hooks are rendered; only the network (`fetch`) and the
+ * clipboard are stubbed.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+import {
+  GONE_LABEL,
+  LINKED_RUN_HEADING,
+  OPEN_SHADOW_LABEL,
+  REMOTE_RUNS_ACTIVE_POLL_MS,
+  REMOTE_RUNS_UNKNOWN_POLL_MS,
+  RUNS_EMPTY_MESSAGE,
+  SHADOW_ACCEPTED_LABEL,
+  SHADOW_FILTERED_LABEL,
+  SHADOW_MISSING_LABEL,
+  SHADOW_SUPERSEDED_LABEL,
+  STATE_UNKNOWN_LABEL,
+  WorkspaceRunsPage,
+  hostLabelOf,
+  remoteRunsPollInterval,
+  waitingHint,
+} from './workspace-runs/WorkspaceRunsPage.js';
+import type { RemoteRunRow } from '../lib/workspace-runs-api.js';
+import type { RunnerHostResponse } from '../lib/runner-hosts.js';
+import { workspaceRunsHref, workspaceShadowsHref } from '../lib/workspace-shadows.js';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const RUNS = '/api/workspace/runs';
+
+function run(runId: string, over: Partial<RemoteRunRow> = {}): RemoteRunRow {
+  return {
+    runId,
+    createdAt: '2026-12-01T10:00:00.000Z',
+    projectId: 'app',
+    workflow: 'brief-implementation',
+    artifact: { kind: 'brief', projectId: 'app', path: `briefs/${runId}.md` },
+    host: { hostId: 'h-1', label: 'Runner A' },
+    state: 'finished',
+    outcome: 'completed',
+    ...over,
+  };
+}
+
+function host(over: Partial<RunnerHostResponse> = {}): RunnerHostResponse {
+  return {
+    id: 'rec-1',
+    url: 'https://runner.example',
+    label: null,
+    token: { isSet: true, last4: 'abcd' },
+    binding: { hostId: 'h-1', hostName: 'runner-box' } as RunnerHostResponse['binding'],
+    status: 'connected',
+    statusSince: '2026-12-01T10:00:00.000Z',
+    lastEventAt: null,
+    lastError: null,
+    restartedAt: null,
+    ...over,
+  };
+}
+
+/** The answer of `GET /api/workspace/runs` by its query string (`''`, `before=…`, `runId=…`). */
+let windows: Record<string, { status: number; body: unknown } | 'pending'>;
+let fetchMock: ReturnType<typeof vi.fn>;
+let container: HTMLDivElement;
+let root: Root;
+let qc: QueryClient;
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+const runsRequests = () =>
+  fetchMock.mock.calls.map(([url]) => String(url)).filter((u) => u === RUNS || u.startsWith(`${RUNS}?`));
+
+async function flush() {
+  for (let i = 0; i < 8; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+async function mount(runId?: string) {
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client: qc }, createElement(WorkspaceRunsPage, { runId })));
+  });
+  await flush();
+}
+
+const rowOf = (runId: string, scope: ParentNode = container) =>
+  scope.querySelector<HTMLElement>(`[data-testid="remote-run-row"][data-run-id="${runId}"]`);
+
+beforeEach(() => {
+  windows = { '': { status: 200, body: { data: [], total: 0 } } };
+  fetchMock = vi.fn(async (url: string) => {
+    const u = String(url);
+    if (u.startsWith('/api/workspace/runner-hosts')) return json({ data: [host()], total: 1 });
+    if (u === RUNS || u.startsWith(`${RUNS}?`)) {
+      const qs = u.slice(RUNS.length).replace(/^\?/, '');
+      const answer = windows[decodeURIComponent(qs)] ?? { status: 200, body: { data: [], total: 0 } };
+      if (answer === 'pending') return new Promise<Response>(() => {});
+      return json(answer.body, answer.status);
+    }
+    return json({});
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  qc.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('/workspace/runs — screen states (ui-view workspace-runs, 2.1.124)', () => {
+  it('[entity:workspace-runs] `runs-loading` while the first window is read', async () => {
+    windows[''] = 'pending';
+    await mount();
+    expect(container.querySelector('[data-testid="runs-loading"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="runs-empty"]')).toBeNull();
+  });
+
+  it('[entity:workspace-runs] `runs-empty`: no Remote Run in the workspace', async () => {
+    await mount();
+    expect(container.querySelector('[data-testid="runs-empty"]')?.textContent).toContain(RUNS_EMPTY_MESSAGE);
+    expect(runsRequests()).toEqual([RUNS]);
+  });
+
+  it('[entity:workspace-runs] `runs-error`: the route\'s message', async () => {
+    windows[''] = { status: 500, body: { error: { code: 'INTERNAL', message: 'registry unreadable' } } };
+    await mount();
+    expect(container.querySelector('[data-testid="runs-error"]')?.textContent).toContain('registry unreadable');
+  });
+});
+
+describe('/workspace/runs — ?runId, windows (2.1.124)', () => {
+  it('[ac:ac-ekran-listy-otwarty-z-runid-wyroznia] a `?runId` in the loaded windows is highlighted, no Linked run read', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-1'), run('r-2')], total: 2 } };
+    await mount('r-2');
+    expect(rowOf('r-2')?.getAttribute('data-highlighted')).toBe('true');
+    expect(rowOf('r-1')?.getAttribute('data-highlighted')).toBeNull();
+    expect(container.querySelector('[data-testid="linked-run"]')).toBeNull();
+    expect(runsRequests()).toEqual([RUNS]);
+  });
+
+  it('[ac:ac-ekran-listy-otwarty-z-runid-spoza-wcz] a `?runId` outside the loaded windows is read with the filter `runId` and shown as „Linked run”', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-1')], total: 5 } };
+    windows['runId=r-old'] = { status: 200, body: { data: [run('r-old')], total: 1 } };
+    await mount('r-old');
+    expect(runsRequests()).toContain(`${RUNS}?runId=r-old`);
+    const linked = container.querySelector<HTMLElement>('[data-testid="linked-run"]')!;
+    expect(linked).not.toBeNull();
+    expect(linked.textContent).toContain(LINKED_RUN_HEADING);
+    expect(rowOf('r-old', linked)?.getAttribute('data-highlighted')).toBe('true');
+  });
+
+  it('[entity:workspace-runs] „Load more” reads the next window with `before` = the runId of the last row', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-1'), run('r-2')], total: 3 } };
+    windows['before=r-2'] = { status: 200, body: { data: [run('r-3')], total: 3 } };
+    await mount();
+    const more = container.querySelector<HTMLButtonElement>('[data-testid="runs-load-more"]')!;
+    expect(more).not.toBeNull();
+    await act(async () => {
+      more.click();
+    });
+    await flush();
+    expect(runsRequests()).toContain(`${RUNS}?before=r-2`);
+    expect(rowOf('r-3')).not.toBeNull();
+    expect(container.querySelector('[data-testid="runs-load-more"]')).toBeNull();
+  });
+});
+
+describe('/workspace/runs — row labels and actions (2.1.124)', () => {
+  const shadowOf = (runId: string) => rowOf(runId)?.querySelector<HTMLElement>('[data-testid="run-shadow"]') ?? null;
+
+  it('[ac:ac-akcja-open-shadow-prowadzi-na-ekran-c] a visible shadow: „Open shadow” to workspaceShadowsHref(`<runId>/work`)', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-v', { shadow: { status: 'visible' } })], total: 1 } };
+    await mount();
+    const link = shadowOf('r-v')!.querySelector<HTMLAnchorElement>('[data-testid="run-open-shadow"]')!;
+    expect(link.textContent).toBe(OPEN_SHADOW_LABEL);
+    expect(link.getAttribute('href')).toBe(workspaceShadowsHref('r-v/work'));
+  });
+
+  it('[ac:ac-wiersz-z-cieniem-przyjetym-ma-etykiet] an accepted shadow: „Accepted”, no „Open shadow”', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-a', { shadow: { status: 'accepted' } })], total: 1 } };
+    await mount();
+    expect(shadowOf('r-a')!.textContent).toBe(SHADOW_ACCEPTED_LABEL);
+    expect(shadowOf('r-a')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
+  });
+
+  it('[entity:workspace-runs] a superseded shadow: „Superseded by” with links `?runId` to each continuation', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-s', { shadow: { status: 'superseded', supersededBy: ['r-c1', 'r-c2'] } })], total: 1 },
+    };
+    await mount();
+    const line = shadowOf('r-s')!;
+    expect(line.textContent).toContain(SHADOW_SUPERSEDED_LABEL);
+    const hrefs = Array.from(line.querySelectorAll<HTMLAnchorElement>('[data-testid="run-link"]')).map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual([workspaceRunsHref('r-c1'), workspaceRunsHref('r-c2')]);
+    expect(line.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-z-cieniem-odfiltrowanym-z-list] a filtered shadow: „Shadow not listed”, no „Open shadow”', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-f', { shadow: { status: 'filtered' } })], total: 1 } };
+    await mount();
+    expect(shadowOf('r-f')!.textContent).toBe(SHADOW_FILTERED_LABEL);
+    expect(shadowOf('r-f')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-z-cieniem-odrzuconym-ma-etykie] a missing shadow: „No shadow (rejected or removed)”', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-m', { shadow: { status: 'missing' } })], total: 1 } };
+    await mount();
+    expect(shadowOf('r-m')!.textContent).toBe(SHADOW_MISSING_LABEL);
+    expect(shadowOf('r-m')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-remote-runu-zatrzymanego-na-py] [ac:ac-wiersz-remote-runu-zatrzymanego-na-py-2] a finished run whose workflow run waits: the summary, the hint and a copy of the runId', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    windows[''] = {
+      status: 200,
+      body: {
+        data: [
+          run('r-w', {
+            handoff: { summary: 'Stopped on a question.', decisions: [], conflicts: [], commits: [], runState: 'waiting' },
+          }),
+          run('r-done', {
+            handoff: { summary: 'All done.', decisions: [], conflicts: [], commits: [], runState: 'finished' },
+          }),
+        ],
+        total: 2,
+      },
+    };
+    await mount();
+    const row = rowOf('r-w')!;
+    expect(row.querySelector('[data-testid="run-handoff-summary"]')?.textContent).toBe('Stopped on a question.');
+    expect(row.querySelector('[data-testid="run-waiting-hint"]')?.textContent).toBe(waitingHint('r-w'));
+    const copy = row.querySelector<HTMLButtonElement>('[data-testid="run-copy-run-id"]')!;
+    expect(copy).not.toBeNull();
+    await act(async () => {
+      copy.click();
+    });
+    await flush();
+    expect(writeText).toHaveBeenCalledWith('r-w');
+    expect(copy.textContent).toBe('Copied');
+    // A handoff whose run is not waiting shows no hint.
+    expect(rowOf('r-done')!.querySelector('[data-testid="run-waiting"]')).toBeNull();
+  });
+
+  it('[ac:ac-wiersz-remote-runu-ktorego-runner-juz] `readError` RUN_UNKNOWN: „Gone” with the message', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-g', { state: undefined, readError: { code: 'RUN_UNKNOWN', message: 'The runner no longer knows this run.' } })], total: 1 },
+    };
+    await mount();
+    const state = rowOf('r-g')!.querySelector<HTMLElement>('[data-testid="run-state"]')!;
+    expect(state.querySelector('[data-testid="run-gone"]')?.textContent).toBe(GONE_LABEL);
+    expect(state.textContent).toContain('The runner no longer knows this run.');
+  });
+
+  it('[ac:ac-wiersz-remote-runu-na-hoscie-nieosiag] `readError` RUN_HOST_UNREACHABLE: „State unknown” with the code', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-u', { state: undefined, readError: { code: 'RUN_HOST_UNREACHABLE', message: 'Host unreachable.' } })], total: 1 },
+    };
+    await mount();
+    const state = rowOf('r-u')!.querySelector<HTMLElement>('[data-testid="run-state"]')!;
+    expect(state.querySelector('[data-testid="run-state-unknown"]')?.textContent).toBe(STATE_UNKNOWN_LABEL);
+    expect(state.textContent).toContain('RUN_HOST_UNREACHABLE');
+  });
+
+  it('[ac:ac-wiersz-remote-runu-odtworzonego-z-rek] a row without a task: empty workflow and input', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-n', { projectId: undefined, workflow: undefined, artifact: undefined })], total: 1 },
+    };
+    await mount();
+    const row = rowOf('r-n')!;
+    expect(row.querySelector('[data-testid="run-workflow"]')?.textContent).toBe('');
+    expect(row.querySelector('[data-testid="run-input"]')?.textContent).toBe('');
+  });
+});
+
+describe('remoteRunsPollInterval (ac-widok-przestaje-ponawiac-odczyt-gdy-z)', () => {
+  it('[ac:ac-widok-przestaje-ponawiac-odczyt-gdy-z] 5 s while a row is non-terminal, 30 s while one is „State unknown”, off otherwise', () => {
+    const unknown = run('u', { state: undefined, readError: { code: 'RUN_HOST_UNREACHABLE', message: 'x' } });
+    const gone = run('g', { state: undefined, readError: { code: 'RUN_UNKNOWN', message: 'x' } });
+    expect(remoteRunsPollInterval([run('a', { state: 'running' }), unknown])).toBe(REMOTE_RUNS_ACTIVE_POLL_MS);
+    expect(REMOTE_RUNS_ACTIVE_POLL_MS).toBe(5_000);
+    expect(remoteRunsPollInterval([run('a'), unknown])).toBe(REMOTE_RUNS_UNKNOWN_POLL_MS);
+    expect(REMOTE_RUNS_UNKNOWN_POLL_MS).toBe(30_000);
+    expect(remoteRunsPollInterval([run('a'), gone])).toBe(false);
+    expect(remoteRunsPollInterval([])).toBe(false);
+    expect(remoteRunsPollInterval(undefined)).toBe(false);
+  });
+});
+
+describe('hostLabelOf', () => {
+  it('[entity:workspace-runs] the row\'s label, else its hostName, else the bound host record\'s name, else the hostId', () => {
+    const hosts = [host({ label: 'Lab box' })];
+    expect(hostLabelOf(run('a', { host: { hostId: 'h-1', label: 'Row label', hostName: 'row-host' } }), hosts)).toBe('Row label');
+    expect(hostLabelOf(run('a', { host: { hostId: 'h-1', hostName: 'row-host' } }), hosts)).toBe('row-host');
+    expect(hostLabelOf(run('a', { host: { hostId: 'h-1' } }), hosts)).toBe('Lab box');
+    expect(hostLabelOf(run('a', { host: { hostId: 'h-1' } }), [host()])).toBe('runner-box');
+    expect(hostLabelOf(run('a', { host: { hostId: 'h-9' } }), hosts)).toBe('h-9');
+    expect(hostLabelOf(run('a', { host: { hostId: 'h-9' } }), undefined)).toBe('h-9');
+  });
+});

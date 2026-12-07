@@ -81,7 +81,7 @@ describe('resolveSpaRoute — root always lands on /welcome', () => {
     const project = registry.registerProject(ws, path.join(dir, 'repo-a'));
     const fresh = registry.getWorkspace('default')!;
 
-    expect(WORKSPACE_ROUTE_PATHS).toEqual(['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows']);
+    expect(WORKSPACE_ROUTE_PATHS).toEqual(['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs']);
     expect(resolveSpaRoute(registry, fresh, '/workspace/settings')).toEqual({ kind: 'workspace' });
     // The document of a workspace route carries no project global.
     expect(spaDocument('<html><head></head></html>', null)).not.toContain('__C4S_PROJECT__');

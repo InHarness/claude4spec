@@ -29,6 +29,7 @@ import { PageLinksList } from './components/PageLinksList.js';
 import { PlanPage } from './components/PlanPage.js';
 import { RELEASES_TABS, ReleasesPage } from './components/ReleasesPage.js';
 import { WorkspaceShadowsPage } from './components/shadows/WorkspaceShadowsPage.js';
+import { WorkspaceRunsPage } from './components/workspace-runs/WorkspaceRunsPage.js';
 import { PlansListPage } from './components/PlansListPage.js';
 import { ReleaseDetail } from './components/ReleaseDetail.js';
 import { BriefsList } from './components/BriefsList.js';
@@ -112,6 +113,12 @@ const releasesSearch = z.object({
 const workspaceShadowsSearch = z.object({
   ref: z.string().min(1).optional().catch(undefined),
   repoRoot: z.string().min(1).optional().catch(undefined),
+});
+
+// 2.1.124 (ui-view `workspace-runs` → params): `/workspace/runs?runId=<runId>`.
+// `runId` names the Remote Run the screen highlights, or shows as „Linked run”.
+const workspaceRunsSearch = z.object({
+  runId: z.string().min(1).optional().catch(undefined),
 });
 
 /**
@@ -233,6 +240,16 @@ const workspaceShadowsRoute = createRoute({
   staticData: { routeKind: 'workspace' },
 });
 
+// M55 ui-view `workspace-runs` (2.1.124): a WORKSPACE route — the Remote Runs
+// of the workspace, outside the project prefix, in the workspace route frame.
+const workspaceRunsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/runs',
+  validateSearch: workspaceRunsSearch,
+  component: WorkspaceRunsRoute,
+  staticData: { routeKind: 'workspace' },
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
@@ -312,6 +329,7 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   createProjectRoute,
   workspaceSettingsRoute,
   workspaceShadowsRoute,
+  workspaceRunsRoute,
   settingsRoute,
   releasesIndexRoute,
   releaseDetailRoute,
@@ -648,6 +666,15 @@ function WorkspaceShadowsRoute() {
           void navigate({ to: '/workspace/shadows', search: repoRoot ? { repoRoot } : {}, replace: true })
         }
       />
+    </RoutePane>
+  );
+}
+
+function WorkspaceRunsRoute() {
+  const { runId } = useSearch({ from: '/workspace/runs' });
+  return (
+    <RoutePane>
+      <WorkspaceRunsPage runId={runId} />
     </RoutePane>
   );
 }
