@@ -5,6 +5,13 @@
  * `szablon-wiadomosci-plan-execution-executor` and
  * `szablon-wiadomosci-plan-execution-reviewer`, and how they are filled.
  *
+ * 2.1.122 (M63 `2yo19q7x`, code-snippet `opis-workflow-plan-execution`): the
+ * executor's template is the prompt of both the `executor` and the `fixer` (a
+ * step of fixes after the review, `fix-<n>`); a point that would change
+ * `applied` of any plan, write `.gitignore` or `config.json`, or remove or move
+ * the plan's file is handed back in `outOfScope[]` instead of being done — the
+ * former unconditional ban on those writes is gone.
+ *
  * The template language is the snippets' own: `{{name}}` is a variable and
  * `{{#name}}…{{/name}}` a block kept only when `name` is non-empty. A variable
  * the template names and the run has no value for renders empty.
@@ -51,9 +58,8 @@ Zasady:
 - działasz autonomicznie: nie zadajesz pytań; każdą decyzję, którą podejmujesz za człowieka, zapisujesz w \`decisions[]\` wyniku;
 - nie wykonujesz operacji: {{humanDecisionOperations}}; punkt, który ich wymaga, oddajesz w \`outOfScope[]\`;
 - nie zapisujesz niczego w innym projekcie i nie prosisz o to przez \`ask\`; taki punkt oddajesz w \`outOfScope[]\` z projektem docelowym;
-- nie wołasz \`mark_plan_applied\` ani \`run_remote\`; nie zmieniasz \`applied\` żadnego planu;
-- nie zapisujesz \`.gitignore\`, \`config.json\` ani korzenia wydań; nie usuwasz i nie przenosisz pliku planu;
-- treść planu wolno ci poprawić, ale nie usuwaj kotwic sekcji;
+- nie wołasz \`mark_plan_applied\` ani \`run_remote\`; punkt, który wymagałby zmiany \`applied\` któregoś planu, zapisu \`.gitignore\` albo \`config.json\`, usunięcia albo przeniesienia pliku planu, oddajesz w \`outOfScope[]\` zamiast go wykonać;
+- nie zapisujesz w korzeniu wydań; treść planu wolno ci poprawić, ale nie usuwaj kotwic sekcji;
 - nie commitujesz: commit etapu robi pętla.
 
 Wynik oddaj narzędziem \`submit_result\` ze \`status: finished\`, a gdy przerywasz przed końcem — \`stopped-early\`. Etap bez zmian oddaj z \`confirmNoChanges: true\`.`;

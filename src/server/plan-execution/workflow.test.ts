@@ -125,6 +125,32 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(text).not.toContain('Uwagi do poprawienia');
   });
 
+  it('[ac:ac-wykonawca-plan-execution-oddaje-w-out-3] [ac:ac-wykonawca-plan-execution-oddaje-w-out-4] [ac:ac-wykonawca-plan-execution-oddaje-w-out-5] the executor template hands a point changing `applied` of any plan, writing `.gitignore`/`config.json` or removing/moving the plan file back in `outOfScope`; no unconditional ban remains', () => {
+    const text = renderExecutorMessage({ ctx, file: runFile([stage('s1', ['cccccccc'])]), step: stage('s1', ['cccccccc']), instruction: null });
+    const rule = text.split('\n').find((l) => l.includes('wymagałby zmiany'));
+    expect(rule).toBeDefined();
+    expect(rule).toContain('`applied` któregoś planu');
+    expect(rule).toContain('`.gitignore` albo `config.json`');
+    expect(rule).toContain('usunięcia albo przeniesienia pliku planu');
+    expect(rule).toContain('oddajesz w `outOfScope[]` zamiast go wykonać');
+    expect(text).not.toContain('nie zmieniasz `applied`');
+    expect(text).not.toContain('nie zapisujesz `.gitignore`');
+    expect(text).not.toContain('nie usuwasz i nie przenosisz');
+  });
+
+  it('[ac:ac-wykonawca-poprawek-plan-execution-odd-2] [ac:ac-wykonawca-poprawek-plan-execution-odd-3] [ac:ac-wykonawca-poprawek-plan-execution-odd-4] the step of fixes after the review gets the same rule: such points go to `outOfScope`', () => {
+    const fix = stage('fix-1', [], { title: 'Plan review fixes 1', findings: [{ from: 'reviewer', text: 'set applied on the old plan' }] });
+    const text = renderExecutorMessage({ ctx, file: runFile([fix]), step: fix, instruction: null });
+    expect(text).toContain('Uwagi do poprawienia');
+    const rule = text.split('\n').find((l) => l.includes('wymagałby zmiany'));
+    expect(rule).toContain('`applied` któregoś planu');
+    expect(rule).toContain('`.gitignore` albo `config.json`');
+    expect(rule).toContain('usunięcia albo przeniesienia pliku planu');
+    expect(rule).toContain('`outOfScope[]`');
+    expect(text).not.toContain('nie zmieniasz `applied`');
+    expect(text).not.toContain('nie zapisujesz `.gitignore`');
+  });
+
   it('the planner template carries the person\'s instruction and the sections still to divide', () => {
     const file = runFile([stage('s1', ['cccccccc'], { status: 'committed' }), stage('s2', ['ffffffff'])]);
     const plain = renderPlannerMessage({ ctx, file: runFile(), step: null, instruction: null });

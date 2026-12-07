@@ -32,7 +32,8 @@
  * the kind `releases`, a change of the input plan's `applied`); the others
  * (`.gitignore`, `config.json`, removing or moving the input plan, any write
  * in another project) are a commitment of the executor's template and nothing
- * enforces them locally. 2.1.121 (`f7y5kxam`): in a Run the gate of the
+ * enforces them locally; since 2.1.122 (`2yo19q7x`) the executor and the step
+ * of fixes hand such a point back in `outOfScope[]` instead of doing it. 2.1.121 (`f7y5kxam`): in a Run the gate of the
  * shadow's acceptance enforces only the write in a `releases` root (M56
  * `n8q4uesw`); the others the human sees in the shadow preview grouped by
  * project and decides by accepting or rejecting. `Cel` (`l4yoyjfp`): the plan is marked applied
