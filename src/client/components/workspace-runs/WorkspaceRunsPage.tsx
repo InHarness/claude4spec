@@ -23,6 +23,7 @@ import { workspaceRunsApi, type RemoteRunRow, type WorkspaceRunsPage as RunsWind
 import { workspaceRunsHref, workspaceShadowsHref } from '../../lib/workspace-shadows.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
+import { openModal } from '../../ui/events.js';
 
 /** The prefix of every query of this screen (invalidated after a cancel). */
 export const REMOTE_RUNS_QUERY_KEY = ['remote-runs'] as const;
@@ -288,6 +289,14 @@ export const SHADOW_MISSING_LABEL = 'No shadow (rejected or removed)';
 export const GONE_LABEL = 'Gone';
 export const STATE_UNKNOWN_LABEL = 'State unknown';
 
+/** The row action that opens the `remote-run-cancel` window. */
+export const CANCEL_RUN_LABEL = 'Cancel';
+
+/** Whether a row carries Cancel: a known state `queued`, `preparing` or `running`. */
+export function isCancellable(row: RemoteRunRow): boolean {
+  return isNonTerminal(row);
+}
+
 /** The hint of a Remote Run stopped on a question of its workflow run. */
 export function waitingHint(runId: string): string {
   return `Ask the agent in any chat of this workspace to continue run ${runId}`;
@@ -474,6 +483,10 @@ function RemoteRunRowView({ row, hostLabel, highlighted }: RemoteRunRowViewProps
   const now = useNow(isNonTerminal(row));
   const waiting = isWaitingHandoff(row);
   const hasShadow = !!row.shadow && !row.readError;
+  const cancellable = isCancellable(row);
+  const openCancel = () => {
+    void openModal('remote-run-cancel', { runId: row.runId, state: row.state ?? '', hostLabel });
+  };
   return (
     <div
       className="flex flex-col gap-2 rounded-lg px-3 py-2 text-[12.5px]"
@@ -504,8 +517,21 @@ function RemoteRunRowView({ row, hostLabel, highlighted }: RemoteRunRowViewProps
         <ResultCell row={row} />
         <div data-testid="run-stop-signal">{row.readError ? '' : (row.stopSignal ?? '')}</div>
       </div>
-      {(hasShadow || waiting) && (
+      {(hasShadow || waiting || cancellable) && (
         <div className="flex flex-col gap-1 border-t pt-2" style={{ borderColor: 'var(--c-hair)' }}>
+          {cancellable && (
+            <div>
+              <button
+                type="button"
+                className="text-[12px] underline"
+                style={{ color: 'var(--c-danger, #b42318)' }}
+                onClick={openCancel}
+                data-testid="run-cancel"
+              >
+                {CANCEL_RUN_LABEL}
+              </button>
+            </div>
+          )}
           {hasShadow && (
             <div data-testid="run-shadow" data-shadow-status={row.shadow!.status}>
               <ShadowLine row={row} />

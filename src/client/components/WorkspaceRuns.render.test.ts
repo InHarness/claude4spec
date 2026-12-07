@@ -18,6 +18,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import {
+  CANCEL_RUN_LABEL,
   GONE_LABEL,
   LINKED_RUN_HEADING,
   OPEN_SHADOW_LABEL,
@@ -298,6 +299,47 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     const row = rowOf('r-n')!;
     expect(row.querySelector('[data-testid="run-workflow"]')?.textContent).toBe('');
     expect(row.querySelector('[data-testid="run-input"]')?.textContent).toBe('');
+  });
+});
+
+describe('/workspace/runs — Cancel (2.1.124)', () => {
+  it('[entity:workspace-runs] Cancel stands on `queued`, `preparing` and `running` rows and opens `remote-run-cancel` with `{ runId, state, hostLabel }`', async () => {
+    windows[''] = {
+      status: 200,
+      body: {
+        data: [
+          run('r-q', { state: 'queued' }),
+          run('r-p', { state: 'preparing' }),
+          run('r-r', { state: 'running' }),
+          run('r-f', { state: 'finished' }),
+          run('r-u', { state: undefined, readError: { code: 'RUN_HOST_UNREACHABLE', message: 'x' } }),
+        ],
+        total: 5,
+      },
+    };
+    const opened: Array<{ kind: string; props: unknown }> = [];
+    const onModal = (e: Event) => {
+      const detail = (e as CustomEvent<{ kind: string; props: unknown; onCancel: () => void }>).detail;
+      opened.push({ kind: detail.kind, props: detail.props });
+      detail.onCancel();
+    };
+    window.addEventListener('c4s:modal-open', onModal);
+    try {
+      await mount();
+      for (const id of ['r-q', 'r-p', 'r-r']) {
+        expect(rowOf(id)!.querySelector('[data-testid="run-cancel"]')?.textContent).toBe(CANCEL_RUN_LABEL);
+      }
+      expect(rowOf('r-f')!.querySelector('[data-testid="run-cancel"]')).toBeNull();
+      expect(rowOf('r-u')!.querySelector('[data-testid="run-cancel"]')).toBeNull();
+      await act(async () => {
+        rowOf('r-r')!.querySelector<HTMLButtonElement>('[data-testid="run-cancel"]')!.click();
+      });
+      expect(opened).toEqual([
+        { kind: 'remote-run-cancel', props: { runId: 'r-r', state: 'running', hostLabel: 'Runner A' } },
+      ]);
+    } finally {
+      window.removeEventListener('c4s:modal-open', onModal);
+    }
   });
 });
 

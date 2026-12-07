@@ -5,6 +5,7 @@ import { ToolJsonView } from './ToolJsonView.js';
 import { GitSyncRecover } from './GitSyncRecover.js';
 import { ShadowAccept } from './ShadowAccept.js';
 import { ShadowReject } from './ShadowReject.js';
+import { RemoteRunCancel } from './RemoteRunCancel.js';
 import { WorkflowRunPlace } from '../../components/workflow-runs/WorkflowRunPlace.js';
 import { PageChanged } from './PageChanged.js';
 import { ChoiceModal } from './ChoiceModal.js';
@@ -27,6 +28,7 @@ export const MODAL_RENDERERS: RendererMap = {
   'shadow-accept': ShadowAccept,
   'shadow-reject': ShadowReject,
   'workflow-run-place': WorkflowRunPlace,
+  'remote-run-cancel': RemoteRunCancel,
   'page-resolve': PageChanged,
   'page-reload': PageChanged,
   'onboarding-skip': ChoiceModal,

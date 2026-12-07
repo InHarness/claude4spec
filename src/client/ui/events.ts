@@ -1,7 +1,7 @@
 import type { DtoCreateInput, EndpointCreateInput, EntityType, HttpMethod } from '../../shared/entities.js';
 import type { GitErrorRecovery } from '../../shared/git.js';
 import type { RunnerHostResponse } from '../../shared/runner-hosts.js';
-import type { RunStartedResponse } from '../../shared/runs.js';
+import type { RunCancelResponse, RunStartedResponse } from '../../shared/runs.js';
 import type { WorkflowRunInput } from '../../shared/workflow-runs.js';
 import type { PageRefSyntax } from '../tiptap/extensions/PageRefNode.js';
 
@@ -335,6 +335,17 @@ export type ModalMap = {
   'workflow-run-place': {
     props: { workflow: string; input: WorkflowRunInput };
     result: { place: 'local'; new: boolean } | { place: 'run'; run: RunStartedResponse };
+  };
+  /**
+   * 2.1.124 (M55, ui-view `workspace-runs`) — the Remote Run cancel window,
+   * opened by Cancel on a row of `/workspace/runs` in `queued`, `preparing` or
+   * `running`. Payload `{ runId, state, hostLabel }`. „Cancel run” sends
+   * `POST /api/workspace/runs/:runId/cancel` itself; the result is the route's
+   * answer, `null` when the user kept the run or the route refused.
+   */
+  'remote-run-cancel': {
+    props: { runId: string; state: string; hostLabel: string };
+    result: RunCancelResponse;
   };
   /**
    * 2.1.62 (M54 L5 `wzku2ck1`) — the runner-host windows of the `#runner-hosts`
