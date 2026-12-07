@@ -146,9 +146,13 @@ describe('plan-execution workflow declaration (M63 L22)', () => {
     expect(rule).toContain('`applied` któregoś planu');
     expect(rule).toContain('`.gitignore` albo `config.json`');
     expect(rule).toContain('usunięcia albo przeniesienia pliku planu');
-    expect(rule).toContain('`outOfScope[]`');
+    expect(rule).toContain('oddajesz w `outOfScope[]` zamiast go wykonać');
+    expect(text.split('\n').filter((l) => l.includes('wymagałby zmiany'))).toHaveLength(1);
     expect(text).not.toContain('nie zmieniasz `applied`');
     expect(text).not.toContain('nie zapisujesz `.gitignore`');
+    expect(text).not.toContain('nie usuwasz i nie przenosisz');
+    const instructed = renderExecutorMessage({ ctx, file: runFile([fix]), step: fix, instruction: 'x' });
+    expect(instructed.split('\n').filter((l) => l.includes('wymagałby zmiany'))).toEqual([rule]);
   });
 
   it('the planner template carries the person\'s instruction and the sections still to divide', () => {
