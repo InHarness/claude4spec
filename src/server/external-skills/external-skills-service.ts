@@ -159,7 +159,7 @@ const SKILL_META: SkillMeta[] = [
     slug: 'workflow-implementer',
     dirName: 'c4s-workflow-implementer',
     name: 'c4s-workflow-implementer',
-    description: 'Implement any brief in a code repo in waves with roles, like the brief-implementation run.',
+    description: 'Implement any brief in a code repo in waves, with the work divided among agents like the brief-implementation run divides it among its nodes.',
     render: renderWorkflowImplementerSkill,
     requiresBriefs: true,
   },

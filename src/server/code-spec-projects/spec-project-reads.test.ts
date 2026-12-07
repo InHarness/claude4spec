@@ -42,9 +42,6 @@ import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { pageStateSections, type ReleaseStateRead } from '../services/release-read.js';
 import type { Root } from '../../shared/types.js';
 import { briefImplementationSpec } from '../implementations/brief-spec-reads.js';
-import { registerBriefImplementationSpec, unregisterBriefImplementationSpec } from '../implementations/brief-spec.js';
-import { validateBriefPlan } from '../implementations/workflow.js';
-import type { WorkflowStartContext } from '../workflows/declaration.js';
 
 /**
  * 2.1.95 — M64 `ygpbjnpf`, `nom564wa`, `x55i1srr`: the reads of the code
@@ -857,7 +854,7 @@ describe('M65 — the workflow brief-implementation reads its brief in its own p
       path.join(codeBriefs, 'brief-2026-12-01.md'),
       ['---', 'type: brief', "generated_at: '2026-12-01T00:00:00.000Z'", 'implemented: false', '---', '# From a conversation\n'].join('\n'),
     );
-    const port = briefImplementationSpec({ briefs: briefsOver(codeBriefs), specProjects: w.deps });
+    const port = briefImplementationSpec({ briefs: briefsOver(codeBriefs) });
     expect(await port.readBrief({ projectId: 'code', path: 'brief-2026-12-01.md' })).toEqual({
       body: '# From a conversation\n',
       origin: null,
@@ -873,91 +870,3 @@ describe('M65 — the workflow brief-implementation reads its brief in its own p
   });
 });
 
-/**
- * 2.1.118 — M65 `yh3s05bw` (`Walidator planu`), `u8q0d4zj` ("Obecność zamiast
- * delty"): the plan validator of `brief-implementation` checks a unit's `read`
- * with a presence read (`spec_project_release_show`, M64) — 2.1.121: of the
- * declared spec project and at the release each `read` entry names, never at
- * a current state — through the real port over the M64 gate, registered for a
- * code project as its context registers it.
- */
-describe('M65 — the plan validator reads the named release by presence (2.1.121, yh3s05bw)', () => {
-  const CODE_DIR = '/tmp/m65-plan-validator-presence';
-  const AT = { specProject: 'spec-a', release: 'v2' };
-  afterEach(() => unregisterBriefImplementationSpec(CODE_DIR));
-
-  async function validator(briefPath: string) {
-    const w = await world();
-    registerBriefImplementationSpec(CODE_DIR, briefImplementationSpec({ briefs: briefsOver(tmp('c4s-code-briefs-')), specProjects: w.deps }));
-    const ctx = {
-      projectId: 'code',
-      projectDir: CODE_DIR,
-      repoRoot: CODE_DIR,
-      input: { kind: 'brief', projectId: 'code', path: briefPath },
-    } as unknown as WorkflowStartContext;
-    const validate = (read: unknown[]) =>
-      validateBriefPlan(ctx, {
-        waves: [{ id: 'w1', title: 'Wave', units: [{ id: 'u1', title: 'Unit', goal: 'g', dependsOn: [], read, portions: [{ id: 'p1', scope: 's' }] }] }],
-      });
-    return { w, a: w.sources.get('spec-a')!, validate };
-  }
-
-  it('[ac:ac-walidator-planu-brief-implementation-4] refuses a unit whose read names a page, a section or an entity absent from the release its entry names', async () => {
-    const { a, validate } = await validator('v1-to-v2.md');
-    // At `v2` the project holds `pages/kept.md` with the section `aaaa1111`, and no entity.
-    expect(await validate([{ kind: 'page', ...AT, path: 'pages/kept.md', sections: ['#aaaa1111'] }])).toEqual([]);
-    const problems = await validate([
-      { kind: 'page', ...AT, path: 'pages/nope.md', sections: [] },
-      { kind: 'page', ...AT, path: 'pages/kept.md', sections: ['zzzz1111'] },
-      { kind: 'entity', ...AT, type: 'endpoint', slugs: ['ep-kept'] },
-    ]);
-    expect(problems.map((p) => p.path)).toEqual([
-      'result.waves[0].units[0].read[0].path',
-      'result.waves[0].units[0].read[1].sections[0]',
-      'result.waves[0].units[0].read[2].slugs[0]',
-    ]);
-    // Presence reads at the release the entry names, not the release delta.
-    expect(a.diffCalls).toEqual([]);
-    expect(a.showCalls.length).toBeGreaterThan(0);
-    expect(a.showCalls.every((c) => (c as { id: unknown }).id === 'v2')).toBe(true);
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-7] refuses a unit whose read names an entity refused by the payload upgrade', async () => {
-    const { a, validate } = await validator('v1-to-v2.md');
-    // At `v2`: `ac-ok` upgrades, `ac-refused` exists but the payload upgrade chain refused it.
-    (a.release.releaseService as unknown as { readReleaseState: unknown }).readReleaseState = async () => ({
-      release: release(2, 'v2'),
-      pages: [],
-      entities: [
-        { type: 'ac', slug: 'ac-ok', name: 'Ok', size: 12 },
-        { type: 'ac', slug: 'ac-refused', name: 'Refused', size: 12, rejected: { fromVersion: 3, toVersion: 2, reason: 'no step down from v3' } },
-      ],
-    });
-    const problems = await validate([{ kind: 'entity', ...AT, type: 'ac', slugs: ['ac-ok', 'ac-refused'] }]);
-    expect(problems).toHaveLength(1);
-    expect(problems[0]!.path).toBe('result.waves[0].units[0].read[0].slugs[1]');
-    expect(problems[0]!.message).toMatch(/refused by the payload upgrade \(no step down from v3\)/);
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-10] refuses a unit whose read names a release the declared spec project does not have', async () => {
-    const { a, validate } = await validator('v1-to-v2.md');
-    const problems = await validate([{ kind: 'page', specProject: 'spec-a', release: 'v9', path: 'pages/kept.md', sections: [] }]);
-    expect(problems.map((p) => p.path)).toEqual(['result.waves[0].units[0].read[0].release']);
-    expect(problems[0]!.message).toMatch(/release 'v9' does not exist in the declared spec project 'spec-a'/);
-    // The release is checked first: nothing of the missing release is read.
-    expect(a.showCalls).toEqual([]);
-  });
-
-  it('[section:yh3s05bw] refuses a read of a spec project that is not declared or not ready, and never reads a current state', async () => {
-    const { a, validate } = await validator('v1-to-v2.md');
-    const problems = await validate([
-      { kind: 'page', specProject: 'spec-x', release: 'v2', path: 'pages/kept.md', sections: [] },
-      { kind: 'page', specProject: 'spec-n', release: 'v2', path: 'pages/kept.md', sections: [] },
-    ]);
-    expect(problems.map((p) => p.path)).toEqual(['result.waves[0].units[0].read[0].release', 'result.waves[0].units[0].read[1].release']);
-    expect(problems[0]!.message).toMatch(/SPEC_PROJECT_NOT_DECLARED|not declared/);
-    // A read with a release is `release_show`'s: the current state is never asked.
-    expect(await validate([{ kind: 'page', ...AT, path: 'pages/kept.md', sections: [] }])).toEqual([]);
-    expect(a.showCalls.every((c) => (c as { id: unknown }).id === 'v2')).toBe(true);
-  });
-});

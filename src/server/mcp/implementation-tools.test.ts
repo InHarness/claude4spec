@@ -1402,7 +1402,8 @@ describe('implementation-tools — the posture of the brief_implementation type 
     expect(store.has('thread-b')).toBe(false);
 
     // `stopped-early` is not refused; a change made in the thread lifts the refusal.
-    await expect(submitWorkflowResult('thread-c', key, { status: 'stopped-early' }, {}, store)).resolves.toEqual({ accepted: true });
+    // 2.1.122: the result is the builder node's `result` in the description, which requires `deviations`.
+    await expect(submitWorkflowResult('thread-c', key, { status: 'stopped-early', deviations: [] }, {}, store)).resolves.toEqual({ accepted: true });
     const { client } = await connect(w, builderPin, 'thread-b');
     expect((await call(client, 'write_code_file', { path: 'src/made.ts', content: 'export const made = 1;\n' })).isError).toBe(false);
     await expect(submitWorkflowResult('thread-b', key, { status: 'finished', deviations: [] }, {}, store)).resolves.toEqual({ accepted: true });

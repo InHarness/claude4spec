@@ -107,6 +107,14 @@ export const STEP_PLAN = 'plan';
 export const STEP_CLOSE = 'close';
 /** 2.1.116 (M66 `g7e2ozoz`): the commit of a `waiting` that does not enter a step commit — the run file alone. */
 export const STEP_WAITING = 'waiting';
+/**
+ * 2.1.122 (M65 `zz8f1kjj`, node `auditCommit`): the commit after the whole assessment that led
+ * on, when the declaration asks for one ({@link import('../server/workflows/declaration.js').WorkflowStepRun}).
+ * The value is the whole assessment's position, an id no step may take.
+ */
+export const STEP_WHOLE = 'review';
+/** 2.1.122 (M66 `st109le9`, `qkwk4tui`): the `endReason` of a run whose gate was rejected. */
+export const END_REASON_STOPPED_AT_GATE = 'stopped-at-gate';
 
 /** The engine's refusals of a start or a read (M66 `1rjdg8u6`) with their HTTP status. */
 export const WORKFLOW_REFUSALS = {
@@ -238,6 +246,12 @@ export interface WorkflowRunFile {
    * can name the verdict and its findings. Absent — no whole assessment ran.
    */
   wholeResult?: Record<string, unknown> | null;
+  /**
+   * 2.1.122 (M66 `st109le9`): why a `done` run ended — the `reason` of the `end` node it reached
+   * (`stopped-at-gate` after a rejected gate, the workflow's own reason at closing). Absent — the
+   * run ended without a reason.
+   */
+  endReason?: string | null;
   steps: WorkflowStepNode[];
   waiting: WorkflowWaiting | null;
   decisions: WorkflowDecision[];

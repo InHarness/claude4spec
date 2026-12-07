@@ -8,12 +8,12 @@
  *  - the brief lives in the `briefs` root of the run's own (Codebase) project
  *    and is read there (`get-brief`); its optional `origin` is a note for a
  *    person and conditions nothing in the run;
- *  - the plan validator reads the declared specification projects only in a
- *    released release each `read` entry names (`spec-project-release-show`,
- *    presence), never in their current state;
- *  - the port no longer writes: the builder files a deviation patch with
- *    `create_patch` and the auditor marks the brief with
- *    `mark_brief_implemented`, both role tools of `implementation-tools`.
+ *  - 2.1.122 (M65 `u8q0d4zj`): the module's plan validator is gone — the
+ *    planner checks its plan itself, so the port reads no specification project;
+ *  - the builder (and the fixer) files a deviation patch with `create_patch`,
+ *    a tool of `implementation-tools`; 2.1.122 (M65 `zz8f1kjj`): the auditor
+ *    no longer marks the brief — the node `finalize` does, after the verdict
+ *    `complete`, through {@link BriefImplementationSpec.markImplemented}.
  *
  * The port itself is built by `./brief-spec-reads.ts`. The port of a Codebase
  * project is registered by its project context
@@ -27,7 +27,6 @@
  */
 import path from 'node:path';
 import type { BriefOrigin } from '../../shared/entities.js';
-import type { PlanReadResolver } from './plan-validator.js';
 
 /** A brief of the run's own project: its path in the project's `briefs` root. */
 export interface BriefRef {
@@ -49,10 +48,12 @@ export interface BriefImplementationSpec {
   /** The brief in the run's own project (`get-brief`). Refuses as that read does (`BRIEF_NOT_FOUND`, …). */
   readBrief(ref: BriefRef): Promise<BriefContent>;
   /**
-   * What the plan validator checks `read` against: the declared specification
-   * projects, each at the release the entry names (presence reads).
+   * 2.1.122 (M65 `zz8f1kjj`, spec-operation `mark-brief-implemented`): sets
+   * `implemented: true` in the brief of the run's own project (a repeat is a
+   * no-op). Refuses as that operation does (`BRIEF_NOT_FOUND`, …). Absent — the
+   * project cannot mark its briefs.
    */
-  planReads(): PlanReadResolver;
+  markImplemented?(ref: BriefRef): Promise<void>;
 }
 
 const SPECS = new Map<string, BriefImplementationSpec>();
@@ -74,7 +75,7 @@ export function unregisterBriefImplementationSpec(projectDir: string): void {
 export function briefImplementationSpecFor(projectDir: string): BriefImplementationSpec {
   const spec = SPECS.get(path.resolve(projectDir));
   if (!spec) {
-    throw new Error(`brief-implementation: the project at ${projectDir} has no briefs or no read of its declared specification projects`);
+    throw new Error(`brief-implementation: the project at ${projectDir} has no briefs`);
   }
   return spec;
 }

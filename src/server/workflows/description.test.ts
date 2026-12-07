@@ -98,7 +98,8 @@ describe('description registration (M66 j50xaclv)', () => {
   });
 
   it('keeps a declaration whose description repeats a node id out of the registry', () => {
-    const d = description();
+    // The description is the entry's source: its name is the workflow's.
+    const d = description({ name: 'brief-implementation' });
     const bad = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: { ...d, nodes: { ...d.nodes, builder: agent('top') } } };
     expect(workflowDeclarationProblems(bad).join('\n')).toMatch(/Opis: node id builder is declared 2 times/);
     const good = { ...BRIEF_IMPLEMENTATION_WORKFLOW, description: d };

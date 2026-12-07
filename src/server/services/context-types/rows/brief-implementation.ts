@@ -15,9 +15,10 @@
  *   the loop's tools (the step, the result, the run diff). `implementation-tools`
  *   mounts its whole set in every thread of this value, whatever the node
  *   (2.1.122, M65 `1zgve19j`); a `code_reader` thread never has it. The reading
- *   nodes (planner, verifier, reviewer) run in `code_reader`; only the builder
- *   and — until the node graph (u4 of the brief 2.1.121 → 2.1.122) moves the
- *   brief's flag to a `finalize` node — the auditor are threads of this value.
+ *   nodes (planner, verifier, reviewer, auditor) run in `code_reader`; the
+ *   writing nodes — `builder`, `fixer` and `finalize`, which marks the brief —
+ *   are threads of this value. No rule names a node that alone writes code
+ *   (2.1.122, M65 `zz8f1kjj`): the write belongs to the thread type.
  * - `Postura: niedostępna` — the workflow engine decides the step, so a role
  *   sub-thread has nothing to plan.
  * - `Grupy wbudowane: wszystkie` — for every node (2.1.106, 2.1.122): code is read with
@@ -34,7 +35,8 @@
  *   `szablon-interaction-context-brief-implementation`: the rules of the type,
  *   one variant for every node, nothing filled from the pin (2.1.122).
  * - `Kompozycja: własna` — M65 `8042q158` (`compositions/brief-implementation.ts`).
- * - `Wątek: —` (2.1.115) — the step pin belongs to the engine, not to an artifact.
+ * - `Wątek: —` (2.1.115) — the pin belongs to the engine, not to an artifact; 2.1.122
+ *   (M36 `m36bind01`): the pin of a node's instance (its path in the run), no artifact column.
  */
 import { BRIEF_IMPLEMENTATION_COMPOSITION } from '../../system-prompt/compositions/brief-implementation.js';
 import { INTERACTION_RULES } from '../../interaction-rules.js';

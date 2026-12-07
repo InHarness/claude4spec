@@ -23,7 +23,7 @@
  */
 import type { FieldDeclaration } from '../settings/field-registry.js';
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
-import type { WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
+import type { WorkflowGroup, WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
 import type { WorkflowDescription } from './description.js';
 
 /**
@@ -266,6 +266,21 @@ export interface WorkflowStepRun {
    * (`grupa`, `krok`, a list or a comma-separated string of them).
    */
   gateLevels?(value: unknown): readonly WorkflowLevel[];
+  /**
+   * 2.1.122 (M66 `qkwk4tui`, the `question` of a `wait` node with `gate: true`): the question of
+   * the gate after `step` — after its group `group` when the gate stands at the level `grupa`,
+   * `null` at the level `krok`. The engine adds the two answers the gate takes (`approve`,
+   * `reject`). Absent — the engine's own question.
+   */
+  gateQuestion?(file: WorkflowRunFile, step: WorkflowStep, group: WorkflowGroup | null): string;
+  /**
+   * 2.1.122 (M65 `zz8f1kjj`, a `commit` node after the whole assessment): when present, the
+   * whole assessment whose verdict led on (`dalej`) ends with its own commit — the run file with
+   * the accepted result and the files changed in its turn — under this subject, trailer
+   * `C4s-Step: review` ({@link import('../../shared/workflow-runs.js').STEP_WHOLE}). Absent — the
+   * whole assessment's turn enters the close commit.
+   */
+  wholeAssessmentCommit?: { subject(file: WorkflowRunFile): string };
 }
 
 /** `Ścieżki` of `Zakres commitu`. */
@@ -353,12 +368,41 @@ export interface WorkflowCloseAction {
   run(ctx: WorkflowStartContext, file: WorkflowRunFile): Promise<{ ok: true } | { ok: false; message: string }>;
 }
 
+/**
+ * 2.1.122 (M66 `st109le9`, M65 `zz8f1kjj`) — the context agent that closes the work: a role run
+ * once at closing, before the close commit, when {@link when} holds (e.g. `finalize` marking the
+ * input brief after the verdict `complete`). Its turn's files enter the close commit. When the
+ * role did not do its operation ({@link done} is `false` after its turn) the run waits with
+ * `no-changes`; the answer runs the role again in a fresh sub-thread with the answer.
+ */
+export interface WorkflowFinalRole {
+  /** The role's name, a role of `Role` (of kind `writing`, never the first one). */
+  role: string;
+  when(file: WorkflowRunFile): boolean;
+  /** Whether the role's operation is done — read from the world, not from the role's result. */
+  done(ctx: WorkflowStartContext, file: WorkflowRunFile): Promise<boolean> | boolean;
+  /** The question of `waiting: no-changes` when the operation is not done. */
+  question(file: WorkflowRunFile): string;
+}
+
 /** `Zamknięcie`. */
 export interface WorkflowClosing {
   /** `done`: when the run is finished. */
   done(file: WorkflowRunFile): boolean;
   /** `Akcje zamknięcia`; `[]` for `brak`. */
   actions: readonly WorkflowCloseAction[];
+  /** 2.1.122: the context agent that closes the work; absent — none. */
+  finalRole?: WorkflowFinalRole;
+  /**
+   * 2.1.122 (M65 `zz8f1kjj`, the subject of the `commit` node before `end`): the first line of
+   * the close commit. Absent — `Close of workflow run <id>`.
+   */
+  subject?(file: WorkflowRunFile): string;
+  /**
+   * 2.1.122 (M66 `st109le9`): the `endReason` the run is done with, from the `reason` of the
+   * `end` node it reaches; `null` — none.
+   */
+  endReason?(file: WorkflowRunFile): string | null;
 }
 
 /**

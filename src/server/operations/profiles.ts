@@ -183,8 +183,9 @@ export const PROFILES: Record<ChatContextType, ProfileDefinition> = {
     transagentTools: true,
     runTools: false,
   },
-  // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a role thread reads the
-  // specification; only the builder writes, and only code, with built-ins.
+  // 2.1.103 (M65 `pj3hrslu`): `Klasy operacji: read` — a node thread reads the
+  // specification. 2.1.122 (M65 `zz8f1kjj`): the code is written by every node of
+  // this type (builder, fixer), with the code-write tools; no rule names one role.
   brief_implementation: {
     operationClasses: new Set<OperationClass>(['read']),
     specSkillTools: false,

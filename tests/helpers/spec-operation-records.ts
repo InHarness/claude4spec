@@ -918,7 +918,7 @@ export const SPEC_OPERATION_RECORDS: readonly SpecOperationRecord[] = [
     cli: 'direct',
     mcp: 'n/a',
     rest: 'direct',
-    powody: { mcp: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI' },
+    powody: { mcp: 'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia węzeł przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI' },
     efekty: ['plik', 'ui-notify'],
     idempotencja: 'tak',
     opisTresci: 'n/d',

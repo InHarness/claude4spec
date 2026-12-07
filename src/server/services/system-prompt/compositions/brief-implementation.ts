@@ -2,16 +2,6 @@ import type { CompositionEntry } from '../types.js';
 import { DEFAULT_COMPOSITION } from './default.js';
 
 /**
- * The slug the role rows of the workflow declaration still name as their
- * instruction source. 2.1.122 (M65 `8042q158`, `pj3hrslu`; M37 `fgehgc8h`):
- * the composition lists no skill and the host package `brief-implementation`
- * is removed from the skill registry — a node's instructions are its prompt in
- * the workflow description; the constant goes with the roles that still read it
- * (the workflow's own unit).
- */
-export const BRIEF_IMPLEMENTATION_SKILL_SLUG = 'brief-implementation';
-
-/**
  * 2.1.103, 2.1.106, 2.1.122 — M48 × M65 `8042q158`: the `brief_implementation` context type's OWN
  * composition (`promptComposition: { own: BRIEF_IMPLEMENTATION_COMPOSITION }`).
  *

@@ -22,7 +22,7 @@ import {
   type WorkflowDeclaration,
   type WorkflowRole,
 } from './declaration.js';
-import { roleTemplateAllNodesProblems, workflowDescriptionProblems } from './description.js';
+import { describedNodes, roleTemplateAllNodesProblems, workflowDescriptionProblems } from './description.js';
 import { PLAN_EXECUTION_WORKFLOW } from '../plan-execution/workflow.js';
 import { BRIEF_IMPLEMENTATION_WORKFLOW } from '../implementations/workflow.js';
 
@@ -136,12 +136,34 @@ export function workflowDeclarationProblems(
   else if (typeof scope.subject !== 'function') problems.push('Zakres commitu.Temat is missing');
 
   if (!decl.closing || typeof decl.closing.done !== 'function') problems.push('Zamknięcie.done is missing');
+  // 2.1.122 (M66 `st109le9`): the context agent closing the work is a writing role, never the
+  // one the steps run (the first writing role).
+  const final = decl.closing?.finalRole;
+  if (final) {
+    const writers = roles.filter((r) => r.kind === 'writing');
+    if (roleOf(final.role)?.kind !== 'writing') problems.push(`Zamknięcie.finalRole: ${final.role} is not a role pisząca`);
+    else if (writers[0]?.name === final.role) problems.push(`Zamknięcie.finalRole: ${final.role} is the writing role of the steps`);
+  }
   if (!decl.report) problems.push('Raport is missing');
 
   // 2.1.122 (M66 `j50xaclv`): the description `c4s-workflow/1`, when the module carries one —
   // a node id unique across every container; `all.nodes.<id>` naming a node of any container.
   if (decl.description) {
-    for (const p of workflowDescriptionProblems(decl.description)) problems.push(`Opis: ${p}`);
+    const desc = decl.description;
+    for (const p of workflowDescriptionProblems(desc)) problems.push(`Opis: ${p}`);
+    // L22 `nproes48`: the description is the registry entry's source — its name and commit
+    // repository are the workflow's, and every `context-agent` names a value of the L15 registry.
+    if (desc.name !== decl.workflow?.name) {
+      problems.push(`Opis: name ${JSON.stringify(desc.name)} is not the workflow's name ${JSON.stringify(decl.workflow?.name)}`);
+    }
+    if (decl.workflow && desc.commitRepository !== decl.workflow.commitRepository) {
+      problems.push(`Opis: commitRepository ${JSON.stringify(desc.commitRepository)} is not the workflow's ${JSON.stringify(decl.workflow.commitRepository)}`);
+    }
+    for (const { id, node } of describedNodes(desc)) {
+      if (node?.type === 'context-agent' && !knownContextTypes.has(node.contextType)) {
+        problems.push(`Opis: node ${id} names contextType ${JSON.stringify(node.contextType)}, which is not in the context-type registry`);
+      }
+    }
   }
   // The roles are the nodes of a role declaration: `all.nodes.<id>` in a role's template names a declared role.
   for (const p of roleTemplateAllNodesProblems(roles)) problems.push(`Role: ${p}`);

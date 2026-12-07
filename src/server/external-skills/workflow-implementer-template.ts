@@ -11,11 +11,15 @@ import {
  * 2.1.99 (M22 `pky5t1o1`, `xu6wkpw8`) — Skill 4 of the set: `c4s-workflow-implementer`.
  *
  * 2.1.121 (M22 `pky5t1o1`, `jegk03ql`): it implements the same brief as
- * `c4s-brief-implementer`, but in waves with roles — the way the built-in
+ * `c4s-brief-implementer`, but in waves — the way the built-in
  * `brief-implementation` run does — instead of one pass. A brief is of one
  * kind, so its kind is no entry condition: the skill takes every brief, and the
  * choice between the two implementers is the user's. The 2.1.99 workflow-brief
  * entry condition (and its STOP) is gone.
+ *
+ * 2.1.122 (M22 `pky5t1o1`, `jegk03ql`): the run `brief-implementation` is a
+ * graph of nodes, no longer of roles — the skill works in waves with the work
+ * divided among agents, the way the run divides it among its nodes.
  *
  * Two identities (`s5l2ulpz`, `k2neuedv`): the brief commands (`list-briefs`,
  * `get-brief`, `mark-brief-implemented`, `agent --ct brief`) carry
@@ -33,7 +37,7 @@ import {
  */
 export const WORKFLOW_IMPLEMENTER_FRONTMATTER = `---
 name: c4s-workflow-implementer
-description: Implement a claude4spec brief in a code repository in waves of work units with roles (planner, builder, verifier, reviewer), the way the built-in brief-implementation run does, instead of in one pass. Any brief is accepted. The brief lives in the code project and is reached via the c4s CLI (c4s list-briefs / get-brief); the specification releases the brief names are read with c4s release-diff, and deviations are reported with c4s create-patch --release. Use when the user asks to implement a brief in waves.
+description: Implement a claude4spec brief in a code repository in waves of work units, with the work divided among agents (planner, builder, verifier, reviewer) the way the built-in brief-implementation run divides it among its nodes, instead of in one pass. Any brief is accepted. The brief lives in the code project and is reached via the c4s CLI (c4s list-briefs / get-brief); the specification releases the brief names are read with c4s release-diff, and deviations are reported with c4s create-patch --release. Use when the user asks to implement a brief in waves.
 ---
 `;
 
@@ -44,7 +48,7 @@ export function workflowImplementerBody(ctx: ExternalSkillContext): string {
   const codebase = codebaseIdentity(ctx);
   return `# c4s-workflow-implementer
 
-This skill implements a **brief** in **your code repository** (not the spec repo) in **waves of work units with roles**, the way the built-in \`brief-implementation\` run does. It takes the same brief as \`c4s-brief-implementer\` — the brief is of one kind, and this skill accepts every brief; what differs is the method: \`c4s-brief-implementer\` implements a brief in one pass, this skill splits it into units, orders them in waves and puts every unit through a builder, a verifier and a reviewer. Which of the two to use is the user's choice.
+This skill implements a **brief** in **your code repository** (not the spec repo) in **waves of work units, with the work divided among agents**, the way the built-in \`brief-implementation\` run divides it among its nodes. It takes the same brief as \`c4s-brief-implementer\` — the brief is of one kind, and this skill accepts every brief; what differs is the method: \`c4s-brief-implementer\` implements a brief in one pass, this skill splits it into units, orders them in waves and puts every unit through a builder, a verifier and a reviewer. Which of the two to use is the user's choice.
 
 **Two projects.** Briefs live in the code project, reached with \`${codebase}\`. The specification the brief points to — the releases you read, and the project you report deviations to — is reached with \`${identity}\`. Never swap the two.
 

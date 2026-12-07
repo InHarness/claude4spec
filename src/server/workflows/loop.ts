@@ -119,15 +119,18 @@
 import type { ChatContextType } from '../../shared/entities.js';
 import type { ImplementationCheck } from '../../shared/implementations.js';
 import {
+  END_REASON_STOPPED_AT_GATE,
   STEP_CLOSE,
   STEP_PLAN,
   STEP_WAITING,
+  STEP_WHOLE,
   TRAILER_DONE,
   TRAILER_STEP,
   TRAILER_WORKFLOW_RUN,
   isWorkflowGroup,
   workflowStepsInOrder,
   type WorkflowFinding,
+  type WorkflowGroup,
   type WorkflowPosition,
   type WorkflowRunFile,
   type WorkflowStep,
@@ -201,6 +204,42 @@ export const WHOLE_ASSESSMENT_POSITION = 'review';
 export const FIX_STEP_PREFIX = 'fix-';
 /** The limit of rounds when the run's `settings` carry no usable value for the `Rundy poprawek` key. */
 export const DEFAULT_MAX_ROUNDS = 3;
+
+/**
+ * 2.1.122 (M66 `2cfcivj6`, `qkwk4tui`): the first words of an answer to a `gate` that choose its
+ * port `reject` (`Reject.`, `Nie, zatrzymaj przebieg`, `no, stop here please`).
+ */
+export const GATE_REJECT_ANSWERS: readonly string[] = ['reject', 'rejected', 'stop', 'no', 'nope', 'nie', 'odrzuć', 'odrzucam', 'odrzucone', 'zatrzymaj', 'stój', 'koniec', 'zakończ', 'end', 'abort', 'cancel'];
+
+/** The first words of an answer to a `gate` that choose its port `approve` (`approve`, `go on`, `Tak, dalej`). */
+export const GATE_APPROVE_ANSWERS: readonly string[] = ['approve', 'approved', 'yes', 'y', 'ok', 'okay', 'go', 'continue', 'proceed', 'tak', 'dalej', 'kontynuuj', 'wdrażaj', 'zatwierdzam', 'zgoda', 'akceptuję'];
+
+/** What a gate's question says about its two answers. */
+export const GATE_ANSWER_HINT = 'Answer `approve` to go on, or `reject` to end the run here.';
+
+/**
+ * The port an answer to `waiting: gate` picks, from its first word (any case, punctuation
+ * aside): `reject`, `approve`, or `null` when the answer is neither — the gate then asks again
+ * instead of guessing, so a refusal in other words never goes on silently.
+ */
+export function gateAnswerPort(answer: string): 'approve' | 'reject' | null {
+  const first = answer.trim().toLowerCase().split(/[\s,.;:!?()"'`—–-]+/u).find((w) => w !== '') ?? '';
+  if (GATE_REJECT_ANSWERS.includes(first)) return 'reject';
+  if (GATE_APPROVE_ANSWERS.includes(first)) return 'approve';
+  return null;
+}
+
+/** Whether an answer to `waiting: gate` rejects the gate (port `reject`). */
+export function isGateRejection(answer: string): boolean {
+  return gateAnswerPort(answer) === 'reject';
+}
+
+const GATE_UNCLEAR_PREFIX = /^The answer [\s\S]*? neither approves nor rejects the gate\. /;
+
+/** The question of a gate asked again after an answer that is neither `approve` nor `reject`. */
+export function gateQuestionAgain(question: string, answer: string): string {
+  return `The answer ${JSON.stringify(answer.trim())} neither approves nor rejects the gate. ${question.replace(GATE_UNCLEAR_PREFIX, '')}`;
+}
 
 const NUDGE =
   'Your turn ended without a valid result. Call submit_result now with the result of your role, fixing what it refused if it did.';
@@ -532,6 +571,11 @@ interface RunCtx {
    * going on with its interrupted phase. Consumed by the step that sees it.
    */
   restartAnsweredStep: string | null;
+  /**
+   * 2.1.122 (M66 `2cfcivj6`): an answer to `waiting: gate` that is neither `approve` nor
+   * `reject` — the gate is asked again, at the same place, before the loop does anything else.
+   */
+  gateAgain: { at: WorkflowPosition; question: string } | null;
 }
 
 /**
@@ -599,6 +643,7 @@ function prepare(
     replanCommitted: null,
     resumeInterrupted: admitted.start === 'resume',
     restartAnsweredStep: null,
+    gateAgain: null,
   };
 
   // 2.1.115: only the answer to `unclear-state` (a check that ended with `127`) runs the
@@ -630,7 +675,20 @@ function prepare(
     }
     switch (w.reason) {
       case 'gate':
-        // The loop goes on to the next step.
+        // 2.1.122 (M66 `qkwk4tui`, `st109le9`): the port `reject` ends the run — `done` with
+        // `endReason: stopped-at-gate` and the close commit; `approve` goes on to the next step;
+        // an answer that is neither asks the gate again rather than guess.
+        switch (gateAnswerPort(answer)) {
+          case 'reject':
+            file.done = true;
+            file.endReason = END_REASON_STOPPED_AT_GATE;
+            break;
+          case 'approve':
+            break;
+          default:
+            ctx.gateAgain = { at: { ...w.at }, question: gateQuestionAgain(w.question, answer) };
+            break;
+        }
         break;
       case 'max-rounds': {
         // The answer becomes a finding `from: user`, the round counter starts again, the writing role runs.
@@ -892,6 +950,12 @@ function interrupted(ctx: RunCtx, err: unknown): WorkflowRunEnd {
 
 /** One step of the loop; an end when the run stops. */
 async function step(ctx: RunCtx): Promise<WorkflowRunEnd | null> {
+  // 2.1.122: an unclear answer to a gate — the same gate is asked again (written and committed as any `waiting`).
+  if (ctx.gateAgain) {
+    const again = ctx.gateAgain;
+    ctx.gateAgain = null;
+    throw new StepWaiting('gate', again.at, again.question);
+  }
   const file = read(ctx);
   if (ctx.retryCloseOnly) {
     await runCloseActions(ctx, file, (a) => a.mode === 'retried');
@@ -1718,19 +1782,24 @@ function gateAfter(ctx: RunCtx, file: WorkflowRunFile, step: WorkflowStep): Work
   const isLast = steps[steps.length - 1]?.id === step.id;
   let hit = levels.includes('step') && !isLast;
   let what = `step ${step.id}`;
+  let gatedGroup: WorkflowGroup | null = null;
   if (!hit && levels.includes('group')) {
     const group = file.steps.find((n) => isWorkflowGroup(n) && n.steps.some((x) => x.id === step.id));
     if (group && isWorkflowGroup(group) && group.steps[group.steps.length - 1]?.id === step.id && !isLast) {
       hit = true;
       what = `group ${group.id}`;
+      gatedGroup = group;
     }
   }
   if (!hit) return null;
+  // 2.1.122 (M66 `qkwk4tui`): the workflow's own question (its `wait` node's), and always the two
+  // answers the gate takes, so a person knows how to end the run here.
+  const ownQuestion = ctx.decl.stepRun.gateQuestion?.(file, step, gatedGroup)?.trim();
   return {
     at: { step: step.id },
     since: new Date().toISOString(),
     reason: 'gate',
-    question: `The ${what} is committed. Go on with the next step?`,
+    question: `${ownQuestion || `The ${what} is committed. Go on with the next step?`} ${GATE_ANSWER_HINT}`,
   };
 }
 
@@ -1940,6 +2009,10 @@ async function loopCommit(
 async function wholeAndClose(ctx: RunCtx, file: WorkflowRunFile, commits: readonly WorkflowRunCommit[]): Promise<WorkflowRunEnd | null> {
   const at: WorkflowPosition = { step: WHOLE_ASSESSMENT_POSITION };
   const whole = ctx.decl.stepRun.wholeAssessment;
+  // 2.1.122: a whole assessment with its own commit passed already when that commit is in history.
+  if (!ctx.wholePassed && ctx.decl.stepRun.wholeAssessmentCommit && file.wholeResult && commits.some((c) => c.step === STEP_WHOLE)) {
+    ctx.wholePassed = true;
+  }
   if (whole && assessmentActive(file, whole) && !ctx.wholePassed) {
     if (ctx.acceptState) ctx.acceptState = false;
     else await precondition(ctx, file, at);
@@ -1968,6 +2041,17 @@ async function wholeAndClose(ctx: RunCtx, file: WorkflowRunFile, commits: readon
     fresh.wholeResult = { ...result.result };
     write(ctx, fresh);
     ctx.wholePassed = true;
+    // 2.1.122 (M65 `zz8f1kjj`, node `auditCommit`): the whole assessment's own commit — the run
+    // file with its result and the files changed in its turn.
+    const wholeCommit = ctx.decl.stepRun.wholeAssessmentCommit;
+    if (wholeCommit) {
+      const changed = await filesChangedInTurn(ctx, at);
+      await turnCommit(ctx, at, changed, {
+        subject: wholeCommit.subject(fresh),
+        body: `The whole assessment ${role.name} of workflow ${ctx.decl.workflow.name}: ${verdict}.`,
+        trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_WHOLE },
+      });
+    }
     return null;
   }
 
@@ -1979,15 +2063,35 @@ async function wholeAndClose(ctx: RunCtx, file: WorkflowRunFile, commits: readon
   // 2.1.121 (M66 `g7e2ozoz`): the closing actions' changes enter the close commit —
   // a run without a whole assessment takes its snapshot here, before them.
   await ensureTreeSnapshot(ctx, read(ctx), { step: STEP_CLOSE });
+  await runFinalRole(ctx, file);
   if (!ctx.closeActionsRan) {
     await runCloseActions(ctx, file, () => true);
     ctx.closeActionsRan = true;
   }
   const fresh = read(ctx);
   fresh.done = true;
+  // 2.1.122 (M66 `st109le9`): the `reason` of the `end` node the run reaches.
+  const endReason = ctx.decl.closing.endReason?.(fresh) ?? null;
+  if (endReason) fresh.endReason = endReason;
   write(ctx, fresh);
   await closeCommit(ctx, fresh);
   return { state: 'done' };
+}
+
+/**
+ * 2.1.122 (M66 `st109le9`, M65 `zz8f1kjj`): the context agent that closes the work
+ * ({@link WorkflowDeclaration.closing}`.finalRole`) — run when its condition holds and its
+ * operation is not done yet, in a sub-thread at the position `close`; its turn's files enter the
+ * close commit. An operation still not done after its turn is `waiting: no-changes`, whose answer
+ * runs the role again in a fresh sub-thread with the answer as its instruction.
+ */
+async function runFinalRole(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
+  const final = ctx.decl.closing.finalRole;
+  if (!final || !final.when(file)) return;
+  if (await final.done(ctx.wctx, file)) return;
+  const at: WorkflowPosition = { step: STEP_CLOSE };
+  await runRole(ctx, read(ctx), roleNamed(ctx, final.role), null, at);
+  if (!(await final.done(ctx.wctx, read(ctx)))) throw new StepWaiting('no-changes', at, final.question(file));
 }
 
 /** Runs the closing actions `which` selects, in order; a failed one does not hold the closing. */
@@ -2020,9 +2124,11 @@ async function runCloseActions(
 async function closeCommit(ctx: RunCtx, file: WorkflowRunFile): Promise<void> {
   try {
     const changed = await filesChangedInTurn(ctx, { step: STEP_CLOSE });
+    const committed = workflowStepsInOrder(file.steps).filter((s) => s.status === 'committed').length;
     await turnCommit(ctx, { step: STEP_CLOSE }, changed, {
-      subject: `Close of workflow run ${ctx.id}`,
-      body: `Workflow ${ctx.decl.workflow.name} is done: ${workflowStepsInOrder(file.steps).length} step(s) committed.`,
+      // 2.1.122 (M65 `zz8f1kjj`): the subject of the declaration's last `commit` node, when it names one.
+      subject: ctx.decl.closing.subject?.(file) ?? `Close of workflow run ${ctx.id}`,
+      body: `Workflow ${ctx.decl.workflow.name} is done: ${committed} step(s) committed${file.endReason ? `; end reason: ${file.endReason}` : ''}.`,
       trailers: { [TRAILER_WORKFLOW_RUN]: ctx.id, [TRAILER_STEP]: STEP_CLOSE, [TRAILER_DONE]: 'true' },
     });
   } catch (err) {

@@ -2147,7 +2147,7 @@ describe('the 2.1.43 catalogue wave', () => {
     expect(CATALOG.require('list_briefs').channels.mcp).toEqual(na(noExternal));
     expect(CATALOG.require('mark_brief_implemented').channels.internal).toEqual(direct());
     expect(CATALOG.require('mark_brief_implemented').channels.mcp).toEqual(
-      na(`${noExternal}; znacznik ustawia rola przebiegu, implementer przez \`c4s mark-brief-implemented\` albo użytkownik w UI`),
+      na(`${noExternal}; znacznik ustawia węzeł przebiegu, implementer przez \`c4s mark-brief-implemented\` albo użytkownik w UI`),
     );
   });
 
@@ -2372,7 +2372,7 @@ describe('the 2.1.101 mark_brief_implemented row', () => {
       internal: direct(),
       cli: direct(),
       mcp: na(
-        'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
+        'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia węzeł przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
       ),
       rest: direct(),
     });

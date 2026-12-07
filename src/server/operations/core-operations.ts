@@ -2319,13 +2319,13 @@ export function registerCoreOperations(): void {
     contentInput: 'n/a',
     idempotent: true,
     // 2.1.121 (spec-operation `mark-brief-implemented`): `internal` is `direct`,
-    // rendered by `implementation-tools-mark-brief-implemented` — the run role
-    // that checks the brief as a whole sets the flag in its Codebase project.
+    // rendered by `implementation-tools-mark-brief-implemented`. 2.1.122: the node
+    // `finalize` of the run sets the flag after the verdict `complete` (no longer the auditor).
     channels: {
       internal: direct(),
       cli: direct(),
       mcp: na(
-        'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
+        'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia węzeł przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
       ),
       rest: direct(),
     },

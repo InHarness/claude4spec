@@ -4,17 +4,18 @@ import { validateWorkflowResult } from '../workflows/role-results.js';
 import { nextWorkflowRunId } from '../workflows/start.js';
 import { resolveWorkflowInput } from '../workflows/input-resolution.js';
 import { roleQuestionReason } from '../workflows/loop.js';
+import { describedNodes } from '../workflows/description.js';
 import type { WorkflowRole, WorkflowStartContext } from '../workflows/declaration.js';
 import type { WorkflowRunFile, WorkflowStep } from '../../shared/workflow-runs.js';
 import { registerBriefImplementationSpec, unregisterBriefImplementationSpec, type BriefImplementationSpec } from './brief-spec.js';
 import {
+  BRIEF_IMPLEMENTATION_DESCRIPTION,
   BRIEF_IMPLEMENTATION_WORKFLOW,
   readBriefInput,
   briefGateLevels,
   briefImplementationRunId,
   briefImplementationSubject,
 } from './workflow.js';
-import { PACKET_KB, type PlanReadAt } from './plan-validator.js';
 
 const DIR = '/tmp/brief-implementation-workflow-test';
 
@@ -28,37 +29,11 @@ const ctx = {
 
 const role = (name: string): WorkflowRole => BRIEF_IMPLEMENTATION_WORKFLOW.roles.find((r) => r.name === name)!;
 
-interface FakeSpec extends BriefImplementationSpec {
-  /** The (spec project, release) each page and entity read was asked at. */
-  readAt: PlanReadAt[];
-}
-
-/** One declared spec project `app-spec` with the releases `2.1.114` and `2.1.115`. */
-function fakeSpec(): FakeSpec {
-  const spec: FakeSpec = {
-    readAt: [],
+/** The port of the run's project: the brief only (2.1.122 — no plan validator reads a spec project). */
+function fakeSpec(): BriefImplementationSpec {
+  return {
     readBrief: async () => ({ body: '# Brief', origin: { spec: 'app-spec', from: '2.1.114', to: '2.1.115' }, implemented: false }),
-    planReads: () => ({
-      release: async (specProject, release) => {
-        if (specProject !== 'app-spec') return `spec project '${specProject}' cannot be read: not declared`;
-        return ['2.1.114', '2.1.115'].includes(release) ? null : `release '${release}' does not exist in the declared spec project '${specProject}'`;
-      },
-      page: async (at, key) => {
-        spec.readAt.push(at);
-        return key === 'pages/modules/m65.md'
-          ? { sections: [{ anchor: 'aaaaaaaa', size: 100 }, { anchor: 'bbbbbbbb', size: PACKET_KB * 1024 * 3 }] }
-          : null;
-      },
-      // `refused` exists, but its payload upgrade was refused (the presence row's `rejected`).
-      entities: async (at, _type, slugs) => {
-        spec.readAt.push(at);
-        return new Map<string, number | { rejected: string }>(
-          slugs.filter((s) => s !== 'missing').map((s) => [s, s === 'refused' ? { rejected: 'no upgrade step from v3' } : 10]),
-        );
-      },
-    }),
   };
-  return spec;
 }
 
 const AT = { specProject: 'app-spec', release: '2.1.115' };
@@ -121,7 +96,7 @@ function runFile(steps: WorkflowStep[]): WorkflowRunFile {
   };
 }
 
-let spec: FakeSpec;
+let spec: BriefImplementationSpec;
 beforeEach(() => {
   spec = fakeSpec();
   registerBriefImplementationSpec(DIR, spec);
@@ -174,21 +149,28 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
       ['builder', 'writing', 'brief_implementation', ['get_run_diff'], null],
       ['verifier', 'step-assessing', 'code_reader', [], { covered: 'next', gaps: 'round' }],
       ['reviewer', 'step-assessing', 'code_reader', [], { approve: 'next', changes: 'round' }],
-      ['auditor', 'whole-assessing', 'brief_implementation', ['get_run_input'], { complete: 'next', incomplete: 'next' }],
+      // 2.1.122 (M65 `zz8f1kjj`): the auditor only reads — the brief's flag is the node `finalize`'s.
+      ['auditor', 'whole-assessing', 'code_reader', ['get_run_input'], { complete: 'next', incomplete: 'next' }],
+      // 2.1.122 (M65 `zz8f1kjj`): the context agent of the node `finalize`, run by the engine at closing.
+      ['finalize', 'writing', 'brief_implementation', [], null],
     ]);
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.closing.finalRole?.role).toBe('finalize');
     for (const name of ['planner', 'auditor']) {
       // 2.1.122 (M65 `1zgve19j`): the input brief is read with the engine's get_run_input, not get_brief.
       const r = role(name);
       expect(r.instructions.kind === 'template' ? r.instructions.template : '').toContain('get_run_input');
     }
     for (const r of BRIEF_IMPLEMENTATION_WORKFLOW.roles) {
-      // 2.1.122: the host skill `brief-implementation` is gone — the first message carries the role's work.
+      // 2.1.122: the host skill `brief-implementation` is gone — the first message is the prompt of the role's node.
       expect(r.instructions.kind).toBe('template');
       const template = r.instructions.kind === 'template' ? r.instructions.template : '';
-      expect(template).toContain(`# Node: ${r.name}`);
-      expect(template).toContain('submit_result');
+      const node = describedNodes(BRIEF_IMPLEMENTATION_DESCRIPTION).find((n) => n.id === r.name)?.node;
+      expect(template).toBe(node?.type === 'context-agent' ? node.prompt : null);
+      expect(r.instructions.kind === 'template' ? typeof r.instructions.render : null).toBe('function');
       expect(template).not.toMatch(/load_skill_file|get_brief\b/);
-      expect(r.resultSchema.snippet).toBe(`wynik-roli-brief-implementation-${r.name}`);
+      // 2.1.122 (M65 `zz8f1kjj`): no separate role result schema — the result is the node's `result` in the description.
+      expect(r.resultSchema.snippet).toBe(`opis-workflow-brief-implementation · nodes.${r.name}.result`);
+      expect(r.resultSchema.snippet).not.toMatch(/wynik-roli/);
     }
   });
 
@@ -232,121 +214,43 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     // 2.1.121: the unit has no `deviations[]` field any more.
     expect(unit.fields).not.toHaveProperty('deviations');
     expect(unit.parts).toEqual([{ id: 'p1', status: 'pending', fields: { scope: 'the declaration' } }]);
-    // Every read is made at the release its entry names.
-    expect(spec.readAt).toEqual(expect.arrayContaining([AT]));
   });
 
-  it('[section:yh3s05bw] a plan with no wave is refused', async () => {
-    const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), { waves: [] }, ctx);
-    expect(v.ok).toBe(false);
+  it('[section:u8q0d4zj] 2.1.122: the module has no plan validator — no plan rule, no read of a spec project', async () => {
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.stepModel.planRules).toEqual([]);
+    expect(spec).not.toHaveProperty('planReads');
+    // A read the release does not hold is no problem of the engine: the planner checks its reads itself.
+    const v = await validateWorkflowResult(
+      BRIEF_IMPLEMENTATION_WORKFLOW,
+      role('planner'),
+      plan({ read: [{ kind: 'page', specProject: 'app-spec', release: '9.9.9', path: 'pages/nope.md', sections: ['zzzzzzzz'] }] }),
+      ctx,
+    );
+    expect(v.ok).toBe(true);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation] a duplicate unit id is refused', async () => {
-    const p = plan();
-    (p.waves[1]!.units[0] as { id: string }).id = 'u1';
-    const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), p, ctx);
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.problems.some((x) => x.message.includes("duplicate unit id 'u1'"))).toBe(true);
+  it('[ac:ac-planer-przebiegu-brief-implementation] [section:zz8f1kjj] the planner\'s prompt carries the conditions of the plan, the 64 KB reading per portion among them', () => {
+    const prompt = role('planner').instructions;
+    const text = prompt.kind === 'template' ? prompt.template : '';
+    expect(text).toMatch(/unikalne/);
+    expect(text).toMatch(/dependsOn/);
+    expect(text).toMatch(/64 KB/);
+    expect(text).toMatch(/upgrade payloadu/);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-2] a dependency on a later wave is refused', async () => {
-    const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), plan({ dependsOn: ['u2'] }), ctx);
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].dependsOn[0]')).toBe(true);
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-3] a unit with no portion is refused', async () => {
+  it('[ac:ac-walidator-planu-brief-implementation-3] a unit with no portion is refused by the planner node\'s result schema', async () => {
     const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), plan({ portions: [] }), ctx);
     expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.problems.some((x) => x.message.includes('at least one portion'))).toBe(true);
+    if (!v.ok) expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].portions')).toBe(true);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-4] a unit whose read names a page, a section or an entity absent from the release its entry names is refused', async () => {
-    const v = await validateWorkflowResult(
-      BRIEF_IMPLEMENTATION_WORKFLOW,
-      role('planner'),
-      plan({
-        read: [
-          { kind: 'page', ...AT, path: 'pages/nope.md', sections: [] },
-          { kind: 'page', ...AT, path: 'pages/modules/m65.md', sections: ['#zzzzzzzz'] },
-          { kind: 'entity', ...AT, type: 'ac', slugs: ['missing'] },
-        ],
-      }),
-      ctx,
-    );
-    expect(spec.readAt.every((at) => at.specProject === 'app-spec' && at.release === '2.1.115')).toBe(true);
-    expect(v.ok).toBe(false);
-    if (!v.ok) {
-      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[0].path')).toBe(true);
-      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[1].sections[0]')).toBe(true);
-      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[2].slugs[0]')).toBe(true);
-    }
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-10] a unit whose read names a release the declared spec project does not have is refused', async () => {
-    const v = await validateWorkflowResult(
-      BRIEF_IMPLEMENTATION_WORKFLOW,
-      role('planner'),
-      plan({ read: [{ kind: 'page', specProject: 'app-spec', release: '9.9.9', path: 'pages/modules/m65.md', sections: [] }] }),
-      ctx,
-    );
-    expect(v.ok).toBe(false);
-    if (!v.ok) {
-      const p = v.problems.find((x) => x.path === 'result.waves[0].units[0].read[0].release');
-      expect(p?.message).toMatch(/release '9\.9\.9' does not exist/);
-    }
-  });
-
-  it('[section:yh3s05bw] a read entry without a spec project or a release is refused by the planner schema', async () => {
-    const v = await validateWorkflowResult(
-      BRIEF_IMPLEMENTATION_WORKFLOW,
-      role('planner'),
-      plan({ read: [{ kind: 'page', path: 'pages/modules/m65.md', sections: [] }] }),
-      ctx,
-    );
-    expect(v.ok).toBe(false);
-    if (!v.ok) {
-      expect(v.problems.map((x) => x.path)).toEqual(
-        expect.arrayContaining(['result.waves[0].units[0].read[0].specProject', 'result.waves[0].units[0].read[0].release']),
-      );
-    }
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-7] a unit whose read names an entity refused by the payload upgrade is refused', async () => {
-    const v = await validateWorkflowResult(
-      BRIEF_IMPLEMENTATION_WORKFLOW,
-      role('planner'),
-      plan({ read: [{ kind: 'entity', ...AT, type: 'ac', slugs: ['ac-one', 'refused'] }] }),
-      ctx,
-    );
-    expect(v.ok).toBe(false);
-    if (!v.ok) {
-      const refused = v.problems.filter((x) => x.path === 'result.waves[0].units[0].read[0].slugs[1]');
-      expect(refused).toHaveLength(1);
-      expect(refused[0]!.message).toMatch(/refused by the payload upgrade/);
-      // The entity that exists and was not refused is no problem.
-      expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].read[0].slugs[0]')).toBe(false);
-    }
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-5] a portion reading over packetKB is refused', async () => {
-    const v = await validateWorkflowResult(
-      BRIEF_IMPLEMENTATION_WORKFLOW,
-      role('planner'),
-      plan({ read: [{ kind: 'page', ...AT, path: 'pages/modules/m65.md', sections: ['bbbbbbbb'] }] }),
-      ctx,
-    );
-    expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.problems.some((x) => x.message.includes('packetKB'))).toBe(true);
-  });
-
-  it('[ac:ac-walidator-planu-brief-implementation-6] a planner result outside its schema is refused', async () => {
+  it('[ac:ac-walidator-planu-brief-implementation-6] a planner result outside its node\'s result schema is refused', async () => {
     const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), { steps: [] }, ctx);
     expect(v.ok).toBe(false);
-    if (!v.ok) expect(v.problems.map((x) => x.path)).toEqual(expect.arrayContaining(['result.steps', 'result.waves']));
+    if (!v.ok) expect(v.problems.map((x) => x.path)).toContain('result.waves');
   });
 
-  it('[section:y25ecgwj] the builder, verifier, reviewer and auditor results are checked against their schemas', async () => {
+  it('[section:y25ecgwj] 2.1.122: the builder, verifier, reviewer and auditor results are checked against the `result` of their node', async () => {
     const builder = role('builder');
     expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, builder, { status: 'finished', confirmNoChanges: true, deviations: [] }, ctx)).ok).toBe(true);
     const filed = {
@@ -358,19 +262,17 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
       ],
     };
     expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, builder, filed, ctx)).ok).toBe(true);
-    const bad = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, builder, { status: 'finished', deviations: [{ kind: 'oops' }] }, ctx);
+    // The node's result requires `deviations`, each with `kind` and `description`.
+    expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, builder, { status: 'finished' }, ctx)).ok).toBe(false);
+    const bad = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, builder, { status: 'finished', deviations: [{ kind: 'drift' }] }, ctx);
     expect(bad.ok).toBe(false);
-    // 2.1.121: a deviation names the spec project and the release it was found in.
-    const noRelease = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, builder, { status: 'finished', deviations: [{ kind: 'drift', description: 'x' }] }, ctx);
-    expect(noRelease.ok).toBe(false);
+    if (!bad.ok) expect(bad.problems.map((p) => p.path)).toContain('result.deviations[0].description');
     expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('verifier'), { verdict: 'gaps', findings: [{ file: 'a.ts', line: 1, text: 'missing' }] }, ctx)).ok).toBe(true);
-    expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('verifier'), { verdict: 'approve' }, ctx)).ok).toBe(false);
+    expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('verifier'), { verdict: 'approve', findings: [] }, ctx)).ok).toBe(false);
     expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('reviewer'), { verdict: 'changes', findings: [] }, ctx)).ok).toBe(true);
     expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('auditor'), { verdict: 'complete', findings: [] }, ctx)).ok).toBe(true);
-    expect(
-      (await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('auditor'), { verdict: 'incomplete', findings: [{ file: 'b.md', line: 0, text: 'no endpoint' }] }, ctx)).ok,
-    ).toBe(true);
-    expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('auditor'), { verdict: 'approve' }, ctx)).ok).toBe(false);
+    expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('auditor'), { verdict: 'incomplete', findings: ['no endpoint'] }, ctx)).ok).toBe(true);
+    expect((await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('auditor'), { verdict: 'approve', findings: [] }, ctx)).ok).toBe(false);
   });
 
   it('[section:cu4ywshv] the workflow has no start refusal of its own — no `SPEC_PROJECT_NOT_CONFIRMED`', () => {
@@ -387,21 +289,33 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(BRIEF_IMPLEMENTATION_WORKFLOW.commitScope.dirtyAtStart).toBeUndefined();
   });
 
-  it('[section:8z4hrk73] closing: done after the whole assessment with every unit committed; no closing action', () => {
+  it('[section:8z4hrk73] [section:zz8f1kjj] closing: done after the whole assessment with every unit committed; finalize is a context agent, no closing action', () => {
     const closing = BRIEF_IMPLEMENTATION_WORKFLOW.closing;
     expect(closing.done(runFile([step()]))).toBe(false);
     expect(closing.done(runFile([step({ status: 'committed' })]))).toBe(true);
     expect(closing.actions).toEqual([]);
   });
 
-  it('[ac:ac-przebieg-brief-implementation-briefu-2] [section:6kzde6pu] brief-empty and spec-unreadable are raised by the planner\'s role question', () => {
-    const reasons = BRIEF_IMPLEMENTATION_WORKFLOW.waitingReasons;
-    expect(reasons.map((r) => [r.reason, r.raisedByRole])).toEqual([
-      ['brief-empty', true],
-      ['spec-unreadable', true],
-    ]);
-    expect(roleQuestionReason(BRIEF_IMPLEMENTATION_WORKFLOW, 'brief-empty: the brief has no content — fill it or end the run')).toBe('brief-empty');
-    expect(roleQuestionReason(BRIEF_IMPLEMENTATION_WORKFLOW, 'spec-unreadable: app-spec, release 9.9.9, status ready')).toBe('spec-unreadable');
+  it('[ac:ac-flaga-implemented-postawiona-przez-au] [ac:ac-przebieg-brief-implementation-z-werdy] the commits and end reasons of the description: Audit <run id>, Brief <path> implemented, incomplete', () => {
+    const complete = runFile([step({ status: 'committed' })]);
+    complete.wholeResult = { verdict: 'complete', findings: [] };
+    const incomplete = runFile([step({ status: 'committed' })]);
+    incomplete.wholeResult = { verdict: 'incomplete', findings: ['the endpoint is missing'] };
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.stepRun.wholeAssessmentCommit?.subject(complete)).toBe(`Audit ${complete.id}`);
+    const closing = BRIEF_IMPLEMENTATION_WORKFLOW.closing;
+    expect(closing.subject?.(complete)).toBe(`Brief ${complete.input.path} implemented`);
+    expect(closing.subject?.(incomplete)).toBe(`Close of workflow run ${incomplete.id}`);
+    expect(closing.endReason?.(complete)).toBeNull();
+    expect(closing.endReason?.(incomplete)).toBe('incomplete');
+    // A run stopped at a gate is not finalized, whatever its file holds.
+    complete.endReason = 'stopped-at-gate';
+    expect(closing.subject?.(complete)).toBe(`Close of workflow run ${complete.id}`);
+  });
+
+  it('[ac:ac-przebieg-brief-implementation-briefu-2] [section:6kzde6pu] 2.1.122: no reason of its own — an empty brief or an unreadable spec is the planner\'s question', () => {
+    expect(BRIEF_IMPLEMENTATION_WORKFLOW.waitingReasons).toEqual([]);
+    expect(roleQuestionReason(BRIEF_IMPLEMENTATION_WORKFLOW, 'brief-empty: the brief has no content — fill it or end the run')).toBe('role-question');
+    expect(roleQuestionReason(BRIEF_IMPLEMENTATION_WORKFLOW, 'spec-unreadable: app-spec, release 9.9.9, status ready')).toBe('role-question');
     expect(roleQuestionReason(BRIEF_IMPLEMENTATION_WORKFLOW, 'Which module owns the parser?')).toBe('role-question');
   });
 
@@ -432,8 +346,8 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
   it('[section:1wchm3xq] at `incomplete` the auditor\'s findings are the report\'s conflicts', () => {
     const report = BRIEF_IMPLEMENTATION_WORKFLOW.report;
     const file = runFile([step({ status: 'committed', result: { status: 'finished' } })]);
-    file.wholeResult = { verdict: 'incomplete', findings: [{ file: 'src/a.ts', line: 3, text: 'the endpoint is missing' }] };
+    file.wholeResult = { verdict: 'incomplete', findings: ['the endpoint is missing', { file: 'src/a.ts', line: 3, text: 'the route is missing' }] };
     expect(report.decisions(file)).toEqual(['auditor: incomplete']);
-    expect(report.conflicts(file)).toEqual(['src/a.ts:3: the endpoint is missing']);
+    expect(report.conflicts(file)).toEqual(['the endpoint is missing', 'src/a.ts:3: the route is missing']);
   });
 });

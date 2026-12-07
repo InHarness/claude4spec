@@ -18,11 +18,10 @@
  * code changes (`write_code_file`, `smart_replace`, `move_code_file`,
  * `delete_code_file`), `create_patch`, `mark_brief_implemented` and
  * `get_dependencies`. Which node calls what is said only by the description's
- * prompts (a soft gate). The reading nodes (planner, verifier, reviewer) run
- * in `code_reader`, with no such server at all (`implementations/workflow.ts`);
- * the auditor stays a `brief_implementation` thread until the node graph of
- * the description (u4 of the brief 2.1.121 → 2.1.122) moves the brief's flag
- * to a `finalize` node. The mount by the pin's role and
+ * prompts (a soft gate). The reading nodes (planner, verifier, reviewer,
+ * auditor) run in `code_reader`, with no such server at all
+ * (`implementations/workflow.ts`); the brief's flag is the node `finalize`'s.
+ * The mount by the pin's role and
  * `get_brief` are gone: the input brief is read by the engine's
  * `workflow-tools · get_run_input`.
  * Removed at 2.1.115 (read from the release delta 2.1.114 → 2.1.115):
@@ -55,6 +54,7 @@ import {
   STEP_PLAN,
   STEP_START,
   STEP_WAITING,
+  STEP_WHOLE,
   workflowStepsInOrder,
   type WorkflowRunFile,
   type WorkflowStep,
@@ -260,7 +260,7 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
         const shas = new Map<string, string>();
         if (deps.some((s) => s.status === 'committed')) {
           for (const c of await runCommits(ctx.codeRoot, file.id)) {
-            if (c.step === null || c.step === STEP_START || c.step === STEP_BASE || c.step === STEP_PLAN || c.step === STEP_WAITING || c.step === STEP_CLOSE) continue;
+            if (c.step === null || c.step === STEP_START || c.step === STEP_BASE || c.step === STEP_PLAN || c.step === STEP_WAITING || c.step === STEP_WHOLE || c.step === STEP_CLOSE) continue;
             // Newest first: the first commit of a step is its step commit.
             if (!shas.has(c.step)) shas.set(c.step, c.sha);
           }

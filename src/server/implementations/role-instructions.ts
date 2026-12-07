@@ -1,103 +1,141 @@
 /**
- * 2.1.122 (M65 `rcs4dsha`, `mn0svltc`) — the first message of every role of
- * the workflow `brief-implementation`: what the node does. The rules block of a
- * `brief_implementation` thread is one body for every node ("Your first
- * message says what this node does"), and the host skill `brief-implementation`
- * with its mode files is gone from the skills registry (M37), so the role
- * instructions travel as the role's `template` instruction source instead of a
- * `load_skill_file` pointer to a skill that no longer exists.
+ * 2.1.122 (M65 `zz8f1kjj`, `y25ecgwj`; L22 `nproes48`) — the first message of
+ * every role of the workflow `brief-implementation` is the `prompt` of its
+ * node in the description `./brief-implementation.json` (code-snippet
+ * `opis-workflow-brief-implementation`). The prompts carry the duties of the
+ * nodes — the planner checks the plan's conditions itself, a portion's reading
+ * is at most 64 KB, a node asks a question instead of a workflow reason of
+ * waiting, a deviation is filed with `create_patch` (a failed filing does not
+ * stop the node), no node but `finalize` marks the brief — so no text of the
+ * roles lives here any more: this module only picks the node of a role and
+ * fills the description's paths for one thread.
  *
- * Bridge until u4 of the brief 2.1.121 → 2.1.122: there the roles become the
- * nodes of the workflow description, each with its own prompt, and these
- * templates go with the roles. The texts are the former mode files, without
- * `get_brief` (gone from `implementation-tools`): the brief the run implements
- * is read with the engine's `get_run_input` (a role tool of the planner and the
- * auditor, `Wejście.read` of the declaration). 2.1.122 (M65 `1zgve19j`, M62): planner, verifier
- * and reviewer run in `code_reader` threads, which mount no code-write tools.
+ * The engine still runs the declaration's roles (M66), so a role maps onto
+ * the description's nodes:
+ *  - `planner` → node `planner`;
+ *  - `builder` → node `builder` in the first pass of a unit (the engine's
+ *    round 1, one thread per portion), node `fixer` in a round of fixes (the
+ *    engine's round 2 and on: the whole unit, with the findings of the
+ *    previous pass: `from: check`, the verifier's and the reviewer's);
+ *  - `verifier`, `reviewer`, `auditor` → the nodes of the same name;
+ *  - `finalize` → node `finalize`, the context agent the engine runs at
+ *    closing after the verdict `complete` (`./workflow.ts`).
+ * `loop.round` is the pass of the description's loop `fixes`: 0 in the first
+ * pass, so the engine's round minus one.
  *
- * ASSUMPTION:brief-implementation-role-instructions-wording — the
- * specification fixes each role's duties (M65 `mn0svltc`), not the wording.
+ * The paths a prompt reads, filled from the run file and the step:
+ * `run.id`, `input.brief` (the brief's path), `unit.title|goal|read`,
+ * `portion.id|scope`, `$isLast` (the portion is the unit's last), `$path` (the
+ * instance — the unit's id, the `stepId` of `get_run_diff`), `loop.round`,
+ * `previous.nodes.<checks|verifier|reviewer>.findings`. `all.nodes.<id>.<field>`
+ * is left to the engine (M66 `metjxutm`); any other path stays as it is.
  */
 import type { ImplementationRole } from '../../shared/implementations.js';
+import type { WorkflowFinding, WorkflowStep } from '../../shared/workflow-runs.js';
+import type { WorkflowRoleMessageContext } from '../workflows/declaration.js';
+import { describedNodes, renderPathValue, type WorkflowDescription } from '../workflows/description.js';
+import BRIEF_IMPLEMENTATION_DESCRIPTION_FILE from './brief-implementation.json' with { type: 'json' };
 
-const PLANNER = `# Node: planner
+const DESCRIPTION = BRIEF_IMPLEMENTATION_DESCRIPTION_FILE as unknown as WorkflowDescription;
 
-Turn the brief into the plan of this implementation.
+/** The context-agent nodes of the description whose prompts the roles carry. */
+export type BriefImplementationAgentNode = 'planner' | 'builder' | 'fixer' | 'verifier' | 'reviewer' | 'auditor' | 'finalize';
 
-1. Read the brief the run implements with get_run_input: its path (\`input.path\`) and its content (body, origin, implemented). Its optional \`origin\` (spec project, from, to) is a note for you, not a condition.
-2. If the brief has no content, ask a role question that starts with \`brief-empty:\` and submit no plan. If it points at a release that does not exist or at a specification that is not ready, ask a role question that starts with \`spec-unreadable:\` naming the specification, the release and its status, and submit no plan.
-3. Read every specification the brief points at only at a named release; you never read a specification in its current state.
-4. Split the brief into waves, units and portions. A division the brief suggests is a hint; the plan is yours. A unit is one goal with its dependencies on units of earlier waves; a portion is the part of a unit a builder reads and changes in one turn, so the reading of every portion fits the packet threshold (packetKB). Every unit has at least one portion; the ids of waves, units and the portions of a unit are unique. Give every criterion and entity the brief names to exactly one unit.
-5. For every unit name what its roles read in the specification (\`read\`): the pages with their sections, the entity types with their slugs — each entry with its \`specProject\` (a declared spec project) and its \`release\` (one of that project's releases). The unit's title is the subject of its commit.
-6. Check the draft with validate_result until it returns no problems.
-7. Submit \`{ waves }\` with submit_result.
+/** The `prompt` of a context-agent node of the description, by node id. */
+export function nodePrompt(node: BriefImplementationAgentNode): string {
+  const found = describedNodes(DESCRIPTION).find((n) => n.id === node);
+  if (!found || found.node.type !== 'context-agent') throw new Error(`brief-implementation: the description has no context-agent node ${node}`);
+  return found.node.prompt;
+}
 
-You write nothing: no file, no code, no git state.
-`;
+/** The role that closes the work: the node `finalize` of the description. */
+export const FINALIZE_ROLE = 'finalize';
 
-const BUILDER = `# Node: builder
+/** The roles of the workflow: the implementation roles and the closing `finalize`. */
+export type BriefImplementationRoleName = ImplementationRole | typeof FINALIZE_ROLE;
 
-Change the code of your portion so that the unit's goal and criteria hold.
+/**
+ * The pass of the description's loop `fixes` for a step: the engine starts a step's first pass at
+ * round 1 (and a fix step of the whole assessment at 0 before it starts), the loop at 0.
+ */
+export function loopRoundOf(step: Pick<WorkflowStep, 'round'>): number {
+  return Math.max(0, step.round - 1);
+}
 
-1. Take your unit from get_my_step: its goal, its \`read\`, the round, the scope of your portion and, in a fix round, the open findings.
-2. Learn what the units you depend on delivered from get_dependencies (a committed unit carries the SHA of its commit), and look into the specification only where \`read\` points.
-3. Look at the code with the code reads of code-tools (get_code_file, search_code and the others listed in <tooling>).
-4. Change the code inside the code root only with smart_replace, write_code_file, move_code_file and delete_code_file. Prefer smart_replace over rewriting a whole file. In the first round change only your portion's scope; in a fix round work through the open findings of the whole unit. A finding \`from: check\` is the output of a check command the loop ran after the last build: fix what it reports, also when the error was already there at the base.
-5. Check a refusal before retrying: it says what to do next and carries the data you need (the current hash, where a match diverged, the nearest paths).
-6. Check what you changed with get_run_diff — \`stat: true\` first for the list of files.
-7. You run nothing: the implementation is static — no tests, no builds, no installs. The check commands of the project's configuration are run by the engine after your step, not by you. Do not edit lockfiles or generated files with the code-write tools. A change that needs a lockfile or a generated file refreshed is a deviation in your result only when the run's command set has no command that refreshes it; when such a command is in the set, it refreshes the file and you report nothing. A binary file to add is always a deviation, because you cannot write it.
-8. Report every deviation from the brief with create_patch in this same turn: the spec project and the release you read when you found it, its kind (drift, missing, incorrect, clarification), a one-line description and the details in the body. If create_patch fails, keep your code work and go on — the deviation goes into your result without a path.
-9. Submit \`{ status, deviations }\` with submit_result: \`finished\` when the portion is done, \`stopped-early\` when the work did not fit the turn. Every deviation carries its kind, description, \`specProject\`, \`release\` and, when filing succeeded, the \`patchPath\` create_patch answered. A \`finished\` without any change in this thread is refused; when your unit really needs no change, submit it again with \`confirmNoChanges: true\`.
+/** The prefix of the steps the engine adds after a whole assessment's `round` (`fix-<n>`). */
+const FIX_STEP_PREFIX = 'fix-';
 
-Leave the working tree as it is: no commit, nothing under .claude4spec/ and no change to the run file. Besides code you write only patches, with create_patch.
-`;
+/**
+ * The node a role's thread runs as: the builder of a round of fixes (`loop.round > 0`) is the
+ * `fixer`, and so is the builder of a step `fix-<n>`, which has no portion and only findings.
+ */
+export function nodeOfRole(role: BriefImplementationRoleName, step: Pick<WorkflowStep, 'round' | 'id'> | null): BriefImplementationAgentNode {
+  if (role === 'builder' && step && (loopRoundOf(step) > 0 || step.id.startsWith(FIX_STEP_PREFIX))) return 'fixer';
+  return role;
+}
 
-const VERIFIER = `# Node: verifier
-
-Judge whether the unit covers its goal and criteria.
-
-1. Read your unit with get_my_step and its changes with get_run_diff (where the run stands: get_run_overview).
-2. Read the specification where \`read\` points, and the code with the code reads.
-3. Submit \`{ verdict, findings }\` with submit_result: \`covered\` when the unit's goal and every criterion hold in the code, \`gaps\` otherwise, each finding with its file, line and text.
-
-A fix of a check error outside the unit's goal is not a deviation from the goal.
-
-You write nothing: no file, no code, no git state.
-`;
-
-const REVIEWER = `# Node: reviewer
-
-Judge the quality of the unit's changes.
-
-1. Read your unit with get_my_step and its changes with get_run_diff (where the run stands: get_run_overview).
-2. Read the surrounding code with the code reads where the diff needs it.
-3. Submit \`{ verdict, findings }\` with submit_result: \`approve\` when the diff can be committed as it is, \`changes\` otherwise, each finding with its file, line and text.
-
-You write nothing: no file, no code, no git state.
-`;
-
-const AUDITOR = `# Node: auditor
-
-Judge whether the run realised the whole brief.
-
-1. Read the brief the run implements with get_run_input: its path (\`input.path\`) and its content.
-2. Read the diff of the whole run with get_run_diff without stepId (\`stat: true\` first for the list of files), and the step reports with get_run_overview. Read the code with the code reads where the diff needs it, and the specification only in released versions where the brief points.
-3. If every change the brief asks for is in place, call mark_brief_implemented with the brief's path (the \`input.path\` get_run_input shows) and submit \`{ verdict: "complete", findings: [] }\`.
-4. Otherwise do not call mark_brief_implemented: submit \`{ verdict: "incomplete", findings }\`, each finding with its file, line and the text of what of the brief is missing.
-
-You change no file; the only thing you write is the brief's flag, with mark_brief_implemented.
-`;
-
-/** The first-message instruction of every role, by role. */
-export const ROLE_INSTRUCTIONS: Readonly<Record<ImplementationRole, string>> = {
-  planner: PLANNER,
-  builder: BUILDER,
-  verifier: VERIFIER,
-  reviewer: REVIEWER,
-  auditor: AUDITOR,
+/** The first-message template of every role: the prompt of its node (the builder's first pass). */
+export const ROLE_INSTRUCTIONS: Readonly<Record<BriefImplementationRoleName, string>> = {
+  planner: nodePrompt('planner'),
+  builder: nodePrompt('builder'),
+  verifier: nodePrompt('verifier'),
+  reviewer: nodePrompt('reviewer'),
+  auditor: nodePrompt('auditor'),
+  finalize: nodePrompt('finalize'),
 };
 
 /** The snippet name a role's template is known by (the declaration's `Źródło instrukcji`). */
-export function roleInstructionSnippet(role: ImplementationRole): string {
-  return `brief-implementation-${role}-instructions`;
+export function roleInstructionSnippet(role: BriefImplementationRoleName): string {
+  return `opis-workflow-brief-implementation#${role}`;
+}
+
+const findingsFrom = (findings: readonly WorkflowFinding[], from: string) =>
+  renderPathValue(findings.filter((f) => f.from === from).map((f) => f.text));
+
+/** The value of one path of a node's prompt for this thread; `undefined` — the path stays as it is. */
+function pathValue(path: string, m: WorkflowRoleMessageContext): string | undefined {
+  const step = m.step;
+  const parts = step?.parts ?? [];
+  const part = m.partId !== undefined ? parts.find((p) => p.id === m.partId) : undefined;
+  switch (path) {
+    case 'run.id':
+      return m.file.id;
+    case 'input.brief':
+      return m.file.input.path;
+    case 'unit.title':
+      return step ? step.title?.trim() || step.id : undefined;
+    case 'unit.goal':
+      return step ? renderPathValue(step.fields.goal) : undefined;
+    case 'unit.read':
+      return step ? renderPathValue(step.fields.read) : undefined;
+    case 'portion.id':
+      return m.partId;
+    case 'portion.scope':
+      return part ? renderPathValue(part.fields.scope) : undefined;
+    case '$isLast':
+      if (!step) return undefined;
+      return String(parts.length === 0 || m.partId === undefined || parts[parts.length - 1]?.id === m.partId);
+    case '$path':
+      return step?.id;
+    case 'loop.round':
+      return step ? String(loopRoundOf(step)) : undefined;
+    case 'previous.nodes.checks.findings':
+      return step ? findingsFrom(step.findings, 'check') : undefined;
+    case 'previous.nodes.verifier.findings':
+      return step ? findingsFrom(step.findings, 'verifier') : undefined;
+    case 'previous.nodes.reviewer.findings':
+      return step ? findingsFrom(step.findings, 'reviewer') : undefined;
+    default:
+      return undefined;
+  }
+}
+
+/** Fills the paths of a prompt for one thread; `all.nodes.*` and unknown paths stay for the engine. */
+export function renderNodePrompt(template: string, m: WorkflowRoleMessageContext): string {
+  return template.replace(/\{\{\s*([^{}#/\s][^{}\s]*)\s*\}\}/g, (whole, path: string) => pathValue(path, m) ?? whole);
+}
+
+/** The first message of a role's thread: its node's prompt, filled for the thread. */
+export function renderRoleInstructions(role: BriefImplementationRoleName, m: WorkflowRoleMessageContext): string {
+  return renderNodePrompt(nodePrompt(nodeOfRole(role, m.step)), m);
 }

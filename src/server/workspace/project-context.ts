@@ -2040,11 +2040,11 @@ async function buildInner(
    * 2.1.115 (M65 `kr027fcn`, `5zaq4wxl`): the workflow `brief-implementation`
    * reaches what lies outside the engine through this port, registered by the
    * project directory, where the engine's start context finds it. 2.1.121: the
-   * brief from this project's briefs, the plan validator's reads from the
-   * declared specification projects (M64) at the releases the plan names.
+   * brief from this project's briefs. 2.1.122 (M65 `u8q0d4zj`): the module's
+   * plan validator is gone, so the port reads no specification project.
    */
-  if (mounted('M65') && specProjectReads) {
-    registerBriefImplementationSpec(cwd, briefImplementationSpec({ briefs: briefService, specProjects: specProjectReads }));
+  if (mounted('M65')) {
+    registerBriefImplementationSpec(cwd, briefImplementationSpec({ briefs: briefService }));
   }
   /**
    * M66 (`8icfbtzp`): the `workflow-tools` factory — one fresh server per query,

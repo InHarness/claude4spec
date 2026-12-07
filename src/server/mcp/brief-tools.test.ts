@@ -1579,7 +1579,7 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         mcp: {
           kind: 'na',
           reason:
-            'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia rola przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
+            'projekt z briefami nie ma powierzchni zewnętrznej MCP: ta wymaga stron, których projekt codebase nie ma; znacznik ustawia węzeł przebiegu, implementer przez `c4s mark-brief-implemented` albo użytkownik w UI',
         },
         rest: D,
       },

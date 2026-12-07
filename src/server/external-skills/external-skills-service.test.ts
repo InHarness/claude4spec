@@ -731,7 +731,7 @@ describe('M22 set of four renderers (2.1.99)', () => {
 
   it('[ac:ac-skille-sa-orthogonalne-c4s-brief-impl] the skills are orthogonal — workflow-implementer implements a brief in waves, spec-reader reads the specification with the release delta and reports deviations, reader and refactor implement no brief — and any subset of the set renders on its own', () => {
     const workflow = renderWorkflowImplementerSkill(leakCtxFor('c4s-workflow-implementer'));
-    // workflow-implementer: the same brief as c4s-brief-implementer, in waves with roles
+    // workflow-implementer: the same brief as c4s-brief-implementer, in waves with the work divided among agents (2.1.122)
     expect(workflow).toContain('## Workflow\n');
     expect(workflow).toContain('### 3. Plan the waves');
     expect(workflow).toContain('### 4. Implement wave by wave');
