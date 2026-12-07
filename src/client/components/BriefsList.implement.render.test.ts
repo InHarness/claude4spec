@@ -31,6 +31,7 @@ import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } fro
 import type { RunnerHostResponse, RunnerHostStatus } from '../../shared/runner-hosts.js';
 import type { WorkflowInputRunRow, WorkflowRunListRow, WorkflowRunsListResponse } from '../../shared/workflow-runs.js';
 import { useChatStore } from '../state/chat.js';
+import { workspaceNavigation, workspaceRunsHref } from '../lib/workspace-shadows.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -391,7 +392,34 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     expect(router.state.location.pathname).toBe('/briefs');
     expect(workflowRunsReads).toBeGreaterThan(readsBefore);
     expect(useChatStore.getState().chatThreadId).toBeNull();
-    expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: 'Run 01jrun0000000000000000000a ordered on name-a.' })]);
+    expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: 'Remote run started on name-a' })]);
+  });
+
+  it('[ac:ac-toast-po-zleceniu-remote-runu-z-okna] the toast of a Run ordered in the window leads with `View` to the Run\'s row on the workspace runs list', async () => {
+    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
+    runnerHosts = [runnerHost('a', 'connected')];
+    modalAnswer = { place: 'run', run: { runId: '01jrun0000000000000000000a', host: { id: 'a', name: 'name-a' } } };
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(toasts.map((t) => t.action?.label)).toEqual(['View']);
+    toasts[0]!.action!.onClick();
+    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrun0000000000000000000a'));
+  });
+
+  it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s row', async () => {
+    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
+    runnerHosts = [runnerHost('a', 'connected')];
+    modalAnswer = {
+      place: 'run',
+      run: { runId: '01jrun0000000000000000000a', host: { id: 'a', name: 'name-a' }, unconfirmed: true },
+    };
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(toasts.map((t) => [t.message, t.action?.label])).toEqual([
+      ['Remote run sent to name-a, but the host did not confirm it', 'View'],
+    ]);
+    toasts[0]!.action!.onClick();
+    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrun0000000000000000000a'));
   });
 
   it('[ac:ac-badge-briefu-pokazuje-stan-przebiegu] the Run badge shows the state of the brief\'s newest Run, from the workflow runs list\'s `runs`', async () => {

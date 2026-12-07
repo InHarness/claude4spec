@@ -49,6 +49,7 @@ import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, workflowRunsApi 
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { runsApi } from '../../lib/runs-api.js';
 import { openModal, toast } from '../../ui/events.js';
+import { workspaceNavigation, workspaceRunsHref } from '../../lib/workspace-shadows.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { useOpenThreadInAgentPanel } from '../workflow-runs/WorkflowThreadPanel.js';
 import { workflowStartRefusalMessage } from '../workflow-runs/WorkflowRunPage.js';
@@ -195,11 +196,14 @@ export function BriefImplementAction({
       }
       // The window ordered the Run; the list's `runs` carry its state.
       invalidate();
+      // M66 `k4f5501k`: both toasts lead to the Run's row on the workspace runs list.
       const on = result.run.host.name ?? result.run.host.id;
+      const runId = result.run.runId;
       toast.success(
         result.run.unconfirmed
-          ? `Run ${result.run.runId} ordered on ${on} — the host has not confirmed it yet.`
-          : `Run ${result.run.runId} ordered on ${on}.`,
+          ? `Remote run sent to ${on}, but the host did not confirm it`
+          : `Remote run started on ${on}`,
+        { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunsHref(runId)) },
       );
     } finally {
       setStarting(false);
