@@ -229,7 +229,7 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(v.ok).toBe(true);
   });
 
-  it('[ac:ac-planer-przebiegu-brief-implementation] [section:zz8f1kjj] the planner\'s prompt carries the conditions of the plan, the 64 KB reading per portion among them', () => {
+  it('[ac:ac-planer-przebiegu-brief-implementation] [section:zz8f1kjj] [section:y25ecgwj] the planner\'s prompt carries the conditions of the plan, the 64 KB reading per portion among them', () => {
     const prompt = role('planner').instructions;
     const text = prompt.kind === 'template' ? prompt.template : '';
     expect(text).toMatch(/unikalne/);
@@ -238,13 +238,51 @@ describe('the workflow brief-implementation (M65 kr027fcn)', () => {
     expect(text).toMatch(/upgrade payloadu/);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-3] a unit with no portion is refused by the planner node\'s result schema', async () => {
+  // 2.1.122 (M65 `y25ecgwj`): the checks of the plan are the planner's duties, stated in its prompt;
+  // the engine runs no plan validator of the module (`plan-validator.ts` is gone).
+  const plannerText = (): string => {
+    const prompt = role('planner').instructions;
+    return prompt.kind === 'template' ? prompt.template : '';
+  };
+
+  it('[ac:ac-przebieg-brief-implementation-briefu-2] the planner reads the brief with get_run_input and asks about an empty brief before it hands a plan', () => {
+    expect(plannerText()).toContain('Brief daje `get_run_input`');
+    expect(plannerText()).toMatch(/Pusty brief zgłaszasz pytaniem/);
+  });
+
+  it('[ac:ac-planer-przebiegu-brief-implementation-2] [ac:ac-walidator-planu-brief-implementation-10] the planner names only releases of the spec scope and asks about a missing release', () => {
+    expect(plannerText()).toContain('wydania specyfikacji `get_spec_project_scope`; specyfikację czytasz tylko w wydaniach');
+    expect(plannerText()).toMatch(/brak wydania albo niegotową specyfikację pytaniem/);
+  });
+
+  it('[ac:ac-planer-przebiegu-brief-implementation-3] the planner told to end hands empty waves', () => {
+    expect(plannerText()).toContain('Gdy człowiek każe zakończyć, oddaj puste `waves`');
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation] the planner checks that wave, unit and portion ids are unique', () => {
+    expect(plannerText()).toMatch(/Sprawdź sam, bo silnik tego nie robi: identyfikatory są unikalne/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-2] [ac:ac-walidator-planu-brief-implementation-3] the planner points dependsOn only backward in wave order, so there is no cycle', () => {
+    expect(plannerText()).toMatch(/`dependsOn` wskazuje tylko unity wcześniejsze w kolejności fal, więc nie tworzy cyklu/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-4] [ac:ac-walidator-planu-brief-implementation-7] the planner checks every read exists in its release and counts a rejected entity as missing', () => {
+    expect(plannerText()).toMatch(/wszystko z `read` istnieje w swoim wydaniu, a encja odmówiona przez upgrade payloadu liczy się jak brak/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-6] the planner keeps the reading per portion at 64 KB of section content', () => {
+    expect(plannerText()).toMatch(/najwyżej 64 KB treści sekcji na porcję/);
+  });
+
+  it('[ac:ac-walidator-planu-brief-implementation-5] a unit with no portion is refused by the planner node\'s result schema', async () => {
+    expect(plannerText()).toMatch(/unit ma porcję/);
     const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), plan({ portions: [] }), ctx);
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.problems.some((x) => x.path === 'result.waves[0].units[0].portions')).toBe(true);
   });
 
-  it('[ac:ac-walidator-planu-brief-implementation-6] a planner result outside its node\'s result schema is refused', async () => {
+  it('[section:zz8f1kjj] a planner result outside its node\'s result schema is refused', async () => {
     const v = await validateWorkflowResult(BRIEF_IMPLEMENTATION_WORKFLOW, role('planner'), { steps: [] }, ctx);
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.problems.map((x) => x.path)).toContain('result.waves');
