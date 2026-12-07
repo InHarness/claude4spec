@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOG } from './catalog.js';
+import { registerCoreOperations } from './core-operations.js';
 import { resolveHostToolRecord } from './host-tool-record.js';
 import { effectiveToolClass, gateServer, toolAdmittedByProfile } from './profile-gate.js';
 import { buildTransagentToolsServer, type TransagentDispatcher } from '../mcp/transagent-tools.js';
@@ -115,5 +116,37 @@ describe('M44 — the profile gate classifies host tools by the shared record (2
     expect(op?.renderings?.mcp ?? []).not.toContain('transagent-tools.runTransagent');
     expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'mcp' })).toBeUndefined();
     expect(effectiveToolClass('runTransagent', { server: 'transagent-tools', channel: 'internal' })).toBe('turn');
+  });
+});
+
+/*
+ * 2.1.122 (spec-operation `get-brief`, `mark-brief-implemented`; M65 `g6kq8zug`)
+ * — the input brief of a run is read by the engine's `get_run_input`, so
+ * `get_brief` is rendered only by `brief-tools · get_brief`; the flag is set in
+ * a run by the context agent of the `finalize` node through
+ * `implementation-tools · mark_brief_implemented`, whose server owns no record.
+ */
+describe('2.1.122 — get_brief and mark_brief_implemented after the finalize node', () => {
+  registerCoreOperations();
+
+  it('[entity:get-brief] get_brief is rendered only by brief-tools · get_brief; implementation-tools carries no record for a tool of that name', () => {
+    const op = CATALOG.require('get_brief');
+    expect(op.renderings).toEqual({ internal: ['brief-tools.get_brief'] });
+    for (const channel of ['internal', 'mcp'] as const) {
+      for (const rendering of op.renderings?.[channel] ?? []) expect(rendering.startsWith('implementation-tools.')).toBe(false);
+    }
+    expect(resolveHostToolRecord('get_brief', { server: 'brief-tools' })?.name).toBe('get_brief');
+    expect(resolveHostToolRecord('get_brief', { server: 'implementation-tools' })).toBeUndefined();
+  });
+
+  it('[entity:mark-brief-implemented] mark_brief_implemented keeps its codes and its implementation-tools rendering; the record names the run node, the terminal implementer and the UI as its callers', () => {
+    const op = CATALOG.require('mark_brief_implemented');
+    expect(op.errorCodes).toEqual(['BRIEF_NOT_FOUND', 'IMMUTABLE_FIELD', 'BRIEF_INVALID_FRONTMATTER']);
+    expect(op.renderings).toEqual({ internal: ['implementation-tools.mark_brief_implemented'] });
+    expect(op.channels.mcp.kind).toBe('na');
+    expect((op.channels.mcp as { reason: string }).reason).toContain('znacznik ustawia węzeł przebiegu');
+    // The server of the run's nodes owns no catalog record: which node calls the
+    // tool (`finalize`) is said by the description's prompts, not by the gate.
+    expect(resolveHostToolRecord('mark_brief_implemented', { server: 'implementation-tools' })).toBeUndefined();
   });
 });

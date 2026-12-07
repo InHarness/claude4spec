@@ -60,10 +60,11 @@ export interface HostToolLocation {
  * yet it stays outside the gate's classification here: 2.1.122 (M65
  * `1zgve19j`) the server mounts its whole set in every `brief_implementation`
  * thread, and which node sets the flag is said by the description's prompts
- * (a soft gate). The reading nodes (planner, verifier, reviewer) run in
- * `code_reader`, which has no such server; builder and auditor run in
- * `brief_implementation` — the auditor until the node graph of the description
- * (u4 of the brief 2.1.121 → 2.1.122) moves the flag to a `finalize` node. The same
+ * (a soft gate). The reading nodes (planner, verifier, reviewer, auditor) run in
+ * `code_reader`, which has no such server; builder, fixer and `finalize` run in
+ * `brief_implementation`, and the context agent of the `finalize` node — after
+ * the auditor's verdict `complete` — is the one that sets the flag (M21
+ * `mb8v7ra9`, `ac-uzytkownik-moze-przestawic-implemente`). The same
  * holds for `implementation-tools.create_patch` (M23 `m23mcp01`), the declared
  * internal rendering of `create_patch`: the builder files it (M65).
  */

@@ -2289,8 +2289,13 @@ export function registerCoreOperations(): void {
    * `mb8v7ra9`, M65 `q1eqh2kp`): after the last unit the brief implementation
    * loop of a Codebase project calls this operation in the brief's project (the
    * spec project's own `BriefService.updateFrontmatter`, `specProjectWrite`);
-   * an external harness still may, through `c4s mark-brief-implemented`. The
-   * record's channels
+   * an external harness still may, through `c4s mark-brief-implemented`.
+   * 2.1.122 (M21 `mb8v7ra9`, `47opytlw`): in a `brief-implementation` run the
+   * flag is set by the context agent of the `finalize` node after the auditor's
+   * verdict `complete`, and the brief file enters the run commit behind that
+   * node; a brief left empty by an interrupted generation is an ordinary brief,
+   * and `Implement` on it ends in a question of the run's planner, not in a
+   * refusal of M21. The record's channels
    * are structured: `internalTools` and `mcpTools` are empty (no `renderings`
    * here), `cliCommands` is `mark-brief-implemented` (`cli: direct`, the
    * `c4s mark-brief-implemented` contribution) and `restEndpoints` is
@@ -2319,8 +2324,11 @@ export function registerCoreOperations(): void {
     contentInput: 'n/a',
     idempotent: true,
     // 2.1.121 (spec-operation `mark-brief-implemented`): `internal` is `direct`,
-    // rendered by `implementation-tools-mark-brief-implemented`. 2.1.122: the node
-    // `finalize` of the run sets the flag after the verdict `complete` (no longer the auditor).
+    // rendered by `implementation-tools-mark-brief-implemented`. 2.1.122 (M21
+    // `mb8v7ra9`, M65 `g6kq8zug`): the caller in a run is the context agent of the
+    // node `finalize`, after the auditor's verdict `complete` (no longer the
+    // auditor); outside a run, a human (Settings popover / any editor) or
+    // `c4s mark-brief-implemented`. The codes stay as they were.
     channels: {
       internal: direct(),
       cli: direct(),
