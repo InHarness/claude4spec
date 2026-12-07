@@ -361,9 +361,9 @@ const fail = (code: RunReadErrorCode, message: string, hint?: string): never => 
   throw new RunReadError(code, message, hint);
 };
 
-type RecordTrigger = 'run_not_found' | 'not_found' | 'no-row';
+export type RecordTrigger = 'run_not_found' | 'not_found' | 'no-row';
 
-interface RunRecord {
+export interface RunRecord {
   hostId: string;
   outcome: string;
   reason?: string;
@@ -403,7 +403,7 @@ function knownReason(v: unknown): string | undefined {
   return typeof v === 'string' && KNOWN_RUN_REASONS.has(v) ? v : undefined;
 }
 
-function viewOf(runId: string, source: RunView['source'], fields: Record<string, unknown>, state: string): RunView {
+export function viewOf(runId: string, source: RunView['source'], fields: Record<string, unknown>, state: string): RunView {
   const view: RunView = { runId, source, state };
   if (!KNOWN_RUN_STATES.has(state)) view.stateUnknown = true;
   if (typeof fields.outcome === 'string') view.outcome = fields.outcome;
@@ -475,7 +475,7 @@ function registeredHost(deps: RunReadDeps, runId: string): string | null {
   return deps.registry().hostOf(runId);
 }
 
-interface FoundRecord {
+export interface FoundRecord {
   record: RunRecord;
   /** Read from the result ref, or — the shadow accepted — from HEAD. */
   from: 'ref' | 'head';
@@ -487,20 +487,28 @@ function recordAddressable(deps: RunReadDeps, runId: string): boolean {
 }
 
 /** The absolute path of `<home>/runs/<runId>/run.json` in the repository at `rootPath`; `null` when it has none. */
-async function recordFilePath(deps: RunReadDeps, rootPath: string | null | undefined, runId: string): Promise<string | null> {
+export async function recordFilePath(deps: RunReadDeps, rootPath: string | null | undefined, runId: string): Promise<string | null> {
   const home = deps.workspace().home;
   if (!rootPath || home === undefined || !recordAddressable(deps, runId)) return null;
   const homeRel = await deps.git.workspaceHomePath(home);
   return homeRel === null ? null : runRecordPath(path.join(rootPath, homeRel), runId);
 }
 
+/**
+ * The repository already probed (and fetched) by the caller: 2.1.124 (`list-runs`) runs ONE
+ * `probeRepo()` / `fetch()` per call for all its rows, so the record path reuses it.
+ */
+export interface FetchedRepo {
+  repo: GitRepoRoot | null;
+}
+
 /** `g9939pj0` steps 1–2: `fetch()`, then the record from the result ref, else from HEAD. */
-async function readRecord(deps: RunReadDeps, runId: string): Promise<FoundRecord | null> {
-  const repo = await deps.git.probeRepo();
+async function readRecord(deps: RunReadDeps, runId: string, fetched?: FetchedRepo): Promise<FoundRecord | null> {
+  const repo = fetched ? fetched.repo : await deps.git.probeRepo();
   if (!repo) return fail('GIT_UNAVAILABLE', 'git is disabled or the project is not in a repository — the Run record cannot be read');
   if (!recordAddressable(deps, runId)) return null;
   // ASSUMPTION:dev-0007 — a fetch that fails (no upstream, busy, network) does not refuse: the record is read from the local refs.
-  await deps.git.fetch();
+  if (!fetched) await deps.git.fetch();
   const recordAbs = await recordFilePath(deps, repo.rootPath, runId);
   if (recordAbs === null) return null;
   const fromRef = await readFinishedRecordAt(deps, `refs/runs/${runId}/work`, recordAbs, repo);
@@ -509,9 +517,12 @@ async function readRecord(deps: RunReadDeps, runId: string): Promise<FoundRecord
   return fromHead ? { record: fromHead, from: 'head' } : null;
 }
 
-/** `g9939pj0` steps 2–3: answer from the record and restore the row, or refuse. */
-async function recordPath(deps: RunReadDeps, runId: string, trigger: RecordTrigger): Promise<FoundRecord> {
-  const found = await readRecord(deps, runId);
+/**
+ * `g9939pj0` steps 2–3: answer from the record and restore the row, or refuse.
+ * With `fetched` the repository is not probed and `fetch()` does not run again.
+ */
+export async function recordPath(deps: RunReadDeps, runId: string, trigger: RecordTrigger, fetched?: FetchedRepo): Promise<FoundRecord> {
+  const found = await readRecord(deps, runId, fetched);
   if (!found) {
     if (trigger === 'run_not_found') return fail('RUN_UNTRACEABLE', RUN_UNTRACEABLE_MESSAGE);
     if (trigger === 'not_found') return fail('RUN_HOST_WITHOUT_RUNS', RUN_HOST_WITHOUT_RUNS_MESSAGE);
@@ -542,7 +553,7 @@ function parentOf(fields: { parentRunId?: unknown }): string | null {
 }
 
 /** 2.1.68: `resultSha` and `parentRunId` as the source gives them — never rewritten, absent when not given. */
-function lineageOf(fields: Record<string, unknown>): RunLineage {
+export function lineageOf(fields: Record<string, unknown>): RunLineage {
   const lineage: RunLineage = {};
   if (typeof fields.resultSha === 'string' && fields.resultSha !== '') lineage.resultSha = fields.resultSha;
   const parent = parentOf(fields);
@@ -550,12 +561,12 @@ function lineageOf(fields: Record<string, unknown>): RunLineage {
   return lineage;
 }
 
-function recordView(runId: string, record: RunRecord): RunView {
+export function recordView(runId: string, record: RunRecord): RunView {
   // A record exists only for a finished Run whose result reached the remote.
   return viewOf(runId, 'record', record as unknown as Record<string, unknown>, 'finished');
 }
 
-type HostAnswer =
+export type HostAnswer =
   | { kind: 'run'; body: Record<string, unknown> }
   | { kind: 'record'; trigger: RecordTrigger }
   /** A `2xx` answer that is no readable `run`; `message` names the host. */
@@ -570,7 +581,7 @@ export const RUN_HOST_PROTOCOL_MISMATCH_MESSAGE = (hostName: string): string =>
  * 2.1.116 (`g9939pj0`): with `refuseProtocolMismatch` (`cancel_run`) a host of status
  * `protocol-mismatch` is not asked — the call refuses `RUN_HOST_PROTOCOL_MISMATCH`.
  */
-async function askHost(
+export async function askHost(
   deps: RunReadDeps,
   runId: string,
   call: RunnerRunCall,
@@ -607,6 +618,20 @@ async function askHost(
 
 /** `zozdbd1a`: where the shadow `<runId>/work` stands, after `fetch()`. `tip` is `resultSha` or the result ref. */
 async function readShadow(deps: RunReadDeps, runId: string, tip: string, recordAbs: string | null): Promise<RunShadowView> {
+  return readShadowFrom(deps, runId, tip, recordAbs, () => deps.git.listShadows());
+}
+
+/**
+ * {@link readShadow} over a given shadow list: 2.1.124 (`list-runs`) reads the repository's ONE
+ * shadow list once per call and shares it between all its rows.
+ */
+export async function readShadowFrom(
+  deps: RunReadDeps,
+  runId: string,
+  tip: string,
+  recordAbs: string | null,
+  listShadows: () => Promise<GitShadow[] | null>,
+): Promise<RunShadowView> {
   const id = `${runId}/work`;
   if (await deps.git.isAncestorOfHead(tip)) return { id, visible: false, accepted: true };
   // The result ref exists iff its tip is the Run record: no record at the tip → the ref did not reach this repository.
@@ -614,7 +639,7 @@ async function readShadow(deps: RunReadDeps, runId: string, tip: string, recordA
     return { id, visible: false, accepted: false, refMissing: true };
   }
   // 2.1.121 (M28 `dadc3w49`): the repository's ONE shadow list, without going over the projects.
-  const listed = await deps.git.listShadows();
+  const listed = await listShadows();
   if (listed === null) return { id, visible: false, accepted: false };
   const entry = listed.find((s) => s.id === id);
   if (entry) {

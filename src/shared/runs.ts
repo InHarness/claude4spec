@@ -114,3 +114,69 @@ export interface RunCancelResponse {
   /** The outcome's reason, when the runner or the record gives one. */
   reason?: string;
 }
+
+/** 2.1.124 (dto `remote-run-row`): the status of the shadow `<runId>/work`, collapsed from the flags of `get_run`'s shadow. */
+export type RemoteRunShadowStatus = 'visible' | 'filtered' | 'accepted' | 'superseded' | 'missing';
+
+/** 2.1.124 (dto `remote-run-row`, field `handoff`): the report of the workflow run, as `get_run` gives it. */
+export interface RemoteRunHandoff {
+  summary: string;
+  decisions: string[];
+  conflicts: string[];
+  commits: string[];
+  /** The state of the workflow run at the loop's exit (M66 `6eai970x`). */
+  runState?: string;
+  /** For a `failed` report: its code. */
+  code?: string;
+  /** For a `failed` report: its message. */
+  message?: string;
+}
+
+/**
+ * 2.1.124 (M55, dto `remote-run-row`, spec-operation `list-runs`) — one row of
+ * the workspace's Remote Run list: a row of the Remote Run registry joined
+ * with the state read from the host or from the Run record in git and with the
+ * shadow's status. The state, outcome, reason, `stopSignal`, handoff and time
+ * fields carry the names and values of the `get_run` answer, verbatim. With
+ * `readError` the row has no state fields.
+ */
+export interface RemoteRunRow {
+  /** The Remote Run's runId, a ULID minted by the master. */
+  runId: string;
+  /** When the Remote Run was ordered, from the registry row. */
+  createdAt: string;
+  /** The Remote Run's project, from the registry row. */
+  projectId?: string;
+  /** The workflow's name, from the registry row; absent for a row restored from a record without `task`. */
+  workflow?: string;
+  /** The input artifact, from the registry row. */
+  artifact?: { kind: string; projectId: string; path: string };
+  /** The parent's runId of a continuation. */
+  parentRunId?: string;
+  /** The Remote Run's host; `label` and `hostName` come from the host record matched by `binding.hostId`. */
+  host: { hostId: string; label?: string; hostName?: string };
+  /** The Remote Run's state, verbatim. */
+  state?: string;
+  /** The outcome of a finished Remote Run. */
+  outcome?: string;
+  /** The outcome's reason, verbatim. */
+  reason?: string;
+  /** The master's hint to the reason (M55 `361n2mqb`). */
+  reasonHint?: string;
+  /** What stopped the run; absent when no signal went. */
+  stopSignal?: 'deadline' | 'cancel';
+  /** The workflow run's report, with `runState`, as in `get_run`. */
+  handoff?: RemoteRunHandoff;
+  /** The sha of the shadow's tip. */
+  resultSha?: string;
+  /** When the run started, from the state `preparing`. */
+  startedAt?: string;
+  /** When the run finished. */
+  finishedAt?: string;
+  /** The Remote Run's deadline, from the state `preparing`. */
+  deadline?: string;
+  /** The status of the shadow `<runId>/work`; absent without `resultSha` and without a detected repository. */
+  shadow?: { status: RemoteRunShadowStatus; supersededBy?: string[] };
+  /** The refusal of reading this row, with the code and wording of `get_run`. */
+  readError?: { code: string; message: string };
+}
