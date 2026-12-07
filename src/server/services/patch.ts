@@ -2,8 +2,10 @@
  * M23 PatchService — thin wrapper over the `MarkdownFileStore` primitive
  * of the system root `patches` (no `PagesService` facade). Patches are markdown files with mandatory YAML
  * frontmatter (`type: patch`, `release`, `patch_kind`, `created_at`,
- * `created_by`, `applied`). They are filed by an implementation — a role of a
- * run in a code project or an agent outside C4S — against a release of this
+ * `created_by`, `applied`). They are filed by an implementation — a
+ * `brief_implementation` thread in a code project or an agent outside C4S;
+ * `created_by` is the calling channel's identity (that agent, or the context
+ * agent of the workflow run's node — 2.1.122, M23 `m23fmt01`) — against a release of this
  * specification; claude4spec reads them, lets the spec author flip `applied`,
  * and spins up a chat thread to fold the patch's findings back into the spec.
  *

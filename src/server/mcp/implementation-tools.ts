@@ -97,7 +97,8 @@ export const MOVE_CODE_FILE_DESCRIPTION =
 // 2.1.121 (M21 `mb8v7ra9`, mcp-tool `implementation-tools-mark-brief-implemented`).
 export const MARK_BRIEF_IMPLEMENTED_DESCRIPTION =
   'Mark the brief of this codebase as implemented once the whole brief is realised; the flag lands in the run commit that closes your turn. Call it only after you have checked that every change the brief asks for is in place — a brief realised in part stays pending, and your step report says why.';
-// 2.1.121 (M23 `m23mcp01`, mcp-tool `implementation-tools-create-patch`) — the builder's deviation, filed to a declared spec project.
+// 2.1.121 (M23 `m23mcp01`, mcp-tool `implementation-tools-create-patch`) — a deviation, filed to a declared spec project;
+// 2.1.122: from any `brief_implementation` thread (which node files, its prompt says).
 export const CREATE_PATCH_DESCRIPTION =
   'File a deviation you found while implementing against a release of a declared spec project: the code had to differ from what that release specifies, or the release is missing, wrong or unclear about something. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe the deviation in one line, and put the details in the body.';
 // 2.1.122 (M65 `1zgve19j`, mcp-tool `implementation-tools-list-commands`, M68) — the run's command set.

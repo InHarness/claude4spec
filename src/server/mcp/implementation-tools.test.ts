@@ -26,6 +26,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   buildImplementationToolsServer,
+  createPatchCreatedBy,
   IMPLEMENTATION_TOOLS,
   IMPLEMENTATION_TOOLS_SERVER,
   implementationSources,
@@ -676,6 +677,25 @@ describe('implementation-tools — create_patch (2.1.121, M23 `m23mcp01`)', () =
     for (const pin of NODE_PINS) {
       const { client: other } = await connect(w, pin);
       expect((await other.listTools()).tools.map((t) => t.name), pin.role).toContain('create_patch');
+    }
+  });
+
+  it('2.1.122 (M23 `m23mcp01`, `m23fmt01`): any node of a brief_implementation thread files a patch; `createdBy` is the context agent of that node of the run, and the filing carries no other identity', async () => {
+    for (const pin of NODE_PINS) {
+      const filed: Array<Record<string, unknown>> = [];
+      const w = world({
+        createPatch: async (input) => {
+          filed.push(input);
+          return { path: 'p.md' };
+        },
+      });
+      const { client } = await connect(w, pin);
+      const r = await call(client, 'create_patch', { specProject: 'app-spec', release: '2.1.122', desc: 'x', patchKind: 'missing', body: 'b' });
+      expect(r.isError, pin.role).toBe(false);
+      expect(filed, pin.role).toEqual([
+        { specProject: 'app-spec', release: '2.1.122', desc: 'x', patchKind: 'missing', body: 'b', createdBy: createPatchCreatedBy(pin.role) },
+      ]);
+      expect(createPatchCreatedBy(pin.role)).toBe(`brief-implementation-${pin.role}`);
     }
   });
 
