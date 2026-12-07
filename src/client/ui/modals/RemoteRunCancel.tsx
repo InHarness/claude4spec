@@ -16,18 +16,17 @@ export const REMOTE_RUN_STOP_REQUESTED = 'Stop requested — the run will finish
 /** The toast after a cancel that ended the Remote Run at once. */
 export const REMOTE_RUN_CANCELLED = 'Run cancelled';
 
-/** The body of the window for a Remote Run that has not started its work (`queued`, `preparing`). */
-export const REMOTE_RUN_CANCEL_PENDING_BODY =
-  'The run has not started its work yet. Cancelling it ends it at once; nothing is lost.';
+/** The body of the window for a Remote Run that has not started its work (`queued`, `preparing`) — verbatim from the brief. */
+export const REMOTE_RUN_CANCEL_PENDING_BODY = 'The run will be cancelled immediately.';
 /**
- * The body of the window for a Remote Run in `running`: the first cancel asks
- * the run to stop within its grace period; cancelling it again stops it hard
- * and abandons the work in progress.
+ * The body of the window for a Remote Run in `running`, verbatim from the
+ * brief: the first sentence is the body, the second the marked warning
+ * (`data-remote-run-cancel-warning`) that cancelling again discards the work
+ * in progress.
  */
 export const REMOTE_RUN_CANCEL_RUNNING_BODY =
-  'The run is asked to stop and finishes within its grace period, keeping the work it has already committed.';
-export const REMOTE_RUN_CANCEL_RUNNING_WARNING =
-  'Cancelling it again before it finishes stops it hard and abandons the work in progress.';
+  'The run will stop within its grace period and keep the work of closed steps.';
+export const REMOTE_RUN_CANCEL_RUNNING_WARNING = 'Cancelling it again before it stops discards the work in progress.';
 
 function refusalMessage(error: unknown): string {
   if (error instanceof Error) return error.message;

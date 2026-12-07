@@ -2,7 +2,7 @@
 /**
  * 2.1.124 (M55, ui-view `workspace-runs`) — the `remote-run-cancel` window: a
  * body for `queued` / `preparing` and one for `running` (which warns that
- * cancelling again abandons the work in progress); „Cancel run” sends
+ * cancelling again discards the work in progress); „Cancel run” sends
  * `POST /api/workspace/runs/:runId/cancel`, invalidates `['remote-runs']` and
  * `['workflow-runs']` and toasts; a refusal toasts the route's message.
  */
@@ -13,6 +13,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   REMOTE_RUN_CANCEL_CONFIRM,
   REMOTE_RUN_CANCEL_PENDING_BODY,
+  REMOTE_RUN_CANCEL_RUNNING_BODY,
   REMOTE_RUN_CANCEL_RUNNING_WARNING,
   REMOTE_RUN_CANCELLED,
   REMOTE_RUN_STOP_REQUESTED,
@@ -97,10 +98,21 @@ describe('remote-run-cancel window (2.1.124)', () => {
     }
   });
 
-  it('[ac:ac-okno-anulowania-remote-runu-w-running] `running`: the window warns that cancelling again abandons the work in progress', async () => {
+  it('[entity:workspace-runs] the bodies are the brief\'s texts verbatim', () => {
+    expect(REMOTE_RUN_CANCEL_PENDING_BODY).toBe('The run will be cancelled immediately.');
+    expect(`${REMOTE_RUN_CANCEL_RUNNING_BODY} ${REMOTE_RUN_CANCEL_RUNNING_WARNING}`).toBe(
+      'The run will stop within its grace period and keep the work of closed steps. Cancelling it again before it stops discards the work in progress.',
+    );
+  });
+
+  it('[ac:ac-okno-anulowania-remote-runu-w-running] `running`: the window warns that cancelling again discards the work in progress', async () => {
     await render('running');
-    expect(q('[data-remote-run-cancel-body="running"]')).not.toBeNull();
-    expect(q('[data-remote-run-cancel-warning]')!.textContent).toBe(REMOTE_RUN_CANCEL_RUNNING_WARNING);
+    const body = q('[data-remote-run-cancel-body="running"]')!;
+    expect(body).not.toBeNull();
+    expect(body.textContent).toContain('The run will stop within its grace period and keep the work of closed steps.');
+    expect(q('[data-remote-run-cancel-warning]')!.textContent).toBe(
+      'Cancelling it again before it stops discards the work in progress.',
+    );
     expect(q('[data-remote-run-cancel-body="pending"]')).toBeNull();
   });
 
