@@ -13,6 +13,7 @@ export const CODE_MIGRATIONS: Readonly<Record<string, (db: Database.Database) =>
   '062_remote_session_encrypt_access_token': encryptRemoteSessionTokens,
   '064_chat_thread_context_type_no_default': dropChatThreadContextTypeDefault,
   '067_chat_thread_kind': makeChatThreadContextTypeNullable,
+  '069_chat_thread_kind_repair': repairChatThreadKind,
 };
 
 /**
@@ -94,6 +95,29 @@ function makeChatThreadContextTypeNullable(db: Database.Database): void {
   const createNew = nullable.replace(/^CREATE TABLE\s+("?)chat_thread\1/i, 'CREATE TABLE chat_thread_new');
   if (createNew === nullable) throw new Error('[067] unexpected chat_thread definition');
   rebuildChatThread(db, createNew);
+}
+
+/**
+ * M05 (`2wvhusb1`) + M66 (`666gobpq`) — restore 067's columns where the plan
+ * cutover's rebuild dropped them (a database created fresh after 067: the
+ * baseline had them, `backfillPlansToFilesystem` rebuilt `chat_thread` from a
+ * column list without them, and the ledger still says 067). A no-op on a
+ * database that has `thread_kind`. Otherwise: the two columns as 067 adds them,
+ * the unique run-path index, and `context_type` made nullable by 067's own
+ * FK-safe rebuild. Existing rows read `thread_kind = 'agent'`.
+ */
+function repairChatThreadKind(db: Database.Database): void {
+  const names = new Set(
+    (db.prepare('PRAGMA table_info(chat_thread)').all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  if (names.size === 0) throw new Error('[069] chat_thread does not exist');
+  if (names.has('thread_kind')) return;
+  db.exec(`ALTER TABLE chat_thread ADD COLUMN thread_kind TEXT NOT NULL DEFAULT 'agent'`);
+  if (!names.has('workflow_run_pin')) db.exec('ALTER TABLE chat_thread ADD COLUMN workflow_run_pin TEXT');
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_thread_workflow_run_path ON chat_thread(json_extract(workflow_run_pin, '$.runPath'))`,
+  );
+  makeChatThreadContextTypeNullable(db);
 }
 
 /**

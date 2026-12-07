@@ -165,6 +165,13 @@ export async function backfillPlansToFilesystem(params: {
       // database runs this rebuild right after the baseline, so a column left out
       // here would be gone from every new project. 2.1.115 (068): 065's
       // `implementation_pin` is dropped, so it is no longer carried.
+      // M05/M66 (067, `2wvhusb1`): `thread_kind` and `workflow_run_pin` are
+      // carried over, `context_type` is nullable (NULL ⇔ workflow thread) and
+      // the unique run-path index is recreated. Leaving them out broke every
+      // project created after 067 (`no such column: t.thread_kind`); migration
+      // 069 repairs the slots already hit. The SQL chain has always run before
+      // this cutover, so every column selected below exists.
+      // plan-migration.test.ts pins this table to the baseline's definition.
       db.exec(`
         CREATE TABLE chat_thread_new (
           id                               TEXT PRIMARY KEY NOT NULL,
@@ -177,7 +184,7 @@ export async function backfillPlansToFilesystem(params: {
           initial_system_prompt            TEXT,
           last_usage_json                  TEXT,
           last_context_size                INTEGER,
-          context_type                     TEXT NOT NULL,
+          context_type                     TEXT,
           brief_path                       TEXT,
           patch_path                       TEXT,
           plan_path                        TEXT,
@@ -185,7 +192,9 @@ export async function backfillPlansToFilesystem(params: {
           parent_thread_id                 TEXT REFERENCES chat_thread(id) ON DELETE CASCADE,
           spawned_by_tool_use_id           TEXT,
           consultation                     INTEGER NOT NULL DEFAULT 0,
-          workflow_step_pin                TEXT
+          workflow_step_pin                TEXT,
+          thread_kind                      TEXT NOT NULL DEFAULT 'agent',
+          workflow_run_pin                 TEXT
         );
 
         INSERT INTO chat_thread_new (
@@ -193,14 +202,14 @@ export async function backfillPlansToFilesystem(params: {
           plan_mode, initial_system_prompt, last_usage_json, last_context_size,
           context_type, brief_path, patch_path, plan_path,
           initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, workflow_step_pin
+          consultation, workflow_step_pin, thread_kind, workflow_run_pin
         )
         SELECT
           id, title, last_session_id, created_at, updated_at, current_todo_items,
           plan_mode, initial_system_prompt, last_usage_json, last_context_size,
           context_type, brief_path, patch_path, plan_path,
           initial_architecture_config_json, parent_thread_id, spawned_by_tool_use_id,
-          consultation, workflow_step_pin
+          consultation, workflow_step_pin, thread_kind, workflow_run_pin
         FROM chat_thread;
 
         DROP TABLE chat_thread;
@@ -210,6 +219,8 @@ export async function backfillPlansToFilesystem(params: {
         CREATE INDEX idx_chat_thread_patch_path ON chat_thread(patch_path) WHERE patch_path IS NOT NULL;
         CREATE INDEX idx_chat_thread_plan_path ON chat_thread(plan_path) WHERE plan_path IS NOT NULL;
         CREATE INDEX idx_chat_thread_parent_thread_id ON chat_thread(parent_thread_id) WHERE parent_thread_id IS NOT NULL;
+        CREATE UNIQUE INDEX idx_chat_thread_workflow_run_path
+          ON chat_thread(json_extract(workflow_run_pin, '$.runPath'));
 
         DROP TABLE IF EXISTS plan_version;
         DROP TABLE IF EXISTS plan;

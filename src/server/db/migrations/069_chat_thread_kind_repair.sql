@@ -1,0 +1,14 @@
+-- M05 (`2wvhusb1`, database-table `chat-thread`) + M66 (`666gobpq`) — repair of
+-- the thread-kind columns on databases that lost them.
+--
+-- Until this version the plan cutover (`workspace/plan-migration.ts`) rebuilt
+-- `chat_thread` from a hard-coded column list without 067's `thread_kind`,
+-- `workflow_run_pin` and nullable `context_type`. Every database created
+-- fresh after 067 (baseline → cutover) therefore lost them while the ledger
+-- recorded 067 as applied: `no such column: t.thread_kind`.
+--
+-- No SQL here: the code step `069_chat_thread_kind_repair` (code-migrations.ts)
+-- checks the table and, only where `thread_kind` is missing, adds the two
+-- columns, the unique run-path index and makes `context_type` nullable through
+-- 067's own FK-safe rebuild. A healthy database is left untouched.
+SELECT 1;

@@ -139,8 +139,8 @@ describe('chat_thread thread kinds (067)', () => {
     expect(column(db, 'context_type')).toMatchObject({ notnull: 1, dflt_value: null });
     expect(column(db, 'thread_kind')).toBeUndefined();
 
-    // 2.1.115: 068 (drop of `implementation_pin`) follows 067 in the same batch.
-    expect(runMigrations(db)).toEqual(['067_chat_thread_kind', '068_chat_thread_drop_implementation_pin']);
+    // 2.1.115: 068 (drop of `implementation_pin`) follows 067 in the same batch; 069 (repair) is a no-op here.
+    expect(runMigrations(db)).toEqual(['067_chat_thread_kind', '068_chat_thread_drop_implementation_pin', '069_chat_thread_kind_repair']);
 
     expect(columns(db).map((c) => c.name)).toEqual([
       ...before.filter((n) => n !== 'implementation_pin'),

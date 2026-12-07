@@ -166,6 +166,7 @@ describe('chat_thread.context_type without default + consultation (2.1.88)', () 
       '066_chat_thread_workflow_step_pin',
       '067_chat_thread_kind',
       '068_chat_thread_drop_implementation_pin',
+      '069_chat_thread_kind_repair',
     ]);
 
     expect(column(db, 'context_type')).toMatchObject({ type: 'TEXT', notnull: 0, dflt_value: null });

@@ -90,7 +90,7 @@ describe('chat_thread without implementation_pin (2.1.115)', () => {
     db.prepare(`INSERT INTO chat_message (thread_id, role, content) VALUES ('t-old', 'user', 'hello')`).run();
     expect(column(db, 'implementation_pin')).toBeDefined();
 
-    expect(runMigrations(db)).toEqual(['068_chat_thread_drop_implementation_pin']);
+    expect(runMigrations(db)).toEqual(['068_chat_thread_drop_implementation_pin', '069_chat_thread_kind_repair']);
 
     expect(column(db, 'implementation_pin')).toBeUndefined();
     expect(db.prepare(`SELECT id, context_type FROM chat_thread ORDER BY id`).all()).toEqual([
