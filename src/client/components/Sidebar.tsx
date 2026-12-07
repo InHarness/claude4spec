@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { stripBase } from '../lib/api-core.js';
 import { ProjectSwitcher } from './ProjectSwitcher.js';
 import { AppBranding } from './shell/AppBranding.js';
+import { RemoteRunsEntry } from './workspace-runs/RemoteRunsEntry.js';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   ChevronDown,
@@ -137,6 +138,8 @@ export function Sidebar({
       >
         <AppBranding />
         <ProjectSwitcher projectName={projectName} cwdPath={cwdPath} loading={headerLoading} />
+        {/* 2.1.124 (M55): „Remote runs” — loads the workspace document at /workspace/runs. */}
+        <RemoteRunsEntry route="project" />
         <button
           onClick={() => navigate({ to: '/settings' })}
           className="rounded p-1"

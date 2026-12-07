@@ -41,6 +41,12 @@ vi.mock('./hooks/useFileWatcher.js', async (importOriginal) => ({
 import { BASE_ROUTE_CHILDREN, rootRoute, routesForDocument } from './router.js';
 import { PROJECT_ID } from './lib/api-core.js';
 import { PROJECT_SCOPE } from './state/persisted.js';
+import { RemoteRunsEntry } from './components/workspace-runs/RemoteRunsEntry.js';
+import { workspaceNavigation } from './lib/workspace-shadows.js';
+
+/** 2.1.124: the read of the runner host records behind the „Remote runs” entry. */
+const RUNNER_HOSTS_URL = '/api/workspace/runner-hosts?limit=200';
+const HOST = { id: 'h-1', name: 'build-box', status: 'connected' };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -226,11 +232,13 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
     // The header entry and the Welcome screen share ONE `GET /api/workspace`;
     // next to it the type list for the Welcome groups (2.1.86) and (2.1.121)
     // the git status of a ready project, read for the repository of the
-    // „Shadows (N)” entry; no `/api/config` nor `/api/_meta/…`.
+    // „Shadows (N)” entry and (2.1.124) the runner host records of the
+    // „Remote runs” entry; no `/api/config` nor `/api/_meta/…`.
     expect([...requests].sort()).toEqual([
       '/api/projects/alpha/git/status',
       '/api/workspace',
       '/api/workspace/project-types',
+      RUNNER_HOSTS_URL,
     ]);
     // No repository detected → no „Shadows (N)” entry.
     expect(host.querySelector('[data-workspace-shadows-entry]')).toBeNull();
@@ -272,6 +280,68 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
   });
 });
 
+describe('the „Remote runs” header entry (M55, ui-view workspace-runs, 2.1.124)', () => {
+  it('[ac:ac-wpis-remote-runs-stoi-w-naglowku-tras] [entity:workspace-runs] on the workspace route the bar carries „Remote runs” next to the shadows entry, before the gear; a click opens /workspace/runs in the same frame', async () => {
+    answers[RUNNER_HOSTS_URL] = { data: [HOST], total: 1 };
+    const router = await openWorkspaceDocument('/welcome');
+    const bar = host.querySelector('[data-testid="workspace-frame-bar"]')!;
+    const entry = bar.querySelector<HTMLAnchorElement>('[data-remote-runs-entry]');
+    expect(entry).not.toBeNull();
+    expect(entry!.textContent).toBe('Remote runs');
+    expect(entry!.getAttribute('href')).toBe('/workspace/runs');
+    const kids = Array.from(bar.children);
+    expect(kids.indexOf(entry!)).toBe(kids.length - 2);
+
+    await act(async () => {
+      entry!.click();
+    });
+    await flush();
+    expect(router.state.location.pathname).toBe('/workspace/runs');
+    expect(host.querySelectorAll('[data-testid="workspace-frame"]')).toHaveLength(1);
+  });
+
+  it('[ac:ac-wpis-remote-runs-jest-niewidoczny-gdy] the workspace route shows no „Remote runs” entry while the workspace has no runner host record', async () => {
+    answers[RUNNER_HOSTS_URL] = { data: [], total: 0 };
+    await openWorkspaceDocument('/welcome');
+    expect(requests).toContain(RUNNER_HOSTS_URL);
+    expect(host.querySelector('[data-remote-runs-entry]')).toBeNull();
+  });
+
+  it('[ac:ac-wpis-remote-runs-stoi-w-naglowku-tras] on the project route the entry loads the workspace document at /workspace/runs (the project document does not mount that route)', async () => {
+    answers[RUNNER_HOSTS_URL] = { data: [HOST], total: 1 };
+    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(RemoteRunsEntry, { route: 'project' })),
+      );
+    });
+    await flush();
+    const entry = host.querySelector<HTMLAnchorElement>('a[data-remote-runs-entry]');
+    expect(entry).not.toBeNull();
+    expect(entry!.textContent).toBe('Remote runs');
+    expect(entry!.getAttribute('href')).toBe('/workspace/runs');
+    await act(async () => {
+      entry!.click();
+    });
+    expect(assign).toHaveBeenCalledWith('/workspace/runs');
+    assign.mockRestore();
+  });
+
+  it('[ac:ac-wpis-remote-runs-jest-niewidoczny-gdy] on the project route the entry is absent without a runner host record', async () => {
+    answers[RUNNER_HOSTS_URL] = { data: [], total: 0 };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(RemoteRunsEntry, { route: 'project' })),
+      );
+    });
+    await flush();
+    expect(requests).toContain(RUNNER_HOSTS_URL);
+    expect(host.querySelector('[data-remote-runs-entry]')).toBeNull();
+  });
+});
+
 describe('the document of a workspace route has no project (M50 k4fhsrkz, l5stlocs, 6z6uzzhv)', () => {
   it('[section:l5stlocs] [section:6z6uzzhv] on a workspace route the missing project global is the ordinary path: the key scope is `default`, the API has no project prefix, the router mounts at the root', async () => {
     expect((window as { __C4S_PROJECT__?: unknown }).__C4S_PROJECT__).toBeUndefined();
@@ -289,6 +359,7 @@ describe('the document of a workspace route has no project (M50 k4fhsrkz, l5stlo
       '/api/projects/alpha/git/status',
       '/api/workspace',
       '/api/workspace/project-types',
+      RUNNER_HOSTS_URL,
     ]);
   });
 });

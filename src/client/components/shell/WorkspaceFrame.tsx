@@ -4,6 +4,7 @@ import { Settings as SettingsIcon } from 'lucide-react';
 import { AppBranding } from './AppBranding.js';
 import { WorkspaceHeaderEntry } from '../workspace/WorkspaceHeaderEntry.js';
 import { WorkspaceShadowsEntry } from '../shadows/WorkspaceShadowsEntry.js';
+import { RemoteRunsEntry } from '../workspace-runs/RemoteRunsEntry.js';
 import { useWorkspaceEventRooms } from '../../hooks/useWorkspaceEventRooms.js';
 
 /**
@@ -17,7 +18,7 @@ import { useWorkspaceEventRooms } from '../../hooks/useWorkspaceEventRooms.js';
  * reloads after `headChanged`. One bar above the outlet: the application
  * branding (a shell element) and, beside it, the `Nagłówek` slot entries of the
  * workspace route, whose content their module declares (M31; 2.1.121: M56's
- * „Shadows (N)”). One frame serves
+ * „Shadows (N)”; 2.1.124: M55's „Remote runs”). One frame serves
  * every workspace route. The bar's other shell element is the gear to the
  * workspace settings page (`/workspace/settings`, M26 `m26route`) — the way the
  * project route's gear leads to `/settings`.
@@ -44,6 +45,7 @@ export function WorkspaceFrame() {
         <AppBranding />
         <WorkspaceHeaderEntry />
         <WorkspaceShadowsEntry />
+        <RemoteRunsEntry route="workspace" />
         <Link
           to="/workspace/settings"
           className="shrink-0 rounded p-1"
