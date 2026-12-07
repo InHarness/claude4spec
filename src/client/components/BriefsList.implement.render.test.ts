@@ -436,6 +436,30 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     expect(badge.textContent).toBe('Run running');
   });
 
+  it('[ac:ac-klikniecie-badge-remote-runu-bez-watk] a click on the Run badge with no workflow thread on this machine opens the Remote runs list with its runId', async () => {
+    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
+    withRuns([runRow('01jrunnew', 'b-01.md', 'finished', '2026-11-30T10:00:00Z', 'done')]);
+    workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done')], total: 1 };
+    await renderView();
+    await click(fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement);
+    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrunnew'));
+    expect(useChatStore.getState().chatThreadId).toBeNull();
+    expect(posts).toEqual([]);
+    expect(cancels).toEqual([]);
+  });
+
+  it('[section:4e4yjrq8] a click on the Run badge with a workflow thread on this machine opens the thread, not the Remote runs list', async () => {
+    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
+    withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
+    workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'running', 'wf-9')], total: 1 };
+    await renderView();
+    await click(fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement);
+    expect(assign).not.toHaveBeenCalled();
+    expect(useChatStore.getState().chatThreadId).toBe('wf-9');
+    expect(useChatStore.getState().chatOpen).toBe(true);
+    expect(cancels).toEqual([]);
+  });
+
   it('[ac:ac-badge-runu-briefu-w-stanie-niekoncowy] [ac:ac-badge-runu-briefu-w-stanie-koncowym-n] a Run in a state that is not final shows `Cancel`; a finished Run and a Run in the unknown state do not', async () => {
     withRuns([
       runRow('01jrunb0', 'b-00.md', 'finished', '2026-11-30T10:00:00Z', 'done'),

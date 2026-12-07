@@ -31,6 +31,10 @@
  * being a toast with the route's own message. The unknown state (a host that
  * does not answer) is not a runner state and has no `Cancel`.
  *
+ * 2.1.124 (M65 `4e4yjrq8`): a click on the Run badge opens the run's workflow
+ * thread when this machine has one (`threadId` of the brief's last run), and
+ * otherwise the workspace Remote runs list with `?runId=<runId>`.
+ *
  * 2.1.121 (M65 `4e4yjrq8`): the host screen is `briefs-list` (`/briefs`) of
  * the codebase project — the briefs live in its own `briefs` root, so the
  * input is `{ projectId: <the current project>, path: <the brief> }`. The
@@ -241,10 +245,19 @@ export function BriefImplementAction({
         </button>
       )}
       {run && (
-        <span
+        <button
+          type="button"
           data-brief-run-badge={run.state}
           data-brief-run-id={run.runId}
-          title={`Run ${run.runId} on ${run.host.name ?? run.host.id ?? run.host.hostId}: ${run.state}${run.outcome ? ` (${run.outcome})` : ''}`}
+          title={`Run ${run.runId} on ${run.host.name ?? run.host.id ?? run.host.hostId}: ${run.state}${run.outcome ? ` (${run.outcome})` : ''}${
+            lastRun?.threadId ? ' — open its workflow thread' : ' — open it on the Remote runs list'
+          }`}
+          onClick={() => {
+            // 2.1.124 (M65 `4e4yjrq8`): the workflow thread when this machine has one,
+            // otherwise the Remote runs list on this Run's row.
+            if (lastRun?.threadId) openThread(lastRun.threadId, { refreshList: true });
+            else workspaceNavigation.assign(workspaceRunsHref(run.runId));
+          }}
           className="inline-flex items-center rounded-full font-mono font-semibold tracking-wide"
           style={{
             padding: '1px 7px',
@@ -252,10 +265,11 @@ export function BriefImplementAction({
             background: 'var(--c-panel)',
             color: runBadgeColor(run),
             border: '1px solid var(--c-hair)',
+            cursor: 'pointer',
           }}
         >
           {runBadgeLabel(run)}
-        </span>
+        </button>
       )}
       {run && workflowInputRunPending(run) && (
         <span data-brief-run-cancel={run.runId}>
