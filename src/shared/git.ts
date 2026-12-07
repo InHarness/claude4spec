@@ -125,7 +125,8 @@ export type GitPushStatus = 'pushed' | 'nothing-to-push' | 'skipped' | 'error';
  * it verbatim to `startSeededThread`.
  */
 export interface GitErrorRecovery {
-  operation: 'commit-on-release' | 'pull' | 'push';
+  /** 2.1.125 (M28): there is no pull commit any more — only the release commit and the push. */
+  operation: 'commit-on-release' | 'push';
   /** Short human-readable summary of what went wrong (for the modal's collapsed state). */
   reason: string;
   /** Raw stderr from the failed git invocation (for the modal's expandable detail block). */

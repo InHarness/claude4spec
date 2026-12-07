@@ -535,48 +535,6 @@ describe('GitService — 0.1.118 read-only methods', () => {
     });
   });
 
-  describe('commitPull (0.1.124)', () => {
-    it('[ac:ac-przy-config-git-enabled-false-commitp] returns skipped (never null) without a named branch — an unborn HEAD', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, {});
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.commitPull({ name: 'v2' })).toEqual({ status: 'skipped' });
-    });
-
-    it('[ac:ac-przy-config-git-enabled-false-commitp] returns skipped (never null) when no repo exists', async () => {
-      fs.mkdirSync(dir, { recursive: true });
-      writeConfigJson(dir, {});
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.commitPull({ name: 'v2' })).toEqual({ status: 'skipped' });
-    });
-
-    it('commits the working tree with a "Pull to <name>" message', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      fs.writeFileSync(path.join(dir, 'x.txt'), 'x');
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commitPull({ name: 'v2' });
-      expect(result.status).toBe('committed');
-      const lastMessage = (await git(['log', '-1', '--format=%s'], dir)).trim();
-      expect(lastMessage).toBe('Pull to v2');
-    });
-
-    it('returns nothing-to-commit on a clean working tree', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-
-      const svc = new GitService(dir, [dir]);
-      expect(await svc.commitPull({ name: 'v2' })).toEqual({ status: 'nothing-to-commit' });
-    });
-  });
-
   /** Install a pre-commit hook that always rejects — deterministically forces `git commit` to fail, independent of any ambient global git config (unlike unsetting user.name/email, which can silently fall back to it). */
   function installFailingPreCommitHook(repoDir: string): void {
     const hooksDir = path.join(repoDir, '.git', 'hooks');
@@ -604,21 +562,6 @@ describe('GitService — 0.1.118 read-only methods', () => {
       expect(result?.recovery?.gitStderr).toContain('rejected by test hook');
       expect(result?.recovery?.intentPrompt).toContain('committing the spec on release');
       expect(result?.recovery?.intentPrompt.toLowerCase()).toContain('--force');
-    });
-
-    it('commitPull failure populates recovery with operation "pull"', async () => {
-      await initRepo(dir);
-      writeConfigJson(dir, { enabled: true });
-      fs.writeFileSync(path.join(dir, 'seed.txt'), 'seed');
-      await git(['add', '.'], dir);
-      await git(['commit', '-m', 'seed'], dir);
-      installFailingPreCommitHook(dir);
-      fs.writeFileSync(path.join(dir, 'x.txt'), 'x');
-
-      const svc = new GitService(dir, [dir]);
-      const result = await svc.commitPull({ name: 'v2' });
-      expect(result.status).toBe('error');
-      expect(result.recovery?.operation).toBe('pull');
     });
 
     it('push failure (no upstream) populates recovery with operation "push"', async () => {
@@ -1464,8 +1407,8 @@ describe('GitService — 0.1.118 read-only methods', () => {
 /**
  * 2.1.14 (M28 eu1rffp6 / aqys9dje / yn1oesly / sw1u84nn / rslvdfbr) — the gated
  * entries (`commitOnRelease`, `pushOnRelease`) vs the executions (`commit`, `push`):
- * only an entry answers `null` (gate not met); `skipped` comes from an execution
- * or from `commitPull`. `named`/`new` never read HEAD, so they commit on detached
+ * only an entry answers `null` (gate not met); `skipped` comes from an execution.
+ * `named`/`new` never read HEAD, so they commit on detached
  * HEAD and end in a target error (not `null`) in a repository with no commits.
  * One message for every mode: `{name}\n\n{description}`, no `Release ` prefix.
  */
@@ -1543,29 +1486,6 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
       status: 'skipped',
       message: 'detached HEAD',
     });
-  });
-
-  it('[ac:ac-przy-config-git-enabled-false-commitp] a legacy config.git.enabled=false is ignored: with a detected repository and a branch commitPull commits; without a repository it returns { status: skipped }, not null', async () => {
-    await seed(dir);
-    writeConfigJson(dir, { enabled: false });
-    fs.writeFileSync(path.join(dir, 'spec.md'), '# committed: the legacy key is no gate');
-    const headBefore = await sha('HEAD');
-
-    const result = await new GitService(dir, [dir]).commitPull({ name: 'v2' });
-    expect(result).not.toBeNull();
-    expect(result?.status).toBe('committed');
-    expect(await sha('HEAD')).not.toBe(headBefore);
-
-    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'git-commitpull-norepo-'));
-    try {
-      writeConfigJson(plain, { enabled: false });
-      fs.writeFileSync(path.join(plain, 'spec.md'), '# no repository');
-      const outside = await new GitService(plain, [plain]).commitPull({ name: 'v2' });
-      expect(outside).not.toBeNull();
-      expect(outside).toEqual({ status: 'skipped' });
-    } finally {
-      fs.rmSync(plain, { recursive: true, force: true });
-    }
   });
 
   it('[ac:ac-w-swiezym-repo-bez-commitow-commitonr] in a fresh repository with no commits commitOnRelease in mode `named` returns status error with recovery.kind branch-missing', async () => {
@@ -1694,49 +1614,6 @@ describe('GitService — gated entry vs execution (2.1.14)', () => {
     // The colliding branches are left as they were.
     expect(await sha('release/v1')).toBe(takenTip);
     expect(await sha('release/v1-2')).toBe(takenTip);
-  });
-
-  it('[ac:ac-gitservice-commitpull-latest-commituje] commitPull commits with "Pull to {latest.name}", the same staging scope as the release commit, no new marker file; gate = enabled + repo + named HEAD; clean tree → nothing-to-commit; never throws', async () => {
-    await seed(dir);
-    writeConfigJson(dir, { enabled: true }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
-    fs.mkdirSync(path.join(dir, 'pages'));
-    fs.writeFileSync(path.join(dir, 'pages', 'a.md'), '# a');
-    const releaseFile = path.join(dir, '.claude4spec', 'releases', 'v1.json');
-    fs.mkdirSync(path.dirname(releaseFile), { recursive: true });
-    fs.writeFileSync(releaseFile, '{"name":"v1"}');
-    const svc = new GitService(dir, [path.join(dir, 'pages')]);
-    expect((await svc.commitOnRelease({ name: 'v1', description: 'd' }))?.status).toBe('committed');
-    const releaseCommit = await sha('HEAD');
-
-    // Unreleased work in two registry roots + a file outside every root.
-    fs.writeFileSync(path.join(dir, 'pages', 'b.md'), '# b');
-    fs.mkdirSync(path.join(dir, '.claude4spec', 'entities'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.claude4spec', 'entities', 'tags.json'), '[]');
-    fs.writeFileSync(path.join(dir, 'outside.txt'), 'x');
-
-    const result = await svc.commitPull({ name: 'v1' });
-    expect(result.status).toBe('committed');
-    expect((await git(['log', '-1', '--format=%B'], dir)).trim()).toBe('Pull to v1');
-    const added = (await git(['show', '--diff-filter=A', '--name-only', '--format=', 'HEAD'], dir))
-      .split('\n')
-      .filter(Boolean);
-    expect(added).toContain('pages/b.md');
-    expect(added).toContain('.claude4spec/entities/tags.json');
-    expect(added).not.toContain('outside.txt');
-    // No new marker file: the release still anchors at its own commit.
-    expect(added.some((p) => p.startsWith('.claude4spec/releases/'))).toBe(false);
-    expect(await svc.resolveReleaseCommit(releaseFile)).toBe(releaseCommit);
-
-    // Clean working tree (within the staging scope) → nothing-to-commit.
-    expect(await svc.commitPull({ name: 'v1' })).toEqual({ status: 'nothing-to-commit' });
-
-    // Gate: detached HEAD → skipped; never a throw; a legacy git.enabled = false is ignored.
-    fs.writeFileSync(path.join(dir, 'pages', 'c.md'), '# c');
-    await detachHead();
-    expect(await svc.commitPull({ name: 'v1' })).toEqual({ status: 'skipped' });
-    await git(['checkout', 'main'], dir);
-    writeConfigJson(dir, { enabled: false }, [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }]);
-    await expect(svc.commitPull({ name: 'v1' })).resolves.toMatchObject({ status: 'committed' });
   });
 
   it('[ac:ac-w-trybie-config-git-committarget-mode-n] mode `named`: commitOnRelease commits the spec deltas onto the existing branch tip via a temp index (commit-tree -p <tip> + update-ref) — working tree, HEAD and the real index untouched', async () => {
@@ -2472,17 +2349,19 @@ describe('GitService — push on release (2.1.55)', () => {
       .catch(() => null);
   const localSha = async (ref: string): Promise<string> => (await git(['rev-parse', ref], dir)).trim();
 
-  it('[entity:git-service-contract] the contract members are on GitService — pushOnRelease(commit) and push(branch?) among them — and the old push entry and its branch lookup are gone; a committed result carries sha, branch and switched', async () => {
+  it('[entity:git-service-contract] the contract members are on GitService — pushOnRelease(commit), push(branch?) and diffRefToWorkingTree among them — and the old push entry, its branch lookup and commitPull are gone; a committed result carries sha, branch and switched', async () => {
     const svc = new GitService(dir, [dir]);
     for (const member of [
       'detect',
       'commitOnRelease',
       'commit',
-      'commitPull',
+      'commitProject',
       'pushOnRelease',
       'push',
       'resolveReleaseCommit',
       'diffRefs',
+      // 2.1.125: the diff to the working tree.
+      'diffRefToWorkingTree',
       'statusAheadBehind',
       'listBranches',
       'checkout',
@@ -2505,7 +2384,8 @@ describe('GitService — push on release (2.1.55)', () => {
     ] as const) {
       expect(typeof svc[member], member).toBe('function');
     }
-    for (const removed of ['pushOnPush', 'branchContainingCommit']) {
+    // 2.1.125 (M28): no pull commit any more.
+    for (const removed of ['pushOnPush', 'branchContainingCommit', 'commitPull']) {
       expect(removed in svc, removed).toBe(false);
     }
 

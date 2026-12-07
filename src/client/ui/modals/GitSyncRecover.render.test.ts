@@ -341,8 +341,8 @@ describe('git-sync-recover window (M28 u5vl07ch)', () => {
   });
 
   describe('the closed set of recovery.operation values (2.1.49, M28 u5vl07ch)', () => {
-    it('[section:u5vl07ch] recovery.operation is exactly commit-on-release, pull or push — sync is not one of them', () => {
-      expectTypeOf<GitErrorRecovery['operation']>().toEqualTypeOf<'commit-on-release' | 'pull' | 'push'>();
+    it('[section:u5vl07ch] recovery.operation is exactly commit-on-release or push — neither sync nor pull is one of them', () => {
+      expectTypeOf<GitErrorRecovery['operation']>().toEqualTypeOf<'commit-on-release' | 'push'>();
       // @ts-expect-error — `sync` results are toasts, never a recovery operation.
       const sync: GitErrorRecovery['operation'] = 'sync';
       expect(sync).toBe('sync');
@@ -350,7 +350,6 @@ describe('git-sync-recover window (M28 u5vl07ch)', () => {
 
     it.each([
       ['commit-on-release', 'Committing the release', 'Done — but git sync hit a problem'],
-      ['pull', 'Committing pulled changes', 'Done — but git sync hit a problem'],
       ['push', 'Pushing to the remote', 'Release created — but git push hit a problem'],
     ] as const)('[section:u5vl07ch] operation %s is named in the window and in its details, under a success-framed header', async (operation, label, header) => {
       const recovery: GitErrorRecovery = {

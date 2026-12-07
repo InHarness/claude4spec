@@ -11,14 +11,14 @@
  * read the (hot-reloaded) config switches and either act or return `null`
  * (gate not met). 2.1.55 (M28 sw1u84nn): `pushOnRelease(commit)` takes the
  * release commit's result and pushes the branch the commit landed on — no
- * HEAD-based branch resolution. `commitPull()` is the 0.1.124 sibling of
- * `commitOnRelease()` for the "pull unreleased changes" flow — gated the same
- * way, but always returns a `GitCommitResult` (never `null`) since its caller
- * (`releaseService.updateRelease`) needs a result to decide whether to assign
- * the SQLite `release_id` cache.
+ * HEAD-based branch resolution. 2.1.125 (M28): there is no pull commit — a
+ * commit without a marker file (the project commit, a workflow turn, a
+ * terminal commit) changes the state of no release. The read-only diff
+ * primitives are `diffRefs()` (two states) and `diffRefToWorkingTree()` (a
+ * state against the working tree).
  *
- * Spec: brief 0-1-37-to-0-1-38.md (M28); 0-1-123-to-0-1-124.md (commitPull,
- * error recovery).
+ * Spec: brief 0-1-37-to-0-1-38.md (M28); 0-1-123-to-0-1-124.md (error
+ * recovery); 2-1-124-to-2-1-125.md (pull commit removed).
  */
 
 import { KIND_DECLARATIONS, SYSTEM_ROOTS, type RootKind } from '../../shared/root-kinds.js';
@@ -79,7 +79,7 @@ export const GIT_NETWORK_TIMEOUT_MS = 60_000;
 
 /**
  * 2.1.10 (M28 ezudoqef): ONE lock per repository over every operation of this
- * module that writes to `.git` — release commit, "pull" commit, push, checkout,
+ * module that writes to `.git` — release commit, project commit, push, checkout,
  * fetch and sync. Release-driven operations WAIT (`run`); sidebar
  * operations (`checkout`, `fetch`, `sync`) REFUSE with `busy` when it is taken
  * (`tryRun`). Status reads never take it. The hand-off in `release()` keeps
@@ -611,8 +611,7 @@ function commitPathsMessage(opts: GitCommitPathsOptions): { message: string } | 
  * Under the repository lock keyed by the repository root of `root` (the same
  * `repoLocks` key the project operations use), WAITING for it like the
  * release-driven operations. A commit of this operation is never a release:
- * it goes through none of the release entry points (`commitOnRelease`,
- * `commitPull`) and records nothing in the release store — its consumer is
+ * it goes through no release entry point (`commitOnRelease`) and records nothing in the release store — its consumer is
  * the workflow loop (M66 g7e2ozoz). Which paths to pass is the caller's. A
  * dir outside any repository is `error`.
  */
@@ -1214,7 +1213,7 @@ export class GitService {
   }
 
   /**
-   * Canonicalize the staging targets shared by `commit()` and `commitPull()`:
+   * Canonicalize the staging targets shared by `commit()` and `commitProject()`:
    * the dir of every root of a kind with `zapis = tak` + `config.json`, realpath'd
    * (each root on its own) and filtered to those actually inside `root`. Root dirs / configPath may be reached through a symlink
    * (e.g. `.claude/skills/specyfikacja` → another repo's worktree). `git add`
@@ -1229,8 +1228,8 @@ export class GitService {
    * later), `plans`, `briefs`, `patches` and (2.1.52) `skills`. 2.1.121 (M28
    * `svbcdiz8`, `m28l13rt`): plus the dir of every root whose kind carries the
    * `release` flag, also with `zapis: nie` (the code root `sources`), in every
-   * project type — one rule for the release commit, the pull commit and the
-   * project commit (`commitProject`). Each root enters with the exclusions of
+   * project type — one rule for the release commit and the project commit
+   * (`commitProject`). Each root enters with the exclusions of
    * its kind, so a root at the whole project directory takes nothing from
    * outside itself (`.claude4spec`, `node_modules`, …); `.gitignore` among the
    * exclusions is git's own ignore rule, which `git add` already applies. Only
@@ -1297,7 +1296,7 @@ export class GitService {
 
   /**
    * Stage `resolveStagingTargets()` and commit with `message`. Assumes a repo
-   * is detected (callers gate via `commitOnRelease`/`commitPull`). Returns
+   * is detected (callers gate via `commitOnRelease`/`commitProject`). Returns
    * `'skipped'` on detached HEAD, `'nothing-to-commit'` when nothing is
    * staged, `'error'` (with `recovery`) on any git failure. `failureKind`
    * (2.1.47: `merge-open` while a merge is open) classifies that failure.
@@ -1769,32 +1768,6 @@ export class GitService {
         : 'switch-failed';
       return { switched: false, recovery: this.buildRecovery('commit-on-release', err, root, kind) };
     }
-  }
-
-  /**
-   * 0.1.124: best-effort commit of the working tree when pulling unreleased
-   * changes into the latest release (`releaseService.updateRelease({
-   * assignUnreleased: true })`). Same staging scope as `commit()` — no
-   * exclusion of the `releases` root is needed: this method is never called
-   * alongside a NEW release-identity-file write, so no new marker file ever
-   * lands in this commit; staging the `releases` root here is harmless. Gate:
-   * a detected repo with a branch (mirrors
-   * `commitOnRelease`) — on gate failure returns `{ status:
-   * 'skipped' }` rather than `null` (unlike the other two hooks, this method
-   * always returns a result, never throws).
-   */
-  async commitPull(latest: { name: string }): Promise<GitCommitResult> {
-    const status = await this.detect();
-    if (!status.detected || !status.branch) return { status: 'skipped' };
-    // 2.1.10 (M28 ezudoqef): release-driven — waits for the repository lock.
-    const lock = await this.repoLock();
-    const result = await lock.run(async () => {
-      const fresh = await this.detect();
-      if (!fresh.detected || !fresh.branch) return { status: 'skipped' } as GitCommitResult;
-      return this.stageAndCommit(fresh, `Pull to ${latest.name}`, 'pull');
-    });
-    if (result.status === 'committed') this.emitStatusChanged(true);
-    return result;
   }
 
   /**
@@ -2556,9 +2529,7 @@ export class GitService {
     const opLabel =
       operation === 'commit-on-release'
         ? 'committing the spec on release'
-        : operation === 'pull'
-          ? 'committing pulled changes into the latest release'
-          : 'pushing the release branch to its remote';
+        : 'pushing the release branch to its remote';
     const intentPrompt = [
       `claude4spec's git sync failed while ${opLabel}, in the repository at ${rootPath}.`,
       '',

@@ -257,7 +257,7 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
     }
   });
 
-  it('[entity:git-status-response] 2.1.14: on detached HEAD GET /api/git/status reports branch null (every field present, typed) — and with branch null a `current`-mode release commit does not run (null), the pull commit is skipped, `named` still commits', async () => {
+  it('[entity:git-status-response] 2.1.14: on detached HEAD GET /api/git/status reports branch null (every field present, typed) — and with branch null a `current`-mode release commit does not run (null), `named` still commits', async () => {
     const head = (await git(['rev-parse', 'HEAD'], work)).trim();
     await git(['checkout', head], work);
     writeConfigJson(work, {});
@@ -279,7 +279,6 @@ describe('POST /api/git/fetch + GET /api/git/status (2.1.10)', () => {
 
     fs.writeFileSync(path.join(work, 'page.md'), '# page v2\n');
     expect(await svc.commitOnRelease({ name: 'v1', description: 'd' })).toBeNull();
-    expect(await svc.commitPull({ name: 'v1' })).toEqual({ status: 'skipped' });
 
     await git(['branch', 'release-target', 'main'], work);
     writeConfigJson(work, { commitTarget: { mode: 'named', branch: 'release-target' } });

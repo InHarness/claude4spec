@@ -235,7 +235,7 @@ const AXIS_ORDER = `ORDER BY created_at ASC, id ASC`;
  * await) — `updateRelease`'s two-transaction split (0.1.124, commit-then-
  * assign) calls this from BOTH transactions: once up front, and once again
  * immediately before the release_id assignment, to catch a release created
- * concurrently during the awaited `commitPull()` in between.
+ * concurrently in between.
  */
 function assertLatestMutable(db: Database.Database, row: ReleaseRow): void {
   const latest = db.prepare(`SELECT id FROM spec_release ${LATEST_FIRST} LIMIT 1`).get() as
@@ -1251,43 +1251,13 @@ export class ReleaseService {
    * Optionally pulls all `release_id IS NULL` rows from entity_version /
    * file_version into this release (decyzja 14, no untie).
    *
-   * 0.1.124 commit-then-assign: when `assignUnreleased` is set AND a
-   * `GitService` is wired, a best-effort `commitPull()` of the working tree
-   * runs BEFORE the SQLite `release_id` cache is touched — the assignment
-   * only happens once that commit resolves to something other than
-   * `'error'` (`'committed'`/`'nothing-to-commit'`/`'skipped'` all proceed).
-   * On `'error'`, the assignment is skipped entirely so the cache and git
-   * stay in agreement: the work is still "unreleased". This is why the
-   * method is async and split into two DB transactions (name/description
-   * edit, then — conditionally — the assignment) rather than one; a git
-   * commit can't run inside a synchronous better-sqlite3 transaction. When
-   * no `GitService` is wired, or `assignUnreleased` is falsy, assignment
-   * behaves exactly as before (no gating, `gitSync: null`).
-   *
-   * Two ordering subtleties this split introduces (code-review fix,
-   * 2026-07-14):
-   *
-   * 1. The on-disk release-identity file is synced (renamed/rewritten) right
-   *    after the FIRST transaction, before `commitPull()` runs — not after
-   *    the assignment, like `createRelease` does. `commitPull()` stages
-   *    the `releases` root as part of its working-tree commit; syncing the file
-   *    first ensures a combined rename+`assignUnreleased` request actually
-   *    captures the rename in that commit, instead of leaving it as a stray
-   *    uncommitted change that silently rides into some later, unrelated
-   *    commit while the response claims `gitSync.status: 'committed'`.
-   * 2. The assignment transaction RE-CHECKS "is the latest on the axis" itself (not
-   *    just the first transaction) — `commitPull()` is an awaited git
-   *    subprocess call, which yields the event loop for real time. A
-   *    concurrent `createRelease()` during that window would otherwise go
-   *    undetected: the first transaction's frozen-check is stale by the time
-   *    the assignment runs, so newly-`release_id IS NULL` rows captured
-   *    after the concurrent release was created could get silently
-   *    misattributed to this now-frozen release instead. Throwing
-   *    `RELEASE_FROZEN` here (rather than proceeding) is safe — the git
-   *    commit itself is best-effort/non-transactional, same as every other
-   *    `GitService` action, so an extra harmless "Pull to X" commit in that
-   *    rare race is an acceptable trade for never corrupting the DB's
-   *    release_id attribution.
+   * 2.1.125 (M28): the pull commit is gone — `GitService` has no
+   * `commitPull()` any more, so an assignment commits nothing and the answer
+   * carries `gitSync: null`. The name/description edit and the assignment
+   * still run in two DB transactions; the assignment transaction RE-CHECKS
+   * "is the latest on the axis" itself, so a release created concurrently in
+   * between blocks the assignment with `RELEASE_FROZEN` instead of
+   * misattributing fresh `release_id IS NULL` rows to a now-frozen release.
    */
   async updateRelease(input: UpdateReleaseInput): Promise<UpdateReleaseResponse> {
     // 2.1.47 (M17 `g4rsukyw`): an update that assigns versions takes the release
@@ -1367,11 +1337,6 @@ export class ReleaseService {
     // at the same slug. Legacy releases (no slug — born before this feature,
     // never renamed since) are left without a file, tolerated gracefully.
     //
-    // Runs BEFORE commitPull() below (code-review fix, 2026-07-14): a
-    // combined rename+assignUnreleased request must have the renamed
-    // identity file on disk before commitPull() stages/commits the `releases` root,
-    // or the rename is left uncommitted while the response still claims
-    // gitSync.status: 'committed'.
     if (this.releaseStore && editedRow.slug) {
       try {
         if (oldSlug && oldSlug !== editedRow.slug) {
@@ -1386,22 +1351,19 @@ export class ReleaseService {
       }
     }
 
-    let gitSync: UpdateReleaseResponse['gitSync'] = null;
-    let shouldAssign = input.assignUnreleased === true;
-    if (shouldAssign && this.gitService) {
-      const result = await this.gitService.commitPull(this.toRelease(editedRow));
-      gitSync = result;
-      if (result.status === 'error') shouldAssign = false;
-    }
+    // 2.1.125 (M28): there is no pull commit any more — `gitService.commitPull()`
+    // is gone, so an assignment no longer commits the working tree and
+    // `gitSync` stays `null`.
+    const gitSync: UpdateReleaseResponse['gitSync'] = null;
+    const shouldAssign = input.assignUnreleased === true;
 
     if (shouldAssign) {
       // Re-check "latest on the axis" INSIDE this transaction (code-review fix,
-      // 2026-07-14) — commitPull() above is an awaited git subprocess call
-      // that yields the event loop for real time; a concurrent
-      // createRelease() during that window would otherwise go undetected,
-      // and this assignment would misattribute newly-unreleased rows to a
-      // release that's no longer actually the latest. See the method's doc
-      // comment for the full rationale.
+      // 2026-07-14) — the method awaits before this point and yields the
+      // event loop; a concurrent createRelease() during that window would
+      // otherwise go undetected, and this assignment would misattribute
+      // newly-unreleased rows to a release that's no longer actually the
+      // latest. See the method's doc comment for the full rationale.
       this.db.transaction(() => {
         const row = this.findReleaseRowById(releaseId);
         if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);

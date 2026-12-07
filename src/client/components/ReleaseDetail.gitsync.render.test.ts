@@ -65,7 +65,7 @@ const RELEASE: ReleaseDetailData = {
 };
 
 const recovery: GitErrorRecovery = {
-  operation: 'pull',
+  operation: 'commit-on-release',
   reason: 'index.lock exists',
   gitStderr: 'fatal: Unable to create index.lock',
   intentPrompt: 'Resolve the git error.',

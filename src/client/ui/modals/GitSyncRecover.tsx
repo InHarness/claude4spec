@@ -12,7 +12,6 @@ import type { ModalFormProps } from '../ModalHost.js';
 
 const OPERATION_LABEL: Record<GitErrorRecovery['operation'], string> = {
   'commit-on-release': 'Committing the release',
-  pull: 'Committing pulled changes',
   push: 'Pushing to the remote',
 };
 
