@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { GitCommitResult, GitPublishResult, GitUpstreamPathResult } from '../../shared/git.js';
 import { STEP_START, TRAILER_STEP, TRAILER_WORKFLOW_RUN } from '../../shared/workflow-runs.js';
 import { WORKFLOW_REGISTRY } from '../workflows/registry.js';
+import { newWorkflowRunIdOf } from '../workflows/start.js';
 import type { GitRepoRoot } from '../services/git.js';
 import type { RunnerHostStatus } from '../../shared/runner-hosts.js';
 import { REMOTE_RUN_TASK_VERSION, type RemoteRunTask, type RemoteRunTaskArtifact } from '../../shared/runs.js';
@@ -231,9 +232,12 @@ export interface RunRemoteDeps {
    * (`<project path>/.claude4spec/plans/`); read per call. 2.1.109: `briefsRoot`
    * — the absolute directory of a specification project's briefs; omitted, it
    * is the `briefs` directory next to `plansRoot`
-   * (`<project path>/.claude4spec/briefs/`).
+   * (`<project path>/.claude4spec/briefs/`). 2.1.122: `workflowRunsRoot` — the
+   * absolute directory of the project's `workflow-runs` root, where the run ids
+   * already taken are read; omitted, it is the `workflow-runs` directory next
+   * to `plansRoot` (`<project path>/.claude4spec/workflow-runs/`).
    */
-  projects(): Array<{ id: string; plansRoot: string; briefsRoot?: string }>;
+  projects(): Array<{ id: string; plansRoot: string; briefsRoot?: string; workflowRunsRoot?: string }>;
   git: RunRemoteGit;
   /**
    * 2.1.121 (`co15xdon` step 3): the M28 `commitProject` of ANOTHER project of
@@ -901,6 +905,29 @@ function artifactRootOf(project: ReturnType<RunRemoteDeps['projects']>[number], 
   return path.join(path.dirname(project.plansRoot), rootKind);
 }
 
+/**
+ * 2.1.122 (`co15xdon` step 3, M66 `1rjdg8u6`) — the id of the run a first
+ * order starts, by the rule of a new run's id the local start uses
+ * ({@link newWorkflowRunIdOf}): the declaration's id of the artifact, and with
+ * `forceNew` the first free `<id>-2`, `<id>-3`, … among the run files of the
+ * `workflow-runs` root of the Remote Run's project. `null` for a workflow
+ * outside the registry (the input resolution refuses one before this step).
+ */
+function startRunIdOf(
+  deps: RunRemoteDeps,
+  projectId: string,
+  workflow: string,
+  artifact: RemoteRunTaskArtifact,
+  forceNew: boolean,
+): string | null {
+  const decl = WORKFLOW_REGISTRY.get(workflow);
+  if (!decl) return null;
+  const project = deps.projects().find((p) => p.id === projectId);
+  const dir = project ? (project.workflowRunsRoot ?? path.join(path.dirname(project.plansRoot), 'workflow-runs')) : null;
+  if (dir === null) return decl.workflow.runId(artifact);
+  return newWorkflowRunIdOf(decl, artifact, { rootId: 'workflow-runs', dir }, forceNew);
+}
+
 export async function runRemote(deps: RunRemoteDeps, input: RunRemoteInput): Promise<RunRemoteResult> {
   // Addressing (mcp-tool `run-tools-run-remote` logic).
   let task: ResolvedOrderInput | null = null;
@@ -1117,7 +1144,11 @@ async function prepareOrder(
   // the current branch (M28 `qq85qs6g`), before any registry row. An uncommitted artifact is no
   // refusal: the start commit takes it. A refusal of the push leaves the start commit in history.
   const what = `${artifact.kind} file '${repoPath}'`;
-  const runId = WORKFLOW_REGISTRY.get(task.workflow)?.workflow.runId(artifact) ?? null;
+  // 2.1.122 (`co15xdon` step 3, M66 `1rjdg8u6`): the run's id by the same rule of a new run's id
+  // as the local start — the input's file name without its extension, and with `new` the first
+  // free `-2`, `-3` among the project's run files — so the start trailers name the run the runner's
+  // `c4s run-workflow` (with `--new` when `new`) then executes.
+  const runId = startRunIdOf(deps, projectId, task.workflow, artifact, input.new === true);
   const trailers: Record<string, string> = { ...(runId ? { [TRAILER_WORKFLOW_RUN]: runId } : {}), [TRAILER_STEP]: STEP_START };
   // The project of the run (`projectId`), not necessarily the thread's: its own `commitProject`.
   // ASSUMPTION:dev-12101 — a project without a git service in this process (its context not built)

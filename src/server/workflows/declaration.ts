@@ -24,6 +24,7 @@
 import type { FieldDeclaration } from '../settings/field-registry.js';
 import type { RegistryRoot, RootRegistry } from '../roots/registry.js';
 import type { WorkflowRunFile, WorkflowRunInput, WorkflowStep, WorkflowStepNode } from '../../shared/workflow-runs.js';
+import type { WorkflowDescription } from './description.js';
 
 /**
  * `Repozytorium commitów`. 2.1.115 (M66 `vhzwphy5`, `g7e2ozoz`): with `code`
@@ -395,6 +396,15 @@ export interface WorkflowDeclaration {
    * Absent or `[]`: the workflow exists in every type.
    */
   requires?: readonly string[];
+  /**
+   * 2.1.122 (M66 `ti8qifpo`, `j50xaclv`): the workflow's description
+   * `c4s-workflow/1` (code-snippet `schemat-opisu-workflow`), when the module
+   * carries one. The registry checks it with the rules of
+   * {@link import('./description.js').workflowDescriptionProblems}: a node id
+   * unique across every container, and `all.nodes.<id>` naming a node of any
+   * container without precedence. Absent — nothing to check.
+   */
+  description?: WorkflowDescription;
 }
 
 /** The settings keys the `Przebieg kroku` fields name, in field order, without duplicates. */

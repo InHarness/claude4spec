@@ -433,6 +433,40 @@ describe('run_remote (M55)', () => {
     expect(commitProject.mock.calls[0]![0].trailers['C4s-Workflow-Run']).toEqual(expect.any(String));
   });
 
+  it('[section:co15xdon] [section:1rjdg8u6] 2.1.122: the run id of the start trailers follows the rule of a new run\'s id of the local start — the input\'s file name; with `new` the first free `-2`, `-3` among the project\'s run files', async () => {
+    const runsDir = path.join(fx.project, '.claude4spec', 'workflow-runs');
+    const base = fx.deps();
+    const realGit = base.git;
+    const commitProject = vi.fn((o: { subject: string; body?: string; trailers: Record<string, string> }) => realGit.commitProject(o));
+    const deps: RunRemoteDeps = {
+      ...base,
+      git: wrapGit(realGit, { commitProject }),
+      projects: () => base.projects().map((p) => (p.id === 'app' ? { ...p, workflowRunsRoot: runsDir } : p)),
+    };
+    const runIdOfCall = (n: number) => commitProject.mock.calls[n]![0].trailers['C4s-Workflow-Run'];
+
+    // No run of the input yet: the file name without its extension, with or without `new`.
+    write(fx.plansDir, 'p1.md', '# P1 — edit 1\n');
+    await run(deps, { new: true });
+    expect(runIdOfCall(0)).toBe('p1');
+
+    // A run `p1` exists: without `new` the order resumes it — the same id.
+    write(runsDir, 'p1.json', '{}\n');
+    write(fx.plansDir, 'p1.md', '# P1 — edit 2\n');
+    await run(deps, {});
+    expect(runIdOfCall(1)).toBe('p1');
+
+    // With `new`: the first free suffix, as `c4s run-workflow --new` on the runner gives it.
+    write(fx.plansDir, 'p1.md', '# P1 — edit 3\n');
+    await run(deps, { new: true });
+    expect(runIdOfCall(2)).toBe('p1-2');
+
+    write(runsDir, 'p1-2.json', '{}\n');
+    write(fx.plansDir, 'p1.md', '# P1 — edit 4\n');
+    await run(deps, { new: true });
+    expect(runIdOfCall(3)).toBe('p1-3');
+  });
+
   it('[ac:ac-plik-planu-rozny-na-head-i-upstreamie] 2.1.111: a plan file still different on HEAD and the upstream after the publication is no refusal — the path check only gives the base sha (the upstream tip) and the remote', async () => {
     write(fx.plansDir, 'p1.md', '# P1 — edited\n');
     const deps = fx.deps();

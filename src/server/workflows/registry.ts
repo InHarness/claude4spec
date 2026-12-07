@@ -22,6 +22,7 @@ import {
   type WorkflowDeclaration,
   type WorkflowRole,
 } from './declaration.js';
+import { roleTemplateAllNodesProblems, workflowDescriptionProblems } from './description.js';
 import { PLAN_EXECUTION_WORKFLOW } from '../plan-execution/workflow.js';
 import { BRIEF_IMPLEMENTATION_WORKFLOW } from '../implementations/workflow.js';
 
@@ -136,6 +137,14 @@ export function workflowDeclarationProblems(
 
   if (!decl.closing || typeof decl.closing.done !== 'function') problems.push('Zamknięcie.done is missing');
   if (!decl.report) problems.push('Raport is missing');
+
+  // 2.1.122 (M66 `j50xaclv`): the description `c4s-workflow/1`, when the module carries one —
+  // a node id unique across every container; `all.nodes.<id>` naming a node of any container.
+  if (decl.description) {
+    for (const p of workflowDescriptionProblems(decl.description)) problems.push(`Opis: ${p}`);
+  }
+  // The roles are the nodes of a role declaration: `all.nodes.<id>` in a role's template names a declared role.
+  for (const p of roleTemplateAllNodesProblems(roles)) problems.push(`Role: ${p}`);
   return problems;
 }
 

@@ -147,6 +147,22 @@ export function nextWorkflowRunId(baseId: string, existingIds: Iterable<string>,
   }
 }
 
+/**
+ * 2.1.122 (M66 `1rjdg8u6`, M55 `co15xdon`) — the rule of a NEW run's id, the
+ * one rule of every place a run is started from: the local start and the start
+ * commit a Remote Run's master makes. The declaration's id of `input` (the
+ * input artifact's file name without its extension), and with `forceNew` the
+ * first free `<id>-2`, `<id>-3`, … among the run files of `runsRoot`.
+ */
+export function newWorkflowRunIdOf(
+  decl: Pick<WorkflowDeclaration, 'workflow'>,
+  input: WorkflowRunInput,
+  runsRoot: WorkflowRunsRoot,
+  forceNew: boolean,
+): string {
+  return nextWorkflowRunId(decl.workflow.runId(input), listWorkflowRunIds(runsRoot), forceNew);
+}
+
 /** Pending `retried` closing actions of a `done` run: those whose condition still holds. */
 export function pendingRetriedActions(decl: WorkflowDeclaration, file: WorkflowRunFile): string[] {
   return decl.closing.actions.filter((a) => a.mode === 'retried' && a.when(file)).map((a) => a.name);
@@ -211,8 +227,7 @@ export async function admitWorkflowStart(
   // A new start of an input whose run already exists (no `new: true`) resumes that run.
   let runId: string;
   if (request.kind === 'new') {
-    const baseId = decl.workflow.runId(input);
-    runId = nextWorkflowRunId(baseId, listWorkflowRunIds(runsRoot), request.forceNew === true);
+    runId = newWorkflowRunIdOf(decl, input, runsRoot, request.forceNew === true);
     existing = readWorkflowRunFile(runsRoot, runId);
   } else {
     runId = existing!.id;

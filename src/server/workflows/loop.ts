@@ -147,6 +147,7 @@ import type {
   OpenThreadAndRunTurnResult,
 } from '../services/server-turn.js';
 import type { WorkflowAssessmentRef, WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
+import { renderAllNodesPlaceholders, runFileNodeInstances } from './description.js';
 import {
   commitScopePaths,
   filesChangedSince,
@@ -1192,7 +1193,11 @@ async function runRole(
   for (;;) {
     const instruction = ctx.instruction;
     ctx.instruction = null;
-    const own = roleInstructions(ctx, role, file, step, partId, instruction);
+    const rendered = roleInstructions(ctx, role, file, step, partId, instruction);
+    // 2.1.122 (M66 `metjxutm`): `{{all.nodes.<id>.<field>}}` — the results of the instances finished before
+    // this thread, read from the run file as it is now (the `file` handed in may predate the last results).
+    const current = readWorkflowRunFile(ctx.runsRoot, ctx.id) ?? file;
+    const own = { ...rendered, text: renderAllNodesPlaceholders(rendered.text, runFileNodeInstances(ctx.decl.roles, current)) };
     const prompt = WITH_INSTRUCTION(rolePrompt(ctx, role, file, step, partId, own.text), own.instructionUsed ? null : instruction);
     const outcome = await oneThread(ctx, file, role, pinOf(ctx, role, step?.id, partId), prompt, at);
     if ('waiting' in outcome) throw outcome.waiting;

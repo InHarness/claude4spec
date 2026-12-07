@@ -20,7 +20,12 @@
 export interface RemoteRunRequest {
   /** The workflow's name from the workflow registry. */
   workflow: string;
-  /** The workflow's input artifact as its `Wejście` declaration names it, e.g. a plan's file name. */
+  /**
+   * The workflow's input artifact as the `inputs` field of its `c4s-workflow/1`
+   * description takes it (code-snippet `schemat-opisu-workflow`), e.g. a plan's
+   * file name. 2.1.122: only the wording of the reference changed — the
+   * contract of the order is the same.
+   */
   artifact: string;
   /** Local id of the runner host chosen in the window; the window always names it. */
   host: string;
@@ -52,7 +57,11 @@ export interface RemoteRunTask {
   projectId: string;
   /** The name of the workflow whose run the Remote Run executes. */
   workflow: string;
-  /** The workflow's input artifact, resolved by the workflow engine by the declaration's `Wejście`. */
+  /**
+   * The workflow's input artifact, resolved by the workflow engine by the
+   * `inputs` field of the workflow's `c4s-workflow/1` description (code-snippet
+   * `schemat-opisu-workflow`). 2.1.122: the shape is unchanged.
+   */
   artifact: RemoteRunTaskArtifact;
   /** Only in a continuation: the `id` of the run from the parent's report, resumed by `--resume`. */
   resumeId?: string;

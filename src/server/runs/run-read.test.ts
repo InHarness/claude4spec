@@ -376,11 +376,12 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect(stub.requests.map((r) => `${r.method} ${r.url}`)).toEqual([`POST /runs/${RUN}/cancel`, `POST /runs/${RUN}/cancel`]);
     });
 
-    it('[ac:ac-remote-run-anulowany-w-running-ktoreg] a Remote Run cancelled in `running` whose run ended in the grace period leaves a shadow with the commits of the closed steps — `partial`, `stopSignal: "cancel"`, the shadow listed', async () => {
+    it('[ac:ac-remote-run-anulowany-w-running-ktoreg] a Remote Run cancelled in `running` whose run ended in the grace period leaves a shadow with the commits of the `commit` node instances made before the stop (2.1.122) — `partial`, `stopSignal: "cancel"`, the shadow listed', async () => {
       register();
       stub.reply = () => ({ status: 202, body: runBody({ state: 'running', outcome: undefined, handoff: undefined }) });
       expect((await cancelRun(deps, { runId: RUN })).state).toBe('running');
-      // The run wrote a `partial` report in the grace period; the runner pushed the record and the closed steps' commits.
+      // The run wrote a `partial` report in the grace period; the runner pushed the record and the commits the
+      // run's `commit` node instances made before the stop.
       const sha = await fx.pushRunRecord(RUN, record({ outcome: 'partial', stopSignal: 'cancel' }), { 'ws/app/pages/step-1.md': '# closed step\n' });
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'partial', stopSignal: 'cancel', resultSha: sha }) });
       const read = await getRun(deps, { runId: RUN });
