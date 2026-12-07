@@ -321,7 +321,7 @@ describe('M17 two-state delta core (2.1.46)', () => {
     }
   });
 
-  it('[section:m17reldiff] release_diff(vA, vB) from git is the two-state core on snapshot(vA) = M_next~1 and snapshot(vB) = HEAD — one file list, no direct ref diff of its own', async () => {
+  it('[section:m17reldiff] release_diff(vA, vB) from git is the two-state core on snapshot(vA) = marker(vA) and snapshot(vB) = marker(vB) — one file list, no direct ref diff of its own', async () => {
     const db = new Database(':memory:');
     runMigrations(db);
     try {
@@ -360,7 +360,7 @@ describe('M17 two-state delta core (2.1.46)', () => {
       write('pages/a.md', 'A old');
       write('.claude4spec/entities/endpoint/e1.json', entityFile({ summary: 'v1' }, T0));
       const v1 = cut('v1', '2026-01-01T00:00:00.000Z');
-      await commit('v1');
+      const markerV1 = await commit('v1');
       write('pages/a.md', 'A new');
       write('.claude4spec/entities/endpoint/e1.json', entityFile({ summary: 'v2' }, T1));
       const v2 = cut('v2', '2026-02-01T00:00:00.000Z');
@@ -369,17 +369,17 @@ describe('M17 two-state delta core (2.1.46)', () => {
       const diffRefs = vi.spyOn(gitService, 'diffRefs');
       const delta = await releaseService.getReleaseDiff(v1, v2);
 
-      // One M28 file list, at the two reign snapshots — the core's; nothing else diffs refs.
+      // One M28 file list, at the two markers' trees — the core's; nothing else diffs refs.
       expect(diffRefs).toHaveBeenCalledTimes(1);
-      expect(diffRefs.mock.calls[0]!.slice(0, 2)).toEqual([`${markerV2}~1`, 'HEAD']);
+      expect(diffRefs.mock.calls[0]!.slice(0, 2)).toEqual([markerV1, markerV2]);
       // The entity row is the core's host diff of both payloads (envelope stripped), not a file-status row.
       expect(diff).toHaveBeenCalledWith('endpoint', { summary: 'v1' }, { summary: 'v2' });
 
       // The answer is exactly the core's on those states, with the caller's release meta on top.
       const expected = await computeTwoStateDelta(
         { git: gitService, pageSerializer, host },
-        `${markerV2}~1`,
-        'HEAD',
+        markerV1,
+        markerV2,
         {
           pathspecs: [pagesDir, entitiesDir, releasesDir],
           pageRoots: new Map([['pages', pagesDir]]),

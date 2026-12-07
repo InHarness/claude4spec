@@ -1660,13 +1660,13 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     }
   });
 
-  it('cache: a new commit on HEAD gives the latest release\'s diff a new key', async () => {
+  it('cache: a commit without a marker after the latest release changes neither its diff nor its key', async () => {
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
     try {
       const call = toolOver(rig);
-      // v2 is the latest release: its reign runs to HEAD.
+      // v2 is the latest release: its state is the tree of its own marker.
       const first = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
       expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
 
@@ -1675,8 +1675,10 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
       rig.git('commit', '-q', '-m', 'after v2');
       diffRefs.mockClear();
       const second = await call({ fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] });
-      expect(diffRefs).toHaveBeenCalled();
-      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 3');
+      // The same markers, the same key: answered from the cache, the same content.
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(second.body).toEqual(first.body);
+      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
     } finally {
       warn.mockRestore();
       rig.cleanup();
@@ -1779,36 +1781,29 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     }
   });
 
-  it('cache: HEAD moving between the key and the read does not cache the new content under the old key', async () => {
+  it('cache: the key is the markers\' SHAs — HEAD is never resolved, so HEAD moving cannot put other content under it', async () => {
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const resolveOriginal = rig.gitService.resolveCommitSha.bind(rig.gitService);
-    let moved = false;
-    // A commit lands right after the key resolved HEAD, before the git reads.
-    vi.spyOn(rig.gitService, 'resolveCommitSha').mockImplementation(async (rev, repo) => {
-      const sha = await resolveOriginal(rev, repo);
-      if (rev === 'HEAD' && !moved) {
-        moved = true;
-        rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
-        rig.git('add', '-A');
-        rig.git('commit', '-q', '-m', 'during the read');
-      }
-      return sha;
-    });
+    const resolveCommitSha = vi.spyOn(rig.gitService, 'resolveCommitSha');
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
     try {
       const call = toolOver(rig);
       const args = { fromReleaseName: 'v1', toReleaseName: 'v2', include: ['entities'] };
-      // Read at the SHA the key names: the content of v2's commit.
       const first = await call(args);
-      expect(moved).toBe(true);
       expect((entityRow(first.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
-      // The new HEAD is its own key, with its own content.
+
+      // HEAD moves forward, then back: the diff between the markers never changes.
+      rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
+      rig.git('add', '-A');
+      rig.git('commit', '-q', '-m', 'after v2');
       const second = await call(args);
-      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 3');
-      // Back at the old commit, the old key answers the old content.
+      expect((entityRow(second.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
       rig.git('reset', '-q', '--hard', 'HEAD~1');
+      diffRefs.mockClear();
       const third = await call(args);
-      expect((entityRow(third.body, 'ep-ok')!.after as Row).name).toBe('OK 2');
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(third.body).toEqual(first.body);
+      expect(resolveCommitSha.mock.calls.some(([rev]) => rev === 'HEAD')).toBe(false);
     } finally {
       warn.mockRestore();
       rig.cleanup();
@@ -1947,7 +1942,9 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
  * answers a presence projection (existence and sizes, no content) and marks an
  * entity refused by the payload upgrade with `rejected` in every projection.
  * Against a real `ReleaseService` over a temporary git repository
- * (`releaseRejectedRig`): `v2` is the latest release, so its reign runs to HEAD.
+ * (`releaseRejectedRig`): `v2` is the latest release; its state is the tree of
+ * its own marker, so a page or entity committed after it is read through a
+ * further release `v3` (`releaseAfter`).
  */
 describe('release_show — filters, presence projection, refused payloads (2.1.118)', () => {
   type Row = Record<string, unknown> & { type: string; slug: string };
@@ -1969,9 +1966,15 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
 
   const ENDPOINT_REJECTED = { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.endpoint}` };
   const DTO_REJECTED = { fromVersion: 1, toVersion: 2, reason: `step v1 threw: ${LEGACY_REASON.dto}` };
-  /** The UTF-8 byte length of an entity file as it stands in the working tree (= HEAD here). */
+  /** The UTF-8 byte length of an entity file as it stands in the working tree (= the release read here). */
   const fileSize = (rig: ReturnType<typeof releaseRejectedRig>, type: string, slug: string): number =>
     fs.statSync(path.join(rig.entitiesDir, type, `${slug}.json`)).size;
+  /** A further release over the working tree, committed with its marker — as the rig makes v1 and v2. */
+  const releaseAfter = (rig: ReturnType<typeof releaseRejectedRig>, name: string): void => {
+    rig.releaseService.createRelease({ name, description: name }, 'user');
+    rig.git('add', '-A');
+    rig.git('commit', '-q', '-m', name);
+  };
 
   it('[ac:ac-release-show-bez-projekcji-oznacza-encj] release_show without a projection marks an entity refused by the payload upgrade with `rejected`', async () => {
     const rig = releaseRejectedRig();
@@ -2086,14 +2089,13 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       // A page with frontmatter, two anchored sections (one nested) and multi-byte text,
-      // committed after v2: v2 is the latest release, its reign runs to HEAD.
+      // released in v3 — a release's state is the tree of its own marker.
       const text =
         '---\ntitle: P\n---\n<!-- anchor: top00001 -->\n# Top\n\nZażółć\n\n<!-- anchor: sub00001 -->\n## Sub\n\nab\n';
       fs.writeFileSync(path.join(rig.pagesDir, 'map.md'), text);
-      rig.git('add', '-A');
-      rig.git('commit', '-q', '-m', 'map page');
+      releaseAfter(rig, 'v3');
 
-      const res = await showOver(rig)({ releaseName: 'v2', paths: ['pages/map.md'], projection: 'presence' });
+      const res = await showOver(rig)({ releaseName: 'v3', paths: ['pages/map.md'], projection: 'presence' });
       expect(res.isError).toBe(false);
       expect(res.body.total).toEqual({ entities: 5, pages: 1 });
       expect(res.body.pages).toEqual([
@@ -2114,7 +2116,7 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
       expect(res.body.pages[0].sections.map((s: { size: number }) => s.size)).toEqual([12, 4]);
       // A path absent in the release is a row `exists: false`, without size or sections.
       const missing = await showOver(rig)({
-        releaseName: 'v2',
+        releaseName: 'v3',
         include: ['pages'],
         paths: ['pages/map.md', 'pages/nope.md'],
         projection: 'presence',
@@ -2155,7 +2157,7 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
     }
   });
 
-  it('[ac:ac-po-commicie-release-show-najnowszego] after a commit, release_show of the latest release returns the state of the new HEAD', async () => {
+  it('[ac:ac-po-commicie-bez-markera-release-show-najnowszego] after a commit without a marker, release_show of the latest release returns the same state as before it', async () => {
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
@@ -2169,17 +2171,20 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
       expect((await call(args)).body).toEqual(first.body);
       expect(diffRefs).not.toHaveBeenCalled();
 
+      const presenceBefore = await call({ ...args, projection: 'presence' });
+      expect(presenceBefore.body.entities).toEqual([
+        { type: 'endpoint', slug: 'ep-ok', exists: true, size: fileSize(rig, 'endpoint', 'ep-ok') },
+      ]);
+
       rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3 after the release' });
       rig.git('add', '-A');
       rig.git('commit', '-q', '-m', 'after v2');
+      diffRefs.mockClear();
       const second = await call(args);
-      // A new HEAD is a new key: the state is read again, at the new commit.
-      expect(diffRefs).toHaveBeenCalled();
-      expect(second.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 3 after the release' }]);
-      const presence = await call({ ...args, projection: 'presence' });
-      expect(presence.body.entities).toEqual([
-        { type: 'endpoint', slug: 'ep-ok', exists: true, size: fileSize(rig, 'endpoint', 'ep-ok') },
-      ]);
+      // The marker did not move: the same key, the same state, from the cache.
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(second.body).toEqual(first.body);
+      expect((await call({ ...args, projection: 'presence' })).body).toEqual(presenceBefore.body);
     } finally {
       warn.mockRestore();
       rig.cleanup();
@@ -2235,11 +2240,11 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
     try {
       const broken = '{ not json';
       fs.writeFileSync(path.join(rig.entitiesDir, 'endpoint', 'ep-broken.json'), broken);
-      rig.git('add', '-A');
-      rig.git('commit', '-q', '-m', 'a file that does not parse');
+      // Released in v3: a file committed without a marker is in no release's state.
+      releaseAfter(rig, 'v3');
 
       const call = showOver(rig);
-      const args = { releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-broken', 'ep-ok'] };
+      const args = { releaseName: 'v3', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-broken', 'ep-ok'] };
       const presence = await call({ ...args, projection: 'presence' });
       expect(presence.isError).toBe(false);
       // The file is there: a row `exists: true` with the file's size, no name — not `exists: false`.
@@ -2259,36 +2264,28 @@ describe('release_show — filters, presence projection, refused payloads (2.1.1
     }
   });
 
-  it('cache: HEAD moving between resolving the reign\'s SHA and the read does not cache the new state under the old key', async () => {
+  it('cache: the key is the marker\'s SHA — HEAD is never resolved, so HEAD moving cannot put another state under it', async () => {
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const resolveOriginal = rig.gitService.resolveCommitSha.bind(rig.gitService);
-    let moved = false;
-    // A commit lands right after the read resolved HEAD, before the git reads.
-    vi.spyOn(rig.gitService, 'resolveCommitSha').mockImplementation(async (rev, repo) => {
-      const sha = await resolveOriginal(rev, repo);
-      if (rev === 'HEAD' && !moved) {
-        moved = true;
-        rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
-        rig.git('add', '-A');
-        rig.git('commit', '-q', '-m', 'during the read');
-      }
-      return sha;
-    });
+    const resolveCommitSha = vi.spyOn(rig.gitService, 'resolveCommitSha');
+    const diffRefs = vi.spyOn(rig.gitService, 'diffRefs');
     try {
       const call = showOver(rig);
       const args = { releaseName: 'v2', include: ['entities'], entityTypes: ['endpoint'], slugs: ['ep-ok'] };
-      // Read at the SHA the key names: the state of v2's commit.
       const first = await call(args);
-      expect(moved).toBe(true);
       expect(first.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
-      // The new HEAD is its own key, with its own state.
+      // HEAD moves forward, then back: v2's state never changes.
+      rig.writeEntity('endpoint', 'ep-ok', { name: 'OK 3' });
+      rig.git('add', '-A');
+      rig.git('commit', '-q', '-m', 'after v2');
       const second = await call(args);
-      expect(second.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 3' }]);
-      // Back at the old commit, the old key answers the old state.
+      expect(second.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
       rig.git('reset', '-q', '--hard', 'HEAD~1');
+      diffRefs.mockClear();
       const third = await call(args);
-      expect(third.body.entities).toEqual([{ type: 'endpoint', slug: 'ep-ok', name: 'OK 2' }]);
+      expect(diffRefs).not.toHaveBeenCalled();
+      expect(third.body).toEqual(first.body);
+      expect(resolveCommitSha.mock.calls.some(([rev]) => rev === 'HEAD')).toBe(false);
     } finally {
       warn.mockRestore();
       rig.cleanup();

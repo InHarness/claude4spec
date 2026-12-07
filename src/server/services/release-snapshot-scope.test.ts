@@ -206,14 +206,17 @@ describe('release snapshots — scope, cache and cost', () => {
     expect(scoped.pages).toEqual([]);
   });
 
-  it('a new commit is a new state — the latest release, whose reign runs to HEAD, is read again', async () => {
+  it('a commit without a marker is no new state — the latest release reads its own marker\'s tree, from the cache', async () => {
     const before = await releases.getReleaseSnapshot(v2Id);
     expect(before.pages.find((p) => p.path === 'b.md')?.data).toMatchObject({ content: expect.stringContaining('untouched') });
     writePage('b.md', '# B\n\ncommitted later\n');
     git('add', '-A');
     git('commit', '-q', '-m', 'later');
+    const { openBlobReader } = recordBlobReads(gitService);
     const after = await releases.getReleaseSnapshot(v2Id);
-    expect(after.pages.find((p) => p.path === 'b.md')?.data).toMatchObject({ content: expect.stringContaining('committed later') });
+    expect(openBlobReader).not.toHaveBeenCalled();
+    expect(after).toEqual(before);
+    expect(after.pages.find((p) => p.path === 'b.md')?.data).toMatchObject({ content: expect.stringContaining('untouched') });
   });
 
   it('the release marker lookup runs no detect() and is cached under HEAD', async () => {

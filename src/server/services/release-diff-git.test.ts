@@ -405,7 +405,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     });
   });
 
-  it('[ac:ac-release-diff-dla-wydania-ktorego-plik][ac:ac-release-show-dla-wydania-ktorego-plik] a release whose file is written but never committed is RELEASE_CONTENT_UNAVAILABLE for diff and snapshot — the refusal names it', async () => {
+  it('[ac:ac-release-diff-dla-wydania-ktorego-plik][ac:ac-release-show-dla-wydania-ktorego-plik][ac:ac-release-show-wydania-zamrozonego-nie] a release whose file is written but never committed is RELEASE_CONTENT_UNAVAILABLE for diff and snapshot — the refusal names it; the frozen release before it reads on', async () => {
     const pagesDir = path.join(dir, 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
     const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -432,9 +432,15 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     const refusal = { code: 'RELEASE_CONTENT_UNAVAILABLE', message: expect.stringContaining("'v2'") };
     await expect(releaseService.getReleaseDiff(v1Id, v2Id)).rejects.toMatchObject(refusal);
     await expect(releaseService.getReleaseSnapshot(v2Id)).rejects.toMatchObject(refusal);
-    // v1 is frozen: its reign ends right before v2's marker — which is missing.
-    await expect(releaseService.getReleaseSnapshot(v1Id)).rejects.toMatchObject(refusal);
-    await expect(releaseService.getUnreleasedDiff(v1Id)).rejects.toMatchObject(refusal);
+    // v1 is frozen, its successor v2 has no marker — v1's state is the tree of
+    // its OWN marker, so it reads on, unaffected by the missing successor.
+    const v1Snap = await releaseService.getReleaseSnapshot(v1Id);
+    expect(v1Snap.pages.map((p) => p.path)).toEqual(['a.md']);
+    expect((v1Snap.pages[0]!.data as { content: string }).content).toBe('A v1');
+    const v1State = await releaseService.readReleaseState(v1Id);
+    expect(v1State.pages.map((p) => p.path)).toEqual(['a.md']);
+    const unreleased = await releaseService.getUnreleasedDiff(v1Id);
+    expect(unreleased.pages.map((p) => [p.path, p.op])).toEqual([['a.md', 'modified']]);
   });
 
   it('a marker that exists only in a shadow ref (refs/runs/*) does not count — RELEASE_CONTENT_UNAVAILABLE', async () => {
@@ -498,10 +504,10 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     releaseStore.write('v1', { name: 'v1', slug: 'v1', description: 'First', createdAt: new Date(0).toISOString(), createdBy: 'user', roots: ['pages'] });
     await git(['add', '.'], dir);
     await git(['commit', '-m', 'v1'], dir);
-    // Changes after the release, committed into its reign — and one left uncommitted.
+    // Changes after the release: one committed without a marker — and one left uncommitted.
     fs.writeFileSync(path.join(pagesDir, 'b.md'), 'B v1');
     await git(['add', '.'], dir);
-    await git(['commit', '-m', 'terminal commit inside the reign of v1'], dir);
+    await git(['commit', '-m', 'terminal commit after v1, no marker'], dir);
     fs.writeFileSync(path.join(pagesDir, 'c.md'), 'C uncommitted');
 
     // The cache row only — no entity_version / file_version rows at all.
@@ -515,8 +521,9 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
 
     const snap = await releaseService.getReleaseSnapshot(v1Id);
     expect(snap.release.name).toBe('v1');
-    // v1 is the latest: its reign runs to HEAD — a.md and b.md, never the uncommitted c.md.
-    expect(snap.pages.map((p) => p.path)).toEqual(['a.md', 'b.md']);
+    // v1's state is the tree of its marker — a.md only: neither the b.md
+    // committed after it without a marker nor the uncommitted c.md.
+    expect(snap.pages.map((p) => p.path)).toEqual(['a.md']);
     expect(snap.pages.every((p) => p.op === 'create')).toBe(true);
     expect((snap.pages[0]!.data as { content: string }).content).toBe('# A\n\nA v1\n');
     expect(snap.entities).toEqual([
@@ -528,18 +535,19 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     const initial = await releaseService.getReleaseDiff(null, v1Id);
     expect(initial.from).toBeNull();
     expect(initial.to).toEqual({ id: v1Id, name: 'v1' });
-    expect(initial.pages.map((p) => [p.path, p.op])).toEqual([
-      ['a.md', 'created'],
-      ['b.md', 'created'],
-    ]);
+    expect(initial.pages.map((p) => [p.path, p.op])).toEqual([['a.md', 'created']]);
     expect(initial.entities.map((e) => [e.type, e.slug, e.op])).toEqual([['dto', 'user', 'created']]);
 
     // The working tree is the current state: c.md is there, read off disk.
     const current = await releaseService.getWorkingTreeSnapshot();
     expect(current.release.name).toBe('current');
     expect(current.pages.map((p) => p.path)).toEqual(['a.md', 'b.md', 'c.md']);
+    // Everything since v1's marker, committed or not.
     const unreleased = await releaseService.getUnreleasedDiff(v1Id);
-    expect(unreleased.pages.map((p) => [p.path, p.op])).toEqual([['c.md', 'created']]);
+    expect(unreleased.pages.map((p) => [p.path, p.op])).toEqual([
+      ['b.md', 'created'],
+      ['c.md', 'created'],
+    ]);
   });
 
   it('[section:s7554pgt] no repository detected — the markers cannot resolve, so the diff is RELEASE_CONTENT_UNAVAILABLE, even if both releases have files', async () => {
@@ -582,12 +590,12 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
   // 2.1.111 (M17 `x6t0b4q4`, M28 `n4itjpu6`): two adjacent releases whose
   // identity files land in the SAME commit share one marker. There is no
   // fallback any more: the diff is computed from git and is approximate —
-  // here empty, since v1's reign ends right before the shared marker.
+  // here empty, since both states are the tree of the one shared marker.
   it('a marker shared by two releases gives an approximate diff from git — not a fallback, not an error', async () => {
     const pagesDir = path.join(dir, 'pages');
     fs.mkdirSync(pagesDir, { recursive: true });
     const { releaseService, releaseStore } = buildReleaseService(pagesDir);
-    // A base commit, so the shared marker has a parent (`M~1`).
+    // A base commit before the shared marker.
     await git(['add', '.'], dir);
     await git(['commit', '-m', 'base'], dir);
 
@@ -624,9 +632,8 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     const delta = await releaseService.getReleaseDiff(v1Id, v2Id);
     expect(delta.from).toEqual({ id: v1Id, name: 'v1' });
     expect(delta.to).toEqual({ id: v2Id, name: 'v2' });
-    // v1's reign closes at the shared marker's parent (the base commit), v2
-    // runs to HEAD: a.md is created between them.
-    expect(delta.pages.map((p) => [p.path, p.op])).toEqual([['a.md', 'created']]);
+    // Both sides read the shared marker's tree: no change between them.
+    expect(delta.pages).toEqual([]);
   });
 
   // M17 defect (brief 0-1-123-to-next.md): when the `pages` root is configured
@@ -889,8 +896,8 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     expect(delta.pages.some((p) => p.path === 'a.md' && p.op === 'modified')).toBe(true);
   });
 
-  describe('0.1.124 "reign" model', () => {
-    it('2.1.4: the successor comes from the release AXIS — a pulled-in release with a higher id but an older created_at is not the latest\'s successor', async () => {
+  describe('2.1.125 release state = the tree of the release\'s own marker', () => {
+    it('each release resolves to its OWN marker — never HEAD, never a successor\'s marker, whatever the axis or the ids say', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -911,21 +918,24 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       file('pulled', '2026-07-01T10:00:00.000Z');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'pulled'], dir);
+      const pulledMarker = (await git(['rev-parse', 'HEAD'], dir)).trim();
+      // A commit without a marker on top: HEAD moves, no release's state does.
+      fs.writeFileSync(path.join(pagesDir, 'later.md'), 'later');
+      await git(['add', '.'], dir);
+      await git(['commit', '-m', 'no marker'], dir);
       const row = (name: string) => db.prepare(`SELECT * FROM spec_release WHERE name = ?`).get(name);
-      const reign = (r: unknown) =>
-        (releaseService as unknown as { resolveReignRef(r: unknown): Promise<string> }).resolveReignRef(r);
-      // `local` is the latest on the axis — its reign runs to HEAD, whatever ids say.
-      expect(await reign(row('local'))).toBe('HEAD');
-      // `pulled` has `local` as successor: its reign closes right before local's marker.
-      expect(await reign(row('pulled'))).toBe(`${localMarker}~1`);
+      const state = (r: unknown) =>
+        (releaseService as unknown as { resolveReleaseState(r: unknown): Promise<string> }).resolveReleaseState(r);
+      // `local` is the latest on the axis — still its own marker, not HEAD.
+      expect(await state(row('local'))).toBe(localMarker);
+      // `pulled` sits before `local` on the axis — its own marker, not `local`'s.
+      expect(await state(row('pulled'))).toBe(pulledMarker);
     });
 
-    it('an implicit plain `git commit` between two release markers is absorbed into the OLDER release\'s reign, not left out', async () => {
-      // This is the behavior that distinguishes the reign model from the old
-      // anchor model: snapshot(v2) = M_v3~1 (the commit right before v3's
-      // marker), not v2's own marker commit — so a plain terminal `git
-      // commit` made after v2 but before v3 counts as part of v2's reign and
-      // shows up in a v1..v2 diff.
+    it('[ac:ac-zmiana-zacommitowana-po-wydaniu-va-a] a plain `git commit` between two release markers is in the delta of the NEXT release, not of the older one', async () => {
+      // snapshot(vN) is the tree of vN's own marker: a plain terminal `git
+      // commit` made after v2 but before v3 is not in v2's state, so it shows
+      // up in release_diff(v2, v3) (and v1..v3), never in v1..v2.
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -962,9 +972,9 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'v2 (its own marker commit)'], dir);
 
-      // Implicit pull: a plain terminal commit, no release created for it —
-      // this lands BETWEEN v2's marker and v3's marker.
-      fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A v2.5 (implicit)');
+      // A plain terminal commit, no release created for it — this lands
+      // BETWEEN v2's marker and v3's marker, on a page v3 leaves as it is.
+      fs.writeFileSync(path.join(pagesDir, 'b.md'), 'B implicit');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'implicit terminal commit, no release'], dir);
 
@@ -972,6 +982,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       const info3 = db
         .prepare(`INSERT INTO spec_release (name, slug, description, created_by, created_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
         .run('v3', 'v3', 'Third', 'user');
+      const v3Id = Number(info3.lastInsertRowid);
       releaseStore.write('v3', {
         name: 'v3',
         slug: 'v3',
@@ -983,17 +994,26 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'v3 (its own marker commit)'], dir);
 
-      const delta = await releaseService.getReleaseDiff(v1Id, v2Id);
-      const aChange = delta.pages.find((p) => p.path === 'a.md');
-      expect(aChange?.op).toBe('modified');
-      const lines = aChange?.modified_sections[0]?.line_diff.lines ?? [];
-      // The diff runs all the way to the implicit commit's content, NOT v2's
-      // own commit content — proving snapshot(v2) resolved to M_v3~1.
-      expect(lines.some((l) => l.op === 'added' && l.content === 'A v2.5 (implicit)')).toBe(true);
-      expect(lines.some((l) => l.op === 'added' && l.content === 'A v2')).toBe(false);
+      // v1..v2 ends at v2's own marker: a.md as v2 committed it, no b.md.
+      const delta12 = await releaseService.getReleaseDiff(v1Id, v2Id);
+      expect(delta12.pages.map((p) => [p.path, p.op])).toEqual([['a.md', 'modified']]);
+      const lines12 = delta12.pages[0]?.modified_sections[0]?.line_diff.lines ?? [];
+      expect(lines12.some((l) => l.op === 'added' && l.content === 'A v2')).toBe(true);
+
+      // v2..v3 carries the change committed between the markers.
+      const delta23 = await releaseService.getReleaseDiff(v2Id, v3Id);
+      expect(delta23.pages.map((p) => [p.path, p.op])).toEqual([
+        ['a.md', 'modified'],
+        ['b.md', 'created'],
+      ]);
+      const delta13 = await releaseService.getReleaseDiff(v1Id, v3Id);
+      expect(delta13.pages.some((p) => p.path === 'b.md' && p.op === 'created')).toBe(true);
+
+      // The frozen v2 reads its own marker's tree: no b.md.
+      expect((await releaseService.getReleaseSnapshot(v2Id)).pages.map((p) => p.path)).toEqual(['a.md']);
     });
 
-    it('the LATEST release\'s reign extends to HEAD, including uncommitted-at-release-time but since-committed changes', async () => {
+    it('[ac:ac-po-commicie-bez-markera-release-show-najnowszego] a commit without a marker after the LATEST release leaves its state as it was — the change is unreleased, not in the release', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -1030,19 +1050,40 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'v2 (its own marker commit)'], dir);
 
-      // v2 IS the latest release — one more implicit commit after it, still
-      // counts as part of v2's reign since there is no v3 yet.
+      const stateBefore = await releaseService.readReleaseState(v2Id);
+      const snapBefore = await releaseService.getReleaseSnapshot(v2Id);
+      expect(stateBefore.pages.map((p) => p.path)).toEqual(['a.md']);
+
+      // v2 IS the latest release — one more plain commit after it, no marker.
       fs.writeFileSync(path.join(pagesDir, 'a.md'), 'A latest (post-v2 implicit commit)');
+      fs.writeFileSync(path.join(pagesDir, 'b.md'), 'B after v2');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'implicit terminal commit after latest release'], dir);
 
+      // The same answer — from this service and from a fresh one with no cache.
+      const { releaseService: fresh } = buildReleaseService(pagesDir);
+      for (const svc of [releaseService, fresh]) {
+        const stateAfter = await svc.readReleaseState(v2Id);
+        expect({ ...stateAfter, release: undefined }).toEqual({ ...stateBefore, release: undefined });
+        expect(await svc.getReleaseSnapshot(v2Id)).toEqual(snapBefore);
+      }
+
+      // v1..v2 ends at v2's marker: the post-v2 commit is not in it.
       const delta = await releaseService.getReleaseDiff(v1Id, v2Id);
-      const aChange = delta.pages.find((p) => p.path === 'a.md');
-      const lines = aChange?.modified_sections[0]?.line_diff.lines ?? [];
-      expect(lines.some((l) => l.op === 'added' && l.content === 'A latest (post-v2 implicit commit)')).toBe(true);
+      expect(delta.pages.map((p) => [p.path, p.op])).toEqual([['a.md', 'modified']]);
+      const lines = delta.pages[0]?.modified_sections[0]?.line_diff.lines ?? [];
+      expect(lines.some((l) => l.op === 'added' && l.content === 'A v2')).toBe(true);
+      expect(lines.some((l) => l.content === 'A latest (post-v2 implicit commit)')).toBe(false);
+
+      // It is unreleased: v2..current carries it.
+      const unreleased = await releaseService.getUnreleasedDiff(v2Id);
+      expect(unreleased.pages.map((p) => [p.path, p.op])).toEqual([
+        ['a.md', 'modified'],
+        ['b.md', 'created'],
+      ]);
     });
 
-    it('getUnreleasedDiff git-anchored fast path: `:to=current` picks up UNCOMMITTED working-tree changes since the reign boundary, including a brand-new untracked page', async () => {
+    it('getUnreleasedDiff git-anchored fast path: `:to=current` picks up UNCOMMITTED working-tree changes since the release\'s marker, including a brand-new untracked page', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -1061,7 +1102,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
         roots: ['pages'],
       });
       await git(['add', '.'], dir);
-      await git(['commit', '-m', 'v1 (latest — reign extends to HEAD)'], dir);
+      await git(['commit', '-m', 'v1 (latest, its own marker)'], dir);
 
       // Uncommitted since v1's marker: a.md modified, b.md created and never
       // `git add`ed (must still surface via the untracked-file merge in
@@ -1096,7 +1137,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
         roots: ['pages'],
       });
       await git(['add', '.'], dir);
-      await git(['commit', '-m', 'v1 (latest — reign extends to HEAD)'], dir);
+      await git(['commit', '-m', 'v1 (latest, its own marker)'], dir);
       fs.writeFileSync(path.join(pagesDir, 'a.md'), '# A working tree');
 
       const probeRepo = vi.spyOn(gitService, 'probeRepo');
@@ -1268,7 +1309,7 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       return { newest, count: unreleasedCountOf(res.body.data.total) };
     }
 
-    it('[ac:ac-po-commicie-z-terminala-zmian-zrobion] committing from a terminal the changes made since the last release brings the counter the reopened list reads to 0', async () => {
+    it('committing from a terminal the changes made since the last release leaves them unreleased — the counter the reopened list reads stays as it was', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService, releaseStore } = buildReleaseService(pagesDir);
@@ -1291,11 +1332,12 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       fs.writeFileSync(path.join(pagesDir, 'b.md'), '# B new after v1');
       expect(await counterAsListFetchesIt(releaseService)).toEqual({ newest: 'v1', count: 2 });
 
-      // A plain commit from the terminal — no release, no app involvement.
+      // A plain commit from the terminal — no release, no marker: `current` is
+      // the working tree against v1's marker, so the commit changes nothing.
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'terminal commit'], dir);
 
-      expect(await counterAsListFetchesIt(releaseService)).toEqual({ newest: 'v1', count: 0 });
+      expect(await counterAsListFetchesIt(releaseService)).toEqual({ newest: 'v1', count: 2 });
     });
 
     it("[ac:ac-po-merge-u-gita-ktory-przyniosl-plik] a git merge that brings a release file which becomes the newest together with content changes leaves the counter the reopened list reads at 0", async () => {

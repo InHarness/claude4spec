@@ -19,7 +19,7 @@ import type { PagesService } from './pages.js';
 
 /**
  * 2.1.55 (M17) — a release is snapshot / diff / restore (the bundle is gone).
- * 2.1.111: the snapshot and the diff read git (the reign model); the restore
+ * 2.1.111: the snapshot and the diff read git (the tree of each release's marker); the restore
  * still reads the version tables. Of the files, only the roots of kind
  * `pages` take part; a page is keyed `(rootId, path)`, so the same relative
  * path under two `pages` roots is two files with two timelines, and files of

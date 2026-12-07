@@ -2911,11 +2911,13 @@ export function registerCoreOperations(): void {
    * existence and sizes without content, a filter item absent in the release
    * being a row `exists: false`. Entity rows of either projection carry
    * `rejected` when the payload upgrade refuses a step. The read may be cached,
-   * keyed by the resolved SHA of the reign's end, never by the release name.
+   * keyed by the SHA of the release's commit-marker, never by the release name;
+   * the state is the tree of that marker, so a commit without a new marker
+   * does not change the answer.
    */
   releaseOp(
     'release_show',
-    'One release by name (2.1.11: the only input identifier; a literal `current` / `initial` / `null` is RELEASE_NOT_FOUND): its identification surface (entity slugs and page paths present at the release), windowed per dimension. The state is read from git at the end of the release\'s reign; a cache, if any, is keyed by the resolved SHA, so after a commit the latest release answers with the new HEAD. `paths` and `slugs` follow the same rules as in `release_diff`: the filters narrow what is read, not only the answer, and an item they name but the release does not hold is not an error. With `projection: "presence"` the rows are presence rows — a page with its size and section map, an entity with its size, no content and no payload — and a filter item absent in the release comes back `exists: false`. An entity whose payload upgrade is refused keeps its row, marked `rejected: { fromVersion, toVersion, reason }`, in either projection.',
+    'One release by name (2.1.11: the only input identifier; a literal `current` / `initial` / `null` is RELEASE_NOT_FOUND): its identification surface (entity slugs and page paths present at the release), windowed per dimension. The state is read from git as the tree of the release\'s commit-marker; a cache, if any, is keyed by the marker\'s SHA, so a commit without a new release marker does not change the answer, also for the latest release. `paths` and `slugs` follow the same rules as in `release_diff`: the filters narrow what is read, not only the answer, and an item they name but the release does not hold is not an error. With `projection: "presence"` the rows are presence rows — a page with its size and section map, an entity with its size, no content and no payload — and a filter item absent in the release comes back `exists: false`. An entity whose payload upgrade is refused keeps its row, marked `rejected: { fromVersion, toVersion, reason }`, in either projection.',
     'read',
     {
       releaseName: z.string(),

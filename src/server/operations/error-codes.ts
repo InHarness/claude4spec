@@ -97,9 +97,9 @@ export const STATUS_FOR_CODE: Record<string, number> = {
   RELEASE_WORKFLOW_RUNNING: 409,
   /**
    * 2.1.111 (M17 `s7554pgt`) — `release_diff` / `release_show` on a release
-   * whose content git cannot give: its marker (or the marker of the successor
-   * the reign model needs) is in the history of no ref outside the shadow
-   * namespace. A state of the data, not a bad request — hence 409.
+   * whose content git cannot give: its own commit-marker (for `release_diff`,
+   * the marker of a side of the window) is in the history of no ref outside
+   * the shadow namespace. A state of the data, not a bad request — hence 409.
    */
   RELEASE_CONTENT_UNAVAILABLE: 409,
   NOT_IMPLEMENTED: 501,

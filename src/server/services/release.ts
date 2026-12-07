@@ -1379,30 +1379,26 @@ export class ReleaseService {
 
   /**
    * 2.1.111 (M17 `yukdkiup`): the full state at the end of a release — NOT the
-   * delta of that release. The state is `snapshot(vN)` of the reign model
-   * (`x6t0b4q4`): every file under the release pathspecs, read from git in the
-   * commit that closes the reign (`resolveReignRef`) — a page as its file's
+   * delta of that release. The state is `snapshot(vN)` (`x6t0b4q4`): every
+   * file under the release pathspecs, read from git in the tree of the
+   * release's commit-marker (`resolveReleaseState`) — a page as its file's
    * content, an entity as the record of its file. The version tables are
    * neither its source nor its fallback, so a clone without a local database
    * answers exactly like an installation with the full version history.
    *
-   * No marker for this release, or for the successor the reign needs
-   * (`resolveReleaseCommit` → `null`) ⇒ `RELEASE_CONTENT_UNAVAILABLE` (409).
+   * No marker for this release (`resolveReleaseCommit` → `null`) ⇒
+   * `RELEASE_CONTENT_UNAVAILABLE` (409); the successor's marker plays no part.
    */
   async getReleaseSnapshot(releaseId: number, scope?: SnapshotScope): Promise<SpecSnapshot> {
     const row = this.findReleaseRowById(releaseId);
     if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);
-    const ref = await this.resolveReignRef(row);
+    const sha = await this.resolveReleaseState(row);
     const release = this.toRelease(row);
     // The content at a commit never changes, so a FULL snapshot is cached under
-    // the commit's SHA (plus what shapes the rows: the active types' payload
+    // the marker's SHA (plus what shapes the rows: the active types' payload
     // versions and the pathspecs). The cache holds the promise, so concurrent
     // requests for the same state share one computation. A scoped request reads
     // only its rows — unless the full snapshot is already at hand.
-    const { git } = this.requireGitTrack();
-    const repo = await git.probeRepo();
-    const sha = repo ? await git.resolveCommitSha(ref, repo) : null;
-    if (!sha) return this.readSnapshot(release, ref, scope);
     const key = this.snapshotCacheKey(sha);
     const cached = this.snapshotCache.get(key);
     if (cached) {
@@ -1599,33 +1595,20 @@ export class ReleaseService {
   }
 
   /**
-   * 0.1.124 / 2.1.111 "reign" model (M17 `x6t0b4q4`): the commit closing the
-   * reign of `row` — `snapshot(vN)`:
-   *   - `row` frozen (a successor exists on the release AXIS) → `M_next~1`, the
-   *     state right before the successor's `createRelease` commit. When that
-   *     marker is a shadow acceptance's merge commit, `~1` is its first parent —
-   *     the master before the acceptance;
-   *   - `row` the latest → `HEAD`.
-   * The release's OWN marker must resolve too (`s7554pgt`): a release whose file
-   * never reached the history of a ref outside the shadow namespace has no
-   * content to show, even as the latest one. Either marker missing ⇒
-   * `RELEASE_CONTENT_UNAVAILABLE` naming that release. There is no fallback.
-   * A marker shared by several releases (absorbed by one commit) gives an
-   * approximate, possibly empty, diff — M28 `n4itjpu6`.
+   * 2.1.125 (M17 `x6t0b4q4`): the state of `row` — `snapshot(vN)` — is the tree
+   * of its OWN commit-marker, the commit that introduced its release file
+   * (`requireReleaseMarker`). When that marker is a shadow acceptance's merge
+   * commit, its tree is the master after the acceptance. The state depends on
+   * no other release's marker and on no moving ref: a frozen release reads the
+   * same whether or not its successor's marker resolves, and a commit without
+   * a marker leaves the latest release's state unchanged. Only a missing marker
+   * of `row` itself ⇒ `RELEASE_CONTENT_UNAVAILABLE` naming it (`s7554pgt`).
+   * There is no fallback. A marker shared by several releases (absorbed by one
+   * commit) gives them one state, so a diff between them is empty — M28
+   * `n4itjpu6`. Returns the marker's full SHA.
    */
-  private async resolveReignRef(row: ReleaseRow): Promise<string> {
-    await this.requireReleaseMarker(row);
-    // 2.1.4: the successor is the next release on the AXIS, not the next id —
-    // a release file pulled in through git has a higher id but may sit lower.
-    const nextRow = this.db
-      .prepare(
-        `SELECT * FROM spec_release
-          WHERE created_at > ? OR (created_at = ? AND id > ?)
-          ${AXIS_ORDER} LIMIT 1`,
-      )
-      .get(row.created_at, row.created_at, row.id) as ReleaseRow | undefined;
-    if (!nextRow) return 'HEAD';
-    return `${await this.requireReleaseMarker(nextRow)}~1`;
+  private async resolveReleaseState(row: ReleaseRow): Promise<string> {
+    return this.requireReleaseMarker(row);
   }
 
   /**
@@ -1634,7 +1617,7 @@ export class ReleaseService {
    * two-state core: it lists files with `diffRefToWorkingTree` (tracked changes
    * plus untracked files) and reads the NEW side straight off disk. It reuses the
    * core's classification and per-file diffs, so both paths classify and diff a
-   * changed file the same way. `refA` is a reign boundary, or git's empty tree.
+   * changed file the same way. `refA` is a release's marker, or git's empty tree.
    */
   private async diffAgainstWorkingTree(
     refA: string,
@@ -2065,7 +2048,7 @@ export class ReleaseService {
    * Structured semantic diff between two releases, read from git alone
    * (2.1.111, M17 `m17reldiff`): `release_diff(vA, vB)` is the two-state delta
    * core (`computeTwoStateDelta`, M17 `0jsqpl74`) on `snapshot(vA)`,
-   * `snapshot(vB)` of the reign model (`resolveReignRef`) — this method only
+   * `snapshot(vB)`, the trees of their markers (`resolveReleaseState`) — this method only
    * decides WHICH two states to compare and what they are to the user (the
    * `from`/`to` release meta); the file list, the per-root classification and
    * the page/entity diffs are the core's.
@@ -2074,8 +2057,8 @@ export class ReleaseService {
    * `snapshot(to)`, every element `op: 'create'`, `RawDelta.from === null`
    * (the signal for M21 / UI). Works on a fresh clone without a local database.
    *
-   * A side whose marker (or whose reign successor's marker) is missing ⇒
-   * `RELEASE_CONTENT_UNAVAILABLE` (409) — the version tables are no fallback.
+   * A side whose own marker is missing ⇒ `RELEASE_CONTENT_UNAVAILABLE` (409) —
+   * the version tables are no fallback; no other release's marker is read.
    */
   async getReleaseDiff(
     fromId: number | null,
@@ -2106,8 +2089,8 @@ export class ReleaseService {
 
     // One side after the other, the left first: the refusal names the side
     // whose content is missing, deterministically.
-    const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
-    const refB = await this.resolveReignRef(toRow);
+    const refA = fromRow ? await this.resolveReleaseState(fromRow) : EMPTY_TREE;
+    const refB = await this.resolveReleaseState(toRow);
     const { git } = this.requireGitTrack();
     const delta = await computeTwoStateDelta(
       { git, pageSerializer: this.pageSerializer, host: this.host },
@@ -2130,10 +2113,11 @@ export class ReleaseService {
    * 2.1.111 (M17 `m27h3z7a`, `phk61eqo`): diff a release against the current
    * state — the uncommitted working tree — read from git alone:
    * `snapshot(against)..working-tree`. For the latest release this is just the
-   * uncommitted changes; for an older one it also covers every reign after it.
-   * `fromId === null` diffs from git's empty tree (the channels refuse that
-   * pairing with `INVALID_DIFF_RANGE` before reaching here). A missing marker
-   * of `against` or of its successor ⇒ `RELEASE_CONTENT_UNAVAILABLE`.
+   * changes since its marker, committed or not; for an older one it also
+   * covers every release after it. `fromId === null` diffs from git's empty
+   * tree (the channels refuse that pairing with `INVALID_DIFF_RANGE` before
+   * reaching here). A missing marker of `against` ⇒
+   * `RELEASE_CONTENT_UNAVAILABLE`.
    */
   async getUnreleasedDiff(
     fromId: number | null,
@@ -2148,7 +2132,7 @@ export class ReleaseService {
   ): Promise<RawDelta> {
     const fromRow = fromId === null ? null : this.findReleaseRowById(fromId);
     if (fromId !== null && !fromRow) throw new DomainError('RELEASE_NOT_FOUND', `release #${fromId} not found`);
-    const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
+    const refA = fromRow ? await this.resolveReleaseState(fromRow) : EMPTY_TREE;
     const { entities, pages, files } = await this.diffAgainstWorkingTree(refA, this.withFilesByDefault(opts));
     return {
       from: fromRow ? { id: fromRow.id, name: fromRow.name } : null,
@@ -2172,12 +2156,12 @@ export class ReleaseService {
    *   - A refused upgrade keeps its row with `rejected`; the refusals of the
    *     call are logged at most once per entity type, when the pass ends.
    *   - `toId === null` is `current`, the uncommitted working tree: never cached.
-   *     Otherwise the pass is cached under the resolved SHAs of both reign ends
+   *     Otherwise the pass is cached under the SHAs of both sides' markers
    *     (`initial` for the empty state), the pathspecs, the page serializer's
    *     version and the identity of the active types' upgrade chains — never
-   *     under a release name, so the latest release (reign = HEAD) gets a new
-   *     key with every commit. The cache only spares repeats: the first call
-   *     pays one pass.
+   *     under a release name. A marker's tree never changes, so a commit
+   *     without a marker invalidates nothing. The cache only spares repeats:
+   *     the first call pays one pass.
    *
    * Same refusals as `getReleaseDiff` / `getUnreleasedDiff`: `RELEASE_NOT_FOUND`
    * for an id without a row, `RELEASE_CONTENT_UNAVAILABLE` for a missing marker.
@@ -2191,36 +2175,28 @@ export class ReleaseService {
 
     // One side after the other, the left first: the refusal names the side
     // whose content is missing, deterministically.
-    const refA = fromRow ? await this.resolveReignRef(fromRow) : EMPTY_TREE;
-    const refB = toRow ? await this.resolveReignRef(toRow) : null;
+    const refA = fromRow ? await this.resolveReleaseState(fromRow) : EMPTY_TREE;
+    const refB = toRow ? await this.resolveReleaseState(toRow) : null;
     const roots = this.resolveGitDiffScope(scope);
 
     let pass: DiffPass;
     if (refB === null) {
       pass = await this.readDiffPass(refA, null, roots, scope);
     } else {
-      const cached = await this.diffCacheKey(refA, refB, roots.pathspecs);
-      if (cached === null) {
-        pass = await this.readDiffPass(refA, refB, roots, scope);
+      const key = this.diffCacheKey(refA, refB, roots.pathspecs);
+      let pending = this.diffCache.get(key);
+      if (pending) {
+        // Refresh the entry's place in the LRU order.
+        this.diffCache.delete(key);
       } else {
-        const { key } = cached;
-        let pending = this.diffCache.get(key);
-        if (pending) {
-          // Refresh the entry's place in the LRU order.
-          this.diffCache.delete(key);
-        } else {
-          // Read at the SHAs the key names, never at the moving refs (HEAD):
-          // a commit between resolving the key and the git reads must not put
-          // the new content under the old SHA's key.
-          pending = this.readDiffPass(cached.shaA, cached.shaB, roots, scope);
-          pending.catch(() => this.diffCache.delete(key));
-        }
-        this.diffCache.set(key, pending);
-        while (this.diffCache.size > DIFF_CACHE_MAX) {
-          this.diffCache.delete(this.diffCache.keys().next().value!);
-        }
-        pass = await pending;
+        pending = this.readDiffPass(refA, refB, roots, scope);
+        pending.catch(() => this.diffCache.delete(key));
       }
+      this.diffCache.set(key, pending);
+      while (this.diffCache.size > DIFF_CACHE_MAX) {
+        this.diffCache.delete(this.diffCache.keys().next().value!);
+      }
+      pass = await pending;
     }
 
     const toRelease = toRow
@@ -2244,23 +2220,13 @@ export class ReleaseService {
   private readonly diffCache = new Map<string, Promise<DiffPass>>();
 
   /**
-   * The cache key of a pass between two commit-ishes (M17 `76xptain`), with
-   * the SHAs it was resolved to — the pass cached under the key reads at them
-   * (`EMPTY_TREE` stays `EMPTY_TREE`) — or `null` when a side does not resolve
-   * to a SHA (then nothing is cached).
+   * The cache key of a pass between two markers (M17 `76xptain`): their SHAs
+   * as `resolveReleaseState` returned them (`EMPTY_TREE` keyed as `initial`),
+   * plus what shapes the rows. A marker's SHA names an immutable tree, so the
+   * pass cached under the key reads at exactly those SHAs.
    */
-  private async diffCacheKey(
-    refA: string,
-    refB: string,
-    pathspecs: readonly string[],
-  ): Promise<{ key: string; shaA: string; shaB: string } | null> {
-    const { git } = this.requireGitTrack();
-    const repo = await git.probeRepo();
-    if (!repo) return null;
-    const shaA = refA === EMPTY_TREE ? EMPTY_TREE : await git.resolveCommitSha(refA, repo);
-    const shaB = await git.resolveCommitSha(refB, repo);
-    if (!shaA || !shaB) return null;
-    const key = JSON.stringify([
+  private diffCacheKey(shaA: string, shaB: string, pathspecs: readonly string[]): string {
+    return JSON.stringify([
       shaA === EMPTY_TREE ? 'initial' : shaA,
       shaB,
       [...pathspecs].sort(),
@@ -2268,7 +2234,6 @@ export class ReleaseService {
       chainIdentityKey(this.host),
       this.hasEntities,
     ]);
-    return { key, shaA, shaB };
   }
 
   /**
@@ -2329,8 +2294,8 @@ export class ReleaseService {
 
   /**
    * 2.1.118 (M17, spec-operation `release-show`) — the read behind
-   * `release_show`, in both projections: the state at the end of the release's
-   * reign (`resolveReignRef`), read from git over the SAME pathspecs as
+   * `release_show`, in both projections: the state of the release — the tree
+   * of its marker (`resolveReleaseState`) — read from git over the SAME pathspecs as
    * `release_diff` (`resolveGitDiffScope`: `paths`, `entityTypes`, `slugs` and
    * the dimensions of `include` narrow what is listed and read, not only what is
    * answered). Each entity file is parsed and run through the upgrade chain
@@ -2339,26 +2304,21 @@ export class ReleaseService {
    * (`ReleaseReadLog`). No content leaves this method — a row carries its
    * identity, its size and, for a page, its section map.
    *
-   * The read is cached under the resolved SHA of the reign's end — never under
-   * the release name — plus the pathspecs, the page serializer's version, the
-   * identity of the active types' upgrade chains and the entities capability
-   * (M17 `76xptain`). The latest release's reign ends at HEAD, so a commit gives
-   * it a new key: it answers with the state of the new HEAD.
+   * The read is cached under the marker's SHA — never under the release name —
+   * plus the pathspecs, the page serializer's version, the identity of the
+   * active types' upgrade chains and the entities capability (M17 `76xptain`).
+   * A marker's tree never changes, so a commit without a marker leaves the
+   * latest release's answer as it was.
    *
    * `RELEASE_NOT_FOUND` for an id without a row; `RELEASE_CONTENT_UNAVAILABLE`
-   * when its marker (or its successor's) is in no ref's history.
+   * when its own marker is in no ref's history.
    */
   async readReleaseState(releaseId: number, scope: ReleaseReadScope = {}): Promise<ReleaseStateRead> {
     const row = this.findReleaseRowById(releaseId);
     if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);
-    const ref = await this.resolveReignRef(row);
+    const sha = await this.resolveReleaseState(row);
     const release = this.toRelease(row);
     const roots = this.resolveGitDiffScope(scope);
-    const { git } = this.requireGitTrack();
-    const repo = await git.probeRepo();
-    if (!repo) throw new Error('[release] no git repository was detected for the project — its release state cannot be read');
-    const sha = await git.resolveCommitSha(ref, repo);
-    if (!sha) return { release, ...(await this.readStatePass(ref, roots)) };
     const key = JSON.stringify([
       sha,
       [...roots.pathspecs].sort(),
@@ -2371,7 +2331,6 @@ export class ReleaseService {
       // Refresh the entry's place in the LRU order.
       this.stateCache.delete(key);
     } else {
-      // Read at the SHA the key names, never at the moving ref (HEAD).
       pending = this.readStatePass(sha, roots);
       pending.catch(() => this.stateCache.delete(key));
     }

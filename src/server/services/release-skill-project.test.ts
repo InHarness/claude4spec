@@ -6,7 +6,7 @@
  * `entity_version` rows: the branch is taken by the capability, not by the
  * accident of an empty table or an empty directory.
  *
- * 2.1.111: the delta and the counter are read from git (the reign model), so
+ * 2.1.111: the delta and the counter are read from git (each release's marker tree), so
  * the fixtures commit their files; the restore still reads the version tables.
  */
 import fs from 'node:fs';

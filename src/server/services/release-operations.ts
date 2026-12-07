@@ -112,8 +112,8 @@ export function releaseListOperation(
  *      `entityTypes`, `slugs`, `paths` — before any `CONFLICTING_FILTERS`),
  *      then the window;
  *   2. the name resolves to its release (`RELEASE_NOT_FOUND` for a literal);
- *   3. the read — ONE pass at the end of the release's reign over the same
- *      pathspecs as `release_diff`: `paths`, `entityTypes`, `slugs` and the
+ *   3. the read — ONE pass over the tree of the release's marker, over the
+ *      same pathspecs as `release_diff`: `paths`, `entityTypes`, `slugs` and the
  *      dimensions of `include` narrow what is READ (`readReleaseState`);
  *   4. the projection — identification (default) or presence; entity rows carry
  *      `rejected` in both; then `total`, the window and the budget.
@@ -148,7 +148,7 @@ export async function releaseShowOperation(
     ...(includeEntities ? {} : { includeEntities: false }),
     ...(includePages ? {} : { includePages: false }),
   };
-  // 2.1.111: the release's content comes from git (end of its reign);
+  // 2.1.111: the release's content comes from git (the tree of its marker);
   // RELEASE_CONTENT_UNAVAILABLE when its marker is in no ref's history.
   const state = await deps.releaseService.readReleaseState(deps.releaseService.resolveReleaseId(params.releaseName), scope);
   return projection === 'presence'

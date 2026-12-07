@@ -1217,7 +1217,7 @@ describe('release routes — view=operation (2.1.11)', () => {
 
   beforeEach(async () => {
     // 2.1.111: every release state is read from git — each POST commits its
-    // release (the marker), with a page edit so the reigns differ.
+    // release (the marker), with a page edit so the release states differ.
     rig = gitRig('c4s-rel-view-', () => ROOTS);
     app = rig.app;
     releases = rig.releases;
@@ -1277,7 +1277,7 @@ describe('release routes — view=operation (2.1.11)', () => {
   // 2.1.55 — the record no longer contrasts the route with a portable export:
   // the bundle archive is gone, and the snapshot carries the plain
   // SpecSnapshot shape, nothing archive-like. 2.1.111: it is read from git —
-  // the files in the commit closing the release's reign.
+  // the files in the tree of the release's commit-marker.
   it('[entity:get-api-releases-nameorid-snapshot] GET /api/releases/:name/snapshot answers the raw SpecSnapshot by default, { data: release_show } under view=operation, 400 for an operation parameter without the view, 404 for a literal or unknown name', async () => {
     const raw = await request(app).get('/api/releases/v3/snapshot');
     expect(raw.status).toBe(200);
@@ -1285,7 +1285,7 @@ describe('release routes — view=operation (2.1.11)', () => {
     expect(Object.keys(raw.body).sort()).toEqual(['entities', 'pages', 'release', 'serializer_versions']);
     expect(raw.body.release.name).toBe('v3');
     expect(raw.body).toEqual(JSON.parse(JSON.stringify(await releases.getReleaseSnapshot(releases.resolveReleaseId('v3')))));
-    // The end of v3's reign: the pages committed up to and including v3, none of the later ones.
+    // The tree of v3's marker: the pages committed up to and including v3, none of the later ones.
     expect((raw.body.pages as Array<{ path: string }>).map((p) => p.path)).toEqual(['a.md', 'p1.md', 'p2.md', 'p3.md']);
     for (const field of ['data', 'bundleSchemaVersion', 'c4sVersion', 'roots', 'manifest', 'sha256', 'tarGzPath']) {
       expect(raw.body).not.toHaveProperty(field);
@@ -1427,7 +1427,7 @@ describe('release routes — view=operation (2.1.11)', () => {
     expect(frozen.body.error.code).toBe('RELEASE_FROZEN');
   });
 
-  it('[ac:ac-release-show-dla-wydania-ktorego-plik] [ac:ac-release-diff-dla-wydania-ktorego-plik] [entity:get-api-releases-nameorid-snapshot] a release whose metadata file was never committed has no content: snapshot (both views) and diff (both views) answer 409 RELEASE_CONTENT_UNAVAILABLE — and so does the release before it, whose reign the missing marker closes', async () => {
+  it('[ac:ac-release-show-dla-wydania-ktorego-plik] [ac:ac-release-diff-dla-wydania-ktorego-plik] [entity:get-api-releases-nameorid-snapshot] a release whose metadata file was never committed has no content: snapshot (both views) and diff (both views) answer 409 RELEASE_CONTENT_UNAVAILABLE — the release before it reads on, its state does not hang on its successor\'s marker', async () => {
     // Created through the service alone: the metadata file is written, no commit runs — no marker.
     rig.releases.createRelease({ name: 'v8', description: 'never committed' }, 'user');
     expect(fs.existsSync(path.join(rig.cwd, '.claude4spec', 'releases', 'v8.json'))).toBe(true);
@@ -1435,21 +1435,33 @@ describe('release routes — view=operation (2.1.11)', () => {
     for (const route of [
       '/api/releases/v8/snapshot',
       '/api/releases/v8/snapshot?view=operation',
-      '/api/releases/v7/snapshot',
       '/api/releases/v8/diff/current',
       '/api/releases/v8/diff/current?view=operation',
       '/api/releases/v1/diff/v8',
       '/api/releases/initial/diff/v8?view=operation',
-      '/api/releases/v7/diff/current',
     ]) {
       const res = await request(app).get(route);
       expect(res.status, route).toBe(409);
       expect(res.body.error.code, route).toBe('RELEASE_CONTENT_UNAVAILABLE');
     }
 
-    // The releases whose reigns git can close still answer.
-    expect((await request(app).get('/api/releases/v6/snapshot')).status).toBe(200);
-    expect((await request(app).get('/api/releases/v1/diff/v6?view=operation')).status).toBe(200);
+    // Every release with its own marker still answers — v7 too, though its
+    // successor v8 has no marker: a frozen release's state is its own marker's tree.
+    const v7 = await request(app).get('/api/releases/v7/snapshot');
+    expect(v7.status).toBe(200);
+    expect((v7.body.pages as Array<{ path: string }>).map((p) => p.path)).toEqual(
+      ['a.md', 'p1.md', 'p2.md', 'p3.md', 'p4.md', 'p5.md', 'p6.md', 'p7.md'],
+    );
+    expect(v7.body).toEqual(JSON.parse(JSON.stringify(await releases.getReleaseSnapshot(releases.resolveReleaseId('v7')))));
+    for (const route of [
+      '/api/releases/v7/snapshot?view=operation',
+      '/api/releases/v6/snapshot',
+      '/api/releases/v7/diff/current',
+      '/api/releases/v1/diff/v7?view=operation',
+      '/api/releases/v1/diff/v6?view=operation',
+    ]) {
+      expect((await request(app).get(route)).status, route).toBe(200);
+    }
   });
 
   it('[ac:ac-release-diff-z-fromreleasename-null-n] [ac:ac-release-show-na-swiezym-klonie-bez-lo] on a fresh clone with an empty local database the diff from the empty state and the snapshot read from git alone', async () => {

@@ -2571,10 +2571,9 @@ export class GitService {
    * the repo, or the file has never been added (e.g. `git.enabled` was off
    * when it was created — B3, a known open edge). Never throws.
    *
-   * 0.1.124: the marker itself is no longer used directly as a diff boundary
-   * — `ReleaseService.resolveReignRef` derives the actual "reign" snapshot
-   * boundary from it (the commit before the NEXT release's marker, or `HEAD`
-   * for the latest release).
+   * 2.1.125: the release's state is the tree of this marker commit
+   * (`ReleaseService.resolveReleaseState`) — no look-ahead to the next
+   * release's marker and no `HEAD` for the latest release.
    *
    * Deliberately NOT `git log --diff-filter=A -1 --format=%H` — `git log`
    * without `--reverse` walks history newest-first, so a bare `-1` returns
@@ -2821,8 +2820,8 @@ export class GitService {
    * CURRENT working tree (`git diff --name-status <sha> -- <pathspecs>`, no
    * second ref — includes both staged and unstaged changes to TRACKED
    * paths), PLUS untracked new files under `pathspecs` surfaced as `'A'`. Used
-   * by the reign-model `getUnreleasedDiff` git-anchored fast path
-   * (`:to='current'`).
+   * by the `getUnreleasedDiff` git-anchored fast path (`:to='current'`),
+   * from the tree of the latest release's marker.
    *
    * `git diff <ref>` alone never reports untracked files — that's a git
    * quirk (diff only compares tracked/staged content), not a bug — so a page
@@ -2871,11 +2870,8 @@ export class GitService {
   /**
    * 0.1.124 read-only: is `sha` an ancestor of (or equal to) the current
    * branch's HEAD (`git merge-base --is-ancestor <sha> HEAD`)? Used by the
-   * "reign" snapshot resolution (`ReleaseService.resolveReignRef`) to guard
-   * against a release marker that's no longer reachable from HEAD (e.g. an
-   * implicit-pull commit later rebased away) — the reign-model diff must
-   * fall back to the SQL/version-table path rather than trust a stale
-   * marker. Gated on a detected repository; never throws — any failure (no repo, `sha` doesn't exist, `sha` genuinely isn't an
+   * workflow-run read (`run-read.ts`) to tell an accepted run's tip from one
+   * still outside HEAD. Gated on a detected repository; never throws — any failure (no repo, `sha` doesn't exist, `sha` genuinely isn't an
    * ancestor) all resolve to `false`, the conservative "don't trust it"
    * answer.
    */
@@ -3448,8 +3444,8 @@ export class GitService {
    * M28 5vgl0yhy — merge on divergence, each refusal leaving the repository
    * untouched: modified tracked files → `dirty-blocked` (a merge commit needs a
    * clean tree); new files in the `releases` root on both sides since the
-   * merge base → `diverged` / `releases-on-both-sides` (the reign rule only
-   * survives a merge with new release markers on at most one side); a content
+   * merge base → `diverged` / `releases-on-both-sides` (release markers keep
+   * a linear order only with new markers on at most one side); a content
    * conflict → `diverged` / `conflicts` (decided by `git merge-tree` in memory:
    * no merge in progress, no conflict markers on disk). Otherwise the merge
    * commit `Merge <upstream> into <branch>` is built off-tree and HEAD is

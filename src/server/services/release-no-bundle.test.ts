@@ -2,7 +2,7 @@
  * 2.1.55 (M17) — a release is no longer a portable `tar.gz`. The bundle
  * archive, its `manifest.json` (dto `bundle-manifest`), the sanitized config
  * copy and the temp-file lifecycle are gone; 2.1.111: a release's content is
- * read from git (the end of its reign), never from an archive nor from the
+ * read from git (the tree of its commit-marker), never from an archive nor from the
  * version tables.
  */
 

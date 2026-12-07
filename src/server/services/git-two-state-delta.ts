@@ -5,7 +5,7 @@
  * It computes the structural delta of entities and pages between two states of
  * the repository — each a commit or a tree — over the pathspecs of the release
  * roots. Every use of the git track goes through it: the release diff
- * (`ReleaseService.getReleaseDiff`, on the two reign snapshots) and the shadow
+ * (`ReleaseService.getReleaseDiff`, on the trees of the two releases' markers) and the shadow
  * comparison (M17 shadow diff). Which two states to compare, which side is which
  * and what they mean to the user is the CALLER's knowledge alone: this module
  * knows nothing of releases or SQLite and takes neither a release row nor a

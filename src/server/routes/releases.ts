@@ -129,8 +129,8 @@ export function releasesRouter(
   /**
    * Internal-only consumer: konsumowane wyłącznie przez stronę release detail
    * (UI L5) do renderowania kart `single_element` w stanie `from` dla deleted
-   * entities. Projekcja domyślna to surowy SpecSnapshot czytany z gita (koniec
-   * reign wydania, 2.1.111); `view=operation` zwraca payload `release_show` w
+   * entities. Projekcja domyślna to surowy SpecSnapshot czytany z gita (drzewo
+   * commita-markera wydania, 2.1.125); `view=operation` zwraca payload `release_show` w
    * `{ data }`. Wydanie bez commita-markera ⇒ 409 RELEASE_CONTENT_UNAVAILABLE.
    *
    * 2.1.118 (endpoint `get-api-releases-nameorid-snapshot`): `view=presence`

@@ -11,7 +11,7 @@
  * installation can also diff, upgrade and restore.
  *
  * 2.1.111 (M17 `yukdkiup`): the snapshot is read from git — the entity files
- * in the commit closing the release's reign — so the fixtures commit files;
+ * in the tree of the release's commit-marker — so the fixtures commit files;
  * the version tables play no part.
  */
 
@@ -111,7 +111,7 @@ describe('ReleaseService — snapshot type coverage (0.2.11)', () => {
     fs.writeFileSync(path.join(entitiesDir, type, `${slug}.json`), JSON.stringify(data));
   }
 
-  /** Cuts a release and commits it — the release's reign then runs to HEAD. */
+  /** Cuts a release and commits it — that commit is its marker, whose tree is its state. */
   async function releasedSnapshot() {
     const id = releases.createRelease({ name: 'v1', description: 'First' }, 'user').id;
     execFileSync('git', ['add', '-A'], { cwd });
@@ -161,7 +161,7 @@ describe('ReleaseService — snapshot type coverage (0.2.11)', () => {
   /**
    * 2.1.55 (M17 dto `spec-snapshot-entity-row`): one entity entry of a
    * `SpecSnapshot` is exactly `{ type, slug, op, data }`. 2.1.111: the state is
-   * the files present at the end of the reign, so an entity deleted before it
+   * the files present in the tree of the release's marker, so an entity deleted before it
    * is simply absent — there is no tombstone to carry.
    */
   it('[entity:spec-snapshot-entity-row] an entity row carries exactly type, slug, op and data, and a deleted entity is absent', async () => {

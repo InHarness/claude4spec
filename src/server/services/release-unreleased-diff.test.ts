@@ -228,7 +228,7 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       expect(delta.pages).toEqual([]);
     });
 
-    it('work committed after the latest release belongs to its reign — only the uncommitted rest is unreleased', async () => {
+    it('work committed after the latest release without a marker is not in it — it is unreleased, with the uncommitted rest', async () => {
       writePage('a.md', 'released');
       const relId = release('v1');
       writePage('a.md', 'committed from a terminal');
@@ -236,10 +236,13 @@ describe('ReleaseService — compare-with-current-state (0.1.122)', () => {
       writePage('c.md', 'uncommitted');
 
       const delta = await releases.getUnreleasedDiff(relId);
-      expect(delta.pages.map((p) => [p.path, p.op])).toEqual([['c.md', 'created']]);
+      expect(delta.pages.map((p) => [p.path, p.op])).toEqual([
+        ['a.md', 'modified'],
+        ['c.md', 'created'],
+      ]);
     });
 
-    it('from an older release the diff covers every later reign plus the working tree', async () => {
+    it('from an older release the diff covers every later release plus the working tree', async () => {
       writePage('a.md', 'v1');
       const v1 = release('v1');
       writePage('a.md', 'v2');

@@ -542,8 +542,8 @@ describe('GitService — merge primitives of the shadow acceptance (2.1.47)', ()
         // [section:eu1rffp6] the release file enters only in the merge commit — counted against
         // the first parent, that commit is the marker.
         expect(await svc.resolveReleaseCommit(releaseFile)).toBe(await sha('HEAD'));
-        // [section:m17reldiff] the reign boundary `M_next~1` of this marker (release.ts `resolveReignRef`)
-        // is its first parent — master before the acceptance.
+        // [section:m17reldiff] the release's state is this marker's tree (release.ts `resolveReleaseState`)
+        // — master after the acceptance; its first parent is master before it.
         expect(await sha(`${await sha('HEAD')}~1`)).toBe(headBefore);
       },
     );

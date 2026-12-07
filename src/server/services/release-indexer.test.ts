@@ -274,7 +274,8 @@ describe('ReleaseIndexerService — upsert-by-slug id stability', () => {
    * 2.1.45 (M17 d8871ce9) — a release file and content changes pulled in by ONE
    * git merge, the pulled release becoming the newest on the axis: the indexer
    * adds the release to the axis and assigns it NO versions. The merged content
-   * is committed, so git counts it in the pulled release's reign (counter 0),
+   * is committed with the release file, so it is in the tree of the pulled
+   * release's marker (counter 0),
    * while the cache keeps those captures as versions without a release.
    */
   it('[section:d8871ce9] a merged-in newest release file assigns no versions — captured content stays without a release', async () => {
