@@ -236,6 +236,11 @@ export interface RunHandoff {
   decisions: string[];
   conflicts: string[];
   commits: string[];
+  /**
+   * 2.1.124 (mcp-tool `run-tools-get-run` `returns`, M66 `6eai970x`): the state of the
+   * workflow run at the loop's exit, as the report gives it; absent when the report has none.
+   */
+  runState?: string;
 }
 
 /**
@@ -244,6 +249,7 @@ export interface RunHandoff {
  * `message`, as the report gives them.
  */
 export interface RunHandoffView extends RunHandoff {
+  runState?: string;
   code?: string;
   message?: string;
 }
@@ -382,6 +388,8 @@ function pickHandoff(v: unknown): RunHandoffView | undefined {
     conflicts: strings(v.conflicts),
     commits: strings(v.commits),
   };
+  // 2.1.124 (mcp-tool `run-tools-get-run` `returns`): the report's `runState`, verbatim, when it gives one.
+  if (typeof v.runState === 'string' && v.runState !== '') handoff.runState = v.runState;
   // 2.1.116 (`get-run` `zachowanie`): a `failed` report also gives its code and message.
   if (v.outcome === 'failed') {
     if (typeof v.code === 'string' && v.code !== '') handoff.code = v.code;

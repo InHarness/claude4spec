@@ -77,7 +77,7 @@ const RUN_TOOL_RECORDS: Record<string, WriteToolRecord> = {
     server: 'run-tools',
     name: 'get_run',
     description:
-      'Reports the state of a Remote Run ordered earlier with run_remote: state, outcome, reason and the handoff when there is one — never logs. When the Remote Run left a result, tells that its shadow can be reviewed on the workspace Shadows screen, with changes grouped by project, that the shadow is already accepted, or that it is superseded by a continuation. Use it when the user asks how a Remote Run is doing.',
+      'Reports the state of a Remote Run ordered earlier with run_remote: state, outcome, reason and the handoff when there is one — never logs. When the Remote Run left a result, tells that its shadow can be reviewed on the workspace Shadows screen, with changes grouped by project, that the shadow is already accepted, or that it is superseded by a continuation. The handoff carries runState (waiting, interrupted or done) when the report gives it. shadow is null when the Remote Run has no resultSha, else { id, visible, accepted, filter?, refMissing?, supersededBy? }: filter is why the shadow list rejected it, refMissing that the result ref is not in the repository, supersededBy the runIds of the continuations. Use it when the user asks how a Remote Run is doing.',
     params: [{ name: 'runId', type: 'string', required: true, description: 'Id returned by run_remote.' }],
     hints: { readOnlyHint: false, destructiveHint: null, idempotentHint: true, openWorldHint: true },
   },

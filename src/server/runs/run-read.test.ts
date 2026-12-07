@@ -266,6 +266,26 @@ describe('get_run / cancel_run (spec-operations get-run, cancel-run)', () => {
       expect((await getRun(deps, { runId: RUN })).handoff).toEqual({ summary: 'S.', decisions: [], conflicts: [], commits: [] });
     });
 
+    it('[entity:run-tools-get-run] 2.1.124: the handoff carries the report\'s `runState` verbatim — from the host and from the record; absent when the report has none', async () => {
+      register();
+      const report = { outcome: 'partial', runState: 'waiting', summary: 'Waiting.', decisions: [], conflicts: [], commits: ['abc'] };
+      stub.reply = () => ({ status: 200, body: runBody({ outcome: 'partial', handoff: report }) });
+      expect((await getRun(deps, { runId: RUN })).handoff).toEqual({
+        summary: 'Waiting.',
+        decisions: [],
+        conflicts: [],
+        commits: ['abc'],
+        runState: 'waiting',
+      });
+
+      stub.reply = () => ({ status: 200, body: runBody({ handoff: { summary: 'S.', decisions: [], conflicts: [], commits: [], runState: '' } }) });
+      expect((await getRun(deps, { runId: RUN })).handoff).not.toHaveProperty('runState');
+
+      stub.reply = () => apiError(404, 'run_not_found');
+      await fx.pushRunRecord(RUN, record({ outcome: 'partial', handoff: { ...report, runState: 'interrupted' } }));
+      expect((await getRun(deps, { runId: RUN })).handoff).toMatchObject({ runState: 'interrupted' });
+    });
+
     it('[ac:ac-get-run-remote-runu-anulowanego-ktore] get_run of a Remote Run cancelled whose run ended in the grace period gives `stopSignal: "cancel"` — from the host and from the record; without a signal the field is absent', async () => {
       register();
       stub.reply = () => ({ status: 200, body: runBody({ outcome: 'partial', stopSignal: 'cancel' }) });
