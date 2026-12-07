@@ -157,6 +157,23 @@ const RECORDS: Record<string, WriteToolRecord> = {
   },
   // 2.1.121 (M23 `m23mcp01`) — the builder's deviation, filed to a declared spec project.
   'implementation-tools-create-patch': PATCH_TOOL_RECORDS['implementation-tools-create-patch']!,
+  // 2.1.122 (M65 `1zgve19j`, M68) — the command tools over the run's command set.
+  'implementation-tools-list-commands': {
+    server: 'implementation-tools',
+    name: 'list_commands',
+    description:
+      'List the project commands you may run, each with its id, kind (`check`, `setup` or `other`), the exact command line it runs and its time limit in seconds. The `run` text is what the command does. Run one with `run_command`. Takes no arguments.',
+    params: [],
+    hints: READ_HINTS,
+  },
+  'implementation-tools-run-command': {
+    server: 'implementation-tools',
+    name: 'run_command',
+    description:
+      "Run one project command by its id, exactly as registered, in the project directory, and get its exit code and output. The command takes no extra arguments: a narrower run is a separate registered command. Output longer than the limit keeps its head and tail. A command still running at its time limit is killed and returns `timedOut: true`. Exit code 127 means the shell did not find the command's program.",
+    params: [{ name: 'id', type: 'string', required: true, description: 'Id of a command returned by `list_commands`.' }],
+    hints: { readOnlyHint: false, destructiveHint: null, idempotentHint: null, openWorldHint: null },
+  },
 };
 
 // ── a code repository with an implementation file ────────────────────────────
@@ -332,14 +349,15 @@ function commitStepOf(w: World, runId: string, stepId: string, file = `src/${run
 describe('implementation-tools — the whole set in every brief_implementation thread (M65 1zgve19j, 2.1.122)', () => {
   it('[section:1zgve19j] [ac:ac-katalog-narzedzi-watku-roli-builder-n] [ac:ac-podwatek-roli-planner-builder-verifie] every node mounts the same whole set on the server `implementation-tools`, in the `<tooling>` order; the names are the records\'', async () => {
     expect(IMPLEMENTATION_TOOLS_SERVER).toBe('implementation-tools');
-    // The constant `<tooling>` line (`szablon-tooling-implementation-tools`), minus the command tools
-    // this server does not carry yet (M68).
+    // The constant `<tooling>` line (`szablon-tooling-implementation-tools`), the command tools included.
     expect([...IMPLEMENTATION_TOOLS]).toEqual([
       'get_dependencies',
       'write_code_file',
       'smart_replace',
       'move_code_file',
       'delete_code_file',
+      'list_commands',
+      'run_command',
       'create_patch',
       'mark_brief_implemented',
     ]);
@@ -401,6 +419,177 @@ describe('implementation-tools — the whole set in every brief_implementation t
     fs.writeFileSync(path.join(w.root, RUNS_DIR, `${RUN_ID}.json`), serializeWorkflowRunFile(w.file));
     expect((await call(client, 'get_dependencies')).body.code).toBe('WORKFLOW_RUN_NOT_FOUND');
   });
+});
+
+// ── the command tools (2.1.122, M65 `1zgve19j`, M68) ─────────────────────────────────────
+
+/** Freezes `settings` into the world's run file, as the engine does at the start. */
+function setRunSettings(w: World, settings: Record<string, unknown>): void {
+  const file = readWorkflowRunFile(w.runs, RUN_ID)!;
+  file.settings = settings;
+  writeWorkflowRunFile(w.runs, file);
+}
+
+async function connectWith(w: World, pin: TestPin, extra: { signal?: AbortSignal; commandToolLimitSeconds?: number } = {}) {
+  const server = buildImplementationToolsServer({
+    threadId: 't1',
+    pin: pinOf(pin),
+    codeRoot: w.root,
+    projectDir: w.root,
+    roots: w.roots,
+    projectId: 'code',
+    sources: w.sources,
+    ...extra,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await server.server.connect(serverTransport);
+  await client.connect(clientTransport);
+  return { client, server };
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function waitFor(cond: () => boolean, ms = 5_000): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (cond()) return true;
+    await sleep(25);
+  }
+  return cond();
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A command that starts a background child, writes the shell's and the child's pids and waits. */
+const TREE_RUN = 'sleep 30 & echo $! > child.pid; echo $$ > shell.pid; wait';
+
+describe('implementation-tools — list_commands and run_command (2.1.122, M65 1zgve19j, M68)', () => {
+  it('[entity:implementation-tools-list-commands] [entity:implementation-tools-run-command] the records\' names, descriptions, params and hints', async () => {
+    const w = world();
+    const { server } = await connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
+    expectToolMatchesToolRecord(declared(server, 'list_commands'), RECORDS['implementation-tools-list-commands']!);
+    expectToolMatchesToolRecord(declared(server, 'run_command'), RECORDS['implementation-tools-run-command']!);
+  });
+
+  it('[entity:implementation-tools-list-commands] [section:1zgve19j] lists the run\'s command set from the run file\'s `settings`, in registry order; the checks key gives `check` commands; nothing frozen is an empty list', async () => {
+    const w = world();
+    const { client } = await connect(w, { role: 'builder', stepId: 'u2', partId: 'p1' });
+    expect((await call(client, 'list_commands')).body).toEqual({ commands: [] });
+
+    setRunSettings(w, {
+      'implementation.checks': [
+        { name: 'Type Check', run: './node_modules/.bin/tsc --noEmit', timeoutSeconds: 300 },
+        { name: 'lint', run: 'npm run lint', timeoutSeconds: 120 },
+      ],
+    });
+    expect((await call(client, 'list_commands')).body).toEqual({
+      commands: [
+        { id: 'type-check', kind: 'check', run: './node_modules/.bin/tsc --noEmit', timeoutSeconds: 300 },
+        { id: 'lint', kind: 'check', run: 'npm run lint', timeoutSeconds: 120 },
+      ],
+    });
+
+    const commands = [
+      { id: 'install', kind: 'setup', run: 'npm ci', timeoutSeconds: 600 },
+      { id: 'typecheck', kind: 'check', run: 'tsc --noEmit', timeoutSeconds: 300 },
+    ];
+    setRunSettings(w, { commands, 'implementation.checks': [{ name: 'other', run: 'x', timeoutSeconds: 1 }] });
+    expect((await call(client, 'list_commands')).body).toEqual({ commands });
+  });
+
+  it('[entity:implementation-tools-run-command] runs a command of the set in the project directory and answers its exit code and output; `passed` iff exit 0; an id outside the set is refused', async () => {
+    const w = world();
+    setRunSettings(w, {
+      commands: [
+        { id: 'where', kind: 'other', run: 'pwd -P; echo on-stderr 1>&2', timeoutSeconds: 30 },
+        { id: 'fail', kind: 'check', run: 'echo broken; exit 3', timeoutSeconds: 30 },
+        { id: 'missing', kind: 'check', run: 'c4s-no-such-command-xyz', timeoutSeconds: 30 },
+      ],
+    });
+    const { client } = await connect(w, { role: 'fixer', stepId: 'u2' });
+
+    const ok = await call(client, 'run_command', { id: 'where' });
+    expect(ok.isError).toBe(false);
+    expect(ok.body).toMatchObject({ id: 'where', exitCode: 0, timedOut: false, truncated: false, passed: true });
+    expect(ok.body.output).toContain(fs.realpathSync(w.root));
+    expect(ok.body.output).toContain('on-stderr');
+    expect(typeof ok.body.durationMs).toBe('number');
+
+    const red = await call(client, 'run_command', { id: 'fail' });
+    expect(red.body).toMatchObject({ id: 'fail', exitCode: 3, timedOut: false, passed: false });
+    expect(red.body.output).toContain('broken');
+
+    expect((await call(client, 'run_command', { id: 'missing' })).body).toMatchObject({ exitCode: 127, passed: false });
+
+    const stray = await call(client, 'run_command', { id: 'rm-rf' });
+    expect(stray.isError).toBe(true);
+    expect(stray.body.code).toBe('COMMAND_NOT_FOUND');
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    '[entity:implementation-tools-run-command] the limit is the shorter of the command\'s `timeoutSeconds` and the tool\'s fixed limit: past it the tree is killed and `timedOut: true`',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'hang', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
+      const { client } = await connectWith(w, { role: 'builder', stepId: 'u2', partId: 'p1' }, { commandToolLimitSeconds: 1 });
+      const r = await call(client, 'run_command', { id: 'hang' });
+      expect(r.body).toMatchObject({ id: 'hang', exitCode: null, timedOut: true, passed: false });
+      const child = Number(fs.readFileSync(path.join(w.root, 'child.pid'), 'utf8'));
+      expect(await waitFor(() => !alive(child))).toBe(true);
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-przerwanie-tury-roli-w-trakcie-komend] an interrupted turn (its abort) while the command runs kills the command\'s whole process tree',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'tree', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
+      const turn = new AbortController();
+      const { client } = await connectWith(w, { role: 'builder', stepId: 'u2', partId: 'p1' }, { signal: turn.signal });
+      const pending = call(client, 'run_command', { id: 'tree' });
+      const childFile = path.join(w.root, 'child.pid');
+      const shellFile = path.join(w.root, 'shell.pid');
+      expect(await waitFor(() => fs.existsSync(shellFile) && fs.readFileSync(shellFile, 'utf8').trim() !== '')).toBe(true);
+      const child = Number(fs.readFileSync(childFile, 'utf8'));
+      const shell = Number(fs.readFileSync(shellFile, 'utf8'));
+      expect(alive(child)).toBe(true);
+
+      turn.abort();
+      const r = await pending;
+      expect(r.body).toMatchObject({ id: 'tree', exitCode: null, timedOut: false, passed: false });
+      expect(await waitFor(() => !alive(child) && !alive(shell))).toBe(true);
+    },
+    15_000,
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-przerwanie-tury-roli-w-trakcie-komend] a closed connection of the turn aborts the call in flight, and the command\'s process tree dies with it',
+    async () => {
+      const w = world();
+      setRunSettings(w, { commands: [{ id: 'tree', kind: 'other', run: TREE_RUN, timeoutSeconds: 300 }] });
+      const { client } = await connect(w, { role: 'fixer', stepId: 'u2' });
+      const pending = call(client, 'run_command', { id: 'tree' }).catch(() => null);
+      const childFile = path.join(w.root, 'child.pid');
+      const shellFile = path.join(w.root, 'shell.pid');
+      expect(await waitFor(() => fs.existsSync(shellFile) && fs.readFileSync(shellFile, 'utf8').trim() !== '')).toBe(true);
+      const child = Number(fs.readFileSync(childFile, 'utf8'));
+      expect(alive(child)).toBe(true);
+
+      await client.close();
+      await pending;
+      expect(await waitFor(() => !alive(child))).toBe(true);
+    },
+    15_000,
+  );
 });
 
 describe('implementation-tools — mark_brief_implemented (2.1.121, M21 `mb8v7ra9`)', () => {
@@ -547,6 +736,54 @@ describe('implementation-tools — the reads (mcp-tool records)', () => {
     const refused = await call(noUnit, 'get_dependencies');
     expect(refused.isError).toBe(true);
     expect(refused.body.code).toBe('PIN_MISSING');
+  });
+
+  it('[entity:implementation-tools-get-dependencies] 2.1.122: the unit is the segment `units[<i>]` of the pin\'s node instance path (the wave the indexed segment before it), not the pin\'s `stepId`; a committed unit\'s commit is found by `C4s-Workflow-Run` + `C4s-Step` = the unit\'s instance path, ahead of a commit carrying the bare unit id; the same path in another run does not count', async () => {
+    const withPath = (role: string, instancePath: string, stepId?: string) =>
+      ({ role, path: instancePath, ...(stepId ? { stepId } : {}) }) as unknown as TestPin;
+    // u1 is waves[0]/units[0]; u3 is waves[1]/units[1]. The `stepId` is ignored when the pin carries a path.
+    const { client } = await connect(w, withPath('builder', 'waves[1]/units[1]/portions[0]/builder', 'u1'));
+    commitStepOf(w, 'other-run', 'waves[0]/units[0]', 'src/other-run.ts');
+    const u1Commit = commitStepOf(w, RUN_ID, 'waves[0]/units[0]', 'src/u1-instance.ts');
+    // A later commit of the same run with the bare unit id (the engine before instance paths) does not win.
+    commitStepOf(w, RUN_ID, 'u1', 'src/u1-legacy.ts');
+
+    const r = await call(client, 'get_dependencies');
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({
+      units: [
+        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: u1Commit },
+        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'writing', commit: null },
+      ],
+    });
+
+    // The fixer's instance path ends at the unit's container.
+    const { client: fixer } = await connect(w, withPath('fixer', 'waves[1]/units[0]/fixes[0]/fixer'));
+    expect((await call(fixer, 'get_dependencies')).body.units.map((u: { id: string }) => u.id)).toEqual(['u1']);
+
+    // An instance outside a unit has no dependencies; a unit the run does not have is PIN_INVALID.
+    const { client: finalize } = await connect(w, withPath('finalize', 'finalize'));
+    expect((await call(finalize, 'get_dependencies')).body.code).toBe('PIN_MISSING');
+    const { client: stray } = await connect(w, withPath('builder', 'waves[5]/units[0]/portions[0]/builder'));
+    expect((await call(stray, 'get_dependencies')).body.code).toBe('PIN_INVALID');
+  });
+
+  it('[entity:implementation-tools-get-dependencies] 2.1.122: status `committed` and the SHA come from git, not the run file — a unit whose run file says `writing` but which has a commit with `C4s-Workflow-Run` + `C4s-Step` = its instance path is `committed` with that SHA; a unit without such a commit keeps its run-file status', async () => {
+    const withPath = (role: string, instancePath: string) => ({ role, path: instancePath }) as unknown as TestPin;
+    // u2 is waves[1]/units[0]; the run file says `writing`, u1 is `committed` there but has no commit.
+    const u2Commit = commitStepOf(w, RUN_ID, 'waves[1]/units[0]', 'src/u2-instance.ts');
+    // A commit of another run with the same instance path does not count for u1.
+    commitStepOf(w, 'other-run', 'waves[0]/units[0]', 'src/other-run-u1.ts');
+
+    const { client } = await connect(w, withPath('builder', 'waves[1]/units[1]/portions[0]/builder'));
+    const r = await call(client, 'get_dependencies');
+    expect(r.isError).toBe(false);
+    expect(r.body).toEqual({
+      units: [
+        { id: 'u1', title: 'Store', goal: 'The store exists.', status: 'committed', commit: null },
+        { id: 'u2', title: 'Tools', goal: 'The tools read the store.', status: 'committed', commit: u2Commit },
+      ],
+    });
   });
 });
 

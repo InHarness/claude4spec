@@ -2021,10 +2021,12 @@ async function buildInner(
           const sources = implementationSources({ specProjects: specProjectReads });
           return {
             codeRoot,
-            build: ({ threadId, pin }) =>
+            build: ({ threadId, pin, signal }) =>
               buildImplementationToolsServer({
                 threadId,
                 pin,
+                // 2.1.122: the turn's abort kills a running `run_command`'s process tree.
+                ...(signal ? { signal } : {}),
                 codeRoot,
                 projectDir: cwd,
                 roots: rootRegistry,

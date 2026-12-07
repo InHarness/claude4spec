@@ -16,14 +16,19 @@
  * mounts its WHOLE set ({@link IMPLEMENTATION_TOOLS}) in every
  * `brief_implementation` thread, with no distinction between the nodes — the
  * code changes (`write_code_file`, `smart_replace`, `move_code_file`,
- * `delete_code_file`), `create_patch`, `mark_brief_implemented` and
- * `get_dependencies`. Which node calls what is said only by the description's
+ * `delete_code_file`), the command tools (`list_commands`, `run_command`, over
+ * the run's command set from the run file's `settings`; an interrupted turn
+ * kills the running command's process tree — `implementations/run-commands.ts`),
+ * `create_patch`, `mark_brief_implemented` and `get_dependencies`. Which node calls what is said only by the description's
  * prompts (a soft gate). The reading nodes (planner, verifier, reviewer,
  * auditor) run in `code_reader`, with no such server at all
  * (`implementations/workflow.ts`); the brief's flag is the node `finalize`'s.
  * The mount by the pin's role and
  * `get_brief` are gone: the input brief is read by the engine's
- * `workflow-tools · get_run_input`.
+ * `workflow-tools · get_run_input`. `get_dependencies` takes its unit from
+ * the segment `units[<i>]` of the pin's node instance path and finds a
+ * committed unit's commit by `C4s-Step` = the unit's instance path (the
+ * engine's pin without a path: the pin's `stepId` and the unit id).
  * Removed at 2.1.115 (read from the release delta 2.1.114 → 2.1.115):
  * `get_my_unit`, `get_implementation_overview`, `get_unit_diff`,
  * `submit_result` (with its `NO_CHANGES` refusal and the nudges) and
@@ -55,7 +60,7 @@ import {
   STEP_START,
   STEP_WAITING,
   STEP_WHOLE,
-  workflowStepsInOrder,
+  isWorkflowGroup,
   type WorkflowRunFile,
   type WorkflowStep,
   type WorkflowStepPin,
@@ -72,6 +77,7 @@ import { specProjectWrite, SpecProjectReadError, type SpecProjectReadsDeps } fro
 import { PATCH_KINDS } from '../../core/briefs/types.js';
 import { CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 import { CodeWriteError, CodeWriter } from '../implementations/code-write.js';
+import { RunCommandError, runCommandSet, runGrantedCommand } from '../implementations/run-commands.js';
 
 export const IMPLEMENTATION_TOOLS_SERVER = 'implementation-tools';
 
@@ -94,6 +100,12 @@ export const MARK_BRIEF_IMPLEMENTED_DESCRIPTION =
 // 2.1.121 (M23 `m23mcp01`, mcp-tool `implementation-tools-create-patch`) — the builder's deviation, filed to a declared spec project.
 export const CREATE_PATCH_DESCRIPTION =
   'File a deviation you found while implementing against a release of a declared spec project: the code had to differ from what that release specifies, or the release is missing, wrong or unclear about something. One patch per call; it lands in the spec project for its author to apply. Name the spec project and the release you read, describe the deviation in one line, and put the details in the body.';
+// 2.1.122 (M65 `1zgve19j`, mcp-tool `implementation-tools-list-commands`, M68) — the run's command set.
+export const LIST_COMMANDS_DESCRIPTION =
+  'List the project commands you may run, each with its id, kind (`check`, `setup` or `other`), the exact command line it runs and its time limit in seconds. The `run` text is what the command does. Run one with `run_command`. Takes no arguments.';
+// 2.1.122 (M65 `1zgve19j`, mcp-tool `implementation-tools-run-command`, M68) — one command of the set.
+export const RUN_COMMAND_DESCRIPTION =
+  'Run one project command by its id, exactly as registered, in the project directory, and get its exit code and output. The command takes no extra arguments: a narrower run is a separate registered command. Output longer than the limit keeps its head and tail. A command still running at its time limit is killed and returns `timedOut: true`. Exit code 127 means the shell did not find the command\'s program.';
 export const DELETE_CODE_FILE_DESCRIPTION =
   "Delete one file of this project's code, text or binary. Deleting a file that does not exist returns `unchanged`, so repeating a call is safe. Returns `references`: text files that still contain the deleted path, as candidates to update — a relative import (`../`) may not be listed. Nothing is committed.";
 
@@ -116,6 +128,8 @@ export const IMPLEMENTATION_TOOLS = [
   'smart_replace',
   'move_code_file',
   'delete_code_file',
+  'list_commands',
+  'run_command',
   'create_patch',
   'mark_brief_implemented',
 ] as const;
@@ -205,6 +219,34 @@ export interface ImplementationToolsContext {
    * `BRIEF_NOT_FOUND`.
    */
   briefs?: { updateFrontmatter(opts: { path: string; patch: { implemented?: boolean }; changedBy: 'agent' }): Promise<unknown> };
+  /**
+   * 2.1.122 (`ac-przerwanie-tury-roli-w-trakcie-komend`) — the abort of the
+   * thread's turn, when the caller has one: aborting it kills the process tree
+   * of a running `run_command`, like the abort of the call itself (the closed
+   * transport of an interrupted turn).
+   */
+  signal?: AbortSignal;
+  /** `run_command`'s fixed limit in seconds; tests pass a small one. Default `RUN_COMMAND_TOOL_LIMIT_SECONDS`. */
+  commandToolLimitSeconds?: number;
+}
+
+/**
+ * The abort of a `run_command` call: the call's own (MCP `extra.signal`) or the turn's, whichever
+ * comes first. `dispose` takes the listeners off both signals once the command is over, so a long
+ * turn with many calls does not pile them up on the turn's signal.
+ */
+function callSignal(extra: unknown, turn: AbortSignal | undefined): { signal: AbortSignal | undefined; dispose: () => void } {
+  const own = (extra as { signal?: unknown } | undefined)?.signal;
+  const signals = [own instanceof AbortSignal ? own : undefined, turn].filter((s): s is AbortSignal => s !== undefined);
+  if (signals.length <= 1) return { signal: signals[0], dispose: () => {} };
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  const dispose = () => {
+    for (const s of signals) s.removeEventListener('abort', onAbort);
+  };
+  if (signals.some((s) => s.aborted)) controller.abort();
+  else for (const s of signals) s.addEventListener('abort', onAbort, { once: true });
+  return { signal: controller.signal, dispose };
 }
 
 function readPinnedRun(ctx: ImplementationToolsContext): WorkflowRunFile {
@@ -217,28 +259,109 @@ function readPinnedRun(ctx: ImplementationToolsContext): WorkflowRunFile {
   return file;
 }
 
-function pinnedStep(ctx: ImplementationToolsContext, file: WorkflowRunFile): WorkflowStep {
-  const stepId = ctx.pin.stepId;
-  if (stepId === undefined) {
-    throw new DomainError(PIN_MISSING, `this sub-thread is pinned without a unit (node ${ctx.pin.role})`, 'this node has no unit, so it has no dependencies to list');
+// ── the unit of the pin's node instance (2.1.122, mcp-tool `implementation-tools-get-dependencies`) ──
+
+/** The container of the units in the description `brief-implementation` and the one around it (its waves). */
+const UNITS_CONTAINER = 'units';
+const WAVES_CONTAINER = 'waves';
+const INDEXED_SEGMENT_RE = /^([^/[\]]+)\[(\d+)\]$/;
+
+/** A unit's place in the run: the unit, its wave index (`null` without the level `grupa`) and its index in the wave. */
+interface UnitPlace {
+  step: WorkflowStep;
+  wave: number | null;
+  index: number;
+}
+
+/** Every unit of the run file with its place, in plan order. */
+function unitPlaces(file: WorkflowRunFile): UnitPlace[] {
+  const out: UnitPlace[] = [];
+  file.steps.forEach((node, w) => {
+    if (isWorkflowGroup(node)) node.steps.forEach((step, i) => out.push({ step, wave: w, index: i }));
+    else out.push({ step: node, wave: null, index: out.filter((p) => p.wave === null).length });
+  });
+  return out;
+}
+
+/**
+ * The node instance path of the pin (M66 `666gobpq`, e.g. `waves[0]/units[2]/portions[1]/builder`),
+ * when the pin carries one. The engine of this codebase pins `{ runPath, role, stepId?, partId? }`
+ * without it; then the unit is the pin's `stepId`.
+ */
+function pinInstancePath(pin: WorkflowStepPin): string | null {
+  const p = (pin as WorkflowStepPin & { path?: unknown }).path;
+  return typeof p === 'string' && p.length > 0 ? p : null;
+}
+
+/**
+ * The segments of the unit's instance path inside `instancePath`: everything up to and including
+ * its segment `units[<i>]`; `null` when the path has no such segment (an instance outside a unit).
+ */
+export function unitInstanceSegments(instancePath: string): string[] | null {
+  const segments = instancePath.split('/');
+  const at = segments.findIndex((s) => INDEXED_SEGMENT_RE.exec(s)?.[1] === UNITS_CONTAINER);
+  return at < 0 ? null : segments.slice(0, at + 1);
+}
+
+/**
+ * The instance path of the unit at `place`, shaped like `template` (the pinned unit's segments): the
+ * same containers, with the unit's own wave and unit indices. Without a template the containers of
+ * the description `brief-implementation`: `waves[<w>]/units[<i>]`.
+ */
+export function unitInstancePath(place: { wave: number | null; index: number }, template: readonly string[] | null): string {
+  if (!template) return place.wave === null ? `${UNITS_CONTAINER}[${place.index}]` : `${WAVES_CONTAINER}[${place.wave}]/${UNITS_CONTAINER}[${place.index}]`;
+  const out = [...template];
+  const last = out.length - 1;
+  out[last] = `${UNITS_CONTAINER}[${place.index}]`;
+  if (place.wave !== null) {
+    for (let i = last - 1; i >= 0; i--) {
+      const m = INDEXED_SEGMENT_RE.exec(out[i]!);
+      if (m) {
+        out[i] = `${m[1]}[${place.wave}]`;
+        break;
+      }
+    }
   }
-  const step = workflowStepsInOrder(file.steps).find((s) => s.id === stepId);
-  if (!step) throw new DomainError(PIN_INVALID, `the pinned unit '${stepId}' is not in the workflow run`);
-  return step;
+  return out.join('/');
+}
+
+/** The pinned unit and the segments of its instance path (`null` when the pin carries no instance path). */
+function pinnedUnit(ctx: ImplementationToolsContext, file: WorkflowRunFile): { place: UnitPlace; template: string[] | null } {
+  const places = unitPlaces(file);
+  const instancePath = pinInstancePath(ctx.pin);
+  const noUnit = () =>
+    new DomainError(PIN_MISSING, `this sub-thread is pinned without a unit (node ${ctx.pin.role})`, 'this node has no unit, so it has no dependencies to list');
+  if (instancePath !== null) {
+    // The unit is the segment `units[<i>]` of the instance path; the indexed segment before it is its wave.
+    const template = unitInstanceSegments(instancePath);
+    if (!template) throw noUnit();
+    const index = Number(INDEXED_SEGMENT_RE.exec(template[template.length - 1]!)![2]);
+    const waveSegment = [...template.slice(0, -1)].reverse().find((s) => INDEXED_SEGMENT_RE.test(s));
+    const wave = waveSegment === undefined ? null : Number(INDEXED_SEGMENT_RE.exec(waveSegment)![2]);
+    const place = places.find((p) => p.index === index && p.wave === wave);
+    if (!place) throw new DomainError(PIN_INVALID, `the pinned unit '${template.join('/')}' is not in the workflow run`);
+    return { place, template };
+  }
+  const stepId = ctx.pin.stepId;
+  if (stepId === undefined) throw noUnit();
+  const place = places.find((p) => p.step.id === stepId);
+  if (!place) throw new DomainError(PIN_INVALID, `the pinned unit '${stepId}' is not in the workflow run`);
+  return { place, template: null };
 }
 
 const asString = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 export function buildImplementationToolsServer(ctx: ImplementationToolsContext): CapturedMcpServer {
   const ok = (data: unknown, operation: string) => toolSuccess(data, { operation, channel: 'internal', project: ctx.projectId });
-  const guarded = (operation: string, run: (args: Record<string, unknown>) => Promise<unknown> | unknown) =>
-    async (args: Record<string, unknown>) => {
+  const guarded = (operation: string, run: (args: Record<string, unknown>, extra?: unknown) => Promise<unknown> | unknown) =>
+    async (args: Record<string, unknown>, extra?: unknown) => {
       try {
-        return ok(await run(args), operation);
+        return ok(await run(args, extra), operation);
       } catch (err) {
         if (err instanceof SpecProjectReadError) return toolError(err.code, err.message, err.hint, err.extra);
         if (err instanceof WorkflowRunFileError || err instanceof WorkflowRunIdError) return toolError(err.code, err.message);
         if (err instanceof CodeWriteError) return toolError(err.code, err.message, err.hint, err.data);
+        if (err instanceof RunCommandError) return toolError(err.code, err.message, err.hint, err.data);
         return toolFailure(err);
       }
     };
@@ -251,27 +374,38 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       {},
       guarded('get_dependencies', async () => {
         const file = readPinnedRun(ctx);
-        const step = pinnedStep(ctx, file);
-        const byId = new Map(workflowStepsInOrder(file.steps).map((s) => [s.id, s] as const));
-        const dependsOn = Array.isArray(step.fields.dependsOn) ? step.fields.dependsOn.filter((d): d is string => typeof d === 'string') : [];
-        const deps = dependsOn.map((id) => byId.get(id)).filter((s): s is WorkflowStep => s !== undefined);
-        // The run file holds no SHA: a committed unit's commit is found in history by the pair of
-        // trailers `C4s-Workflow-Run: <run id>` + `C4s-Step: <unit id>` (unit ids repeat across runs).
+        // The unit is the segment `units[<i>]` of the pin's instance path; its fields and
+        // `dependsOn` are the list frozen in the run file.
+        const { place, template } = pinnedUnit(ctx, file);
+        const byId = new Map(unitPlaces(file).map((p) => [p.step.id, p] as const));
+        const dependsOn = Array.isArray(place.step.fields.dependsOn)
+          ? place.step.fields.dependsOn.filter((d): d is string => typeof d === 'string')
+          : [];
+        const deps = dependsOn.map((id) => byId.get(id)).filter((p): p is UnitPlace => p !== undefined);
+        // Status `committed` and the SHA come from git history, not from the run file: a unit's
+        // commit is found by the pair of trailers `C4s-Workflow-Run: <run id>` + `C4s-Step: <unit
+        // instance path>` (unit ids repeat across runs). A commit of the engine before instance
+        // paths carries the unit id instead. A unit without such a commit keeps its run-file status.
         const shas = new Map<string, string>();
-        if (deps.some((s) => s.status === 'committed')) {
+        if (deps.length > 0) {
           for (const c of await runCommits(ctx.codeRoot, file.id)) {
             if (c.step === null || c.step === STEP_START || c.step === STEP_BASE || c.step === STEP_PLAN || c.step === STEP_WAITING || c.step === STEP_WHOLE || c.step === STEP_CLOSE) continue;
             // Newest first: the first commit of a step is its step commit.
             if (!shas.has(c.step)) shas.set(c.step, c.sha);
           }
         }
-        const units = deps.map((s) => ({
-          id: s.id,
-          title: s.title ?? null,
-          goal: asString(s.fields.goal),
-          status: s.status,
-          commit: s.status === 'committed' ? (shas.get(s.id) ?? null) : null,
-        }));
+        const commitOf = (p: UnitPlace): string | null =>
+          shas.get(unitInstancePath(p, template)) ?? shas.get(p.step.id) ?? null;
+        const units = deps.map((p) => {
+          const commit = commitOf(p);
+          return {
+            id: p.step.id,
+            title: p.step.title ?? null,
+            goal: asString(p.step.fields.goal),
+            status: commit !== null ? 'committed' : p.step.status,
+            commit,
+          };
+        });
         return { units };
       }),
       READ_HINTS,
@@ -344,6 +478,40 @@ export function buildImplementationToolsServer(ctx: ImplementationToolsContext):
       },
       guarded('delete_code_file', (args) => writer.deleteFile({ path: args.path })),
       WRITE_HINTS,
+    ),
+    // 2.1.122 (mcp-tool `implementation-tools-list-commands`): the set granted by the mount — the
+    // run's command set from the `settings` of its run file (M65 `1zgve19j`, M66 `vhzwphy5`); the
+    // project's configuration file is not read.
+    list_commands: mcpTool(
+      'list_commands',
+      LIST_COMMANDS_DESCRIPTION,
+      {},
+      guarded('list_commands', () => ({ commands: runCommandSet(readPinnedRun(ctx).settings) })),
+      READ_HINTS,
+    ),
+    // 2.1.122 (mcp-tool `implementation-tools-run-command`): one command of the granted set by its
+    // id, through the project command executor in the project directory; the abort of the call (an
+    // interrupted turn) kills the command's process tree.
+    run_command: mcpTool(
+      'run_command',
+      RUN_COMMAND_DESCRIPTION,
+      {
+        id: z.string().describe('Id of a command returned by `list_commands`.'),
+      },
+      guarded('run_command', async (args, extra) => {
+        const commands = runCommandSet(readPinnedRun(ctx).settings);
+        const { signal, dispose } = callSignal(extra, ctx.signal);
+        try {
+          return await runGrantedCommand(commands, typeof args.id === 'string' ? args.id : '', {
+            cwd: ctx.projectDir,
+            ...(signal ? { signal } : {}),
+            ...(ctx.commandToolLimitSeconds !== undefined ? { toolLimitSeconds: ctx.commandToolLimitSeconds } : {}),
+          });
+        } finally {
+          dispose();
+        }
+      }),
+      { readOnlyHint: false },
     ),
     // 2.1.121 (mcp-tool `implementation-tools-create-patch`, M23 `m23mcp01`): files
     // a deviation as a patch in the named declared spec project, pinned to the
@@ -418,5 +586,6 @@ export function implementationToolsMountCondition(turn: { capabilities?: Readonl
 
 /** What a project context hands the turn of a role sub-thread: a fresh server per query, from its step pin. */
 export interface ImplementationToolsFactory {
-  build(input: { threadId: string; pin: WorkflowStepPin }): CapturedMcpServer;
+  /** `signal`: the abort of the thread's turn (`agent-turn.ts`) — it kills a running `run_command`'s process tree. */
+  build(input: { threadId: string; pin: WorkflowStepPin; signal?: AbortSignal }): CapturedMcpServer;
 }

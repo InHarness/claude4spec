@@ -675,6 +675,20 @@ export async function runAgentTurn(
   const roleStepPin = thread.contextType === BRIEF_IMPLEMENTATION_CONTEXT_TYPE ? workflowStepPin : null;
 
   const adapter = createAdapter(TURN_ARCHITECTURE);
+  /**
+   * 2.1.122 (`ac-przerwanie-tury-roli-w-trakcie-komend`): the abort of this turn, as a signal
+   * for the in-process servers that run something outside the adapter — `run_command` of
+   * `implementation-tools` kills its command's process tree on it. Every interruption of the
+   * turn goes through `adapter.abort()` (Stop, the abort cascade, a closed sub-thread, the
+   * sandbox gate, shutdown), so the signal rides on it; a turn that ends any other way (its
+   * idle clock or timeout inside the adapter, an error) aborts it in the turn's `finally`.
+   */
+  const turnAbort = new AbortController();
+  const abortAdapter = adapter.abort.bind(adapter);
+  adapter.abort = () => {
+    if (!turnAbort.signal.aborted) turnAbort.abort();
+    abortAdapter();
+  };
   const emitter = new EventEmitter();
   // `turn_start` jest syntetyzowany serwerowo wyłącznie dla wznawiających klientów
   // (`joinStream` → reducer re-aktywuje wiadomość asystenta). NIE jest wysyłany do
@@ -1751,7 +1765,7 @@ export async function runAgentTurn(
         // the reading nodes of the run (planner, verifier, reviewer) are `code_reader` threads.
         [IMPLEMENTATION_TOOLS_SERVER]: () =>
           deps.implementationTools && roleStepPin
-            ? deps.implementationTools.build({ threadId: thread.id, pin: roleStepPin })
+            ? deps.implementationTools.build({ threadId: thread.id, pin: roleStepPin, signal: turnAbort.signal })
             : null,
         // M66 (`8icfbtzp`) workflow-tools: only on a thread with `workflow_step_pin` (its
         // owner's condition), with the tools of the pin's role.
@@ -2572,6 +2586,8 @@ export async function runAgentTurn(
     // every still-unanswered request of this turn un-annotated.
     cancelPendingForRequest(deps.pendingInputs, requestId, deps.activeAdapters);
     deps.activeAdapters.delete(thread.id);
+    // A command still running past the end of the turn dies with it.
+    if (!turnAbort.signal.aborted) turnAbort.abort();
     try {
       deps.onTurnFinished?.();
     } finally {

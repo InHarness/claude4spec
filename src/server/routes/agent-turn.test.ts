@@ -6023,7 +6023,13 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
   async function roleTurn(
     role: 'planner' | 'builder' | 'verifier' | 'reviewer' | 'fixer' | 'finalize',
     capabilities = ['code-root', 'code-write'],
-    turnOpts: { blockDirectFs?: boolean; codeRoot?: string; contextType?: 'brief_implementation' | 'code_reader' } = {},
+    turnOpts: {
+      blockDirectFs?: boolean;
+      codeRoot?: string;
+      contextType?: 'brief_implementation' | 'code_reader';
+      /** 2.1.122: collects the turn's abort signals handed to `build`, and the turn's active-adapter registry. */
+      capture?: { signals: AbortSignal[]; activeAdapters?: Map<string, ActiveAdapter> };
+    } = {},
   ) {
     hoisted.events = [{ type: 'result', sessionId: `s-${role}` }];
     hoisted.executes = [];
@@ -6032,6 +6038,7 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     hoisted.agent = { disableDirectFilesystemAccess: turnOpts.blockDirectFs ?? false };
     const made = makeDeps();
     const deps = made.deps;
+    if (turnOpts.capture) turnOpts.capture.activeAdapters = deps.activeAdapters;
     (deps as { capabilities?: ReadonlySet<string> }).capabilities = new Set(capabilities);
     (deps as { contextTypes?: string[] }).contextTypes = ['code_reader', 'brief_implementation'];
     // 2.1.115 (M65 `u8q0d4zj`): a role is a sub-thread pinned by the engine's step pin (`runPath` relative to the `workflow-runs` root).
@@ -6043,10 +6050,12 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
     const servers: Array<ReturnType<typeof buildImplementationToolsServer>> = [];
     (deps as { implementationTools?: AgentTurnDeps['implementationTools'] }).implementationTools = {
       codeRoot,
-      build: ({ threadId, pin: p }) => {
+      build: ({ threadId, pin: p, signal }) => {
+        if (signal) turnOpts.capture?.signals.push(signal);
         const server = buildImplementationToolsServer({
           threadId,
           pin: p,
+          ...(signal ? { signal } : {}),
           codeRoot,
           projectDir: codeRoot,
           roots: { byKind: () => [], list: () => [] } as never,
@@ -6093,8 +6102,19 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
   it('[section:pj3hrslu] [section:217rn60s] [section:1zgve19j] a brief_implementation turn mounts implementation-tools with the whole set, whatever the node of the pin, and code-tools', async () => {
     // 2.1.106 (M65 `qcaf58bk`, `eyds5h71`): the code changes; 2.1.115: the loop's own tools are the
     // engine's (`workflow-tools`); 2.1.121 (M23 `m23mcp01`, M21 `mb8v7ra9`): `create_patch` and
-    // `mark_brief_implemented`; 2.1.122 (M65 `1zgve19j`): one set for every node, no `get_brief`.
-    const WHOLE = ['get_dependencies', 'write_code_file', 'smart_replace', 'move_code_file', 'delete_code_file', 'create_patch', 'mark_brief_implemented'];
+    // `mark_brief_implemented`; 2.1.122 (M65 `1zgve19j`): one set for every node, no `get_brief`,
+    // the command tools `list_commands` and `run_command` included.
+    const WHOLE = [
+      'get_dependencies',
+      'write_code_file',
+      'smart_replace',
+      'move_code_file',
+      'delete_code_file',
+      'list_commands',
+      'run_command',
+      'create_patch',
+      'mark_brief_implemented',
+    ];
     for (const node of ['builder', 'fixer', 'finalize'] as const) {
       const turn = await roleTurn(node);
       expect(turn.servers, node).toEqual(expect.arrayContaining(['implementation-tools', 'code-tools', 'skill-tools']));
@@ -6105,6 +6125,70 @@ describe('runAgentTurn — brief_implementation (2.1.103)', () => {
       // The `<tooling>` line names exactly what is mounted — the same line for every node.
       expect(turn.prompt, node).toContain(`  <mcp name="implementation-tools">${WHOLE.join(', ')}</mcp>`);
     }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    '[ac:ac-przerwanie-tury-roli-w-trakcie-komend] the turn hands implementation-tools its abort: an interrupted turn (`adapter.abort()`, the path of Stop, the cascade and a closed sub-thread) while a command of `run_command` runs kills the command\'s whole process tree',
+    async () => {
+      const fs = await import('node:fs');
+      const os = await import('node:os');
+      const { runGrantedCommand } = await import('../implementations/run-commands.js');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-turn-abort-'));
+      const alive = (pid: number) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      const waitFor = async (cond: () => boolean, ms = 5_000) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until && !cond()) await new Promise((r) => setTimeout(r, 25));
+        return cond();
+      };
+      const capture: { signals: AbortSignal[]; activeAdapters?: Map<string, ActiveAdapter> } = { signals: [] };
+      let outcome: { exitCode: number | null; timedOut: boolean } | null = null;
+      let child = 0;
+      let shell = 0;
+      let abortedBeforeStop: boolean | null = null;
+      hoisted.beforeEvent = async () => {
+        const signal = capture.signals.at(-1)!;
+        abortedBeforeStop = signal.aborted;
+        // What `run_command` does with the turn's signal: the granted command through the executor.
+        const command = { id: 'tree', kind: 'other', run: 'sleep 30 & echo $! > child.pid; echo $$ > shell.pid; wait', timeoutSeconds: 60 } as const;
+        const pending = runGrantedCommand([command], 'tree', { cwd: dir, signal });
+        const shellFile = path.join(dir, 'shell.pid');
+        await waitFor(() => fs.existsSync(shellFile) && fs.readFileSync(shellFile, 'utf8').trim() !== '');
+        child = Number(fs.readFileSync(path.join(dir, 'child.pid'), 'utf8'));
+        shell = Number(fs.readFileSync(shellFile, 'utf8'));
+        expect(alive(child)).toBe(true);
+        // A Stop: the route aborts the turn's adapter from the active-adapter registry.
+        capture.activeAdapters!.get('t1')!.adapter.abort();
+        outcome = await pending;
+      };
+      await roleTurn('builder', undefined, { codeRoot: dir, capture });
+      expect(capture.signals.length).toBeGreaterThan(0);
+      expect(abortedBeforeStop).toBe(false);
+      expect(hoisted.aborts).toBe(1);
+      expect(outcome).toMatchObject({ exitCode: null, timedOut: false });
+      expect(await waitFor(() => !alive(child) && !alive(shell))).toBe(true);
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+    15_000,
+  );
+
+  it('[ac:ac-przerwanie-tury-roli-w-trakcie-komend] the turn\'s abort signal handed to implementation-tools stays open while the turn runs and is aborted when the turn ends', async () => {
+    const capture: { signals: AbortSignal[]; activeAdapters?: Map<string, ActiveAdapter> } = { signals: [] };
+    const during: boolean[] = [];
+    hoisted.beforeEvent = () => {
+      during.push(...capture.signals.map((s) => s.aborted));
+    };
+    await roleTurn('builder', undefined, { capture });
+    expect(during.length).toBeGreaterThan(0);
+    expect(during.every((a) => a === false)).toBe(true);
+    expect(capture.signals.every((s) => s.aborted)).toBe(true);
+    expect(hoisted.aborts).toBe(0);
   });
 
   it('[section:1zgve19j] [section:m62ctxreg] the reading nodes (planner, verifier, reviewer) run in code_reader: their step-pinned turn mounts code-tools but no implementation-tools', async () => {

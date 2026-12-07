@@ -20,18 +20,17 @@ import { DEFAULT_COMPOSITION } from './default.js';
  *    server's whole set, the same in every thread of the value;
  *  - the composition attaches no skill (`<available_skills>` is absent).
  *
- * As in 2.1.121, the builder runs nothing in this codebase (no `list_commands` /
- * `run_command`), so the rules' write line says "you have no shell and run
- * nothing" and the tooling line has no command tools.
+ * The server carries the command tools (`list_commands`, `run_command`), so the
+ * rules' write line and the tooling line are the snippets verbatim.
  */
 
-/** `szablon-interaction-context-brief-implementation` (2.1.122), as this codebase serves it (without run_command). */
+/** `szablon-interaction-context-brief-implementation` (2.1.122), verbatim. */
 const SNIPPET_RULES =
-  "You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.\n\nYour node:\n  - Your first message says what this node does; follow it.\n  - Read the specification only in released versions, and only where your first message points; never read its current state.\n  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n\nYour result:\n  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed node.\n\nTurn invariant:\n  - Change code only with the code-write tools listed in <tooling>; you have no shell and run nothing. Read a refusal before retrying: it carries what you need.\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
+  "You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.\n\nYour node:\n  - Your first message says what this node does; follow it.\n  - Read the specification only in released versions, and only where your first message points; never read its current state.\n  - When you cannot do what your first message asks, ask your question instead of submitting a result.\n\nYour result:\n  - End the turn by calling submit_result exactly once, in the shape your first message gives. A result that fails validation is fixed and submitted again in this same turn.\n  - A turn without an accepted submit_result is a failed node.\n\nTurn invariant:\n  - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.\n  - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.\n  - Leave the working tree as it is when you finish; never revert changes you did not make.";
 
-/** `szablon-tooling-implementation-tools` (2.1.122), as this codebase serves it (without the command tools). */
+/** `szablon-tooling-implementation-tools` (2.1.122), verbatim. */
 const SNIPPET_TOOLING =
-  '  <mcp name="implementation-tools">get_dependencies, write_code_file, smart_replace, move_code_file, delete_code_file, create_patch, mark_brief_implemented</mcp>';
+  '  <mcp name="implementation-tools">get_dependencies, write_code_file, smart_replace, move_code_file, delete_code_file, list_commands, run_command, create_patch, mark_brief_implemented</mcp>';
 
 const emptyHost = { listEntities: () => [] } as unknown as ProjectPluginHost;
 

@@ -176,11 +176,9 @@ No chaining:
  * the role write rule and the role check rule, filled from the step pin's
  * `role`) is gone.
  *
- * As in 2.1.121, the builder runs nothing in this codebase: there are no
- * command tools (`list_commands`, `run_command`) in `implementation-tools`, so
- * the write line keeps "you have no shell and run nothing" where the snippet
- * says "you have no shell, and you run only the project's commands, with
- * run_command".
+ * The write line is the snippet's: `implementation-tools` carries the command
+ * tools (`list_commands`, `run_command`, 2.1.122), so a node has no shell and
+ * runs only the project's commands, with run_command.
  */
 export const BRIEF_IMPLEMENTATION_RULES_TEMPLATE = `You are one node of a brief-implementation workflow run by c4s: a context agent the workflow engine opened. The engine, not you, decides what happens next, writes the run file and commits.
 
@@ -194,7 +192,7 @@ Your result:
   - A turn without an accepted submit_result is a failed node.
 
 Turn invariant:
-  - Change code only with the code-write tools listed in <tooling>; you have no shell and run nothing. Read a refusal before retrying: it carries what you need.
+  - Change code only with the code-write tools listed in <tooling>; you have no shell, and you run only the project's commands, with run_command. Read a refusal before retrying: it carries what you need.
   - You never commit, amend, reset, checkout or stash, and never edit .claude4spec/workflow-runs/.
   - Leave the working tree as it is when you finish; never revert changes you did not make.`;
 
