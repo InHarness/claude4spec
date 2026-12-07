@@ -419,6 +419,47 @@ describe('M55 remote_run — the Run registry table (database-table remote-run)'
     expect(registry.listArtifactRuns('docs')).toEqual([]);
   });
 
+  it('[entity:ac-lista-remote-runow-podaje-wiersze-od] [entity:ac-lista-remote-runow-pokazuje-remote-ru] 2.1.124: listWindow gives the rows of every project newest first by run_id, at most limit of them; count is the total', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    registry.insert({ runId: '01jwin0000000000000000000a', hostId: 'host-a', projectId: 'code' });
+    registry.insert({ runId: '01jwin0000000000000000000c', hostId: 'host-b', projectId: 'other' });
+    registry.insert({ runId: '01jwin0000000000000000000b', hostId: 'host-a' });
+    expect(registry.listWindow({ limit: 10 }).map((r) => [r.runId, r.projectId])).toEqual([
+      ['01jwin0000000000000000000c', 'other'],
+      ['01jwin0000000000000000000b', null],
+      ['01jwin0000000000000000000a', 'code'],
+    ]);
+    expect(registry.listWindow({ limit: 2 }).map((r) => r.runId)).toEqual(['01jwin0000000000000000000c', '01jwin0000000000000000000b']);
+    expect(registry.count()).toBe(3);
+    expect(registry.listWindow({ runId: '01jwin0000000000000000000b', limit: 10 }).map((r) => r.runId)).toEqual(['01jwin0000000000000000000b']);
+    expect(registry.listWindow({ runId: '01jwin000000000000000000zz', limit: 10 })).toEqual([]);
+  });
+
+  it('[entity:ac-strona-listy-z-before-zaczyna-sie-od] 2.1.124: listWindow with before starts at the Run older than before', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    for (const s of ['a', 'b', 'c', 'd']) registry.insert({ runId: `01jbef000000000000000000${s}0`, hostId: 'host-a' });
+    expect(registry.listWindow({ before: '01jbef000000000000000000c0', limit: 10 }).map((r) => r.runId)).toEqual([
+      '01jbef000000000000000000b0',
+      '01jbef000000000000000000a0',
+    ]);
+    expect(registry.listWindow({ before: '01jbef000000000000000000a0', limit: 10 })).toEqual([]);
+  });
+
+  it('[entity:ac-lista-czytana-kursorem-nie-powtarza-w] 2.1.124: a Run ordered between two windows repeats no row of the next window', () => {
+    const db = openWorkspaceDb({ name: 'team', home: tmp });
+    const registry = remoteRunRegistry(() => db);
+    for (const s of ['a', 'b', 'c', 'd']) registry.insert({ runId: `01jrep000000000000000000${s}0`, hostId: 'host-a' });
+    const first = registry.listWindow({ limit: 2 }).map((r) => r.runId);
+    expect(first).toEqual(['01jrep000000000000000000d0', '01jrep000000000000000000c0']);
+    registry.insert({ runId: '01jrep000000000000000000e0', hostId: 'host-a', projectId: 'other' });
+    const second = registry.listWindow({ before: first[first.length - 1], limit: 2 }).map((r) => r.runId);
+    expect(second).toEqual(['01jrep000000000000000000b0', '01jrep000000000000000000a0']);
+    expect(second.filter((id) => first.includes(id))).toEqual([]);
+    expect(registry.count()).toBe(5);
+  });
+
   it('[entity:remote-run] the registry writes and reads every column: run_id, host_id, parent_run_id (set for a continuation, NULL without a parent) and created_at by default', () => {
     const db = openWorkspaceDb({ name: 'team', home: tmp });
     const registry = remoteRunRegistry(() => db);

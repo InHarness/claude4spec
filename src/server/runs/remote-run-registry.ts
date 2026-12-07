@@ -89,6 +89,27 @@ export interface RemoteRunRegistry {
    * badge at a brief; no index — one workspace's registry is small.
    */
   listArtifactRuns(projectId: string): RemoteRunArtifactRow[];
+  /**
+   * 2.1.124 (spec-operation `list-runs`): one window of the registry over ALL
+   * projects of the workspace, ordered by `run_id DESC` — a runId is a ULID
+   * carrying the time it was issued, so newest first by the primary key, no
+   * index. `before` gives the rows strictly older than that runId
+   * (`run_id < ?`), so a Run ordered between two windows never repeats a row;
+   * `runId` narrows to that one row (`run_id = ?`). At most `limit` rows.
+   */
+  listWindow(query: RemoteRunWindowQuery): RemoteRunRow[];
+  /** 2.1.124: the number of rows in the registry, over all projects — the list's `total`. */
+  count(): number;
+}
+
+/** The window of {@link RemoteRunRegistry.listWindow}. */
+export interface RemoteRunWindowQuery {
+  /** Only rows with `run_id < before`. */
+  before?: string | null;
+  /** Only the row with this `run_id`. */
+  runId?: string | null;
+  /** At most this many rows. */
+  limit: number;
 }
 
 /** NULL for absent and for `''` — the registry never stores an empty string. */
@@ -242,6 +263,31 @@ export function remoteRunRegistry(db: () => Database.Database): RemoteRunRegistr
         )
         .all(projectId) as DbRow[];
       return rows.map((row) => rowOf(row) as RemoteRunArtifactRow);
+    },
+    listWindow({ before, runId, limit }) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (typeof before === 'string' && before !== '') {
+        where.push('run_id < ?');
+        params.push(before);
+      }
+      if (typeof runId === 'string' && runId !== '') {
+        where.push('run_id = ?');
+        params.push(runId);
+      }
+      const n = Number.isInteger(limit) && limit > 0 ? limit : 0;
+      if (n === 0) return [];
+      const rows = db()
+        .prepare(
+          `SELECT ${SELECT_COLUMNS} FROM remote_run${where.length ? ` WHERE ${where.join(' AND ')}` : ''}
+           ORDER BY run_id DESC LIMIT ?`,
+        )
+        .all(...params, n) as DbRow[];
+      return rows.map(rowOf);
+    },
+    count() {
+      const row = db().prepare('SELECT COUNT(*) AS n FROM remote_run').get() as { n: number };
+      return row.n;
     },
   };
 }
