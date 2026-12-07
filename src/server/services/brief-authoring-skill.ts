@@ -5,8 +5,9 @@
  * The brief is written in the code project, against the delta of released
  * releases of an attached specification that may use any writing style or
  * none, so the methodology belongs to the host, not to a style package. M21
- * registers it in the `host` source (shared with M65's `brief-implementation`)
- * as the module that brings the brief process; the `brief` row of the
+ * registers it in the `host` source as the module that brings the brief
+ * process — 2.1.122 (M37 `fgehgc8h`): it is the one host entry; M65 has no
+ * host package and no binding skill any more; the `brief` row of the
  * context-type registry names it in its `Wiążący skill` column, so a brief turn
  * gets it through `<binding_skill>` and reads it with `load_skill_file` like
  * any other skill.
