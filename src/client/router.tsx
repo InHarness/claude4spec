@@ -30,7 +30,8 @@ import { PlanPage } from './components/PlanPage.js';
 import { RELEASES_TABS, ReleasesPage } from './components/ReleasesPage.js';
 import { WorkspaceShadowsPage } from './components/shadows/WorkspaceShadowsPage.js';
 import { WorkspaceRunsPage } from './components/workspace-runs/WorkspaceRunsPage.js';
-import { WORKSPACE_RUNS_SHOW, shortRunId } from './lib/workspace-shadows.js';
+import { WorkspaceRunPage } from './components/workspace-runs/WorkspaceRunPage.js';
+import { WORKSPACE_RUNS_SHOW } from './lib/workspace-shadows.js';
 import { PlansListPage } from './components/PlansListPage.js';
 import { ReleaseDetail } from './components/ReleaseDetail.js';
 import { BriefsList } from './components/BriefsList.js';
@@ -698,14 +699,12 @@ function WorkspaceRunsRoute() {
   );
 }
 
-/** 2.1.127 (ui-view `workspace-run`): placeholder until `WorkspaceRunPage` lands. */
+/** 2.1.127 (ui-view `workspace-run`): the page of one Remote Run, the FULL runId from the path. */
 function WorkspaceRunRoute() {
   const { runId } = useParams({ from: '/workspace/runs/$runId' });
   return (
     <RoutePane>
-      <div key={runId} className="px-6 py-4 text-[13px]" data-testid="workspace-run-page" data-run-id={runId}>
-        <span title={runId}>Run {shortRunId(runId)}</span>
-      </div>
+      <WorkspaceRunPage key={runId} runId={runId} />
     </RoutePane>
   );
 }
