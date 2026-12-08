@@ -17,6 +17,17 @@ function turnDeniedGroups(exec: Record<string, unknown> | null | undefined): str
   if (exec?.planMode === true) for (const g of PLAN_MODE_DENY_GROUPS) denied.add(g);
   return [...denied];
 }
+/**
+ * The built-ins the adapter hands the SDK for the main turn of `exec`: the allow-list
+ * `buildClaudeCodeToolPolicy` derives from the groups the turn takes away, or the SDK's
+ * full catalog (minus the suppressed harness tools) when nothing is taken away.
+ */
+function mainTurnCatalog(exec: Record<string, unknown> | null): string[] {
+  const policy = buildClaudeCodeToolPolicy(turnDeniedGroups(exec) as ToolGroup[]);
+  return policy
+    ? policy.allow
+    : claudeCodeKnownBuiltins().filter((t: string) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t));
+}
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { TOOL_RESULT_CEILING_TOKENS } from '../discovery/budget.js';
@@ -136,7 +147,6 @@ import {
   AdapterToolPolicyError,
   ALL_TOOL_GROUPS,
   PLAN_MODE_DENY_GROUPS,
-  probeToolGating,
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { KEEPABLE_GROUPS } from '../services/context-types/row.js';
@@ -842,14 +852,6 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
   };
 
-  /** The built-ins the adapter hands the SDK for the main turn of `exec`. */
-  function mainTurnCatalog(exec: Record<string, unknown> | null): string[] {
-    const policy = buildClaudeCodeToolPolicy(turnDeniedGroups(exec) as ToolGroup[]);
-    return policy
-      ? policy.allow
-      : claudeCodeKnownBuiltins().filter((t: string) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t));
-  }
-
   async function runTurn(planMode: boolean, disableDirectFilesystemAccess: boolean): Promise<Record<string, unknown> | null> {
     settle();
     hoisted.agent = { disableDirectFilesystemAccess };
@@ -897,20 +899,297 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
     expect(nonShell?.deny).not.toContain('Skill');
   });
 
-  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] in a native Agent/Task subagent the Skill tool stays reachable both in plan mode and outside it', async () => {
+  /**
+   * 2.1.128 (M37 `1qv5jepp`, M45 `hmz4m74c`): there is no road to `Skill` through a
+   * subagent. The turn whose row brings a subagent runs with `subagentsExclusive`, so
+   * the spawn tool takes only the turn's own definitions (no SDK type that could hold
+   * `Skill`), and every definition — built-in or contributed, even one that lists it —
+   * leaves the sanitizer without it. Holds in plan mode and outside it, with the
+   * `shell` group kept (where the main turn still has `Skill`) and without it.
+   */
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] no subagent spawned in a turn has the Skill tool, in plan mode or outside it', async () => {
     for (const planMode of [true, false]) {
-      const exec = await runTurn(planMode, false);
-      const catalog = mainTurnCatalog(exec);
-      // The main turn can spawn a native subagent in both modes: `delegation`
-      // is not in the plan-mode preset.
-      expect(PLAN_MODE_DENY_GROUPS).not.toContain('delegation');
-      expect(catalog, `planMode=${planMode}`).toEqual(expect.arrayContaining(['Agent', 'Task']));
-      // The deny that removes `Skill` (the `shell` group) does not reach a
-      // subagent type the SDK spawns on its own — the probe names it as the
-      // shell group's escape surface, so `Skill` remains reachable there.
-      const [shell] = probeToolGating('claude-code', ['shell']);
-      expect(shell?.strength).toBe('soft');
-      expect(shell?.escapeSurfaces.some((s: string) => /subagent/i.test(s))).toBe(true);
+      for (const flag of [false, true]) {
+        settle();
+        hoisted.agent = { disableDirectFilesystemAccess: flag };
+        const { deps } = makeDeps();
+        (deps.pluginHost as unknown as { listSubagents: () => unknown[] }).listSubagents = () => [
+          {
+            name: 'skill-seeker',
+            description: 'Wants the native Skill tool.',
+            promptBody: 'Body.',
+            tools: ['Skill', 'mcp__reference-tools__get_page'],
+          },
+        ];
+        const input = makeInput();
+        (input.thread as { planMode: boolean }).planMode = planMode;
+        await runAgentTurn(deps, input);
+        const exec = hoisted.lastExecute;
+        const label = `planMode=${planMode} flag=${flag}`;
+
+        // Only the turn's own definitions can be spawned.
+        expect(exec?.subagentsExclusive, label).toBe(true);
+        const subs = exec?.subagents as { name: string; tools?: string[] }[];
+        expect(subs.map((s) => s.name), label).toEqual(['spec-explore', 'skill-seeker']);
+        for (const s of subs) {
+          // Pinned toolsets: an omitted `tools` would inherit the run's residual list.
+          expect(Array.isArray(s.tools), `${label} ${s.name}`).toBe(true);
+          expect(s.tools, `${label} ${s.name}`).not.toContain('Skill');
+        }
+      }
+    }
+  });
+});
+
+/**
+ * 2.1.128 (M45 `otdgxqdo`, `jlpkctbi`; `external/inharness-packages.md` `inhagents1`) —
+ * the spawn tool in a turn whose row brings a subagent, and what the built-in
+ * definitions do to the parent and take from the run.
+ *
+ * The refusal of an SDK built-in type (or of a call with no type) is the library's
+ * `PreToolUse` hook under `subagentsExclusive: true`; that its refusal has the last
+ * word is an assumption of the contract, not a measurement. What the host owns, and
+ * what these cases pin, is (1) that such a turn runs exclusive with only its own
+ * definitions, so the SDK type is not among them, and (2) that the refusal reaches
+ * the turn as an ERROR tool result the model reads, while the turn goes on — no
+ * abort, no failure, the final answer delivered.
+ */
+describe('runAgentTurn — exclusive spawn and the built-in subagents (M45)', () => {
+  const SPAWN_TOOL = 'Agent';
+  /** Every built-in some group of the adapter's catalog names. */
+  const GROUPED_BUILTINS: ReadonlySet<string> = new Set(
+    ALL_TOOL_GROUPS.flatMap((g) => buildClaudeCodeToolPolicy([g as ToolGroup])?.deny ?? []).filter(
+      (t): t is string => typeof t === 'string',
+    ),
+  );
+  /** The built-ins of the `delegation` group, as the adapter's catalog names them. */
+  const DELEGATION_MEMBERS: string[] = (buildClaudeCodeToolPolicy(['delegation'])?.deny ?? []).filter(
+    (t): t is string => typeof t === 'string',
+  );
+
+  /** Runs a chat turn in which the model calls the spawn tool with `input` and the hook refuses it. */
+  async function refusedSpawn(input: Record<string, unknown>) {
+    const refusal = 'Subagent type is not available in this run.';
+    hoisted.events = [
+      { type: 'tool_use', toolName: SPAWN_TOOL, toolUseId: 'spawn-1', input },
+      { type: 'tool_result', toolUseId: 'spawn-1', summary: refusal, isError: true },
+      { type: 'text_delta', text: 'Delegation was refused; answering myself.' },
+      { type: 'result', sessionId: 's1' },
+    ];
+    const { deps } = makeDeps();
+    const seen: Array<Record<string, unknown>> = [];
+    const turnInput = makeInput();
+    turnInput.onEvent = (e: unknown) => {
+      seen.push(e as Record<string, unknown>);
+    };
+    const result = await runAgentTurn(deps, turnInput);
+    const rows = (deps.chatService as unknown as { getMessages: () => Array<{ role: string; content: string }> }).getMessages();
+    return { result, seen, rows, refusal, exec: hoisted.lastExecute };
+  }
+
+  it('[ac:ac-subagent-natywny-nie-dziedziczy-grup] in a turn whose row brings a subagent, spawning an SDK built-in agent type comes back as an error tool result', async () => {
+    for (const flag of [true, false]) {
+      hoisted.agent = { disableDirectFilesystemAccess: flag };
+      const { result, seen, rows, refusal, exec } = await refusedSpawn({
+        subagent_type: 'general-purpose',
+        description: 'explore',
+        prompt: 'Look around.',
+      });
+      const label = `flag=${flag}`;
+
+      // The spawn tool admits only this turn's own definitions; the SDK type is not one.
+      expect(CONTEXT_TYPE_REGISTRY.chat.subagent, label).not.toBeNull();
+      expect(exec?.subagentsExclusive, label).toBe(true);
+      const names = ((exec?.subagents ?? []) as { name: string }[]).map((s) => s.name);
+      expect(names, label).not.toContain('general-purpose');
+      expect(mainTurnCatalog(exec), label).toContain(SPAWN_TOOL);
+
+      // The refusal reaches the model as an error tool result…
+      expect(seen.find((e) => e.type === 'tool_result'), label).toMatchObject({ isError: true, summary: refusal });
+      const resultRow = rows.find((r) => r.role === 'tool_result');
+      expect(JSON.parse(resultRow!.content), label).toEqual({ summary: refusal, isError: true });
+      // …and the turn goes on: no abort, the final answer delivered.
+      expect(hoisted.aborts, label).toBe(0);
+      expect(result.answer, label).toBe('Delegation was refused; answering myself.');
+    }
+  });
+
+  it('[ac:ac-rodzic-w-posturze-read-only-deleguje] a spawn-tool call with no type gets an error tool result instead of breaking the turn', async () => {
+    for (const planMode of [false, true]) {
+      hoisted.agent = { disableDirectFilesystemAccess: true };
+      const label = `planMode=${planMode}`;
+      // Plan mode leaves the spawn tool in: `delegation` is not in the preset.
+      expect(PLAN_MODE_DENY_GROUPS, label).not.toContain('delegation');
+      const { deps } = makeDeps();
+      const input = makeInput();
+      (input.thread as { planMode: boolean }).planMode = planMode;
+      const refusal = 'A subagent type is required in this run.';
+      hoisted.events = [
+        { type: 'tool_use', toolName: SPAWN_TOOL, toolUseId: 'spawn-1', input: { description: 'x', prompt: 'Do it.' } },
+        { type: 'tool_result', toolUseId: 'spawn-1', summary: refusal, isError: true },
+        { type: 'text_delta', text: 'Done without a subagent.' },
+        { type: 'result', sessionId: 's1' },
+      ];
+      const seen: Array<Record<string, unknown>> = [];
+      input.onEvent = (e: unknown) => {
+        seen.push(e as Record<string, unknown>);
+      };
+
+      const result = await runAgentTurn(deps, input);
+
+      expect(hoisted.lastExecute?.subagentsExclusive, label).toBe(true);
+      expect(seen.find((e) => e.type === 'tool_result'), label).toMatchObject({ isError: true, summary: refusal });
+      expect(hoisted.aborts, label).toBe(0);
+      expect(result.answer, label).toBe('Done without a subagent.');
+    }
+  });
+
+  /**
+   * The built-in explorer adds `delegation` to the parent and nothing else: the same
+   * row with `Subagent: —` gets the same catalog outside the delegation group, the
+   * same mounted servers and the same plan preset.
+   */
+  it('[ac:ac-wbudowane-subagenty-read-only-spec-ex] the built-in read-only subagents take nothing from the parent outside the delegation group', async () => {
+    for (const [ct, opts] of [
+      ['chat', {}],
+      ['patch', { patchPath: 'p.md' }],
+      ['brief', { briefPath: 'b.md' }],
+    ] as const) {
+      const row = CONTEXT_TYPE_REGISTRY[ct] as unknown as { subagent: string | null; builtinGroups: 'none' | string[] };
+      const declared = row.subagent;
+      const declaredGroups = row.builtinGroups;
+      expect(declared, ct).toMatch(/^(spec|diff)-explore$/);
+      expect(declaredGroups, ct).toContain('delegation');
+      // The same row with `Subagent: —`: a row without a subagent keeps no `delegation`.
+      const groupsWithout = (declaredGroups as string[]).filter((g) => g !== 'delegation');
+      for (const flag of [true, false]) {
+        for (const planMode of [false, true]) {
+          const label = `${ct} flag=${flag} planMode=${planMode}`;
+          const turn = async () => {
+            hoisted.events = [{ type: 'result', sessionId: 's1' }];
+            hoisted.agent = { disableDirectFilesystemAccess: flag };
+            const { deps } = makeDeps();
+            const input = makeInput();
+            Object.assign(input.thread as object, { contextType: ct, planMode, ...opts });
+            await runAgentTurn(deps, input);
+            return hoisted.lastExecute;
+          };
+          const withSub = await turn();
+          row.subagent = null;
+          row.builtinGroups = groupsWithout.length > 0 ? groupsWithout : 'none';
+          let without: Record<string, unknown> | null;
+          try {
+            without = await turn();
+          } finally {
+            row.subagent = declared;
+            row.builtinGroups = declaredGroups;
+          }
+
+          const outsideDelegation = (exec: Record<string, unknown> | null) =>
+            mainTurnCatalog(exec)
+              .filter((t) => !DELEGATION_MEMBERS.includes(t) && t !== 'Agent' && t !== 'Task')
+              .sort();
+          expect(outsideDelegation(withSub), label).toEqual(outsideDelegation(without));
+          const keepOutside = (exec: Record<string, unknown> | null) =>
+            ((exec?.keepToolGroups ?? []) as string[]).filter((g) => g !== 'delegation').sort();
+          expect(keepOutside(withSub), label).toEqual(keepOutside(without));
+          expect(withSub?.planMode, label).toBe(without?.planMode);
+          expect(Object.keys((withSub?.mcpServers ?? {}) as object).sort(), label).toEqual(
+            Object.keys((without?.mcpServers ?? {}) as object).sort(),
+          );
+          // The one difference: delegation, kept only with the built-in.
+          expect(withSub?.keepToolGroups as string[], label).toContain('delegation');
+          expect(without?.keepToolGroups as string[], label).not.toContain('delegation');
+        }
+      }
+    }
+  });
+
+  /**
+   * The groups a turn takes away reach every definition by intersection — the
+   * library's job under `subagentsExclusive`. What the host owns, and what this case
+   * pins, is that the intersection CAN reach the built-in: the turn runs exclusive,
+   * the built-in carries a pinned `tools` array (an omitted one would inherit the
+   * run's residual list instead), every built-in tool it names sits in some group of
+   * the adapter's catalog (a tool outside every group is out of the deny's reach),
+   * and the groups taken away name no MCP tool — the floor leaves MCP to the allow-list.
+   */
+  it('[ac:ac-deny-grupy-biegu-sa-aplikowane-na-wbu] the groups taken away in a run are intersected into the built-in subagents, as a floor that leaves MCP to the allow-list', async () => {
+    for (const [ct, opts] of [
+      ['chat', {}],
+      ['brief', { briefPath: 'b.md' }],
+    ] as const) {
+      for (const flag of [true, false]) {
+        for (const planMode of [false, true]) {
+          const label = `${ct} flag=${flag} planMode=${planMode}`;
+          hoisted.events = [{ type: 'result', sessionId: 's1' }];
+          hoisted.agent = { disableDirectFilesystemAccess: flag };
+          const { deps } = makeDeps();
+          const input = makeInput();
+          Object.assign(input.thread as object, { contextType: ct, planMode, ...opts });
+          await runAgentTurn(deps, input);
+          const exec = hoisted.lastExecute;
+
+          const removed = turnDeniedGroups(exec) as ToolGroup[];
+          const removedTools = (buildClaudeCodeToolPolicy(removed)?.deny ?? []).filter(
+            (t): t is string => typeof t === 'string',
+          );
+          const builtin = ((exec?.subagents ?? []) as { name: string; tools?: string[] }[]).find(
+            (s) => s.name === CONTEXT_TYPE_REGISTRY[ct].subagent,
+          );
+          expect(builtin, label).toBeDefined();
+          // (a) The turn runs exclusive, and the built-in's toolset is pinned.
+          expect(exec?.subagentsExclusive, label).toBe(true);
+          expect(Array.isArray(builtin!.tools), label).toBe(true);
+          // (b) Every built-in tool it names belongs to a group of the adapter's catalog,
+          // so the run's deny can reach it.
+          for (const t of builtin!.tools!.filter((x) => !x.startsWith('mcp__'))) {
+            expect(GROUPED_BUILTINS.has(t), `${label} ${t}`).toBe(true);
+          }
+          // (c) The groups taken away name no MCP tool: the MCP allow-list is outside the floor.
+          expect(removedTools.filter((t) => t.startsWith('mcp__')), label).toEqual([]);
+        }
+      }
+    }
+  });
+
+  /**
+   * Under the default posture the intersection cuts `Read`/`Grep`/`Glob` out of
+   * `spec-explore`; what remains covers every intent of the three.
+   */
+  it('[ac:ac-subagent-spec-explore-wykonuje-pelna] spec-explore keeps its whole exploration channel after the run\'s groups cut every built-in', async () => {
+    for (const planMode of [false, true]) {
+      const label = `planMode=${planMode}`;
+      hoisted.events = [{ type: 'result', sessionId: 's1' }];
+      hoisted.agent = { disableDirectFilesystemAccess: true };
+      const { deps } = makeDeps();
+      const input = makeInput();
+      (input.thread as { planMode: boolean }).planMode = planMode;
+      await runAgentTurn(deps, input);
+      const exec = hoisted.lastExecute;
+
+      const removedTools = (buildClaudeCodeToolPolicy(turnDeniedGroups(exec) as ToolGroup[])?.deny ?? []).filter(
+        (t): t is string => typeof t === 'string',
+      );
+      const spec = ((exec?.subagents ?? []) as { name: string; tools?: string[] }[]).find((s) => s.name === 'spec-explore');
+      expect(spec, label).toBeDefined();
+      const effective = (spec!.tools ?? []).filter((t) => !removedTools.includes(t));
+
+      // No built-in survives…
+      expect(effective.filter((t) => !t.startsWith('mcp__')), label).toEqual([]);
+      // …and the domain replacements for Glob / Grep / Read all do.
+      for (const t of [
+        'mcp__reference-tools__list_pages',
+        'mcp__reference-tools__search_pages',
+        'mcp__reference-tools__get_page',
+        'mcp__reference-tools__get_sections',
+        'mcp__reference-tools__get_page_outline',
+        'mcp__reference-tools__find_references',
+        'mcp__entity-tools__get_entities',
+        'mcp__entity-tools__list_entities',
+      ]) {
+        expect(effective, `${label} ${t}`).toContain(t);
+      }
     }
   });
 });

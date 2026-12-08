@@ -69,6 +69,13 @@ export const ALLOWED_SUBAGENT_MODELS: ReadonlySet<string> = new Set(['sonnet', '
  *  and an out-of-enum literal fails the turn from the inside. */
 export const ALLOWED_SUBAGENT_EFFORTS: ReadonlySet<string> = new Set(['low', 'medium', 'high']);
 
+/** The built-in members of one tool group, as the adapter's catalog names them. */
+function groupMembers(group: 'delegation' | 'orchestration'): string[] {
+  return (buildClaudeCodeToolPolicy([group])?.deny ?? []).filter(
+    (tool): tool is string => typeof tool === 'string',
+  );
+}
+
 /**
  * Primitives no subagent may hold — host-built or contributed. A closed list, NOT a
  * read/write taxonomy.
@@ -82,26 +89,23 @@ export const ALLOWED_SUBAGENT_EFFORTS: ReadonlySet<string> = new Set(['low', 'me
  * which both built-ins now carry — so the ban describes the state of things rather than an
  * intention.
  *
- * The agentic family is DERIVED from the library's `delegation` group (agent-adapters
- * 0.9.12) rather than listed: spawning (`Agent`/`Task`), continuing (`SendMessage`),
- * listing (`ListAgents`/`ListPeers`) and orchestrating (`Workflow`/`RemoteTrigger`). They
- * are known built-ins since 0.9.12, so a hand-kept list of two would let a contributed
- * subagent declare the other five and nest anyway. The group grows with the library.
+ * The agentic family is DERIVED from the adapter's group catalog rather than listed — the
+ * members of BOTH `delegation` (spawning and talking to a subagent) and `orchestration`
+ * (harness-run multi-step workflows and remote triggers), 2.1.128 (M45 `hmz4m74c`). Each
+ * group is asked for ON ITS OWN: the `delegation` catalog does not carry the orchestration
+ * tools, so subtracting it alone would leave them in a definition. Both groups grow with
+ * the library, so a contributed subagent cannot declare a member the host never listed and
+ * nest anyway.
+ *
+ * `Agent`/`Task` stay a literal floor: on a library without the group the derivation comes
+ * back empty (or `[undefined]` from its flatMap) and the ban would silently vanish.
  */
-/* `Agent`/`Task` stay a literal floor: on a library without the group the derivation comes
- * back empty (or `[undefined]` from its flatMap) and the ban would silently vanish. */
-const DELEGATION_TOOLS: readonly string[] = [
-  ...new Set([
-    'Agent',
-    'Task',
-    ...(buildClaudeCodeToolPolicy(['delegation'])?.deny ?? []).filter(
-      (tool): tool is string => typeof tool === 'string',
-    ),
-  ]),
+const AGENTIC_TOOLS: readonly string[] = [
+  ...new Set(['Agent', 'Task', ...groupMembers('delegation'), ...groupMembers('orchestration')]),
 ];
 
 export const NON_DELEGABLE_TOOLS: readonly string[] = [
-  ...DELEGATION_TOOLS,
+  ...AGENTIC_TOOLS,
   'Skill',
   'mcp__transagent-tools__runTransagent',
 ];

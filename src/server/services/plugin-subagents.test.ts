@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { validateSubagents } from '@inharness-ai/agent-adapters';
+import { buildClaudeCodeToolPolicy } from '@inharness-ai/agent-adapters/claude-code';
 import {
   resolvePluginSubagents,
   sanitizeSubagentDefinition,
@@ -190,6 +191,74 @@ describe('sanitizeSubagentDefinition', () => {
 
   it('drift guard: the hardcoded literal still matches the real tool name', () => {
     expect(NON_DELEGABLE_TOOLS).toContain(TRANSAGENT_TOOL_FULL_NAME);
+  });
+
+  /**
+   * 2.1.128 (M45 `hmz4m74c`): the non-delegable set takes the members of BOTH the
+   * `delegation` and the `orchestration` group from the adapter's catalog, each asked
+   * for on its own.
+   */
+  it('carries every member of the delegation and orchestration catalogs, and strips them', () => {
+    for (const group of ['delegation', 'orchestration'] as const) {
+      const members = (buildClaudeCodeToolPolicy([group])?.deny ?? []).filter(
+        (t): t is string => typeof t === 'string',
+      );
+      expect(members.length, group).toBeGreaterThan(0);
+      for (const t of members) expect(NON_DELEGABLE_TOOLS, `${group}: ${t}`).toContain(t);
+
+      const s = sink();
+      const out = sanitizeSubagentDefinition(
+        { name: 'nester', description: 'd', prompt: 'p', tools: ['Read', ...members] },
+        s.warn,
+      );
+      expect(out.tools, group).toEqual(['Read']);
+      expect(s.messages, group).toHaveLength(members.length);
+    }
+  });
+
+  it('asks the catalog for orchestration separately — the delegation catalog alone would leave its tools in', async () => {
+    vi.resetModules();
+    vi.doMock('@inharness-ai/agent-adapters/claude-code', async (orig) => ({
+      ...(await orig<typeof import('@inharness-ai/agent-adapters/claude-code')>()),
+      buildClaudeCodeToolPolicy: (groups: string[]) =>
+        groups.length === 1 && groups[0] === 'delegation'
+          ? { allow: [], deny: ['Agent', 'SendMessage'] }
+          : groups.length === 1 && groups[0] === 'orchestration'
+            ? { allow: [], deny: ['Workflow', 'RemoteTrigger'] }
+            : undefined,
+    }));
+    try {
+      const mod = await import('./plugin-subagents.js');
+      expect(mod.NON_DELEGABLE_TOOLS).toEqual(
+        expect.arrayContaining(['Agent', 'Task', 'SendMessage', 'Workflow', 'RemoteTrigger', 'Skill']),
+      );
+      const out = mod.sanitizeSubagentDefinition(
+        { name: 'x', description: 'd', prompt: 'p', tools: ['Read', 'Workflow', 'RemoteTrigger'] },
+        () => {},
+      );
+      expect(out.tools).toEqual(['Read']);
+    } finally {
+      vi.doUnmock('@inharness-ai/agent-adapters/claude-code');
+      vi.resetModules();
+    }
+  });
+
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-4] no definition keeps Skill — built-in or contributed, with or without a run surface', () => {
+    const surface = { mcpServers: new Set(['reference-tools']), builtins: new Set(['Read', 'Skill']) };
+    for (const name of ['spec-explore', 'diff-explore', 'domain-explore']) {
+      for (const sfc of [undefined, surface]) {
+        const out = sanitizeSubagentDefinition(
+          { name, description: 'd', prompt: 'p', tools: ['Skill', 'Read', 'mcp__reference-tools__get_page'] },
+          () => {},
+          sfc,
+        );
+        expect(out.tools, name).not.toContain('Skill');
+        expect(out.tools, name).toEqual(['Read', 'mcp__reference-tools__get_page']);
+      }
+    }
+    const { out } = resolve([contrib({ tools: ['Skill', 'mcp__reference-tools__get_page'] })], { surface });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.tools).toEqual(['mcp__reference-tools__get_page']);
   });
 });
 
