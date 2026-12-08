@@ -5,6 +5,13 @@
  * `pages`, and a Specification project keeps `chat`, `patch` and `ask`. The row names neither
  * `transagent-tools` nor `run-tools`, so a patch thread neither orchestrates,
  * lists artifact sets nor orders Runs.
+ *
+ * `Grupy wbudowane: shell, file-read, file-write, delegation` (2.1.128, M23
+ * `jbcb06l2`) — the row does not narrow file access beyond the project's setting:
+ * the agent edits the specification with the same tools as in the default value;
+ * `delegation` because the row brings `spec-explore`. `web` is not kept: the
+ * change is carried by the patch artifact and placed by the specification, so
+ * applying a patch reaches for no source outside them.
  */
 import { INTERACTION_RULES } from '../../interaction-rules.js';
 import { POOL, type ContextTypeRow } from '../row.js';
@@ -18,7 +25,7 @@ export const PATCH_ROW: ContextTypeRow = {
   servers: [POOL, 'plan-tools', 'c4s-tools', 'spec-skill-tools', 'patch-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'follow-thread' },
-  builtinGroups: 'none',
+  builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
   operationClasses: 'all',
   subagent: 'spec-explore',
   backgroundTasks: 'allowed',

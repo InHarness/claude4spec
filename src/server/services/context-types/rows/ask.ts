@@ -6,6 +6,13 @@
  * not change the peer's spec nor order further turns). The row does not name
  * `c4s-tools`, so a consultation never chains onto another peer (start-up
  * invariant, M44 `8rnqx0vu`).
+ *
+ * `Grupy wbudowane: shell, file-read, file-write, delegation` (2.1.128, M11
+ * `6exnmup9`) — the row does not narrow file access beyond the project's setting
+ * and the pinned posture, which already make it read-without-write; `delegation`
+ * because the row brings `spec-explore`. `web` is not kept: a consultation answers
+ * with what this specification says, a source outside it is not the project's
+ * answer, and every reach to the web prolongs the headless consumer's hold.
  */
 import { INTERACTION_RULES } from '../../interaction-rules.js';
 import { POOL, type ContextTypeRow } from '../row.js';
@@ -25,7 +32,7 @@ export const ASK_ROW: ContextTypeRow = {
     planMode: true,
     reason: 'reading without writing reuses the existing plan-mode posture, not a new mechanism',
   },
-  builtinGroups: 'none',
+  builtinGroups: ['shell', 'file-read', 'file-write', 'delegation'],
   operationClasses: ['read', 'plan'],
   subagent: 'spec-explore',
   backgroundTasks: 'disabled',

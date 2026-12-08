@@ -37,7 +37,8 @@ describe('the brief row of the context-type registry (M21 m21ctxreg, 2.1.121)', 
   it('[section:m21ctxreg] binding skill: the host skill brief-authoring; subagent diff-explore kept with delegation', () => {
     expect(row.bindingSkill).toEqual({ kind: 'host-skill', slug: BRIEF_AUTHORING_SKILL_SLUG });
     expect(row.subagent).toBe('diff-explore');
-    expect(row.builtinGroups).toEqual(['shell', 'file-read', 'file-write', 'web']);
+    // 2.1.128: the row keeps only `delegation`.
+    expect(row.builtinGroups).toEqual(['delegation']);
   });
 });
 

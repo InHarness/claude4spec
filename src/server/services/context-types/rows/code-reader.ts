@@ -13,10 +13,10 @@
  * - `Postura: niedostępna` — the agent changes no code, so there is nothing to
  *   plan, and a skill package write does not go through a plan; `planMode: true`
  *   is refused on input (M05 `yazwev1g`).
- * - `Grupy wbudowane: wszystkie` — code is read through the code-root read
+ * - `Grupy wbudowane: —` (2.1.128) — code is read through the code-root read
  *   operations; built-ins would bypass the exclusions and the ban on code writes.
- *   With every group denied the turn has no `delegation` either — that is what
- *   keeps a native subagent from writing: none can be spawned. The project
+ *   The row brings no subagent, so it does not keep `delegation` either — that is
+ *   what keeps a native subagent from writing: none can be spawned. The project
  *   directory (the `sources` root, `agentDirectFs: nie`) also sits on the
  *   deny-list, so the turn requires the hard sandbox (M05 `lr7b5blv`); that
  *   sandbox's filesystem lists are not a write gate of their own (see
@@ -32,7 +32,8 @@
  *   founds no banka. The posture stays `unavailable` (the banka writes a brief,
  *   not a plan) and background tasks stay off (`runTransagent` blocks until the
  *   child's turn ends).
- * - `Zadania w tle: wyłączone` — no built-ins, so nothing starts background work.
+ * - `Zadania w tle: wyłączone` — the turn keeps no built-in group, so nothing
+ *   starts background work.
  * - The consultation conditions of M44 `8rnqx0vu` hold: no consultation server,
  *   posture `niedostępna`. 2.1.96: the row does not take the write away from a
  *   peer turn — the profile gate does (`turnOperationClasses`, M44 `3f5ej79s`):
@@ -65,7 +66,7 @@ export const CODE_READER_ROW: ContextTypeRow = {
   servers: ['code-tools', 'spec-skill-tools', 'transagent-tools', 'workflow-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the agent changes no code, so there is nothing to plan; a skill package write does not go through a plan' },
-  builtinGroups: 'all',
+  builtinGroups: 'none',
   operationClasses: ['read', 'write', 'turn'],
   subagent: null,
   backgroundTasks: 'disabled',

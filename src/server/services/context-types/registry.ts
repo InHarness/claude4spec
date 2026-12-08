@@ -4,7 +4,6 @@
  * from it, and the start-up validation of its invariants.
  */
 
-import { ALL_TOOL_GROUPS, type ToolGroup } from '@inharness-ai/agent-adapters';
 import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.js';
 import { DomainError } from '../tags.js';
 import type { OperationClass } from '../../operations/catalog.js';
@@ -14,7 +13,7 @@ import { CHAT_ROW } from './rows/chat.js';
 import { CODE_READER_ROW } from './rows/code-reader.js';
 import { BRIEF_IMPLEMENTATION_ROW } from './rows/brief-implementation.js';
 import { PATCH_ROW } from './rows/patch.js';
-import { rowRequiredCapabilities, type ContextTypeRow } from './row.js';
+import { rowRequiredCapabilities, type ContextTypeRow, type KeepableGroup } from './row.js';
 
 /** All operation classes the host catalog knows (M43 `l3route0`) — what `Klasy operacji: wszystkie` stands for. */
 const ALL_OPERATION_CLASSES: readonly OperationClass[] = ['read', 'write', 'brief', 'plan', 'turn', 'peer'];
@@ -129,12 +128,16 @@ export function turnOperationClasses(
   return new Set(PEER_TURN_OPERATION_CLASSES.filter((c) => classes.has(c)));
 }
 
-/** `Grupy wbudowane` as the groups the row adds to the turn's deny union. */
-export function rowBuiltinGroups(row: ContextTypeRow): ToolGroup[] {
+/**
+ * 2.1.128 (L15 `6jkqb2h4`, M44 `3f5ej79s`) — `Grupy wbudowane` as the groups the
+ * row KEEPS: `[]` for `—` (the core only), else the row's enumeration. This is the
+ * registry's only input to the turn's group policy, which M05 (`tpyeltwu`) composes
+ * with the project's file-access setting and plan mode.
+ */
+export function rowKeptGroups(row: ContextTypeRow): KeepableGroup[] {
   const posture = row.builtinGroups;
   if (posture === 'none') return [];
-  if (posture === 'all') return [...ALL_TOOL_GROUPS];
-  return [...posture];
+  return [...new Set(posture)];
 }
 
 /**
@@ -248,9 +251,9 @@ export class ContextTypeRegistryError extends Error {
  * one does not name the consultation server and has a pinned or unavailable
  * posture (2.1.96: its `Klasy operacji` are no longer checked here — the peer-turn
  * profile gate narrows them at run time); every `own` composition names an existing
- * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group —
- * its `Grupy wbudowane` is neither `wszystkie` nor a set naming `delegation`
- * (2.1.95); every row declares its `Wiążący skill` (2.1.121, L15 `6jkqb2h4`) —
+ * recipe; a value whose `Subagent` is not `—` keeps the `delegation` group in
+ * its `Grupy wbudowane`, and a value with `Subagent: —` does not keep it
+ * (2.1.128); every row declares its `Wiążący skill` (2.1.121, L15 `6jkqb2h4`) —
  * one of the three sources, a host skill with its slug, `—` with its reason.
  * These are construction invariants, not acceptance criteria — a user
  * cannot trigger them — so a violation stops the host.
@@ -297,14 +300,19 @@ export function validateContextTypeRegistry(
       if (decl !== 'default' && (!Array.isArray(decl.own) || decl.own.length === 0)) {
         throw new ContextTypeRegistryError(type.slug, `value "${row.value}" declares an own composition with no recipe`);
       }
-      const posture = row.builtinGroups;
-      const deniesDelegation = posture === 'all' || (Array.isArray(posture) && posture.includes('delegation'));
+      const keepsDelegation = rowKeptGroups(row).includes('delegation');
       const bindingProblem = bindingSkillProblem(row);
       if (bindingProblem) throw new ContextTypeRegistryError(type.slug, `value "${row.value}" ${bindingProblem}`);
-      if (row.subagent !== null && deniesDelegation) {
+      if (row.subagent !== null && !keepsDelegation) {
         throw new ContextTypeRegistryError(
           type.slug,
-          `value "${row.value}" injects subagent "${row.subagent}" but its built-in groups deny "delegation" (${posture === 'all' ? 'all' : 'delegation'}); a row with a subagent must keep the delegation group`,
+          `value "${row.value}" injects subagent "${row.subagent}" but its built-in groups do not keep "delegation"; a row with a subagent must keep the delegation group`,
+        );
+      }
+      if (row.subagent === null && keepsDelegation) {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `value "${row.value}" keeps "delegation" but injects no subagent; a row without a subagent must not keep the delegation group`,
         );
       }
     }

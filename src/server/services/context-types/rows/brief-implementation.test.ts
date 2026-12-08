@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
 import {
   CONTEXT_TYPE_REGISTRY,
   CONTEXT_TYPE_ROWS,
   projectContextTypeRows,
-  rowBuiltinGroups,
+  rowKeptGroups,
   rowOperationClasses,
   validateContextTypeRegistry,
 } from '../registry.js';
@@ -25,7 +24,7 @@ import { buildImplementationToolsServer, IMPLEMENTATION_TOOLS } from '../../../m
  * branches on the pin's role, and no role gets a path scope of its own.
  */
 describe('the brief_implementation row (M65 pj3hrslu)', () => {
-  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups all; read, brief; no subagent; background tasks off; own composition; Wątek —', () => {
+  it('[section:pj3hrslu] the row: M65 its sole owner; inherits code-write; entry —; + implementation-tools + code-tools + workflow-tools; overlay; posture unavailable; built-in groups — (core only); read, brief; no subagent; background tasks off; own composition; Wątek —', () => {
     const row = CONTEXT_TYPE_REGISTRY.brief_implementation;
     expect(row).toBe(BRIEF_IMPLEMENTATION_ROW);
     expect(row.owner).toBe('M65');
@@ -43,7 +42,7 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect([...rowOperationClasses(row)]).toEqual(['read', 'brief']);
     expect(row.subagent).toBeNull();
     expect(row.backgroundTasks).toBe('disabled');
-    expect(row.builtinGroups).toBe('all');
+    expect(row.builtinGroups).toBe('none');
     expect(row.promptComposition).toEqual({ own: BRIEF_IMPLEMENTATION_COMPOSITION });
     // 2.1.115: the step pin belongs to the engine, not to an artifact.
     expect(row.threadArtifact).toBeNull();
@@ -82,9 +81,8 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     }
   });
 
-  it('[section:pj3hrslu] [section:iwlvtnj7] `Grupy wbudowane: wszystkie` — one value for every role: the row withholds every built-in group, so no role thread has file tools or a shell', () => {
-    expect(new Set(rowBuiltinGroups(BRIEF_IMPLEMENTATION_ROW))).toEqual(new Set(ALL_TOOL_GROUPS));
-    for (const g of ['file-read', 'file-write', 'shell'] as const) expect(rowBuiltinGroups(BRIEF_IMPLEMENTATION_ROW)).toContain(g);
+  it('[section:pj3hrslu] [section:iwlvtnj7] `Grupy wbudowane: —` — one value for every role: the row keeps no built-in group, so no role thread has file tools or a shell', () => {
+    expect(rowKeptGroups(BRIEF_IMPLEMENTATION_ROW)).toEqual([]);
   });
 
   it('[section:pj3hrslu] `Klasy operacji: read, brief` does not cut the builder\'s code-write tools: they have no operation record', () => {
@@ -97,7 +95,7 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
     expect(KNOWN_CONTEXT_TYPES).toContain('brief_implementation');
     for (const r of CONTEXT_TYPE_ROWS) {
       const g = r.builtinGroups;
-      expect(g === 'none' || g === 'all' || Array.isArray(g), r.value).toBe(true);
+      expect(g === 'none' || Array.isArray(g), r.value).toBe(true);
     }
   });
 

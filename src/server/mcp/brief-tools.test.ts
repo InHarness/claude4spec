@@ -16,7 +16,9 @@ import { registerCoreOperations } from '../operations/core-operations.js';
 import { toolAdmittedByProfile } from '../operations/profile-gate.js';
 import { artifactAddressingShape } from '../operations/addressing.js';
 import { CONTEXT_TYPE_REGISTRY, subagentsFor } from '../services/chat-context.js';
-import { rowBuiltinGroups } from '../services/context-types/registry.js';
+import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
+import { rowKeptGroups } from '../services/context-types/registry.js';
+import type { ContextTypeRow } from '../services/context-types/row.js';
 import { ChatService } from '../services/chat.js';
 import { MarkdownFileStore } from '../services/pages.js';
 import { FileSerializer } from '../services/file-serializer.js';
@@ -1346,9 +1348,10 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
   });
 
   it('[section:m21bauth] a brief thread\'s file, shell and web built-ins are denied by its row, whatever the project flag, delegation is kept, its subagent names none, and the brief content arrives through get_brief, in the tool result', async () => {
-    // 2.1.95 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column is `shell`, `file-read`,
-    // `file-write`, `web` — not `wszystkie`: the turn must still spawn diff-explore.
-    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toEqual(['shell', 'file-read', 'file-write', 'web']);
+    // 2.1.128 (M21 `m21ctxreg`): the row's `Grupy wbudowane` column keeps only `delegation`:
+    // the turn must still spawn diff-explore, and every other group is taken away.
+    expect(CONTEXT_TYPE_REGISTRY.brief.builtinGroups).toEqual(['delegation']);
+    const rowDenied = (row: ContextTypeRow) => ALL_TOOL_GROUPS.filter((g) => !(rowKeptGroups(row) as string[]).includes(g));
 
     // The denial holds whether the project's "Block direct file access" flag is on or off.
     for (const flag of [true, false]) {
@@ -1357,12 +1360,14 @@ describe('brief-tools — the get_brief window and the brief catalog rows (2.1.1
         path.join(cwd, '.claude4spec', 'config.json'),
         JSON.stringify({ agent: { disableDirectFilesystemAccess: flag } }),
       );
-      const groups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief) });
+      const groups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowDenied(CONTEXT_TYPE_REGISTRY.brief) });
       for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(groups, `flag=${flag}`).toContain(g);
+      expect(groups, `flag=${flag}`).toContain('web');
       expect(groups, `flag=${flag}`).not.toContain('delegation');
     }
     // A chat thread with the flag off keeps them — the brief's denial is not the project's.
-    expect(resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.chat) })).toEqual([]);
+    const chatGroups = resolveAgentToolGroups({ cwd, planMode: false, rowGroups: rowDenied(CONTEXT_TYPE_REGISTRY.chat) });
+    for (const g of [...DIRECT_FILESYSTEM_DENY_GROUPS, 'web', 'delegation'] as const) expect(chatGroups).not.toContain(g);
 
     // diff-explore, the brief's subagent, names no built-in at all.
     const [diffExplore] = subagentsFor('brief', { listEntities: () => [] } as unknown as ProjectPluginHost, true);

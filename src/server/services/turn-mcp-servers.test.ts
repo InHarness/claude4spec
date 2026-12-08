@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
-import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
 import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 import {
   CONTEXT_TYPE_ROWS,
@@ -10,7 +9,7 @@ import {
   defaultContextType,
   effectivePlanMode,
   projectContextTypeRows,
-  rowBuiltinGroups,
+  rowKeptGroups,
   rowOperationClasses,
   turnOperationClasses,
   validateContextTypeRegistry,
@@ -302,18 +301,20 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(defaultContextType(new Set(['code-root']))).toBe('code_reader');
   });
 
-  it('[section:3f5ej79s] Grupy wbudowane: brief takes every group of the agent library but delegation, the others none', () => {
-    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual(ALL_TOOL_GROUPS.filter((g) => g !== 'delegation'));
-    for (const ct of ['chat', 'patch', 'ask'] as const) expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual([]);
-    // 2.1.89 (M62 `m62ctxreg`): `code_reader` takes every group as well.
-    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([...ALL_TOOL_GROUPS]);
+  it('[section:3f5ej79s] Grupy wbudowane (2.1.128): the groups each row keeps', () => {
+    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.chat)).toEqual(['shell', 'file-read', 'file-write', 'web', 'delegation']);
+    for (const ct of ['patch', 'ask'] as const) {
+      expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual(['shell', 'file-read', 'file-write', 'delegation']);
+    }
+    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual(['delegation']);
+    // M62 `m62ctxreg`, M65 `pj3hrslu`: the core only.
+    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([]);
+    expect(rowKeptGroups(CONTEXT_TYPE_REGISTRY.brief_implementation)).toEqual([]);
   });
 
-  it('[section:3f5ej79s] a row whose subagent must be spawned keeps delegation (2.1.92: brief lost Agent/Task and could not reach diff-explore)', () => {
-    // `code_reader` denies delegation on purpose (M62 `m62ctxreg`): no native subagent may be spawned there.
+  it('[section:3f5ej79s] a row keeps delegation exactly when it brings a subagent (2.1.92: brief lost Agent/Task and could not reach diff-explore)', () => {
     for (const row of Object.values(CONTEXT_TYPE_REGISTRY)) {
-      if (row.subagent === null || row.value === 'code_reader') continue;
-      expect(rowBuiltinGroups(row), row.value).not.toContain('delegation');
+      expect(rowKeptGroups(row).includes('delegation'), row.value).toBe(row.subagent !== null);
     }
   });
 
@@ -334,18 +335,19 @@ describe('context-type registry rows (M44 2.1.88)', () => {
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, servers: ['c4s-tools'] }))).toThrow(/consultation server/);
     expect(() => validateContextTypeRegistry(types, rows(chat, { ...ask, posture: { kind: 'follow-thread' } }))).toThrow(/pinned or unavailable/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...CONTEXT_TYPE_REGISTRY.brief, promptComposition: { own: [] } }))).toThrow(/no recipe/);
-    // 2.1.95 — a row with a subagent keeps `delegation`: neither `wszystkie` nor a set naming it.
+    // 2.1.128 — a row with a subagent keeps `delegation`; a row without one does not.
     const brief = CONTEXT_TYPE_REGISTRY.brief;
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: 'all' }))).toThrow(/must keep the delegation group/);
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: ['web', 'delegation'] }))).toThrow(/must keep the delegation group/);
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: 'none' }))).toThrow(/must keep the delegation group/);
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, builtinGroups: ['web'] }))).toThrow(/must keep the delegation group/);
     expect(() => validateContextTypeRegistry(types, rows(chat, ask, brief))).not.toThrow();
-    // A row without a subagent may deny every group (as `code_reader` does).
-    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'all' }))).not.toThrow();
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null }))).toThrow(/must not keep the delegation group/);
+    // A row without a subagent may keep only the core (as `code_reader` does).
+    expect(() => validateContextTypeRegistry(types, rows(chat, ask, { ...brief, subagent: null, builtinGroups: 'none' }))).not.toThrow();
   });
 });
 
 describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
-  it('[section:m62ctxreg] [section:7q3ny9bb] code_reader: inherits code-root, default + consultation, code-tools, spec-skill-tools and transagent-tools as row positions (no pool), posture unavailable, every built-in group, classes read + write + turn, no subagent, no background tasks', () => {
+  it('[section:m62ctxreg] [section:7q3ny9bb] code_reader: inherits code-root, default + consultation, code-tools, spec-skill-tools and transagent-tools as row positions (no pool), posture unavailable, no built-in group kept, classes read + write + turn, no subagent, no background tasks', () => {
     const row = CONTEXT_TYPE_REGISTRY.code_reader;
     expect(row.owner).toBe('M62');
     expect(row.requiresCapabilities).toEqual([]);
@@ -361,7 +363,7 @@ describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
     expect(effectivePlanMode(row, true)).toBe(false);
-    expect(rowBuiltinGroups(row)).toEqual([...ALL_TOOL_GROUPS]);
+    expect(rowKeptGroups(row)).toEqual([]);
     // 2.1.96: `read, write` — the write is the skill package; 2.1.121: `turn` — the
     // brief banka. A peer turn narrows both away.
     expect(row.operationClasses).toEqual(['read', 'write', 'turn']);

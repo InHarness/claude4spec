@@ -16,8 +16,21 @@ import type { ChatContextType } from '../../../shared/entities.js';
 import type { OperationClass } from '../../operations/catalog.js';
 import type { PromptCompositionDecl } from '../system-prompt/types.js';
 
-/** One posture of the `Grupy wbudowane` column: `—`, `wszystkie` or a set. */
-export type BuiltinGroupsPosture = 'none' | 'all' | readonly ToolGroup[];
+/**
+ * 2.1.128 (L15 `6jkqb2h4`) — the only built-in groups of the agent library a row
+ * may keep. `orchestration`, `product-surface`, `mcp-resources` and any group a
+ * future library release adds are never kept by a row.
+ */
+export const KEEPABLE_GROUPS = ['shell', 'file-read', 'file-write', 'web', 'delegation'] as const satisfies readonly ToolGroup[];
+
+/** One group a row may keep (see {@link KEEPABLE_GROUPS}). */
+export type KeepableGroup = (typeof KEEPABLE_GROUPS)[number];
+
+/**
+ * One posture of the `Grupy wbudowane` column (2.1.128, L15 `6jkqb2h4`): `—`
+ * (`'none'`, the core only) or the positive enumeration of the groups the row keeps.
+ */
+export type BuiltinGroupsPosture = 'none' | readonly KeepableGroup[];
 
 /** `Wejście` — the ways a thread of this value comes into being. */
 export type ContextTypeEntryPoint = 'default' | 'new-thread' | 'consultation';
@@ -90,11 +103,14 @@ export interface ContextTypeRow {
   /** `Postura`. */
   posture: ContextTypePosture;
   /**
-   * `Grupy wbudowane` — groups this row ADDITIONALLY denies: `'none'` (`—`),
-   * `'all'` (every group of the agent library, `delegation` and future groups
-   * included) or a set. Only tightens: the turn unions it with the project
-   * setting and the plan preset. A row whose `subagent` is not null keeps
-   * `delegation` — neither `'all'` nor a set naming it (M44 `8rnqx0vu`).
+   * `Grupy wbudowane` (2.1.128, L15 `6jkqb2h4`) — the built-in groups this row
+   * KEEPS, a positive enumeration over {@link KEEPABLE_GROUPS}, or `'none'` (`—`):
+   * the core only, the library's tools outside any group, which no policy takes
+   * away. A group the row does not name is taken away. The project's file-access
+   * setting and plan mode take groups away on top of the row (M05 `tpyeltwu`);
+   * the row gives nothing back to them. A row whose `subagent` is not null keeps
+   * `delegation`; a row with `subagent: null` does not (M44 `8rnqx0vu`).
+   * Subagents added to the turn from outside the registry do not change it.
    * One value per row: no row branches on anything else (2.1.106, M44 `k3gkrn09`).
    */
   builtinGroups: BuiltinGroupsPosture;

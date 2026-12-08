@@ -35,7 +35,8 @@ export interface ResolveAgentToolGroupsInput {
   planMode: boolean;
   /**
    * 2.1.88 (M44 `3f5ej79s`, L15 `Grupy wbudowane`): the groups the thread's
-   * registry row ADDITIONALLY denies (`rowBuiltinGroups`). Added to the sum, never
+   * registry row ADDITIONALLY denies — since 2.1.128 every library group the row
+   * does not keep (`rowKeptGroups`). Added to the sum, never
    * subtracted: a row cannot restore a group the project setting or plan mode
    * took. Omitted = none, so call-sites without a thread (AC audit) are unchanged.
    */

@@ -21,7 +21,7 @@
  *   (2.1.122, M65 `zz8f1kjj`): the write belongs to the thread type.
  * - `Postura: niedostępna` — the workflow engine decides the step, so a role
  *   sub-thread has nothing to plan.
- * - `Grupy wbudowane: wszystkie` — for every node (2.1.106, 2.1.122): code is read with
+ * - `Grupy wbudowane: —` — for every node (2.1.106, 2.1.122, 2.1.128): the core only; code is read with
  *   the code-root reads and changed with the code-write tools of
  *   `implementation-tools`; built-in tools would depend on the project setting
  *   and bring a shell the implementation never runs.
@@ -56,7 +56,7 @@ export const BRIEF_IMPLEMENTATION_ROW: ContextTypeRow = {
   servers: ['implementation-tools', 'code-tools', 'workflow-tools'],
   uiChrome: 'overlay',
   posture: { kind: 'unavailable', reason: 'the workflow engine decides the step, so a role sub-thread has nothing to plan' },
-  builtinGroups: 'all',
+  builtinGroups: 'none',
   operationClasses: ['read', 'brief'],
   subagent: null,
   backgroundTasks: 'disabled',

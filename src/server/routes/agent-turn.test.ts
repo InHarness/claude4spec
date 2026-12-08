@@ -1,5 +1,10 @@
-/** 2.1.95: the brief row denies the file, shell and web groups and keeps `delegation` — it must still spawn diff-explore. */
-const BRIEF_DENIED_GROUPS = ['file-read', 'file-write', 'shell', 'web'];
+/**
+ * 2.1.128 (L15 `6jkqb2h4`): a row names the groups it KEEPS; every other group of the
+ * library is taken away. No row keeps these — they are denied in every turn.
+ */
+const NEVER_KEPT_GROUPS: string[] = ALL_TOOL_GROUPS.filter((g) => !(KEEPABLE_GROUPS as readonly string[]).includes(g));
+/** 2.1.128: the brief row keeps only `delegation` — it must still spawn diff-explore; file, shell and web are taken away. */
+const BRIEF_DENIED_GROUPS = ['file-read', 'file-write', 'shell', 'web', ...NEVER_KEPT_GROUPS];
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { TOOL_RESULT_CEILING_TOKENS } from '../discovery/budget.js';
@@ -117,10 +122,12 @@ import {
   AdapterInitError,
   AdapterTimeoutError,
   AdapterToolPolicyError,
+  ALL_TOOL_GROUPS,
   PLAN_MODE_DENY_GROUPS,
   probeToolGating,
   type ToolGroup,
 } from '@inharness-ai/agent-adapters';
+import { KEEPABLE_GROUPS } from '../services/context-types/row.js';
 import { abortChildTurns, runAgentTurn, type ActiveAdapter, type AgentTurnDeps, type AgentTurnInput } from './agent-turn.js';
 import { SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { buildRunToolsServer, type RunToolsFactory } from '../mcp/run-tools.js';
@@ -444,21 +451,19 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
 
     await runAgentTurn(deps, makeInput());
 
-    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual([
-      'file-read',
-      'file-write',
-      'shell',
-    ]);
+    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual(
+      ['file-read', 'file-write', 'shell', ...NEVER_KEPT_GROUPS].sort(),
+    );
   });
 
-  it('declares no groups of its own when the project allows direct FS access', async () => {
+  it('declares no groups of its own when the project allows direct FS access — only the groups no row keeps', async () => {
     settle();
     hoisted.agent = { disableDirectFilesystemAccess: false };
     const { deps } = makeDeps();
 
     await runAgentTurn(deps, makeInput());
 
-    expect(hoisted.lastExecute?.disallowedToolGroups).toEqual([]);
+    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual([...NEVER_KEPT_GROUPS].sort());
   });
 
   /**
@@ -475,10 +480,9 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
 
     await runAgentTurn(deps, input);
 
-    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual([
-      'file-write',
-      'shell',
-    ]);
+    expect([...(hoisted.lastExecute?.disallowedToolGroups as string[])].sort()).toEqual(
+      ['file-write', 'shell', ...NEVER_KEPT_GROUPS].sort(),
+    );
   });
 
   /** Overlapping groups collapse — the union is a set, not a concatenation. */
@@ -491,7 +495,7 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
     await runAgentTurn(deps, input);
 
     const groups = hoisted.lastExecute?.disallowedToolGroups as string[];
-    expect([...groups].sort()).toEqual(['file-read', 'file-write', 'shell']);
+    expect([...groups].sort()).toEqual(['file-read', 'file-write', 'shell', ...NEVER_KEPT_GROUPS].sort());
     expect(new Set(groups).size).toBe(groups.length);
   });
 
@@ -545,13 +549,13 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
       return [...((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[])].sort();
     };
 
-    // Plan preset alone (flag off, chat row adds nothing).
-    expect(await groupsOf(false, banka('chat', true))).toEqual(['file-write', 'shell']);
+    // Plan preset alone (flag off, the chat row keeps every keepable group).
+    expect(await groupsOf(false, banka('chat', true))).toEqual(['file-write', 'shell', ...NEVER_KEPT_GROUPS].sort());
     // Project groups alone.
-    expect(await groupsOf(true, banka('chat', false))).toEqual(['file-read', 'file-write', 'shell']);
+    expect(await groupsOf(true, banka('chat', false))).toEqual(['file-read', 'file-write', 'shell', ...NEVER_KEPT_GROUPS].sort());
     // Project ∪ plan preset — a set, no duplicates.
-    expect(await groupsOf(true, banka('chat', true))).toEqual(['file-read', 'file-write', 'shell']);
-    // The row's `Grupy wbudowane` (brief: all but delegation) with the flag off.
+    expect(await groupsOf(true, banka('chat', true))).toEqual(['file-read', 'file-write', 'shell', ...NEVER_KEPT_GROUPS].sort());
+    // The row's `Grupy wbudowane` (brief: keeps only delegation) with the flag off.
     expect(await groupsOf(false, banka('brief', false))).toEqual([...BRIEF_DENIED_GROUPS].sort());
   });
 
@@ -572,8 +576,8 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
     }
   });
 
-  it('[ac:ac-przy-odznaczonej-fladze-agent-disable] with the flag unchecked and outside plan mode, the main agent of a value with no Grupy wbudowane has the full toolset', async () => {
-    for (const ct of ['chat', 'patch'] as const) {
+  it('[ac:ac-przy-odznaczonej-fladze-agent-disable] with the flag unchecked and outside plan mode, the main agent of a value keeping every keepable group has the full toolset', async () => {
+    for (const ct of ['chat'] as const) {
       settle();
       hoisted.agent = { disableDirectFilesystemAccess: false };
       const { deps } = makeDeps();
@@ -581,9 +585,8 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
       const t = input.thread as unknown as { contextType: string; patchPath: string | null; planMode: boolean };
       t.contextType = ct;
       t.planMode = false;
-      if (ct === 'patch') t.patchPath = 'p.md';
       await runAgentTurn(deps, input);
-      expect(hoisted.lastExecute?.disallowedToolGroups ?? [], ct).toEqual([]);
+      expect([...((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[])].sort(), ct).toEqual([...NEVER_KEPT_GROUPS].sort());
     }
   });
 
@@ -763,8 +766,8 @@ describe('runAgentTurn — the native Skill tool in the main turn and in a nativ
   it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-2] outside plan mode the native Skill tool is present in the main turn\'s tool catalog', async () => {
     const exec = await runTurn(false, false);
     expect(exec?.planMode).toBe(false);
-    expect(exec?.disallowedToolGroups ?? []).toEqual([]);
-    // No denied group → the adapter leaves `options.tools` unset: the full catalog.
+    // 2.1.128: only the groups no row keeps are denied; `shell`, which carries `Skill`, stays.
+    expect(exec?.disallowedToolGroups ?? []).not.toContain('shell');
     expect(buildClaudeCodeToolPolicy([])).toBeUndefined();
     expect(mainTurnCatalog(exec)).toContain('Skill');
     // No per-name block of `Skill` either: the policy for any non-shell group keeps it.
@@ -4885,18 +4888,20 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(JSON.stringify(read.body)).toContain(JSON.stringify(BRIEF_AUTHORING_SKILL.content.trimStart()).slice(1, -1));
   });
 
-  it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] a brief thread has no file, shell or web built-in tools whatever agent.disableDirectFilesystemAccess says', async () => {
+  it('[ac:ac-wpis-rejestru-kontekstow-dla-brief-ni] [section:m21ctxreg] a brief thread has no file, shell or web built-in tools whatever agent.disableDirectFilesystemAccess says — its row keeps only delegation', async () => {
     for (const flag of [true, false]) {
       hoisted.agent = { disableDirectFilesystemAccess: flag };
       await turnFor('brief', { briefPath: 'b.md' });
       const denied = (hoisted.lastExecute?.disallowedToolGroups ?? []) as string[];
-      // The file, shell and web groups are taken away — under either flag value.
-      expect([...denied].sort(), `flag=${flag}`).toEqual(['file-read', 'file-write', 'shell', 'web']);
+      // The file, shell and web groups are taken away — under either flag value — and delegation is kept.
+      expect(denied, `flag=${flag}`).toEqual(expect.arrayContaining(['file-read', 'file-write', 'shell', 'web']));
+      expect(denied, `flag=${flag}`).not.toContain('delegation');
     }
     // The denial is the row's, not the project's: a chat thread with the flag off keeps them.
     hoisted.agent = { disableDirectFilesystemAccess: false };
     await turnFor('chat');
-    expect((hoisted.lastExecute?.disallowedToolGroups ?? []) as string[]).toEqual([]);
+    const chatDenied = (hoisted.lastExecute?.disallowedToolGroups ?? []) as string[];
+    for (const g of ['file-read', 'file-write', 'shell', 'web', 'delegation']) expect(chatDenied).not.toContain(g);
     // The brief's content still arrives through brief-tools' get_brief.
     const { toolsOf } = await turnFor('brief', { briefPath: 'b.md' });
     expect(toolsOf('brief-tools')).toContain('get_brief');
@@ -4923,7 +4928,7 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
     expect(() =>
       validateContextTypeRegistry(
         [{ slug: 't', capabilities: ['pages', 'briefs'] }],
-        [CONTEXT_TYPE_REGISTRY.chat, { ...CONTEXT_TYPE_REGISTRY.brief, builtinGroups: 'all' }],
+        [CONTEXT_TYPE_REGISTRY.chat, { ...CONTEXT_TYPE_REGISTRY.brief, builtinGroups: 'none' }],
       ),
     ).toThrow(/must keep the delegation group/);
   });

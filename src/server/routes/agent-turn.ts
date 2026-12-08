@@ -17,6 +17,7 @@ import {
   type UserInputHandler,
   type UserInputResponse,
   type McpServerConfig,
+  ALL_TOOL_GROUPS,
 } from '@inharness-ai/agent-adapters';
 import {
   BACKGROUND_WAKEUP_GRACE_MS,
@@ -83,7 +84,7 @@ import {
   TRANSAGENT_TOOL_FULL_NAME,
   TRANSAGENT_TOOLS_SERVER,
 } from '../mcp/transagent-tools.js';
-import { effectivePlanMode, rowBuiltinGroups } from '../services/context-types/registry.js';
+import { effectivePlanMode, rowKeptGroups } from '../services/context-types/registry.js';
 import { rowNamesServer } from '../services/context-types/row.js';
 import type { FileVersionService } from '../services/file-version.js';
 import type { SkillResolver, SkillRegistry } from '../services/skill-registry.js';
@@ -1272,7 +1273,12 @@ export async function runAgentTurn(
      * well: the library unions the preset with what we pass, and passing both is
      * how plan mode keeps working on a project that left the flag off.
      */
-    const disallowedToolGroups = resolveAgentToolGroups({ cwd: deps.cwd, planMode, rowGroups: rowBuiltinGroups(ctx) });
+    // 2.1.128 (L15 `6jkqb2h4`): the row names the groups it KEEPS; every other group
+    // of the library — `orchestration`, `product-surface`, `mcp-resources` included —
+    // is taken away, on top of what the project setting and plan mode take.
+    const keptByRow: readonly string[] = rowKeptGroups(ctx);
+    const rowDeniedGroups = ALL_TOOL_GROUPS.filter((g) => !keptByRow.includes(g));
+    const disallowedToolGroups = resolveAgentToolGroups({ cwd: deps.cwd, planMode, rowGroups: rowDeniedGroups });
     const shellDenied = disallowedToolGroups.includes('shell');
     /**
      * The PROJECT-CONSTANT half, isolated: `file-read` is the one group only
