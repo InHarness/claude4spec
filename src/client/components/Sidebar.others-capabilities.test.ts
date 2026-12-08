@@ -40,4 +40,27 @@ describe('OTHERS items by capability (2.1.77)', () => {
     expect(othersItemsFor(all).map((i) => i.to)).not.toContain('/spec-briefs');
     expect(labels(['code-root'])).toEqual(['Releases']);
   });
+
+  it('[ac:ac-menu-others-projektu-ma-pozycje-remot] 2.1.127 (M50 `8h2a734u`): with a runner host record "Remote runs" is the last item, whatever the capabilities, and leads to a workspace route', () => {
+    const all = ['pages', 'entities', 'briefs'];
+    expect(othersItemsFor(all, true).map((i) => i.label)).toEqual(['Plans', 'Releases', 'TODOs', 'Tags', 'Links', 'Briefs', 'Remote runs']);
+    for (const caps of [[], ['code-root'], ['pages', 'skill-exposure'], undefined]) {
+      const items = othersItemsFor(caps, true);
+      expect(items.at(-1)).toMatchObject({ label: 'Remote runs', to: '/workspace/runs', workspaceRoute: true });
+    }
+    // M50 `0p15a2js`: it counts like any item — a list with only it still has the OTHERS link.
+    expect(othersItemsFor([], true).map((i) => i.label)).toEqual(['Releases', 'Remote runs']);
+  });
+
+  it('[ac:ac-menu-others-projektu-nie-ma-pozycji-r] 2.1.127: without a runner host record there is no "Remote runs" item; the others keep their order', () => {
+    expect(othersItemsFor(['pages', 'entities', 'briefs'], false).map((i) => i.label)).toEqual([
+      'Plans',
+      'Releases',
+      'TODOs',
+      'Tags',
+      'Links',
+      'Briefs',
+    ]);
+    expect(labels(undefined)).not.toContain('Remote runs');
+  });
 });

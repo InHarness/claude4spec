@@ -41,8 +41,6 @@ vi.mock('./hooks/useFileWatcher.js', async (importOriginal) => ({
 import { BASE_ROUTE_CHILDREN, rootRoute, routesForDocument } from './router.js';
 import { PROJECT_ID } from './lib/api-core.js';
 import { PROJECT_SCOPE } from './state/persisted.js';
-import { RemoteRunsEntry } from './components/workspace-runs/RemoteRunsEntry.js';
-import { workspaceNavigation } from './lib/workspace-shadows.js';
 
 /** 2.1.124: the read of the runner host records behind the „Remote runs” entry. */
 const RUNNER_HOSTS_URL = '/api/workspace/runner-hosts?limit=200';
@@ -282,8 +280,8 @@ describe('the workspace route frame (M50 1bd92aq2)', () => {
   });
 });
 
-describe('the „Remote runs” header entry (M55, ui-view workspace-runs, 2.1.124)', () => {
-  it('[ac:ac-wpis-remote-runs-stoi-w-naglowku-tras] [entity:workspace-runs] on the workspace route the bar carries „Remote runs” next to the shadows entry, before the gear; a click opens /workspace/runs in the same frame', async () => {
+describe('the „Remote runs” header entry of the workspace route (M55, ui-view workspace-runs, 2.1.124)', () => {
+  it('[ac:ac-naglowek-trasy-workspace-u-ma-wpis-re] [entity:workspace-runs] on the workspace route, with a runner host record, the bar carries „Remote runs” next to the shadows entry, before the gear; a click opens /workspace/runs in the same frame', async () => {
     answers[RUNNER_HOSTS_URL] = { data: [HOST], total: 1 };
     const router = await openWorkspaceDocument('/welcome');
     const bar = host.querySelector('[data-testid="workspace-frame-bar"]')!;
@@ -302,43 +300,9 @@ describe('the „Remote runs” header entry (M55, ui-view workspace-runs, 2.1.1
     expect(host.querySelectorAll('[data-testid="workspace-frame"]')).toHaveLength(1);
   });
 
-  it('[ac:ac-wpis-remote-runs-jest-niewidoczny-gdy] the workspace route shows no „Remote runs” entry while the workspace has no runner host record', async () => {
+  it('[entity:workspace-runs] the workspace route shows no „Remote runs” entry while the workspace has no runner host record', async () => {
     answers[RUNNER_HOSTS_URL] = { data: [], total: 0 };
     await openWorkspaceDocument('/welcome');
-    expect(requests).toContain(RUNNER_HOSTS_URL);
-    expect(host.querySelector('[data-remote-runs-entry]')).toBeNull();
-  });
-
-  it('[ac:ac-wpis-remote-runs-stoi-w-naglowku-tras] on the project route the entry loads the workspace document at /workspace/runs (the project document does not mount that route)', async () => {
-    answers[RUNNER_HOSTS_URL] = { data: [HOST], total: 1 };
-    const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => {
-      root.render(
-        createElement(QueryClientProvider, { client: queryClient }, createElement(RemoteRunsEntry, { route: 'project' })),
-      );
-    });
-    await flush();
-    const entry = host.querySelector<HTMLAnchorElement>('a[data-remote-runs-entry]');
-    expect(entry).not.toBeNull();
-    expect(entry!.textContent).toBe('Remote runs');
-    expect(entry!.getAttribute('href')).toBe('/workspace/runs');
-    await act(async () => {
-      entry!.click();
-    });
-    expect(assign).toHaveBeenCalledWith('/workspace/runs');
-    assign.mockRestore();
-  });
-
-  it('[ac:ac-wpis-remote-runs-jest-niewidoczny-gdy] on the project route the entry is absent without a runner host record', async () => {
-    answers[RUNNER_HOSTS_URL] = { data: [], total: 0 };
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    await act(async () => {
-      root.render(
-        createElement(QueryClientProvider, { client: queryClient }, createElement(RemoteRunsEntry, { route: 'project' })),
-      );
-    });
-    await flush();
     expect(requests).toContain(RUNNER_HOSTS_URL);
     expect(host.querySelector('[data-remote-runs-entry]')).toBeNull();
   });

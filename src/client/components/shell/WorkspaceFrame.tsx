@@ -45,7 +45,7 @@ export function WorkspaceFrame() {
         <AppBranding />
         <WorkspaceHeaderEntry />
         <WorkspaceShadowsEntry />
-        <RemoteRunsEntry route="workspace" />
+        <RemoteRunsEntry />
         <Link
           to="/workspace/settings"
           className="shrink-0 rounded p-1"

@@ -5,6 +5,10 @@
  * settings gear (shell elements), and beside them the `Nagłówek` slot entry
  * with the project name and the project switcher; the gear leads to the
  * project settings page (`/settings` under the project basepath `/p/<id>`).
+ *
+ * 2.1.127: on the project route the strip carries no `Nagłówek` entry besides
+ * the project name — no „Remote runs” even when the workspace has a runner
+ * host record (that item moved to OTHERS).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, createElement } from 'react';
@@ -68,8 +72,18 @@ import { APPEARANCE_SETTINGS } from './shell/AppearanceElement.js';
 let host: HTMLDivElement;
 let root: Root;
 
+/** 2.1.127: the workspace HAS a runner host record — the header still has no „Remote runs”. */
+const RUNNER_HOSTS_URL = '/api/workspace/runner-hosts?limit=200';
+
 beforeEach(() => {
   h.navigations.length = 0;
+  vi.stubGlobal('fetch', async (url: string) =>
+    String(url) === RUNNER_HOSTS_URL
+      ? new Response(JSON.stringify({ data: [{ id: 'h-1', name: 'build-box', status: 'connected' }], total: 1 }), {
+          status: 200,
+        })
+      : new Response(JSON.stringify({ error: { code: 'NOT_FOUND', message: String(url) } }), { status: 404 }),
+  );
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
@@ -78,7 +92,16 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
+
+async function flush() {
+  for (let i = 0; i < 5; i += 1) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
 
 function render() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -169,5 +192,32 @@ describe('M50 project-route header — the Branding strip', () => {
     }
     // The theme's one control is the Appearance card, which stands on the workspace settings page.
     expect(APPEARANCE_SETTINGS.cards).toEqual([expect.objectContaining({ anchor: 'appearance', scope: 'workspace' })]);
+  });
+
+  it('[ac:ac-na-trasie-projektu-pasek-1-naglowka-s] [section:8h2a734u] on the project route the Branding strip carries no Nagłówek entry besides the project name, which takes the rest of the strip', async () => {
+    render();
+    await flush();
+    const strip = host.querySelector('aside')!.firstElementChild as HTMLElement;
+    const branding = strip.querySelector('a[href="https://claude4spec.inharness.ai"]')!;
+    const switcher = strip.querySelector('[data-testid="project-switcher"]')!;
+    const gear = strip.querySelector('button[aria-label="Open settings"]')!;
+    // Exactly the two shell elements and the one slot entry — nothing else.
+    expect(Array.from(strip.children)).toEqual([branding, switcher, gear]);
+    expect(strip.querySelector('[data-remote-runs-entry]')).toBeNull();
+    expect(strip.querySelector('[data-workspace-shadows-entry]')).toBeNull();
+    // The shell elements keep their size; the name gets the rest of the bar.
+    expect(gear.className).toContain('shrink-0');
+  });
+
+  it('[ac:ac-naglowek-sidebara-projektu-nie-ma-wpi] the project sidebar header has no „Remote runs” entry, even when the workspace has a runner host record', async () => {
+    render();
+    await flush();
+    const aside = host.querySelector('aside')!;
+    const strip = aside.firstElementChild as HTMLElement;
+    expect(strip.textContent).not.toContain('Remote runs');
+    expect(aside.querySelector('[data-remote-runs-entry]')).toBeNull();
+    // Nowhere in the header strips (Branding, Logowanie, Git) either.
+    const git = aside.querySelector('[data-testid="strip-git"]')!;
+    expect(git.textContent).not.toContain('Remote runs');
   });
 });

@@ -231,3 +231,34 @@ describe('ProjectSwitcher — grouped by project type (M31, 2.1.86)', () => {
     expect(host.querySelector('[role="listbox"]')).not.toBeNull();
   });
 });
+
+describe('ProjectSwitcher — a long project name (M31 `m31l5001` Sloty, 2.1.127)', () => {
+  const LONG = 'A very long project name that does not fit in the Branding bar of the sidebar header';
+
+  async function renderLong() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: qc }, createElement(ProjectSwitcher, { projectName: LONG, cwdPath: '/work/long' })),
+      );
+    });
+  }
+
+  it('[ac:ac-nazwa-projektu-dluzsza-niz-pasek-nagl] a name longer than the bar truncates with an ellipsis: the entry takes the rest of the bar and may shrink, the name is one truncated line', async () => {
+    await renderLong();
+    const entry = host.firstElementChild as HTMLElement;
+    // The entry fills the rest of the flex bar and can shrink below its content.
+    expect(entry.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex-1', 'min-w-0']));
+    const name = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+    expect(name.textContent).toBe(LONG);
+    // `truncate` = overflow hidden + text-overflow: ellipsis + nowrap.
+    expect(name.className.split(/\s+/)).toContain('truncate');
+    expect(name.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(['flex-1', 'min-w-0']));
+  });
+
+  it('[ac:ac-tooltip-ucietej-nazwy-projektu-w-nagl] the tooltip of the truncated name shows the full project name', async () => {
+    await renderLong();
+    const name = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]')!;
+    expect(name.getAttribute('title')).toBe(LONG);
+  });
+});

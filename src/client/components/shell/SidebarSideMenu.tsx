@@ -13,6 +13,7 @@ import {
 import { Link } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
 import { Popover } from '../../host-ui-kit/overlay-feedback/Popover.js';
+import { workspaceNavigation } from '../../lib/workspace-shadows.js';
 
 /**
  * M50 `8h2a734u` — the sidebar side menu: ONE shell mechanism for OTHERS and
@@ -90,8 +91,19 @@ function canHover(e: ReactPointerEvent): boolean {
 }
 
 export interface SideMenuItem {
-  /** The item's route (without the project prefix). */
+  /**
+   * The item's route (without the project prefix); for a `workspaceRoute` item
+   * the address of the workspace route.
+   */
   to: string;
+  /**
+   * 2.1.127 (M50 `8h2a734u`): the item leads to a WORKSPACE route, which the
+   * project document does not mount — it renders as a document link
+   * (`<a href>`), a plain click loads the workspace document at that address
+   * ({@link workspaceNavigation}), Cmd/Ctrl+click is left to the browser. Such
+   * an item has no active state: on its route there is no sidebar.
+   */
+  workspaceRoute?: boolean;
   icon: LucideIcon;
   label: string;
   /** The current route is this item's — highlighted in the list. */
@@ -287,6 +299,44 @@ export function SidebarSideMenu({
         >
           {items.map((item, i) => {
             const I = item.icon;
+            // A workspace-route item is never active (no sidebar on its route).
+            const active = !item.workspaceRoute && !!item.active;
+            const className = 'flex items-center gap-2 px-2 py-1.5 rounded text-[13px] outline-none';
+            const style: CSSProperties = {
+              color: 'var(--c-ink)',
+              textDecoration: 'none',
+              fontWeight: active ? 600 : 400,
+              background: i === highlight ? 'var(--c-panel)' : active ? 'var(--c-accent-soft)' : 'transparent',
+            };
+            const content = (
+              <>
+                <I size={13} />
+                <span className="flex-1">{item.label}</span>
+                {item.extra}
+              </>
+            );
+            if (item.workspaceRoute) {
+              return (
+                <a
+                  key={item.to}
+                  href={item.to}
+                  role="menuitem"
+                  tabIndex={-1}
+                  data-workspace-route-item
+                  onClick={(e) => {
+                    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    close();
+                    workspaceNavigation.assign(item.to);
+                  }}
+                  onMouseEnter={() => setHighlight(i)}
+                  className={className}
+                  style={style}
+                >
+                  {content}
+                </a>
+              );
+            }
             return (
               <Link
                 key={item.to}
@@ -295,22 +345,10 @@ export function SidebarSideMenu({
                 tabIndex={-1}
                 onClick={onItemClick}
                 onMouseEnter={() => setHighlight(i)}
-                className="flex items-center gap-2 px-2 py-1.5 rounded text-[13px] outline-none"
-                style={{
-                  color: 'var(--c-ink)',
-                  textDecoration: 'none',
-                  fontWeight: item.active ? 600 : 400,
-                  background:
-                    i === highlight
-                      ? 'var(--c-panel)'
-                      : item.active
-                        ? 'var(--c-accent-soft)'
-                        : 'transparent',
-                }}
+                className={className}
+                style={style}
               >
-                <I size={13} />
-                <span className="flex-1">{item.label}</span>
-                {item.extra}
+                {content}
               </Link>
             );
           })}

@@ -2,9 +2,12 @@ import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { stripBase } from '../lib/api-core.js';
 import { ProjectSwitcher } from './ProjectSwitcher.js';
 import { AppBranding } from './shell/AppBranding.js';
-import { RemoteRunsEntry } from './workspace-runs/RemoteRunsEntry.js';
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useQuery } from '@tanstack/react-query';
+import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../lib/runner-hosts.js';
+import { workspaceRunsHref } from '../lib/workspace-shadows.js';
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -137,12 +140,16 @@ export function Sidebar({
         style={{ borderBottom: '1px solid var(--c-hair)' }}
       >
         <AppBranding />
+        {/*
+          * 2.1.127 (M50 `8h2a734u`, M31 `m31l5001`): on the project route the
+          * Branding bar carries no other `Nagłówek` entry — the project name takes
+          * the rest of the bar (`flex-1 min-w-0`), truncates with an ellipsis and
+          * shows the full name in its tooltip. „Remote runs” lives in OTHERS.
+          */}
         <ProjectSwitcher projectName={projectName} cwdPath={cwdPath} loading={headerLoading} />
-        {/* 2.1.124 (M55): „Remote runs” — loads the workspace document at /workspace/runs. */}
-        <RemoteRunsEntry route="project" />
         <button
           onClick={() => navigate({ to: '/settings' })}
-          className="rounded p-1"
+          className="shrink-0 rounded p-1"
           style={{ color: 'var(--c-muted)' }}
           title="Settings"
           aria-label="Open settings"
@@ -969,10 +976,20 @@ function PageRow({
 
 /**
  * OTHERS (M50 `8h2a734u`) — a closed list of 7 items in a fixed order: Plans →
- * Releases → TODOs → Tags → Links → Briefs. An item is active when
- * the route is its own (or below it).
+ * Releases → TODOs → Tags → Links → Briefs → Remote runs. An item is active
+ * when the route is its own (or below it); an item leading to a workspace
+ * route is never active.
  */
-const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string; requires?: readonly string[] }> = [
+const OTHERS_ITEMS: ReadonlyArray<{
+  to: string;
+  icon: LucideIcon;
+  label: string;
+  requires?: readonly string[];
+  /** The item leads to a workspace route (a document load, never active). */
+  workspaceRoute?: boolean;
+  /** Visibility condition of the module (M55): the workspace has a runner host record. */
+  requiresRunnerHost?: boolean;
+}> = [
   // 2.1.89 (L19 `Moduł wymaga`): Plans (M10), TODOs (M08) and Links (M14) exist
   // only with `pages`. 2.1.121 (M17 `tutwwt5x`): Releases work in every project
   // type, a Codebase one included — the item requires no capability.
@@ -987,6 +1004,11 @@ const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string;
   // 2.1.121 (M64): the "Spec briefs" item is gone together with the view
   // `spec-briefs-list` and its route /spec-briefs; a Codebase project
   // (capabilities `['code-root']`) keeps Releases as its OTHERS item.
+  // 2.1.127 (M50 `8h2a734u` / `0p15a2js`, M55): "Remote runs" — last, no
+  // capability; visible only when the workspace has a runner host record
+  // (`['runner-hosts']`). The screen is a workspace route: the project
+  // document loads the workspace document at /workspace/runs.
+  { to: workspaceRunsHref(), icon: Activity, label: 'Remote runs', workspaceRoute: true, requiresRunnerHost: true },
 ];
 
 /**
@@ -994,10 +1016,16 @@ const OTHERS_ITEMS: ReadonlyArray<{ to: string; icon: LucideIcon; label: string;
  * project has; an item the project lacks drops out, the others keep their order
  * (the route list of OTHERS items is this same list). Read from capabilities,
  * never from the project type. `capabilities` absent (config not read yet, or
- * an older server) = every item.
+ * an older server) = every item the capabilities gate.
+ *
+ * 2.1.127 (M50 `8h2a734u`): a second filter — an item whose visibility
+ * condition is not met drops out the same way; "Remote runs" needs a runner
+ * host record of the workspace (`hasRunnerHost`, default: none).
  */
-export function othersItemsFor(capabilities: readonly string[] | undefined) {
-  return OTHERS_ITEMS.filter((item) => !capabilities || !item.requires || item.requires.every((c) => capabilities.includes(c)));
+export function othersItemsFor(capabilities: readonly string[] | undefined, hasRunnerHost = false) {
+  return OTHERS_ITEMS.filter((item) => !capabilities || !item.requires || item.requires.every((c) => capabilities.includes(c))).filter(
+    (item) => !item.requiresRunnerHost || hasRunnerHost,
+  );
 }
 
 const isOnRoute = (pathname: string, to: string) => pathname === to || pathname.startsWith(`${to}/`);
@@ -1019,6 +1047,9 @@ function OthersMenu({
 }) {
   const { data: config } = useConfig();
   const capabilities = config?.capabilities;
+  // 2.1.127 (M55): the runner host records of the workspace, under the shared key.
+  const { data: runnerHosts } = useQuery({ queryKey: RUNNER_HOSTS_QUERY_KEY, queryFn: () => runnerHostsApi.list() });
+  const hasRunnerHost = !!runnerHosts && runnerHosts.length > 0;
   const extras: Record<string, ReactNode> = {
     '/todos': todoCount > 0 ? <AmberBadge count={todoCount} /> : null,
     '/links': (
@@ -1028,9 +1059,9 @@ function OthersMenu({
       </>
     ),
   };
-  const items = othersItemsFor(capabilities).map((item) => ({
+  const items = othersItemsFor(capabilities, hasRunnerHost).map((item) => ({
     ...item,
-    active: isOnRoute(pathname, item.to),
+    active: !item.workspaceRoute && isOnRoute(pathname, item.to),
     extra: extras[item.to],
   }));
   const inOthers = items.some((item) => item.active);
