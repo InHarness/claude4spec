@@ -106,7 +106,6 @@ describe('#skills — Fork writing style locally (M52 L17, 2.1.9)', () => {
     slug,
     title: slug,
     description: '',
-    version: 1,
     language: 'en',
     source,
   });

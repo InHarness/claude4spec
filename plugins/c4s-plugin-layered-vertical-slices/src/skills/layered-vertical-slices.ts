@@ -22,7 +22,7 @@ import partChoices from './layered-vertical-slices/parts/choices.md?raw';
  * Drop the leading YAML frontmatter block.
  *
  * `PluginSkillContribution.content` is the BODY of `SKILL.md`, not the file:
- * the metadata beside it (`title`, `description`, `version`, `language`) is
+ * the metadata beside it (`title`, `description`, `language`) is
  * carried by the contribution's own fields, and the registry never parses a
  * contributed skill. The disk roots get this from gray-matter; a contribution
  * has no file to hand it, so the four lines below are the whole of it.
@@ -175,12 +175,11 @@ export const layeredVerticalSlicesStyle: WritingStyleContribution = {
   title: 'Layered Vertical Slices',
   description:
     'Layered, vertical-slice specifications: modules crossed with layers, a read → plan → apply workflow for work on an existing spec, and bootstrap and patch workflows that carry the rules of their own steps.',
-  /**
-   * 2 since the reformat: the quality rules and the reading protocols left
-   * `content` for the workflows, which is a change of what a reader of the
-   * core can expect to find there.
+  /*
+   * No `compatVersion` (M37 `2k3yrou1`): it versions the package FORMAT, not the
+   * content, so the reformat that once raised the old `version` to 2 has
+   * nothing to raise here. Absent = compatible with every host.
    */
-  version: 2,
   language: 'en',
   content: compose(body(skillMd)),
   /**

@@ -244,7 +244,7 @@ describe('2.1.9 — M52 i5frb6it: the `skills` kind declaration', () => {
   it('file map, first match wins: */SKILL.md markdown with the skill-registry header (all fields mutable), other package markdown versioned, everything else raw and unversioned', () => {
     expect(fileMapEntryOf('skills', 'pkg/SKILL.md')).toMatchObject({ format: 'markdown', track: 'file_version' });
     expect(fileMapEntryOf('skills', 'pkg/SKILL.md')?.header?.mutable).toEqual(
-      expect.arrayContaining(['title', 'description', 'version', 'language', 'scope', 'contextTypes']),
+      expect.arrayContaining(['title', 'description', 'compatVersion', 'language', 'scope', 'contextTypes']),
     );
     expect(fileMapEntryOf('skills', 'pkg/SKILL.md')?.header?.immutable).toEqual([]);
     expect(fileMapEntryOf('skills', 'pkg/workflows/brief.md')).toMatchObject({ format: 'markdown', track: 'file_version' });

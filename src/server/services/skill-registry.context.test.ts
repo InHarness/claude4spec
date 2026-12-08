@@ -9,15 +9,15 @@ function writeSkill(
   root: string,
   slug: string,
   source: SkillRoot['source'],
-  fm: { title?: string; description?: string; version?: number; language?: string; scope?: string; injection?: string } = {},
+  fm: { title?: string; description?: string; language?: string; scope?: string; injection?: string } = {},
 ): SkillRoot {
-  const f = { title: slug, description: `from ${source}`, version: 1, language: 'en', scope: 'writing-style', ...fm };
+  const f = { title: slug, description: `from ${source}`, language: 'en', scope: 'writing-style', ...fm };
   const dir = path.join(root, slug);
   fs.mkdirSync(dir, { recursive: true });
   const injectionLine = f.injection !== undefined ? `injection: ${f.injection}\n` : '';
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${f.title}\ndescription: ${f.description}\nversion: ${f.version}\nlanguage: ${f.language}\nscope: ${f.scope}\n${injectionLine}---\nbody from ${source}\n`,
+    `---\ntitle: ${f.title}\ndescription: ${f.description}\nlanguage: ${f.language}\nscope: ${f.scope}\n${injectionLine}---\nbody from ${source}\n`,
   );
   return { dir: root, source };
 }
@@ -43,7 +43,6 @@ function pushContextual(
     slug,
     title: slug,
     description: opts.description ?? `from plugin ${slug}`,
-    version: 1,
     language: 'en',
     scope: 'contextual',
     ...(opts.contextTypes ? { contextTypes: opts.contextTypes } : {}),
@@ -325,7 +324,6 @@ describe('SkillResolver.resolveForContext', () => {
         slug: 'house-rules',
         title: 'House Rules',
         description: 'always on',
-        version: 1,
         language: 'en',
         scope: 'contextual',
         content: 'from the plugin',
@@ -346,7 +344,6 @@ describe('SkillResolver.resolveForContext', () => {
           slug,
           title: slug,
           description: slug,
-          version: 1,
           language: 'en',
           scope: 'contextual',
           content: slug,
@@ -364,7 +361,6 @@ describe('SkillResolver.resolveForContext', () => {
         slug: 'plugin-style',
         title: 'Plugin Style',
         description: 'selectable',
-        version: 1,
         language: 'en',
         content: 'style body',
       });
@@ -380,7 +376,6 @@ describe('SkillResolver.resolveForContext', () => {
         slug: 'house-rules',
         title: 'House Rules',
         description: 'from the plugin',
-        version: 1,
         language: 'en',
         scope: 'contextual',
         content: 'PLUGIN BODY',
@@ -405,7 +400,6 @@ describe('SkillResolver.resolveForContext', () => {
         slug: 'house-style',
         title: 'House Style',
         description: 'plugin copy',
-        version: 1,
         language: 'en',
         scope: 'contextual',
         content: 'plugin copy',

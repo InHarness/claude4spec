@@ -87,7 +87,6 @@ export const BRIEF_AUTHORING_SKILL: HostSkillPackage = {
   slug: BRIEF_AUTHORING_SKILL_SLUG,
   title: 'Brief authoring',
   description: 'The methodology of writing a brief: substance versus format, reading the delta, completeness and the narrative.',
-  version: 1,
   language: 'en',
   contextTypes: ['brief'],
   content: SKILL_BODY,

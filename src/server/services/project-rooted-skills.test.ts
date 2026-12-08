@@ -45,7 +45,8 @@ function header(fields: Record<string, string | number | string[]>): string {
   return `---\n${lines.join('\n')}\n---\n`;
 }
 
-const VALID = { title: 'Reviewer', description: 'Reviews a module page.', version: 1, language: 'en' };
+// 2.1.127 (M37 `2k3yrou1`) — a valid header needs no `compatVersion`.
+const VALID = { title: 'Reviewer', description: 'Reviews a module page.', language: 'en' };
 
 /** A project dir with its `skills` root (found by kind in the root registry), plus the two `.claude/skills` roots. */
 function project() {
@@ -139,7 +140,7 @@ describe('M52 — packages of the skills root in the registry', () => {
     const { skillsDir, nextThreadListing, registry, resolver } = project();
     put(path.join(skillsDir, 'good', 'SKILL.md'), header({ ...VALID, scope: 'contextual' }) + '# Good\n');
     // No `description`.
-    put(path.join(skillsDir, 'no-desc', 'SKILL.md'), header({ title: 'X', version: 1, language: 'en', scope: 'contextual' }) + '# X\n');
+    put(path.join(skillsDir, 'no-desc', 'SKILL.md'), header({ title: 'X', language: 'en', scope: 'contextual' }) + '# X\n');
     // Empty `description`.
     put(path.join(skillsDir, 'empty-desc', 'SKILL.md'), header({ ...VALID, description: '  ', scope: 'contextual' }) + '# X\n');
     // A `contextTypes` value outside the enumeration.
@@ -188,6 +189,36 @@ describe('M52 — packages of the skills root in the registry', () => {
     expect(nextThreadListing('chat').map((e) => e.slug).sort()).toEqual(['chat-only', 'everywhere']);
     expect(nextThreadListing('brief').map((e) => e.slug)).toEqual(['everywhere']);
   });
+
+  it('[ac:ac-pakiet-project-rooted-ze-scope-contex] a project-rooted `scope: contextual` package without `compatVersion` in its header is in the result of list_skills called without contextType', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { skillsDir, registry, resolver } = project();
+    put(path.join(skillsDir, 'reviewer', 'SKILL.md'), header({ ...VALID, scope: 'contextual' }) + '# Reviewer\n');
+    // A stray `version` from the former contract is an unknown key: ignored, no skip.
+    put(path.join(skillsDir, 'legacy', 'SKILL.md'), header({ ...VALID, version: 7, scope: 'contextual' }) + '# Legacy\n');
+
+    expect(listSkills(resolver).listing.map((e) => e.slug).sort()).toEqual(['legacy', 'reviewer']);
+    const meta = registry.list().find((m) => m.slug === 'reviewer')!;
+    expect(meta.source).toBe('project-rooted');
+    expect(meta.compatVersion).toBeUndefined();
+    expect(registry.list().find((m) => m.slug === 'legacy')).not.toHaveProperty('version');
+  });
+
+  it('[ac:ac-pakiet-project-rooted-ze-scope-contex-2] a project-rooted `scope: contextual` package whose `compatVersion` is above the highest supported one is not in the result of list_skills called without contextType', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { skillsDir, registry, resolver } = project();
+    put(path.join(skillsDir, 'future', 'SKILL.md'), header({ ...VALID, compatVersion: 2, scope: 'contextual' }) + '# Future\n');
+    // The supported value itself is admitted.
+    put(path.join(skillsDir, 'current', 'SKILL.md'), header({ ...VALID, compatVersion: 1, scope: 'contextual' }) + '# Current\n');
+
+    expect(listSkills(resolver).listing.map((e) => e.slug)).toEqual(['current']);
+    expect(registry.has('future')).toBe(false);
+    // Skipped with a warning naming the reason; the package stays readable, marked invalid.
+    expect(warn.mock.calls.flat().join('\n')).toContain('compatVersion 2 > supported 1');
+    const res = loadSkillFile(registry, 'future');
+    expect(res.invalid).toBe(true);
+    expect(res.invalidReason).toBe('compatVersion 2 > supported 1');
+  });
 });
 
 describe('M52 — load_skill_file over project-rooted packages', () => {
@@ -212,7 +243,7 @@ describe('M52 — load_skill_file over project-rooted packages', () => {
   it('[ac:m52-invalid-package-loads-marked-invalid] load_skill_file on a package with a broken frontmatter, whose slug the registry does not resolve, returns it marked invalid with the reason', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { skillsDir, registry } = project();
-    const raw = header({ title: 'Draft', version: 1, language: 'en' }) + '# Draft\n';
+    const raw = header({ title: 'Draft', language: 'en' }) + '# Draft\n';
     put(path.join(skillsDir, 'draft', 'SKILL.md'), raw);
     put(path.join(skillsDir, 'draft', 'notes.md'), '# Notes\n');
     expect(registry.has('draft')).toBe(false);
@@ -263,12 +294,11 @@ describe('M52 — load_skill_file over project-rooted packages', () => {
     expect((refused as DomainError).code).toBe('SKILL_NOT_FOUND');
 
     // A slug ANOTHER source resolves serves that winner, never the shadowed invalid package.
-    put(path.join(skillsDir, 'mockups', 'SKILL.md'), header({ title: 'Broken', version: 1, language: 'en' }) + '# broken\n');
+    put(path.join(skillsDir, 'mockups', 'SKILL.md'), header({ title: 'Broken', language: 'en' }) + '# broken\n');
     registry.addPluginSkill({
       slug: 'mockups',
       title: 'Mockups',
       description: 'Plugin mockups.',
-      version: 1,
       language: 'en',
       scope: 'contextual',
       content: '# plugin body\n',

@@ -77,7 +77,7 @@ describe('the host skill brief-authoring (M21 r3fozhs4, M37 fgehgc8h)', () => {
 
     // A later module's package joins the same registration instead of a second source.
     const b = registry.registerHostPackages([
-      { slug: 'other-process', title: 'Other', description: 'other', version: 1, language: 'en', contextTypes: ['chat'], content: 'other', files: {} },
+      { slug: 'other-process', title: 'Other', description: 'other', language: 'en', contextTypes: ['chat'], content: 'other', files: {} },
     ]);
     expect(b).toBe(a);
     expect(registry.list().filter((m) => m.source === 'host')).toHaveLength(2);

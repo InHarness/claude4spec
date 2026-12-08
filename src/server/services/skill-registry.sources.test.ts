@@ -38,20 +38,20 @@ import type {
 function writeSkill(
   rootDir: string,
   slug: string,
-  fm: { title?: string; description?: string; scope?: string; version?: number } = {},
+  fm: { title?: string; description?: string; scope?: string } = {},
   body = `body of ${slug}`,
 ): void {
   const dir = path.join(rootDir, slug);
   fs.mkdirSync(dir, { recursive: true });
-  const f = { title: slug, description: `about ${slug}`, scope: 'writing-style', version: 1, ...fm };
+  const f = { title: slug, description: `about ${slug}`, scope: 'writing-style', ...fm };
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${f.title}\ndescription: ${JSON.stringify(f.description)}\nversion: ${f.version}\nlanguage: en\nscope: ${f.scope}\n---\n${body}\n`,
+    `---\ntitle: ${f.title}\ndescription: ${JSON.stringify(f.description)}\nlanguage: en\nscope: ${f.scope}\n---\n${body}\n`,
   );
 }
 
 function style(slug: string, over: Partial<WritingStyleContribution> = {}): WritingStyleContribution {
-  return { slug, title: slug, description: `style ${slug}`, version: 1, language: 'en', content: `# ${slug}`, ...over };
+  return { slug, title: slug, description: `style ${slug}`, language: 'en', content: `# ${slug}`, ...over };
 }
 
 function contextual(slug: string, over: Partial<PluginSkillContribution> = {}): PluginSkillContribution {
@@ -59,7 +59,6 @@ function contextual(slug: string, over: Partial<PluginSkillContribution> = {}): 
     slug,
     title: slug,
     description: `skill ${slug}`,
-    version: 1,
     language: 'en',
     scope: 'contextual',
     content: `# ${slug}`,
@@ -142,7 +141,6 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
       slug: 'mockups',
       title: 'mockups',
       description: 'skill mockups',
-      version: 1,
       language: 'en',
       scope: 'contextual',
       source: 'plugin',
@@ -183,8 +181,8 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
         rank: { 'writing-style': 'project-rooted' },
         hash: 'sha-1',
         entries: [
-          { slug: 'kept', title: 'Kept', description: 'd', version: 1, language: 'en', scope: 'writing-style' },
-          { slug: 'refused', title: 'Refused', description: 'd', version: 1, language: 'en', scope: 'contextual' },
+          { slug: 'kept', title: 'Kept', description: 'd', language: 'en', scope: 'writing-style' },
+          { slug: 'refused', title: 'Refused', description: 'd', language: 'en', scope: 'contextual' },
         ],
       }),
     );
@@ -217,7 +215,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
       // 2.1.103: the `host` registration (M37 `zscui1qz`) ranks first among contextual entries.
       contextual: ['host', 'plugin', 'project-rooted', 'project-exposed'],
     });
-    const entry = (slug: string, scope: SkillScope) => ({ slug, title: slug, description: slug, version: 1, language: 'en' as const, scope });
+    const entry = (slug: string, scope: SkillScope) => ({ slug, title: slug, description: slug, language: 'en' as const, scope });
     writeSkill(projectRoot, 'ws');
     writeSkill(globalRoot, 'ws');
     const registry = SkillRegistry.load(roots, { rescanTtlMs: 0 });
@@ -274,8 +272,8 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
         scopes: ['contextual'],
         rank: { contextual: 'project-rooted' },
         entries: [
-          { slug: 'shared', title: 's', description: 'rooted copy', version: 1, language: 'en', scope: 'contextual' },
-          { slug: 'own', title: 'o', description: 'rooted only', version: 1, language: 'en', scope: 'contextual' },
+          { slug: 'shared', title: 's', description: 'rooted copy', language: 'en', scope: 'contextual' },
+          { slug: 'own', title: 'o', description: 'rooted only', language: 'en', scope: 'contextual' },
         ],
       }),
     );
@@ -313,7 +311,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
         source: 'project-rooted',
         scopes: ['writing-style'],
         rank: { 'writing-style': 'project-rooted' },
-        entries: [{ slug: 'refused-ctx', title: 'r', description: 'r', version: 1, language: 'en', scope: 'contextual' }],
+        entries: [{ slug: 'refused-ctx', title: 'r', description: 'r', language: 'en', scope: 'contextual' }],
       }),
     );
     registry.registerSource(
@@ -322,7 +320,7 @@ describe('M37 — skill sources, precedence and unresolved slugs (2.1.9)', () =>
         source: 'project-exposed',
         scopes: ['writing-style', 'contextual'],
         rank: { 'writing-style': 'project-exposed', contextual: 'project-exposed' },
-        entries: [{ slug: 'admitted-ctx', title: 'a', description: 'a', version: 1, language: 'en', scope: 'contextual' }],
+        entries: [{ slug: 'admitted-ctx', title: 'a', description: 'a', language: 'en', scope: 'contextual' }],
       }),
     );
 

@@ -37,7 +37,7 @@ import path from 'node:path';
 import matter from 'gray-matter';
 import type { ForkWritingStyleResponse } from '../../shared/spec-skills.js';
 import type { PagesService } from './pages.js';
-import { SUPPORTED_SKILL_VERSION, type SkillMetadata, type ResolvedSkill } from './skill-registry.js';
+import type { SkillMetadata, ResolvedSkill } from './skill-registry.js';
 import { SKILL_ENTRY_FILE } from './skill-write.js';
 import { DomainError } from './tags.js';
 
@@ -52,13 +52,14 @@ export interface ForkWritingStyleDeps {
 }
 
 /**
- * The `forkedFrom` value (M52 `gx7f584v`, 2.1.17): `plugin:<slug>@<version>` —
- * the source the style was copied from, its slug, and its `version` in the plugin
- * at the moment of the copy. No plugin package name: a registry entry does not
- * know which envelope brought it.
+ * The `forkedFrom` value (M52 `gx7f584v`): `plugin:<slug>` — the source the
+ * style was copied from and its slug. No plugin package name: a registry entry
+ * does not know which envelope brought it. 2.1.127: no `@<version>` suffix any
+ * more — the content version it carried is gone from the skill contract (M37
+ * `2k3yrou1`), and `compatVersion` versions the package format, not the style.
  */
 export function forkedFromValue(meta: SkillMetadata): string {
-  return `plugin:${meta.slug}@${meta.version}`;
+  return `plugin:${meta.slug}`;
 }
 
 function invalid(message: string, hint?: string): DomainError {
@@ -77,18 +78,17 @@ function assertSlug(slug: unknown): asserts slug is string {
 /**
  * `SKILL.md` of the copy: the contribution's metadata as frontmatter + its body.
  *
- * The copy's `version` is the smaller of the plugin style's version and
- * {@link SUPPORTED_SKILL_VERSION} (M52 `gx7f584v`, 2.1.17); `forkedFrom` keeps the
- * plugin's own. The `project-rooted` source skips a package above the supported
- * version and the `plugin` source does not check it (the reference style carries
- * a higher one), so a literal copy would be an invalid package and the plugin
- * style would keep winning its slug.
+ * 2.1.127 (M52 `gx7f584v`; M37 `2k3yrou1`) — the copy carries NO
+ * `compatVersion`, whatever the plugin style declares: absent = compatible with
+ * every app version, so the `project-rooted` source never skips the copy (it
+ * skips a package whose `compatVersion` exceeds the supported one, while the
+ * `plugin` source does not check it), and the plugin style cannot keep winning
+ * its slug over an invalid copy.
  */
 export function forkedSkillMd(meta: SkillMetadata, body: string): string {
   const data = {
     title: meta.title,
     description: meta.description,
-    version: Math.min(meta.version, SUPPORTED_SKILL_VERSION),
     language: meta.language,
     scope: 'writing-style',
     forkedFrom: forkedFromValue(meta),

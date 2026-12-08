@@ -12,10 +12,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { WritingStyleSummary } from '../../../shared/writing-styles.js';
 
 const AVAILABLE: WritingStyleSummary[] = vi.hoisted((): WritingStyleSummary[] => [
-  { slug: 'team-voice', title: 'Team Voice', description: 'Ours.', version: 1, language: 'en', source: 'user' },
-  { slug: 'layered-vertical-slices', title: 'Layered Vertical Slices', description: 'From a plugin.', version: 1, language: 'en', source: 'plugin' },
-  { slug: 'project-voice', title: 'Project Voice', description: 'This project.', version: 1, language: 'en', source: 'project-rooted' },
-  { slug: 'house-rules', title: 'House Rules', description: 'Attached.', version: 1, language: 'en', source: 'project-exposed' },
+  { slug: 'team-voice', title: 'Team Voice', description: 'Ours.', language: 'en', source: 'user' },
+  { slug: 'layered-vertical-slices', title: 'Layered Vertical Slices', description: 'From a plugin.', language: 'en', source: 'plugin' },
+  { slug: 'project-voice', title: 'Project Voice', description: 'This project.', language: 'en', source: 'project-rooted' },
+  { slug: 'house-rules', title: 'House Rules', description: 'Attached.', language: 'en', source: 'project-exposed' },
 ]);
 
 const EXPECTED_BADGE: Record<string, string> = {

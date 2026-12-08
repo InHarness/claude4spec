@@ -2,7 +2,7 @@ import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SkillRegistry, SUPPORTED_SKILL_VERSION, type SkillRoot } from './skill-registry.js';
+import { SkillRegistry, SUPPORTED_SKILL_COMPAT_VERSION, type SkillRoot } from './skill-registry.js';
 import type { WritingStyleContribution } from '../../shared/plugin-host/manifest.js';
 
 function style(over: Partial<WritingStyleContribution> = {}): WritingStyleContribution {
@@ -10,7 +10,6 @@ function style(over: Partial<WritingStyleContribution> = {}): WritingStyleContri
     slug: 'terse',
     title: 'Terse',
     description: 'Short and punchy',
-    version: 1,
     language: 'en',
     content: '# Terse\nBe brief.',
     ...over,
@@ -29,7 +28,7 @@ function writeSkill(
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${title}\ndescription: from ${source}\nversion: 1\nlanguage: en\nscope: ${scope}\n---\nbody from ${source}\n`,
+    `---\ntitle: ${title}\ndescription: from ${source}\nlanguage: en\nscope: ${scope}\n---\nbody from ${source}\n`,
   );
   return { dir: root, source };
 }
@@ -92,42 +91,65 @@ describe('SkillRegistry — plugin writing styles (M15 phase 2)', () => {
 
   it('first plugin wins among plugins for the same slug', () => {
     const registry = SkillRegistry.load([]);
-    registry.addPluginStyle(style({ title: 'First', version: 1 }));
-    registry.addPluginStyle(style({ title: 'Second', version: 2 }));
+    registry.addPluginStyle(style({ title: 'First', compatVersion: 1 }));
+    registry.addPluginStyle(style({ title: 'Second', compatVersion: 2 }));
 
     const meta = registry.listSelectable().find((s) => s.slug === 'terse');
     expect(meta?.title).toBe('First');
-    expect(meta?.version).toBe(1);
+    expect(meta?.compatVersion).toBe(1);
   });
 
   /**
-   * 2.1.17 (M37 r23brl2y) — "version above supported → warn + skip" is enforced only
+   * M37 r23brl2y — "compatVersion above supported → warn + skip" is enforced only
    * by sources reading a `SKILL.md` header from disk. A `plugin` entry arrives with
    * its package, whose compatibility the loader's `hostApiVersion` gate decides, so
-   * the same out-of-range `version` that skips a disk entry is admitted here.
+   * the same out-of-range `compatVersion` that skips a disk entry is admitted here.
    */
-  it('[section:r23brl2y] a plugin entry with version above SUPPORTED_SKILL_VERSION is admitted, while the same version on disk (user) is skipped', () => {
-    const future = SUPPORTED_SKILL_VERSION + 1;
+  it('[section:r23brl2y] a plugin entry with compatVersion above SUPPORTED_SKILL_COMPAT_VERSION is admitted, while the same compatVersion on disk (user) is skipped', () => {
+    const future = SUPPORTED_SKILL_COMPAT_VERSION + 1;
     const userRoot = path.join(tmp, 'user');
     const dir = path.join(userRoot, 'disk-future');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(
       path.join(dir, 'SKILL.md'),
-      `---\ntitle: Disk Future\ndescription: from disk\nversion: ${future}\nlanguage: en\nscope: writing-style\n---\nbody\n`,
+      `---\ntitle: Disk Future\ndescription: from disk\ncompatVersion: ${future}\nlanguage: en\nscope: writing-style\n---\nbody\n`,
     );
     const registry = SkillRegistry.load([{ dir: userRoot, source: 'user' }]);
-    registry.addPluginStyle(style({ slug: 'plugin-future', version: future }));
-    registry.addPluginSkill({ ...style({ slug: 'plugin-future-ctx', version: future }), scope: 'contextual' });
+    registry.addPluginStyle(style({ slug: 'plugin-future', compatVersion: future }));
+    registry.addPluginSkill({ ...style({ slug: 'plugin-future-ctx', compatVersion: future }), scope: 'contextual' });
 
     const slugs = registry.list().map((m) => m.slug);
     expect(slugs).toContain('plugin-future');
     expect(slugs).toContain('plugin-future-ctx');
-    expect(registry.list().find((m) => m.slug === 'plugin-future')?.version).toBe(future);
+    expect(registry.list().find((m) => m.slug === 'plugin-future')?.compatVersion).toBe(future);
     expect(registry.has('plugin-future')).toBe(true);
     expect(registry.resolve('plugin-future').content).toBe('# Terse\nBe brief.');
     // The disk source keeps its gate.
     expect(slugs).not.toContain('disk-future');
     expect(registry.has('disk-future')).toBe(false);
+  });
+
+  it('[section:2k3yrou1] a disk header without compatVersion is admitted unchecked, and a stray `version` is ignored', () => {
+    const userRoot = path.join(tmp, 'user');
+    for (const [slug, extra] of [
+      ['no-compat', ''],
+      ['stray-version', 'version: 99\n'],
+      ['compat-one', `compatVersion: ${SUPPORTED_SKILL_COMPAT_VERSION}\n`],
+    ] as const) {
+      const dir = path.join(userRoot, slug);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'SKILL.md'),
+        `---\ntitle: ${slug}\ndescription: from disk\n${extra}language: en\nscope: writing-style\n---\nbody\n`,
+      );
+    }
+    const registry = SkillRegistry.load([{ dir: userRoot, source: 'user' }]);
+
+    expect(registry.has('no-compat')).toBe(true);
+    expect(registry.list().find((m) => m.slug === 'no-compat')?.compatVersion).toBeUndefined();
+    expect(registry.has('stray-version')).toBe(true);
+    expect(registry.list().find((m) => m.slug === 'stray-version')).not.toHaveProperty('version');
+    expect(registry.list().find((m) => m.slug === 'compat-one')?.compatVersion).toBe(SUPPORTED_SKILL_COMPAT_VERSION);
   });
 
   it('isSelectable recognises a plugin style', () => {

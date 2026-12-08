@@ -34,7 +34,6 @@ const skill = (over: Record<string, unknown> = {}) =>
     slug: 'house-rules',
     title: 'House Rules',
     description: 'always on',
-    version: 1,
     language: 'en' as const,
     scope: 'contextual' as const,
     content: '# House rules',
@@ -110,7 +109,7 @@ describe('contribution-scope — the loader checks contextTypes against the decl
       registry.registerPlugin(
         manifest('@acme/mixed', {
           skills: [skill({ slug: 'bad', contextTypes: ['review'] }), skill({ slug: 'good' })],
-          writingStyles: [{ slug: 'terse', title: 'Terse', description: 'short', version: 1, language: 'en', content: 'x' }],
+          writingStyles: [{ slug: 'terse', title: 'Terse', description: 'short', language: 'en', content: 'x' }],
         }),
       ),
     ).not.toThrow();

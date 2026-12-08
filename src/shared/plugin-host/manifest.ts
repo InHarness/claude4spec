@@ -364,8 +364,16 @@ export interface PluginSkillContribution {
   slug: string;
   title: string;
   description: string;
-  /** Positive integer; mirrors SKILL.md frontmatter `version`. */
-  version: number;
+  /**
+   * 2.1.127 (M37 `2k3yrou1`) — OPTIONAL version of the package-format contract
+   * (the header and the anatomy), not of the content. Editing the skill never
+   * changes it; only a breaking change of the header contract on the host side
+   * raises it. Absent = compatible with every host. Positive integer when
+   * present. Replaces the former required `version`. The plugin source does not
+   * check it against the highest supported value — the loader's
+   * `hostApiVersion` gate decides a plugin's compatibility.
+   */
+  compatVersion?: number;
   language: 'en' | 'pl';
   /** See the asymmetry note above — this is the load-bearing field. */
   scope: 'writing-style' | 'contextual';
@@ -418,8 +426,8 @@ export interface WritingStyleContribution {
   slug: string;
   title: string;
   description: string;
-  /** Positive integer; mirrors SKILL.md frontmatter `version`. */
-  version: number;
+  /** Optional package-format contract version; see {@link PluginSkillContribution.compatVersion}. */
+  compatVersion?: number;
   language: 'en' | 'pl';
   /** The skill body markdown (the SKILL.md content without frontmatter). */
   content: string;

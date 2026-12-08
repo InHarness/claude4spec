@@ -256,7 +256,6 @@ function metadataOf(p: ExposedProject): SkillMetadata {
     slug: p.name,
     title: p.name,
     description: p.description ?? '',
-    version: 1,
     language: 'en',
     scope: p.scope,
     source: PROJECT_EXPOSED_SOURCE,

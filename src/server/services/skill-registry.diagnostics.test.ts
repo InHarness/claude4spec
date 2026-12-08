@@ -9,14 +9,15 @@ function writeSkill(
   root: string,
   slug: string,
   source: SkillRoot['source'],
-  fm: { title?: string; description?: string; version?: number; language?: string; scope?: string } = {},
+  fm: { title?: string; description?: string; compatVersion?: number; language?: string; scope?: string } = {},
 ): SkillRoot {
-  const f = { title: slug, description: `from ${source}`, version: 1, language: 'en', scope: 'writing-style', ...fm };
+  const f = { title: slug, description: `from ${source}`, language: 'en', scope: 'writing-style', ...fm };
+  const compatLine = f.compatVersion !== undefined ? `compatVersion: ${f.compatVersion}\n` : '';
   const dir = path.join(root, slug);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(
     path.join(dir, 'SKILL.md'),
-    `---\ntitle: ${f.title}\ndescription: ${f.description}\nversion: ${f.version}\nlanguage: ${f.language}\nscope: ${f.scope}\n---\nbody\n`,
+    `---\ntitle: ${f.title}\ndescription: ${f.description}\n${compatLine}language: ${f.language}\nscope: ${f.scope}\n---\nbody\n`,
   );
   return { dir: root, source };
 }
@@ -31,8 +32,8 @@ describe('SkillRegistry — unselectableReason diagnostics', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('explains a version-skip: skill on disk but version > supported', () => {
-    const root = writeSkill(path.join(tmp, 'user'), 'ws-future', 'user', { version: 2 });
+  it('[section:r23brl2y] explains a compatVersion-skip: skill on disk but compatVersion > supported', () => {
+    const root = writeSkill(path.join(tmp, 'user'), 'ws-future', 'user', { compatVersion: 2 });
     const registry = SkillRegistry.load([root]);
 
     // Skipped at scan time — never registered, never selectable.
@@ -43,7 +44,7 @@ describe('SkillRegistry — unselectableReason diagnostics', () => {
     // ...but the reason names the version mismatch instead of just listing alternatives.
     const reason = registry.unselectableReason('ws-future');
     expect(reason).toContain('found on disk but skipped');
-    expect(reason).toContain('version 2 > supported 1');
+    expect(reason).toContain('compatVersion 2 > supported 1');
   });
 
   it('explains a contextual-in-user-root skip', () => {
@@ -64,9 +65,9 @@ describe('SkillRegistry — unselectableReason diagnostics', () => {
   });
 
   it('drops the skip once a later root supplies a valid same-slug skill', () => {
-    // Higher-precedence root skips (version too high); lower-precedence root is valid.
-    const projectRoot = writeSkill(path.join(tmp, 'project'), 'dup', 'user', { version: 2 });
-    const globalRoot = writeSkill(path.join(tmp, 'global'), 'dup', 'user', { version: 1 });
+    // Higher-precedence root skips (compatVersion too high); lower-precedence root is valid.
+    const projectRoot = writeSkill(path.join(tmp, 'project'), 'dup', 'user', { compatVersion: 2 });
+    const globalRoot = writeSkill(path.join(tmp, 'global'), 'dup', 'user', { compatVersion: 1 });
     const registry = SkillRegistry.load([projectRoot, globalRoot]);
 
     expect(registry.isSelectable('dup')).toBe(true);

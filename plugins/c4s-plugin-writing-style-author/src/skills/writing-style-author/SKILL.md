@@ -1,7 +1,6 @@
 ---
 title: Writing Style Author
 description: "Authors a new writing style from a chat request — e.g. 'create a writing style for our team that writes terse, code-first briefs'. Open it via load_skill_file('writing-style-author') when the user asks to create/define/author a new writing style. The style is always a local style: a package in the project's skills root (.claude4spec/skills/<slug>/ — SKILL.md plus a workflows/ directory) written with update_skill_file, selectable from the very next query; it never writes project pages. A style for the other projects of the workspace is a separate project of type Writing Style, which the author creates and attaches in the #skills settings tab by hand. Writing styles only: any other kind of skill package belongs to the skill-author skill."
-version: 1
 language: en
 scope: contextual
 ---
@@ -36,7 +35,6 @@ A package `<slug>/` in the project's skills root (`.claude4spec/skills/<slug>/`)
 ---
 title: <Human-readable title, e.g. "Terse Engineering">
 description: "<One paragraph: what this style optimizes for and who it's for>"
-version: 1
 language: en   # or 'pl' — whichever the user is authoring in
 scope: writing-style
 ---
@@ -44,7 +42,7 @@ scope: writing-style
 
 `scope: writing-style` is what makes it **selectable** (`GET /api/writing-styles`, `PATCH /api/config` with `writingStyle: "<slug>"`).
 
-**Required frontmatter fields** (`update_skill_file` refuses a `SKILL.md` without a non-empty `description`; any other missing/malformed field is written, but the registry skips the package, which silently drops the style from selection): `title` (non-empty string), `description` (non-empty string), `version` (always `1` — it declares compatibility with the host application, not the style's own revision; never bump it when you edit a style), `language` (`"en"` or `"pl"`, must match the actual language of the body). Get these right or the style won't appear at all — there's no error surfaced to the user beyond a server-log warning. Unknown keys are ignored, so a stray field is harmless; note that `injection` used to be one of these and no longer means anything — don't write it, and don't be alarmed by it in an older style.
+**Required frontmatter fields** (`update_skill_file` refuses a `SKILL.md` without a non-empty `description`; any other missing/malformed field is written, but the registry skips the package, which silently drops the style from selection): `title` (non-empty string), `description` (non-empty string), `language` (`"en"` or `"pl"`, must match the actual language of the body). Get these right or the style won't appear at all — there's no error surfaced to the user beyond a server-log warning. Do not write `version` or `compatVersion`: `compatVersion` is optional, it is the version of the package format rather than of the style, and it is reserved for a future breaking change of the header — editing a style never raises it. Unknown keys are ignored, so a stray field (such as a `version` in an older style) is harmless; note that `injection` used to be one of these and no longer means anything — don't write it, and don't be alarmed by it in an older style.
 
 Below the frontmatter, write the **body**: the style's actual conventions — tone, structure, terminology, what to prioritize, formatting rules — whatever the user described. This is what the agent opens when the turn's `<binding_skill>` block names the style. The prompt does not claim it is a specification of anything — it renders the style's own `description` and says the style governs how the agent writes. What binds is what you write here.
 

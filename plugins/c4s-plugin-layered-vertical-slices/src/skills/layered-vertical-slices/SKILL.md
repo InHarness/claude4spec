@@ -1,7 +1,6 @@
 ---
 title: Layered Vertical Slices
 description: "Layered, vertical-slice specifications: modules crossed with layers, a read → plan → apply workflow for work on an existing spec, and bootstrap and patch workflows that carry the rules of their own steps."
-version: 2
 language: en
 ---
 

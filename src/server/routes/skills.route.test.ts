@@ -44,7 +44,6 @@ describe('skillsRouter', () => {
       slug: 'mockups',
       title: 'Mockups',
       description: 'author mockups',
-      version: 1,
       language: 'en',
       scope: 'contextual',
       contextTypes: ['chat'],

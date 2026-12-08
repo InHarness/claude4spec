@@ -35,7 +35,6 @@ export interface WritingStyleSummary {
   title: string;
   /** 1–3 lines (M16 contract: onboarding cards). */
   description: string;
-  version: number;
   language: string;
   /** Where the style comes from — any value of {@link SkillSource}. */
   source: SkillSource;

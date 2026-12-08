@@ -160,7 +160,6 @@ export const uiViewMockupGeneratorSkill: PluginSkillContribution = {
   title: 'UI View Mockup Generator',
   description:
     'Author the HTML mockup of a `ui-view` entity: research what belongs on the screen from the specification, then emit a fragment built from its design system tokens. Use when asked to draft, refresh or clear a screen mockup for a view.',
-  version: 2,
   language: 'en',
   scope: 'contextual',
   content: `# UI View Mockup Generator

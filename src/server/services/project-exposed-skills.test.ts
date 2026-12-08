@@ -215,7 +215,6 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
       slug: 'billing-rules',
       title: 'Billing (plugin)',
       description: 'The plugin one.',
-      version: 1,
       language: 'en',
       scope: 'contextual',
       content: 'PLUGIN BODY',
@@ -259,7 +258,7 @@ describe('project-exposed source — listing and precedence (M52 + M37, 2.1.9)',
         readProvider: async () => pkg('exposed'),
       }),
     );
-    registry.addPluginStyle({ slug: 'house-style', title: 'plugin', description: 'House style (plugin).', version: 1, language: 'en', content: 'plugin' });
+    registry.addPluginStyle({ slug: 'house-style', title: 'plugin', description: 'House style (plugin).', language: 'en', content: 'plugin' });
 
     const winner = () => {
       const m = registry.listSelectable().find((s) => s.slug === 'house-style')!;

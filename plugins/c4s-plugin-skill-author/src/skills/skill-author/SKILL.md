@@ -1,7 +1,6 @@
 ---
 title: Skill Author
 description: "Writes the project's local skills — procedures, checklists and conventions for the agent — as packages in the project's skills root, in a project of any type. Open it via load_skill_file('skill-author') when the user asks to create, define or change a project skill (instructions for the agent, not a writing style). Writes only with update_skill_file, so it works with direct file access blocked, and never writes project pages. A skill for the other projects of the workspace is a separate project of type Skill, which the author creates and attaches in the #skills settings tab by hand."
-version: 1
 language: en
 scope: contextual
 contextTypes: [chat, patch, code_reader]
@@ -53,7 +52,6 @@ A package is a first-level directory of the project's `skills` root. Its **slug 
 ---
 title: <Human-readable name>
 description: "<One or two sentences: WHEN the agent should open this skill, and what it gets>"
-version: 1
 language: en          # or pl — the language the instruction is written in
 scope: contextual     # REQUIRED for an agent skill; omitting it makes the package a writing style
 contextTypes: [chat]  # optional; values of this project's context registry (e.g. chat, brief, patch, ask, code_reader); omitted = every value of it
@@ -62,6 +60,7 @@ contextTypes: [chat]  # optional; values of this project's context registry (e.g
 
 - `description` must be non-empty — `update_skill_file` refuses a `SKILL.md` without it. It is the only thing the agent sees in the listing, so it is a trigger, not a summary: name the situation in which the skill applies.
 - `scope: contextual` is what makes it a skill on the listing. Leave it out and the package becomes a selectable writing style instead.
+- Do not add `version` or `compatVersion`. `compatVersion` is the version of the package format, not of the content: it is reserved for a future breaking change of the header, and editing the instruction never raises it.
 - `contextTypes` narrows where the skill is listed. Choose it deliberately: a skill about reviewing patches belongs in `patch`; a skill about answering questions may belong in `ask`. Leaving it out lists the skill everywhere.
 
 A package whose header is broken stays editable but does not reach the listing until it is fixed.
@@ -97,7 +96,7 @@ Do **not** refer to sections or pages of the specification by anchor or by path:
 ## Checklist before you finish
 
 1. Every file was written with `update_skill_file`, none with a file or page tool — no page of the project was created or changed.
-2. `SKILL.md` has `title`, a non-empty `description` that says when to open it, `version: 1`, `language`, and `scope: contextual`.
+2. `SKILL.md` has `title`, a non-empty `description` that says when to open it, `language`, and `scope: contextual` — and no `version`.
 3. `contextTypes` is either deliberately set or deliberately left out — and you told the user which.
 4. Every subfile the entry instruction mentions exists, at the package-relative path it names.
 5. No anchor or page path of the specification appears in the package.

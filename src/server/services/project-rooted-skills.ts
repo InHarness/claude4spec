@@ -40,7 +40,7 @@ import { rootDirAbs, type RootRegistry } from '../roots/registry.js';
 import { isKnownContextType, formatLegalContextTypes } from './chat-context.js';
 import type { CurrentSkillRef } from './system-prompt/types.js';
 import {
-  SUPPORTED_SKILL_VERSION,
+  compatVersionSkipReason,
   loadSkillFiles,
   parseSkillFrontmatter,
   type InvalidSkillRead,
@@ -190,8 +190,11 @@ export class ProjectRootedSkillSource implements SkillSourceRegistration {
     }
     try {
       const meta = parseSkillFrontmatter(slug, pkgDir, this.source, data);
-      if (meta.version > SUPPORTED_SKILL_VERSION) {
-        return { ok: false, reason: `version ${meta.version} > supported ${SUPPORTED_SKILL_VERSION}`, data, raw };
+      // M37 `r23brl2y` — skipped only when `compatVersion` is present and above
+      // the supported one; an absent `compatVersion` is not checked.
+      const compatSkip = compatVersionSkipReason(meta);
+      if (compatSkip !== null) {
+        return { ok: false, reason: compatSkip, data, raw };
       }
       const contextTypes = parseContextTypes(data.contextTypes);
       return { ok: true, meta: { ...meta, ...(contextTypes !== undefined ? { contextTypes } : {}) } };

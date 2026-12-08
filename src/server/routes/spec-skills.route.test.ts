@@ -214,7 +214,7 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
       slug: INACTIVE_PLUGIN_STYLE,
       title: 'Plain Notes',
       description: 'A plugin style no project setting points at.',
-      version: 1,
+      compatVersion: 1,
       language: 'en',
       content: '# Plain Notes\n\nWrite plainly.\n',
       files: { 'templates/note.md': '# Note\n' },
@@ -397,9 +397,10 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
       const data = matter(fs.readFileSync(path.join(r.skillsDir, PLUGIN_STYLE, 'SKILL.md'), 'utf8'), {}).data;
       expect(data).toMatchObject({ scope: 'writing-style', title: 'Layered Vertical Slices' });
       expect(String(data.forkedFrom)).toContain(PLUGIN_STYLE);
-      // A header the skills root reads (the disk sources skip a version above the supported one).
-      const { SUPPORTED_SKILL_VERSION } = await import('../services/skill-registry.js');
-      expect(data.version).toBeLessThanOrEqual(SUPPORTED_SKILL_VERSION);
+      // A header the skills root reads: the reference style carries no compatVersion,
+      // so neither does the copy (absent = compatible, never checked) — and no `version`.
+      expect(data.compatVersion).toBeUndefined();
+      expect(data).not.toHaveProperty('version');
     } finally {
       await r.close();
     }
@@ -430,50 +431,65 @@ describe('POST /api/spec-skills/style-forks (M52 L4, 2.1.9)', () => {
     }
   });
 
-  it('[ac:m52-style-fork-clamps-unsupported-version] after forking a plugin style whose version is above the supported one, load_skill_file for its slug serves the copy from the project-rooted source', async () => {
-    const { SUPPORTED_SKILL_VERSION } = await import('../services/skill-registry.js');
+  it('[ac:m52-style-fork-clamps-unsupported-version] after forking a plugin style whose compatVersion is above the supported one, load_skill_file for its slug serves the copy from the project-rooted source', async () => {
+    const { SUPPORTED_SKILL_COMPAT_VERSION } = await import('../services/skill-registry.js');
     const { loadSkillFile } = await import('../services/skill-operations.js');
     const r = await forkRig();
     try {
-      // The reference style carries a version the disk sources would skip.
-      const pluginVersion = r.registry.winnerOf(PLUGIN_STYLE)!.version;
-      expect(pluginVersion).toBeGreaterThan(SUPPORTED_SKILL_VERSION);
-      expect(loadSkillFile(r.registry, PLUGIN_STYLE).source).toBe('plugin');
+      // A plugin style carrying a compatVersion the disk sources would skip (the
+      // plugin source does not check it, M37 `r23brl2y`).
+      const FUTURE_STYLE = 'future-notes';
+      const pluginCompat = SUPPORTED_SKILL_COMPAT_VERSION + 1;
+      r.registry.addPluginStyle({
+        slug: FUTURE_STYLE,
+        title: 'Future Notes',
+        description: 'A plugin style from a newer package format.',
+        compatVersion: pluginCompat,
+        language: 'en',
+        content: '# Future Notes\n',
+      });
+      expect(loadSkillFile(r.registry, FUTURE_STYLE).source).toBe('plugin');
 
-      const res = await request(r.app).post('/api/spec-skills/style-forks').send({ slug: PLUGIN_STYLE });
+      const res = await request(r.app).post('/api/spec-skills/style-forks').send({ slug: FUTURE_STYLE });
       expect(res.status).toBe(201);
 
-      // The copy's own version is the smaller of the two — the supported one here.
-      const data = await r.frontmatterOf(PLUGIN_STYLE);
-      expect(data.version).toBe(Math.min(pluginVersion, SUPPORTED_SKILL_VERSION));
-      expect(data.version).toBe(SUPPORTED_SKILL_VERSION);
+      // The copy carries no compatVersion at all (absent = compatible, never skipped).
+      const data = await r.frontmatterOf(FUTURE_STYLE);
+      expect(data).not.toHaveProperty('compatVersion');
       // load_skill_file now serves the copy, from `project-rooted`, not an invalid package.
-      const served = loadSkillFile(r.registry, PLUGIN_STYLE);
+      const served = loadSkillFile(r.registry, FUTURE_STYLE);
       expect(served.source).toBe('project-rooted');
       expect(served.invalid).toBeUndefined();
 
-      // A style already at a supported version keeps its own.
-      const other = await request(r.app).post('/api/spec-skills/style-forks').send({ slug: INACTIVE_PLUGIN_STYLE });
-      expect(other.status).toBe(201);
-      expect((await r.frontmatterOf(INACTIVE_PLUGIN_STYLE)).version).toBe(1);
     } finally {
       await r.close();
     }
   });
 
-  it('[ac:m52-style-fork-records-forked-from] after a fork the copy\'s SKILL.md frontmatter carries forkedFrom = plugin:<slug>@<version>, <version> being the plugin style\'s version at the moment of the fork', async () => {
+  it('[ac:m52-style-fork-omits-compat-version] after a fork the copy\'s SKILL.md frontmatter carries no compatVersion', async () => {
     const r = await forkRig();
     try {
-      const pluginVersion = r.registry.winnerOf(PLUGIN_STYLE)!.version;
+      // A plugin style WITH compatVersion (the rig declares 1) and one without.
+      expect(r.registry.winnerOf(INACTIVE_PLUGIN_STYLE)!.compatVersion).toBe(1);
+      expect((await request(r.app).post('/api/spec-skills/style-forks').send({ slug: INACTIVE_PLUGIN_STYLE })).status).toBe(201);
+      expect(await r.frontmatterOf(INACTIVE_PLUGIN_STYLE)).not.toHaveProperty('compatVersion');
+      expect((await request(r.app).post('/api/spec-skills/style-forks').send({ slug: PLUGIN_STYLE })).status).toBe(201);
+      expect(await r.frontmatterOf(PLUGIN_STYLE)).not.toHaveProperty('compatVersion');
+    } finally {
+      await r.close();
+    }
+  });
+
+  it('[ac:m52-style-fork-records-forked-from] after a fork the copy\'s SKILL.md frontmatter carries forkedFrom = plugin:<slug>', async () => {
+    const r = await forkRig();
+    try {
       expect((await request(r.app).post('/api/spec-skills/style-forks').send({ slug: PLUGIN_STYLE })).status).toBe(201);
       const data = await r.frontmatterOf(PLUGIN_STYLE);
-      expect(data.forkedFrom).toBe(`plugin:${PLUGIN_STYLE}@${pluginVersion}`);
-      // The plugin's version, not the copy's clamped one.
-      expect(data.forkedFrom).toBe(`plugin:${PLUGIN_STYLE}@2`);
-      expect(data.version).not.toBe(pluginVersion);
+      expect(data.forkedFrom).toBe(`plugin:${PLUGIN_STYLE}`);
 
       expect((await request(r.app).post('/api/spec-skills/style-forks').send({ slug: INACTIVE_PLUGIN_STYLE })).status).toBe(201);
-      expect((await r.frontmatterOf(INACTIVE_PLUGIN_STYLE)).forkedFrom).toBe(`plugin:${INACTIVE_PLUGIN_STYLE}@1`);
+      // No version suffix, even for a style that declares a compatVersion.
+      expect((await r.frontmatterOf(INACTIVE_PLUGIN_STYLE)).forkedFrom).toBe(`plugin:${INACTIVE_PLUGIN_STYLE}`);
     } finally {
       await r.close();
     }
@@ -557,7 +573,6 @@ describe('a forked style is not merged with upstream (M52 f1nbs7qy, 2.1.57)', ()
         slug: 'plain-notes',
         title: 'Plain Notes',
         description: 'Upstream style.',
-        version: 1,
         language: 'en',
         content: '# Plain Notes\n\nWrite plainly.\n',
         files: { 'templates/note.md': '# Note\n' },
@@ -580,9 +595,10 @@ describe('a forked style is not merged with upstream (M52 f1nbs7qy, 2.1.57)', ()
       expect(files(pkgDir).sort()).toEqual(['SKILL.md', 'templates/note.md']);
       const matter = (await import('gray-matter')).default;
       const fm = matter(fs.readFileSync(path.join(pkgDir, 'SKILL.md'), 'utf8'), {}).data as Record<string, unknown>;
-      // The only record of the origin: enough to tell "upstream newer" (version vs the plugin's), nothing to merge from.
-      expect(fm.forkedFrom).toBe('plugin:plain-notes@1');
-      expect(Object.keys(fm).sort()).toEqual(['description', 'forkedFrom', 'language', 'scope', 'title', 'version']);
+      // The only record of the origin, nothing to merge from. The upstream carries no
+      // compatVersion (2.1.127), so neither the copy nor the suffix has one.
+      expect(fm.forkedFrom).toBe('plugin:plain-notes');
+      expect(Object.keys(fm).sort()).toEqual(['description', 'forkedFrom', 'language', 'scope', 'title']);
 
       // The local copy is edited; a second fork does not merge the upstream into it, nor overwrite it.
       const edited = fs.readFileSync(path.join(pkgDir, 'SKILL.md'), 'utf8').replace('Write plainly.', 'Write plainly, our way.');

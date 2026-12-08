@@ -82,7 +82,14 @@ export interface SkillMetadata {
   slug: string;
   title: string;
   description: string;
-  version: number;
+  /**
+   * 2.1.127 (M37 `2k3yrou1`) — optional version of the package-format contract
+   * (header + anatomy), not of the content. Absent = compatible with every app
+   * version. The disk-reading sources (`user`, `project-rooted`) skip an entry
+   * whose value exceeds {@link SUPPORTED_SKILL_COMPAT_VERSION}; the `plugin`
+   * source does not check it.
+   */
+  compatVersion?: number;
   language: 'en' | 'pl';
   scope: SkillScope;
   /** The `source` value of the registration the entry came from. */
@@ -271,9 +278,22 @@ export interface SkillListingEntry {
   project?: string;
 }
 
-/** The highest skill `version` this app reads; a higher one is skipped (forward compat). */
-export const SUPPORTED_SKILL_VERSION = 1;
-const SUPPORTED_VERSION = SUPPORTED_SKILL_VERSION;
+/**
+ * The highest `compatVersion` this app reads (M37 `2k3yrou1`); a header carrying
+ * a higher one is skipped (forward compat), a header without one is never checked.
+ */
+export const SUPPORTED_SKILL_COMPAT_VERSION = 1;
+
+/**
+ * The skip reason for a header whose `compatVersion` exceeds what this app
+ * supports, or `null` when the entry is admissible (absent field included).
+ * Shared by every source that reads a `SKILL.md` header from disk.
+ */
+export function compatVersionSkipReason(metadata: Pick<SkillMetadata, 'compatVersion'>): string | null {
+  if (metadata.compatVersion === undefined) return null;
+  if (metadata.compatVersion <= SUPPORTED_SKILL_COMPAT_VERSION) return null;
+  return `compatVersion ${metadata.compatVersion} > supported ${SUPPORTED_SKILL_COMPAT_VERSION}`;
+}
 // 0.1.87: FS roots re-scan on demand so a style dropped into `.claude/skills` while the
 // server runs is visible from the next query — no restart. A short window coalesces the
 // burst of registry calls one query makes (PATCH validate, GET list, agent-turn
@@ -744,8 +764,8 @@ class PluginSkillSource implements SkillSourceRegistration {
   /**
    * First push wins; returns whether the push was taken.
    *
-   * No `version` check here, deliberately (M37 2.1.17): "version above supported →
-   * skip" belongs to the sources reading a `SKILL.md` header from disk (`user`,
+   * No `compatVersion` check here, deliberately (M37 `r23brl2y`): "compatVersion
+   * above supported → skip" belongs to the sources reading a `SKILL.md` header from disk (`user`,
    * `project-rooted`). A contribution arrives with its package, whose compatibility
    * with the host the loader's `hostApiVersion` gate already decided.
    */
@@ -755,7 +775,7 @@ class PluginSkillSource implements SkillSourceRegistration {
       slug: c.slug,
       title: c.title,
       description: c.description,
-      version: c.version,
+      ...(c.compatVersion !== undefined ? { compatVersion: c.compatVersion } : {}),
       language: c.language,
       scope: c.scope,
       source: 'plugin',
@@ -797,7 +817,8 @@ export interface HostSkillPackage {
   slug: string;
   title: string;
   description: string;
-  version: number;
+  /** Optional package-format contract version (M37 `2k3yrou1`); absent = compatible always. */
+  compatVersion?: number;
   language: 'en' | 'pl';
   /** `contextTypes` from the declaration in code. */
   contextTypes: readonly string[];
@@ -846,7 +867,7 @@ export class HostSkillSource implements SkillSourceRegistration {
         slug: p.slug,
         title: p.title,
         description: p.description,
-        version: p.version,
+        ...(p.compatVersion !== undefined ? { compatVersion: p.compatVersion } : {}),
         language: p.language,
         scope: 'contextual' as const,
         source: 'host' as const,
@@ -1078,8 +1099,8 @@ export function findSkillsRoots(cwd: string): SkillRoot[] {
 
 /**
  * Scan one `.claude/skills` root. A missing or unreadable root is an empty root (no
- * throw); a malformed `SKILL.md`, a missing one or an unsupported `version` is
- * reported in `skipped`. Admission by `scope` is the REGISTRY's job, by the
+ * throw); a malformed `SKILL.md`, a missing one or a `compatVersion` above the
+ * supported one is reported in `skipped` (an absent `compatVersion` is not checked). Admission by `scope` is the REGISTRY's job, by the
  * source's declaration — not the scanner's.
  */
 function scanRoot(dir: string): SkillSourceScan {
@@ -1116,8 +1137,9 @@ function scanRoot(dir: string): SkillSourceScan {
       const raw = fs.readFileSync(skillFile, 'utf8');
       const { data } = matter(raw);
       const metadata = parseFrontmatter(slug, skillDir, 'user', data);
-      if (metadata.version > SUPPORTED_VERSION) {
-        out.skipped.push({ slug, reason: `version ${metadata.version} > supported ${SUPPORTED_VERSION}` });
+      const compatSkip = compatVersionSkipReason(metadata);
+      if (compatSkip !== null) {
+        out.skipped.push({ slug, reason: compatSkip });
         continue;
       }
       out.entries.push(metadata);
@@ -1146,17 +1168,33 @@ export function parseSkillFrontmatter(
 function parseFrontmatter(slug: string, skillPath: string, source: SkillSource, data: Record<string, unknown>): SkillMetadata {
   const title = data.title;
   const description = data.description;
-  const version = data.version;
+  // 2.1.127 (M37 `2k3yrou1`) — `compatVersion` is optional; a stray `version`
+  // from the former contract is an unknown key and is ignored like any other.
+  const compatVersion = data.compatVersion;
   const language = data.language;
   const scopeRaw = data.scope ?? 'writing-style';
   if (typeof title !== 'string' || title.length === 0) throw new Error("frontmatter 'title' must be a non-empty string");
   if (typeof description !== 'string' || description.trim().length === 0) throw new Error("frontmatter 'description' must be a non-empty string");
-  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw new Error("frontmatter 'version' must be a positive integer");
+  if (
+    compatVersion !== undefined &&
+    (typeof compatVersion !== 'number' || !Number.isInteger(compatVersion) || compatVersion < 1)
+  ) {
+    throw new Error("frontmatter 'compatVersion' must be a positive integer when present");
+  }
   if (language !== 'en' && language !== 'pl') throw new Error("frontmatter 'language' must be 'en' or 'pl'");
   if (scopeRaw !== 'writing-style' && scopeRaw !== 'contextual') throw new Error("frontmatter 'scope' must be 'writing-style' or 'contextual'");
   // An unknown frontmatter key (e.g. the retired `injection`) is ignored: it must
   // not throw and must not cause the skill to be skipped.
-  return { slug, title, description, version, language, scope: scopeRaw, source, path: skillPath };
+  return {
+    slug,
+    title,
+    description,
+    ...(compatVersion !== undefined ? { compatVersion: compatVersion as number } : {}),
+    language,
+    scope: scopeRaw,
+    source,
+    path: skillPath,
+  };
 }
 
 /**

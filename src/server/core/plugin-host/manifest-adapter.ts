@@ -170,8 +170,15 @@ export function validateSkillContribution(c: PluginSkillContribution): PluginSki
   if (typeof c.description !== 'string' || c.description.length === 0) {
     throw new PluginManifestError(`skill "${c.slug}" — description must be a non-empty string`);
   }
-  if (typeof c.version !== 'number' || !Number.isInteger(c.version) || c.version < 1) {
-    throw new PluginManifestError(`skill "${c.slug}" — version must be a positive integer`);
+  // `compatVersion` is optional (M37 `2k3yrou1`): when present it must be a
+  // positive integer. There is deliberately NO upper-bound check here — the
+  // plugin source does not gate on it; the loader's `hostApiVersion` gate
+  // decides a plugin's compatibility with the host (M37 `r23brl2y`).
+  if (
+    c.compatVersion !== undefined &&
+    (typeof c.compatVersion !== 'number' || !Number.isInteger(c.compatVersion) || c.compatVersion < 1)
+  ) {
+    throw new PluginManifestError(`skill "${c.slug}" — compatVersion must be a positive integer when present`);
   }
   if (c.language !== 'en' && c.language !== 'pl') {
     throw new PluginManifestError(`skill "${c.slug}" — language must be 'en' or 'pl'`);

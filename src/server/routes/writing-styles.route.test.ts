@@ -41,7 +41,7 @@ registerCoreReactions();
 
 const USER_ROOTS: Root[] = [{ id: 'pages', name: 'Pages', dir: 'pages', builtin: true }];
 const STYLE_MD = (title: string, extra = ''): string =>
-  ['---', `title: ${title}`, `description: ${title} — a test style.`, 'version: 1', 'language: en', 'scope: writing-style', extra, '---', '', `# ${title}`, ''].join('\n');
+  ['---', `title: ${title}`, `description: ${title} — a test style.`, 'language: en', 'scope: writing-style', extra, '---', '', `# ${title}`, ''].join('\n');
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -106,7 +106,7 @@ const available = async (app: express.Express): Promise<WritingStyleSummary[]> =
 };
 
 describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.9)', () => {
-  it('[entity:writing-style-summary] each available[] element carries exactly slug, title, description, version, language and source — source a SkillSource value, no content, no files', async () => {
+  it('[entity:writing-style-summary] each available[] element carries exactly slug, title, description, language and source — source a SkillSource value, no content, no files', async () => {
     const { app, writeUserStyle, writeRootedStyle } = await rig();
     writeUserStyle('team-voice', 'Team Voice');
     writeRootedStyle('project-voice', 'Project Voice');
@@ -115,11 +115,10 @@ describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.
     const list = res.body.available as Array<Record<string, unknown>>;
     expect(list.length).toBeGreaterThanOrEqual(4);
     for (const s of list) {
-      expect(Object.keys(s).sort(), String(s.slug)).toEqual(['description', 'language', 'slug', 'source', 'title', 'version']);
+      expect(Object.keys(s).sort(), String(s.slug)).toEqual(['description', 'language', 'slug', 'source', 'title']);
       expect(typeof s.slug).toBe('string');
       expect(typeof s.title).toBe('string');
       expect(typeof s.description).toBe('string');
-      expect(typeof s.version).toBe('number');
       expect(typeof s.language).toBe('string');
       expect(SKILL_SOURCES).toContain(s.source);
     }
@@ -127,7 +126,6 @@ describe('GET /api/writing-styles — styles of every registry source (M15, 2.1.
       slug: 'project-voice',
       title: 'Project Voice',
       description: 'Project Voice — a test style.',
-      version: 1,
       language: 'en',
       source: 'project-rooted',
     });

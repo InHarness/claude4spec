@@ -221,6 +221,22 @@ export interface UiKitStableDelta {
  */
 export const HOST_API_UNVERSIONED_CHANGES: readonly HostApiUnversionedChange[] = [
   {
+    release: '2.1.127',
+    slot: 'contributes.skills / contributes.writingStyles: version → compatVersion?',
+    kind: 'slot-removed',
+    summary:
+      '`PluginSkillContribution`, its sugar `WritingStyleContribution` and the M37 ' +
+      '`SkillMetadata` lose the REQUIRED `version` field; the OPTIONAL `compatVersion` ' +
+      '(a positive integer: the version of the package-format contract, not of the ' +
+      'content; absent = compatible with every host) takes its place (M37 `2k3yrou1`). ' +
+      'By rule (2) this is additive and would bump the minor; recorded instead as a ' +
+      'deliberate exception, because first-party plugins change the contract together ' +
+      'with the host. Cost accepted openly: a plugin without `compatVersion` on a host ' +
+      'from before this change loses its skills (that host required `version`), and ' +
+      'the `hostApiVersion` range cannot require a host after this change. ' +
+      '`HOST_API_VERSION` stays `2.3.0` (M33 `mv8nxcl4`).',
+  },
+  {
     release: '2.1.44',
     slot: '@c4s/plugin-runtime/ui: TagFilterBar',
     kind: 'slot-added',

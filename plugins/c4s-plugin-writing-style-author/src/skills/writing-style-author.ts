@@ -68,7 +68,6 @@ export const writingStyleAuthorSkill: PluginSkillContribution = {
   title: 'Writing Style Author',
   description:
     "Authors a new writing style from a chat request — e.g. 'create a writing style for our team that writes terse, code-first briefs'. Open it via load_skill_file('writing-style-author') when the user asks to create/define/author a new writing style. The style is always a local style: a package in the project's skills root (.claude4spec/skills/<slug>/ — SKILL.md plus a workflows/ directory) written with update_skill_file, selectable from the very next query; it never writes project pages. A style for the other projects of the workspace is a separate project of type Writing Style, which the author creates and attaches in the #skills settings tab by hand. Writing styles only: any other kind of skill package belongs to the skill-author skill.",
-  version: 1,
   language: 'en',
   scope: 'contextual',
   contextTypes: ['chat'],

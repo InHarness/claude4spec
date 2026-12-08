@@ -20,7 +20,10 @@ describe('the envelope contributes the mockup-generator skill', () => {
     expect(uiViewMockupGeneratorSkill.slug).toBe('ui-view-mockup-generator');
     expect(uiViewMockupGeneratorSkill.scope).toBe('contextual');
     expect(uiViewMockupGeneratorSkill.language).toBe('en');
-    expect(uiViewMockupGeneratorSkill.version).toBeGreaterThan(0);
+    // M37 `2k3yrou1` — `compatVersion` versions the package format, not the
+    // content; the envelope carries none and is compatible with every host.
+    expect(uiViewMockupGeneratorSkill.compatVersion).toBeUndefined();
+    expect('version' in uiViewMockupGeneratorSkill).toBe(false);
   });
 
   it('keeps hostApiVersion where it was — filling an existing slot is not new grammar', () => {

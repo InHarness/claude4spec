@@ -72,7 +72,6 @@ function contextual(slug: string, over: Partial<PluginSkillContribution> = {}): 
     slug,
     title: slug,
     description: `about ${slug}`,
-    version: 1,
     language: 'en',
     scope: 'contextual',
     content: `# ${slug}`,
@@ -295,7 +294,6 @@ describe('skill scope in every value of the project registry (2.1.88)', () => {
         slug: 'other-style',
         title: 'Other style',
         description: 'another style',
-        version: 1,
         language: 'en',
         content: 'other',
       } as never);

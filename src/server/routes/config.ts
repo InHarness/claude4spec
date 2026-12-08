@@ -547,7 +547,6 @@ export function configRouter(deps: ConfigRouterDeps): Router {
         slug: s.slug,
         title: s.title,
         description: s.description,
-        version: s.version,
         language: s.language,
         source: s.source,
       })),

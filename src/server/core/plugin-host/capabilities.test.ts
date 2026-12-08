@@ -180,14 +180,13 @@ describe('M33 — registerPlugin fan-out (2.1.21)', () => {
       contributes: {
         entities: base.contributes.entities,
         writingStyles: [
-          { slug: 'terse', title: 'Terse', description: 'short', version: 1, language: 'en', content: 'body' },
+          { slug: 'terse', title: 'Terse', description: 'short', language: 'en', content: 'body' },
         ],
         skills: [
           {
             slug: 'house-rules',
             title: 'House Rules',
             description: 'always on',
-            version: 1,
             language: 'en',
             scope: 'contextual',
             content: '# House rules',
@@ -273,7 +272,6 @@ describe('M37 — contributes.skills (0.2.19)', () => {
     slug: 'house-rules',
     title: 'House Rules',
     description: 'always on',
-    version: 1,
     language: 'en' as const,
     scope: 'contextual' as const,
     content: '# House rules',
@@ -302,12 +300,12 @@ describe('M37 — contributes.skills (0.2.19)', () => {
     registry.registerPlugin(
       skillManifest('@c4s/plugin-style', {
         writingStyles: [
-          { slug: 'terse', title: 'Terse', description: 'short', version: 1, language: 'en', content: 'body' },
+          { slug: 'terse', title: 'Terse', description: 'short', language: 'en', content: 'body' },
         ],
       }),
     );
     expect(registry.listSkills()).toEqual([
-      { slug: 'terse', title: 'Terse', description: 'short', version: 1, language: 'en', content: 'body', scope: 'writing-style' },
+      { slug: 'terse', title: 'Terse', description: 'short', language: 'en', content: 'body', scope: 'writing-style' },
     ]);
   });
 

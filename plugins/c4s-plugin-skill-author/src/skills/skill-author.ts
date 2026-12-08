@@ -53,7 +53,6 @@ export const skillAuthorSkill: PluginSkillContribution = {
   title: 'Skill Author',
   description:
     "Writes the project's local skills — procedures, checklists and conventions for the agent — as packages in the project's skills root, in a project of any type. Open it via load_skill_file('skill-author') when the user asks to create, define or change a project skill (instructions for the agent, not a writing style). Writes only with update_skill_file, so it works with direct file access blocked, and never writes project pages. A skill for the other projects of the workspace is a separate project of type Skill, which the author creates and attaches in the #skills settings tab by hand.",
-  version: 1,
   language: 'en',
   scope: 'contextual',
   contextTypes: ['chat', 'patch', 'code_reader'],

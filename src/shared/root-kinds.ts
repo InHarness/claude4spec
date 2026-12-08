@@ -255,7 +255,7 @@ export const PATCH_HEADER: HeaderContract = {
  */
 export const SKILL_HEADER: HeaderContract = {
   immutable: [],
-  mutable: ['title', 'description', 'version', 'language', 'scope', 'contextTypes'],
+  mutable: ['title', 'description', 'compatVersion', 'language', 'scope', 'contextTypes'],
 };
 
 /**

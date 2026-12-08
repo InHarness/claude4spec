@@ -25,7 +25,6 @@ const contextual = (slug: string, contextTypes?: string[]) => ({
   slug,
   title: slug,
   description: `${slug} description`,
-  version: 1,
   language: 'en' as const,
   scope: 'contextual' as const,
   content: `# ${slug}`,

@@ -978,7 +978,7 @@ describe('runAgentTurn — M37 per-context skill injection', () => {
       resolve: (slug: string) => {
         const s = skills[slug];
         if (!s) throw new Error(`unknown slug "${slug}"`);
-        return { metadata: { slug, title: s.title, description: s.description, version: 1, language: 'en', scope: s.scope ?? 'contextual', source: 'plugin', path: '' }, content: `${slug} body`, files: {} };
+        return { metadata: { slug, title: s.title, description: s.description, language: 'en', scope: s.scope ?? 'contextual', source: 'plugin', path: '' }, content: `${slug} body`, files: {} };
       },
     };
     const skillResolver = {
@@ -4667,7 +4667,6 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       slug: 'house-style',
       title: 'House Style',
       description: 'The house writing style.',
-      version: 1,
       language: 'en',
       content: '# House Style\n\nRead workflows/brief.md or workflows/patch.md for the genre you write.\n',
       files: {
@@ -4680,7 +4679,6 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
         slug: opts.extraContextual.slug,
         title: opts.extraContextual.slug,
         description: `The ${opts.extraContextual.slug} skill.`,
-        version: 1,
         language: 'en',
         scope: 'contextual',
         content: opts.extraContextual.content,
@@ -4717,7 +4715,6 @@ describe('runAgentTurn — the turn argument: host pool, handler servers, profil
       slug: 'house-style',
       title: 'House Style',
       description: 'The house writing style.',
-      version: 1,
       language: 'en',
       content: '# House Style\n\nRead workflows/brief.md or workflows/patch.md for the genre you write.\n',
       files: {
