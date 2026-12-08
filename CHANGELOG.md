@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.125] - 2026-12-08
+
+Covers 2.1.112–2.1.125: the intermediate versions were never published to npm.
+
+### Added
+
+- **Workflow engine (M66).** Plan execution and brief implementation run as declared workflows: a node graph with steps, checks and a fixer loop, group/step gates, finalize, resume and stop. `c4s run-workflow <name> <artifact> [--new] [--wait [--handoff <file>]]`, `run-workflow --resume <id>`, `c4s stop-workflow <id>`; workflow run screens, a thread panel and a run report.
+- **Remote Runs for any workflow (M55).** One order shape for every workflow, continuation that resumes the parent run, two-phase cancel, a Remote runs screen at `/workspace/runs` (`GET /api/workspace/runs`, cancel action, `list_runs` operation), and order toasts. The master refuses an environment recipe pinning c4s below 2.1.116.
+- **Machine readiness (M31, M11).** `c4s wait-ready`, workspace-level command mode with server waiting, `c4s convert-to-workspace`; the Docker container starts a workspace. Runner protocol v2 (M54).
+- **Codebase projects.** Briefs live in the Codebase project's `briefs` root with an `origin`; brief threads in Codebase projects; external skills carry both the Codebase and the specification identity; patches pin to a specification release.
+- **Releases in every project type**, with a `files` dimension in the delta; shadows of all projects on one workspace screen with multi-project accept.
+- Project command registry (project config schema v5); workflow checks run through it.
+- Plugin pool diagnostics: package status with codes, base and overlay load status.
+
+### Changed
+
+- **A release is a fixed point in time.** Its state is the tree of its marker commit; work committed after the newest release stays unreleased until the next one, and `release_diff(latest, current)` shows it. Pull is gone from Release Detail, the repair dialog, git settings and `GitService`.
+- `release_diff` builds snapshots from the delta only and reads files with one `git cat-file --batch`.
+- Plugin trust has no confirmations; trust is exported and imported with the workspace.
+
+### Removed
+
+- The separate implementation loop (`c4s implement`, `/api/implementations`, its views and storage): brief implementation runs on the workflow engine (`run-workflow brief-implementation <brief>`).
+- The semantic audit backend of `c4s-plugin-ac`; the `ac-audit` subagent assesses criteria without it.
+
 ## [2.1.111] - 2026-12-02
 
 Covers 2.1.89–2.1.111: the intermediate versions were never published to npm.
@@ -607,3 +632,4 @@ Initial public release.
 [2.1.68]: https://github.com/InHarness/claude4spec/compare/v2.1.64...v2.1.68
 [2.1.88]: https://github.com/InHarness/claude4spec/compare/v2.1.68...v2.1.88
 [2.1.111]: https://github.com/InHarness/claude4spec/compare/v2.1.88...v2.1.111
+[2.1.125]: https://github.com/InHarness/claude4spec/compare/v2.1.111...v2.1.125
