@@ -31,7 +31,7 @@ import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } fro
 import type { RunnerHostResponse, RunnerHostStatus } from '../../shared/runner-hosts.js';
 import type { WorkflowInputRunRow, WorkflowRunListRow, WorkflowRunsListResponse } from '../../shared/workflow-runs.js';
 import { useChatStore } from '../state/chat.js';
-import { workspaceNavigation, workspaceRunHref } from '../lib/workspace-shadows.js';
+import { shortRunId, workspaceNavigation, workspaceRunHref } from '../lib/workspace-shadows.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -392,10 +392,18 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     expect(router.state.location.pathname).toBe('/briefs');
     expect(workflowRunsReads).toBeGreaterThan(readsBefore);
     expect(useChatStore.getState().chatThreadId).toBeNull();
-    expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: 'Remote run started on name-a' })]);
+    expect(toasts).toEqual([expect.objectContaining({ variant: 'success', message: 'Remote run 0000000a started on name-a' })]);
   });
 
-  it('[ac:ac-toast-po-zleceniu-remote-runu-z-okna] the toast of a Run ordered in the window leads with `View` to the Run\'s row on the workspace runs list', async () => {
+  it('[ac:ac-toast-po-zleceniu-remote-runu-pokazuj] the toast of a Run ordered in the window names the Run by its short runId', async () => {
+    runnerHosts = [runnerHost('a', 'connected')];
+    modalAnswer = { place: 'run', run: { runId: '01jrun0000000000000000000a', host: { id: 'a', name: 'name-a' } } };
+    await renderView();
+    await click(implementButton('b-00.md'));
+    expect(toasts.map((t) => t.message)).toEqual([`Remote run ${shortRunId('01jrun0000000000000000000a')} started on name-a`]);
+  });
+
+  it('[ac:ac-akcja-view-toastu-po-zleceniu-remote] the toast of a Run ordered in the window leads with `View` to the page of this Remote Run', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     runnerHosts = [runnerHost('a', 'connected')];
     modalAnswer = { place: 'run', run: { runId: '01jrun0000000000000000000a', host: { id: 'a', name: 'name-a' } } };
@@ -406,7 +414,7 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun0000000000000000000a'));
   });
 
-  it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s row', async () => {
+  it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s page', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     runnerHosts = [runnerHost('a', 'connected')];
     modalAnswer = {
@@ -416,7 +424,7 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     await renderView();
     await click(implementButton('b-00.md'));
     expect(toasts.map((t) => [t.message, t.action?.label])).toEqual([
-      ['Remote run sent to name-a, but the host did not confirm it', 'View'],
+      ['Remote run 0000000a sent to name-a, but the host did not confirm it', 'View'],
     ]);
     toasts[0]!.action!.onClick();
     expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun0000000000000000000a'));
@@ -436,19 +444,21 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     expect(badge.textContent).toBe('Run running');
   });
 
-  it('[ac:ac-klikniecie-badge-remote-runu-bez-watk] a click on the Run badge with no workflow thread on this machine opens the Remote runs list with its runId', async () => {
+  it('[ac:ac-klikniecie-badge-remote-runu-bez-watk-2] a click on the Run badge with no workflow thread on this machine opens the page of this Remote Run', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     withRuns([runRow('01jrunnew', 'b-01.md', 'finished', '2026-11-30T10:00:00Z', 'done')]);
     workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done')], total: 1 };
     await renderView();
-    await click(fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement);
+    const badge = fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement;
+    expect(badge.getAttribute('title')).toMatch(/ — open its Remote Run page$/);
+    await click(badge);
     expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrunnew'));
     expect(useChatStore.getState().chatThreadId).toBeNull();
     expect(posts).toEqual([]);
     expect(cancels).toEqual([]);
   });
 
-  it('[section:4e4yjrq8] a click on the Run badge with a workflow thread on this machine opens the thread, not the Remote runs list', async () => {
+  it('[section:4e4yjrq8] a click on the Run badge with a workflow thread on this machine opens the thread, not the Remote Run page', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     withRuns([runRow('01jrunnew', 'b-01.md', 'running', '2026-11-30T10:00:00Z')]);
     workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'running', 'wf-9')], total: 1 };

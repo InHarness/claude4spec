@@ -35,6 +35,11 @@
  * thread when this machine has one (`threadId` of the brief's last run), and
  * otherwise the workspace Remote runs list with `?runId=<runId>`.
  *
+ * 2.1.127 (M65 `4e4yjrq8`, M66 `k4f5501k`): the Run badge with no workflow
+ * thread on this machine opens the page of this Remote Run
+ * (`workspaceRunHref`); the dispatch toasts name the Run by its short runId and
+ * their „View” opens that page too.
+ *
  * 2.1.121 (M65 `4e4yjrq8`): the host screen is `briefs-list` (`/briefs`) of
  * the codebase project — the briefs live in its own `briefs` root, so the
  * input is `{ projectId: <the current project>, path: <the brief> }`. The
@@ -53,7 +58,7 @@ import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, workflowRunsApi 
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { runsApi } from '../../lib/runs-api.js';
 import { openModal, toast } from '../../ui/events.js';
-import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
+import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { useOpenThreadInAgentPanel } from '../workflow-runs/WorkflowThreadPanel.js';
 import { workflowStartRefusalMessage } from '../workflow-runs/WorkflowRunPage.js';
@@ -200,13 +205,14 @@ export function BriefImplementAction({
       }
       // The window ordered the Run; the list's `runs` carry its state.
       invalidate();
-      // M66 `k4f5501k`: both toasts lead to the Run's row on the workspace runs list.
+      // M66 `k4f5501k` (2.1.127): both toasts name the Run by its short runId and lead to its page.
       const on = result.run.host.name ?? result.run.host.id;
       const runId = result.run.runId;
+      const short = shortRunId(runId);
       toast.success(
         result.run.unconfirmed
-          ? `Remote run sent to ${on}, but the host did not confirm it`
-          : `Remote run started on ${on}`,
+          ? `Remote run ${short} sent to ${on}, but the host did not confirm it`
+          : `Remote run ${short} started on ${on}`,
         { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunHref(runId)) },
       );
     } finally {
@@ -250,7 +256,7 @@ export function BriefImplementAction({
           data-brief-run-badge={run.state}
           data-brief-run-id={run.runId}
           title={`Run ${run.runId} on ${run.host.name ?? run.host.id ?? run.host.hostId}: ${run.state}${run.outcome ? ` (${run.outcome})` : ''}${
-            lastRun?.threadId ? ' — open its workflow thread' : ' — open it on the Remote runs list'
+            lastRun?.threadId ? ' — open its workflow thread' : ' — open its Remote Run page'
           }`}
           onClick={() => {
             // 2.1.124 (M65 `4e4yjrq8`): the workflow thread when this machine has one,

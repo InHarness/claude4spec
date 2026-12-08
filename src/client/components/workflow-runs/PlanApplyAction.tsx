@@ -36,7 +36,7 @@ import { PROJECT_ID } from '../../lib/api-core.js';
 import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, workflowRunsApi } from '../../lib/workflow-runs-api.js';
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { openModal, toast } from '../../ui/events.js';
-import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
+import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { useWorkflowRunsList } from './WorkflowRunsList.js';
 import { useOpenThreadInAgentPanel } from './WorkflowThreadPanel.js';
@@ -132,13 +132,14 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
       }
       // The window ordered the Run; the list's `runs` carry its state.
       invalidate();
-      // M66 `k4f5501k`: both toasts lead to the Run's row on the workspace runs list.
+      // M66 `k4f5501k` (2.1.127): both toasts name the Run by its short runId and lead to its page.
       const on = result.run.host.name ?? result.run.host.id;
       const runId = result.run.runId;
+      const short = shortRunId(runId);
       toast.success(
         result.run.unconfirmed
-          ? `Remote run sent to ${on}, but the host did not confirm it`
-          : `Remote run started on ${on}`,
+          ? `Remote run ${short} sent to ${on}, but the host did not confirm it`
+          : `Remote run ${short} started on ${on}`,
         { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunHref(runId)) },
       );
     } finally {

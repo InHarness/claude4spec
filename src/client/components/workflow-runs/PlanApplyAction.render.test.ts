@@ -24,7 +24,7 @@ import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } fro
 import type { RunnerHostResponse } from '../../../shared/runner-hosts.js';
 import type { WorkflowRunListRow, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
-import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
+import { shortRunId, workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { PlanApplyAction, lastPlanExecutionRun } from './PlanApplyAction.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -202,11 +202,20 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     await render();
     await click(applyButton());
     expect(posts).toEqual([]);
-    expect(toasts.map((t) => [t.variant, t.message, t.action?.label])).toEqual([['success', 'Remote run started on name-a', 'View']]);
+    expect(toasts.map((t) => [t.variant, t.message, t.action?.label])).toEqual([['success', 'Remote run 01jrun started on name-a', 'View']]);
     expect(useChatStore.getState().chatThreadId).toBeNull();
   });
 
-  it('[ac:ac-toast-po-zleceniu-remote-runu-z-okna] the toast of a Run ordered in the window leads with `View` to the Run\'s row on the workspace runs list', async () => {
+  it('[ac:ac-toast-po-zleceniu-remote-runu-pokazuj] the toast of a Run ordered in the window names the Run by its short runId', async () => {
+    runnerHosts = [connectedHost];
+    modalAnswer = { place: 'run', run: { runId: '01jrun00000000000000abcdefgh', host: { id: 'a', name: 'name-a' } } };
+    await render();
+    await click(applyButton());
+    expect(toasts.map((t) => t.message)).toEqual([`Remote run ${shortRunId('01jrun00000000000000abcdefgh')} started on name-a`]);
+    expect(toasts[0]!.message).toBe('Remote run abcdefgh started on name-a');
+  });
+
+  it('[ac:ac-akcja-view-toastu-po-zleceniu-remote] the toast of a Run ordered in the window leads with `View` to the page of this Remote Run', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     runnerHosts = [connectedHost];
     modalAnswer = { place: 'run', run: { runId: '01jrun', host: { id: 'a', name: 'name-a' } } };
@@ -217,13 +226,13 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun'));
   });
 
-  it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s row', async () => {
+  it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s page', async () => {
     const assign = vi.spyOn(workspaceNavigation, 'assign').mockImplementation(() => {});
     runnerHosts = [connectedHost];
     modalAnswer = { place: 'run', run: { runId: '01jrun', host: { id: 'a', name: 'name-a' }, unconfirmed: true } };
     await render();
     await click(applyButton());
-    expect(toasts.map((t) => [t.message, t.action?.label])).toEqual([['Remote run sent to name-a, but the host did not confirm it', 'View']]);
+    expect(toasts.map((t) => [t.message, t.action?.label])).toEqual([['Remote run 01jrun sent to name-a, but the host did not confirm it', 'View']]);
     toasts[0]!.action!.onClick();
     expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun'));
   });
