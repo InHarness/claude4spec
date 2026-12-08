@@ -15,7 +15,7 @@
  *     `workflow-implementer`, because there the brief is implemented by the
  *     built-in process (`nv0d2znd`, `8tvwx2ry` row `Zapis lokalny`);
  *  2. add the skill registry's header fields (M37 `2k3yrou1`) to every
- *     `SKILL.md`: `title`, `version: 1`, `language: en`, `scope: contextual`
+ *     `SKILL.md`: `title`, `language: en`, `scope: contextual`
  *     and `contextTypes: [chat]` — the content tells the agent to call `c4s`,
  *     which a turn without a shell (`code_reader`, `brief_implementation`)
  *     cannot run (`description` is already in the render, `name` the registry
@@ -117,7 +117,6 @@ export function withRegistryHeader(skillMd: string, title: string): string {
   const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(skillMd);
   const fields = [
     `title: ${JSON.stringify(title)}`,
-    'version: 1',
     'language: en',
     'scope: contextual',
     `contextTypes: [${LOCAL_SKILL_CONTEXT_TYPES.join(', ')}]`,

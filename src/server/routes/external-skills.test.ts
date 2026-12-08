@@ -293,14 +293,16 @@ describe('POST /api/external-skills/local on a Specification (2.1.99)', () => {
     expect(fs.existsSync(target)).toBe(false);
   });
 
-  it('[ac:ac-skill-md-zapisany-zapisem-lokalnym-ma] [section:ix972143] a `SKILL.md` saved by the local save has `scope: contextual` in its header — with the registry fields `title`, `version: 1`, `language: en` and `contextTypes: [chat]`', async () => {
+  it('[ac:ac-skill-md-zapisany-zapisem-lokalnym-ma] [section:ix972143] a `SKILL.md` saved by the local save has `scope: contextual` in its header — with the registry fields `title`, `language: en` and `contextTypes: [chat]`, and no `version` or `compatVersion`', async () => {
     expect((await saveLocal(spec, {})).status).toBe(200);
     for (const slug of SPEC_SET) {
       const raw = fs.readFileSync(path.join(skillsDirOf(spec), PACKAGES[slug], 'SKILL.md'), 'utf8');
       const data = matter(raw, {}).data as Record<string, unknown>;
       expect(data.scope, slug).toBe('contextual');
       expect(data.title, slug).toBe(LOCAL_SKILL_TITLES[slug]);
-      expect(data.version, slug).toBe(1);
+      // 2.1.127: the content version is gone from the skill contract; absent compatVersion = compatible.
+      expect(data, slug).not.toHaveProperty('version');
+      expect(data, slug).not.toHaveProperty('compatVersion');
       expect(data.language, slug).toBe('en');
       // 2.1.103 (`ix972143` point 2): the content calls `c4s`, which a turn without a shell cannot run.
       expect(data.contextTypes, slug).toEqual(['chat']);

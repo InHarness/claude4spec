@@ -696,7 +696,7 @@ export function registerCoreOperations(): void {
   registerRow({
     name: 'fork_writing_style',
     summary:
-      'Copy the package of a writing style that comes from a plugin — any such style, named by its slug, not only the active one — into a package of the same slug in the project\'s `skills` root. The slug is not compared with `config.writingStyle`, which stays unchanged. The copy records its origin as `forkedFrom: plugin:<slug>@<version>` in its SKILL.md frontmatter, and its own `version` is capped at the highest one the skill registry supports. An existing package of that slug is refused, never overwritten. Answers { slug, path }.',
+      'Copy the package of a writing style that comes from a plugin — any such style, named by its slug, not only the active one — into a package of the same slug in the project\'s `skills` root. The slug is not compared with `config.writingStyle`, which stays unchanged. The copy records its origin as `forkedFrom: plugin:<slug>` in its SKILL.md frontmatter and carries no `compatVersion`, whatever the plugin style declares. An existing package of that slug is refused, never overwritten. Answers { slug, path }.',
     scope: 'project',
     mediation: 'human-mediated',
     opClass: 'write',

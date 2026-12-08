@@ -543,9 +543,9 @@ describe('no attachment confirmation (M52 qtq9iusb, 2.1.116)', () => {
 
 /**
  * 2.1.57 — M52 `f1nbs7qy`: the copy from a style snapshot is never merged with
- * its upstream. The divergence is derivable without new data — `forkedFrom`'s
- * version against the plugin's current one — and no snapshot base is stored, so
- * a three-way merge is out of scope.
+ * its upstream. `forkedFrom` records only the source and the slug (2.1.127), so
+ * no content divergence is derivable from stored data, and no snapshot base is
+ * stored, so a three-way merge is out of scope.
  */
 describe('a forked style is not merged with upstream (M52 f1nbs7qy, 2.1.57)', () => {
   it('[section:f1nbs7qy] the copy keeps only SKILL.md (with forkedFrom) and the package files — no stored base; forking again never merges or overwrites it', async () => {

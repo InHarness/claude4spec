@@ -6,7 +6,7 @@ import skillMd from './writing-style-author/SKILL.md?raw';
  * Drop the leading YAML frontmatter block.
  *
  * `PluginSkillContribution.content` is the BODY of `SKILL.md`, not the file: the
- * metadata beside it (`title`, `description`, `version`, `language`, `scope`) is
+ * metadata beside it (`title`, `description`, `language`, `scope`) is
  * carried by the contribution's own fields, and the registry never parses a
  * contributed skill. The FS roots get this from gray-matter; a contribution has no
  * file to hand it, so the four lines below are the whole of it.
