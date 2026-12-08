@@ -29,6 +29,57 @@ import { readConfig } from '../config.js';
  */
 export const DIRECT_FILESYSTEM_DENY_GROUPS: readonly ToolGroup[] = ['file-read', 'file-write', 'shell'];
 
+/**
+ * 2.1.128 (M05 `tpyeltwu`) — the group policy ONE turn hands the adapter.
+ *
+ *  - `keepToolGroups` — the groups the thread's registry row keeps (`Grupy
+ *    wbudowane`), minus {@link DIRECT_FILESYSTEM_DENY_GROUPS} when the project
+ *    blocks direct file access. Every library group outside it — `orchestration`,
+ *    `product-surface`, `mcp-resources` included — is taken away in the turn.
+ *  - `planMode` — the effective plan-mode flag, carried as the library's preset
+ *    and NEVER folded into `keepToolGroups`, so toggling it between turns leaves
+ *    the keep-list unchanged.
+ *  - `subagentsExclusive` — `true` only when the row brings a subagent: the
+ *    spawn tool then admits this turn's definitions only.
+ *
+ * There is no turn without a policy: the keep-list is always present (possibly
+ * empty), so no turn gets the SDK's full built-in catalogue.
+ */
+export interface AgentToolPolicy {
+  keepToolGroups: ToolGroup[];
+  planMode: boolean;
+  subagentsExclusive: boolean;
+}
+
+export interface ResolveAgentToolPolicyInput {
+  cwd: string;
+  /** The groups the thread's row keeps (`rowKeptGroups(row)`). A row never restores a group the project setting takes. */
+  rowKeptGroups: readonly ToolGroup[];
+  /** The turn's effective plan-mode flag (`effectivePlanMode(row, thread.planMode)`). */
+  planMode: boolean;
+  /** Whether the thread's row brings a subagent (`row.subagent !== null`). */
+  rowHasSubagent: boolean;
+}
+
+/**
+ * The single builder of a turn's group policy (M05 `tpyeltwu`, `qf9ef1jb`).
+ *
+ * Reads `agent.disableDirectFilesystemAccess` per call. It never reads
+ * `agent.allowedPaths`: widening the directory scope widens no tool catalogue
+ * (`qf9ef1jb`), and the path scope — the hard sandbox included — is resolved
+ * separately by `resolveAgentExecutionScope`, unaffected by this policy.
+ */
+export function resolveAgentToolPolicy(input: ResolveAgentToolPolicyInput): AgentToolPolicy {
+  const cfg = readConfig(input.cwd);
+  const removed = new Set<ToolGroup>(cfg.agent.disableDirectFilesystemAccess ? DIRECT_FILESYSTEM_DENY_GROUPS : []);
+  const keepToolGroups = [...new Set(input.rowKeptGroups)].filter((g) => !removed.has(g));
+  return {
+    keepToolGroups,
+    planMode: input.planMode,
+    subagentsExclusive: input.rowHasSubagent,
+  };
+}
+
 export interface ResolveAgentToolGroupsInput {
   cwd: string;
   /** The turn's effective plan-mode flag (thread flag, or forced by the context type). */
@@ -47,6 +98,11 @@ export interface ResolveAgentToolGroupsInput {
  * The turn's groups = the project setting's ∪ the row's `Grupy wbudowane` ∪ the
  * plan preset when plan mode is effective. Deny-only, so union is the only
  * composition that can be correct.
+ *
+ * @deprecated 2.1.128 (M05 `tpyeltwu`): a turn carries a keep-list policy —
+ * use {@link resolveAgentToolPolicy}. Kept only until the remaining call-site
+ * (`runAgentTurn`) moves to the policy; the row-less plugin envelope turn
+ * (`resolveAgentTurnScope`) derives its deny-list from the policy already.
  */
 export function resolveAgentToolGroups(input: ResolveAgentToolGroupsInput): ToolGroup[] {
   const cfg = readConfig(input.cwd);

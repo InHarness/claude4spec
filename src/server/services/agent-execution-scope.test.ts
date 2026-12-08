@@ -8,9 +8,11 @@ import {
   resolveAgentExecutionScope,
   resolveAgentTurnScope,
   isSandboxDegradationWarning,
+  rowlessTurnDeniedGroups,
   TURN_ARCHITECTURE,
 } from './agent-execution-scope.js';
 import { DIRECT_FILESYSTEM_DENY_GROUPS } from './agent-tool-posture.js';
+import { PLAN_MODE_DENY_GROUPS } from '@inharness-ai/agent-adapters';
 
 /**
  * 0.2.8 (A19/C15): the shared scope builder. The path arithmetic itself is covered by
@@ -129,6 +131,60 @@ describe('resolveAgentExecutionScope', () => {
         allowWrite: scope.allowedPaths,
       },
     });
+  });
+});
+
+/**
+ * 2.1.128 (M05 `tpyeltwu`, open point 1): a plugin envelope turn has no registry row,
+ * and the spec does not define its keep-list. `resolveAgentTurnScope` therefore keeps
+ * the plugin-facing shape unchanged (deny-list, no policy fields) — the gap is filed as
+ * a patch — while the flag rule itself comes from the one policy builder.
+ */
+describe('resolveAgentTurnScope — the row-less plugin envelope turn (2.1.128)', () => {
+  let cwd: string;
+  const writeConfig = (cfg: Record<string, unknown>) => {
+    fs.mkdirSync(path.join(cwd, '.claude4spec'), { recursive: true });
+    fs.writeFileSync(path.join(cwd, '.claude4spec', 'config.json'), JSON.stringify(cfg));
+  };
+  beforeEach(() => {
+    cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-exec-scope-rowless-')));
+  });
+  afterEach(() => {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+
+  it('keeps the plugin API shape: a deny-list, no keep-list policy fields', () => {
+    const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: undefined });
+    expect(Object.keys(scope).sort()).toEqual(['allowedPaths', 'architectureConfig', 'disallowedPaths', 'disallowedToolGroups']);
+    expect(scope).not.toHaveProperty('keepToolGroups');
+    expect(scope).not.toHaveProperty('subagentsExclusive');
+  });
+
+  it('denies exactly the project-removed groups with the flag on (also by default), none with it off', () => {
+    writeConfig({});
+    expect([...resolveAgentTurnScope({ cwd, roots: [], capabilities: undefined }).disallowedToolGroups].sort()).toEqual(
+      [...DIRECT_FILESYSTEM_DENY_GROUPS].sort(),
+    );
+    writeConfig({ agent: { disableDirectFilesystemAccess: false } });
+    expect(resolveAgentTurnScope({ cwd, roots: [], capabilities: undefined }).disallowedToolGroups).toEqual([]);
+  });
+
+  it('adds the plan preset on top of the project posture, never weakening it', () => {
+    writeConfig({ agent: { disableDirectFilesystemAccess: false } });
+    expect([...rowlessTurnDeniedGroups(cwd, true)].sort()).toEqual([...PLAN_MODE_DENY_GROUPS].sort());
+    writeConfig({ agent: { disableDirectFilesystemAccess: true } });
+    const both = rowlessTurnDeniedGroups(cwd, true);
+    for (const g of [...DIRECT_FILESYSTEM_DENY_GROUPS, ...PLAN_MODE_DENY_GROUPS]) expect(both).toContain(g);
+    expect(new Set(both).size).toBe(both.length);
+  });
+
+  it('[ac:ac-regula-allow-wygenerowana-z-path-scop] agent.allowedPaths does not lift a group from the envelope turn either', () => {
+    writeConfig({ agent: { disableDirectFilesystemAccess: true, allowedPaths: ['src'] } });
+    const scope = resolveAgentTurnScope({ cwd, roots: [], capabilities: undefined });
+    expect(scope.allowedPaths).toContain(path.join(cwd, 'src'));
+    for (const g of DIRECT_FILESYSTEM_DENY_GROUPS) expect(scope.disallowedToolGroups).toContain(g);
+    // …and the hard sandbox still carries the widened write scope.
+    expect(scope.architectureConfig.claude_sandbox.filesystem.allowWrite).toContain(path.join(cwd, 'src'));
   });
 });
 

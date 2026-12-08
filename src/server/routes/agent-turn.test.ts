@@ -445,7 +445,10 @@ describe('runAgentTurn — disallowedToolGroups posture', () => {
     hoisted.events = [{ type: 'result', sessionId: 's1' }];
   };
 
-  it('[ac:ac-przy-agent-disabledirectfilesystemacc] denies file-read, file-write and shell by default', async () => {
+  // 2.1.128: `ac-przy-agent-disabledirectfilesystemacc` is deprecated — its tag is retired
+  // here; the flag's effect on the turn is covered by `ac-przy-agent-disabledirectfilesystemacc-2`
+  // (keepToolGroups, `agent-tool-posture.test.ts`).
+  it('denies file-read, file-write and shell by default', async () => {
     settle();
     const { deps } = makeDeps();
 

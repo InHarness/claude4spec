@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { architectureCapabilities, type Architecture } from '@inharness-ai/agent-adapters';
+import { architectureCapabilities, PLAN_MODE_DENY_GROUPS, type Architecture } from '@inharness-ai/agent-adapters';
 import { RootRegistry } from '../roots/registry.js';
 import { readConfig } from '../config.js';
 import { resolveAgentPathScope } from './agent-path-scope.js';
-import { resolveAgentToolGroups } from './agent-tool-posture.js';
+import { DIRECT_FILESYSTEM_DENY_GROUPS, resolveAgentToolPolicy } from './agent-tool-posture.js';
 import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { Root } from '../../shared/types.js';
 import { SANDBOX_REQUIRED_MESSAGE } from '../../shared/agent-turn.js';
@@ -187,7 +187,7 @@ export function normalizeResumePathScope(paths: string[]): string[] {
  * 0.2.79 — the whole scope of ONE adapter turn, in the shape `execute()` wants.
  *
  * `AgentExecutionScope` is the path half; the tool-group half comes from
- * `resolveAgentToolGroups`, and both read the same project config. A caller that
+ * `resolveAgentToolPolicy` (below), and both read the same project config. A caller that
  * takes one and forgets the other is not "partly scoped" — the path gate is
  * `allowed.length || disallowed.length`, so an empty scope means
  * `bypassPermissions`, and a missing tool-group list means the full mutating
@@ -195,6 +195,16 @@ export function normalizeResumePathScope(paths: string[]): string[] {
  *
  * This is the shape crossing the plugin boundary (`MountContext.agentScope`),
  * so it holds RESULTS only — never the resolvers, which stay host-owned.
+ *
+ * 2.1.128 — OPEN POINT (spec gap, filed as a patch against app-spec 2.1.128):
+ * M05 `tpyeltwu` gives every turn a keep-list policy built from the thread's
+ * registry row (`keepToolGroups`, `planMode`, `subagentsExclusive`). A plugin
+ * envelope turn has NO thread and NO row, and the spec does not say which
+ * groups such a turn keeps. Until it does, this plugin-facing shape is NOT
+ * changed: it still carries the deny-list `disallowedToolGroups` (project
+ * posture ∪ plan preset), exactly what it carried before 2.1.128. The groups
+ * the project setting removes still come from the one policy builder, so the
+ * flag rule has a single home.
  */
 export interface AgentTurnScope {
   allowedPaths: string[];
@@ -206,10 +216,13 @@ export interface AgentTurnScope {
 /**
  * Both halves of a turn's scope, resolved together, from the same `cwd`.
  *
- * `planMode` is passed through to the tool-group resolver rather than assumed:
- * the library unions the plan-mode preset with whatever groups come back, so a
- * caller running plan-mode must say so here or the union is computed against the
- * wrong baseline.
+ * `planMode` is passed through rather than assumed: the plan-mode preset joins
+ * the deny-list, so a caller running plan-mode must say so here or the list is
+ * computed against the wrong baseline.
+ *
+ * The row-less turn's deny-list: the groups the project setting removes
+ * ({@link rowlessTurnDeniedGroups}) ∪ the plan preset. No row, so no group is
+ * taken for not being kept — see the open point on {@link AgentTurnScope}.
  */
 export function resolveAgentTurnScope(input: {
   cwd: string;
@@ -222,9 +235,28 @@ export function resolveAgentTurnScope(input: {
   return {
     allowedPaths: scope.allowedPaths,
     disallowedPaths: scope.disallowedPaths,
-    disallowedToolGroups: resolveAgentToolGroups({ cwd: input.cwd, planMode: input.planMode ?? false }),
+    disallowedToolGroups: rowlessTurnDeniedGroups(input.cwd, input.planMode ?? false),
     architectureConfig: { claude_sandbox: scope.claudeSandbox },
   };
+}
+
+/**
+ * 2.1.128 — the deny-list of a turn without a registry row (a plugin envelope
+ * turn, `MountContext.agentScope`). The project-removed groups are read off the
+ * one policy builder (`resolveAgentToolPolicy`): offered every group the
+ * project setting can take, whatever it does not keep is removed. The plan
+ * preset is added on top, never weakened.
+ */
+export function rowlessTurnDeniedGroups(cwd: string, planMode: boolean): ToolGroup[] {
+  const { keepToolGroups } = resolveAgentToolPolicy({
+    cwd,
+    rowKeptGroups: DIRECT_FILESYSTEM_DENY_GROUPS,
+    planMode,
+    rowHasSubagent: false,
+  });
+  const denied = new Set<ToolGroup>(DIRECT_FILESYSTEM_DENY_GROUPS.filter((g) => !keepToolGroups.includes(g)));
+  if (planMode) for (const g of PLAN_MODE_DENY_GROUPS) denied.add(g);
+  return [...denied];
 }
 
 /**
