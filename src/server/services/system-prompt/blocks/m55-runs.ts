@@ -10,6 +10,8 @@ import type { PromptBlock } from '../types.js';
  * turn. The result of a Remote Run is reviewed and accepted on the workspace
  * Shadows screen (M56 `workspace-shadows`). 2.1.124: the user follows a Remote
  * Run's state on the workspace Remote runs screen (M55 `workspace-runs`).
+ * 2.1.127: after ordering, the agent gives the full runId and points at the
+ * Remote Run's page, /workspace/runs/<runId>.
  */
 export const REMOTE_RUNS_BLOCK = [
   '<remote_runs>',
@@ -22,7 +24,7 @@ export const REMOTE_RUNS_BLOCK = [
   "  - The plan attached to this thread is not a default. To execute it, start the workflow plan-execution with that plan's path as the artifact.",
   "  - Write a continuation's instruction so that the run completes on its own: answer what the run is waiting on, and leave out any step that waits for a human decision. The user reviews those decisions when accepting the result.",
   '  - Leave the host out unless the user names one. On RUN_HOST_REQUIRED, show the hosts and ask the user to choose; report any other refusal as returned.',
-  '  - Then give the runId, the host and any warnings, and hand the conversation back. The user follows the Remote Run on the workspace Remote runs screen. Do not wait, and do not poll get_run.',
+  '  - Then give the full runId, never a shortened one, the host and any warnings, and hand the conversation back. The user follows the Remote Run on its page, /workspace/runs/<runId>, with the full runId in the path. Do not wait, and do not poll get_run.',
   '  - If the answer is unconfirmed, say the order may not have reached the host, and do not order it again unasked: a new run_remote starts a second Remote Run.',
   '',
   'Reporting — only when asked',
