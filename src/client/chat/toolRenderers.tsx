@@ -6,6 +6,7 @@ import { useListTagLookup } from '../entities/useListTagLookup.js';
 import { useRefLookup } from '../entities/useRefLookup.js';
 import { HostCard } from '../entities/HostCard.js';
 import { parseResultBlocks } from './ToolResultContent.js';
+import { shortRunId, workspaceRunHref } from '../lib/workspace-shadows.js';
 
 export interface ToolRenderer {
   summary(input: unknown, result?: unknown): string;
@@ -1252,6 +1253,96 @@ const pageRenderers: Record<string, ToolRenderer> = {
   },
 };
 
+/**
+ * --- Run tools — M53 `gen9181n` (2.1.127). Without an entry the card showed
+ * the bare tool name and the ordered Remote Run's runId only in the raw JSON
+ * window. The summary of `run_remote` is the short runId (M55 `cfkuz5ub`) and
+ * the host label, with "not confirmed" for an `unconfirmed` answer and the
+ * count of `warnings`; `get_run`'s is the Run's state, outcome and reason.
+ * Both cards link "View run" to the Remote Run's page (ui-view `workspace-run`)
+ * in a NEW browser tab: the workspace route has no chat overlay, so navigating
+ * in this tab would close the conversation.
+ */
+function runIdOf(...sources: Array<Record<string, unknown> | null>): string | null {
+  for (const s of sources) {
+    const id = s?.runId;
+    if (typeof id === 'string' && id !== '') return id;
+  }
+  return null;
+}
+
+function runRemoteSummary(result: Record<string, unknown> | null): string {
+  const runId = runIdOf(result);
+  if (!runId) return 'Run remote';
+  const host = (result?.host ?? null) as { id?: unknown; name?: unknown } | null;
+  const hostLabel =
+    typeof host?.name === 'string' && host.name !== ''
+      ? host.name
+      : typeof host?.id === 'string'
+        ? host.id
+        : null;
+  const parts = [`Run ${shortRunId(runId)}${hostLabel ? ` on ${hostLabel}` : ''}`];
+  if (result?.unconfirmed === true) parts.push('not confirmed');
+  const warnings = Array.isArray(result?.warnings) ? result.warnings.length : 0;
+  if (warnings > 0) parts.push(warnings === 1 ? '1 warning' : `${warnings} warnings`);
+  return parts.join(' · ');
+}
+
+function getRunSummary(input: Record<string, unknown>, result: Record<string, unknown> | null): string {
+  const runId = runIdOf(input, result);
+  const head = runId ? `Run ${shortRunId(runId)}` : 'Run';
+  const state = typeof result?.state === 'string' ? result.state : null;
+  if (!state) return head;
+  const tail = [state, result?.outcome, result?.reason].filter(
+    (v): v is string => typeof v === 'string' && v !== '',
+  );
+  return `${head}: ${tail.join(' · ')}`;
+}
+
+function RunCardBody({ summary, runId }: { summary: string; runId: string | null }) {
+  return (
+    <div className="text-[12.5px] font-mono flex gap-2 flex-wrap" style={{ color: 'var(--c-ink)' }}>
+      <span style={{ color: 'var(--c-subtle)' }}>·</span>
+      <span className="break-words" title={runId ?? undefined}>
+        {summary}
+      </span>
+      {runId ? (
+        <a
+          href={workspaceRunHref(runId)}
+          target="_blank"
+          rel="noopener"
+          style={{ color: 'var(--c-accent)' }}
+          data-testid="view-run-link"
+        >
+          View run
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+const runRenderers: Record<string, ToolRenderer> = {
+  run_remote: {
+    summary: (_i, r) => runRemoteSummary(asRecord(r)),
+    renderInput(_i, r) {
+      const result = asRecord(r);
+      return <RunCardBody summary={runRemoteSummary(result)} runId={runIdOf(result)} />;
+    },
+  },
+  get_run: {
+    summary: (i, r) => getRunSummary(cx(i).input, asRecord(r)),
+    renderInput(i, r) {
+      const { input } = cx(i);
+      const result = asRecord(r);
+      return <RunCardBody summary={getRunSummary(input, result)} runId={runIdOf(input, result)} />;
+    },
+  },
+};
+
 // --- Registry (keyed by full tool name) ---
 
 export const toolRenderers: Record<string, ToolRenderer> = {
@@ -1275,6 +1366,9 @@ export const toolRenderers: Record<string, ToolRenderer> = {
   ),
   ...Object.fromEntries(
     Object.entries(patchRenderers).map(([k, v]) => [`mcp__patch-tools__${k}`, v]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(runRenderers).map(([k, v]) => [`mcp__run-tools__${k}`, v]),
   ),
   ...builtinRenderers,
 };
