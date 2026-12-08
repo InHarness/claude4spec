@@ -270,12 +270,18 @@ export interface ConfigResponse {
      */
     disableDirectFilesystemAccess: boolean;
     /**
-     * 0.2.53: what the deny-groups actually buy on this host, probed
-     * server-side. `strength` is never 'hard' on claude-code — the tools are
-     * removed from the model's catalog, which is a model-behaviour gate, not a
-     * sandbox — and `escapeSurfaces` names the documented bypasses (the native
-     * Agent/Task subagent does not inherit the deny-groups). Empty when the flag
-     * is off, since nothing is being gated.
+     * 0.2.53: what the project setting's groups (`file-read`, `file-write`,
+     * `shell`) actually buy on this host, probed server-side. `strength` is
+     * never 'hard' on claude-code — the tools are removed from the model's
+     * catalog, which is a model-behaviour gate, not a sandbox — and
+     * `escapeSurfaces` names the bypasses the library reports for those groups.
+     * Empty when the flag is off, since nothing is being gated.
+     *
+     * 2.1.128 (M05 `tpyeltwu`): the badge of the setting, not of a turn. Each
+     * turn probes every group it takes away before dispatch and is refused
+     * (TOOL_POLICY_REFUSED) when one is unenforceable; no turn runs a native
+     * subagent with the full tool set, since delegation is kept only with
+     * `subagentsExclusive`.
      */
     toolGating: {
       enforceable: boolean;

@@ -18,8 +18,6 @@ import {
   type UserInputResponse,
   type McpServerConfig,
   type ToolGroup,
-  ALL_TOOL_GROUPS,
-  PLAN_MODE_DENY_GROUPS,
 } from '@inharness-ai/agent-adapters';
 import {
   BACKGROUND_WAKEUP_GRACE_MS,
@@ -74,6 +72,7 @@ import {
 } from '../services/session-config.js';
 import {
   resolveAgentToolPolicy,
+  toolGroupsRemovedBy,
   unenforceableToolGroups,
 } from '../services/agent-tool-posture.js';
 import type { PlanService } from '../services/plan.js';
@@ -1288,15 +1287,10 @@ export async function runAgentTurn(
     const keptGroups = new Set<ToolGroup>(toolPolicy.keepToolGroups);
     /**
      * The groups the turn takes away (M05 `yazwev1g`): every library group outside
-     * `keepToolGroups` ∪ the plan preset. This is what the pre-dispatch
+     * `keepToolGroups` ∪ the plan preset — the same set the pre-dispatch
      * enforceability probe below is asked about; it is never sent to the adapter.
      */
-    const removedToolGroups = [
-      ...new Set<ToolGroup>([
-        ...ALL_TOOL_GROUPS.filter((g) => !keptGroups.has(g)),
-        ...(toolPolicy.planMode ? PLAN_MODE_DENY_GROUPS : []),
-      ]),
-    ];
+    const removedToolGroups = toolGroupsRemovedBy(toolPolicy);
     const shellDenied = removedToolGroups.includes('shell');
     /**
      * The PROJECT-CONSTANT half, isolated: plan mode denies `file-write` +
@@ -1912,21 +1906,25 @@ export async function runAgentTurn(
     };
 
     /**
-     * SYNCHRONOUS pre-dispatch probe (0.2.50).
+     * SYNCHRONOUS pre-dispatch probe (0.2.50; 2.1.128 M05 `tpyeltwu`).
      *
      * Asked BEFORE `adapter.execute` so an unenforceable posture is a refusal to
-     * start rather than a degradation discovered after the fact. On
-     * `claude-code` every tool group, `delegation` included since agent-adapters
-     * 0.9.12, is enforceable (at `soft` strength — a
-     * model-behaviour gate, not a sandbox), so this path is defensive here; it
-     * is what makes the refusal contract real on any other architecture.
+     * start rather than a degradation discovered after the fact. It probes EVERY
+     * group the turn takes away — `(ALL_TOOL_GROUPS \ keepToolGroups) ∪ plan
+     * preset`, plus what the library implies — so a group removed only because
+     * the thread's row does not keep it refuses the turn just like one the
+     * project setting or plan mode removes. `subagentsExclusive` goes along, so
+     * the probe sees the policy the adapter gets. On `claude-code` every group
+     * is enforceable (at `soft` strength — a model-behaviour gate, not a
+     * sandbox), so this path is defensive here; it is what makes the refusal
+     * contract real on any other architecture.
      */
     {
-      const unenforceable = unenforceableToolGroups('claude-code', removedToolGroups);
+      const unenforceable = unenforceableToolGroups('claude-code', toolPolicy);
       if (unenforceable.length > 0) {
         const refusal = new AgentTurnError(
           'TOOL_POLICY_REFUSED',
-          `this turn requires deny-groups that this architecture cannot enforce: ${unenforceable.join(', ')}`,
+          `this turn takes away tool groups that this architecture cannot enforce: ${unenforceable.join(', ')}`,
         );
         // Refusal to START: exactly one `error`, then `done`. No `adapter_ready`,
         // no `result`, and nothing persisted as an assistant message.

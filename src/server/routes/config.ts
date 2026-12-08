@@ -246,6 +246,15 @@ function baseConfigResponse(
    * probed together and reduced to the WEAKEST outcome across them, because the
    * badge makes a single claim about a single checkbox — a posture is only as
    * enforceable as its weakest group.
+   *
+   * 2.1.128 (M05 `25mntsy2`, `tpyeltwu`): this is the badge of the project
+   * setting alone — `file-read`, `file-write`, `shell` — not of any one turn.
+   * A turn's own pre-dispatch probe (`unenforceableToolGroups`) asks about
+   * every group the turn takes away (the row's keep-list, the plan preset and
+   * what the library implies) with the turn's `subagentsExclusive`, and refuses
+   * the turn when one is unenforceable. `escapeSurfaces` is what the library
+   * reports for these three groups; on `claude-code` the strength is `soft` —
+   * the tools leave the model's catalogue, a model-behaviour gate, not a sandbox.
    */
   const gatingReports = c.agent.disableDirectFilesystemAccess
     ? probeToolGating('claude-code', DIRECT_FILESYSTEM_DENY_GROUPS as ToolGroup[])

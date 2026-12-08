@@ -1,4 +1,4 @@
-import { PLAN_MODE_DENY_GROUPS, probeToolGating, type ToolGroup } from '@inharness-ai/agent-adapters';
+import { ALL_TOOL_GROUPS, PLAN_MODE_DENY_GROUPS, probeToolGating, type ToolGroup } from '@inharness-ai/agent-adapters';
 import { readConfig } from '../config.js';
 
 /**
@@ -118,15 +118,43 @@ export function resolveAgentToolGroups(input: ResolveAgentToolGroupsInput): Tool
 }
 
 /**
- * The groups this architecture CANNOT enforce, asked synchronously BEFORE
- * dispatch. A non-empty result must refuse the turn: degradation is a refusal
- * here, not a silently ignored policy. On `claude-code` every group is
- * enforceable (at `soft` strength), so this is defensive — it is what makes the
- * contract real on any other architecture.
+ * 2.1.128 (M05 `tpyeltwu`, `xkyowcpq`) — the groups a turn's policy takes away:
+ * every group of the RUNNING library's `ALL_TOOL_GROUPS` outside
+ * `keepToolGroups`, plus the plan preset's groups when plan mode is on (the
+ * preset is never weakened by the keep-list). Groups the library adds by
+ * implication (`orchestration` on `claude-code`) are not listed here — the
+ * probe reports them on its own.
  */
-export function unenforceableToolGroups(architecture: string, groups: readonly ToolGroup[]): ToolGroup[] {
-  if (groups.length === 0) return [];
-  return probeToolGating(architecture, groups)
-    .filter((report) => !report.enforceable)
-    .map((report) => report.group);
+export function toolGroupsRemovedBy(policy: AgentToolPolicy): ToolGroup[] {
+  const kept = new Set<ToolGroup>(policy.keepToolGroups);
+  return [
+    ...new Set<ToolGroup>([
+      ...ALL_TOOL_GROUPS.filter((g) => !kept.has(g)),
+      ...(policy.planMode ? PLAN_MODE_DENY_GROUPS : []),
+    ]),
+  ];
+}
+
+/**
+ * The groups this architecture CANNOT enforce for the turn's policy, asked
+ * synchronously BEFORE dispatch (M05 `tpyeltwu`, `xkyowcpq`).
+ *
+ * The probe is asked about EVERY group the turn takes away —
+ * `(ALL_TOOL_GROUPS \ keepToolGroups) ∪ (planMode ? PLAN_MODE_DENY_GROUPS : [])` —
+ * so a group removed only because the thread's row does not keep it is probed
+ * like one the project setting or plan mode removes. The library adds the
+ * groups it implies (with `impliedBy`), and those count too. `subagentsExclusive`
+ * goes along, so the probe sees the same policy the adapter gets and reports no
+ * delegation escape surface for it.
+ *
+ * A non-empty result must refuse the turn: degradation is a refusal here, not a
+ * silently ignored policy. On `claude-code` every group is enforceable (at
+ * `soft` strength), so this is defensive — it is what makes the contract real
+ * on any other architecture.
+ */
+export function unenforceableToolGroups(architecture: string, policy: AgentToolPolicy): ToolGroup[] {
+  const removed = toolGroupsRemovedBy(policy);
+  if (removed.length === 0 && !policy.subagentsExclusive) return [];
+  const reports = probeToolGating(architecture, removed, { subagentsExclusive: policy.subagentsExclusive });
+  return [...new Set(reports.filter((report) => !report.enforceable).map((report) => report.group))];
 }

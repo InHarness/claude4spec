@@ -8,22 +8,37 @@
  * - a path-scope degradation is signalled by the static capability
  *   (`architectureCapabilities(arch).pathScope`) before the run, or by a
  *   `{ type: 'warning' }` event inside `execute()`;
- * - an unenforceable deny group is delivered as an `error` EVENT with
- *   `phase: 'init'` on the first `next()`, never thrown, and the stream then
- *   ends.
+ * - 2.1.128 (M05 `tpyeltwu`): the pre-dispatch probe is asked about EVERY group
+ *   a turn's policy takes away — `(ALL_TOOL_GROUPS \ keepToolGroups) ∪ plan
+ *   preset`, plus what the library implies — with `subagentsExclusive` along,
+ *   so a group removed only by the thread's row is probed too, and no turn
+ *   policy carries a delegation escape surface;
+ * - the library's own handling of an unenforceable group, background for the
+ *   probe: delivered as an `error` EVENT on the first `next()`, never thrown.
  *
- * Neither case spawns a process: both are answered before the adapter reaches
- * its SDK import.
+ * No case spawns a process: each is answered before the adapter reaches its
+ * SDK import.
  */
 import { describe, it, expect } from 'vitest';
 import {
+  ALL_TOOL_GROUPS,
   AdapterToolPolicyError,
+  PLAN_MODE_DENY_GROUPS,
   architectureCapabilities,
   createAdapter,
   probeToolGating,
   type RuntimeExecuteParams,
+  type ToolGroup,
 } from '@inharness-ai/agent-adapters';
 import { sandboxRequiredRefusal } from './agent-execution-scope.js';
+import {
+  DIRECT_FILESYSTEM_DENY_GROUPS,
+  toolGroupsRemovedBy,
+  unenforceableToolGroups,
+  type AgentToolPolicy,
+} from './agent-tool-posture.js';
+import { CONTEXT_TYPE_REGISTRY, rowKeptGroups } from './context-types/registry.js';
+import type { ContextTypeRow } from './context-types/row.js';
 
 type StreamEvent = { type: string; [key: string]: unknown };
 
@@ -41,6 +56,28 @@ const iteratorOf = (params: RuntimeExecuteParams, architecture: Parameters<typeo
   const adapter = createAdapter(architecture);
   return { adapter, it: adapter.execute(params)[Symbol.asyncIterator]() as AsyncIterator<StreamEvent> };
 };
+
+/**
+ * The policy a turn of `row` gets — the same composition as
+ * `resolveAgentToolPolicy`, without a project directory: the row's kept groups,
+ * minus the direct-filesystem groups when the project flag is on.
+ */
+const policyOf = (row: ContextTypeRow, opts: { flag: boolean; planMode: boolean }): AgentToolPolicy => ({
+  keepToolGroups: rowKeptGroups(row).filter((g) => !(opts.flag && DIRECT_FILESYSTEM_DENY_GROUPS.includes(g))),
+  planMode: opts.planMode,
+  subagentsExclusive: row.subagent !== null,
+});
+
+/** Every turn policy the registry can produce: each row × project flag × plan mode. */
+const everyTurnPolicy = (): Array<{ label: string; policy: AgentToolPolicy }> =>
+  Object.values(CONTEXT_TYPE_REGISTRY).flatMap((row) =>
+    [true, false].flatMap((flag) =>
+      [true, false].map((planMode) => ({
+        label: `${row.value} flag=${flag} planMode=${planMode}`,
+        policy: policyOf(row, { flag, planMode }),
+      })),
+    ),
+  );
 
 describe('agent-adapters — path-scope degradation signal (M05)', () => {
   it('[ac:ac-adapter-bez-natywnego-sandboxa-opencode] an adapter without a native sandbox (OpenCode) signals it through architectureCapabilities(arch).pathScope before the run, or through a { type: \'warning\' } event in the execute() stream', async () => {
@@ -79,13 +116,63 @@ describe('agent-adapters — path-scope degradation signal (M05)', () => {
   });
 });
 
-describe('agent-adapters — unenforceable deny group (M05)', () => {
-  it('[ac:ac-grupa-deny-nieegzekwowalna-na-archite] when probeToolGating reports a deny group unenforceable for the architecture, the first next() of the adapter stream yields { type: \'error\', phase: \'init\' } carrying AdapterToolPolicyError', async () => {
-    // The probe says it: `shell` has no primitive on codex.
-    expect(probeToolGating('codex', ['shell'])).toEqual([
-      expect.objectContaining({ group: 'shell', enforceable: false }),
-    ]);
+/**
+ * 2.1.128 (M05 `tpyeltwu`, `xkyowcpq`) — the pre-dispatch enforceability probe
+ * of a turn's group policy, against the real library.
+ */
+describe('unenforceableToolGroups — the probe of every removed group (M05)', () => {
+  it('asks about (ALL_TOOL_GROUPS \\ keepToolGroups) ∪ the plan preset — the preset is never weakened by the keep-list', () => {
+    const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false };
+    expect(toolGroupsRemovedBy(keepAll)).toEqual([]);
 
+    const keepAllPlan: AgentToolPolicy = { ...keepAll, planMode: true };
+    expect([...toolGroupsRemovedBy(keepAllPlan)].sort()).toEqual([...PLAN_MODE_DENY_GROUPS].sort());
+
+    const keepNone: AgentToolPolicy = { keepToolGroups: [], planMode: false, subagentsExclusive: false };
+    expect([...toolGroupsRemovedBy(keepNone)].sort()).toEqual([...ALL_TOOL_GROUPS].sort());
+  });
+
+  it('[ac:ac-sonda-egzekwowalnosci-przed-dispatche] refuses a policy whose unenforceable group only the row\'s keep-list withholds', () => {
+    // `shell` has no primitive on codex (the library's own report).
+    expect(probeToolGating('codex', ['shell'])).toEqual([expect.objectContaining({ group: 'shell', enforceable: false })]);
+
+    // Neither plan mode nor the project setting removes `shell` here — only the
+    // keep-list does, by leaving it out. The probe still reports it.
+    const rowWithholdsShell: AgentToolPolicy = {
+      keepToolGroups: ALL_TOOL_GROUPS.filter((g) => g !== 'shell'),
+      planMode: false,
+      subagentsExclusive: false,
+    };
+    expect(unenforceableToolGroups('codex', rowWithholdsShell)).toContain('shell');
+
+    // The same architecture with `shell` kept: nothing removed, nothing to refuse.
+    const keepAll: AgentToolPolicy = { keepToolGroups: [...ALL_TOOL_GROUPS], planMode: false, subagentsExclusive: false };
+    expect(unenforceableToolGroups('codex', keepAll)).toEqual([]);
+  });
+
+  it('lets every registry turn policy start on claude-code — every removed and implied group is enforceable there', () => {
+    for (const { label, policy } of everyTurnPolicy()) {
+      expect(unenforceableToolGroups('claude-code', policy), label).toEqual([]);
+    }
+  });
+
+  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-5] the tool-gating probe reports no delegation escape surface for any turn policy', () => {
+    for (const { label, policy } of everyTurnPolicy()) {
+      const removed: ToolGroup[] = toolGroupsRemovedBy(policy);
+      const reports = probeToolGating('claude-code', removed, { subagentsExclusive: policy.subagentsExclusive });
+      for (const report of reports.filter((r) => r.group === 'delegation')) {
+        expect(report.escapeSurfaces, label).toEqual([]);
+      }
+    }
+  });
+});
+
+/**
+ * The library's delivery of an unenforceable group — background for the probe
+ * above, which refuses the turn before the adapter is ever asked to run.
+ */
+describe('agent-adapters — unenforceable group delivery (library contract)', () => {
+  it('the first next() of the adapter stream yields { type: \'error\', phase: \'init\' } carrying AdapterToolPolicyError', async () => {
     const { it: stream } = iteratorOf(codexDenyShell(), 'codex');
     const first = await stream.next();
     expect(first.done).toBe(false);
@@ -110,21 +197,5 @@ describe('agent-adapters — unenforceable deny group (M05)', () => {
       return n;
     };
     await expect(drain()).resolves.toBe(1);
-  });
-
-  it('[ac:ac-grupa-deny-nieegzekwowalna-na-archite-3] on an unenforceable deny group the adapter stream is only `error` and `done` — no adapter_ready and no result', async () => {
-    const { it: stream } = iteratorOf(codexDenyShell(), 'codex');
-    const types: string[] = [];
-    for (;;) {
-      const step = await stream.next();
-      if (step.done) {
-        types.push('done');
-        break;
-      }
-      types.push((step.value as StreamEvent).type);
-    }
-    expect(types).toEqual(['error', 'done']);
-    expect(types).not.toContain('adapter_ready');
-    expect(types).not.toContain('result');
   });
 });

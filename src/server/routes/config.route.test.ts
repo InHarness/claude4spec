@@ -206,36 +206,28 @@ describe('GET/PATCH /config — agent.pathScopeStrength (0.1.103)', () => {
    * The badge's data source. It must never claim `hard`: the tools are removed
    * from the model's catalog, which is a model-behaviour gate, not a sandbox.
    */
-  it('reports soft tool-gating strength with a named escape surface', async () => {
+  it('reports enforceable, soft tool-gating strength for the default posture', async () => {
     const res = await request(app()).get('/config');
     expect(res.body.agent.toolGating.enforceable).toBe(true);
-    expect(res.body.agent.toolGating.strength).not.toBe('hard');
-    expect(res.body.agent.toolGating.escapeSurfaces.length).toBeGreaterThan(0);
+    expect(res.body.agent.toolGating.strength).toBe('soft');
   });
 
   /**
-   * 2.1.118 (M37): `Skill` is suppressed together with the `shell` group, and a
-   * subagent the SDK spawns natively does not inherit that deny. The probe
-   * reports that residual reach as the shell group's escape surface, and the
-   * config response carries it.
+   * 2.1.128 (M05 `25mntsy2`): the badge describes the project setting's three
+   * groups and nothing else — its escape surfaces are exactly what the library
+   * reports for `file-read`, `file-write` and `shell`. A turn's own probe (every
+   * removed group, with `subagentsExclusive`) is covered by the adapter-stream
+   * contract test.
    */
-  it('[ac:ac-pod-plan-mode-narzedzie-skill-jest-ni-5] the tool-gating probe reports Skill reachability in a native subagent as an escapeSurface', async () => {
+  it('reports the escape surfaces the library gives for the project setting\'s groups', async () => {
     const { probeToolGating } = await import('@inharness-ai/agent-adapters');
-    const { buildClaudeCodeToolPolicy } = await import('@inharness-ai/agent-adapters/claude-code');
-    // `shell` is the group whose deny takes `Skill` out of the catalog…
-    expect(buildClaudeCodeToolPolicy(['shell'])?.allow).not.toContain('Skill');
-    // …and its report names the native subagent as the bypass of that deny.
-    const [shell] = probeToolGating('claude-code', ['shell']);
-    expect(shell?.group).toBe('shell');
-    expect(shell?.strength).toBe('soft');
-    const subagentSurface = shell?.escapeSurfaces.find((s: string) => /subagent/i.test(s));
-    expect(subagentSurface).toBeDefined();
+    const expected = [
+      ...new Set(probeToolGating('claude-code', ['file-read', 'file-write', 'shell']).flatMap((r) => r.escapeSurfaces)),
+    ];
 
-    // The project posture (default: shell denied) surfaces it in GET /config.
     const res = await request(app()).get('/config');
     expect(res.status).toBe(200);
-    expect(res.body.agent.toolGating.strength).toBe('soft');
-    expect(res.body.agent.toolGating.escapeSurfaces).toContain(subagentSurface);
+    expect([...res.body.agent.toolGating.escapeSurfaces].sort()).toEqual([...expected].sort());
   });
 });
 
