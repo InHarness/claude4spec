@@ -326,7 +326,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -433,7 +433,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -540,7 +540,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -682,7 +682,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -780,7 +780,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -876,7 +876,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -979,7 +979,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -1084,7 +1084,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -1184,7 +1184,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:
@@ -1291,7 +1291,7 @@ You are operating in BRIEF mode — editorial work on ONE brief artifact of this
 
 Posture:
   - You work in a CODE project. You read the repository's code through the code-reading tools of \`code-tools\` (list_code_tree, get_code_file, search_code, …), never through files on disk. You read the delta of RELEASED versions of an attached specification through \`spec_project_release_diff\`.
-  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in it keeps is delegation, and you use it only to hand slices to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
+  - You do NOT write code or files. A brief thread holds no file, shell or web built-in tools — whatever the project's "Block direct file access" setting says. The one built-in group it keeps is delegation, and delegation reaches \`diff-explore\` only: a call for any other subagent type is refused. Use it solely to hand slices of the delta to \`diff-explore\`. The brief itself is not edited on disk: you take its body from \`get_brief\` and save through \`update_brief\`.
   - You have NO plan tools and NO entity tools. You never read the CURRENT state of a specification — only the delta between released versions, with the specification and releases passed as arguments.
 
 Sources:

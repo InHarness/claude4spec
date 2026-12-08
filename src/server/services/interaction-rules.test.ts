@@ -69,12 +69,16 @@ describe('INTERACTION_RULES', () => {
    * absence is of the file, shell and web groups; delegation is kept for diff-explore.
    * 2.1.121: the text is the template verbatim, which states the absence regardless
    * of the project's file-access setting instead of pointing at `<builtin>`.
+   * 2.1.128: delegation reaches `diff-explore` only — any other subagent type is refused.
    */
-  it('[section:m21bauth] brief: states that no file, shell or web built-ins are held, whatever the file-access setting, and delegation is kept', () => {
+  it('[section:m21bauth] brief: states that no file, shell or web built-ins are held, whatever the file-access setting, and delegation is kept for diff-explore only', () => {
     const rules = INTERACTION_RULES.brief;
     expect(rules).toContain('whatever the project\'s "Block direct file access" setting says');
     expect(rules).toContain('holds no file, shell or web built-in tools');
-    expect(rules).toContain('The one built-in it keeps is delegation');
+    expect(rules).toContain('The one built-in group it keeps is delegation');
+    expect(rules).toContain('delegation reaches `diff-explore` only: a call for any other subagent type is refused');
+    expect(rules).toContain('Use it solely to hand slices of the delta to `diff-explore`');
+    expect(rules).not.toContain('The one built-in it keeps is delegation');
     expect(rules).not.toContain('holds no built-in tools at all');
     expect(rules).toContain('You do NOT write code or files');
   });
