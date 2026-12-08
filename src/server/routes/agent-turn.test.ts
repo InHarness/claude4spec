@@ -162,6 +162,7 @@ import { CONTEXT_TYPE_REGISTRY } from '../services/chat-context.js';
 import { consultationContextType, validateContextTypeRegistry } from '../services/context-types/registry.js';
 import { ChatService } from '../services/chat.js';
 import { runMigrations } from '../db/migrate.js';
+import { TransagentDispatcher } from '../services/transagent-dispatcher.js';
 import {
   BACKGROUND_WAKEUP_GRACE_MS,
   buildClaudeCodeToolPolicy,
@@ -383,29 +384,138 @@ describe('runAgentTurn — ask context posture (0.1.79)', () => {
   });
 });
 
-describe('runAgentTurn — patch thread posture (0.2.30)', () => {
-  it('leaves a patch thread with plan_mode=false unrestricted, so a banka spawned from a plan-mode parent keeps Write/Edit/Bash', async () => {
-    // The other half of the no-inheritance rule (dispatcher side:
-    // transagent-dispatcher.test.ts). `patch` declares no `force-plan` posture,
-    // so the turn follows the thread flag — and a child created without
-    // `planMode` carries false, whatever the parent had.
-    hoisted.events = [
-      { type: 'text_delta', text: 'patched' },
-      { type: 'result', sessionId: 's1' },
-    ];
+/**
+ * 2.1.128 (M46 `tr4ndisp`, `20ik4oi7`; M05 `tpyeltwu`) — a banka founded by the
+ * REAL dispatcher, its turn run by the REAL `runAgentTurn`.
+ *
+ * The dispatcher only founds the row (`plan_mode` from the call, default `false`,
+ * never the parent's) and hands the thread to the shared turn; the group policy
+ * — `keepToolGroups` from the row, the `planMode` preset on its own — comes from
+ * the one builder every turn uses. So a banka's turn must hand the adapter
+ * exactly what a hand-founded thread with the same row and flag gets.
+ */
+describe('runTransagent banka — plan mode through the shared turn policy (2.1.128)', () => {
+  let db: Database.Database;
+  let chat: ChatService;
+  /** What the dispatcher handed the turn, in call order. */
+  let turnInputs: AgentTurnInput[];
+
+  const planModeOf = (threadId: string): number =>
+    (db.prepare(`SELECT plan_mode FROM chat_thread WHERE id = ?`).get(threadId) as { plan_mode: number }).plan_mode;
+
+  beforeEach(() => {
+    db = new Database(':memory:');
+    runMigrations(db);
+    chat = new ChatService(db);
+    turnInputs = [];
+    hoisted.events = [{ type: 'result', sessionId: 's1' }];
+    // Direct FS access allowed: the chat and patch rows then keep `file-write`
+    // and `shell`, so only the plan preset can take them away.
+    hoisted.agent = { disableDirectFilesystemAccess: false };
+  });
+
+  afterEach(() => db.close());
+
+  /** Spawns one banka through the dispatcher and runs its turn on the rig's adapter. */
+  const spawn = async (opts: {
+    parentPlanMode: boolean;
+    contextType: 'chat' | 'patch';
+    planMode?: boolean;
+  }) => {
+    const parent = chat.createThread('parent', { contextType: 'chat', planMode: opts.parentPlanMode });
+    const { deps: turnDeps } = makeDeps();
+    const dispatcher = new TransagentDispatcher(
+      { chatService: chat, briefService: {}, activeAdapters: new Map() } as unknown as AgentTurnDeps,
+      {
+        model: 'claude-opus-5' as never,
+        architectureConfig: {},
+        takeToolUseId: async () => 'tu_1',
+        runTurn: (input: AgentTurnInput) => {
+          turnInputs.push(input);
+          return runAgentTurn(turnDeps, input);
+        },
+      },
+    );
+    const { threadId } = await dispatcher.run({
+      parentThreadId: parent.id,
+      contextType: opts.contextType,
+      message: 'go',
+      ...(opts.planMode !== undefined ? { planMode: opts.planMode } : {}),
+      ...(opts.contextType === 'patch' ? { payload: { patchPath: 'patches/p.md' } } : {}),
+    });
+    const exec = hoisted.lastExecute as Record<string, unknown>;
+    return { parentId: parent.id, threadId, exec, prompt: String(exec.systemPrompt) };
+  };
+
+  /** The group policy a hand-founded top-level thread of the same row and flag gets. */
+  const policyOfHandFounded = async (contextType: 'chat' | 'patch', planMode: boolean) => {
     const { deps } = makeDeps();
     const input = makeInput();
-    (input.thread as unknown as { contextType: string; patchPath: string | null }).contextType =
-      'patch';
-    (input.thread as unknown as { contextType: string; patchPath: string | null }).patchPath =
-      'patches/p.md';
-
+    Object.assign(input.thread as object, {
+      contextType,
+      planMode,
+      ...(contextType === 'patch' ? { patchPath: 'patches/p.md' } : {}),
+    });
     await runAgentTurn(deps, input);
+    return policyOf(hoisted.lastExecute as Record<string, unknown>);
+  };
 
-    // planMode=false ⇒ the preset contributes no deny-groups. Since 0.2.53 the
-    // PROJECT CONSTANT still does, so the turn is not unrestricted — see the
-    // posture suite below for what it carries.
-    expect(hoisted.lastExecute?.planMode).toBe(false);
+  const policyOf = (exec: Record<string, unknown>) => ({
+    keepToolGroups: [...(exec.keepToolGroups as string[])].sort(),
+    planMode: exec.planMode,
+    subagentsExclusive: exec.subagentsExclusive,
+  });
+
+  it('[ac:ac-runtransagent-planmode-true-ustawia-c] runTransagent({ planMode: true }) founds the banka with chat_thread.plan_mode = 1, and the turn gets that thread', async () => {
+    const { threadId } = await spawn({ parentPlanMode: false, contextType: 'chat', planMode: true });
+
+    expect(planModeOf(threadId)).toBe(1);
+    expect(turnInputs).toHaveLength(1);
+    expect(turnInputs[0]!.thread.id).toBe(threadId);
+    expect(turnInputs[0]!.thread.planMode).toBe(true);
+  });
+
+  it('[ac:ac-tura-banki-zalozonej-przez-runtransag] the turn of a banka founded with planMode: true hands the adapter the planMode preset — the same policy as a hand-founded thread', async () => {
+    const { exec } = await spawn({ parentPlanMode: false, contextType: 'chat', planMode: true });
+
+    expect(exec.planMode).toBe(true);
+    expect(exec).not.toHaveProperty('disallowedToolGroups');
+    // The preset travels on its own: the keep-list is the row's, untouched by it…
+    expect(exec.keepToolGroups as string[]).toEqual(expect.arrayContaining(['file-write', 'shell']));
+    // …and still takes file-write and shell away in the turn.
+    expect(turnDeniedGroups(exec)).toEqual(expect.arrayContaining(['file-write', 'shell']));
+    // No branch of the dispatcher's own: the turn input carries no policy field,
+    // and the policy equals the one the shared builder gives a hand-founded thread.
+    for (const key of ['keepToolGroups', 'disallowedToolGroups', 'planMode', 'subagentsExclusive']) {
+      expect(turnInputs[0], key).not.toHaveProperty(key);
+    }
+    const banka = policyOf(exec);
+    expect(banka).toEqual(await policyOfHandFounded('chat', true));
+  });
+
+  it('[ac:ac-prompt-systemowy-tury-banki-zalozonej] the system prompt of the turn of a banka founded with planMode: true has the plan-mode section', async () => {
+    const on = await spawn({ parentPlanMode: false, contextType: 'chat', planMode: true });
+    expect(on.prompt).toContain('<claude4spec_plan_mode>');
+
+    // The section follows the banka's own flag, not the parent's.
+    const off = await spawn({ parentPlanMode: true, contextType: 'chat' });
+    expect(off.prompt).not.toContain('<claude4spec_plan_mode>');
+  });
+
+  it('[ac:ac-banka-context-type-patch-spawnowana-z] the turn of a patch banka founded without planMode by a plan-mode parent runs without the planMode preset and keeps file-write and shell', async () => {
+    const { parentId, threadId, exec, prompt } = await spawn({ parentPlanMode: true, contextType: 'patch' });
+
+    expect(planModeOf(parentId)).toBe(1);
+    expect(planModeOf(threadId)).toBe(0);
+    expect(exec.planMode).toBe(false);
+    expect(exec).not.toHaveProperty('disallowedToolGroups');
+    // The patch row keeps file-write and shell (it edits the spec), and with no
+    // preset nothing takes them away.
+    expect(exec.keepToolGroups as string[]).toEqual(expect.arrayContaining(['file-write', 'shell']));
+    expect(turnDeniedGroups(exec)).not.toContain('file-write');
+    expect(turnDeniedGroups(exec)).not.toContain('shell');
+    expect(prompt).not.toContain('<claude4spec_plan_mode>');
+    expect(policyOf(exec)).toEqual(await policyOfHandFounded('patch', false));
   });
 });
 

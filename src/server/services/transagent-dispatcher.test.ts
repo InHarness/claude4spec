@@ -19,17 +19,21 @@ import { reasoningToArchitectureConfig } from '../routes/reasoning.js';
  * 0.2.30 M05: `runTransagent`'s `planMode` — the generic step of the dispatcher.
  *
  * Everything here reads the `chat_thread` row the dispatcher created, on a real
- * migrated schema: `plan_mode` is what the turn later reads (agent-turn resolves
- * `thread.planMode` → `disallowedToolGroups: ['file-write','shell']` + the
- * PLAN MODE ACTIVE prompt section), so the column IS
- * the posture. The child turn itself is a stub — it records the thread it was
- * handed so the same assertion can be made on what the turn would receive.
+ * migrated schema: `plan_mode` is what the turn later reads (2.1.128: the shared
+ * turn policy hands the adapter the `planMode` preset beside the row's
+ * `keepToolGroups`, and the prompt gets `<claude4spec_plan_mode>`), so the column
+ * IS the posture. The child turn itself is a stub — it records the input it was
+ * handed so the same assertion can be made on what the turn would receive. What
+ * the REAL turn of a banka hands the adapter is pinned in agent-turn.test.ts
+ * (`runTransagent banka — plan mode through the shared turn policy`).
  */
 describe('TransagentDispatcher — planMode (0.2.30)', () => {
   let db: Database.Database;
   let chat: ChatService;
   /** Threads passed to the (stubbed) child turn, in call order. */
   let turnThreads: AgentTurnInput['thread'][];
+  /** Whole inputs passed to the (stubbed) child turn, in call order. */
+  let turnInputs: AgentTurnInput[];
 
   const planModeOf = (threadId: string): number =>
     (db.prepare(`SELECT plan_mode FROM chat_thread WHERE id = ?`).get(threadId) as {
@@ -76,9 +80,22 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
       takeToolUseId: async () => 'tu_1',
       runTurn: async (input: AgentTurnInput) => {
         turnThreads.push(input.thread);
+        turnInputs.push(input);
         return { answer: 'done' } as never;
       },
     });
+  };
+
+  /**
+   * 2.1.128 (M46 `tr4ndisp`): the dispatcher has no policy branch of its own —
+   * the turn input it hands over carries no group policy, so the shared builder
+   * in `runAgentTurn` is the only place the banka's policy is composed.
+   */
+  const expectNoOwnPolicy = (input: AgentTurnInput | undefined) => {
+    expect(input).toBeDefined();
+    for (const key of ['keepToolGroups', 'disallowedToolGroups', 'planMode', 'subagentsExclusive']) {
+      expect(input, key).not.toHaveProperty(key);
+    }
   };
 
   const run = (input: Partial<TransagentRunInput> & { parentThreadId: string }) =>
@@ -93,6 +110,7 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
     runMigrations(db);
     chat = new ChatService(db);
     turnThreads = [];
+    turnInputs = [];
   });
 
   afterEach(() => db.close());
@@ -129,16 +147,18 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
     expect(shape.planMode!.description).toContain('`planMode: true` is refused with `PLAN_MODE_UNAVAILABLE`');
   });
 
-  it('[ac:ac-runtransagent-planmode-true-ustawia-c] sets plan_mode on the child it creates, so the banka turn runs read-only', async () => {
+  it('[ac:ac-runtransagent-planmode-true-ustawia-c] sets plan_mode on the child it creates, and hands the turn that thread with no policy of its own', async () => {
     const parentThreadId = seedParent(false);
 
     const { threadId } = await run({ parentThreadId, planMode: true });
 
-    // The column IS the posture: agent-turn reads `thread.planMode` and hands
-    // the adapter the 'file-write' + 'shell' deny-groups, and
-    // chat-context appends the PLAN MODE ACTIVE section off the same flag.
+    // The column IS the posture: the shared turn policy reads `thread.planMode`
+    // and hands the adapter the `planMode` preset (never folded into
+    // `keepToolGroups`), and the prompt gets `<claude4spec_plan_mode>` off the
+    // same flag.
     expect(planModeOf(threadId)).toBe(1);
     expect(turnThreads[0]?.planMode).toBe(true);
+    expectNoOwnPolicy(turnInputs[0]);
   });
 
   it('[ac:ac-pominiety-planmode-w-wywolaniu-runtra] does NOT inherit the parent posture — an omitted planMode is false even under a plan-mode parent', async () => {
@@ -269,11 +289,11 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
     }
   });
 
-  it("[ac:ac-banka-context-type-patch-spawnowana-z] keeps a patch banka spawned from a plan-mode parent unrestricted, so it can still edit the spec", async () => {
-    // Inheritance here would be a concrete regression: the patch thread would
-    // get the plan-mode deny-groups and lose Write/Edit/Bash — the only thing it exists
-    // to do. (That a plan_mode=0 thread runs with the full builtin set is
-    // covered at the turn level in agent-turn.test.ts.)
+  it("[ac:ac-banka-context-type-patch-spawnowana-z] founds a patch banka spawned without planMode from a plan-mode parent with plan_mode = 0, so its turn gets no planMode preset", async () => {
+    // Inheritance here would be a concrete regression: the patch turn would get
+    // the `planMode` preset, which takes `file-write` and `shell` — the groups the
+    // patch row keeps because the thread edits the spec. (That the turn of such
+    // a banka keeps them is pinned at the turn level in agent-turn.test.ts.)
     const parentThreadId = seedParent(true);
 
     const { threadId } = await run({
@@ -284,6 +304,7 @@ describe('TransagentDispatcher — planMode (0.2.30)', () => {
 
     expect(planModeOf(threadId)).toBe(0);
     expect(turnThreads[0]?.planMode).toBe(false);
+    expectNoOwnPolicy(turnInputs[0]);
   });
 });
 
