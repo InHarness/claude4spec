@@ -292,7 +292,7 @@ describe('#git settings card — push on release, no B1 regression banner', () =
     expect(push.checked).toBe(true);
   });
 
-  it('[section:4cp5vqa6] the Git integration element writes git.syncPushOnRelease (no git.enabled, no syncPushOnPush) and its effect message is "Applies from the next release or pull."', () => {
+  it('[section:4cp5vqa6] the Git integration element writes git.syncPushOnRelease (no git.enabled, no syncPushOnPush) and its effect message is "Applies from the next release."', () => {
     const decl = GIT_SETTINGS.elements!.find((e) => e.id === 'git-integration')!;
     const keys = decl.keys!.map((k) => k.join('.'));
     expect(keys).toEqual([
@@ -303,6 +303,6 @@ describe('#git settings card — push on release, no B1 regression banner', () =
       'git.commitTarget.base',
       'git.switchAfterRelease',
     ]);
-    expect(decl.effectMessage).toBe('Applies from the next release or pull.');
+    expect(decl.effectMessage).toBe('Applies from the next release.');
   });
 });

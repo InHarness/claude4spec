@@ -6,10 +6,10 @@
  * unreleased changes" banner on the newest release, no "Pushes" section, and the
  * screen asks nothing of `/api/release-pushes` or `/api/remote-project`. What the
  * view still states stays: the header (name, author and date, description,
- * capture counter), the built-in actions "Pull in unreleased changes" and
- * "Restore entire spec" and the compare selector. 2.1.121 (M21 `m21ui001`): the
- * action "Generate brief from this release" is gone — the brief window opens
- * from the briefs list.
+ * capture counter), the built-in action "Restore entire spec" and the compare
+ * selector. 2.1.121 (M21 `m21ui001`): the action "Generate brief from this
+ * release" is gone — the brief window opens from the briefs list. 2.1.125: the
+ * action "Pull in unreleased changes" is gone — work enters the next release.
  *
  * The data hooks are stubbed — the unreleased counter answers 5, so a banner
  * that read it would show — and `fetch` records every request; the page is real.
@@ -121,7 +121,7 @@ describe('release detail — no release push (M17 release-detail, 2.1.55)', () =
     expect(host.textContent).not.toContain('Generate brief from this release');
 
     // The action area holds the built-in actions and nothing of the push.
-    expect(await openActions()).toEqual(['Pull in unreleased changes', 'Restore entire spec']);
+    expect(await openActions()).toEqual(['Restore entire spec']);
     expect(host.textContent).not.toContain('Push to remote');
 
     // Nothing else of M25: no badge, no banner (the counter is 5), no push log.
@@ -132,16 +132,12 @@ describe('release detail — no release push (M17 release-detail, 2.1.55)', () =
     expect(requests.filter((u) => /release-pushes|remote-project/.test(u))).toEqual([]);
   });
 
-  it('[entity:release-detail] an older (frozen) release: the same — "Pull in unreleased changes" is inactive with the frozen tooltip, and nothing of the push', async () => {
+  it('[entity:release-detail] an older (frozen) release: the same — only "Restore entire spec", no pull, and nothing of the push', async () => {
     await mount(OLDER, [NEWEST, OLDER]);
 
     expect(host.querySelector('h2')?.textContent).toBe('v2.1.54');
-    expect(await openActions()).toEqual(['Pull in unreleased changes', 'Restore entire spec']);
-    const pull = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(
-      (b) => b.textContent?.trim() === 'Pull in unreleased changes',
-    )!;
-    expect(pull.disabled).toBe(true);
-    expect(pull.getAttribute('title')).toBe('Frozen — pull only allowed on latest release');
+    expect(await openActions()).toEqual(['Restore entire spec']);
+    expect(host.textContent).not.toMatch(/Pull in unreleased changes|pull only allowed/);
 
     expect(host.textContent).not.toMatch(/Push to remote|Pushed|\bPushes\b|You have \d+ unreleased/);
     expect(requests.filter((u) => /release-pushes|remote-project/.test(u))).toEqual([]);

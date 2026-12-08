@@ -24,11 +24,10 @@ const K = {
  * 0.2.113 — the git-sync module's card. 2.1.111 (M28 fxcropku): one element,
  * two states read from `GET /api/git/status` alone — no repository detected,
  * and a detected repository with its settings. There is no master switch, no
- * „Git off” state and no B1 regression banner: commit on release and on a pull
- * of unreleased changes happens whenever a repository is detected, and the push
- * on release is the card's only sync toggle. Everything saves through
- * the card's [Save]; a change acts on the next release, pull or shadow
- * acceptance (2.1.55, M28 4cp5vqa6: the push is a step of creating a release,
+ * „Git off” state and no B1 regression banner: commit on release happens
+ * whenever a repository is detected, and the push on release is the card's
+ * only sync toggle. Everything saves through the card's [Save]; a change acts
+ * on the next release or shadow acceptance (2.1.55, M28 4cp5vqa6: the push is a step of creating a release,
  * not an action of its own; 2.1.91, M28 fxcropku: accepting a shadow creates a
  * release, so it pushes too, its result in the answer's `gitPush`). The card
  * itself runs no git operation, so its copy is unchanged.

@@ -11,7 +11,6 @@ import type {
   ShadowRejectRequest,
   ShadowRejectResponse,
   SpecSnapshot,
-  UpdateReleaseResponse,
 } from '../../shared/entities.js';
 import type { UnreleasedDeltaTotal } from '../../shared/unreleased-counter.js';
 import { handle, apiFetch } from './api-core.js';
@@ -62,12 +61,13 @@ export const releasesApi = {
       }),
     );
   },
-  /** 2.1.11: every release route is addressed by NAME, percent-encoded in one segment. */
-  async update(
-    name: string,
-    input: { name?: string; description?: string; assignUnreleased?: boolean },
-  ): Promise<UpdateReleaseResponse> {
-    return handle<UpdateReleaseResponse>(
+  /**
+   * 2.1.11: every release route is addressed by NAME, percent-encoded in one segment.
+   * 2.1.125: an update edits only the name and the description and answers with
+   * the release itself — no git sync, no pull.
+   */
+  async update(name: string, input: { name?: string; description?: string }): Promise<ReleaseDetail> {
+    return handle<ReleaseDetail>(
       await apiFetch(`/api/releases/${encodeURIComponent(name)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

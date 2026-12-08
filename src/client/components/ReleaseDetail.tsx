@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, GitCommit, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
+import { ArrowLeft, GitCommit, MoreHorizontal, RotateCcw } from 'lucide-react';
 import {
   useRelease,
   useReleaseList,
@@ -145,15 +145,6 @@ export function ReleaseDetail({ name }: Props) {
     }
   }
 
-  async function pullUnreleased() {
-    if (!release || !isLatest) return;
-    try {
-      await updateRelease.mutateAsync({ releaseName: release.name, assignUnreleased: true });
-    } catch (err) {
-      alert((err as Error).message);
-    }
-  }
-
   // Default compare target: previous release on the axis (older), or `__INITIAL__`
   // for the first release. The list is newest-first, so the predecessor is the
   // NEXT element — list order already carries the `created_at, id` tie-break.
@@ -290,6 +281,10 @@ export function ReleaseDetail({ name }: Props) {
             · {release.countBreakdown.pages} pages · {release.countBreakdown.total} total captures
           </div>
         </div>
+        {/* 2.1.125 (ui-view `release-detail`): the only built-in menu action is
+            "Restore entire spec" — without it (a project with neither pages nor
+            entities) there is no "Release actions" trigger at all. */}
+        {canRestore && (
         <div className="relative" ref={menuRef}>
           <button
             onClick={() => setMenuOpen((v) => !v)}
@@ -318,33 +313,6 @@ export function ReleaseDetail({ name }: Props) {
             >
               <button
                 onClick={() => {
-                  pullUnreleased();
-                  setMenuOpen(false);
-                }}
-                disabled={!isLatest || updateRelease.isPending}
-                title={
-                  isLatest
-                    ? 'Pull all unreleased entity/page versions into this release'
-                    : 'Frozen — pull only allowed on latest release'
-                }
-                className="flex items-center gap-2 w-full text-left px-3 py-1.5 text-[12.5px]"
-                style={{
-                  color: 'var(--c-muted)',
-                  opacity: isLatest ? 1 : 0.5,
-                  cursor: isLatest ? 'pointer' : 'not-allowed',
-                }}
-                onMouseEnter={(e) => {
-                  if (isLatest && !updateRelease.isPending)
-                    e.currentTarget.style.background = 'var(--c-panel)';
-                }}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
-                <Plus size={13} />
-                Pull in unreleased changes
-              </button>
-              {canRestore && (
-              <button
-                onClick={() => {
                   setMenuOpen(false);
                   void restoreWholeSpec();
                 }}
@@ -356,10 +324,10 @@ export function ReleaseDetail({ name }: Props) {
                 <RotateCcw size={13} />
                 Restore entire spec
               </button>
-              )}
             </div>
           )}
         </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-auto nice-scroll">

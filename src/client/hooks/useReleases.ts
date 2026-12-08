@@ -345,16 +345,10 @@ export function useCreateRelease() {
 export function useUpdateRelease() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (params: {
-      releaseName: string;
-      name?: string;
-      description?: string;
-      assignUnreleased?: boolean;
-    }) =>
+    mutationFn: (params: { releaseName: string; name?: string; description?: string }) =>
       releasesApi.update(params.releaseName, {
         name: params.name,
         description: params.description,
-        assignUnreleased: params.assignUnreleased,
       }),
     onMutate: beginOwnReleaseWrite,
     onError: (_err, _params, own) => {

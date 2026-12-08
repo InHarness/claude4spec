@@ -144,8 +144,8 @@ export function showGitErrorModal(recovery: GitErrorRecovery): void {
 
 /**
  * 2.1.14 (M28 rhj0h9rl / fxcropku, M17 hybasevj / mbjdcls0): the one reaction
- * of the release pages to the `gitSync` field of `createRelease` and
- * `updateRelease({ assignUnreleased })`, and (2.1.55) to the `gitPush` field
+ * of the release pages to the `gitSync` field of `createRelease` (2.1.125:
+ * `updateRelease` carries no git result — there is no pull), and (2.1.55) to the `gitPush` field
  * of `createRelease` — the push that follows the release commit — and
  * (2.1.91, M28 rhj0h9rl, M56 mom65nly) to both fields of a shadow acceptance
  * (`POST /api/shadow-accept`) on the Shadows tab of the releases screen.

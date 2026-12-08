@@ -2,9 +2,10 @@
 /**
  * 2.1.121 (M17 ui-view `release-detail`, `tutwwt5x`) — releases work in every
  * project type. The card of a release in a Codebase project (no `pages`, no
- * `entities`) keeps its header, the compare selector and "Pull in unreleased
- * changes"; "Restore entire spec" exists only in a project that has pages or
- * entities — the files of the Files section are never restored.
+ * `entities`) keeps its header and the compare selector; "Restore entire spec"
+ * exists only in a project that has pages or entities — the files of the Files
+ * section are never restored. 2.1.125: "Pull in unreleased changes" is gone, so
+ * without "Restore entire spec" there is no "Release actions" trigger at all.
  *
  * The data hooks and the config are stubbed; the page is real.
  */
@@ -102,23 +103,25 @@ afterEach(() => {
 });
 
 describe('release detail in every project type (M17 release-detail, 2.1.121)', () => {
-  it('[entity:release-detail] in a Codebase project (no pages, no entities) the card renders and offers no "Restore entire spec"', async () => {
+  it('[entity:release-detail] in a Codebase project (no pages, no entities) the card renders with no "Release actions" trigger and no "Restore entire spec"', async () => {
     state.caps = { pages: false, entities: false };
     await mount();
     expect((host.querySelector('input') as HTMLInputElement | null)?.value).toBe('1.0.0');
     expect(host.textContent).toContain('Compare to:');
-    expect(await openActions()).toEqual(['Pull in unreleased changes']);
+    expect(host.querySelector('button[title="Release actions"]')).toBeNull();
+    expect(host.textContent).not.toContain('Restore entire spec');
+    expect(host.textContent).not.toContain('Pull in unreleased changes');
   });
 
   it('[entity:release-detail] a project with pages or with entities keeps "Restore entire spec"', async () => {
     state.caps = { pages: true, entities: false };
     await mount();
-    expect(await openActions()).toEqual(['Pull in unreleased changes', 'Restore entire spec']);
+    expect(await openActions()).toEqual(['Restore entire spec']);
 
     act(() => root.unmount());
     root = createRoot(host);
     state.caps = { pages: false, entities: true };
     await mount();
-    expect(await openActions()).toEqual(['Pull in unreleased changes', 'Restore entire spec']);
+    expect(await openActions()).toEqual(['Restore entire spec']);
   });
 });

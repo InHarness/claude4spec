@@ -146,7 +146,7 @@ afterEach(() => {
 
 describe('git-sync-recover window (M28 u5vl07ch)', () => {
   it('[ac:ac-gdy-gitsync-status-error-operacje] a gitPush error opens the git-sync-recover window (not a toast) with success framing, the operation context, stderr in an expandable block, and Fix it with Agent + Dismiss', async () => {
-    // The opener (M17: createRelease, the pull) calls showGitErrorModal: a
+    // The opener (M17: createRelease) calls showGitErrorModal: a
     // modal request of kind git-sync-recover carrying the recovery — no toast.
     const opened: Array<ModalRequest<'git-sync-recover'>> = [];
     const onModal = (e: Event) => opened.push((e as CustomEvent).detail);
@@ -341,7 +341,7 @@ describe('git-sync-recover window (M28 u5vl07ch)', () => {
   });
 
   describe('the closed set of recovery.operation values (2.1.49, M28 u5vl07ch)', () => {
-    it('[section:u5vl07ch] recovery.operation is exactly commit-on-release or push — neither sync nor pull is one of them', () => {
+    it('[section:u5vl07ch] recovery.operation is exactly commit-on-release or push — sync is not one of them, and there is no pull operation', () => {
       expectTypeOf<GitErrorRecovery['operation']>().toEqualTypeOf<'commit-on-release' | 'push'>();
       // @ts-expect-error — `sync` results are toasts, never a recovery operation.
       const sync: GitErrorRecovery['operation'] = 'sync';
