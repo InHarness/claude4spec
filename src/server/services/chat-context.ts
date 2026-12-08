@@ -347,6 +347,11 @@ export function builtinSubagentForRow(
  * row's `Subagent` column names ({@link builtinSubagentForRow}), plus the
  * `contributes.subagents` fan-out of the effective plugin pool filtered by each
  * contribution's `contextTypes[]` (omitted = `['chat']`) against the row's value.
+ * A row with `Subagent: —` gets neither half (M45 `uomqh1pu`): a contribution whose
+ * `contextTypes` names such a value is skipped there with a warning, because the
+ * `delegation` group and `subagentsExclusive` come from the row alone and a plugin
+ * contribution must not change any turn's group policy. The plugin loader keeps
+ * `contextTypes` unnarrowed; this resolver is where the row decides.
  *
  * Read by PULL, and that is what makes the capability teardown-free: this function consults
  * the plugin host when a turn is built and keeps no copy, and `subagents` is a per-turn
@@ -381,6 +386,7 @@ export function subagentsForRow(
     // project without `briefs` builds no `diff-explore`); every built-in name is
     // also reserved by `RESERVED_SUBAGENT_NAMES` in the resolver.
     taken: new Set(builtin ? [builtin.name] : row.subagent ? [row.subagent] : []),
+    rowWithoutSubagent: row.subagent === null,
     ...(mountedMcpServers
       ? { surface: { mcpServers: mountedMcpServers, builtins: new Set(CLAUDE_CODE_ALL_BUILTINS) } }
       : {}),

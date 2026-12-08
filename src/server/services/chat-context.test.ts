@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   buildSystemPrompt,
   compositionCarries,
@@ -15,7 +15,7 @@ import {
 } from './chat-context.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import { validateSubagents } from '@inharness-ai/agent-adapters';
-import { DEFAULT_SUBAGENT_TURNS, RESERVED_SUBAGENT_NAMES } from './plugin-subagents.js';
+import { DEFAULT_SUBAGENT_TURNS, RESERVED_SUBAGENT_NAMES, __resetSubagentWarnings } from './plugin-subagents.js';
 import type { PluginSubagentContribution } from '../../shared/plugin-host/manifest.js';
 import { acFixtureSystemPrompt as acSystemPrompt } from '../../../tests/helpers/ac-fixture.js';
 import type { Root } from '../../shared/types.js';
@@ -941,7 +941,36 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
       const row = { ...CONTEXT_TYPE_REGISTRY.chat, subagent };
       expect(subagentsForRow(row, entityHost, true), String(subagent)).toEqual([]);
     }
-    // The plugin half decides for itself, by its `contextTypes` field.
+  });
+
+  it('[ac:ac-wklad-subagentowy-pluginu-ktorego-con] a plugin contribution naming a value with `Subagent: —` does not reach that value\'s turn', () => {
+    const scoped: PluginSubagentContribution = {
+      name: 'scoped-explore',
+      description: 'Scoped.',
+      promptBody: 'Body.',
+      contextTypes: ['patch', 'chat'],
+      tools: ['mcp__reference-tools__get_page'],
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    __resetSubagentWarnings();
+    try {
+      // The value without a subagent gets neither half.
+      const without = { ...CONTEXT_TYPE_REGISTRY.patch, subagent: null };
+      expect(subagentsForRow(without, hostWith([scoped]), true)).toEqual([]);
+      // Every registry row with `Subagent: —` behaves alike, whatever its value.
+      for (const row of CONTEXT_TYPE_ROWS.filter((r) => r.subagent === null)) {
+        const named = { ...scoped, contextTypes: [row.value] } as PluginSubagentContribution;
+        expect(subagentsForRow(row, hostWith([named]), true).map((s) => s.name), row.value).not.toContain('scoped-explore');
+      }
+      // In the other values it names, the contribution enters normally.
+      expect(subagentsForRow(CONTEXT_TYPE_REGISTRY.chat, hostWith([scoped]), true).map((s) => s.name)).toContain('scoped-explore');
+    } finally {
+      warn.mockRestore();
+      __resetSubagentWarnings();
+    }
+  });
+
+  it('[ac:ac-pominiecie-wkladu-subagentowego-plugi] skipping a plugin contribution in a value with `Subagent: —` warns, naming the contribution', () => {
     const scoped: PluginSubagentContribution = {
       name: 'scoped-explore',
       description: 'Scoped.',
@@ -949,8 +978,22 @@ describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
       contextTypes: ['patch'],
       tools: ['mcp__reference-tools__get_page'],
     };
-    const row = { ...CONTEXT_TYPE_REGISTRY.patch, subagent: null };
-    expect(subagentsForRow(row, hostWith([scoped]), true).map((s) => s.name)).toEqual(['scoped-explore']);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    __resetSubagentWarnings();
+    try {
+      const without = { ...CONTEXT_TYPE_REGISTRY.patch, subagent: null };
+      subagentsForRow(without, hostWith([scoped]), true);
+      const messages = warn.mock.calls.map((args) => String(args[0]));
+      expect(messages.some((m) => m.includes('"scoped-explore"') && m.includes('"patch"'))).toBe(true);
+      // The value WITH a subagent takes it silently.
+      warn.mockClear();
+      __resetSubagentWarnings();
+      expect(subagentsForRow(CONTEXT_TYPE_REGISTRY.patch, hostWith([scoped]), true).map((s) => s.name)).toContain('scoped-explore');
+      expect(warn.mock.calls.map((args) => String(args[0])).filter((m) => m.includes('scoped-explore'))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+      __resetSubagentWarnings();
+    }
   });
 
   it('[ac:ac-wklad-pluginowy-bez-pola-contexttypes] a plugin subagent contribution without contextTypes is available in chat threads only', () => {

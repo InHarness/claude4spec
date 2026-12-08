@@ -215,6 +215,45 @@ describe('resolvePluginSubagents — context-type selector', () => {
   });
 });
 
+describe('resolvePluginSubagents — a row without a subagent (2.1.128)', () => {
+  it('[ac:ac-wklad-subagentowy-pluginu-ktorego-con] skips a contribution whose contextTypes names the value', () => {
+    const c = [contrib({ contextTypes: ['patch', 'chat'] })];
+    expect(resolve(c, { contextType: 'patch', rowWithoutSubagent: true }).out).toEqual([]);
+    // The same contribution enters normally where the row has one.
+    expect(resolve(c, { contextType: 'chat' }).out.map((d) => d.name)).toEqual(['domain-explore']);
+    expect(resolve(c, { contextType: 'patch', rowWithoutSubagent: false }).out).toHaveLength(1);
+  });
+
+  it('[ac:ac-pominiecie-wkladu-subagentowego-plugi] warns, naming the skipped contribution and the value', () => {
+    const { messages } = resolve([contrib({ contextTypes: ['patch'] })], { contextType: 'patch', rowWithoutSubagent: true });
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain('"domain-explore"');
+    expect(messages[0]).toContain('"patch"');
+  });
+
+  it('stays silent for a contribution that does not name the value at all', () => {
+    expect(resolve([contrib()], { contextType: 'patch', rowWithoutSubagent: true }).messages).toEqual([]);
+  });
+
+  it('says it once per process through the default warn channel', () => {
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const args = {
+        contextType: 'patch' as const,
+        contributions: [contrib({ contextTypes: ['patch'] })],
+        hasSkillSlug: () => true,
+        taken: new Set<string>(),
+        rowWithoutSubagent: true,
+      };
+      resolvePluginSubagents(args);
+      resolvePluginSubagents(args);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('resolvePluginSubagents — names', () => {
   it('reserves the host built-in names against any contribution', () => {
     for (const name of RESERVED_SUBAGENT_NAMES) {

@@ -335,6 +335,12 @@ export interface ResolveSubagentsOptions {
   taken: ReadonlySet<string>;
   /** 0.2.87: the run's reachable surface; omitted = no intersection (legacy callers/tests). */
   surface?: SubagentRunSurface;
+  /**
+   * 2.1.128 (M45 `uomqh1pu`): the turn's registry row has `Subagent: —`. Such a value gets
+   * no plugin contribution either — one whose `contextTypes` names it is skipped there with a
+   * warning, and enters normally in the other values it names. Omitted = the row has one.
+   */
+  rowWithoutSubagent?: boolean;
   warn?: SubagentWarn;
 }
 
@@ -348,7 +354,7 @@ export interface ResolveSubagentsOptions {
  * here, ahead of dispatch, and NO PATH IN THIS FUNCTION THROWS.
  */
 export function resolvePluginSubagents(opts: ResolveSubagentsOptions): SubagentDefinition[] {
-  const { contextType, contributions, hasSkillSlug, taken, surface, warn = defaultWarn } = opts;
+  const { contextType, contributions, hasSkillSlug, taken, surface, rowWithoutSubagent = false, warn = defaultWarn } = opts;
   const out: SubagentDefinition[] = [];
   const seen = new Set<string>();
 
@@ -374,6 +380,14 @@ export function resolvePluginSubagents(opts: ResolveSubagentsOptions): SubagentD
     }
     const contextTypes = c.contextTypes ?? ['chat'];
     if (!(contextTypes as readonly string[]).includes(contextType)) continue;
+    // The row, not the contribution, decides whether a value takes subagents at all: the
+    // `delegation` group and `subagentsExclusive` are computed from the row alone, so a
+    // contribution landing in a value without one would have nothing to be spawned through.
+    // Named by value, so the warn-once memo still says it once per value it skips.
+    if (rowWithoutSubagent) {
+      warn(`[subagents] subagent "${name}" lists context type "${contextType}", whose registry row carries no subagent (Subagent: —); skipping this contribution in "${contextType}" threads`);
+      continue;
+    }
 
     if (RESERVED_SUBAGENT_NAMES.has(name) || taken.has(name)) {
       warn(`[subagents] plugin subagent "${name}" collides with a built-in name; the host's own definition wins and this contribution is skipped`);
