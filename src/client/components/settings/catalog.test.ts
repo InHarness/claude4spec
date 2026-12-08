@@ -225,6 +225,49 @@ describe('/settings card catalog (0.2.113 §1.6)', () => {
   });
 
   /**
+   * 2.1.128 (M05 `5xehv8t2`): with Block direct file access checked, the badge
+   * says the soft strength the pre-dispatch probe found, and next to it — not in
+   * a tooltip — stands what the setting does not cover: MCP server tools. The
+   * native-subagent sentence and the runtime's escape-surface suffix are gone.
+   */
+  const MCP_SCOPE_TEXT = 'MCP server tools are outside this setting — it removes built-in tools only.';
+  const withGating = (toolGating?: { enforceable: boolean; escapeSurfaces: string[] }) =>
+    ({ ...configWithRoots, agent: toolGating ? { toolGating } : {} }) as unknown as ConfigResponse;
+
+  it('[ac:ac-badge-sily-przy-checkboxie-agent-disa] checked, with the probe confirming the removal, the badge says Tools removed from the catalog (strength: soft)', () => {
+    const cfg = withGating({ enforceable: true, escapeSurfaces: [] });
+    const html = renderElement('agent', 'file-access-enforcement', { config: cfg, draft: draftOver(cfg, true) });
+    expect(html).toContain('Tools removed from the catalog (strength: soft)');
+    expect(html).not.toContain('Enforced softly');
+  });
+
+  it('[ac:ac-przy-zaznaczonym-agent-disabledirectf] checked, with the probe degrading, the badge says Enforced softly — model hint only', () => {
+    const cfg = withGating({ enforceable: false, escapeSurfaces: ['Agent'] });
+    const html = renderElement('agent', 'file-access-enforcement', { config: cfg, draft: draftOver(cfg, true) });
+    expect(html).toContain('Enforced softly — model hint only');
+    expect(html).not.toContain('Tools removed from the catalog');
+  });
+
+  it('[ac:ac-przy-zaznaczonym-agent-disabledirectf-2] checked, the element names MCP server tools as outside the setting, next to the badge and outside any tooltip', () => {
+    for (const toolGating of [
+      { enforceable: true, escapeSurfaces: [] },
+      { enforceable: false, escapeSurfaces: ['Agent', 'Task'] },
+    ]) {
+      const cfg = withGating(toolGating);
+      const html = renderElement('agent', 'file-access-enforcement', { config: cfg, draft: draftOver(cfg, true) });
+      expect(html).toContain(`>${MCP_SCOPE_TEXT}</span>`);
+      expect(html).not.toContain('title=');
+      expect(html).not.toMatch(/native subagent|Agent \/ Task|runtime also reports/);
+    }
+    const unchecked = withGating({ enforceable: true, escapeSurfaces: [] });
+    const uncheckedHtml = renderElement('agent', 'file-access-enforcement', {
+      config: unchecked,
+      draft: draftOver(unchecked, false),
+    });
+    expect(uncheckedHtml).not.toContain(MCP_SCOPE_TEXT);
+  });
+
+  /**
    * 2.1.14 (M05 L17 `m26agsec` / `8lk6hpxp`): "Always excluded" is visible at
    * every value of the flag — the deny-set applies always — while only the
    * editable path fields hide when the box is checked.

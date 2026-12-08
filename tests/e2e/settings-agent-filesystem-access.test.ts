@@ -18,8 +18,9 @@ import { chromium, type Browser, type Page } from 'playwright';
  *  - checking it HIDES the path-scope fields rather than clearing them. That is
  *    a claim about two things at once — the DOM and the config — and the whole
  *    point is that the second one does not change when the first does.
- *  - the strength badge never says "hard" and always names the escape surface.
- *    That is a sentence a user reads; nothing below the UI can assert it.
+ *  - the strength badge never says "hard" and, while checked, names what the
+ *    setting does not cover (MCP server tools). That is a sentence a user
+ *    reads; nothing below the UI can assert it.
  *  - the chat UI has NO control for this flag. An absence is only checkable
  *    where the chrome actually renders.
  */
@@ -109,21 +110,34 @@ describe.skipIf(!BASE)('settings — Agent: block direct file access (0.2.53)', 
   });
 
   /**
-   * The badge is the one place the UI states how much the posture is worth.
-   * Two things it must never do: claim hardness it does not have, and leave the
-   * documented way around it unmentioned.
+   * The badge is the one place the UI states how much the posture is worth, and
+   * it must never claim hardness it does not have. Which of the two soft strings
+   * shows depends on the pre-dispatch probe of the live host, so the badge is
+   * matched against both and then held to exactly one of them.
    */
-  it('[ac:ac-badge-sily-przy-checkboxie-agent-disa] shows a soft-strength badge naming the native subagent as the escape', async () => {
-    const badge = section().getByText(/strength: soft|Enforced softly/i).first();
-    await expect.poll(() => badge.count()).toBeGreaterThan(0);
-    /**
-     * Scoped to the BADGE, not the section. The section legitimately uses the
-     * word elsewhere — the note about the hard OS sandbox that still covers the
-     * native subagent — and that sentence is the opposite of the thing this
-     * criterion forbids: it is there precisely because this gate is not hard.
-     */
+  it('[ac:ac-badge-sily-przy-checkboxie-agent-disa] [ac:ac-przy-zaznaczonym-agent-disabledirectf] shows a soft-strength badge while checked', async () => {
+    const enforcement = section().getByTestId('file-access-enforcement');
+    const badge = enforcement
+      .getByText(/^(Tools removed from the catalog \(strength: soft\)|Enforced softly — model hint only)$/i)
+      .first();
+    await expect.poll(() => badge.count(), { timeout: 15_000 }).toBeGreaterThan(0);
+    // Scoped to the BADGE: the badge itself must never say "hard".
     await expect.poll(async () => /\bhard\b/i.test((await badge.innerText()) ?? '')).toBe(false);
-    await expect.poll(() => section().getByText(/Agent \/ Task/i).count()).toBeGreaterThan(0);
+  });
+
+  /**
+   * Next to the badge, not in a tooltip: the setting removes built-in tools
+   * only, and MCP server tools belong to no tool group. The old sentence about
+   * the native subagent is gone.
+   */
+  it('[ac:ac-przy-zaznaczonym-agent-disabledirectf-2] names MCP server tools as outside the setting, next to the badge', async () => {
+    const enforcement = section().getByTestId('file-access-enforcement');
+    const note = enforcement.getByText('MCP server tools are outside this setting — it removes built-in tools only.', {
+      exact: true,
+    });
+    await expect.poll(() => note.count(), { timeout: 15_000 }).toBe(1);
+    await expect.poll(() => note.isVisible()).toBe(true);
+    await expect.poll(() => enforcement.getByText(/Agent \/ Task|native subagent/i).count()).toBe(0);
   });
 
   /** Hidden, not cleared — the config keeps the values while the control goes away. */

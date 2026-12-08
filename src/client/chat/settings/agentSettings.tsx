@@ -181,8 +181,10 @@ export const AGENT_SETTINGS: SettingsContribution = {
 
 /**
  * How much the file-access posture is worth on this host. The badge never claims
- * hardness it does not have, and in every state it names the way around it: a
- * native subagent (Agent / Task) does not inherit these restrictions.
+ * hardness it does not have. With direct file access blocked, next to the badge
+ * and not in a tooltip, it names what the setting does not cover: MCP server
+ * tools belong to no tool group, so removing built-in tools leaves them in place
+ * (M05 `5xehv8t2`).
  */
 function FileAccessEnforcement(ctx: ElementContext) {
   const { config } = ctx;
@@ -197,7 +199,6 @@ function FileAccessEnforcement(ctx: ElementContext) {
       : 'Enforced softly (model hint only)';
   const soft = label.startsWith('Enforced softly');
   const color = soft ? '#c99467' : 'var(--c-accent)';
-  const escapes = gating?.escapeSurfaces ?? [];
   // 2.1.89 (M05 `5xehv8t2`): the base on the deny-list — said whatever the toggle.
   const hardSandbox = config.agent?.hardSandbox;
   return (
@@ -211,10 +212,11 @@ function FileAccessEnforcement(ctx: ElementContext) {
       >
         {label}
       </span>
-      <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
-        One way around it stays open either way: a native subagent (Agent / Task) does not inherit these restrictions
-        {escapes.length > 0 ? ` — the runtime also reports: ${escapes.join(', ')}` : ''}.
-      </span>
+      {blocked && (
+        <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }} data-testid="file-access-enforcement-scope">
+          MCP server tools are outside this setting — it removes built-in tools only.
+        </span>
+      )}
       {hardSandbox?.required && (
         <div className="flex flex-col gap-1" data-testid="hard-sandbox-required">
           <span className="text-[11px]" style={{ color: 'var(--c-subtle)' }}>
