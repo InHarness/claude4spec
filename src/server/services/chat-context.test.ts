@@ -14,7 +14,12 @@ import {
   type PeerProject,
 } from './chat-context.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
-import { validateSubagents } from '@inharness-ai/agent-adapters';
+import { ALL_TOOL_GROUPS, PLAN_MODE_DENY_GROUPS, validateSubagents, type ToolGroup } from '@inharness-ai/agent-adapters';
+import {
+  buildClaudeCodeToolPolicy,
+  CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS,
+  claudeCodeKnownBuiltins,
+} from '@inharness-ai/agent-adapters/claude-code';
 import { DEFAULT_SUBAGENT_TURNS, RESERVED_SUBAGENT_NAMES, __resetSubagentWarnings } from './plugin-subagents.js';
 import type { PluginSubagentContribution } from '../../shared/plugin-host/manifest.js';
 import { acFixtureSystemPrompt as acSystemPrompt } from '../../../tests/helpers/ac-fixture.js';
@@ -1133,6 +1138,120 @@ describe('buildSystemPrompt — <builtin> reflects the posture (0.2.53)', () => 
 });
 
 /**
+ * 2.1.128 (M48 `kaasgyj8`, `n7gxj8yo`) — the `<builtin>` line lists what THIS
+ * TURN may call: the library's core plus the members of the groups the turn
+ * keeps, minus the plan preset's groups. Every name comes from the adapter's
+ * group catalog, so the expectations below are derived from it too, never listed.
+ */
+describe('buildSystemPrompt — <builtin> is the turn\'s callable set (2.1.128)', () => {
+  /** Tool NAMES of the `<builtin>` line — `Write` is a substring of `TodoWrite`. */
+  const builtinTools = (out: string): string[] => {
+    const line = out.split('\n').find((l) => l.includes('<builtin')) ?? '';
+    const body = line.slice(line.indexOf('>') + 1, line.lastIndexOf('</builtin>'));
+    return body.split(',').map((t) => t.trim()).filter(Boolean);
+  };
+  /** Tool NAMES of plan mode's "Available" line. */
+  const availableTools = (out: string): string[] => {
+    const prefix = '  - Available: ';
+    const line = out.split('\n').find((l) => l.startsWith(prefix)) ?? '';
+    return line.slice(prefix.length).split(',').map((t) => t.trim()).filter(Boolean);
+  };
+  /** The built-in members of one group, as the adapter's catalog names them. */
+  const members = (group: ToolGroup): string[] =>
+    (buildClaudeCodeToolPolicy([group])?.deny ?? []).filter((t): t is string => typeof t === 'string');
+  /**
+   * The library's core — the known built-ins outside every group — minus what the
+   * adapter always suppresses. Derived from the catalog, not from the code under test.
+   */
+  const grouped = new Set(ALL_TOOL_GROUPS.flatMap((g) => members(g)));
+  const CORE = claudeCodeKnownBuiltins().filter(
+    (t) => !grouped.has(t) && !(CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS as readonly string[]).includes(t),
+  );
+  const allBut = (...out: ToolGroup[]): ToolGroup[] => ALL_TOOL_GROUPS.filter((g) => !out.includes(g));
+
+  const POSTURES: ReadonlyArray<{ label: string; input: Partial<SystemPromptInput> }> = [
+    { label: 'default posture (direct file access blocked)', input: {} },
+    { label: 'direct file access enabled', input: { agentFilesystemAccess: { enabled: true } } },
+    { label: 'no group kept', input: { keepToolGroups: [] } },
+    { label: 'every group kept', input: { keepToolGroups: [...ALL_TOOL_GROUPS] } },
+    { label: 'only file-read kept', input: { keepToolGroups: ['file-read'] } },
+    { label: 'plan mode, every group kept', input: { planMode: true, keepToolGroups: [...ALL_TOOL_GROUPS] } },
+    { label: 'plan mode, no group kept', input: { planMode: true, keepToolGroups: [] } },
+  ];
+
+  it('the note says what the line is: what this turn may call', () => {
+    const out = build({ contextType: 'chat' });
+    expect(out).toContain('<builtin note="what this turn may call; other blocks may still forbid a call">');
+    expect(out).not.toContain('what the adapter knows');
+  });
+
+  it('[entity:ac-linia-builtin-bloku-tooling-wymienia] the <builtin> line lists every tool of the library\'s core, in every posture', () => {
+    expect(CORE.length).toBeGreaterThan(0);
+    for (const { label, input } of POSTURES) {
+      const tools = builtinTools(build({ contextType: 'chat', ...input }));
+      for (const tool of CORE) expect(tools, `${label}: ${tool}`).toContain(tool);
+    }
+  });
+
+  it('[entity:ac-linia-builtin-bloku-tooling-nie-wymie] the <builtin> line lists no tool of a group the turn\'s policy does not keep', () => {
+    const keeps: ReadonlyArray<readonly ToolGroup[]> = [
+      [],
+      ['file-read'],
+      allBut('shell'),
+      allBut('file-read', 'file-write', 'shell'),
+      ...ALL_TOOL_GROUPS.map((g) => [g] as const),
+      ...ALL_TOOL_GROUPS.map((g) => allBut(g)),
+    ];
+    // The check has teeth: at least one group the turn can drop has members.
+    expect(ALL_TOOL_GROUPS.some((g) => members(g).length > 0)).toBe(true);
+    for (const keep of keeps) {
+      for (const planMode of [false, true]) {
+        const tools = builtinTools(build({ contextType: 'chat', keepToolGroups: keep, planMode }));
+        expect(tools.length, `keep=${keep.join('+')} plan=${planMode}`).toBeGreaterThan(0);
+        for (const group of ALL_TOOL_GROUPS.filter((g) => !keep.includes(g))) {
+          for (const tool of members(group)) {
+            expect(tools, `keep=${keep.join('+')} plan=${planMode}: ${group}/${tool}`).not.toContain(tool);
+          }
+        }
+      }
+    }
+  });
+
+  it('a kept group\'s members are on the line', () => {
+    const tools = builtinTools(build({ contextType: 'chat', keepToolGroups: ['file-read'] }));
+    expect(members('file-read').length).toBeGreaterThan(0);
+    for (const tool of members('file-read')) expect(tools).toContain(tool);
+  });
+
+  it('plan mode takes the preset\'s groups away and leaves the rest of the line as it was', () => {
+    const keep = allBut('file-read');
+    const off = builtinTools(build({ contextType: 'chat', keepToolGroups: keep, planMode: false }));
+    const on = builtinTools(build({ contextType: 'chat', keepToolGroups: keep, planMode: true }));
+    const preset = new Set(PLAN_MODE_DENY_GROUPS.flatMap((g) => members(g)));
+    expect(preset.size).toBeGreaterThan(0);
+    for (const tool of preset) expect(on).not.toContain(tool);
+    expect([...on].sort()).toEqual(off.filter((t) => !preset.has(t)).sort());
+  });
+
+  it('plan mode\'s "Available" line is exactly the <builtin> line of the same turn', () => {
+    for (const { label, input } of POSTURES) {
+      const out = build({ contextType: 'chat', ...input, planMode: true });
+      expect(availableTools(out), label).toEqual(builtinTools(out));
+    }
+  });
+
+  it('plan mode\'s "Denied" line names the preset\'s group members, none of which is on the <builtin> line', () => {
+    const out = build({ contextType: 'chat', planMode: true, keepToolGroups: [...ALL_TOOL_GROUPS] });
+    const prefix = '  - Denied: ';
+    const line = out.split('\n').find((l) => l.startsWith(prefix)) ?? '';
+    const denied = line.slice(prefix.length).split(',').map((t) => t.trim()).filter(Boolean);
+    for (const tool of new Set(PLAN_MODE_DENY_GROUPS.flatMap((g) => members(g)))) expect(denied).toContain(tool);
+    const tools = builtinTools(out);
+    for (const tool of denied) expect(tools).not.toContain(tool);
+  });
+});
+
+/**
  * 0.2.65 — `<todo_markers>` used to send the sweep through `Grep`, which the
  * default posture removes from the catalog entirely; the route below survives
  * both postures.
@@ -2054,10 +2173,12 @@ describe('buildSystemPrompt — the block table under frames it was not written 
    * The `<builtin>` note used to say the blocks "below" narrow it. Only
    * `<claude4spec_plan_mode>` is below; `<available_skills>`, which carries the
    * `Skill` prohibition the note exists to reconcile, is layer B and sits above.
+   * 2.1.128 (M48 `kaasgyj8`): the note names the line what the turn may call,
+   * and still claims no direction for the blocks that may forbid a call.
    */
-  it('claims no direction for the blocks that narrow the builtin inventory', () => {
+  it('claims no direction for the blocks that may forbid a builtin call', () => {
     const out = build({ mcpInventory: CHAT_INVENTORY });
-    expect(out).toContain('other blocks in this prompt narrow it');
+    expect(out).toContain('other blocks may still forbid a call');
     expect(out).not.toContain('the blocks below narrow it');
   });
 });

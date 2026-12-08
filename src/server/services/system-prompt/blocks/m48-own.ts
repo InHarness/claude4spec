@@ -1,9 +1,5 @@
-import { PLAN_MODE_DENY_GROUPS, type ToolGroup } from '@inharness-ai/agent-adapters';
-import {
-  buildClaudeCodeToolPolicy,
-  CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS,
-  claudeCodeKnownBuiltins,
-} from '@inharness-ai/agent-adapters/claude-code';
+import { PLAN_MODE_DENY_GROUPS } from '@inharness-ai/agent-adapters';
+import { buildClaudeCodeToolPolicy } from '@inharness-ai/agent-adapters/claude-code';
 import type { Root } from '../../../../shared/types.js';
 import type { ProjectPluginHost } from '../../../core/plugin-host/types.js';
 import { DEFAULT_PROJECT_TYPE } from '../../../config.js';
@@ -11,7 +7,6 @@ import { registerCoreOperations } from '../../../operations/core-operations.js';
 // 2.1.79 (M44/M48) — the one classifier the profile gate uses; this block keeps none of its own.
 import { effectiveToolClass } from '../../../operations/profile-gate.js';
 import { resolveHostToolRecord } from '../../../operations/host-tool-record.js';
-import { DIRECT_FILESYSTEM_DENY_GROUPS } from '../../agent-tool-posture.js';
 import { attrs, selfClose } from '../glue.js';
 import type { McpInventoryEntry, PromptBlock } from '../types.js';
 
@@ -284,9 +279,14 @@ To LINK a section, embed \`<section_ref anchor="xxxxxxxx"/>\`. It renders as a c
  * The plan-mode tool policy, taken straight from agent-adapters (0.9.6, M18
  * deny-groups). `planMode: true` IS `PLAN_MODE_DENY_GROUPS`, and
  * `buildClaudeCodeToolPolicy` is the same function the adapter calls to turn
- * those groups into `options.tools` / `options.disallowedTools` — so the lists
- * interpolated below are a 1:1 mirror of actual gating, not a hand-maintained
+ * those groups into `options.tools` / `options.disallowedTools` — so the
+ * "Denied" line below is a 1:1 mirror of actual gating, not a hand-maintained
  * paraphrase that can drift (see 0-1-125-to-next follow-up).
+ *
+ * 2.1.128 (M48 `n7gxj8yo`): only its `deny` half is read — the members of the
+ * preset's groups. "Available" is no longer this policy's `allow` (the preset
+ * alone, blind to the groups the turn keeps): it is the turn's callable set,
+ * the very list the `<builtin>` line prints.
  *
  * The groups are non-empty, so the policy is never `undefined`; the guard exists
  * so a future contract change fails loudly instead of rendering an empty list
@@ -399,7 +399,7 @@ function planModeMutatingTools(inventory: readonly McpInventoryEntry[]): string[
   return [...names].sort();
 }
 
-function buildPlanMode(inventory: readonly McpInventoryEntry[]): string {
+function buildPlanMode(inventory: readonly McpInventoryEntry[], callableBuiltins: readonly string[]): string {
   const mutating = planModeMutatingTools(inventory);
   return `<claude4spec_plan_mode>
 Plan Mode is ACTIVE. Investigate and propose — do not modify.
@@ -408,7 +408,7 @@ The plan you draft must conform to the skill named in <binding_skill/> — its r
 
 The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:
   - Denied: ${PLAN_MODE_TOOL_POLICY.deny.join(', ')}
-  - Available: ${PLAN_MODE_TOOL_POLICY.allow.join(', ')}
+  - Available: ${callableBuiltins.join(', ')}
 
 The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:
   - Do not call: ${mutating.length > 0 ? mutating.join(', ') : '(none mounted this turn)'}
@@ -417,28 +417,6 @@ The MCP tools are a different matter, and you should know exactly how. Plan mode
 End your response with a concrete, numbered plan the user can review and approve before execution. If a request clearly requires mutation, describe what you would do — do not do it.
 </claude4spec_plan_mode>`;
 }
-
-// Every built-in agent-adapters knows about — a sourced, generated list rather
-// than a hand-maintained one (see 0-1-125-to-next follow-up). 0.9.6 exports the
-// full catalog directly, so this no longer has to be reconstructed as a union of
-// the two plan-mode halves (which omitted BashOutput / KillShell / MultiEdit /
-// NotebookRead).
-//
-// Minus the scheduling family (`ScheduleWakeup`, `Cron*`): agent-adapters 0.10.0
-// always puts it in `disallowedTools` — subagents included, no gate to re-enable
-// it — yet `claudeCodeKnownBuiltins()` still lists it as "known". The prompt must
-// not advertise a tool the model can never call. This is the ONLY list that needs
-// the filter: `buildClaudeCodeToolPolicy().allow` (plan mode's "Available" line,
-// the gated `<tooling>` line) never carries the suppressed names — the adapter's
-// documented contract. Render-side only: the policy itself stays the adapter's.
-export const CLAUDE_CODE_ALL_BUILTINS = claudeCodeKnownBuiltins().filter(
-  (t) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t),
-);
-
-/** The `<tooling>` built-in line with "Block direct file access" on: constant for the
- *  process (the deny groups are), so derived once rather than on every prompt build. */
-const CLAUDE_CODE_GATED_BUILTINS =
-  buildClaudeCodeToolPolicy(DIRECT_FILESYSTEM_DENY_GROUPS as ToolGroup[])?.allow ?? [];
 
 /**
  * 0.2.50 — `<tooling>` is DERIVED from the servers this turn actually mounted,
@@ -461,50 +439,25 @@ const CLAUDE_CODE_GATED_BUILTINS =
  * `tools?` contract means "I cannot enumerate this", and the honest rendering of
  * that is silence about the contents, not an invented list.
  *
- * The `<builtin>` line still prints the full catalog even in plan mode, where
- * the file-write and shell groups are gated off. That is deliberate and stated
- * where it belongs: `<claude4spec_plan_mode>` names both halves of the split, so
- * this line is an inventory of what the adapter knows and that block is the
- * policy for the turn.
+ * 2.1.128 (M48 `kaasgyj8`) — the `<builtin>` line lists what THIS TURN may
+ * call, no longer everything the adapter knows: the library's core plus the
+ * members of the groups the turn keeps, minus the plan preset's groups
+ * (`turnCallableBuiltins`, computed once per turn in the composer). A tool of a
+ * group the turn does not keep is not in the model's catalog, so it is not on
+ * the line either.
  */
-function buildTooling(inventory: readonly McpInventoryEntry[], builtinsEnabled: boolean): string {
+function buildTooling(inventory: readonly McpInventoryEntry[], callableBuiltins: readonly string[]): string {
   /**
-   * 0.2.50 — the `<builtin>` line says what it IS.
-   *
-   * It prints the adapter's whole catalog, which two other blocks then narrow:
-   * `<claude4spec_plan_mode>` gates the file-write and shell groups off for the
-   * turn, and `<available_skills>` prohibits `Skill` outright. Printed bare, the
-   * line read as a permission list, and the prompt then contradicted itself
-   * twice over — most visibly on `Skill`, advertised here as available and
-   * forbidden by another block. Naming it an inventory costs six words and
-   * removes the contradiction without pretending a mounted tool is absent.
-   *
-   * The note says "elsewhere in this prompt" rather than "below": the two blocks
-   * that narrow it sit on either side of this one — `<available_skills>` is
-   * layer B and `<claude4spec_plan_mode>` layer E — and a direction the reader
-   * can check is a direction that can be wrong.
+   * The note says what the line IS: what the turn may call. It is not a promise
+   * that every call is welcome — another block may still forbid one by
+   * instruction (`<available_skills>` forbids calling `Skill` natively). That is
+   * a prompt convention, not a narrowing of the catalog, and the note names it.
+   * The file-access setting and plan mode move the line only by taking groups
+   * away.
    */
-  /**
-   * 0.2.53 — the line now has two states, and only ONE flag moves it.
-   *
-   * With `agent.disableDirectFilesystemAccess` on, the file and shell built-ins
-   * are gone from the model's catalog for the whole thread, so printing them as
-   * "what the adapter knows" would be inventorying tools that do not exist here.
-   * The gated list is DERIVED from the same `buildClaudeCodeToolPolicy` the
-   * adapter itself calls, so it is a 1:1 mirror of the actual gating rather than
-   * a hand-maintained paraphrase that can drift — the same trick as
-   * `PLAN_MODE_TOOL_POLICY` above.
-   *
-   * Plan mode deliberately does NOT move this line, though it denies groups too:
-   * it is a per-turn switch whose split `<claude4spec_plan_mode>` states in full,
-   * and that division of labour (inventory here, policy there) is what the 0.2.50
-   * note above bought. The flag is a different kind of fact — the tools are
-   * absent for the thread's whole life — so it belongs in the inventory.
-   */
-  const builtins = builtinsEnabled ? CLAUDE_CODE_ALL_BUILTINS : CLAUDE_CODE_GATED_BUILTINS;
   const lines: string[] = [
     `<tooling>`,
-    `  <builtin note="what the adapter knows; other blocks in this prompt narrow it">${builtins.join(', ')}</builtin>`,
+    `  <builtin note="what this turn may call; other blocks may still forbid a call">${callableBuiltins.join(', ')}</builtin>`,
   ];
   for (const { name, tools } of inventory) {
     lines.push(
@@ -566,7 +519,7 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
       return selfClose('project', attrs(projectAttrs));
     },
   },
-  { name: 'tooling', render: (c) => buildTooling(c.mcpInventory, c.agentFilesystemAccess?.enabled ?? false) },
+  { name: 'tooling', render: (c) => buildTooling(c.mcpInventory, c.callableBuiltins) },
   // 2.1.77 (M19 `wjjr1oc0`): not emitted without the capability `entities`.
   { name: 'entity_embeds', render: (c) => (c.entities === false ? null : buildEntityEmbeds(c.host)) },
   // 2.1.89 (M48 `j9sxaiqy`): not emitted without the capability `pages`.
@@ -575,5 +528,5 @@ export const M48_PROMPT_BLOCKS: readonly PromptBlock[] = [
   { name: 'tags', render: (c) => (c.entities === false ? null : buildTags()) },
   { name: 'todo_markers', render: () => TODO_MARKERS },
   { name: 'sections_and_anchors', render: () => SECTIONS_AND_ANCHORS },
-  { name: 'claude4spec_plan_mode', render: (c) => (c.planMode ? buildPlanMode(c.mcpInventory) : null) },
+  { name: 'claude4spec_plan_mode', render: (c) => (c.planMode ? buildPlanMode(c.mcpInventory, c.callableBuiltins) : null) },
 ];

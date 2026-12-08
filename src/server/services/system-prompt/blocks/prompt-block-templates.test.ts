@@ -72,7 +72,7 @@ const T = {
     "You are a specification writing assistant for project \"{projectName}\". The user is editing a specification that consists of markdown pages on disk. What you can call is listed in the tooling block below, and what each tool does is in the tool's own description.",
     "</claude4spec_identity>",
   ].join('\n'),
-  /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.121: the plan conforms to the skill named in `<binding_skill/>` (before it, the writing style in `<project_writing_skill/>`); 2.1.82 changed the "Do not call" placeholder's description. */
+  /** `szablon-claude4spec-plan-mode` — as the record states it at 2.1.128: "Denied" is the preset groups' members, "Available" the `<builtin>` line of the same turn (2.1.121: the plan conforms to the skill named in `<binding_skill/>`; 2.1.82 changed the "Do not call" placeholder's description). */
   CLAUDE4SPEC_PLAN_MODE: [
     "<claude4spec_plan_mode>",
     "Plan Mode is ACTIVE. Investigate and propose — do not modify.",
@@ -80,8 +80,8 @@ const T = {
     "The plan you draft must conform to the skill named in <binding_skill/> — its rules constrain every line of the plan. If that skill has not been loaded in this thread yet, load it before drafting or updating the plan. If the user's request appears to violate its rules, surface the conflict in the plan rather than quietly working around it.",
     "",
     "The built-in file and shell tools are GATED OFF for this turn — not discouraged, unavailable:",
-    "  - Denied: {grupy odmówione przez politykę trybu planowania}",
-    "  - Available: {grupy dozwolone przez tę samą politykę}",
+    "  - Denied: {narzędzia wbudowane grup odbieranych przez preset trybu planowania — nazwy z katalogu grup adaptera}",
+    "  - Available: {narzędzia wbudowane dozwolone w tej turze — te same pozycje co linia <builtin> bloku <tooling>}",
     "",
     "The MCP tools are a different matter, and you should know exactly how. Plan mode does not gate them at all — the tools below are mounted and WILL execute if you call them. This is an instruction, not a barrier:",
     "  - Do not call: {narzędzia z inwentarza tury, których wywołanie ma skutek niedopuszczalny w trybie planowania: narzędzia hosta z klasą efektywną inną niż `read`, `plan` i `peer` oraz z efektami innymi niż `brak`; narzędzia pluginów z klasą efektywną inną niż `read` — albo „(none mounted this turn)\"}",
@@ -234,10 +234,10 @@ const T = {
     "Lightweight inline TODO marker. Lives only in markdown — never persisted as an entity. To survey open TODOs, call `search_pages({ regex: '<todo comment=', mode: 'hits' })` — the regex is matched per LINE, and this marker's opening never spans one, so the sweep is legal. Ask for `hits` explicitly: the default `map` returns identity rows with no prose, which tells you WHICH pages carry a TODO but never what any of them says.",
     "</todo_markers>",
   ].join('\n'),
-  /** `szablon-tooling` */
+  /** `szablon-tooling` — as the record states it at 2.1.128: the line is what the turn may call. */
   TOOLING: [
     "<tooling>",
-    "  <builtin note=\"what the adapter knows; other blocks in this prompt narrow it\">{narzędzia wbudowane}</builtin>",
+    "  <builtin note=\"what this turn may call; other blocks may still forbid a call\">{narzędzia wbudowane}</builtin>",
     "  <mcp name=\"{serwer}\">{operacja}, {operacja}, …</mcp>",
     "  <mcp name=\"{serwer}\"/>",
     "</tooling>",
@@ -245,8 +245,8 @@ const T = {
     "<!-- Jedna linia <mcp> na serwer zamontowany w turze, w kolejności inwentarza.",
     "     Serwer, który operacji nie wylicza, renderuje się samozamykająco:",
     "     brak wyliczenia znaczy „nie umiem ich podać\", a nie „nie mam żadnych\".",
-    "     {narzędzia wbudowane} ma dwa stany: pełny katalog znany adapterowi",
-    "     albo lista dozwolonych, gdy tura nie ma wbudowanych narzędzi plikowych. -->",
+    "     {narzędzia wbudowane} to jądro adaptera i członkowie grup zachowanych",
+    "     w turze po odjęciu presetu trybu planowania; nazwy z katalogu grup adaptera. -->",
   ].join('\n'),
   /** `szablon-tooling-c4s-tools` */
   TOOLING_C4S_TOOLS: [
@@ -480,16 +480,20 @@ describe('M48 — the frame blocks', () => {
     expect(block(build({}), 'sections_and_anchors')).toBe(T.SECTIONS_AND_ANCHORS);
   });
 
-  it('[entity:szablon-claude4spec-plan-mode] renders the template verbatim: the built-in groups of the plan-mode policy, and the mounted mutating MCP operations (or "(none mounted this turn)")', () => {
-    const b = block(build({ planMode: true, mcpInventory: INVENTORY }), 'claude4spec_plan_mode');
+  it('[entity:szablon-claude4spec-plan-mode] renders the template verbatim: the preset groups\' built-ins, the turn\'s <builtin> line as "Available", and the mounted mutating MCP operations (or "(none mounted this turn)")', () => {
+    const out = build({ planMode: true, mcpInventory: INVENTORY });
+    const b = block(out, 'claude4spec_plan_mode');
     const denied = /^ {2}- Denied: (.+)$/m.exec(b)?.[1] ?? '';
     const available = /^ {2}- Available: (.+)$/m.exec(b)?.[1] ?? '';
-    expect(denied).toContain('Write');
-    expect(available).toContain('Read');
+    expect(denied.split(', ')).toContain('Write');
+    // 2.1.128 (M48 `n7gxj8yo`): "Available" is exactly the `<builtin>` line of the same turn.
+    const builtins = /<builtin note="[^"]*">([^<]+)<\/builtin>/.exec(block(out, 'tooling'))?.[1] ?? '';
+    expect(available).not.toBe('');
+    expect(available).toBe(builtins);
     const withPolicy = (doNotCall: string): string =>
       fill(T.CLAUDE4SPEC_PLAN_MODE, [
-        ['{grupy odmówione przez politykę trybu planowania}', denied],
-        ['{grupy dozwolone przez tę samą politykę}', available],
+        ['{narzędzia wbudowane grup odbieranych przez preset trybu planowania — nazwy z katalogu grup adaptera}', denied],
+        ['{narzędzia wbudowane dozwolone w tej turze — te same pozycje co linia <builtin> bloku <tooling>}', available],
         ['{narzędzia z inwentarza tury, których wywołanie ma skutek niedopuszczalny w trybie planowania: narzędzia hosta z klasą efektywną inną niż `read`, `plan` i `peer` oraz z efektami innymi niż `brak`; narzędzia pluginów z klasą efektywną inną niż `read` — albo „(none mounted this turn)"}', doNotCall],
       ]);
     // 2.1.82 — `ask` (class `peer`) is off the list.

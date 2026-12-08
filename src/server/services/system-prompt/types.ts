@@ -1,3 +1,4 @@
+import type { ToolGroup } from '@inharness-ai/agent-adapters';
 import type { Annotation, Brief, ChatContextType, Plan } from '../../../shared/entities.js';
 import type { Root } from '../../../shared/types.js';
 import type { RootKind } from '../../../shared/root-kinds.js';
@@ -244,6 +245,17 @@ export interface SystemPromptInput {
    * the default posture rather than the permissive one.
    */
   agentFilesystemAccess?: { enabled: boolean };
+  /**
+   * 2.1.128 (M48 `kaasgyj8`, M05 `tpyeltwu`): the groups the turn's policy
+   * KEEPS (`AgentToolPolicy.keepToolGroups`). With `planMode` it decides the
+   * built-ins the turn may call — the `<builtin>` line of `<tooling>` and the
+   * "Available" line of `<claude4spec_plan_mode>`.
+   *
+   * Absent (the hand-rolled rigs) = every library group, minus the direct
+   * filesystem groups when `agentFilesystemAccess` is not enabled — the posture
+   * the other fields already describe.
+   */
+  keepToolGroups?: readonly ToolGroup[];
   /** M21 m05ctxreg: one of the four interaction types — `chat` (default), `brief`, `patch`,
    *  `ask`. Drives the frame, and is echoed verbatim as `<interaction_context type="…">`. */
   contextType?: ChatContextType;
@@ -279,6 +291,13 @@ export interface PromptContext extends SystemPromptInput {
   runnerHostCount: number;
   currentPageRootId: string;
   planMode: boolean;
+  /**
+   * 2.1.128 (M48 `kaasgyj8`, `n7gxj8yo`): the built-ins this turn may call —
+   * computed ONCE per turn from `keepToolGroups` and `planMode`, and read by
+   * both `<tooling>` and `<claude4spec_plan_mode>`, so the two lines cannot
+   * disagree.
+   */
+  callableBuiltins: readonly string[];
   currentPlan: Plan | null;
   bindingSkill: BindingSkill | null;
   brief: Brief | null;

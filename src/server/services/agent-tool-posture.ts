@@ -1,4 +1,9 @@
 import { ALL_TOOL_GROUPS, PLAN_MODE_DENY_GROUPS, probeToolGating, type ToolGroup } from '@inharness-ai/agent-adapters';
+import {
+  buildClaudeCodeToolPolicy,
+  CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS,
+  claudeCodeKnownBuiltins,
+} from '@inharness-ai/agent-adapters/claude-code';
 import { readConfig } from '../config.js';
 
 /**
@@ -133,6 +138,29 @@ export function toolGroupsRemovedBy(policy: AgentToolPolicy): ToolGroup[] {
       ...(policy.planMode ? PLAN_MODE_DENY_GROUPS : []),
     ]),
   ];
+}
+
+/**
+ * 2.1.128 (M48 `kaasgyj8`, M05 `tpyeltwu`) — the built-ins ONE turn may call:
+ * the library's core plus the members of the groups the turn keeps, minus the
+ * groups the plan preset takes away.
+ *
+ * Derived, never listed by hand: the groups the policy removes
+ * ({@link toolGroupsRemovedBy}) go through `buildClaudeCodeToolPolicy` — the
+ * same function the adapter calls to turn them into the SDK's allow-list — so
+ * the set is the catalog the model actually gets for the main turn. Only when
+ * nothing is removed (no real turn: every turn withholds at least the groups no
+ * row keeps) does the library return no policy; the full catalog then stands,
+ * minus the harness tools the adapter always suppresses.
+ *
+ * The prompt's `<builtin>` line, plan mode's "Available" line and the
+ * plugin-subagent surface all read this one set.
+ */
+export function turnCallableBuiltins(policy: Pick<AgentToolPolicy, 'keepToolGroups' | 'planMode'>): string[] {
+  const removed = toolGroupsRemovedBy({ ...policy, subagentsExclusive: false });
+  const toolPolicy = removed.length > 0 ? buildClaudeCodeToolPolicy(removed) : undefined;
+  if (toolPolicy) return [...toolPolicy.allow];
+  return claudeCodeKnownBuiltins().filter((t) => !CLAUDE_CODE_SUPPRESSED_HARNESS_TOOLS.includes(t));
 }
 
 /**

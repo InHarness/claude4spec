@@ -2,7 +2,6 @@ import type { ChatContextType } from '../../shared/entities.js';
 import type { ProjectPluginHost } from '../core/plugin-host/types.js';
 import type { SubagentDefinition } from '@inharness-ai/agent-adapters';
 import { composeSystemPrompt } from './system-prompt/compose.js';
-import { CLAUDE_CODE_ALL_BUILTINS } from './system-prompt/blocks/m48-own.js';
 import { DEFAULT_COMPOSITION } from './system-prompt/compositions/default.js';
 import type { CompositionEntry, PromptCompositionDecl, SystemPromptInput } from './system-prompt/types.js';
 import { registerCoreOperations } from '../operations/core-operations.js';
@@ -23,6 +22,7 @@ import {
   resolvePluginSubagents,
   sanitizeSubagentDefinition,
   withTurnBudget,
+  type SubagentRunSurface,
 } from './plugin-subagents.js';
 
 /* ─────────────────────────── M44: context-type registry ───────────────────────────
@@ -372,7 +372,13 @@ export function subagentsForRow(
   pluginHost: ProjectPluginHost,
   builtinsEnabled = false,
   hasSkillSlug: (slug: string) => boolean = () => true,
-  mountedMcpServers?: ReadonlySet<string>,
+  /**
+   * What the turn can reach: the MCP servers it mounted and — 2.1.128 (M48
+   * `kaasgyj8`) — the built-ins it may call (`turnCallableBuiltins`, the same
+   * set the `<builtin>` line prints), not every built-in the adapter knows.
+   * Omitted = no intersection.
+   */
+  surface?: SubagentRunSurface,
   capabilities?: { has(name: string): boolean },
 ): SubagentDefinition[] {
   const builtin = builtinSubagentForRow(row, { pluginHost, builtinsEnabled, capabilities });
@@ -387,9 +393,7 @@ export function subagentsForRow(
     // also reserved by `RESERVED_SUBAGENT_NAMES` in the resolver.
     taken: new Set(builtin ? [builtin.name] : row.subagent ? [row.subagent] : []),
     rowWithoutSubagent: row.subagent === null,
-    ...(mountedMcpServers
-      ? { surface: { mcpServers: mountedMcpServers, builtins: new Set(CLAUDE_CODE_ALL_BUILTINS) } }
-      : {}),
+    ...(surface ? { surface } : {}),
   });
   return builtin ? [builtin, ...contributed] : contributed;
 }
@@ -405,9 +409,10 @@ export function subagentsFor(
   pluginHost: ProjectPluginHost,
   builtinsEnabled = false,
   hasSkillSlug: (slug: string) => boolean = () => true,
-  /** 0.2.87 (M45): names of the MCP servers mounted for this turn — plugin contributions
-   *  are intersected with them. Omitted = no intersection. */
-  mountedMcpServers?: ReadonlySet<string>,
+  /** 0.2.87 (M45): the turn's reachable surface — the MCP servers mounted for it and,
+   *  since 2.1.128, the built-ins it may call. Plugin contributions are intersected
+   *  with it. Omitted = no intersection. */
+  surface?: SubagentRunSurface,
   /**
    * 2.1.77 (M45 `37ogwcgx`): the project's capability set. Without `entities` the
    * `spec-explore` allow-list carries no entity-server tool; without `briefs` the
@@ -420,7 +425,7 @@ export function subagentsFor(
     pluginHost,
     builtinsEnabled,
     hasSkillSlug,
-    mountedMcpServers,
+    surface,
     capabilities,
   );
 }

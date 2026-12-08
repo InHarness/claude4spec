@@ -1,3 +1,5 @@
+import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
+import { DIRECT_FILESYSTEM_DENY_GROUPS, turnCallableBuiltins } from '../agent-tool-posture.js';
 import { joinBlocks } from './glue.js';
 import { PROMPT_BLOCKS } from './registry.js';
 import type { CompositionEntry, PromptContext, SystemPromptInput } from './types.js';
@@ -16,6 +18,18 @@ export function composeSystemPrompt(
   composition: readonly CompositionEntry[],
   input: SystemPromptInput,
 ): string {
+  const planMode = input.planMode ?? false;
+  /**
+   * 2.1.128 (M48 `kaasgyj8`): the groups the turn keeps. A caller without a
+   * policy (the hand-rolled rigs) gets the posture its other fields describe:
+   * every library group, minus the direct filesystem groups unless
+   * `agentFilesystemAccess` is enabled.
+   */
+  const keepToolGroups =
+    input.keepToolGroups ??
+    ALL_TOOL_GROUPS.filter(
+      (g) => input.agentFilesystemAccess?.enabled === true || !DIRECT_FILESYSTEM_DENY_GROUPS.includes(g),
+    );
   const ctx: PromptContext = {
     ...input,
     contextType: input.contextType ?? 'chat',
@@ -27,7 +41,9 @@ export function composeSystemPrompt(
     // 0.2.101: no literal fallback — with no page attached the base root of THIS
     // project answers, and its identifier is the author's to choose.
     currentPageRootId: input.currentPageRootId ?? input.roots.find((r) => r.builtin)?.id ?? '',
-    planMode: input.planMode ?? false,
+    planMode,
+    // Computed once per turn: `<tooling>` and `<claude4spec_plan_mode>` both read it.
+    callableBuiltins: turnCallableBuiltins({ keepToolGroups: [...keepToolGroups], planMode }),
     currentPlan: input.currentPlan ?? null,
     bindingSkill: input.bindingSkill ?? null,
     brief: input.brief ?? null,

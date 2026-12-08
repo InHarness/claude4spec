@@ -73,6 +73,7 @@ import {
 import {
   resolveAgentToolPolicy,
   toolGroupsRemovedBy,
+  turnCallableBuiltins,
   unenforceableToolGroups,
 } from '../services/agent-tool-posture.js';
 import type { PlanService } from '../services/plan.js';
@@ -1293,6 +1294,14 @@ export async function runAgentTurn(
     const removedToolGroups = toolGroupsRemovedBy(toolPolicy);
     const shellDenied = removedToolGroups.includes('shell');
     /**
+     * 2.1.128 (M48 `kaasgyj8`): the built-ins this turn may call — core plus the
+     * kept groups' members, minus the plan preset. The prompt derives the same
+     * set from `keepToolGroups` + `planMode` (below); the plugin-subagent
+     * surface reads it here, so a contributed subagent keeps no built-in the
+     * turn itself cannot call.
+     */
+    const callableBuiltins = turnCallableBuiltins(toolPolicy);
+    /**
      * The PROJECT-CONSTANT half, isolated: plan mode denies `file-write` +
      * `shell` but deliberately keeps reads, so keying the prompt and the
      * subagents on `shell` would tell a plan-mode turn that Read/Grep/Glob are
@@ -1408,6 +1417,9 @@ export async function runAgentTurn(
       ...(deps.projectType ? { projectType: deps.projectType } : {}),
       annotations,
       planMode,
+      // 2.1.128 (M48 `kaasgyj8`): with `planMode`, decides the `<builtin>` line and
+      // plan mode's "Available" line — the turn's callable built-ins.
+      keepToolGroups: toolPolicy.keepToolGroups,
       currentPlan,
       // 0.2.50: replaces the `planToolsAvailable` / `c4sToolsAvailable` flag pair. Those
       // mirrored the registry's MCP set by hand so the prompt could "match what is
@@ -1979,7 +1991,10 @@ export async function runAgentTurn(
         deps.pluginHost,
         !directFilesystemDenied,
         (slug) => deps.skillRegistry.has(slug),
-        new Set(mcpInventory.map((entry) => entry.name)),
+        {
+          mcpServers: new Set(mcpInventory.map((entry) => entry.name)),
+          builtins: new Set(callableBuiltins),
+        },
         // 2.1.77 (M45 `37ogwcgx`): the project's capabilities shape the built-ins.
         {
           has: (name: string) =>
