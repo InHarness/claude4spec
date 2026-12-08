@@ -20,7 +20,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { RUNNER_HOSTS_QUERY_KEY, runnerHostName, runnerHostsApi, type RunnerHostResponse } from '../../lib/runner-hosts.js';
 import { workspaceRunsApi, type RemoteRunRow, type WorkspaceRunsPage as RunsWindow } from '../../lib/workspace-runs-api.js';
-import { workspaceRunsHref, workspaceShadowsHref } from '../../lib/workspace-shadows.js';
+import { type WorkspaceRunsShow, workspaceRunHref, workspaceShadowsHref } from '../../lib/workspace-shadows.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { openModal } from '../../ui/events.js';
@@ -102,6 +102,8 @@ function errorMessage(error: unknown): string {
 export interface WorkspaceRunsPageProps {
   /** `?runId` — the Remote Run the screen highlights, or shows as „Linked run”. */
   runId?: string;
+  /** 2.1.127 `?show` — the list filter (`active` / `finished`); absent = All. */
+  show?: WorkspaceRunsShow;
 }
 
 export function WorkspaceRunsPage({ runId }: WorkspaceRunsPageProps) {
@@ -335,7 +337,7 @@ const MUTED_STYLE = { color: 'var(--c-subtle)' } as const;
 
 function RunLink({ runId }: { runId: string }) {
   return (
-    <a href={workspaceRunsHref(runId)} style={LINK_STYLE} className="break-all" data-testid="run-link">
+    <a href={workspaceRunHref(runId)} style={LINK_STYLE} className="break-all" data-testid="run-link">
       {runId}
     </a>
   );

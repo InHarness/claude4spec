@@ -53,7 +53,7 @@ import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, workflowRunsApi 
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { runsApi } from '../../lib/runs-api.js';
 import { openModal, toast } from '../../ui/events.js';
-import { workspaceNavigation, workspaceRunsHref } from '../../lib/workspace-shadows.js';
+import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { useOpenThreadInAgentPanel } from '../workflow-runs/WorkflowThreadPanel.js';
 import { workflowStartRefusalMessage } from '../workflow-runs/WorkflowRunPage.js';
@@ -207,7 +207,7 @@ export function BriefImplementAction({
         result.run.unconfirmed
           ? `Remote run sent to ${on}, but the host did not confirm it`
           : `Remote run started on ${on}`,
-        { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunsHref(runId)) },
+        { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunHref(runId)) },
       );
     } finally {
       setStarting(false);
@@ -254,9 +254,9 @@ export function BriefImplementAction({
           }`}
           onClick={() => {
             // 2.1.124 (M65 `4e4yjrq8`): the workflow thread when this machine has one,
-            // otherwise the Remote runs list on this Run's row.
+            // otherwise the page of this Remote Run (2.1.127, workspaceRunHref).
             if (lastRun?.threadId) openThread(lastRun.threadId, { refreshList: true });
-            else workspaceNavigation.assign(workspaceRunsHref(run.runId));
+            else workspaceNavigation.assign(workspaceRunHref(run.runId));
           }}
           className="inline-flex items-center rounded-full font-mono font-semibold tracking-wide"
           style={{

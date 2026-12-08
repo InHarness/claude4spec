@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api-core.js';
 import { workspaceRunsApi, workspaceRunsListUrl } from './workspace-runs-api.js';
-import { workspaceRunsHref } from './workspace-shadows.js';
+import { shortRunId, workspaceRunHref, workspaceRunsHref } from './workspace-shadows.js';
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -17,11 +17,25 @@ afterEach(() => {
 });
 
 describe('workspaceRunsHref', () => {
-  it('[section:odxso9ah] is /workspace/runs without a runId and presets the linked run with one', () => {
+  it('[section:odxso9ah] is /workspace/runs without a filter and presets the filter with show', () => {
     expect(workspaceRunsHref()).toBe('/workspace/runs');
     expect(workspaceRunsHref(null)).toBe('/workspace/runs');
-    expect(workspaceRunsHref('run-1')).toBe('/workspace/runs?runId=run-1');
-    expect(workspaceRunsHref('a b&c')).toBe('/workspace/runs?runId=a+b%26c');
+    expect(workspaceRunsHref('active')).toBe('/workspace/runs?show=active');
+    expect(workspaceRunsHref('finished')).toBe('/workspace/runs?show=finished');
+  });
+});
+
+describe('workspaceRunHref', () => {
+  it('[section:odxso9ah] is the page of one run, the full runId percent-encoded in one segment', () => {
+    expect(workspaceRunHref('01jrun0000000000000000000a')).toBe('/workspace/runs/01jrun0000000000000000000a');
+    expect(workspaceRunHref('a b/c&d')).toBe('/workspace/runs/a%20b%2Fc%26d');
+  });
+});
+
+describe('shortRunId', () => {
+  it('[section:cfkuz5ub] is the last 8 characters of the runId', () => {
+    expect(shortRunId('01jrun00000000000000abcdefgh')).toBe('abcdefgh');
+    expect(shortRunId('short')).toBe('short');
   });
 });
 

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceRegistry } from './registry.js';
-import { resolveSpaRoute, spaDocument, WORKSPACE_ROUTE_PATHS } from './spa-route.js';
+import { resolveSpaRoute, spaDocument, WORKSPACE_ROUTE_PATHS, WORKSPACE_ROUTE_PREFIXES } from './spa-route.js';
 import { legacyHashId } from './project-id.js';
 
 /**
@@ -98,6 +98,26 @@ describe('resolveSpaRoute — root always lands on /welcome', () => {
 
     expect(resolveSpaRoute(registry, fresh, '/workspace/shadows')).toEqual({ kind: 'workspace' });
     expect(resolveSpaRoute(registry, fresh, `/p/${project.id}/workspace/shadows`)).toEqual({ kind: 'project', project });
+  });
+
+  it('[section:cfkuz5ub] serves the page of one Remote Run /workspace/runs/<runId> as a workspace route — one segment only, outside the project prefix', () => {
+    const registry = new WorkspaceRegistry(dir);
+    const ws = registry.selectOrCreate({ name: 'default' });
+    const project = registry.registerProject(ws, path.join(dir, 'repo-a'));
+    const fresh = registry.getWorkspace('default')!;
+
+    expect(WORKSPACE_ROUTE_PREFIXES).toEqual(['/workspace/runs/']);
+    expect(resolveSpaRoute(registry, fresh, '/workspace/runs/01jrun0000000000000000000a')).toEqual({ kind: 'workspace' });
+    expect(resolveSpaRoute(registry, fresh, `/workspace/runs/${encodeURIComponent('run id/with:odd?chars')}`)).toEqual({
+      kind: 'workspace',
+    });
+    // No segment, or more than one, is not the Run page.
+    expect(resolveSpaRoute(registry, fresh, '/workspace/runs/')).toEqual({ kind: 'redirect', to: '/' });
+    expect(resolveSpaRoute(registry, fresh, '/workspace/runs/a/b')).toEqual({ kind: 'redirect', to: '/' });
+    expect(resolveSpaRoute(registry, fresh, `/p/${project.id}/workspace/runs/01jrun0000000000000000000a`)).toEqual({
+      kind: 'project',
+      project,
+    });
   });
 
   it('[entity:create-project-page] serves the create-project page /create-project as a workspace route — no project identity, outside the prefix', () => {

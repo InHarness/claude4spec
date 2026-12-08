@@ -36,7 +36,7 @@ import { PROJECT_ID } from '../../lib/api-core.js';
 import { WORKFLOW_RUN_DETAIL_PREFIX, WORKFLOW_RUNS_LIST_PREFIX, workflowRunsApi } from '../../lib/workflow-runs-api.js';
 import { RUNNER_HOSTS_QUERY_KEY, connectedRunnerHosts, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { openModal, toast } from '../../ui/events.js';
-import { workspaceNavigation, workspaceRunsHref } from '../../lib/workspace-shadows.js';
+import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { ActionButton } from '../../host-ui-kit/actions/ActionButton.js';
 import { useWorkflowRunsList } from './WorkflowRunsList.js';
 import { useOpenThreadInAgentPanel } from './WorkflowThreadPanel.js';
@@ -139,7 +139,7 @@ export function PlanApplyAction({ planPath, applied }: { planPath: string; appli
         result.run.unconfirmed
           ? `Remote run sent to ${on}, but the host did not confirm it`
           : `Remote run started on ${on}`,
-        { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunsHref(runId)) },
+        { label: 'View', onClick: () => workspaceNavigation.assign(workspaceRunHref(runId)) },
       );
     } finally {
       setStarting(false);

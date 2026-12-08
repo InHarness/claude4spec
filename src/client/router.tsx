@@ -30,6 +30,7 @@ import { PlanPage } from './components/PlanPage.js';
 import { RELEASES_TABS, ReleasesPage } from './components/ReleasesPage.js';
 import { WorkspaceShadowsPage } from './components/shadows/WorkspaceShadowsPage.js';
 import { WorkspaceRunsPage } from './components/workspace-runs/WorkspaceRunsPage.js';
+import { WORKSPACE_RUNS_SHOW, shortRunId } from './lib/workspace-shadows.js';
 import { PlansListPage } from './components/PlansListPage.js';
 import { ReleaseDetail } from './components/ReleaseDetail.js';
 import { BriefsList } from './components/BriefsList.js';
@@ -115,10 +116,11 @@ const workspaceShadowsSearch = z.object({
   repoRoot: z.string().min(1).optional().catch(undefined),
 });
 
-// 2.1.124 (ui-view `workspace-runs` → params): `/workspace/runs?runId=<runId>`.
-// `runId` names the Remote Run the screen highlights, or shows as „Linked run”.
+// 2.1.127 (ui-view `workspace-runs` → params): `/workspace/runs?show=active|finished`.
+// `show` presets the list filter; absent or invalid = All. No `runId` — one
+// Remote Run has its own page, `/workspace/runs/$runId`.
 const workspaceRunsSearch = z.object({
-  runId: z.string().min(1).optional().catch(undefined),
+  show: z.enum(WORKSPACE_RUNS_SHOW).optional().catch(undefined),
 });
 
 /**
@@ -250,6 +252,15 @@ const workspaceRunsRoute = createRoute({
   staticData: { routeKind: 'workspace' },
 });
 
+// M55 ui-view `workspace-run` (2.1.127): a WORKSPACE route — the page of one
+// Remote Run; `$runId` is the full runId, percent-encoded in one segment.
+const workspaceRunRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace/runs/$runId',
+  component: WorkspaceRunRoute,
+  staticData: { routeKind: 'workspace' },
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
@@ -330,6 +341,7 @@ export const BASE_ROUTE_CHILDREN = Object.freeze([
   workspaceSettingsRoute,
   workspaceShadowsRoute,
   workspaceRunsRoute,
+  workspaceRunRoute,
   settingsRoute,
   releasesIndexRoute,
   releaseDetailRoute,
@@ -671,10 +683,22 @@ function WorkspaceShadowsRoute() {
 }
 
 function WorkspaceRunsRoute() {
-  const { runId } = useSearch({ from: '/workspace/runs' });
+  const { show } = useSearch({ from: '/workspace/runs' });
   return (
     <RoutePane>
-      <WorkspaceRunsPage runId={runId} />
+      <WorkspaceRunsPage show={show} />
+    </RoutePane>
+  );
+}
+
+/** 2.1.127 (ui-view `workspace-run`): placeholder until `WorkspaceRunPage` lands. */
+function WorkspaceRunRoute() {
+  const { runId } = useParams({ from: '/workspace/runs/$runId' });
+  return (
+    <RoutePane>
+      <div key={runId} className="px-6 py-4 text-[13px]" data-testid="workspace-run-page" data-run-id={runId}>
+        <span title={runId}>Run {shortRunId(runId)}</span>
+      </div>
     </RoutePane>
   );
 }

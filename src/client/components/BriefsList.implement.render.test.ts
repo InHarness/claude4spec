@@ -31,7 +31,7 @@ import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } fro
 import type { RunnerHostResponse, RunnerHostStatus } from '../../shared/runner-hosts.js';
 import type { WorkflowInputRunRow, WorkflowRunListRow, WorkflowRunsListResponse } from '../../shared/workflow-runs.js';
 import { useChatStore } from '../state/chat.js';
-import { workspaceNavigation, workspaceRunsHref } from '../lib/workspace-shadows.js';
+import { workspaceNavigation, workspaceRunHref } from '../lib/workspace-shadows.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -403,7 +403,7 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     await click(implementButton('b-00.md'));
     expect(toasts.map((t) => t.action?.label)).toEqual(['View']);
     toasts[0]!.action!.onClick();
-    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrun0000000000000000000a'));
+    expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun0000000000000000000a'));
   });
 
   it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s row', async () => {
@@ -419,7 +419,7 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
       ['Remote run sent to name-a, but the host did not confirm it', 'View'],
     ]);
     toasts[0]!.action!.onClick();
-    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrun0000000000000000000a'));
+    expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun0000000000000000000a'));
   });
 
   it('[ac:ac-badge-briefu-pokazuje-stan-przebiegu] the Run badge shows the state of the brief\'s newest Run, from the workflow runs list\'s `runs`', async () => {
@@ -442,7 +442,7 @@ describe('/briefs — M65 place of the implementation, the Run badge and `Cancel
     workflowRuns = { ...workflowRuns, data: [wfRow('b-01', 'b-01.md', 'done')], total: 1 };
     await renderView();
     await click(fragment('b-01.md')!.querySelector('[data-brief-run-badge]') as HTMLElement);
-    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrunnew'));
+    expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrunnew'));
     expect(useChatStore.getState().chatThreadId).toBeNull();
     expect(posts).toEqual([]);
     expect(cancels).toEqual([]);

@@ -37,7 +37,7 @@ import {
 } from './workspace-runs/WorkspaceRunsPage.js';
 import type { RemoteRunRow } from '../lib/workspace-runs-api.js';
 import type { RunnerHostResponse } from '../lib/runner-hosts.js';
-import { workspaceRunsHref, workspaceShadowsHref } from '../lib/workspace-shadows.js';
+import { workspaceRunHref, workspaceShadowsHref } from '../lib/workspace-shadows.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -208,7 +208,7 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     expect(shadowOf('r-a')!.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
   });
 
-  it('[entity:workspace-runs] a superseded shadow: „Superseded by” with links `?runId` to each continuation', async () => {
+  it('[entity:workspace-runs] a superseded shadow: „Superseded by” with links to the page of each continuation', async () => {
     windows[''] = {
       status: 200,
       body: { data: [run('r-s', { shadow: { status: 'superseded', supersededBy: ['r-c1', 'r-c2'] } })], total: 1 },
@@ -217,7 +217,7 @@ describe('/workspace/runs — row labels and actions (2.1.124)', () => {
     const line = shadowOf('r-s')!;
     expect(line.textContent).toContain(SHADOW_SUPERSEDED_LABEL);
     const hrefs = Array.from(line.querySelectorAll<HTMLAnchorElement>('[data-testid="run-link"]')).map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual([workspaceRunsHref('r-c1'), workspaceRunsHref('r-c2')]);
+    expect(hrefs).toEqual([workspaceRunHref('r-c1'), workspaceRunHref('r-c2')]);
     expect(line.querySelector('[data-testid="run-open-shadow"]')).toBeNull();
   });
 

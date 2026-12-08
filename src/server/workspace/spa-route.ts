@@ -15,6 +15,21 @@ export const PROJECT_ROUTE_RE = /^\/p\/([a-z0-9][a-z0-9-]{0,47})(\/|$)/;
  */
 export const WORKSPACE_ROUTE_PATHS: readonly string[] = ['/welcome', '/workspace/settings', '/create-project', '/workspace/shadows', '/workspace/runs'];
 
+/**
+ * 2.1.127 (M55 `cfkuz5ub`): the prefixes of the WORKSPACE routes with one path
+ * parameter — `/workspace/runs/<runId>`, the page of one Remote Run. A path
+ * matches when it is the prefix plus exactly one non-empty segment.
+ */
+export const WORKSPACE_ROUTE_PREFIXES: readonly string[] = ['/workspace/runs/'];
+
+function isWorkspaceRoutePath(urlPath: string): boolean {
+  if (WORKSPACE_ROUTE_PATHS.includes(urlPath)) return true;
+  return WORKSPACE_ROUTE_PREFIXES.some(
+    (prefix) =>
+      urlPath.startsWith(prefix) && urlPath.length > prefix.length && !urlPath.slice(prefix.length).includes('/'),
+  );
+}
+
 export type SpaResolution =
   | { kind: 'project'; project: ProjectRecord }
   | { kind: 'redirect'; to: string }
@@ -37,7 +52,7 @@ export function resolveSpaRoute(
     const project = registry.getProject(workspace, m[1]!);
     return project ? { kind: 'project', project } : { kind: 'redirect', to: '/' };
   }
-  if (WORKSPACE_ROUTE_PATHS.includes(urlPath)) return { kind: 'workspace' };
+  if (isWorkspaceRoutePath(urlPath)) return { kind: 'workspace' };
   if (urlPath === '/' || urlPath === '') return { kind: 'redirect', to: '/welcome' };
   return { kind: 'redirect', to: '/' };
 }

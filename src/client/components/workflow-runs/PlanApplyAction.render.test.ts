@@ -24,7 +24,7 @@ import { UI_EVENTS, type ModalRequest, type ModalResult, type ToastRequest } fro
 import type { RunnerHostResponse } from '../../../shared/runner-hosts.js';
 import type { WorkflowRunListRow, WorkflowRunsListResponse } from '../../../shared/workflow-runs.js';
 import { useChatStore } from '../../state/chat.js';
-import { workspaceNavigation, workspaceRunsHref } from '../../lib/workspace-shadows.js';
+import { workspaceNavigation, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { PlanApplyAction, lastPlanExecutionRun } from './PlanApplyAction.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -214,7 +214,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     await click(applyButton());
     expect(toasts).toHaveLength(1);
     toasts[0]!.action!.onClick();
-    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrun'));
+    expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun'));
   });
 
   it('[ac:ac-toast-po-zleceniu-niepotwierdzonym-mo] the toast of an unconfirmed order says the host did not confirm it and also leads to the Run\'s row', async () => {
@@ -225,7 +225,7 @@ describe('Apply plan on the plan page (M63 sfwtdmhw, 2.1.113)', () => {
     await click(applyButton());
     expect(toasts.map((t) => [t.message, t.action?.label])).toEqual([['Remote run sent to name-a, but the host did not confirm it', 'View']]);
     toasts[0]!.action!.onClick();
-    expect(assign).toHaveBeenCalledWith(workspaceRunsHref('01jrun'));
+    expect(assign).toHaveBeenCalledWith(workspaceRunHref('01jrun'));
   });
 
   it('when the last run of the plan is done, the start asks for a new run', async () => {
