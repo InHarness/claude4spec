@@ -4,7 +4,7 @@
  * from it, and the start-up validation of its invariants.
  */
 
-import { TOOL_GROUPS, type ToolGroup } from '@inharness-ai/agent-adapters';
+import { ALL_TOOL_GROUPS, type ToolGroup } from '@inharness-ai/agent-adapters';
 import type { ChatContextType, ChatPlanPosture } from '../../../shared/entities.js';
 import { DomainError } from '../tags.js';
 import type { OperationClass } from '../../operations/catalog.js';
@@ -133,7 +133,7 @@ export function turnOperationClasses(
 export function rowBuiltinGroups(row: ContextTypeRow): ToolGroup[] {
   const posture = row.builtinGroups;
   if (posture === 'none') return [];
-  if (posture === 'all') return [...TOOL_GROUPS];
+  if (posture === 'all') return [...ALL_TOOL_GROUPS];
   return [...posture];
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createMcpServer, mcpTool } from '../plugin-runtime/index.js';
 import type { McpServerFactory } from '../../shared/plugin-host/mcp.js';
-import { TOOL_GROUPS } from '@inharness-ai/agent-adapters';
+import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
 import { CONTEXT_TYPE_REGISTRY } from './chat-context.js';
 import {
   CONTEXT_TYPE_ROWS,
@@ -303,10 +303,10 @@ describe('context-type registry rows (M44 2.1.88)', () => {
   });
 
   it('[section:3f5ej79s] Grupy wbudowane: brief takes every group of the agent library but delegation, the others none', () => {
-    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual(TOOL_GROUPS.filter((g) => g !== 'delegation'));
+    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.brief)).toEqual(ALL_TOOL_GROUPS.filter((g) => g !== 'delegation'));
     for (const ct of ['chat', 'patch', 'ask'] as const) expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY[ct]), ct).toEqual([]);
     // 2.1.89 (M62 `m62ctxreg`): `code_reader` takes every group as well.
-    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([...TOOL_GROUPS]);
+    expect(rowBuiltinGroups(CONTEXT_TYPE_REGISTRY.code_reader)).toEqual([...ALL_TOOL_GROUPS]);
   });
 
   it('[section:3f5ej79s] a row whose subagent must be spawned keeps delegation (2.1.92: brief lost Agent/Task and could not reach diff-explore)', () => {
@@ -361,7 +361,7 @@ describe('the code_reader row (M62 m62ctxreg, 2.1.89)', () => {
     expect(row.uiChrome).toBe('overlay');
     expect(row.posture.kind).toBe('unavailable');
     expect(effectivePlanMode(row, true)).toBe(false);
-    expect(rowBuiltinGroups(row)).toEqual([...TOOL_GROUPS]);
+    expect(rowBuiltinGroups(row)).toEqual([...ALL_TOOL_GROUPS]);
     // 2.1.96: `read, write` — the write is the skill package; 2.1.121: `turn` — the
     // brief banka. A peer turn narrows both away.
     expect(row.operationClasses).toEqual(['read', 'write', 'turn']);

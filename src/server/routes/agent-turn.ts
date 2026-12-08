@@ -1996,10 +1996,11 @@ export async function runAgentTurn(
        * a restriction ("to restrict which tools are available, use the `tools`
        * option instead"). So this widens nothing else and narrows nothing at all.
        *
-       * Unconditional, and safe in both postures: the family sits on the library's
-       * residual allow-list `CLAUDE_CODE_UNGATED_BUILTINS`, so the deny filter this
-       * value passes through never strips it. The constant is imported rather than
-       * spelled out so a rename upstream cannot drift past us in silence.
+       * Unconditional, and safe in both postures: the family belongs to the
+       * library's core `CLAUDE_CODE_CORE_TOOLS` — built-ins outside every tool
+       * group — so the deny filter this value passes through never strips it. The
+       * constant is imported rather than spelled out so a rename upstream cannot
+       * drift past us in silence.
        */
       autoApproveTools: CLAUDE_CODE_TASK_TRACKING_TOOLS,
       onUserInput: input.onUserInput,

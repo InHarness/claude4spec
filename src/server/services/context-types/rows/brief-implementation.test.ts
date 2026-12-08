@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TOOL_GROUPS } from '@inharness-ai/agent-adapters';
+import { ALL_TOOL_GROUPS } from '@inharness-ai/agent-adapters';
 import {
   CONTEXT_TYPE_REGISTRY,
   CONTEXT_TYPE_ROWS,
@@ -83,7 +83,7 @@ describe('the brief_implementation row (M65 pj3hrslu)', () => {
   });
 
   it('[section:pj3hrslu] [section:iwlvtnj7] `Grupy wbudowane: wszystkie` — one value for every role: the row withholds every built-in group, so no role thread has file tools or a shell', () => {
-    expect(new Set(rowBuiltinGroups(BRIEF_IMPLEMENTATION_ROW))).toEqual(new Set(TOOL_GROUPS));
+    expect(new Set(rowBuiltinGroups(BRIEF_IMPLEMENTATION_ROW))).toEqual(new Set(ALL_TOOL_GROUPS));
     for (const g of ['file-read', 'file-write', 'shell'] as const) expect(rowBuiltinGroups(BRIEF_IMPLEMENTATION_ROW)).toContain(g);
   });
 
