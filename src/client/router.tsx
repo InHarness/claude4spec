@@ -684,9 +684,16 @@ function WorkspaceShadowsRoute() {
 
 function WorkspaceRunsRoute() {
   const { show } = useSearch({ from: '/workspace/runs' });
+  const navigate = useNavigate();
   return (
     <RoutePane>
-      <WorkspaceRunsPage show={show} />
+      <WorkspaceRunsPage
+        show={show}
+        // 2.1.127 (ui-view `workspace-runs` → „Filtr”): the toggle writes `?show`; All drops it.
+        onShowChange={(next) =>
+          void navigate({ to: '/workspace/runs', search: next ? { show: next } : {}, replace: true })
+        }
+      />
     </RoutePane>
   );
 }

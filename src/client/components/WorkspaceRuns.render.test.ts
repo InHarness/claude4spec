@@ -4,10 +4,13 @@
  * `/workspace/runs`: the Remote Runs of this workspace read from
  * `GET /api/workspace/runs` in cursor windows (`before`), the host labels from
  * `GET /api/workspace/runner-hosts`; the states `runs-loading`, `runs-empty`,
- * `runs-error`; `?runId` highlights a loaded row or shows it as „Linked run”
- * (read with the filter `runId`); the shadow labels and actions, the waiting
- * handoff, „Gone” / „State unknown”, rows without a task; the poll interval
- * 5 s / 30 s / off and the host label.
+ * `runs-error`, `runs-filter-empty`; the `Active / Finished / All` filter over
+ * the loaded windows and „Load older” (2.1.127); the runId column (short label
+ * linking to the run page, full runId in the tooltip and the copy button), the
+ * report `code` of a failed row, the „continues” and „Superseded by” links to
+ * run pages; the shadow labels and actions, the waiting handoff, „Gone” /
+ * „State unknown”, rows without a task; the poll interval 5 s / 30 s / off and
+ * the host label.
  *
  * The screen and its hooks are rendered; only the network (`fetch`) and the
  * clipboard are stubbed.
@@ -18,26 +21,30 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import {
+  LOAD_OLDER_LABEL,
+  RUNS_EMPTY_MESSAGE,
+  RUNS_FILTER_EMPTY_MESSAGE,
+  WorkspaceRunsPage,
+} from './workspace-runs/WorkspaceRunsPage.js';
+import {
   CANCEL_RUN_LABEL,
   GONE_LABEL,
-  LINKED_RUN_HEADING,
   OPEN_SHADOW_LABEL,
   REMOTE_RUNS_ACTIVE_POLL_MS,
   REMOTE_RUNS_UNKNOWN_POLL_MS,
-  RUNS_EMPTY_MESSAGE,
   SHADOW_ACCEPTED_LABEL,
   SHADOW_FILTERED_LABEL,
   SHADOW_MISSING_LABEL,
   SHADOW_SUPERSEDED_LABEL,
   STATE_UNKNOWN_LABEL,
-  WorkspaceRunsPage,
   hostLabelOf,
+  matchesRunsShow,
   remoteRunsPollInterval,
   waitingHint,
-} from './workspace-runs/WorkspaceRunsPage.js';
+} from './workspace-runs/remote-runs-shared.js';
 import type { RemoteRunRow } from '../lib/workspace-runs-api.js';
 import type { RunnerHostResponse } from '../lib/runner-hosts.js';
-import { workspaceRunHref, workspaceShadowsHref } from '../lib/workspace-shadows.js';
+import { type WorkspaceRunsShow, shortRunId, workspaceRunHref, workspaceShadowsHref } from '../lib/workspace-shadows.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -95,12 +102,24 @@ async function flush() {
   }
 }
 
-async function mount(runId?: string) {
+async function mount(show?: WorkspaceRunsShow, onShowChange?: (show: WorkspaceRunsShow | undefined) => void) {
   await act(async () => {
-    root.render(createElement(QueryClientProvider, { client: qc }, createElement(WorkspaceRunsPage, { runId })));
+    root.render(
+      createElement(QueryClientProvider, { client: qc }, createElement(WorkspaceRunsPage, { show, onShowChange })),
+    );
   });
   await flush();
 }
+
+const shownIds = () =>
+  Array.from(container.querySelectorAll<HTMLElement>('[data-testid="remote-run-row"]')).map((r) => r.getAttribute('data-run-id'));
+
+const unknownRow = (runId: string) =>
+  run(runId, { state: undefined, outcome: undefined, readError: { code: 'RUN_HOST_UNREACHABLE', message: 'Host unreachable.' } });
+const goneRow = (runId: string) =>
+  run(runId, { state: undefined, outcome: undefined, readError: { code: 'RUN_UNKNOWN', message: 'Gone.' } });
+const waitingRow = (runId: string) =>
+  run(runId, { handoff: { summary: 'Q?', decisions: [], conflicts: [], commits: [], runState: 'waiting' } });
 
 const rowOf = (runId: string, scope: ParentNode = container) =>
   scope.querySelector<HTMLElement>(`[data-testid="remote-run-row"][data-run-id="${runId}"]`);
@@ -153,40 +172,211 @@ describe('/workspace/runs — screen states (ui-view workspace-runs, 2.1.124)', 
   });
 });
 
-describe('/workspace/runs — ?runId, windows (2.1.124)', () => {
-  it('[ac:ac-ekran-listy-otwarty-z-runid-wyroznia] a `?runId` in the loaded windows is highlighted, no Linked run read', async () => {
-    windows[''] = { status: 200, body: { data: [run('r-1'), run('r-2')], total: 2 } };
-    await mount('r-2');
-    expect(rowOf('r-2')?.getAttribute('data-highlighted')).toBe('true');
-    expect(rowOf('r-1')?.getAttribute('data-highlighted')).toBeNull();
-    expect(container.querySelector('[data-testid="linked-run"]')).toBeNull();
-    expect(runsRequests()).toEqual([RUNS]);
-  });
-
-  it('[ac:ac-ekran-listy-otwarty-z-runid-spoza-wcz] a `?runId` outside the loaded windows is read with the filter `runId` and shown as „Linked run”', async () => {
-    windows[''] = { status: 200, body: { data: [run('r-1')], total: 5 } };
-    windows['runId=r-old'] = { status: 200, body: { data: [run('r-old')], total: 1 } };
-    await mount('r-old');
-    expect(runsRequests()).toContain(`${RUNS}?runId=r-old`);
-    const linked = container.querySelector<HTMLElement>('[data-testid="linked-run"]')!;
-    expect(linked).not.toBeNull();
-    expect(linked.textContent).toContain(LINKED_RUN_HEADING);
-    expect(rowOf('r-old', linked)?.getAttribute('data-highlighted')).toBe('true');
-  });
-
-  it('[entity:workspace-runs] „Load more” reads the next window with `before` = the runId of the last row', async () => {
+describe('/workspace/runs — windows and „Load older” (2.1.127)', () => {
+  it('[entity:workspace-runs] „Load older” reads the next window with `before` = the runId of the last row', async () => {
     windows[''] = { status: 200, body: { data: [run('r-1'), run('r-2')], total: 3 } };
     windows['before=r-2'] = { status: 200, body: { data: [run('r-3')], total: 3 } };
     await mount();
-    const more = container.querySelector<HTMLButtonElement>('[data-testid="runs-load-more"]')!;
-    expect(more).not.toBeNull();
+    const older = container.querySelector<HTMLButtonElement>('[data-testid="runs-load-older"]')!;
+    expect(older?.textContent).toBe(LOAD_OLDER_LABEL);
     await act(async () => {
-      more.click();
+      older.click();
     });
     await flush();
     expect(runsRequests()).toContain(`${RUNS}?before=r-2`);
     expect(rowOf('r-3')).not.toBeNull();
-    expect(container.querySelector('[data-testid="runs-load-more"]')).toBeNull();
+    // All loaded, no filter: the action is gone.
+    expect(container.querySelector('[data-testid="runs-load-older"]')).toBeNull();
+  });
+
+  it('[entity:workspace-runs] the list reads no `runId` filter and highlights no row', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-1')], total: 1 } };
+    await mount();
+    expect(runsRequests()).toEqual([RUNS]);
+    expect(container.querySelector('[data-testid="linked-run"]')).toBeNull();
+    expect(container.querySelector('[data-highlighted]')).toBeNull();
+  });
+});
+
+describe('/workspace/runs — Active / Finished / All filter (2.1.127)', () => {
+  const mixed = () => ({
+    status: 200,
+    body: {
+      data: [
+        run('r-q', { state: 'queued', outcome: undefined }),
+        run('r-p', { state: 'preparing', outcome: undefined }),
+        run('r-r', { state: 'running', outcome: undefined }),
+        unknownRow('r-u'),
+        run('r-f'),
+        goneRow('r-g'),
+        waitingRow('r-w'),
+      ],
+      total: 7,
+    },
+  });
+
+  it('[ac:ac-filtr-active-listy-remote-runow-pokaz] `Active` shows the rows in a non-terminal state', async () => {
+    windows[''] = mixed();
+    await mount('active');
+    for (const id of ['r-q', 'r-p', 'r-r']) expect(rowOf(id)).not.toBeNull();
+  });
+
+  it('[ac:ac-filtr-active-listy-remote-runow-pokaz-2] `Active` shows a „State unknown” row', async () => {
+    windows[''] = mixed();
+    await mount('active');
+    expect(rowOf('r-u')).not.toBeNull();
+  });
+
+  it('[ac:ac-filtr-active-listy-remote-runow-ukryw] `Active` hides the rows in a terminal state', async () => {
+    windows[''] = mixed();
+    await mount('active');
+    expect(shownIds()).toEqual(['r-q', 'r-p', 'r-r', 'r-u']);
+    for (const id of ['r-f', 'r-g', 'r-w']) expect(rowOf(id)).toBeNull();
+  });
+
+  it('[ac:ac-filtr-finished-listy-remote-runow-pok] `Finished` shows the rows in a terminal state, „Gone” included', async () => {
+    windows[''] = mixed();
+    await mount('finished');
+    expect(rowOf('r-f')).not.toBeNull();
+    expect(rowOf('r-g')).not.toBeNull();
+    for (const id of ['r-q', 'r-p', 'r-r', 'r-u']) expect(rowOf(id)).toBeNull();
+  });
+
+  it('[ac:ac-filtr-finished-listy-remote-runow-pok-2] `Finished` shows a `finished` row whose `runState` is `waiting`', async () => {
+    windows[''] = mixed();
+    await mount('finished');
+    expect(rowOf('r-w')).not.toBeNull();
+    expect(matchesRunsShow(waitingRow('x'), 'finished')).toBe(true);
+    expect(matchesRunsShow(waitingRow('x'), 'active')).toBe(false);
+  });
+
+  it('[entity:workspace-runs] All (no `show`) shows every loaded row; the filter adds no query', async () => {
+    windows[''] = mixed();
+    await mount();
+    expect(shownIds()).toEqual(['r-q', 'r-p', 'r-r', 'r-u', 'r-f', 'r-g', 'r-w']);
+    expect(container.querySelector('[data-testid="runs-filter"]')?.getAttribute('data-show')).toBe('all');
+    expect(runsRequests()).toEqual([RUNS]);
+  });
+
+  it('[entity:workspace-runs] the toggle filters the loaded rows and reports the choice for `?show`', async () => {
+    windows[''] = mixed();
+    const picks: Array<WorkspaceRunsShow | undefined> = [];
+    await mount(undefined, (s) => picks.push(s));
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runs-filter-active"]')!.click();
+    });
+    expect(shownIds()).toEqual(['r-q', 'r-p', 'r-r', 'r-u']);
+    expect(container.querySelector('[data-testid="runs-filter-active"]')?.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="runs-filter-all"]')!.click();
+    });
+    expect(shownIds()).toHaveLength(7);
+    expect(picks).toEqual(['active', undefined]);
+    expect(runsRequests()).toEqual([RUNS]);
+  });
+
+  it('[ac:ac-filtr-listy-remote-runow-ktory-nie-zo] a filter that leaves no loaded row shows `runs-filter-empty` with „Load older”', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-f1'), run('r-f2')], total: 3 } };
+    windows['before=r-f2'] = { status: 200, body: { data: [run('r-a', { state: 'running', outcome: undefined })], total: 3 } };
+    await mount('active');
+    const empty = container.querySelector<HTMLElement>('[data-testid="runs-filter-empty"]')!;
+    expect(empty.textContent).toContain(RUNS_FILTER_EMPTY_MESSAGE);
+    expect(container.querySelector('[data-testid="runs-empty"]')).toBeNull();
+    const older = empty.querySelector<HTMLButtonElement>('[data-testid="runs-load-older"]')!;
+    expect(older.textContent).toBe(LOAD_OLDER_LABEL);
+    await act(async () => {
+      older.click();
+    });
+    await flush();
+    expect(runsRequests()).toContain(`${RUNS}?before=r-f2`);
+    expect(shownIds()).toEqual(['r-a']);
+  });
+
+  it('[ac:ac-przefiltrowany-widok-listy-remote-run] a filtered view shows „Load older” under its rows', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-a', { state: 'running', outcome: undefined }), run('r-f')], total: 9 } };
+    await mount('active');
+    const list = container.querySelector<HTMLElement>('[data-testid="remote-runs-list"]')!;
+    const older = list.querySelector<HTMLButtonElement>('[data-testid="runs-load-older"]')!;
+    expect(older.textContent).toBe(LOAD_OLDER_LABEL);
+    expect(older.disabled).toBe(false);
+  });
+});
+
+describe('/workspace/runs — runId column and run-page links (2.1.127)', () => {
+  const FULL = '01jrun00000000000000abcdefgh';
+
+  it('[ac:ac-wiersz-listy-remote-runow-pokazuje-sk] the row shows the short runId linking to the run page, the full runId in the tooltip', async () => {
+    windows[''] = { status: 200, body: { data: [run(FULL)], total: 1 } };
+    await mount();
+    const link = rowOf(FULL)!.querySelector<HTMLAnchorElement>('[data-testid="run-page-link"]')!;
+    expect(link.textContent).toBe(shortRunId(FULL));
+    expect(link.textContent).toBe('abcdefgh');
+    expect(link.getAttribute('title')).toBe(FULL);
+    expect(link.getAttribute('href')).toBe(workspaceRunHref(FULL));
+  });
+
+  it('[ac:ac-kopiowanie-runid-z-wiersza-listy-remo] copying the runId of a row gives the full runId', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    windows[''] = { status: 200, body: { data: [run(FULL)], total: 1 } };
+    await mount();
+    const copy = rowOf(FULL)!.querySelector<HTMLButtonElement>('[data-testid="run-id-copy"]')!;
+    await act(async () => {
+      copy.click();
+    });
+    await flush();
+    expect(writeText).toHaveBeenCalledWith(FULL);
+  });
+
+  it('[ac:ac-wiersz-listy-remote-runow-z-raportem] a row with a `failed` report shows the report\'s code', async () => {
+    windows[''] = {
+      status: 200,
+      body: {
+        data: [
+          run('r-x', {
+            outcome: 'completed',
+            handoff: {
+              summary: 'Failed.',
+              decisions: [],
+              conflicts: [],
+              commits: [],
+              runState: 'failed',
+              code: 'UNIT_CHECK_FAILED',
+              message: 'The check failed twice.',
+            },
+          }),
+        ],
+        total: 1,
+      },
+    };
+    await mount();
+    const result = rowOf('r-x')!.querySelector<HTMLElement>('[data-testid="run-result"]')!;
+    expect(result.querySelector('[data-testid="run-handoff-code"]')?.textContent).toBe('UNIT_CHECK_FAILED');
+    // The message is on the page of the Remote Run, not in the row.
+    expect(result.textContent).not.toContain('The check failed twice.');
+  });
+
+  it('[ac:ac-link-continues-w-wierszu-listy-remote] „continues” links to the page of the parent Remote Run', async () => {
+    windows[''] = { status: 200, body: { data: [run('r-child', { parentRunId: FULL })], total: 1 } };
+    await mount();
+    const cont = rowOf('r-child')!.querySelector<HTMLElement>('[data-testid="run-continues"]')!;
+    expect(cont.textContent).toContain('continues');
+    const link = cont.querySelector<HTMLAnchorElement>('[data-testid="run-link"]')!;
+    expect(link.getAttribute('href')).toBe(workspaceRunHref(FULL));
+    expect(link.textContent).toBe(shortRunId(FULL));
+    expect(link.getAttribute('title')).toBe(FULL);
+  });
+
+  it('[ac:ac-link-superseded-by-w-wierszu-listy-re] „Superseded by” links to the page of each successor', async () => {
+    windows[''] = {
+      status: 200,
+      body: { data: [run('r-s', { shadow: { status: 'superseded', supersededBy: [FULL] } })], total: 1 },
+    };
+    await mount();
+    const line = rowOf('r-s')!.querySelector<HTMLElement>('[data-testid="run-shadow"]')!;
+    const link = line.querySelector<HTMLAnchorElement>('[data-testid="run-link"]')!;
+    expect(link.getAttribute('href')).toBe(workspaceRunHref(FULL));
+    expect(link.textContent).toBe('abcdefgh');
   });
 });
 

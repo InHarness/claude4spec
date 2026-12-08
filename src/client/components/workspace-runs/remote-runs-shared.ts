@@ -1,0 +1,137 @@
+/**
+ * 2.1.127 (M55 L5 `odxso9ah`, ui-view `workspace-runs` and `workspace-run`) —
+ * what the Remote Runs list and the page of one Remote Run share: the query
+ * keys, the poll interval, the classification of a row (non-terminal, „State
+ * unknown”, „Gone”, the list filter), the host label and the labels of the
+ * shadow `<runId>/work`.
+ */
+import { runnerHostName, type RunnerHostResponse } from '../../lib/runner-hosts.js';
+import type { RemoteRunRow } from '../../lib/workspace-runs-api.js';
+import type { WorkspaceRunsShow } from '../../lib/workspace-shadows.js';
+import { workspaceShadowsHref } from '../../lib/workspace-shadows.js';
+
+/** The prefix of every Remote Runs query (invalidated after a cancel). */
+export const REMOTE_RUNS_QUERY_KEY = ['remote-runs'] as const;
+
+/** The key of one window of the list; the first window has no cursor. */
+export function remoteRunsWindowKey(before: string | undefined) {
+  return ['remote-runs', { before }] as const;
+}
+
+/** The key of one Remote Run read with the filter `runId` (the page of the Remote Run). */
+export function remoteRunKey(runId: string) {
+  return ['remote-runs', { runId }] as const;
+}
+
+/** Poll intervals of M55 L5 „Stan”. */
+export const REMOTE_RUNS_ACTIVE_POLL_MS = 5_000;
+export const REMOTE_RUNS_UNKNOWN_POLL_MS = 30_000;
+
+/** The known non-terminal states — Cancel stands on them and they keep the 5 s poll. */
+export const NON_TERMINAL_STATES: ReadonlySet<string> = new Set(['queued', 'preparing', 'running']);
+
+/**
+ * The `readError` codes of a Remote Run that is gone: the row is labelled
+ * „Gone” with the `message` and is terminal. Every other code is
+ * „State unknown”.
+ */
+export const GONE_READ_ERROR_CODES: ReadonlySet<string> = new Set([
+  'RUN_UNTRACEABLE',
+  'RUN_HOST_WITHOUT_RUNS',
+  'RUN_UNKNOWN',
+  'RUN_HOST_NOT_FOUND',
+  'RUN_RECORD_UNREADABLE',
+]);
+
+/** Whether a row's state could not be read for a reason that may pass („State unknown”). */
+export function isStateUnknown(row: RemoteRunRow): boolean {
+  return !!row.readError && !GONE_READ_ERROR_CODES.has(row.readError.code);
+}
+
+/** Whether a row is in a known non-terminal state. */
+export function isNonTerminal(row: RemoteRunRow): boolean {
+  return !row.readError && !!row.state && NON_TERMINAL_STATES.has(row.state);
+}
+
+/**
+ * The poll interval of a set of rows: 5 s while a row is non-terminal, else
+ * 30 s while a row is „State unknown”, else no polling (`false`).
+ */
+export function remoteRunsPollInterval(rows: readonly RemoteRunRow[] | undefined): number | false {
+  if (!rows || rows.length === 0) return false;
+  if (rows.some(isNonTerminal)) return REMOTE_RUNS_ACTIVE_POLL_MS;
+  if (rows.some(isStateUnknown)) return REMOTE_RUNS_UNKNOWN_POLL_MS;
+  return false;
+}
+
+/**
+ * 2.1.127 (ui-view `workspace-runs` → „Filtr”): whether a row passes the list
+ * filter. `active` keeps the non-terminal rows and the „State unknown” ones;
+ * `finished` keeps the rest („Gone”, and `finished` with `runState = waiting`
+ * included); no filter (All) keeps every row.
+ */
+export function matchesRunsShow(row: RemoteRunRow, show: WorkspaceRunsShow | undefined): boolean {
+  if (!show) return true;
+  const active = isNonTerminal(row) || isStateUnknown(row);
+  return show === 'active' ? active : !active;
+}
+
+/**
+ * The host label of a row: the row's `label`, else its `hostName`, else the
+ * label of the host record bound to `hostId` (`['runner-hosts']`), else `hostId`.
+ */
+export function hostLabelOf(row: RemoteRunRow, hosts: readonly RunnerHostResponse[] | undefined): string {
+  if (row.host.label) return row.host.label;
+  if (row.host.hostName) return row.host.hostName;
+  const record = hosts?.find((h) => h.binding?.hostId === row.host.hostId);
+  return record ? runnerHostName(record) : row.host.hostId;
+}
+
+/** The labels of the shadow `<runId>/work` (ui-view `workspace-runs` → „Akcje i etykiety wiersza”). */
+export const OPEN_SHADOW_LABEL = 'Open shadow';
+export const SHADOW_ACCEPTED_LABEL = 'Accepted';
+export const SHADOW_SUPERSEDED_LABEL = 'Superseded by';
+export const SHADOW_FILTERED_LABEL = 'Shadow not listed';
+export const SHADOW_MISSING_LABEL = 'No shadow (rejected or removed)';
+export const GONE_LABEL = 'Gone';
+export const STATE_UNKNOWN_LABEL = 'State unknown';
+
+/** The action that opens the `remote-run-cancel` window. */
+export const CANCEL_RUN_LABEL = 'Cancel';
+
+/** Whether a row carries Cancel: a known state `queued`, `preparing` or `running`. */
+export function isCancellable(row: RemoteRunRow): boolean {
+  return isNonTerminal(row);
+}
+
+/** The hint of a Remote Run stopped on a question of its workflow run, with the FULL runId. */
+export function waitingHint(runId: string): string {
+  return `Ask the agent in any chat of this workspace to continue run ${runId}`;
+}
+
+/** Whether a row is a finished Remote Run whose workflow run waits on a question. */
+export function isWaitingHandoff(row: RemoteRunRow): boolean {
+  return !row.readError && row.state === 'finished' && row.handoff?.runState === 'waiting';
+}
+
+/** The address of the shadow `<runId>/work` on `/workspace/shadows`, the `ref` percent-encoded. */
+export function remoteRunShadowHref(runId: string): string {
+  return workspaceShadowsHref(`${runId}/work`);
+}
+
+/** The absolute address of a plan input, `/p/{projectId}/plans/{slug}` with `slug` = path without `.md`. */
+export function remoteRunPlanHref(artifact: { projectId: string; path: string }): string {
+  const slug = artifact.path.replace(/\.md$/, '');
+  return `/p/${encodeURIComponent(artifact.projectId)}/plans/${encodeURIComponent(slug)}`;
+}
+
+/** A duration as `1h 02m`, `3m 05s` or `12s`; a negative one counts as zero. */
+export function formatDuration(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
+  return `${s}s`;
+}

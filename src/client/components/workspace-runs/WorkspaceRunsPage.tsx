@@ -6,93 +6,65 @@
  * `GET /api/workspace/runner-hosts`.
  *
  * Queries (M55 L5 „Stan”):
- * - `['remote-runs', { before }]` — the windows of the list; the next window is
- *   read with the cursor `before` = the runId of the last loaded row;
- * - `['remote-runs', { runId }]` — „Linked run”, a `?runId` outside the loaded
- *   windows, read through the same route with the filter `runId`;
+ * - `['remote-runs', { before }]` — the windows of the list; the next window
+ *   („Load older”) is read with the cursor `before` = the runId of the last
+ *   loaded row;
  * - `['runner-hosts']` — the host labels of the rows.
  *
- * Polling: a window (and the Linked run) is read again every 5 s while one of
- * its rows is in a non-terminal state, every 30 s while one has a `readError`
- * „State unknown”, and not at all otherwise.
+ * 2.1.127: one Remote Run has its own page (ui-view `workspace-run`), so the
+ * list no longer takes a `runId`; the `Active / Finished / All` filter (`?show`)
+ * works over the loaded windows only and adds no query. The helpers shared
+ * with the page of one Remote Run live in `remote-runs-shared.ts`.
+ *
+ * Polling: a window is read again every 5 s while one of its rows is in a
+ * non-terminal state, every 30 s while one has a `readError` „State unknown”,
+ * and not at all otherwise.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
-import { RUNNER_HOSTS_QUERY_KEY, runnerHostName, runnerHostsApi, type RunnerHostResponse } from '../../lib/runner-hosts.js';
+import { RUNNER_HOSTS_QUERY_KEY, runnerHostsApi } from '../../lib/runner-hosts.js';
 import { workspaceRunsApi, type RemoteRunRow, type WorkspaceRunsPage as RunsWindow } from '../../lib/workspace-runs-api.js';
-import { type WorkspaceRunsShow, workspaceRunHref, workspaceShadowsHref } from '../../lib/workspace-shadows.js';
+import { type WorkspaceRunsShow, shortRunId, workspaceRunHref } from '../../lib/workspace-shadows.js';
 import { EmptyState } from '../../host-ui-kit/list/EmptyState.js';
 import { LoadingState } from '../../host-ui-kit/actions/LoadingState.js';
 import { openModal } from '../../ui/events.js';
-
-/** The prefix of every query of this screen (invalidated after a cancel). */
-export const REMOTE_RUNS_QUERY_KEY = ['remote-runs'] as const;
-
-/** The key of one window of the list; the first window has no cursor. */
-export function remoteRunsWindowKey(before: string | undefined) {
-  return ['remote-runs', { before }] as const;
-}
-
-/** The key of „Linked run”. */
-export function remoteRunsLinkedKey(runId: string) {
-  return ['remote-runs', { runId }] as const;
-}
-
-/** Poll intervals of M55 L5 „Stan”. */
-export const REMOTE_RUNS_ACTIVE_POLL_MS = 5_000;
-export const REMOTE_RUNS_UNKNOWN_POLL_MS = 30_000;
+import { CopyRunIdButton } from './CopyRunIdButton.js';
+import {
+  CANCEL_RUN_LABEL,
+  GONE_LABEL,
+  OPEN_SHADOW_LABEL,
+  SHADOW_ACCEPTED_LABEL,
+  SHADOW_FILTERED_LABEL,
+  SHADOW_MISSING_LABEL,
+  SHADOW_SUPERSEDED_LABEL,
+  STATE_UNKNOWN_LABEL,
+  formatDuration,
+  hostLabelOf,
+  isCancellable,
+  isNonTerminal,
+  isStateUnknown,
+  isWaitingHandoff,
+  matchesRunsShow,
+  remoteRunPlanHref,
+  remoteRunShadowHref,
+  remoteRunsPollInterval,
+  remoteRunsWindowKey,
+  waitingHint,
+} from './remote-runs-shared.js';
 
 /** The screen states (ui-view `workspace-runs` → `states`). */
 export const RUNS_EMPTY_MESSAGE = 'No remote runs in this workspace.';
-export const LINKED_RUN_HEADING = 'Linked run';
+export const RUNS_FILTER_EMPTY_MESSAGE = 'No matching runs in the loaded runs.';
 
-/** The known non-terminal states — Cancel stands on them and they keep the 5 s poll. */
-export const NON_TERMINAL_STATES: ReadonlySet<string> = new Set(['queued', 'preparing', 'running']);
+/** The action that reads the next (older) window of the list. */
+export const LOAD_OLDER_LABEL = 'Load older';
 
-/**
- * The `readError` codes of a Remote Run that is gone: the row is labelled
- * „Gone” with the `message` and is terminal. Every other code is
- * „State unknown”.
- */
-export const GONE_READ_ERROR_CODES: ReadonlySet<string> = new Set([
-  'RUN_UNTRACEABLE',
-  'RUN_HOST_WITHOUT_RUNS',
-  'RUN_UNKNOWN',
-  'RUN_HOST_NOT_FOUND',
-  'RUN_RECORD_UNREADABLE',
-]);
-
-/** Whether a row's state could not be read for a reason that may pass („State unknown”). */
-export function isStateUnknown(row: RemoteRunRow): boolean {
-  return !!row.readError && !GONE_READ_ERROR_CODES.has(row.readError.code);
-}
-
-/** Whether a row is in a known non-terminal state. */
-export function isNonTerminal(row: RemoteRunRow): boolean {
-  return !row.readError && !!row.state && NON_TERMINAL_STATES.has(row.state);
-}
-
-/**
- * The poll interval of one window: 5 s while a row is non-terminal, else 30 s
- * while a row is „State unknown”, else no polling (`false`).
- */
-export function remoteRunsPollInterval(rows: readonly RemoteRunRow[] | undefined): number | false {
-  if (!rows || rows.length === 0) return false;
-  if (rows.some(isNonTerminal)) return REMOTE_RUNS_ACTIVE_POLL_MS;
-  if (rows.some(isStateUnknown)) return REMOTE_RUNS_UNKNOWN_POLL_MS;
-  return false;
-}
-
-/**
- * The host label of a row: the row's `label`, else its `hostName`, else the
- * label of the host record bound to `hostId` (`['runner-hosts']`), else `hostId`.
- */
-export function hostLabelOf(row: RemoteRunRow, hosts: readonly RunnerHostResponse[] | undefined): string {
-  if (row.host.label) return row.host.label;
-  if (row.host.hostName) return row.host.hostName;
-  const record = hosts?.find((h) => h.binding?.hostId === row.host.hostId);
-  return record ? runnerHostName(record) : row.host.hostId;
-}
+/** The options of the list filter, in the order of the toggle; `undefined` = All. */
+export const RUNS_FILTER_OPTIONS: ReadonlyArray<{ value: WorkspaceRunsShow | undefined; label: string; id: string }> = [
+  { value: 'active', label: 'Active', id: 'active' },
+  { value: 'finished', label: 'Finished', id: 'finished' },
+  { value: undefined, label: 'All', id: 'all' },
+];
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -100,16 +72,25 @@ function errorMessage(error: unknown): string {
 }
 
 export interface WorkspaceRunsPageProps {
-  /** `?runId` — the Remote Run the screen highlights, or shows as „Linked run”. */
-  runId?: string;
   /** 2.1.127 `?show` — the list filter (`active` / `finished`); absent = All. */
   show?: WorkspaceRunsShow;
+  /** Called when the user picks a filter; the route writes it to `?show`. */
+  onShowChange?: (show: WorkspaceRunsShow | undefined) => void;
 }
 
-export function WorkspaceRunsPage({ runId }: WorkspaceRunsPageProps) {
+export function WorkspaceRunsPage({ show, onShowChange }: WorkspaceRunsPageProps) {
   // The cursors of the loaded windows: the first window has none, each next
   // one the runId of the last row of the window before it.
   const [cursors, setCursors] = useState<Array<string | undefined>>([undefined]);
+  // The filter follows `?show`; without a route handler it is kept locally.
+  const [filter, setFilter] = useState<WorkspaceRunsShow | undefined>(show);
+  useEffect(() => {
+    setFilter(show);
+  }, [show]);
+  const pickFilter = (next: WorkspaceRunsShow | undefined) => {
+    setFilter(next);
+    onShowChange?.(next);
+  };
 
   const hostsQuery = useQuery({
     queryKey: RUNNER_HOSTS_QUERY_KEY,
@@ -137,37 +118,43 @@ export function WorkspaceRunsPage({ runId }: WorkspaceRunsPageProps) {
     }
     return out;
   }, [windows]);
+  const shown = useMemo(() => rows.filter((row) => matchesRunsShow(row, filter)), [rows, filter]);
   const total = first?.data?.total ?? 0;
   const lastWindow = windows[windows.length - 1];
   const loadingMore = cursors.length > 1 && !!lastWindow?.isLoading;
   const lastRow = rows[rows.length - 1];
   const hasMore = !!first?.data && rows.length < total && !!lastRow && !loadingMore && !lastWindow?.isError;
 
-  const inWindows = !!runId && rows.some((r) => r.runId === runId);
-  const linkedEnabled = !!runId && !!first?.data && !inWindows;
-  const linkedQuery = useQuery({
-    queryKey: remoteRunsLinkedKey(runId ?? ''),
-    queryFn: () => workspaceRunsApi.list({ runId }),
-    enabled: linkedEnabled,
-    refetchInterval: (query) => remoteRunsPollInterval(query.state.data?.data),
-  });
-  const linkedRow = linkedEnabled ? linkedQuery.data?.data.find((r) => r.runId === runId) : undefined;
-
-  // A `?runId` row in the loaded windows is scrolled into view (once per runId).
-  const highlightRef = useRef<HTMLDivElement | null>(null);
-  const scrolledFor = useRef<string | null>(null);
-  useEffect(() => {
-    if (!runId || !inWindows || scrolledFor.current === runId) return;
-    scrolledFor.current = runId;
-    highlightRef.current?.scrollIntoView?.({ block: 'center' });
-  }, [runId, inWindows]);
-
-  const loadMore = () => {
+  const loadOlder = () => {
     if (!lastRow) return;
     setCursors((c) => (c.includes(lastRow.runId) ? c : [...c, lastRow.runId]));
   };
 
   const hosts = hostsQuery.data;
+
+  // A filtered view always carries „Load older”: the windows are ordered by
+  // runId, not by state, so a matching row may lie in a window not read yet.
+  // With nothing older to read the action stands disabled.
+  const loadOlderAction =
+    hasMore || (filter && !loadingMore) ? (
+      <button
+        type="button"
+        className="self-start text-[12.5px] underline disabled:no-underline disabled:opacity-50"
+        style={{ color: 'var(--c-ink)' }}
+        onClick={loadOlder}
+        disabled={!hasMore}
+        data-testid="runs-load-older"
+      >
+        {LOAD_OLDER_LABEL}
+      </button>
+    ) : null;
+
+  const moreError =
+    lastWindow?.isError && cursors.length > 1 ? (
+      <div role="alert" className="text-[12px]" style={{ color: 'var(--c-danger, #b42318)' }} data-testid="runs-more-error">
+        {errorMessage(lastWindow.error)}
+      </div>
+    ) : null;
 
   let body;
   if (!first || first.isLoading) {
@@ -193,61 +180,87 @@ export function WorkspaceRunsPage({ runId }: WorkspaceRunsPageProps) {
         <EmptyState title={RUNS_EMPTY_MESSAGE} />
       </div>
     );
+  } else if (shown.length === 0) {
+    body = (
+      <div className="flex flex-col gap-2" data-testid="runs-filter-empty">
+        <EmptyState title={RUNS_FILTER_EMPTY_MESSAGE} />
+        {moreError}
+        {loadingMore && <LoadingState lines={2} height={18} />}
+        {loadOlderAction}
+      </div>
+    );
   } else {
     body = (
       <div className="flex flex-col gap-2" data-testid="remote-runs-list">
         <RunsTableHeader />
-        {rows.map((row) => {
-          const highlighted = row.runId === runId;
-          return (
-            <div key={row.runId} ref={highlighted ? highlightRef : undefined}>
-              <RemoteRunRowView row={row} hostLabel={hostLabelOf(row, hosts)} highlighted={highlighted} />
-            </div>
-          );
-        })}
-        {lastWindow?.isError && cursors.length > 1 && (
-          <div role="alert" className="text-[12px]" style={{ color: 'var(--c-danger, #b42318)' }} data-testid="runs-more-error">
-            {errorMessage(lastWindow.error)}
-          </div>
-        )}
+        {shown.map((row) => (
+          <RemoteRunRowView key={row.runId} row={row} hostLabel={hostLabelOf(row, hosts)} />
+        ))}
+        {moreError}
         {loadingMore && <LoadingState lines={2} height={18} />}
-        {hasMore && (
-          <button
-            type="button"
-            className="self-start text-[12.5px] underline"
-            style={{ color: 'var(--c-ink)' }}
-            onClick={loadMore}
-            data-testid="runs-load-more"
-          >
-            Load more
-          </button>
-        )}
+        {loadOlderAction}
       </div>
     );
   }
 
   return (
     <div className="flex flex-col gap-4 px-8 py-6" data-testid="workspace-runs">
-      <h1 className="text-[18px] font-semibold" style={{ color: 'var(--c-ink)' }}>
-        Remote runs
-      </h1>
-      {linkedRow && (
-        <section className="flex flex-col gap-2" data-testid="linked-run">
-          <h2 className="text-[13px] font-semibold" style={{ color: 'var(--c-subtle)' }}>
-            {LINKED_RUN_HEADING}
-          </h2>
-          <RemoteRunRowView row={linkedRow} hostLabel={hostLabelOf(linkedRow, hosts)} highlighted />
-        </section>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-[18px] font-semibold" style={{ color: 'var(--c-ink)' }}>
+          Remote runs
+        </h1>
+        <RunsFilterToggle value={filter} onChange={pickFilter} />
+      </div>
       {body}
     </div>
   );
 }
 
-/** The column headings, in the order of ui-view `workspace-runs` → „Kolumny wiersza”. */
-export const RUN_COLUMNS = ['Ordered', 'Workflow', 'Input', 'Host', 'State', 'Time', 'Result', 'Stop signal'] as const;
+/** The `Active / Finished / All` toggle (ui-view `workspace-runs` → „Filtr”). */
+function RunsFilterToggle({
+  value,
+  onChange,
+}: {
+  value: WorkspaceRunsShow | undefined;
+  onChange: (next: WorkspaceRunsShow | undefined) => void;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Filter remote runs"
+      className="inline-flex overflow-hidden rounded-md text-[12px]"
+      style={{ border: '1px solid var(--c-hair-strong)' }}
+      data-testid="runs-filter"
+      data-show={value ?? 'all'}
+    >
+      {RUNS_FILTER_OPTIONS.map((opt) => {
+        const pressed = opt.value === value;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            className="px-3 py-1"
+            style={{
+              background: pressed ? 'var(--c-ink)' : 'var(--c-card)',
+              color: pressed ? 'var(--c-card)' : 'var(--c-ink)',
+            }}
+            aria-pressed={pressed}
+            onClick={() => onChange(opt.value)}
+            data-testid={`runs-filter-${opt.id}`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
-const ROW_GRID = 'grid grid-cols-[minmax(130px,1fr)_minmax(90px,1fr)_minmax(120px,1.4fr)_minmax(90px,1fr)_minmax(80px,0.8fr)_minmax(110px,1fr)_minmax(140px,1.6fr)_minmax(70px,0.6fr)] gap-3 items-start';
+/** The column headings, in the order of ui-view `workspace-runs` → „Kolumny wiersza”. */
+export const RUN_COLUMNS = ['Run', 'Ordered', 'Workflow', 'Input', 'Host', 'State', 'Time', 'Result', 'Stop signal'] as const;
+
+const ROW_GRID =
+  'grid grid-cols-[minmax(110px,0.9fr)_minmax(130px,1fr)_minmax(90px,1fr)_minmax(120px,1.4fr)_minmax(90px,1fr)_minmax(80px,0.8fr)_minmax(110px,1fr)_minmax(140px,1.6fr)_minmax(70px,0.6fr)] gap-3 items-start';
 
 function RunsTableHeader() {
   return (
@@ -259,65 +272,10 @@ function RunsTableHeader() {
   );
 }
 
-interface RemoteRunRowViewProps {
-  row: RemoteRunRow;
-  hostLabel: string;
-  highlighted: boolean;
-}
-
 function formatTime(iso: string | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
-
-/** A duration as `1h 02m`, `3m 05s` or `12s`; a negative one counts as zero. */
-export function formatDuration(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m`;
-  if (m > 0) return `${m}m ${String(s).padStart(2, '0')}s`;
-  return `${s}s`;
-}
-
-/** The labels of the shadow `<runId>/work` (ui-view `workspace-runs` → „Akcje i etykiety wiersza”). */
-export const OPEN_SHADOW_LABEL = 'Open shadow';
-export const SHADOW_ACCEPTED_LABEL = 'Accepted';
-export const SHADOW_SUPERSEDED_LABEL = 'Superseded by';
-export const SHADOW_FILTERED_LABEL = 'Shadow not listed';
-export const SHADOW_MISSING_LABEL = 'No shadow (rejected or removed)';
-export const GONE_LABEL = 'Gone';
-export const STATE_UNKNOWN_LABEL = 'State unknown';
-
-/** The row action that opens the `remote-run-cancel` window. */
-export const CANCEL_RUN_LABEL = 'Cancel';
-
-/** Whether a row carries Cancel: a known state `queued`, `preparing` or `running`. */
-export function isCancellable(row: RemoteRunRow): boolean {
-  return isNonTerminal(row);
-}
-
-/** The hint of a Remote Run stopped on a question of its workflow run. */
-export function waitingHint(runId: string): string {
-  return `Ask the agent in any chat of this workspace to continue run ${runId}`;
-}
-
-/** The address of the shadow `<runId>/work` on `/workspace/shadows`, the `ref` percent-encoded. */
-export function remoteRunShadowHref(runId: string): string {
-  return workspaceShadowsHref(`${runId}/work`);
-}
-
-/** The absolute address of a plan input, `/p/{projectId}/plans/{slug}` with `slug` = path without `.md`. */
-export function remoteRunPlanHref(artifact: { projectId: string; path: string }): string {
-  const slug = artifact.path.replace(/\.md$/, '');
-  return `/p/${encodeURIComponent(artifact.projectId)}/plans/${encodeURIComponent(slug)}`;
-}
-
-/** Whether a row is a finished Remote Run whose workflow run waits on a question. */
-export function isWaitingHandoff(row: RemoteRunRow): boolean {
-  return !row.readError && row.state === 'finished' && row.handoff?.runState === 'waiting';
 }
 
 /** The current time, ticking every second while `active`. */
@@ -335,11 +293,27 @@ function useNow(active: boolean): number {
 const LINK_STYLE = { color: 'var(--c-ink)', textDecoration: 'underline' } as const;
 const MUTED_STYLE = { color: 'var(--c-subtle)' } as const;
 
-function RunLink({ runId }: { runId: string }) {
+/** A link to the page of a Remote Run: the short runId as its label, the full runId in the tooltip. */
+function RunLink({ runId, testId = 'run-link' }: { runId: string; testId?: string }) {
   return (
-    <a href={workspaceRunHref(runId)} style={LINK_STYLE} className="break-all" data-testid="run-link">
-      {runId}
+    <a href={workspaceRunHref(runId)} title={runId} style={LINK_STYLE} className="font-mono" data-testid={testId}>
+      {shortRunId(runId)}
     </a>
+  );
+}
+
+/** The runId cell: the short label linking to the run page, the full runId in the tooltip and the copy button. */
+function RunIdCell({ row }: { row: RemoteRunRow }) {
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="run-id">
+      <RunLink runId={row.runId} testId="run-page-link" />
+      <CopyRunIdButton runId={row.runId} testId="run-id-copy" />
+      {row.parentRunId && (
+        <div className="text-[11.5px]" style={MUTED_STYLE} data-testid="run-continues">
+          continues <RunLink runId={row.parentRunId} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -389,20 +363,27 @@ function TimeCell({ row, now }: { row: RemoteRunRow; now: number }) {
   return (
     <div data-testid="run-time" className="flex flex-col">
       {!Number.isNaN(started) && <span>{formatDuration(now - started)} elapsed</span>}
-      {!Number.isNaN(deadline) && (
-        <span style={MUTED_STYLE}>{formatDuration(deadline - now)} left</span>
-      )}
+      {!Number.isNaN(deadline) && <span style={MUTED_STYLE}>{formatDuration(deadline - now)} left</span>}
     </div>
   );
 }
 
-/** The result cell: the outcome with its reason and the master's hint. */
+/**
+ * The result cell: the outcome with its reason and the master's hint; for a
+ * `failed` report also the report's `code` from `handoff` (its `message` is on
+ * the page of the Remote Run).
+ */
 function ResultCell({ row }: { row: RemoteRunRow }) {
   if (row.readError) return <div data-testid="run-result" />;
   const head = [row.outcome, row.reason].filter(Boolean).join(' — ');
   return (
     <div data-testid="run-result" className="break-words">
       {head}
+      {row.handoff?.code && (
+        <div className="font-mono text-[11.5px]" data-testid="run-handoff-code">
+          {row.handoff.code}
+        </div>
+      )}
       {row.reasonHint && (
         <div className="text-[11.5px]" style={MUTED_STYLE} data-testid="run-reason-hint">
           {row.reasonHint}
@@ -446,17 +427,8 @@ function ShadowLine({ row }: { row: RemoteRunRow }) {
   }
 }
 
-/** A finished Remote Run waiting on a question: the handoff's summary and the hint with a copy of the runId. */
+/** A finished Remote Run waiting on a question: the handoff's summary and the hint with the full runId and its copy. */
 function WaitingHandoff({ row }: { row: RemoteRunRow }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(row.runId);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
   return (
     <div className="flex flex-col gap-1" data-testid="run-waiting">
       {row.handoff?.summary && (
@@ -466,22 +438,14 @@ function WaitingHandoff({ row }: { row: RemoteRunRow }) {
       )}
       <div className="flex flex-wrap items-center gap-2" style={MUTED_STYLE}>
         <span data-testid="run-waiting-hint">{waitingHint(row.runId)}</span>
-        <button
-          type="button"
-          className="text-[11.5px] underline"
-          style={{ color: 'var(--c-ink)' }}
-          onClick={() => void copy()}
-          data-testid="run-copy-run-id"
-        >
-          {copied ? 'Copied' : 'Copy runId'}
-        </button>
+        <CopyRunIdButton runId={row.runId} />
       </div>
     </div>
   );
 }
 
-/** One row of the list (and the „Linked run” block). */
-function RemoteRunRowView({ row, hostLabel, highlighted }: RemoteRunRowViewProps) {
+/** One row of the list. */
+function RemoteRunRowView({ row, hostLabel }: { row: RemoteRunRow; hostLabel: string }) {
   const now = useNow(isNonTerminal(row));
   const waiting = isWaitingHandoff(row);
   const hasShadow = !!row.shadow && !row.readError;
@@ -492,25 +456,13 @@ function RemoteRunRowView({ row, hostLabel, highlighted }: RemoteRunRowViewProps
   return (
     <div
       className="flex flex-col gap-2 rounded-lg px-3 py-2 text-[12.5px]"
-      style={{
-        background: highlighted ? 'var(--c-accent-soft, var(--c-card))' : 'var(--c-card)',
-        border: highlighted ? '1px solid var(--c-accent, var(--c-hair-strong))' : '1px solid var(--c-hair)',
-        color: 'var(--c-ink)',
-      }}
+      style={{ background: 'var(--c-card)', border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
       data-testid="remote-run-row"
       data-run-id={row.runId}
-      data-highlighted={highlighted ? 'true' : undefined}
-      aria-current={highlighted ? 'true' : undefined}
     >
       <div className={ROW_GRID}>
-        <div title={row.runId}>
-          {formatTime(row.createdAt)}
-          {row.parentRunId && (
-            <div className="text-[11.5px]" style={MUTED_STYLE} data-testid="run-continues">
-              continues <RunLink runId={row.parentRunId} />
-            </div>
-          )}
-        </div>
+        <RunIdCell row={row} />
+        <div data-testid="run-ordered">{formatTime(row.createdAt)}</div>
         <div data-testid="run-workflow">{row.workflow ?? ''}</div>
         <InputCell row={row} />
         <div>{hostLabel}</div>
