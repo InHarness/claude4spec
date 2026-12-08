@@ -70,6 +70,40 @@ describe('M55 workspace Remote Runs routes — /api/workspace/runs', () => {
     expect(page.body.data.map((r: { runId: string }) => r.runId)).toEqual([MID]);
   });
 
+  it('[ac:ac-get-api-workspace-runs-runid-przy-rap] [ac:ac-get-api-workspace-runs-runid-przy-rap-2] [endpoint:get-api-workspace-runs] [dto:remote-run-row] GET with `runId` of a Remote Run with a `failed` report gives the report\'s `code` and `message` in `handoff`, not as `readError`', async () => {
+    register(NEW);
+    const failedReport = {
+      outcome: 'failed',
+      id: 'wr_01',
+      code: 'WORKFLOW_INPUT_INVALID',
+      message: 'the plan p1.md is not in the plans root',
+      summary: 'Workflow run failed.',
+      decisions: [],
+      conflicts: [],
+      commits: [],
+      runState: 'failed',
+    };
+    stub.reply = (req) => ({
+      status: 200,
+      body: { runId: runIdOf(req.url), hostId: 'h_a', state: 'finished', outcome: 'failed', reason: 'handoff-failed', task: TASK, handoff: failedReport },
+    });
+    const res = await request(app()).get(BASE).query({ runId: NEW });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    const row = res.body.data[0];
+    expect(row).toMatchObject({ runId: NEW, state: 'finished', outcome: 'failed', reason: 'handoff-failed' });
+    expect(row.handoff).toEqual({
+      summary: 'Workflow run failed.',
+      decisions: [],
+      conflicts: [],
+      commits: [],
+      runState: 'failed',
+      code: 'WORKFLOW_INPUT_INVALID',
+      message: 'the plan p1.md is not in the plans root',
+    });
+    expect(row).not.toHaveProperty('readError');
+  });
+
   it('[endpoint:get-api-workspace-runs] a refused read of one row is the row\'s `readError`, not a refusal of the route', async () => {
     register(NEW);
     fx.hosts.length = 0;
