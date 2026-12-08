@@ -257,11 +257,20 @@ export class ContextTypeRegistryError extends Error {
  * one of the three sources, a host skill with its slug, `—` with its reason.
  * These are construction invariants, not acceptance criteria — a user
  * cannot trigger them — so a violation stops the host.
+ *
+ * 2.1.128 (M45 `uomqh1pu`) — with `builtinSubagentNames` given, a row whose
+ * `Subagent` names a definition outside the host's built-in map is a program
+ * error and stops the host too. The names are passed in, not imported:
+ * `chat-context.ts` (which owns `BUILTIN_SUBAGENTS`) imports this module, so
+ * reaching back for the map would close a cycle. The start-up call site passes
+ * `Object.keys(BUILTIN_SUBAGENTS)`.
  */
 export function validateContextTypeRegistry(
   projectTypes: ReadonlyArray<{ slug: string; capabilities: readonly string[] }>,
   rows: readonly ContextTypeRow[] = CONTEXT_TYPE_ROWS,
+  builtinSubagentNames?: Iterable<string>,
 ): void {
+  const knownSubagents = builtinSubagentNames ? new Set(builtinSubagentNames) : null;
   for (const type of projectTypes) {
     const caps = new Set(type.capabilities);
     const project = projectContextTypeRows(caps, rows);
@@ -313,6 +322,12 @@ export function validateContextTypeRegistry(
         throw new ContextTypeRegistryError(
           type.slug,
           `value "${row.value}" keeps "delegation" but injects no subagent; a row without a subagent must not keep the delegation group`,
+        );
+      }
+      if (knownSubagents && row.subagent !== null && !knownSubagents.has(row.subagent)) {
+        throw new ContextTypeRegistryError(
+          type.slug,
+          `value "${row.value}" names subagent "${row.subagent}", which is not a built-in definition of the host (known: ${[...knownSubagents].join(', ') || 'none'})`,
         );
       }
     }

@@ -119,8 +119,9 @@ export interface ContextTypeRow {
   /**
    * `Subagent` — the NAME of the built-in definition injected into turns of this
    * value, or `null` (`—`) when the value brings none. A name absent from the map
-   * of built-in definitions (M45, `BUILTIN_SUBAGENTS`) yields no built-in either:
-   * the turn branches on this column, never on the value (M45 `uomqh1pu`).
+   * of built-in definitions (M45, `BUILTIN_SUBAGENTS`) is a program error: the
+   * start-up check stops the host on it (2.1.128, M45 `uomqh1pu`). The turn
+   * branches on this column, never on the value.
    */
   subagent: string | null;
   /** `Zadania w tle` — whether the row admits background tasks (a turn may still refuse them by origin). */

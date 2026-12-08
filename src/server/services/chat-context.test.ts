@@ -22,7 +22,8 @@ import type { Root } from '../../shared/types.js';
 import { PROMPT_BLOCKS } from './system-prompt/registry.js';
 import { DEFAULT_COMPOSITION } from './system-prompt/compositions/default.js';
 import { BRIEF_COMPOSITION } from './system-prompt/compositions/brief.js';
-import { CONTEXT_TYPE_ROWS, validateContextTypeRegistry } from './context-types/registry.js';
+import { CONTEXT_TYPE_ROWS, ContextTypeRegistryError, validateContextTypeRegistry } from './context-types/registry.js';
+import { HOST_PROJECT_TYPE_ENTRIES } from '../project-types/entries.js';
 import { composeSystemPrompt } from './system-prompt/compose.js';
 
 /** The rows of the registry whose `Kompozycja` is `domyślna` — read off the rows, never listed by value. */
@@ -892,6 +893,21 @@ describe('subagentsFor (0.1.67)', () => {
 /* ── 2.1.88 (M45 `uomqh1pu`): the built-in follows the row's `Subagent` column ── */
 describe('subagentsFor — the built-in comes from the row (2.1.88)', () => {
   const builtinNames = new Set(Object.keys(BUILTIN_SUBAGENTS));
+
+  it('[ac:ac-start-serwera-konczy-sie-bledem-gdy-w] start-up fails when a row names a subagent the host has no built-in definition for', () => {
+    const known = Object.keys(BUILTIN_SUBAGENTS);
+    const types = HOST_PROJECT_TYPE_ENTRIES;
+    // The host's own registry passes against the host's own map.
+    expect(() => validateContextTypeRegistry(types, CONTEXT_TYPE_ROWS, known)).not.toThrow();
+    // Every name a row carries is a key of the map.
+    for (const row of CONTEXT_TYPE_ROWS) {
+      if (row.subagent !== null) expect(builtinNames.has(row.subagent), row.value).toBe(true);
+    }
+    // A row naming a definition outside the map stops the start.
+    const rows = CONTEXT_TYPE_ROWS.map((row) => (row.value === 'chat' ? { ...row, subagent: 'no-such-explorer' } : row));
+    expect(() => validateContextTypeRegistry(types, rows, known)).toThrow(ContextTypeRegistryError);
+    expect(() => validateContextTypeRegistry(types, rows, known)).toThrow(/"no-such-explorer", which is not a built-in definition/);
+  });
 
   it('every built-in definition name is reserved against plugin contributions', () => {
     // The resolver keeps its own name set (an import cycle blocks deriving it from

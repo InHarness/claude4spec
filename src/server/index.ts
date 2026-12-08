@@ -25,6 +25,7 @@ import { PluginRegistryImpl } from './core/plugin-host/registry.js';
 import { hostCapabilityRegistry } from './project-types/capabilities.js';
 import { hostProjectTypeRegistry } from './project-types/registry.js';
 import { validateContextTypeRegistry } from './services/context-types/registry.js';
+import { BUILTIN_SUBAGENTS } from './services/chat-context.js';
 import { installInactiveConfigKeys } from './settings/inactive-config-keys.js';
 import { logRefRegistrationWarnings, refRegistrationWarnings } from './core/plugin-host/ref-warnings.js';
 import { loadBuiltinEnvelopes, loadWorkspacePlugins } from './core/plugin-host/loader.js';
@@ -262,9 +263,10 @@ export async function startServer(opts: StartOptions): Promise<ServerHandle> {
   // 2.1.88 (M44 `8rnqx0vu`): then the context-type registry, against the capability
   // set of every project type — exactly one `default` value, at most one
   // `consultation` value (read/plan only, no consultation server, pinned or
-  // unavailable posture), every own composition naming a recipe. A violation
-  // throws `CONTEXT_TYPE_REGISTRY_INVALID` and the server does not start.
-  validateContextTypeRegistry(projectTypes.list());
+  // unavailable posture), every own composition naming a recipe; 2.1.128 (M45
+  // `uomqh1pu`): every row's `Subagent` naming a built-in definition of the host.
+  // A violation throws `CONTEXT_TYPE_REGISTRY_INVALID` and the server does not start.
+  validateContextTypeRegistry(projectTypes.list(), undefined, Object.keys(BUILTIN_SUBAGENTS));
   // 2.1.77 (M26 `hozcm4w5`): the type first, then the keys — config.json reads
   // skip, and writes keep untouched, the keys of a capability the type lacks.
   installInactiveConfigKeys();
