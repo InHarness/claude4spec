@@ -125,11 +125,12 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
    * 0.2.50 item 11 — a DELIBERATE omission, guarded here because it looks like a
    * bug to anyone tidying the snapshot.
    *
-   * The library declares `disallowedToolGroups` (and therefore `planMode`) as
-   * resume-immutable. claude4spec deliberately excludes it from the turn-1
-   * config snapshot so the Plan Mode toggle keeps working on a resumed thread,
-   * in BOTH directions. Adding the field "for consistency" would silently turn
-   * every plan-mode toggle on an existing conversation into a 409.
+   * 2.1.128 (M05 `tpyeltwu`): the turn hands the adapter a group policy —
+   * `keepToolGroups` and the `planMode` preset — and claude4spec deliberately
+   * keeps both out of the turn-1 config snapshot, so the Plan Mode toggle keeps
+   * working on a resumed thread, in BOTH directions. Adding either field "for
+   * consistency" would silently turn every plan-mode toggle on an existing
+   * conversation into a 409.
    *
    * The accepted risk is named rather than hidden: turning plan mode OFF
    * mid-thread hands the model shell access after it has already read the
@@ -160,11 +161,15 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
   /**
    * 0.2.53 — the pair that makes the guard's design decision observable.
    *
-   * `agent.disableDirectFilesystemAccess` and `planMode` desugar into
-   * OVERLAPPING deny-groups, so a guard that compared the resolved union could
-   * not tell them apart: it would 409 on a plan-mode toggle. The guard compares
-   * the CONFIG FIELD from the turn-1 snapshot instead, and these two tests pin
-   * both halves of that — the flag locks, the toggle does not.
+   * `agent.disableDirectFilesystemAccess` and `planMode` take away OVERLAPPING
+   * groups, so a guard that compared the group policy handed to the adapter
+   * could not tell them apart: it would 409 on a plan-mode toggle. The guard
+   * compares the CONFIG FIELD from the turn-1 snapshot instead, and these two
+   * tests pin both halves of that — the flag locks, the toggle does not.
+   *
+   * 2.1.128: `ac-flip-plan-mode-w-srodku-watku-nie-pow` is deprecated — its tag is
+   * retired from the second test, which stays as a regression guard; the toggle's
+   * behaviour is covered by `ac-plan-mode-pozostaje-przelaczalny-per` / `-2` above.
    */
   it('[ac:ac-wznowienie-watku-zalozonego-przy-inne] 409s when disableDirectFilesystemAccess changed since turn 1', async () => {
     writeConfig({ agent: { disableDirectFilesystemAccess: false } });
@@ -184,7 +189,7 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
     expect(runAgentTurnMock).not.toHaveBeenCalled();
   });
 
-  it('[ac:ac-flip-plan-mode-w-srodku-watku-nie-pow] does NOT 409 on a plan-mode flip while the flag is unchanged', async () => {
+  it('does NOT 409 on a plan-mode flip while the flag is unchanged', async () => {
     writeConfig({ agent: { disableDirectFilesystemAccess: true } });
     snapshot = JSON.stringify({
       model: 'opus-5.5',
@@ -215,8 +220,8 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
     expect(runAgentTurnMock).toHaveBeenCalled();
   });
 
-  /** The snapshot must not carry the field in the first place. */
-  it('keeps planMode and disallowedToolGroups out of the turn-1 config snapshot', async () => {
+  /** The architecture config a resuming turn dispatches carries no group-policy field. */
+  it('keeps planMode, keepToolGroups and disallowedToolGroups out of the dispatched architecture config', async () => {
     thread = makeThread({ lastSessionId: 'sess-1' });
     snapshot = JSON.stringify({ model: 'opus-5.5', architectureConfig: {} });
 
@@ -227,8 +232,10 @@ describe('POST /api/chat — RESUME_CONFIG_LOCKED wiring (M05 item 33)', () => {
       { architectureConfig?: Record<string, unknown> },
     ];
     expect(input.architectureConfig ?? {}).not.toHaveProperty('planMode');
+    expect(input.architectureConfig ?? {}).not.toHaveProperty('keepToolGroups');
     expect(input.architectureConfig ?? {}).not.toHaveProperty('disallowedToolGroups');
   });
+
 
   it('409s on a model change', async () => {
     snapshot = JSON.stringify({ model: 'haiku-4.5', architectureConfig: {} });

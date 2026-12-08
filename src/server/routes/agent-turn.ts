@@ -17,7 +17,9 @@ import {
   type UserInputHandler,
   type UserInputResponse,
   type McpServerConfig,
+  type ToolGroup,
   ALL_TOOL_GROUPS,
+  PLAN_MODE_DENY_GROUPS,
 } from '@inharness-ai/agent-adapters';
 import {
   BACKGROUND_WAKEUP_GRACE_MS,
@@ -71,7 +73,7 @@ import {
   parseSessionConfigSnapshot,
 } from '../services/session-config.js';
 import {
-  resolveAgentToolGroups,
+  resolveAgentToolPolicy,
   unenforceableToolGroups,
 } from '../services/agent-tool-posture.js';
 import type { PlanService } from '../services/plan.js';
@@ -645,7 +647,7 @@ export async function runAgentTurn(
   const ctx = CONTEXT_TYPE_REGISTRY[thread.contextType];
   // Builtin posture: a PINNED posture forces its plan-mode value EVERY turn regardless of the
   // thread's stored plan_mode flag. "Read-only" is the wrong word for what that buys:
-  // plan mode desugars to `disallowedToolGroups: ['file-write','shell']`, which touches
+  // plan mode is the library preset denying `file-write` + `shell`, which touches
   // BUILT-INS ONLY — the MCP surface is narrowed by the context profile instead (see
   // `assembleTurnMcpServers` below). One site, so it covers both POST /api/threads/:id/ask and
   // POST /api/chat. (Today only `ask` forces; the rest follow the thread flag.)
@@ -1265,31 +1267,46 @@ export async function runAgentTurn(
       session,
     );
     /**
-     * 0.2.53: the OTHER axis of the turn's posture, from the same kind of shared
-     * builder and for the same reason — the AC-analysis turn composes it with the
-     * identical code, and no call-site gets a local branch that could weaken it.
+     * 2.1.128 (M05 `tpyeltwu`): the OTHER axis of the turn's posture — the group
+     * policy the adapter gets, from the one shared builder, so no call-site gets
+     * a local branch that could weaken it.
      *
-     * The union is deny-only, so `planMode` stays on the execute params below as
-     * well: the library unions the preset with what we pass, and passing both is
-     * how plan mode keeps working on a project that left the flag off.
+     *  - `keepToolGroups`: the groups the row keeps (L15 `Grupy wbudowane`), minus
+     *    `file-read`/`file-write`/`shell` when the project blocks direct file
+     *    access. Every other library group — `orchestration`, `product-surface`,
+     *    `mcp-resources` included — is taken away in the turn.
+     *  - `planMode`: travels on its own, as the library's preset; it never enters
+     *    `keepToolGroups`, so toggling it leaves the keep-list unchanged.
+     *  - `subagentsExclusive`: `true` exactly when the row brings a subagent.
      */
-    // 2.1.128 (L15 `6jkqb2h4`): the row names the groups it KEEPS; every other group
-    // of the library — `orchestration`, `product-surface`, `mcp-resources` included —
-    // is taken away, on top of what the project setting and plan mode take.
-    const keptByRow: readonly string[] = rowKeptGroups(ctx);
-    const rowDeniedGroups = ALL_TOOL_GROUPS.filter((g) => !keptByRow.includes(g));
-    const disallowedToolGroups = resolveAgentToolGroups({ cwd: deps.cwd, planMode, rowGroups: rowDeniedGroups });
-    const shellDenied = disallowedToolGroups.includes('shell');
+    const toolPolicy = resolveAgentToolPolicy({
+      cwd: deps.cwd,
+      rowKeptGroups: rowKeptGroups(ctx),
+      planMode,
+      rowHasSubagent: ctx.subagent !== null,
+    });
+    const keptGroups = new Set<ToolGroup>(toolPolicy.keepToolGroups);
     /**
-     * The PROJECT-CONSTANT half, isolated: `file-read` is the one group only
-     * `agent.disableDirectFilesystemAccess` contributes. Plan mode denies
-     * `file-write` + `shell` but deliberately keeps reads, so keying the prompt
-     * and the subagents on `shell` would tell a plan-mode turn that Read/Grep/Glob
-     * are gone when they are not. Derived from the applied groups rather than
+     * The groups the turn takes away (M05 `yazwev1g`): every library group outside
+     * `keepToolGroups` ∪ the plan preset. This is what the pre-dispatch
+     * enforceability probe below is asked about; it is never sent to the adapter.
+     */
+    const removedToolGroups = [
+      ...new Set<ToolGroup>([
+        ...ALL_TOOL_GROUPS.filter((g) => !keptGroups.has(g)),
+        ...(toolPolicy.planMode ? PLAN_MODE_DENY_GROUPS : []),
+      ]),
+    ];
+    const shellDenied = removedToolGroups.includes('shell');
+    /**
+     * The PROJECT-CONSTANT half, isolated: plan mode denies `file-write` +
+     * `shell` but deliberately keeps reads, so keying the prompt and the
+     * subagents on `shell` would tell a plan-mode turn that Read/Grep/Glob are
+     * gone when they are not. Derived from the applied keep-list rather than
      * re-read from config, so the prompt cannot describe a posture the turn does
      * not actually run with.
      */
-    const directFilesystemDenied = disallowedToolGroups.includes('file-read');
+    const directFilesystemDenied = !keptGroups.has('file-read');
     /**
      * 2.1.89 (M05 `nn4361ab`): the base (`cwd`) on the turn's deny-list makes the
      * hard sandbox REQUIRED — `claude_sandbox.enabled` is already on every turn
@@ -1442,7 +1459,7 @@ export async function runAgentTurn(
        * 0.2.53: the NEGATION of the config flag — the field names what is taken
        * away, the prompt names what the model has. Keyed on the `file-read` group
        * rather than re-reading config, so the prompt can never describe a posture
-       * different from the one `disallowedToolGroups` above actually applies.
+       * different from the one the turn's `keepToolGroups` above actually applies.
        */
       agentFilesystemAccess: { enabled: !directFilesystemDenied },
       contextType: thread.contextType,
@@ -1486,13 +1503,15 @@ export async function runAgentTurn(
         allowedPaths: normalizeResumePathScope(resolvedPathScope.allowedPaths),
         disallowedPaths: normalizeResumePathScope(resolvedPathScope.disallowedPaths),
         /**
-         * 0.2.53: the CONFIG FIELD, deliberately — not the computed
-         * `disallowedToolGroups` union above.
+         * 2.1.128 (M05 `tpyeltwu`, `z9g82hug`): the CONFIG FIELD, deliberately —
+         * and none of the group-policy fields the adapter gets. Neither
+         * `keepToolGroups` nor `planMode` (nor `subagentsExclusive`) is recorded.
          *
-         * Snapshotting the union would make every mid-thread Plan Mode flip a
-         * `409 RESUME_CONFIG_LOCKED`, because `planMode` desugars into the very
-         * same groups. The flag is the thing that is locked for a thread's
-         * lifetime; plan mode is a per-turn switch and must stay one.
+         * `planMode` is a per-turn switch and must stay one: recording it would
+         * make every mid-thread Plan Mode flip a `409 RESUME_CONFIG_LOCKED`.
+         * `keepToolGroups` follows from the thread's row and this flag, so the flag
+         * is the one thing locked for a thread's lifetime — the resume guard compares
+         * it and stops a turn that would run with a different group policy.
          */
         disableDirectFilesystemAccess: cfg.agent.disableDirectFilesystemAccess,
         /**
@@ -1903,7 +1922,7 @@ export async function runAgentTurn(
      * is what makes the refusal contract real on any other architecture.
      */
     {
-      const unenforceable = unenforceableToolGroups('claude-code', disallowedToolGroups);
+      const unenforceable = unenforceableToolGroups('claude-code', removedToolGroups);
       if (unenforceable.length > 0) {
         const refusal = new AgentTurnError(
           'TOOL_POLICY_REFUSED',
@@ -1970,17 +1989,21 @@ export async function runAgentTurn(
         },
       ),
       architectureConfig: architectureConfigForExecute,
-      planMode,
       /**
-       * 0.2.53: the project-constant half of the posture. UNIONED by the library
-       * with whatever `planMode` desugars to, so the two lines above and below
-       * are not in competition — a deny is never re-widened.
+       * 2.1.128 (M05 `tpyeltwu`): the turn's group policy, and never
+       * `disallowedToolGroups`. `keepToolGroups` is always present, so no turn
+       * runs without a policy and gets the SDK's full catalogue. `planMode` is the
+       * library's preset — a deny that `keepToolGroups` can never weaken.
+       * `subagentsExclusive` makes the spawn tool admit only this turn's
+       * definitions; a row without a subagent keeps no `delegation` at all.
        *
        * MCP is deliberately NOT filtered anywhere near here: the library gates
        * built-ins only, and the whole default posture depends on the core
        * operations surviving it.
        */
-      disallowedToolGroups,
+      keepToolGroups: toolPolicy.keepToolGroups,
+      planMode: toolPolicy.planMode,
+      subagentsExclusive: toolPolicy.subagentsExclusive,
       /**
        * 0.2.65: the task family, named EXPLICITLY — the one line that decides
        * whether the model can keep the turn's task list at all (the list the

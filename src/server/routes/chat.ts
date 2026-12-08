@@ -127,9 +127,10 @@ export function chatRouter(deps: AgentTurnDeps): Router {
       /**
        * 0.2.50 — can plan mode actually be ENFORCED here?
        *
-       * `planMode` desugars to `disallowedToolGroups: ['file-write','shell']`,
-       * and a group that the architecture cannot enforce makes the turn refuse
-       * to start (`TOOL_POLICY_REFUSED`). Offering the toggle in that case would
+       * `planMode` is the library's preset taking away `file-write` + `shell`
+       * (`PLAN_MODE_DENY_GROUPS`), handed to the adapter on its own next to the
+       * turn's `keepToolGroups`, and a group that the architecture cannot enforce
+       * makes the turn refuse to start (`TOOL_POLICY_REFUSED`). Offering the toggle in that case would
        * hand the user a switch whose only effect is to break their next turn, so
        * the client renders it unavailable instead.
        *

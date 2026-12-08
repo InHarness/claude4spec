@@ -121,16 +121,17 @@ export function checkResumeConfigLock(input: ResumeLockInput): ResumeConfigLockE
   });
 
   /**
-   * 0.2.53 — the tool-gating axis, compared HERE and not by the library, and the
-   * difference is the entire point.
+   * 2.1.128 (M05 `tpyeltwu`, `z9g82hug`) — the tool-gating axis, compared HERE
+   * and not by the library, and the difference is the entire point.
    *
-   * `findResumeViolations` does know `disallowedToolGroups`, and locks it — but
-   * it locks the RESOLVED UNION, into which `planMode` desugars. Handing it our
-   * groups would therefore turn every mid-thread Plan Mode flip into a 409,
-   * because plan mode produces the same `file-write` + `shell` pair the project
-   * constant does. So we never pass them, and compare the CONFIG FIELD the
-   * turn-1 snapshot recorded instead: the flag is fixed for a thread's lifetime,
-   * plan mode stays a per-turn switch.
+   * The turn hands the adapter a group policy — `keepToolGroups`, the `planMode`
+   * preset and `subagentsExclusive` — and none of it is in the turn-1 snapshot or
+   * passed to `findResumeViolations`. `planMode` is a per-turn switch: locking it
+   * would turn every mid-thread Plan Mode flip into a 409. `keepToolGroups` and
+   * `subagentsExclusive` follow from the thread's row and the project flag, so we
+   * compare the CONFIG FIELD the turn-1 snapshot recorded instead: the flag is
+   * fixed for a thread's lifetime, and a thread never gets a turn with a
+   * different group policy.
    *
    * A snapshot written before this field existed has no value for it, and
    * nothing is locked in that case — the same "absent ⇒ not comparable" rule the
