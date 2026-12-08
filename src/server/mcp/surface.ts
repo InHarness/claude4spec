@@ -567,6 +567,32 @@ export function bindProjectPerCall(
   return { tools, byName, toolNames: surface.toolNames, scopeByName: surface.scopeByName };
 }
 
+/**
+ * The declaration's input with `project` added, in the FORM it was declared in.
+ * A raw shape becomes `{ project, ...shape }`. A whole `z.object(...)` is
+ * EXTENDED rather than flattened to its raw shape: flattening drops the object's
+ * own settings — a `.loose()` catchall above all — and the SDK then strips the
+ * unknown keys a tool reads on purpose (`release_update` refuses an
+ * `assignUnreleased` with VALIDATION, 2.1.125 M17 `6uqvirjb`; through a
+ * flattened shape the field vanished and the call silently succeeded).
+ * `extend` keeps the catchall / unknown-keys policy in both zod v4 and v3; the
+ * `project` field is built in the schema's own flavour.
+ */
+function withProjectArgument(input: Record<string, unknown>, shape: Record<string, unknown>): Record<string, unknown> {
+  const v4 = (input as { _zod?: unknown })._zod !== undefined;
+  const isSchema = v4 || (input as { _def?: unknown })._def !== undefined;
+  if (!isSchema) return { project: projectCallArgumentFor(shape), ...shape };
+  const schema = input as {
+    extend?: (s: Record<string, unknown>) => unknown;
+    safeExtend?: (s: Record<string, unknown>) => unknown;
+  };
+  const project = v4 ? PROJECT_CALL_ARGUMENT : PROJECT_CALL_ARGUMENT_V3;
+  // v4 `extend` refuses an object carrying refinements; `safeExtend` does not.
+  const extend = schema.safeExtend ?? schema.extend;
+  if (typeof extend !== 'function') return { project: projectCallArgumentFor(shape), ...shape };
+  return extend.call(input, { project }) as Record<string, unknown>;
+}
+
 function bindOne(
   decl: McpToolDeclaration,
   resolveTarget: (project: string | undefined) => Promise<ProjectCallTarget>,
@@ -579,7 +605,7 @@ function bindOne(
   const shape = rawShapeOf(decl.inputSchema);
   return {
     ...decl,
-    inputSchema: shape ? { project: projectCallArgumentFor(shape), ...shape } : decl.inputSchema,
+    inputSchema: shape ? withProjectArgument(decl.inputSchema, shape) : decl.inputSchema,
     handler: async (args: Record<string, unknown>, extra: unknown) => {
       const { project, ...rest } = args;
       const target = await resolveTarget(typeof project === 'string' ? project.trim() || undefined : undefined);

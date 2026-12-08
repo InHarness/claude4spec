@@ -6,6 +6,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import { createReleaseToolsServer } from './index.js';
+import { bindProjectPerCall } from '../surface.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ReleaseService } from '../../services/release.js';
 import { ReleaseFileStore } from '../../services/release-store.js';
 import { ReleaseIndexerService } from '../../services/release-indexer.js';
@@ -158,7 +162,7 @@ function harness() {
         ? { ...V1_SNAPSHOT, release: release(9, 'current') }
         : V1_SNAPSHOT;
     },
-    // `current` is the uncommitted working tree, read from git (2.1.111).
+    // `current` is the working tree since the latest release, read from git (2.1.111; 2.1.125).
     getWorkingTreeSnapshot: async () => {
       calls.getWorkingTreeSnapshot += 1;
       return CURRENT_SNAPSHOT;
@@ -697,7 +701,7 @@ describe('release_diff — 2.1.11 `slugs` filter', () => {
  * writers and the list: what the records' `logic` states (trim, refusal codes,
  * actor `agent`, the assignment, camelCase counters, `gitSync`, the order of the
  * release axis) is the service's, reached through the tool. The git service the
- * TOOLS call (commit-on-release, pull) and the emitter are spies.
+ * TOOLS call (commit-on-release) and the emitter are spies.
  *
  * 2.1.111: a release's content is read from git alone, so a test that reads one
  * (`release_show`, `release_diff`) asks for `repo: true` — a real repository
@@ -705,7 +709,7 @@ describe('release_diff — 2.1.11 `slugs` filter', () => {
  * SERVICE; `commitAll` commits the working tree (a release file committed is
  * the release's marker).
  */
-function liveHarness(opts: { commit?: unknown; pull?: unknown; repo?: boolean } = {}) {
+function liveHarness(opts: { commit?: unknown; repo?: boolean } = {}) {
   const db = new Database(':memory:');
   runMigrations(db);
   const cwd = opts.repo ? fs.mkdtempSync(path.join(os.tmpdir(), 'c4s-release-tools-live-')) : null;
@@ -751,10 +755,6 @@ function liveHarness(opts: { commit?: unknown; pull?: unknown; repo?: boolean } 
     commitOnRelease: async (r: { id: number }) => {
       gitCalls.push({ kind: 'commitOnRelease', releaseId: r.id });
       return opts.commit === undefined ? { status: 'committed', branch: 'main' } : opts.commit;
-    },
-    commitPull: async (r: { id: number }) => {
-      gitCalls.push({ kind: 'commitPull', releaseId: r.id });
-      return opts.pull === undefined ? { status: 'committed', branch: 'main' } : opts.pull;
     },
   } as unknown as GitService;
   // The service reads release states through a real GitService when there is a repository.
@@ -1205,7 +1205,7 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     expect(missing.body.code).toBe('RELEASE_NOT_FOUND');
   });
 
-  it('[entity:release-tools-release-update] release_update: releaseName required and the optional name / description / assignUnreleased as the record states them, no hints; RELEASE_NOT_FOUND before RELEASE_FROZEN, rename checks, camelCase countBreakdown, no gitSync', async () => {
+  it('[entity:release-tools-release-update] release_update: releaseName required and the optional name / description as the record states them (no assignUnreleased), no hints; RELEASE_NOT_FOUND before RELEASE_FROZEN, rename checks, camelCase countBreakdown, no gitSync', async () => {
     expectToolMatchesToolRecord(toolOf('release_update'), RELEASE_TOOL_RECORDS['release-tools-release-update']!);
 
     const h = liveHarness();
@@ -1247,7 +1247,7 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     expect(h.broadcasts).toEqual([{ kind: 'release:updated', releaseId: v2.body.id, name: 'v2.1' }]);
   });
 
-  it('[entity:release-tools-release-update] [section:6uqvirjb] assignUnreleased is refused with VALIDATION: nothing is assigned, written or committed', async () => {
+  it('[entity:release-tools-release-update] [ac:ac-release-update-z-polem-assignunreleas] [section:6uqvirjb] assignUnreleased is refused with VALIDATION: nothing is assigned, written or committed', async () => {
     const h = liveHarness();
     await h.call('release_create', { name: 'v1', description: 'first' });
     h.unreleased('ep-late');
@@ -1259,6 +1259,59 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
       expect(res.isError).toBe(true);
       expect(res.body.code).toBe('VALIDATION');
     }
+    // The field reaches the handler: the declared schema is loose, so the SDK
+    // does not strip it, and it lists no `assignUnreleased` parameter.
+    const schema = toolOf('release_update')!.inputSchema as unknown as z.ZodType;
+    expect(schema).toBeInstanceOf(z.ZodType);
+    const parsed = schema.safeParse({ releaseName: 'v1', assignUnreleased: true });
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toHaveProperty('assignUnreleased', true);
+    expect(h.releaseService.getRelease('v1').description).toBe('first');
+    expect(h.gitCalls).toEqual([]);
+    expect(h.broadcasts).toEqual([]);
+    expect(h.releaseIdOf('ep-late')).toBeNull();
+  });
+
+  it('[entity:release-tools-release-update] [ac:ac-release-update-z-polem-assignunreleas] [section:6uqvirjb] through the workspace-bound mount (bindProjectPerCall, a real McpServer): assignUnreleased still reaches the handler and is refused with VALIDATION', async () => {
+    const h = liveHarness();
+    await h.call('release_create', { name: 'v1', description: 'first' });
+    h.unreleased('ep-late');
+    h.gitCalls.length = 0;
+    h.broadcasts.length = 0;
+
+    type Surface = Parameters<typeof bindProjectPerCall>[0];
+    const tools = h.server.tools as unknown as Surface['tools'];
+    const template: Surface = {
+      tools,
+      byName: new Map(tools.map((t) => [t.name, t])),
+      toolNames: tools.map((t) => t.name).sort(),
+      scopeByName: new Map(tools.map((t) => [t.name, 'project' as const])),
+    };
+    const bound = bindProjectPerCall(template, async (project) =>
+      project === 'p1'
+        ? { ok: true, projectId: 'p1', surface: template }
+        : { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: 'available ids: p1' },
+    );
+    const decl = bound.byName.get('release_update')!;
+    const server = new McpServer({ name: 't', version: '0' });
+    server.registerTool(decl.name, { description: decl.description, inputSchema: decl.inputSchema as never }, decl.handler as never);
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test-client', version: '0.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      for (const assignUnreleased of [true, false]) {
+        const res = await client.callTool({
+          name: 'release_update',
+          arguments: { project: 'p1', releaseName: 'v1', description: 'pulled', assignUnreleased },
+        });
+        expect(res.isError).toBe(true);
+        expect(JSON.parse((res.content as Array<{ text: string }>)[0]!.text).code).toBe('VALIDATION');
+      }
+    } finally {
+      await client.close();
+    }
+    expect(h.releaseService.getRelease('v1').description).toBe('first');
     expect(h.gitCalls).toEqual([]);
     expect(h.broadcasts).toEqual([]);
     expect(h.releaseIdOf('ep-late')).toBeNull();
@@ -1298,6 +1351,7 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
           'VALIDATION',
           'RELEASE_NOT_FOUND',
           'RELEASE_NAME_CONFLICT',
+          'RELEASE_SLUG_CONFLICT',
           'RELEASE_NAME_RESERVED',
           'RELEASE_DESCRIPTION_REQUIRED',
           'RELEASE_DESCRIPTION_TOO_LONG',
@@ -1399,10 +1453,10 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
           'RELEASE_NOT_FOUND',
           'RELEASE_FROZEN',
           'RELEASE_NAME_CONFLICT',
+          'RELEASE_SLUG_CONFLICT',
           'RELEASE_NAME_RESERVED',
           'RELEASE_DESCRIPTION_REQUIRED',
           'RELEASE_DESCRIPTION_TOO_LONG',
-          'RELEASE_WORKFLOW_RUNNING',
         ],
         narzedzia: rendered('release-tools-release-update'),
       },
@@ -1410,6 +1464,8 @@ describe('release-tools — the 2.1.26 spec-operation records of M17', () => {
     );
     expectRenderedHere(op);
     expect(op.inputSchema).toHaveProperty('releaseName');
+    // 2.1.125: work is never added to an existing release.
+    expect(Object.keys(op.inputSchema).sort()).toEqual(['description', 'name', 'releaseName']);
   });
 
   it('[entity:release-restore] release_restore: project, human-mediated, internal/cli/mcp n/a with the records\' reasons, rest direct, file/db, idempotent, no content input, code RELEASE_NOT_FOUND, no renderings, addressed by releaseName — and no release-tools tool carries it', () => {
@@ -1849,12 +1905,16 @@ describe('release_diff — refused payloads, filters as pathspecs, one read pass
     }
   });
 
-  it('[entity:release-tools-release-diff] 2.1.118 — the record\'s description and parameters (filters narrow what is read, `current` is the uncommitted working tree), and one call answers the returns shape with `rejected` on a refused entity', async () => {
+  it('[entity:release-tools-release-diff] 2.1.118 — the record\'s description and parameters (filters narrow what is read, `current` is the working tree since the latest release, committed or not), and one call answers the returns shape with `rejected` on a refused entity', async () => {
     expectToolMatchesToolRecord(toolOf('release_diff'), RELEASE_TOOL_RECORDS['release-tools-release-diff']!);
     const tool = toolOf('release_diff')!;
     const schema = tool.inputSchema as Record<string, { description?: string }>;
     expect(schema.entityTypes?.description).toContain("only these types' entity files are read");
     expect(schema.slugs?.description).toContain('only these entity files are read');
+    // 2.1.125: `current` is the working tree since the latest release, not "unassigned" work.
+    expect(tool.description).toContain('work since the latest release, committed or not');
+    expect(schema.toReleaseName?.description).toContain('committed and uncommitted work since the latest release');
+    expect(schema.toReleaseName?.description).not.toContain('not yet assigned');
 
     const rig = releaseRejectedRig();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

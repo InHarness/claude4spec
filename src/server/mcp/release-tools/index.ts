@@ -258,7 +258,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseDiff = mcpTool(
     'release_diff',
-    "Compute a self-contained structured diff between two releases, or between a release and the current unreleased state. Heavy mode (default) carries, per changed entity, the FULL `before`/`after` snapshots frozen at each release, and per changed page section the section text with inline `<before_change>`/`<after_change>` markers; compare the snapshots yourself. Files of release roots that have no structural diff (code, for instance) come in `files`, each with a line diff, or both sizes for a binary file. The payload already carries historical state, so do not drill into current files or the live entity graph to explain a past change. `toReleaseName: \"current\"` diffs against the uncommitted working tree (work not yet assigned to any release); that side is not frozen and does not reproduce later. Light mode (`summaryOnly: true`) returns a complete delta MAP, deletions included, windows ignored: `total` plus `{ type, slug, name, op }` per entity, `{ rootId, path, op, sections, size }` per page and `{ rootId, path, op }` per file, where `size` is the length of the page's changed-section content in characters. With exactly one entry in `paths` it also returns that page's section map, with a `size` per section. Pattern: probe with `summaryOnly`, use `size` to partition into disjoint slices, then pull each slice by `entityTypes`, `paths` and the `limit`/`offset` page window. Read a large page with `paths` set to it and the `sectionOffset`/`sectionLimit` section window; `sectionLimit: 1` reads it section by section, by choice and not only after truncation. `limit` (default 5) and `offset` window entities, pages and files independently; `total` counts after filters, before the window, and with one path `total.sections` counts its changed sections. A window past the end returns an empty list with `total` present. `fromReleaseName: null` gives the initial diff (every entry `op: 'create'`); `from === to` gives an empty diff. Plans, briefs and patches never appear. Read-only.",
+    "Compute a self-contained structured diff between two releases, or between a release and the current unreleased state. Heavy mode (default) carries, per changed entity, the FULL `before`/`after` snapshots frozen at each release, and per changed page section the section text with inline `<before_change>`/`<after_change>` markers; compare the snapshots yourself. Files of release roots that have no structural diff (code, for instance) come in `files`, each with a line diff, or both sizes for a binary file. The payload already carries historical state, so do not drill into current files or the live entity graph to explain a past change. `toReleaseName: \"current\"` diffs against the working tree: work since the latest release, committed or not; that side is not frozen and does not reproduce later. Light mode (`summaryOnly: true`) returns a complete delta MAP, deletions included, windows ignored: `total` plus `{ type, slug, name, op }` per entity, `{ rootId, path, op, sections, size }` per page and `{ rootId, path, op }` per file, where `size` is the length of the page's changed-section content in characters. With exactly one entry in `paths` it also returns that page's section map, with a `size` per section. Pattern: probe with `summaryOnly`, use `size` to partition into disjoint slices, then pull each slice by `entityTypes`, `paths` and the `limit`/`offset` page window. Read a large page with `paths` set to it and the `sectionOffset`/`sectionLimit` section window; `sectionLimit: 1` reads it section by section, by choice and not only after truncation. `limit` (default 5) and `offset` window entities, pages and files independently; `total` counts after filters, before the window, and with one path `total.sections` counts its changed sections. A window past the end returns an empty list with `total` present. `fromReleaseName: null` gives the initial diff (every entry `op: 'create'`); `from === to` gives an empty diff. Plans, briefs and patches never appear. Read-only.",
     {
       fromReleaseName: z
         .union([z.string(), z.null()])
@@ -268,7 +268,7 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
       toReleaseName: z
         .string()
         .describe(
-          'Later release name (a digit string is a name, never an id). The literal `"current"` compares against the uncommitted working tree — work not yet assigned to any release — instead of a release; it is resolved before the name lookup and is a reserved release name, so it can never be shadowed by a real one. The empty state (`null` / `"null"` / `"initial"`) on the left together with `"current"` → 400 INVALID_DIFF_RANGE; `"initial"` / `"null"` here → 400 INVALID_DIFF_RANGE.',
+          'Later release name (a digit string is a name, never an id). The literal `"current"` compares against the working tree — committed and uncommitted work since the latest release — instead of a release; it is resolved before the name lookup and is a reserved release name, so it can never be shadowed by a real one. The empty state (`null` / `"null"` / `"initial"`) on the left together with `"current"` → 400 INVALID_DIFF_RANGE; `"initial"` / `"null"` here → 400 INVALID_DIFF_RANGE.',
         ),
       include: z
         .array(z.enum(DIFF_INCLUDE_VALUES))
@@ -357,8 +357,12 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
 
   const releaseUpdate = mcpTool(
     'release_update',
-    `Update the LATEST release only — older releases are frozen. Mutates name/description in-place and optionally pulls all unreleased entity_version + file_version rows (release_id IS NULL) into this release. 409 RELEASE_FROZEN if the release is not the latest on the release axis (latest created_at, tie by id). 409 RELEASE_NAME_CONFLICT on rename collision. 400 RELEASE_DESCRIPTION_TOO_LONG / RELEASE_DESCRIPTION_REQUIRED when a given description is over ${MAX_RELEASE_DESCRIPTION_LENGTH} characters or empty.`,
-    {
+    `Update the LATEST release only — older releases are frozen. Mutates name/description in-place. 409 RELEASE_FROZEN if the release is not the latest on the release axis (latest created_at, tie by id). 409 RELEASE_NAME_CONFLICT on rename collision. 400 RELEASE_DESCRIPTION_TOO_LONG / RELEASE_DESCRIPTION_REQUIRED when a given description is over ${MAX_RELEASE_DESCRIPTION_LENGTH} characters or empty.`,
+    // A LOOSE object, not a bare shape: the SDK strips unknown keys from a bare
+    // shape, so an `assignUnreleased` the agent sends would vanish before the
+    // handler could refuse it with VALIDATION (2.1.125, M17 `6uqvirjb`). The
+    // listed parameters stay the record's.
+    z.object({
       releaseName: z
         .string()
         .describe(
@@ -376,18 +380,12 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
         .describe(
           `New non-empty description of the release intent, at most ${MAX_RELEASE_DESCRIPTION_LENGTH} characters. Omit to leave unchanged.`,
         ),
-      assignUnreleased: z
-        .boolean()
-        .optional()
-        .describe(
-          'When true, assigns all entity_version/file_version rows where release_id IS NULL to this release. No-op when queue is empty.',
-        ),
-    },
-    async (args) => {
+    }).loose() as unknown as Record<string, unknown>, // the SDK takes a ZodObject; the adapters type says raw shape
+    async (args: Record<string, unknown>) => {
       try {
         // 2.1.125 (M17 `6uqvirjb`): work is never added to an existing release
         // — an `assignUnreleased` argument is refused with VALIDATION.
-        if (args.assignUnreleased !== undefined) {
+        if (Object.prototype.hasOwnProperty.call(args, 'assignUnreleased')) {
           throw new DomainError(
             'VALIDATION',
             'assignUnreleased is not accepted: work is never added to an existing release, it enters the next one',

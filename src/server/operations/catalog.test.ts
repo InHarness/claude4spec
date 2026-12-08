@@ -3000,6 +3000,25 @@ describe('2.1.99 — M22 save_external_skills_locally', () => {
 });
 
 /**
+ * 2.1.125 — the writing release rows: `release_create` and `release_update`
+ * declare RELEASE_SLUG_CONFLICT; `release_update` takes no `assignUnreleased`
+ * and no longer declares RELEASE_WORKFLOW_RUNNING (it never commits).
+ */
+describe('the 2.1.125 release writer rows', () => {
+  it('[entity:release-create] [entity:release-update] release_create and release_update codes and inputs as their records state them; release_update never sweeps unreleased work', () => {
+    const create = CATALOG.require('release_create');
+    expect(create.errorCodes).toContain('RELEASE_SLUG_CONFLICT');
+    expect(create.errorCodes).toContain('RELEASE_WORKFLOW_RUNNING');
+
+    const update = CATALOG.require('release_update');
+    expect(update.summary).toBe('Rename or re-describe the LATEST release. Older releases are frozen.');
+    expect(Object.keys(update.inputSchema).sort()).toEqual(['description', 'name', 'releaseName']);
+    expect(update.errorCodes).toContain('RELEASE_SLUG_CONFLICT');
+    expect(update.errorCodes).not.toContain('RELEASE_WORKFLOW_RUNNING');
+  });
+});
+
+/**
  * 2.1.118 — the `release_diff` row of M17 as its `spec-operation` record
  * declares it: the row's fields one by one, and the record's new `zachowanie`
  * (the filters narrow what is read and each file is read, parsed and migrated
@@ -3041,7 +3060,8 @@ describe('the 2.1.118 release_diff row', () => {
     expect(op.summary).toContain('The filters narrow what is read, not only the answer');
     expect(op.summary).toContain('read, parsed and migrated at most once per side of the window');
     expect(op.summary).toContain('`rejected: { fromVersion, toVersion, reason }` — never skipped');
-    expect(op.summary).toContain('between a release and the uncommitted working tree');
+    // 2.1.125: `current` is the working tree since the latest release, committed or not.
+    expect(op.summary).toContain('between a release and the working tree (committed and uncommitted work since the latest release)');
     expect((op.inputSchema.slugs as z.ZodTypeAny).description).toContain('narrows what is read, not only the response');
     // A side whose release marker is in no ref's history: 409.
     expect(httpStatusForCode('RELEASE_CONTENT_UNAVAILABLE')).toBe(409);

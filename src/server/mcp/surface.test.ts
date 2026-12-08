@@ -1061,8 +1061,11 @@ describe('scopeByName and bindProjectPerCall', () => {
  * took the server process down on the first `initialize`.
  */
 describe('bindProjectPerCall — every input form the SDK accepts', () => {
-  const surfaceOf = (inputSchema: Record<string, unknown>) => {
-    const decl = { name: 'probe', description: 'probe', inputSchema, handler: async () => ({ content: [] }) };
+  const surfaceOf = (
+    inputSchema: Record<string, unknown>,
+    handler: (args: Record<string, unknown>, extra: unknown) => Promise<unknown> = async () => ({ content: [] }),
+  ) => {
+    const decl = { name: 'probe', description: 'probe', inputSchema, handler };
     return {
       tools: [decl],
       byName: new Map([['probe', decl]]),
@@ -1081,9 +1084,59 @@ describe('bindProjectPerCall — every input form the SDK accepts', () => {
     it(`${label}: registers on a real McpServer with \`project\` added`, () => {
       const bound = bindProjectPerCall(surfaceOf(input), async () => ({ ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: '' }));
       const decl = bound.byName.get('probe')!;
-      expect(Object.keys(decl.inputSchema)).toContain('project');
+      expect(fieldsOf(decl.inputSchema)).toContain('project');
+      expect(fieldsOf(decl.inputSchema)).toContain(label === 'empty shape' ? 'project' : 'slug');
       const server = new McpServer({ name: 't', version: '0' });
       expect(() => server.registerTool('probe', { description: 'p', inputSchema: decl.inputSchema as never }, (async () => ({ content: [] })) as never)).not.toThrow();
     });
   }
+
+  /**
+   * 2.1.125 regression: a declaration given as a LOOSE object reads unknown keys
+   * on purpose (`release_update` refuses an `assignUnreleased` with VALIDATION,
+   * M17 `6uqvirjb`). Binding first flattened such an object to its raw shape,
+   * the catchall was lost, and the SDK stripped the key before the handler ran.
+   * The bound schema must keep the object's form, so the key still arrives.
+   */
+  const looseForms: Array<[string, Record<string, unknown>]> = [
+    ['v4 z.object().loose()', z.object({ slug: z.string() }).loose() as unknown as Record<string, unknown>],
+    ['v3 z.object().passthrough()', z3.object({ slug: z3.string() }).passthrough() as unknown as Record<string, unknown>],
+  ];
+  for (const [label, input] of looseForms) {
+    it(`${label}: after binding, an unknown key still reaches the target handler over a real McpServer`, async () => {
+      const seen: Array<Record<string, unknown>> = [];
+      const template = surfaceOf(input, async (args) => {
+        seen.push(args);
+        return { content: [{ type: 'text', text: 'ok' }] };
+      });
+      const bound = bindProjectPerCall(template, async (project) =>
+        project === 'p1'
+          ? { ok: true, projectId: 'p1', surface: template }
+          : { ok: false, code: 'PROJECT_NOT_IN_WORKSPACE', message: 'available ids: p1' },
+      );
+      const decl = bound.byName.get('probe')!;
+      expect(fieldsOf(decl.inputSchema).sort()).toEqual(['project', 'slug']);
+      const server = new McpServer({ name: 't', version: '0' });
+      server.registerTool('probe', { description: 'p', inputSchema: decl.inputSchema as never }, decl.handler as never);
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'test-client', version: '0.0.0' });
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      try {
+        const res = await client.callTool({ name: 'probe', arguments: { project: 'p1', slug: 'a', assignUnreleased: true } });
+        expect(res.isError).not.toBe(true);
+      } finally {
+        await client.close();
+      }
+      expect(seen).toEqual([{ slug: 'a', assignUnreleased: true }]);
+    });
+  }
 });
+
+/** The field names of an input, whichever form it is in (raw shape, v4 or v3 object). */
+function fieldsOf(input: Record<string, unknown>): string[] {
+  const v4 = (input as { _zod?: { def: { shape: Record<string, unknown> } } })._zod;
+  if (v4) return Object.keys(v4.def.shape);
+  if ((input as { _def?: unknown })._def) return Object.keys((input as unknown as { shape: Record<string, unknown> }).shape);
+  return Object.keys(input);
+}

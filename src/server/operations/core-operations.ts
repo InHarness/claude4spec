@@ -2838,8 +2838,8 @@ export function registerCoreOperations(): void {
    * on `brief` (row `Serwery` names it), the two profiles built to be unable
    * to mutate the specification. `release_create` writes a release row, stamps
    * every unreleased `entity_version`/`file_version` with its id, broadcasts,
-   * and makes a git commit; `release_update` renames the latest release and can
-   * sweep the unreleased queue into it. Both were reachable from a consulted
+   * and makes a git commit; `release_update` renames the latest release (until
+   * 2.1.125 it could also sweep the unreleased queue into it). Both were reachable from a consulted
    * peer and from a brief-authoring turn — and 0.2.13 put `?profile=ask` into
    * the MCP config entry claude4spec generates for every project, so that peer is now
    * every editor the user opens.
@@ -2855,10 +2855,10 @@ export function registerCoreOperations(): void {
    * VALIDATION + RELEASE_NOT_FOUND opens every one of them), and `renderings`
    * is its `narzedzia` — `release-tools.<tool>` in both agentic channels.
    *
-   * ASSUMPTION:dev-2610 — `release_create` and `release_update` also raise
-   * RELEASE_SLUG_CONFLICT (two names that slugify alike), which their tool
-   * records' `logic` names but the operation records' `kodyBledow` omit. The
-   * rows declare the records' lists; the service behaviour is unchanged.
+   * 2.1.125 — `release_create` and `release_update` declare
+   * RELEASE_SLUG_CONFLICT (two names that slugify alike), as their records'
+   * `kodyBledow` now do; `release_update` no longer declares
+   * RELEASE_WORKFLOW_RUNNING — it never commits.
    */
   const releaseOp = (
     name: string,
@@ -2966,7 +2966,7 @@ export function registerCoreOperations(): void {
    */
   releaseOp(
     'release_diff',
-    'What changed between two releases — or, with `toReleaseName: "current"`, between a release and the uncommitted working tree — per entity type and page root; a page entry carries `rootId` next to `path`. The filters narrow what is read, not only the answer: they become the git pathspecs, and each file in that scope is read, parsed and migrated at most once per side of the window. `paths` narrows the pages to single pages by full key `<rootId>/<relPath>`; with exactly one path, the sections of that page are addressed positionally by the section window `sectionOffset` / `sectionLimit`, not by anchor (a window without exactly one path is refused). The light map (`summaryOnly`) carries `sections` and `size` per page. An entity whose payload upgrade is refused comes back with its file-shaped payload and `rejected: { fromVersion, toVersion, reason }` — never skipped. An item cut by the response budget comes back `truncated: true` (an entity without `before`/`after`, a section with `content` cut as text) and the envelope carries `truncationHint`.',
+    'What changed between two releases — or, with `toReleaseName: "current"`, between a release and the working tree (committed and uncommitted work since the latest release) — per entity type and page root; a page entry carries `rootId` next to `path`. The filters narrow what is read, not only the answer: they become the git pathspecs, and each file in that scope is read, parsed and migrated at most once per side of the window. `paths` narrows the pages to single pages by full key `<rootId>/<relPath>`; with exactly one path, the sections of that page are addressed positionally by the section window `sectionOffset` / `sectionLimit`, not by anchor (a window without exactly one path is refused). The light map (`summaryOnly`) carries `sections` and `size` per page. An entity whose payload upgrade is refused comes back with its file-shaped payload and `rejected: { fromVersion, toVersion, reason }` — never skipped. An item cut by the response budget comes back `truncated: true` (an entity without `before`/`after`, a section with `content` cut as text) and the envelope carries `truncationHint`.',
     'read',
     {
       fromReleaseName: z.union([z.string(), z.null()]),
@@ -3011,30 +3011,36 @@ export function registerCoreOperations(): void {
     ['db', 'file', 'ui-notify'],
     [
       'RELEASE_NAME_CONFLICT',
+      'RELEASE_SLUG_CONFLICT',
       'RELEASE_NAME_RESERVED',
       'RELEASE_DESCRIPTION_REQUIRED',
       'RELEASE_DESCRIPTION_TOO_LONG',
       'RELEASE_WORKFLOW_RUNNING',
     ],
   );
+  /**
+   * 2.1.125 (M17 `6uqvirjb`) — work is never added to an existing release: the
+   * row takes no `assignUnreleased`, and a call carrying it is refused with
+   * VALIDATION. Renaming or re-describing commits nothing, so no
+   * RELEASE_WORKFLOW_RUNNING.
+   */
   releaseOp(
     'release_update',
-    'Rename or re-describe the LATEST release, optionally sweeping the unreleased queue into it. Older releases are frozen.',
+    'Rename or re-describe the LATEST release. Older releases are frozen.',
     'write',
     {
       releaseName: z.string(),
       name: z.string().optional(),
       description: z.string().optional(),
-      assignUnreleased: z.boolean().optional(),
     },
     ['db', 'ui-notify'],
     [
       'RELEASE_FROZEN',
       'RELEASE_NAME_CONFLICT',
+      'RELEASE_SLUG_CONFLICT',
       'RELEASE_NAME_RESERVED',
       'RELEASE_DESCRIPTION_REQUIRED',
       'RELEASE_DESCRIPTION_TOO_LONG',
-      'RELEASE_WORKFLOW_RUNNING',
     ],
   );
 
