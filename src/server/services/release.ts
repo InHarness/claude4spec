@@ -335,6 +335,19 @@ export interface SnapshotScope {
 /** Full release snapshots kept in memory (each can hold thousands of rows). */
 const SNAPSHOT_CACHE_MAX = 3;
 
+/**
+ * 2.1.129 (M17 `al781pxg`, code-snippet `release-service-contract`): the
+ * result of `readReleaseFile` — one file of a release-flag root in the state
+ * of a release. `truncated` ⇒ the content was cut at the read limit.
+ */
+export type ReleaseFileResult =
+  | { kind: 'ok'; content: string; truncated: boolean }
+  | { kind: 'path-not-found' }
+  | { kind: 'binary' };
+
+/** `readReleaseFile`'s read limit in bytes when the caller names none. */
+export const RELEASE_FILE_READ_LIMIT = 1024 * 1024;
+
 function scopeSnapshot(snap: SpecSnapshot, scope: SnapshotScope | undefined): SpecSnapshot {
   if (!scope) return snap;
   return {
@@ -1585,6 +1598,91 @@ export class ReleaseService {
    */
   private async resolveReleaseState(row: ReleaseRow): Promise<string> {
     return this.requireReleaseMarker(row);
+  }
+
+  /**
+   * 2.1.129 (M17 `al781pxg`): the content of one file in the state of
+   * `release` — the tree of its commit-marker (`x6t0b4q4`), read with M28's
+   * `readFileAtRef` (`peiriksv`) at the marker's SHA, never a branch name. A
+   * commit after the marker, a change on disk or uncommitted work leave the
+   * answer as it was. `path` is relative to the dir of the root `rootId`; a
+   * root without the `release` flag, a path outside its root or in its
+   * namespace's exclusions is not part of the release state ⇒ `path-not-found`.
+   *
+   * No marker ⇒ `RELEASE_CONTENT_UNAVAILABLE` (`s7554pgt`). `path-not-found`,
+   * `binary` and `ok` with `truncated` go back to the caller as they are —
+   * there is no fallback to the disk or to the version tables. A service
+   * method, not a catalog operation: no operation record, no channel.
+   */
+  async readReleaseFile(
+    release: Release,
+    rootId: string,
+    path: string,
+    opts?: { limit?: number },
+  ): Promise<ReleaseFileResult> {
+    const row = this.findReleaseRowById(release.id);
+    if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release '${release.name}' not found`);
+    const sha = await this.requireReleaseMarker(row);
+    const { git } = this.requireGitTrack();
+    const root = this.releaseFileRoot(rootId);
+    if (!root || nodePath.isAbsolute(path)) return { kind: 'path-not-found' };
+    const abs = nodePath.resolve(root.dir, path);
+    const rel = nodePath.relative(root.dir, abs);
+    if (rel === '' || rel.startsWith('..') || nodePath.isAbsolute(rel)) return { kind: 'path-not-found' };
+    const relPosix = rel.split(nodePath.sep).join('/');
+    if (root.excludes?.(relPosix)) return { kind: 'path-not-found' };
+    // The dirs that are never release content (briefs/patches) stay out even
+    // under a root that spans the whole project.
+    const { excluded } = this.resolveGitDiffScope();
+    if (root.dir !== realpathOrSelf(this.releaseStore!.root)
+      && excluded.some((d) => abs === d || abs.startsWith(d + nodePath.sep))) {
+      return { kind: 'path-not-found' };
+    }
+    const repo = await git.probeRepo();
+    if (!repo?.rootPath) {
+      throw new Error(`[release] no git repository was detected for the project — the state of '${row.name}' cannot be read`);
+    }
+    const repoRel = nodePath.relative(repo.rootPath, abs);
+    if (repoRel === '' || repoRel.startsWith('..') || nodePath.isAbsolute(repoRel)) return { kind: 'path-not-found' };
+    const limit = opts?.limit ?? RELEASE_FILE_READ_LIMIT;
+    const result = await git.readFileAtRef(sha, repoRel.split(nodePath.sep).join('/'), limit);
+    if (!result) throw new Error(`[release] reading '${rootId}/${relPosix}' at the marker of '${row.name}' from git failed`);
+    switch (result.status) {
+      case 'ok':
+        return { kind: 'ok', content: result.content, truncated: result.truncated };
+      case 'binary':
+        return { kind: 'binary' };
+      case 'path-not-found':
+        return { kind: 'path-not-found' };
+      default:
+        // `ref-not-found`: the marker SHA is gone from the repository.
+        throw new DomainError(
+          'RELEASE_CONTENT_UNAVAILABLE',
+          `the content of release '${row.name}' cannot be read: its marker commit is not in the repository`,
+        );
+    }
+  }
+
+  /**
+   * The release-flag root `rootId` with its realpath'd dir and namespace
+   * exclusions — a `pages` root, the `entities` root, a file-branch root (the
+   * code root, the workflow description root) or the `releases` root. `null`
+   * for any other id: such a root is outside the release pathspecs.
+   */
+  private releaseFileRoot(rootId: string): { dir: string; excludes?: (relPath: string) => boolean } | null {
+    const pageIndex = this.pagesKindRootIds.indexOf(rootId);
+    if (pageIndex >= 0) return { dir: realpathOrSelf(this.pagesKindRootDirs[pageIndex]!) };
+    const fileRoot = this.fileRoots.find((r) => r.rootId === rootId);
+    if (fileRoot) return { dir: fileRoot.dir, excludes: fileRoot.excludes };
+    if (rootId === 'entities') {
+      const entitiesAbs = realpathOrSelf(this.entityStore?.root ?? nodePath.resolve(this.cwd, systemRootDir('entities')));
+      const inRelease = this.releaseFlagRootDirs
+        ? this.releaseFlagRootDirs.some((d) => realpathOrSelf(d) === entitiesAbs)
+        : true;
+      return inRelease ? { dir: entitiesAbs } : null;
+    }
+    if (rootId === 'releases' && this.releaseStore) return { dir: realpathOrSelf(this.releaseStore.root) };
+    return null;
   }
 
   /**
