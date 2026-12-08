@@ -1205,7 +1205,7 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
     expect(missing.body.code).toBe('RELEASE_NOT_FOUND');
   });
 
-  it('[entity:release-tools-release-update] release_update: releaseName required and the optional name / description / assignUnreleased as the record states them, no hints; RELEASE_NOT_FOUND before RELEASE_FROZEN, rename checks, camelCase countBreakdown, gitSync null without assignment', async () => {
+  it('[entity:release-tools-release-update] release_update: releaseName required and the optional name / description / assignUnreleased as the record states them, no hints; RELEASE_NOT_FOUND before RELEASE_FROZEN, rename checks, camelCase countBreakdown, no gitSync', async () => {
     expectToolMatchesToolRecord(toolOf('release_update'), RELEASE_TOOL_RECORDS['release-tools-release-update']!);
 
     const h = liveHarness();
@@ -1235,38 +1235,33 @@ describe('release-tools — the 2.1.26 mcp-tool records', () => {
 
     const renamed = await h.call('release_update', { releaseName: 'v2', name: ' v2.1 ', description: 'sharper' });
     expect(renamed.isError).toBe(false);
-    expect(renamed.body).toMatchObject({ id: v2.body.id, name: 'v2.1', description: 'sharper', gitSync: null });
+    expect(renamed.body).toMatchObject({ id: v2.body.id, name: 'v2.1', description: 'sharper' });
     expect(renamed.body.countBreakdown).toEqual({ entities: {}, pages: 0, total: 0 });
     expect(renamed.body).not.toHaveProperty('count_breakdown');
     // 2.1.47: `acceptedShadow` is REST dto `release` only — not in this tool's record.
     expect(Object.keys(renamed.body).sort()).toEqual(
-      ['countBreakdown', 'createdAt', 'createdBy', 'description', 'gitSync', 'id', 'name'].sort(),
+      ['countBreakdown', 'createdAt', 'createdBy', 'description', 'id', 'name'].sort(),
     );
-    // Without `assignUnreleased` nothing is committed.
+    // 2.1.125: an update commits nothing.
     expect(h.gitCalls).toEqual([]);
     expect(h.broadcasts).toEqual([{ kind: 'release:updated', releaseId: v2.body.id, name: 'v2.1' }]);
   });
 
-  it('[entity:release-tools-release-update] assignUnreleased: commit first, then assign the unreleased versions — unless the commit ended in an error', async () => {
+  it('[entity:release-tools-release-update] [section:6uqvirjb] assignUnreleased is refused with VALIDATION: nothing is assigned, written or committed', async () => {
     const h = liveHarness();
     await h.call('release_create', { name: 'v1', description: 'first' });
     h.unreleased('ep-late');
     h.gitCalls.length = 0;
+    h.broadcasts.length = 0;
 
-    const res = await h.call('release_update', { releaseName: 'v1', assignUnreleased: true });
-    expect(res.isError).toBe(false);
-    expect(h.gitCalls).toEqual([{ kind: 'commitPull', releaseId: res.body.id }]);
-    expect(res.body.gitSync).toEqual({ status: 'committed', branch: 'main' });
-    expect(res.body.countBreakdown).toEqual({ entities: { endpoint: 1 }, pages: 0, total: 1 });
-    expect(h.releaseIdOf('ep-late')).toBe(res.body.id);
-
-    const failing = liveHarness({ pull: { status: 'error', message: 'boom' } });
-    await failing.call('release_create', { name: 'v1', description: 'first' });
-    failing.unreleased('ep-late');
-    const refused = await failing.call('release_update', { releaseName: 'v1', assignUnreleased: true });
-    expect(refused.isError).toBe(false);
-    expect(refused.body.gitSync).toMatchObject({ status: 'error' });
-    expect(failing.releaseIdOf('ep-late')).toBeNull();
+    for (const assignUnreleased of [true, false]) {
+      const res = await h.call('release_update', { releaseName: 'v1', description: 'pulled', assignUnreleased });
+      expect(res.isError).toBe(true);
+      expect(res.body.code).toBe('VALIDATION');
+    }
+    expect(h.gitCalls).toEqual([]);
+    expect(h.broadcasts).toEqual([]);
+    expect(h.releaseIdOf('ep-late')).toBeNull();
   });
 });
 

@@ -1231,7 +1231,7 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     expect(broadcasts).toContainEqual({ kind: 'git:status-changed', headChanged: true });
   });
 
-  it('[section:g4rsukyw] the release mutex covers a plain creation and an update assigning versions: both wait while it is held, and a holder that fails releases it', async () => {
+  it('[section:g4rsukyw] the release mutex covers a plain creation, which waits while it is held; an update of the release never takes it; a holder that fails releases it', async () => {
     let resume!: () => void;
     const gate = new Promise<void>((resolve) => (resume = resolve));
     const holder = releaseService.withReleaseMutex(() => gate);
@@ -1249,17 +1249,10 @@ describe('M17 shadow acceptance — POST /api/shadow-accept (2.1.47)', () => {
     let resume2!: () => void;
     const gate2 = new Promise<void>((resolve) => (resume2 = resolve));
     const holder2 = releaseService.withReleaseMutex(() => gate2);
-    const updating = request(app)
-      .patch('/api/releases/v1')
-      .send({ assignUnreleased: true })
-      .then((r) => (done.push('update'), r));
-    // A plain rename does not take the mutex.
+    // 2.1.125: an update assigns no versions and does not take the mutex.
     expect((await request(app).patch('/api/releases/v1').send({ description: 'renamed meanwhile' })).status).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(done).toEqual(['create']);
     resume2();
     await holder2;
-    expect((await updating).status).toBe(200);
 
     await expect(releaseService.withReleaseMutex(() => Promise.reject(new Error('holder failed')))).rejects.toThrow('holder failed');
     expect((await request(app).post('/api/releases').send({ name: 'v2', description: 'after a failed holder' })).status).toBe(201);

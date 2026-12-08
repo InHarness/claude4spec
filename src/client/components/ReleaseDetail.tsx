@@ -16,7 +16,7 @@ import { DeltaSection } from './release/DeltaSection.js';
 import { ReleaseSelect } from './release/ReleaseSelect.js';
 import { AcceptedShadowLine } from './release/AcceptedShadowLine.js';
 import { useHasEntities, useHasPages } from '../hooks/useConfig.js';
-import { confirmDestructive, surfaceGitSync, toast } from '../ui/events.js';
+import { confirmDestructive, toast } from '../ui/events.js';
 import { MAX_RELEASE_DESCRIPTION_LENGTH, releaseDescriptionLength } from '../../shared/entities.js';
 
 interface Props {
@@ -148,11 +148,7 @@ export function ReleaseDetail({ name }: Props) {
   async function pullUnreleased() {
     if (!release || !isLatest) return;
     try {
-      const updated = await updateRelease.mutateAsync({ releaseName: release.name, assignUnreleased: true });
-      // M28: git commit-sync is best-effort — never blocks the pull itself.
-      // 2.1.14: only `status: 'error'` reacts (the `git-sync-recover` window);
-      // `committed` / `nothing-to-commit` / `skipped` / `null` give no signal.
-      surfaceGitSync(updated.gitSync);
+      await updateRelease.mutateAsync({ releaseName: release.name, assignUnreleased: true });
     } catch (err) {
       alert((err as Error).message);
     }

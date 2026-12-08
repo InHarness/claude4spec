@@ -385,11 +385,18 @@ export function createReleaseToolsServer(deps: ReleaseToolsDeps): CapturedMcpSer
     },
     async (args) => {
       try {
+        // 2.1.125 (M17 `6uqvirjb`): work is never added to an existing release
+        // — an `assignUnreleased` argument is refused with VALIDATION.
+        if (args.assignUnreleased !== undefined) {
+          throw new DomainError(
+            'VALIDATION',
+            'assignUnreleased is not accepted: work is never added to an existing release, it enters the next one',
+          );
+        }
         const release = await deps.releaseService.updateRelease({
           releaseName: args.releaseName as string,
           name: args.name as string | undefined,
           description: args.description as string | undefined,
-          assignUnreleased: args.assignUnreleased as boolean | undefined,
         });
         deps.ws.broadcast({ kind: 'release:updated', releaseId: release.id, name: release.name });
         return ok(mcpRelease(release));

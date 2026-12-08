@@ -764,13 +764,14 @@ function expectReleasePayload(body: Record<string, unknown>): void {
 }
 
 /**
- * 2.1.14 (M17 mbjdcls0, M28 aqys9dje) — `PATCH /api/releases/:name` with
- * `{ name?, description?, assignUnreleased? }`. Its `gitSync` is `null` ONLY
- * when no pull ran; no repo answers `commitPull`'s `skipped` (unlike
- * `POST /api/releases`, where that case is `null`); a detected repository
- * commits the working tree (`Pull to <name>`). 2.1.111: no `git.enabled` gate.
+ * 2.1.125 (M17 mbjdcls0 / 6uqvirjb / aqx0bod3, dto `release-update-request`) —
+ * `PATCH /api/releases/:name` with `{ name?, description? }` edits the latest
+ * release and commits nothing: the answer is the plain release, without
+ * `gitSync` and `gitPush`. An `assignUnreleased` field in the body is refused
+ * with 400 VALIDATION — work enters the next release. The git cases of
+ * `POST /api/releases` stay here, on the same real repositories.
  */
-describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)', () => {
+describe('PATCH /api/releases/:name — edit of the latest release, no pull (M17 2.1.125)', () => {
   let db: Database.Database;
   let cwd: string;
   let app: express.Express;
@@ -828,57 +829,48 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
     fs.rmSync(cwd, { recursive: true, force: true });
   });
 
-  it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] [entity:release] git on: assignUnreleased commits the working tree (commitPull) and gitSync carries the commit; a PATCH with no pull answers gitSync: null', async () => {
+  it('[entity:patch-api-releases-nameorid] [entity:release-update-request] an assignUnreleased field in the body — true or false — is refused with 400 VALIDATION: nothing is written, nothing committed', async () => {
     initRepo();
     writeProjectConfig({});
     mount();
     await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' }).expect(201);
+    const head = git('rev-parse', 'HEAD').trim();
     fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b'); // unreleased work in the working tree
 
-    const pull = await request(app).patch('/api/releases/v1').send({ description: 'first cut, pulled', assignUnreleased: true });
+    for (const assignUnreleased of [true, false]) {
+      const refused = await request(app)
+        .patch('/api/releases/v1')
+        .send({ description: 'first cut, pulled', assignUnreleased });
+      expect(refused.status).toBe(400);
+      expect(refused.body.error.code).toBe('VALIDATION');
+    }
 
-    expect(pull.status).toBe(200);
-    expectReleasePayload(pull.body);
-    expect(pull.body.description).toBe('first cut, pulled');
-    expect(pull.body.gitSync).toMatchObject({ status: 'committed' });
-    expect(git('log', '-1', '--format=%s').trim()).toBe('Pull to v1');
-    expect(git('ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toContain('pages/b.md');
-
-    // No pull requested → no pull ran → null.
-    const rename = await request(app).patch('/api/releases/v1').send({ name: 'v1.0' });
-    expect(rename.status).toBe(200);
-    expect(rename.body.name).toBe('v1.0');
-    expect(rename.body).toHaveProperty('gitSync', null);
+    expect((await request(app).get('/api/releases/v1')).body.description).toBe('first cut');
+    expect(git('rev-parse', 'HEAD').trim()).toBe(head);
+    expect(git('ls-tree', '-r', '--name-only', 'HEAD').split('\n')).not.toContain('pages/b.md');
   });
 
-  it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] a legacy git.enabled = false is ignored: with a detected repository the create commits and assignUnreleased commits the pull', async () => {
-    // 2.1.111 (M28): no "git off" path — the detected repository is the gate.
+  it('[entity:patch-api-releases-nameorid] [entity:release] a rename / description edit answers the release with its countBreakdown, without gitSync and gitPush, and commits nothing', async () => {
     initRepo();
-    writeProjectConfig({ enabled: false });
-    mount();
-    const created = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
-    expect(created.body.gitSync).toMatchObject({ status: 'committed' });
-    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b');
-
-    const pull = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
-
-    expect(pull.status).toBe(200);
-    expect(pull.body.gitSync).toMatchObject({ status: 'committed' });
-    expect(git('log', '-1', '--format=%s').trim()).toBe('Pull to v1');
-  });
-
-  it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] no repository: assignUnreleased answers gitSync { status: "skipped" } (not null)', async () => {
-    writeProjectConfig({}); // `cwd` is no git worktree
+    writeProjectConfig({});
     mount();
     await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' }).expect(201);
+    const head = git('rev-parse', 'HEAD').trim();
+    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b');
 
-    const pull = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
+    const edited = await request(app).patch('/api/releases/v1').send({ name: 'v1.0', description: 'sharper' });
 
-    expect(pull.status).toBe(200);
-    expect(pull.body.gitSync).toEqual({ status: 'skipped' });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toMatchObject({ name: 'v1.0', description: 'sharper' });
+    expect(edited.body.countBreakdown).toEqual(
+      expect.objectContaining({ entities: expect.any(Object), pages: expect.any(Number), total: expect.any(Number) }),
+    );
+    expect(edited.body).not.toHaveProperty('gitSync');
+    expect(edited.body).not.toHaveProperty('gitPush');
+    expect(git('rev-parse', 'HEAD').trim()).toBe(head);
   });
 
-  it('[ac:ac-gdy-repo-zniknelo-miedzy-akcjami-przeni] the repository vanishing between actions (`.git` removed) → GET /api/git/status reports detected: false, the next release answers gitSync null and the pull gitSync { status: "skipped" } — no error anywhere', async () => {
+  it('[ac:ac-gdy-repo-zniknelo-miedzy-akcjami-przeni] the repository vanishing between actions (`.git` removed) → GET /api/git/status reports detected: false and the next release answers gitSync null — no error anywhere', async () => {
     initRepo();
     writeProjectConfig({});
     mount();
@@ -901,14 +893,10 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
     const second = await request(app).post('/api/releases').send({ name: 'v2', description: 'second cut' });
     expect(second.status).toBe(201);
     expect(second.body).toHaveProperty('gitSync', null);
-
-    const pull = await request(app).patch('/api/releases/v2').send({ assignUnreleased: true });
-    expect(pull.status).toBe(200);
-    expect(pull.body.gitSync).toEqual({ status: 'skipped' });
     expect(fs.existsSync(path.join(cwd, '.git'))).toBe(false); // nothing re-created the repository
   });
 
-  it('[ac:ac-wariant-error-gitcommitresult-gitpushres] a failed git commit answers gitSync { status: error, message } plus the additive recovery { operation, reason, gitStderr, intentPrompt } — operation commit-on-release on createRelease, pull on updateRelease', async () => {
+  it('[ac:ac-wariant-error-gitcommitresult-gitpushres] a failed git commit answers gitSync { status: error, message } plus the additive recovery { operation, reason, gitStderr, intentPrompt } — operation commit-on-release on createRelease', async () => {
     initRepo();
     writeProjectConfig({});
     // A pre-commit hook that refuses every commit — a plain git failure (no `kind`).
@@ -937,15 +925,10 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
     const created = await request(app).post('/api/releases').send({ name: 'v1', description: 'first cut' });
     expect(created.status).toBe(201); // the release itself is created
     expectRecovery(created.body.gitSync, 'commit-on-release');
-
-    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b');
-    const pull = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
-    expect(pull.status).toBe(200);
-    expectRecovery(pull.body.gitSync, 'pull');
     expect(git('log', '--all', '--format=%s').split('\n').filter(Boolean)).toEqual(['seed']);
   });
 
-  it('[ac:ac-b-d-operacji-git-brak-gita-w-path-bra] a git operation that fails (the repository broken under the app: a stale index.lock) never changes the outcome of the release or the pull — 201/200, the release persisted and updated, gitSync { status: error, message, recovery }', async () => {
+  it('[ac:ac-b-d-operacji-git-brak-gita-w-path-bra] a git operation that fails (the repository broken under the app: a stale index.lock) never changes the outcome of the release — 201, the release persisted, gitSync { status: error, message, recovery }', async () => {
     initRepo();
     writeProjectConfig({});
     mount();
@@ -965,26 +948,17 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
     const persisted = await request(app).get('/api/releases/v1');
     expect(persisted.status).toBe(200);
     expect(persisted.body.description).toBe('first cut');
-
-    fs.writeFileSync(path.join(cwd, 'pages', 'b.md'), '# b');
-    const pull = await request(app).patch('/api/releases/v1').send({ description: 'pulled', assignUnreleased: true });
-    expect(pull.status).toBe(200);
-    expect(pull.body.description).toBe('pulled');
-    expect(pull.body.gitSync.status).toBe('error');
-    expect(pull.body.gitSync.message).toContain('index.lock');
-    expect(pull.body.gitSync.recovery).toMatchObject({ operation: 'pull' });
-    expect((await request(app).get('/api/releases/v1')).body.description).toBe('pulled');
     // Nothing was committed.
     expect(git('log', '--all', '--format=%s').split('\n').filter(Boolean)).toEqual(['seed']);
   });
 
-  it('[ac:ac-rest-patch-api-releases-nameorid-z-bod] errors: 409 RELEASE_FROZEN on a release that is not the latest, 409 RELEASE_NAME_CONFLICT on a rename collision', async () => {
+  it('[ac:ac-updaterelease-na-release-ie-innym-niz-najnowszy-409] [entity:patch-api-releases-nameorid] errors: 409 RELEASE_FROZEN on a release that is not the latest, 409 RELEASE_NAME_CONFLICT on a rename collision', async () => {
     writeProjectConfig({ enabled: false });
     mount();
     await request(app).post('/api/releases').send({ name: 'v1', description: 'first' }).expect(201);
     await request(app).post('/api/releases').send({ name: 'v2', description: 'second' }).expect(201);
 
-    const frozen = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
+    const frozen = await request(app).patch('/api/releases/v1').send({ description: 'edited' });
     expect(frozen.status).toBe(409);
     expect(frozen.body.error.code).toBe('RELEASE_FROZEN');
 
@@ -999,7 +973,8 @@ describe('PATCH /api/releases/:name — gitSync of the pull commit (M17 + M28)',
  * `gitPush`) — push on release: after the release commit, `POST /api/releases`
  * best-effort pushes the branch the commit landed on and answers the outcome in
  * `gitPush`, separate from `gitSync`. A failed push never fails the release.
- * `PATCH` (pull into the latest release) never pushes and carries no `gitPush`.
+ * `PATCH` (an edit of the latest release) never commits nor pushes and carries
+ * neither `gitSync` nor `gitPush`.
  * Real repositories: the project's working repo tracking a bare "remote".
  */
 describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
@@ -1085,7 +1060,7 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     inOther('push', '-q', 'origin', 'main');
   }
 
-  it('[entity:release] createRelease answers the dto `release` with both additive git fields — gitSync (the commit) and gitPush (the push), separate; updateRelease carries no gitPush', async () => {
+  it('[entity:release] createRelease answers the dto `release` with both additive git fields — gitSync (the commit) and gitPush (the push), separate; updateRelease carries neither', async () => {
     work();
     const created = await createRelease();
     expect(created.status).toBe(201);
@@ -1095,9 +1070,10 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect(created.body.gitPush).toEqual({ status: 'pushed', branch: 'main' });
 
     work('c.md');
-    const updated = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
+    const updated = await request(app).patch('/api/releases/v1').send({ description: 'sharper' });
     expect(updated.status).toBe(200);
-    expectReleasePayload(updated.body);
+    expect(updated.body.description).toBe('sharper');
+    expect('gitSync' in updated.body).toBe(false);
     expect('gitPush' in updated.body).toBe(false);
   });
 
@@ -1252,21 +1228,6 @@ describe('POST /api/releases — push on release (M17 + M28, 2.1.55)', () => {
     expect(typeof recovery.intentPrompt).toBe('string');
     expect(recovery.intentPrompt).toContain(recovery.gitStderr as string);
     expect(recovery.kind).toBeUndefined();
-  });
-
-  it('[ac:ac-updaterelease-z-assignunreleased-nie] updateRelease with assignUnreleased does not push — the answer carries no gitPush field and the pull commit stays local', async () => {
-    work();
-    await createRelease().expect(201);
-    const remoteAfterCreate = remoteSha('main');
-
-    work('c.md');
-    const pull = await request(app).patch('/api/releases/v1').send({ assignUnreleased: true });
-    expect(pull.status).toBe(200);
-    expect(pull.body.gitSync).toMatchObject({ status: 'committed' });
-    expect(git('log', '-1', '--format=%s').trim()).toBe('Pull to v1');
-    expect('gitPush' in pull.body).toBe(false);
-    expect(remoteSha('main')).toBe(remoteAfterCreate);
-    expect(remoteSha('main')).not.toBe(git('rev-parse', 'main').trim());
   });
 });
 

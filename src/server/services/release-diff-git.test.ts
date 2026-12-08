@@ -22,6 +22,7 @@ import request from 'supertest';
 import { releasesRouter } from '../routes/releases.js';
 import { errorHandler } from '../routes/errors.js';
 import { unreleasedCountOf } from '../../shared/unreleased-counter.js';
+import { MAX_RELEASE_DESCRIPTION_LENGTH } from '../../shared/entities.js';
 
 const pexec = promisify(execFile);
 
@@ -1198,56 +1199,63 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
     });
   });
 
-  describe('0.1.124 updateRelease commit-then-assign race guard (code-review fix)', () => {
-    it('re-checks the frozen/latest invariant after the awaited commitPull — a release created during that window blocks assignment instead of silently misattributing fresh work', async () => {
+  /**
+   * 2.1.125 (M17 `6uqvirjb`, `aqx0bod3`): `updateRelease` edits `name` and
+   * `description` of the latest release in ONE transaction (the latest check
+   * and the write), keeps the release file in sync and commits nothing; the
+   * unreleased work stays unreleased — it enters the next release.
+   */
+  describe('2.1.125 updateRelease — one transaction, no pull', () => {
+    it('a release created before the edit makes it RELEASE_FROZEN and nothing is written', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
-      const { releaseService, gitService } = buildReleaseService(pagesDir);
+      const { releaseService } = buildReleaseService(pagesDir);
 
       const v1 = releaseService.createRelease({ name: 'v1', description: 'First' }, 'user');
-
-      // Work already queued for v1's pull.
-      db.prepare(
-        `INSERT INTO entity_version (entity_type, entity_slug, version, data, changed_by, release_id, serializer_version, op)
-         VALUES ('endpoint', 'e1', 1, '{}', 'user', NULL, 'v1', 'create')`,
-      ).run();
-
-      // Simulate a concurrent client creating v2 DURING v1's awaited
-      // commitPull(), followed by fresh work landing right after — exactly
-      // the race window the code-review fix closes. commitPull() is a real
-      // async git subprocess call in production; here it's stubbed to
-      // synchronously inject the race before resolving. Note: v2's own
-      // createRelease() legitimately sweeps up e1 (release_id IS NULL at
-      // that point) — that's correct, expected behavior, not part of the bug.
-      let v2Id = -1;
-      vi.spyOn(gitService, 'commitPull').mockImplementation(async () => {
-        v2Id = releaseService.createRelease({ name: 'v2', description: 'Second (concurrent)' }, 'user').id;
-        db.prepare(
-          `INSERT INTO entity_version (entity_type, entity_slug, version, data, changed_by, release_id, serializer_version, op)
-           VALUES ('endpoint', 'e2', 1, '{}', 'user', NULL, 'v1', 'create')`,
-        ).run();
-        return { status: 'nothing-to-commit' };
-      });
+      releaseService.createRelease({ name: 'v2', description: 'Second' }, 'user');
 
       await expect(
-        releaseService.updateRelease({ releaseName: v1.name, assignUnreleased: true }),
+        releaseService.updateRelease({ releaseName: v1.name, name: 'v1-renamed', description: 'edited' }),
       ).rejects.toMatchObject({ code: 'RELEASE_FROZEN' });
-
-      // e1 was legitimately swept into v2 by v2's OWN createRelease() (it was
-      // release_id IS NULL at that point — correct behavior). e2 landed after
-      // v2 was created, so it's still unclaimed, pending the next release.
-      // The bug this guards against is either one ending up on v1 — frozen,
-      // and no longer the actual latest release.
-      const rows = db
-        .prepare(`SELECT entity_slug, release_id FROM entity_version WHERE entity_slug IN ('e1', 'e2')`)
-        .all() as Array<{ entity_slug: string; release_id: number | null }>;
-      const bySlug = new Map(rows.map((r) => [r.entity_slug, r.release_id]));
-      expect(bySlug.get('e1')).toBe(v2Id);
-      expect(bySlug.get('e2')).toBeNull();
-      expect(rows.some((r) => r.release_id === v1.id)).toBe(false);
+      expect(releaseService.getRelease('v1').description).toBe('First');
+      expect(fs.existsSync(path.join(dir, '.claude4spec', 'releases', 'v1-renamed.json'))).toBe(false);
     });
 
-    it('a combined rename + assignUnreleased request commits the RENAMED identity file, leaving a clean working tree (code-review fix)', async () => {
+    it('[ac:ac-walidacja-updaterelease-w-transakcji-zapisu] a valid rename with an invalid description or a conflicting name is refused as a whole — nothing of the edit is written', async () => {
+      const pagesDir = path.join(dir, 'pages');
+      fs.mkdirSync(pagesDir, { recursive: true });
+      const { releaseService } = buildReleaseService(pagesDir);
+      const releasesDir = path.join(dir, '.claude4spec', 'releases');
+
+      releaseService.createRelease({ name: 'v0', description: 'Zero' }, 'user');
+      const v1 = releaseService.createRelease({ name: 'v1', description: 'First' }, 'user');
+
+      // A valid name together with a description over the limit: the rename
+      // is validated in the same transaction as the write, so it is not kept.
+      await expect(
+        releaseService.updateRelease({
+          releaseName: v1.name,
+          name: 'v1-renamed',
+          description: 'x'.repeat(MAX_RELEASE_DESCRIPTION_LENGTH + 1),
+        }),
+      ).rejects.toMatchObject({ code: 'RELEASE_DESCRIPTION_TOO_LONG' });
+      // A valid description together with a name another release already has.
+      await expect(
+        releaseService.updateRelease({ releaseName: v1.name, name: 'v0', description: 'edited' }),
+      ).rejects.toMatchObject({ code: 'RELEASE_NAME_CONFLICT' });
+
+      const after = releaseService.getRelease('v1');
+      expect(after.name).toBe('v1');
+      expect(after.description).toBe('First');
+      expect(fs.existsSync(path.join(releasesDir, 'v1.json'))).toBe(true);
+      expect(fs.existsSync(path.join(releasesDir, 'v1-renamed.json'))).toBe(false);
+      expect(JSON.parse(fs.readFileSync(path.join(releasesDir, 'v1.json'), 'utf8'))).toMatchObject({
+        name: 'v1',
+        description: 'First',
+      });
+    });
+
+    it('a rename moves the release file, commits nothing and leaves the unreleased work unreleased', async () => {
       const pagesDir = path.join(dir, 'pages');
       fs.mkdirSync(pagesDir, { recursive: true });
       const { releaseService } = buildReleaseService(pagesDir);
@@ -1255,26 +1263,23 @@ describe('ReleaseService.getReleaseDiff — git-anchored branch (0.1.118)', () =
       const v1 = releaseService.createRelease({ name: 'v1', description: 'First' }, 'user');
       await git(['add', '.'], dir);
       await git(['commit', '-m', 'baseline (v1 identity file)'], dir);
+      const head = (await git(['rev-parse', 'HEAD'], dir)).trim();
+      db.prepare(
+        `INSERT INTO entity_version (entity_type, entity_slug, version, data, changed_by, release_id, serializer_version, op)
+         VALUES ('endpoint', 'e1', 1, '{}', 'user', NULL, 'v1', 'create')`,
+      ).run();
 
-      fs.writeFileSync(path.join(pagesDir, 'a.md'), '# A');
+      const result = await releaseService.updateRelease({ releaseName: v1.name, name: 'v1-renamed' });
 
-      const result = await releaseService.updateRelease({
-        releaseName: v1.name,
-        name: 'v1-renamed',
-        assignUnreleased: true,
-      });
-      expect(result.gitSync?.status).toBe('committed');
-
-      // Before the fix, commitPull() ran BEFORE the identity-file rename hit
-      // disk — the rename (old file removed, new file added) would still
-      // show up here as an uncommitted change even though gitSync claimed
-      // 'committed'.
-      const status = (await git(['status', '--porcelain'], dir)).trim();
-      expect(status).toBe('');
-
-      const tracked = (await git(['ls-tree', '-r', '--name-only', 'HEAD'], dir)).split('\n');
-      expect(tracked).toContain('.claude4spec/releases/v1-renamed.json');
-      expect(tracked).not.toContain('.claude4spec/releases/v1.json');
+      expect(result.name).toBe('v1-renamed');
+      expect(result).not.toHaveProperty('gitSync');
+      expect((await git(['rev-parse', 'HEAD'], dir)).trim()).toBe(head);
+      expect(fs.existsSync(path.join(dir, '.claude4spec', 'releases', 'v1-renamed.json'))).toBe(true);
+      expect(fs.existsSync(path.join(dir, '.claude4spec', 'releases', 'v1.json'))).toBe(false);
+      const unreleased = db
+        .prepare(`SELECT COUNT(*) AS n FROM entity_version WHERE release_id IS NULL`)
+        .get() as { n: number };
+      expect(unreleased.n).toBe(1);
     });
   });
 

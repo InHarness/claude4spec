@@ -22,12 +22,12 @@ import type { SelfWriteSuppressor } from '../fs/sources.js';
 import type { WsEmitter } from '../ws/project-emitter.js';
 
 /**
- * 2.1.121 (M17 `1gm93tt7`) — `createRelease` and `updateRelease` with
- * `assignUnreleased: true` refuse `409 RELEASE_WORKFLOW_RUNNING` while a
- * workflow run in the project's repository is `running` (its loop holds the
- * repository's loop lock, M66 `wkck84tf`), before the release mutex and before
- * any transaction. A `waiting` run (lock released) does not refuse, and an edit
- * of the name or the description alone never does.
+ * 2.1.121 (M17 `1gm93tt7`) — `createRelease` refuses
+ * `409 RELEASE_WORKFLOW_RUNNING` while a workflow run in the project's
+ * repository is `running` (its loop holds the repository's loop lock, M66
+ * `wkck84tf`), before the release mutex and before any transaction. A
+ * `waiting` run (lock released) does not refuse. 2.1.125: `updateRelease`
+ * edits the name or the description only, assigns nothing and never refuses.
  */
 
 const fakeHost = { getEntity: () => null, listEntities: () => [] } as unknown as PluginHost;
@@ -48,10 +48,6 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
   const gitService = {
     commitOnRelease: async () => {
       commits.push('release');
-      return { status: 'committed', branch: 'main' };
-    },
-    commitPull: async () => {
-      commits.push('pull');
       return { status: 'committed', branch: 'main' };
     },
     pushOnRelease: async () => null,
@@ -129,9 +125,6 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     const holder = releaseMutexFor(projectDir).run(() => new Promise<void>((resolve) => (open = resolve)));
     try {
       await expect(releases.assertNoWorkflowRunning()).rejects.toMatchObject({ code: 'RELEASE_WORKFLOW_RUNNING' });
-      await expect(releases.updateRelease({ releaseName: 'v1', assignUnreleased: true })).rejects.toMatchObject({
-        code: 'RELEASE_WORKFLOW_RUNNING',
-      });
     } finally {
       open();
       await holder;
@@ -152,27 +145,29 @@ describe('release refusal while a workflow run is running (M17 1gm93tt7)', () =>
     expect(commits).toEqual(['release']);
   });
 
-  it('[ac:ac-release-update-z-assignunreleased-tru] release_update with assignUnreleased: true while a run is running → 409 RELEASE_WORKFLOW_RUNNING before the pull commit and before the name/description write; an edit of the description alone still goes through', async () => {
+  it('[section:1gm93tt7] [section:6uqvirjb] updateRelease while a run is running and another operation holds the release mutex: the edit neither refuses nor waits, assigns nothing and commits nothing; assignUnreleased is refused with VALIDATION', async () => {
     releases.createRelease({ name: 'v1', description: 'first' }, 'user');
     db.prepare(
       `INSERT INTO entity_version (entity_type, entity_slug, version, data, changed_by) VALUES ('endpoint', 'b', 1, '{}', 'user')`,
     ).run();
     expect(tryTakeLoopLock(repo, RUN_ID)).toBe(true);
-    const update = tool('release_update');
+    let open!: () => void;
+    const holder = releaseMutexFor(projectDir).run(() => new Promise<void>((resolve) => (open = resolve)));
+    try {
+      const edited = await releases.updateRelease({ releaseName: 'v1', description: 'renamed intent' });
+      expect(edited.description).toBe('renamed intent');
+      expect(edited).not.toHaveProperty('gitSync');
+      expect(commits).toEqual([]);
+      expect(unreleased()).toBe(1);
 
-    const refused = await update({ releaseName: 'v1', description: 'pulled', assignUnreleased: true });
-    expect(refused.isError).toBe(true);
-    expect(refused.body.code).toBe('RELEASE_WORKFLOW_RUNNING');
-    expect(refused.body.error).toContain(RUN_ID);
-    expect(commits).toEqual([]);
-    expect(unreleased()).toBe(1);
-    expect(releases.getRelease('v1').description).toBe('first');
-
-    // Name or description alone commits nothing, so it does not refuse.
-    const edited = await update({ releaseName: 'v1', description: 'renamed intent' });
-    expect(edited.isError).toBe(false);
-    expect(releases.getRelease('v1').description).toBe('renamed intent');
-    expect(unreleased()).toBe(1);
+      await expect(
+        releases.updateRelease({ releaseName: 'v1', assignUnreleased: true } as Parameters<ReleaseService['updateRelease']>[0]),
+      ).rejects.toMatchObject({ code: 'VALIDATION' });
+      expect(unreleased()).toBe(1);
+    } finally {
+      open();
+      await holder;
+    }
   });
 
   it('[section:1gm93tt7] a run holding the lock of ANOTHER repository does not refuse', async () => {

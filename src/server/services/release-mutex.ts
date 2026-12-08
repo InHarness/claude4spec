@@ -2,11 +2,12 @@
  * 2.1.47 (M17 L2 `g4rsukyw`) — the release mutex, one per project.
  *
  * Every operation that assigns versions to a release takes it: `createRelease`
- * (with its commit-on-release), `updateRelease` with `assignUnreleased: true`
- * (with its "pull" commit) and the shadow acceptance — and holds it from the
- * transaction to the end of the commit. On a taken mutex an operation WAITS,
- * the way release operations wait for the repository lock. The order is fixed:
- * the release mutex BEFORE the repository lock, so there is no deadlock.
+ * (with its commit-on-release) and the shadow acceptance — and holds it from
+ * the transaction to the end of the commit. 2.1.125: `updateRelease` assigns
+ * no versions (work enters the next release) and never takes it. On a taken
+ * mutex an operation WAITS, the way release operations wait for the
+ * repository lock. The order is fixed: the release mutex BEFORE the
+ * repository lock, so there is no deadlock.
  *
  * It exists because the repository lock does not cover the release
  * transaction: without it a release created from another thread during an

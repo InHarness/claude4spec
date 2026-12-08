@@ -189,8 +189,7 @@ describe('releaseService.createRelease — validation + one transaction (M17)', 
     const read = vi.spyOn(store, 'read');
     releases.setReleaseStore(store);
     const commitOnRelease = vi.fn();
-    const commitPull = vi.fn();
-    releases.setGitService({ commitOnRelease, commitPull } as unknown as GitService);
+    releases.setGitService({ commitOnRelease } as unknown as GitService);
 
     const created = releases.createRelease({ name: 'v1', description: 'first cut' }, 'user');
 
@@ -212,7 +211,6 @@ describe('releaseService.createRelease — validation + one transaction (M17)', 
     expect(releases.listReleases().map((r) => r.name)).toEqual(['v1']);
     // The commit-on-release hook belongs to the channels, not to the service.
     expect(commitOnRelease).not.toHaveBeenCalled();
-    expect(commitPull).not.toHaveBeenCalled();
   });
 
   it('[ac:ac-gdy-zapis-pliku-metadanych-po-zatwier] [section:spdg8mon] a metadata file write failing after the committed transaction of a plain createRelease leaves the spec_release row and its assignment; the error is logged, not thrown, and no file is left', () => {

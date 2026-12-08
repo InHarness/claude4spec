@@ -163,7 +163,6 @@ interface UpdateReleaseInput {
   releaseName: string;
   name?: string;
   description?: string;
-  assignUnreleased?: boolean;
 }
 
 interface ReleaseRow {
@@ -637,8 +636,9 @@ export class ReleaseService {
    * 2.1.47 (M17 `g4rsukyw`): run `fn` under the project's release mutex —
    * waits while another operation assigning versions to a release holds it.
    * `createRelease` callers take it around the creation AND its
-   * commit-on-release; `updateRelease` with `assignUnreleased` and the shadow
-   * acceptance take it themselves. Never nested: the mutex is not reentrant.
+   * commit-on-release; the shadow acceptance takes it itself. 2.1.125:
+   * `updateRelease` assigns no versions and never takes it. Never nested: the
+   * mutex is not reentrant.
    */
   withReleaseMutex<T>(fn: () => Promise<T>): Promise<T> {
     return releaseMutexFor(this.cwd).run(fn);
@@ -662,11 +662,12 @@ export class ReleaseService {
    * 2.1.121 (M17 `1gm93tt7`): `409 RELEASE_WORKFLOW_RUNNING` when a workflow
    * run is `running` in the project's repository — its loop holds the
    * repository's loop lock (M66 `wkck84tf`). Called by `createRelease`'s
-   * channels and by `updateRelease` with `assignUnreleased: true` BEFORE they
-   * take the release mutex, so the release neither waits for the repository
-   * lock the run holds nor absorbs its work in progress. A `waiting` or
-   * `interrupted` run holds no lock and so does not refuse. The same in every
-   * project type. The acceptance variant has no such refusal (M56).
+   * channels BEFORE they take the release mutex (2.1.125: `updateRelease`
+   * assigns nothing and never refuses), so the release neither waits for
+   * the repository lock the run holds nor absorbs its work in progress. A
+   * `waiting` or `interrupted` run holds no lock and so does not refuse. The
+   * same in every project type. The acceptance variant has no such refusal
+   * (M56).
    */
   async assertNoWorkflowRunning(): Promise<void> {
     // No loop in this process — no repository to resolve.
@@ -1248,28 +1249,24 @@ export class ReleaseService {
    * Mutate the LATEST release only (decyzja 13: implicit last = mutable).
    * Older releases are frozen — not the latest on the release axis
    * (`created_at`, tie by `id`) ⇒ 409 RELEASE_FROZEN.
-   * Optionally pulls all `release_id IS NULL` rows from entity_version /
-   * file_version into this release (decyzja 14, no untie).
    *
-   * 2.1.125 (M28): the pull commit is gone — `GitService` has no
-   * `commitPull()` any more, so an assignment commits nothing and the answer
-   * carries `gitSync: null`. The name/description edit and the assignment
-   * still run in two DB transactions; the assignment transaction RE-CHECKS
-   * "is the latest on the axis" itself, so a release created concurrently in
-   * between blocks the assignment with `RELEASE_FROZEN` instead of
-   * misattributing fresh `release_id IS NULL` rows to a now-frozen release.
+   * 2.1.125 (M17 `q3ucig61`, `6uqvirjb`, `aqx0bod3`): the scope is `name` and
+   * `description` only. Work is never added to an existing release — it
+   * enters the next one (`x6t0b4q4`) — so an `assignUnreleased` field in the
+   * input is refused with `400 VALIDATION`, and the edit neither takes the
+   * release mutex nor refuses `RELEASE_WORKFLOW_RUNNING` nor commits. It runs
+   * synchronously in ONE transaction: the "latest on the axis" check and the
+   * write of the row, so a release created concurrently makes it
+   * `RELEASE_FROZEN`. Then the release file is kept in sync and the answer is
+   * the `ReleaseDetail` with its current `countBreakdown`, without `gitSync`.
    */
   async updateRelease(input: UpdateReleaseInput): Promise<UpdateReleaseResponse> {
-    // 2.1.47 (M17 `g4rsukyw`): an update that assigns versions takes the release
-    // mutex — from its "pull" commit through the assignment. 2.1.121 (M17
-    // `1gm93tt7`): it refuses RELEASE_WORKFLOW_RUNNING first — before the mutex
-    // and before the name/description write; an edit of those alone never does.
-    if (input.assignUnreleased !== true) return this.updateReleaseUnlocked(input);
-    await this.assertNoWorkflowRunning();
-    return this.withReleaseMutex(() => this.updateReleaseUnlocked(input));
-  }
-
-  private async updateReleaseUnlocked(input: UpdateReleaseInput): Promise<UpdateReleaseResponse> {
+    if ((input as { assignUnreleased?: unknown }).assignUnreleased !== undefined) {
+      throw new DomainError(
+        'VALIDATION',
+        'assignUnreleased is not accepted: work is never added to an existing release, it enters the next one',
+      );
+    }
     const tx = this.db.transaction(() => {
       const row = this.findReleaseRow(input.releaseName);
       if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release '${input.releaseName}' not found`);
@@ -1336,7 +1333,6 @@ export class ReleaseService {
     // (remove old + write new), a description-only edit just rewrites content
     // at the same slug. Legacy releases (no slug — born before this feature,
     // never renamed since) are left without a file, tolerated gracefully.
-    //
     if (this.releaseStore && editedRow.slug) {
       try {
         if (oldSlug && oldSlug !== editedRow.slug) {
@@ -1351,28 +1347,7 @@ export class ReleaseService {
       }
     }
 
-    // 2.1.125 (M28): there is no pull commit any more — `gitService.commitPull()`
-    // is gone, so an assignment no longer commits the working tree and
-    // `gitSync` stays `null`.
-    const gitSync: UpdateReleaseResponse['gitSync'] = null;
-    const shouldAssign = input.assignUnreleased === true;
-
-    if (shouldAssign) {
-      // Re-check "latest on the axis" INSIDE this transaction (code-review fix,
-      // 2026-07-14) — the method awaits before this point and yields the
-      // event loop; a concurrent createRelease() during that window would
-      // otherwise go undetected, and this assignment would misattribute
-      // newly-unreleased rows to a release that's no longer actually the
-      // latest. See the method's doc comment for the full rationale.
-      this.db.transaction(() => {
-        const row = this.findReleaseRowById(releaseId);
-        if (!row) throw new DomainError('RELEASE_NOT_FOUND', `release #${releaseId} not found`);
-        assertLatestMutable(this.db, row);
-        this.assignUnreleasedTo(releaseId);
-      })();
-    }
-
-    return { ...this.getReleaseById(releaseId), gitSync };
+    return this.getReleaseById(releaseId);
   }
 
   // ─── Snapshots & diffs ───────────────────────────────────────────────────

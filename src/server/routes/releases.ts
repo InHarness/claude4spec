@@ -101,23 +101,22 @@ export function releasesRouter(
       const body = (req.body ?? {}) as {
         name?: string;
         description?: string;
-        assignUnreleased?: boolean;
       };
-      // 0.1.124: async — assignUnreleased may run a best-effort `commitPull`
-      // BEFORE assigning the SQLite release_id cache (commit-then-assign, see
-      // ReleaseService.updateRelease's doc comment); gitSync rides this
-      // response. 2.1.14 (M17 mbjdcls0): unlike `POST /api/releases`, it is
-      // `null` ONLY when no pull ran (`assignUnreleased` not `true`, or no
-      // GitService wired) — no detected repository / detached HEAD answer
-      // `commitPull`'s `{ status: 'skipped' }`. 2.1.111: with a detected
-      // repository on a branch the pull always commits the working tree — no
-      // config switch gates it. 2.1.55 (M17 18dkumzo): no
-      // `gitPush` here — pulling into the latest release never pushes.
+      // 2.1.125 (dto `release-update-request`, M17 `6uqvirjb`): the edit covers
+      // `name` and `description` only. Work is never added to an existing
+      // release — it enters the next one — so an `assignUnreleased` field in
+      // the body, whatever its value, is refused with 400 VALIDATION. The
+      // answer is the plain `ReleaseDetail`: no `gitSync`, no `gitPush`.
+      if (typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'assignUnreleased')) {
+        throw new DomainError(
+          'VALIDATION',
+          'assignUnreleased is not accepted: work is never added to an existing release, it enters the next one',
+        );
+      }
       const release = await releases.updateRelease({
         releaseName: releaseNameParam(req.params.name),
         name: body.name,
         description: body.description,
-        assignUnreleased: body.assignUnreleased,
       });
       ws?.broadcast({ kind: 'release:updated', releaseId: release.id, name: release.name });
       res.json(release);

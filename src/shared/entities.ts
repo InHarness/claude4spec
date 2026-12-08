@@ -328,7 +328,7 @@ export interface CreateReleaseResponse extends ReleaseDetail {
    * release commit (`pushOnRelease(gitSync)`), separate from `gitSync`. `null`
    * when the push gate did not let it through (git off, `git.syncPushOnRelease`
    * off, or `gitSync` other than `committed`). `UpdateReleaseResponse` never
-   * carries it. 2.1.91 (dto `release`, M17 w6cocvik / g4rsukyw): also on the
+   * carries it (nor `gitSync`). 2.1.91 (dto `release`, M17 w6cocvik / g4rsukyw): also on the
    * shadow acceptance's answer — the push of its merge commit, run by the
    * acceptance's channel after the sequence, outside the release mutex; no
    * longer always `null` there.
@@ -419,17 +419,12 @@ export interface ShadowRejectResponse {
 }
 
 /**
- * 0.1.124: body of `PATCH /api/releases/:name`. `ReleaseDetail` plus the
- * best-effort `git commit` outcome of `commitPull()` — populated ONLY when
- * the request set `assignUnreleased: true` (the only update path that
- * triggers a git commit). 2.1.14 (M17 mbjdcls0): `null` ONLY when no pull ran
- * (a plain rename/description edit, or no GitService wired); git off, no repo
- * and detached HEAD answer `commitPull`'s `{ status: 'skipped' }` — unlike
- * `CreateReleaseResponse`, where those cases are `null`.
+ * Body of `PATCH /api/releases/:name` (dto `release`). 2.1.125 (M17
+ * `aqx0bod3`): the edit of the latest release commits nothing, so the answer
+ * is the plain `ReleaseDetail` with its current `countBreakdown` — no
+ * `gitSync`, no `gitPush`.
  */
-export interface UpdateReleaseResponse extends ReleaseDetail {
-  gitSync?: GitSyncField<GitCommitStatus>;
-}
+export type UpdateReleaseResponse = ReleaseDetail;
 
 export interface SpecSnapshotEntityRow {
   type: string;
