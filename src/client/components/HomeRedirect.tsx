@@ -4,8 +4,9 @@ import { useConfig, useRoots } from '../hooks/useConfig.js';
 import { useLastPage } from '../hooks/useLastPage.js';
 import { usePages } from '../hooks/usePages.js';
 import { resolveLandingTarget } from '../lib/landing.js';
-import { hasPagesCapability } from '../lib/capabilities.js';
+import { hasPagesCapability, hasWorkflowCapability } from '../lib/capabilities.js';
 import { HomeEmptyState, HomeNoPagesState } from './HomeEmptyState.js';
+import { WorkflowGraphView } from './workflow/WorkflowGraphView.js';
 
 function promptNewPage() {
   window.dispatchEvent(new CustomEvent('c4s:new-page'));
@@ -21,6 +22,9 @@ function promptNewPage() {
  * the last opened file of a root with a facade (the code root's file in a
  * Codebase project), else the `no-pages` state: `Select a file in the
  * sidebar.`, with no page-creation action.
+ *
+ * 2.1.129: in a project with the capability `workflow` the entry opens the
+ * workflow graph view and the chain does not run.
  */
 export function HomeRedirect() {
   const roots = useRoots();
@@ -41,10 +45,14 @@ export function HomeRedirect() {
   // undefined, which would read as a project with `pages` and flash the
   // pages-flavoured empty state in a Codebase project.
   const stillValidatingLastPage = rootsLoading || (!!lastPage && lastPageTreeLoading);
+  const isWorkflow = hasWorkflowCapability(capabilities);
   const target = useMemo(() => {
-    if (stillValidatingLastPage) return undefined;
+    if (stillValidatingLastPage || isWorkflow) return undefined;
     return resolveLandingTarget({ lastPage, roots, pagesTree, lastPageTree, capabilities });
-  }, [stillValidatingLastPage, lastPage, roots, pagesTree, lastPageTree, capabilities]);
+  }, [stillValidatingLastPage, isWorkflow, lastPage, roots, pagesTree, lastPageTree, capabilities]);
+  if (isWorkflow) {
+    return <WorkflowGraphView />;
+  }
   if (target === undefined) {
     return null;
   }

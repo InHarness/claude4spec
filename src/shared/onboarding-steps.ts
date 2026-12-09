@@ -111,6 +111,8 @@ export const PROJECT_TYPE_ONBOARDING: Readonly<Record<string, ProjectTypeOnboard
   'writing-style': WRITING_STYLE_ONBOARDING,
   // M61 `wxblih36` (2.1.89): `— brak`.
   codebase: null,
+  // M69 `pqt09yfa` (2.1.129): `— brak` — the template choice is the graph's empty state.
+  workflow: null,
 };
 
 /** One step of the composed wizard. */

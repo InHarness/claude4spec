@@ -27,7 +27,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
       .list()
       .map((e) => ({ slug: e.slug, name: e.name, description: e.description }));
     expect(res.body).toEqual({ types: expected });
-    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase']);
+    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase', 'workflow']);
   });
 
   it('[endpoint:get-api-workspace-project-types] answers 200 with exactly the ProjectTypeListResponse fields, in registry order', async () => {
@@ -66,7 +66,7 @@ describe('GET /api/workspace/project-types (2.1.77)', () => {
     app.use('/api/workspace/project-types', projectTypesRouter({ types: reversed }));
     const res = await request(app).get('/api/workspace/project-types');
     expect(res.status).toBe(200);
-    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase']);
+    expect(res.body.types.map((t: { slug: string }) => t.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase', 'workflow']);
     const plain = await request(appWithoutProject()).get('/api/workspace/project-types');
     expect(res.body).toEqual(plain.body);
     for (const card of res.body.types as Array<Record<string, unknown>>) expect(card).not.toHaveProperty('position');

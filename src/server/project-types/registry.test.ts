@@ -14,6 +14,8 @@ const SNIPPET = {
     'This project is a Specification: it describes a system in markdown pages and structured entities, so that people and agents can build and change that system from one source of truth. Pages carry the prose; entities carry the shapes that other pages reference. Changes to the specification are released; codebase projects that declare this specification read the released changes and write and implement briefs on their side. What comes back here are patches: proposals to change the specification, each tied to the release it was raised against.',
   'opis-typu-codebase-do-promptu':
     "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.",
+  'opis-typu-workflow-do-promptu':
+    "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and releases are cut by a person. Editing the description changes nothing that runs until the next release.",
   'opis-typu-skill-do-promptu':
     'This project is a Skill: its pages are, as a whole, one package of instructions for agents, exposed to the other projects of the workspace. The entry page is what an agent reads first when the skill is loaded; every other page is a subfile of the package that the entry page may point to. Write each page for the agent that will follow it, not for a human reader of a specification. The project has no entities and no briefs.',
   'opis-typu-writing-style-do-promptu':
@@ -79,8 +81,14 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
         'Browse a code directory, let agents of other projects ask about it, write briefs from released specification changes or from a conversation, and implement them.',
         ['code-root', 'code-write', 'briefs'],
       ],
+      [
+        'workflow',
+        'Workflow',
+        'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
+        ['workflow'],
+      ],
     ]);
-    expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40]);
+    expect(reg.list().map((e) => e.position)).toEqual([10, 20, 30, 40, 50]);
     // The config default names a registered type.
     expect(reg.has(DEFAULT_PROJECT_TYPE)).toBe(true);
     expect(reg.get('spec')!.onboarding).toBeNull();
@@ -99,6 +107,21 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     expect(reg.get('spec')!.capabilities).not.toContain('briefs');
     expect(reg.get('codebase')!.capabilities).toContain('briefs');
     expect(hostCapabilityRegistry().get('briefs')!.dependsOn).toEqual([]);
+  });
+
+  it('[ac:ac-typ-workflow-stoi-na-liscie-typow-pro] 2.1.129: `workflow` stands right after `codebase` on the type list', () => {
+    const slugs = hostProjectTypeRegistry().cards().map((c) => c.slug);
+    expect(slugs.indexOf('workflow')).toBe(slugs.indexOf('codebase') + 1);
+  });
+
+  it('[ac:ac-blok-project-type-w-prompcie-projektu-workflow] [snippet:opis-typu-workflow-do-promptu] the Workflow entry carries the snippet verbatim as its prompt description (2.1.129)', () => {
+    expect(hostProjectTypeRegistry().get('workflow')!.promptDescription).toBe(SNIPPET['opis-typu-workflow-do-promptu']);
+  });
+
+  it('[ac:ac-aktywacja-projektu-typu-workflow-nie] 2.1.129: the Workflow entry has no starter content and no type onboarding steps', () => {
+    const wf = hostProjectTypeRegistry().get('workflow')!;
+    expect(wf.starterContent).toBeNull();
+    expect(wf.onboarding).toBeNull();
   });
 
   it('[snippet:opis-typu-skill-do-promptu] the Skill entry carries the snippet verbatim as its prompt description', () => {
@@ -164,7 +187,7 @@ describe('M57 L20 — the host project-type registry (2.1.77)', () => {
     const forward = buildProjectTypeRegistry(HOST_PROJECT_TYPE_ENTRIES, deps());
     const reversed = buildProjectTypeRegistry([...HOST_PROJECT_TYPE_ENTRIES].reverse(), deps());
     expect(reversed.cards()).toEqual(forward.cards());
-    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase']);
+    expect(forward.cards().map((c) => c.slug)).toEqual(['spec', 'writing-style', 'skill', 'codebase', 'workflow']);
     const custom = buildProjectTypeRegistry(
       [entry({ slug: 'c', position: 30 }), entry({ slug: 'a', position: 10 }), entry({ slug: 'b', position: 15 })],
       deps(),

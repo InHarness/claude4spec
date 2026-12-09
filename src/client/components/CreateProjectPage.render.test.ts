@@ -132,6 +132,7 @@ afterEach(() => {
   host.remove();
   window.removeEventListener(UI_EVENTS.TOAST, onToast);
   vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
 });
 
 describe('create-project-page (/create-project)', () => {
@@ -412,6 +413,78 @@ describe('create-project-page (/create-project)', () => {
     await click(back.querySelector('button'));
     expect(tab('New project').getAttribute('aria-selected')).toBe('true');
     expect(selectedDir()).toBe('/home/u/fresh');
+  });
+
+  describe('type preselection (`?type=`, 2.1.129)', () => {
+    const WORKFLOW = {
+      slug: 'workflow',
+      name: 'Workflow',
+      description: 'One workflow description: its roles, steps and gates as a graph.',
+    };
+    const WITH_WORKFLOW = [TYPES[0], TYPES[2], TYPES[1], WORKFLOW];
+
+    it('[ac:ac-create-project-type-workflow-otwiera] [entity:create-project-page] /create-project?type=workflow opens New project with Workflow chosen and without step 1; `Change type` brings the cards back with Workflow checked, and Create project sends `workflow`', async () => {
+      typesAnswer = { status: 200, body: { types: WITH_WORKFLOW } };
+      window.history.replaceState(null, '', '/create-project?type=workflow');
+      await render();
+      expect(tab('New project').getAttribute('aria-selected')).toBe('true');
+      const pre = host.querySelector('[data-testid="project-type-preselected"]')!;
+      expect(pre).not.toBeNull();
+      expect(pre.querySelector('[data-slug="workflow"]')!.textContent).toBe('Workflow');
+      expect(host.querySelector('[data-testid="project-type-step"]')).toBeNull();
+      expect(cards()).toEqual([]);
+      expect(host.querySelector('[data-testid="directory-step"]')).not.toBeNull();
+
+      await click(button('Change type'));
+      expect(host.querySelector('[data-testid="project-type-preselected"]')).toBeNull();
+      expect(host.querySelector('[data-testid="project-type-step"]')).not.toBeNull();
+      expect(cards().map((c) => c.getAttribute('data-slug'))).toEqual(['spec', 'writing-style', 'skill', 'workflow']);
+      expect(cards().filter((c) => c.getAttribute('aria-checked') === 'true').map((c) => c.getAttribute('data-slug'))).toEqual([
+        'workflow',
+      ]);
+
+      await enter('fresh');
+      await click(button('Create project'));
+      expect(posts()).toEqual([
+        { url: '/api/workspace/projects', method: 'POST', body: { cwd: '/home/u/fresh', projectType: 'workflow' } },
+      ]);
+    });
+
+    it('[ac:ac-create-project-type-workflow-otwiera] with the preselected type Create project sends its slug without opening the cards', async () => {
+      typesAnswer = { status: 200, body: { types: WITH_WORKFLOW } };
+      window.history.replaceState(null, '', '/create-project?type=workflow');
+      await render();
+      await enter('fresh');
+      expect(button('Create project')!.disabled).toBe(false);
+      await click(button('Create project'));
+      expect(posts()[0]!.body).toEqual({ cwd: '/home/u/fresh', projectType: 'workflow' });
+    });
+
+    it('[ac:ac-create-project-type-ze-slugiem-spoza] [entity:create-project-page] a `type` slug outside the registry is ignored: the usual step 1 with no card checked', async () => {
+      typesAnswer = { status: 200, body: { types: WITH_WORKFLOW } };
+      window.history.replaceState(null, '', '/create-project?type=nope');
+      await render();
+      expect(host.querySelector('[data-testid="project-type-preselected"]')).toBeNull();
+      expect(host.querySelector('[data-testid="project-type-step"]')).not.toBeNull();
+      expect(cards()).toHaveLength(4);
+      expect(cards().every((c) => c.getAttribute('aria-checked') === 'false')).toBe(true);
+      await enter('fresh');
+      expect(button('Create project')!.disabled).toBe(true);
+    });
+
+    it('[entity:create-project-page] state `types-loading` with `?type=workflow`: until the type list arrives the loading state holds, then the preselection appears', async () => {
+      let release!: (a: Answer) => void;
+      typesAnswer = () => new Promise<Answer>((r) => (release = r));
+      window.history.replaceState(null, '', '/create-project?type=workflow');
+      await render();
+      expect(host.querySelector('[data-testid="types-loading"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="project-type-preselected"]')).toBeNull();
+      expect(button('Create project')!.disabled).toBe(true);
+      await act(async () => release({ status: 200, body: { types: WITH_WORKFLOW } }));
+      await flush();
+      expect(host.querySelector('[data-testid="types-loading"]')).toBeNull();
+      expect(host.querySelector('[data-testid="project-type-preselected"]')).not.toBeNull();
+    });
   });
 
   it('[entity:create-project-page] state `submitting`: while the registration is in flight the submit button is disabled and shows progress, and the type and directory choice are locked', async () => {

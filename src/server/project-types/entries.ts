@@ -26,6 +26,10 @@ export const WRITING_STYLE_PROMPT_DESCRIPTION =
 export const CODEBASE_PROMPT_DESCRIPTION =
   "This project is a Codebase: its content is one code directory. It has no pages and no entities. Its agent reads the code, its git history, and the released changes of the specification projects it declares, and answers; it changes no code. It may write a package of this project's own skills, and it turns a request for a code-only change into a brief. Briefs live in this project; code changes come only from a brief implementation a person starts, which commits step by step on the current branch. Releases of this project carry the code.";
 
+/** M69 `z9pcgm2n` — code-snippet `opis-typu-workflow-do-promptu`, verbatim. */
+export const WORKFLOW_PROMPT_DESCRIPTION =
+  "This project is a Workflow: its content is one workflow description, a JSON graph of agent steps kept in a single file. It has no pages, no entities and no plans. Its agent edits the description on the author's request, and the author sees it as a read-only graph that lists the errors the workflow registry would reject. Other projects of this workspace run only the description from this project's latest release, never the working copy, and releases are cut by a person. Editing the description changes nothing that runs until the next release.";
+
 /**
  * M58 `14wn8bnf` — code-snippet `welcome-template-index` (`pages/index.md`),
  * verbatim: the Specification's starter page. No placeholders.
@@ -190,10 +194,28 @@ export const CODEBASE_PROJECT_TYPE: ProjectTypeEntry = {
   starterContent: null,
 };
 
+/**
+ * 2.1.129 — M69 — Project Type: Workflow (`xpel2z6r`): one workflow
+ * description. Position 50: right after Codebase (40). One capability,
+ * `workflow` (M70, `0pcdt4br`); no onboarding steps of its own (`pqt09yfa`)
+ * and no starter content (`w79qzbm0`) — activation writes no page.
+ */
+export const WORKFLOW_PROJECT_TYPE: ProjectTypeEntry = {
+  slug: 'workflow',
+  name: 'Workflow',
+  description: 'Author one workflow: a graph of agent steps that other projects in the workspace can run.',
+  position: 50,
+  promptDescription: WORKFLOW_PROMPT_DESCRIPTION,
+  capabilities: ['workflow'],
+  onboarding: PROJECT_TYPE_ONBOARDING.workflow ?? null,
+  starterContent: null,
+};
+
 /** The host's entries; the registry orders them by `position`, not by this list. */
 export const HOST_PROJECT_TYPE_ENTRIES: readonly ProjectTypeEntry[] = [
   SPEC_PROJECT_TYPE,
   SKILL_PROJECT_TYPE,
   WRITING_STYLE_PROJECT_TYPE,
   CODEBASE_PROJECT_TYPE,
+  WORKFLOW_PROJECT_TYPE,
 ];

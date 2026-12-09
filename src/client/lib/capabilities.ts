@@ -34,3 +34,13 @@ export function hasPagesCapability(capabilities: readonly string[] | null | unde
 export function hasCodeRootCapability(capabilities: readonly string[] | null | undefined): boolean {
   return !capabilities || capabilities.includes('code-root');
 }
+
+/**
+ * 2.1.129 (M70, `home-redirect-empty-state`) — whether the project has the
+ * capability `workflow`. Unlike the helpers above, `capabilities` absent =
+ * ABSENT: only a Workflow project has it, and an unread config must not route
+ * every project away from its landing chain.
+ */
+export function hasWorkflowCapability(capabilities: readonly string[] | null | undefined): boolean {
+  return !!capabilities && capabilities.includes('workflow');
+}

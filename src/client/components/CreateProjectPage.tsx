@@ -27,6 +27,12 @@ import { useProjectTypes } from '../hooks/useProjectTypes.js';
  * onboarding (the onboarding route's `redirectIf`). The page does not branch on
  * the type: it lists the registry, so a new type shows up without a change here.
  *
+ * 2.1.129 — type preselection: the query parameter `type` carries a type slug.
+ * A slug of the registry opens `New project` with that type chosen and without
+ * step 1 (the chosen type's name stands above the directory list, `Change type`
+ * returns to the cards); a slug outside the registry is ignored — the page acts
+ * as without the parameter. Until the type list arrives, `types-loading` holds.
+ *
  * States: `types-loading`, `types-error` (New project shows an error with a
  * retry, Add existing directory keeps working), `directory-error` (inline under
  * the list, the type choice kept), `wrong-path` (the registration refused the
@@ -67,15 +73,35 @@ const DIRECTORY_ERROR_MESSAGE: Record<string, string> = {
     'This directory is not in a git repository. Create one first: git init && git commit --allow-empty',
 };
 
+/** The `type` query parameter of the page's URL, or `null`. */
+function readTypeParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  const value = new URLSearchParams(window.location.search).get('type');
+  return value && value.trim() !== '' ? value.trim() : null;
+}
+
 export function CreateProjectPage() {
   const [path, setPath] = useState<CreateProjectPath>('new');
-  const [projectType, setProjectType] = useState<string | null>(null);
+  const [chosenType, setChosenType] = useState<string | null>(null);
+  // 2.1.129 (`create-project-page`, param `type`): the preselected slug until
+  // `Change type` drops it.
+  const [preselect, setPreselect] = useState<string | null>(readTypeParam);
   const [cwd, setCwd] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [directoryError, setDirectoryError] = useState<string | null>(null);
   const [wrongPath, setWrongPath] = useState<string | null>(null);
 
   const types = useProjectTypes();
+
+  // A slug outside the registry is ignored: no preselection, step 1 as usual.
+  const preselected = preselect != null && types.data ? (types.data.find((t) => t.slug === preselect) ?? null) : null;
+  const projectType = preselected ? preselected.slug : chosenType;
+
+  function changeType() {
+    if (submitting || !preselected) return;
+    setChosenType(preselected.slug);
+    setPreselect(null);
+  }
 
   const isNew = path === 'new';
   const canSubmit = !submitting && cwd.trim() !== '' && (!isNew || projectType != null);
@@ -137,7 +163,30 @@ export function CreateProjectPage() {
         </header>
 
         {/* Step 1 of New project; `null` keeps the directory list in place across paths. */}
-        {isNew ? (
+        {isNew && preselected ? (
+          <section className="mb-5" data-testid="project-type-preselected">
+            <h2 className="text-[11.5px] font-medium uppercase tracking-wide mb-2" style={{ color: 'var(--c-muted)' }}>
+              Project type
+            </h2>
+            <div
+              className="flex items-center gap-3 rounded-md px-3 py-2.5"
+              style={{ border: '1px solid var(--c-accent)', background: 'var(--c-panel)', color: 'var(--c-ink)' }}
+            >
+              <span className="flex-1 text-[13px] font-medium" data-slug={preselected.slug}>
+                {preselected.name}
+              </span>
+              <button
+                type="button"
+                onClick={changeType}
+                disabled={submitting}
+                className="px-2.5 py-1 rounded-md text-[11.5px] font-medium disabled:opacity-60"
+                style={{ border: '1px solid var(--c-hair)', color: 'var(--c-ink)' }}
+              >
+                Change type
+              </button>
+            </div>
+          </section>
+        ) : isNew ? (
           <section className="mb-5" data-testid="project-type-step">
             <h2 className="text-[11.5px] font-medium uppercase tracking-wide mb-2" style={{ color: 'var(--c-muted)' }}>
               Project type
@@ -175,7 +224,7 @@ export function CreateProjectPage() {
                       aria-checked={chosen}
                       data-slug={t.slug}
                       disabled={submitting}
-                      onClick={() => setProjectType(t.slug)}
+                      onClick={() => setChosenType(t.slug)}
                       className="w-full text-left rounded-md px-3 py-2.5 disabled:opacity-60"
                       style={{
                         border: `1px solid ${chosen ? 'var(--c-accent)' : 'var(--c-hair)'}`,

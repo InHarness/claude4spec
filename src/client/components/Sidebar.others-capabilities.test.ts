@@ -28,6 +28,11 @@ describe('OTHERS items by capability (2.1.77)', () => {
     expect(labels(['pages'])).toEqual(['Plans', 'Releases', 'TODOs', 'Links']);
   });
 
+  it('[ac:ac-w-projekcie-typu-workflow-sekcja-othe] 2.1.129: in a Workflow project (capability `workflow` only) OTHERS has no "Plans" item', () => {
+    expect(labels(['workflow'])).not.toContain('Plans');
+    expect(labels(['workflow'])).toEqual(['Releases']);
+  });
+
   it('[ac:ac-wpis-releases-w-others-submenu-sidebar] 2.1.121: "Releases" is in OTHERS in every project type — it requires no capability', () => {
     for (const caps of [[], ['code-root'], ['pages'], ['pages', 'skill-exposure'], ['pages', 'entities', 'briefs']]) {
       expect(othersItemsFor(caps).find((i) => i.label === 'Releases')?.to).toBe('/releases');
