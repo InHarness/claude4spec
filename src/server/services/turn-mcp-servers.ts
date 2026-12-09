@@ -29,6 +29,10 @@ import { RUN_TOOLS_SERVER, runToolsMountCondition } from '../mcp/run-tools.js';
 import { TRANSAGENT_TOOLS_SERVER, transagentToolsMountCondition } from '../mcp/transagent-tools.js';
 import { PLAN_TOOLS_SERVER, planToolsMountCondition } from '../mcp/plan-tools.js';
 import { CODE_TOOLS_SERVER, codeToolsMountCondition } from '../mcp/code-tools.js';
+import {
+  WORKFLOW_DESCRIPTION_TOOLS_SERVER,
+  workflowDescriptionToolsMountCondition,
+} from '../mcp/workflow-description-tools.js';
 import { IMPLEMENTATION_TOOLS_SERVER, implementationToolsMountCondition } from '../mcp/implementation-tools.js';
 import { WORKFLOW_TOOLS_SERVER, workflowToolsMountCondition } from '../mcp/workflow-tools.js';
 import { turnOperationClasses } from './context-types/registry.js';
@@ -64,13 +68,16 @@ export interface TurnMountContext {
  * The mount conditions proper to one server, each held by the server's owner
  * (M46 for orchestration, M55 for Runs, M10 for plans, M62 for the code root —
  * 2.1.89 `hi30kf0r`: only with the `code-root` capability; M65 for
- * `implementation-tools` — 2.1.103: only with `code-write`). The registry holds no gate of its own.
+ * `implementation-tools` — 2.1.103: only with `code-write`; M70 for
+ * `workflow-description-tools` — 2.1.129: only with `workflow`). The registry holds no gate of its own.
  */
 export const SERVER_MOUNT_CONDITIONS: Readonly<Record<string, (turn: TurnMountContext) => boolean>> = {
   [TRANSAGENT_TOOLS_SERVER]: transagentToolsMountCondition,
   [RUN_TOOLS_SERVER]: runToolsMountCondition,
   [PLAN_TOOLS_SERVER]: planToolsMountCondition,
   [CODE_TOOLS_SERVER]: codeToolsMountCondition,
+  // 2.1.129 (M70 `eaej3gkh`): only with `workflow`.
+  [WORKFLOW_DESCRIPTION_TOOLS_SERVER]: workflowDescriptionToolsMountCondition,
   // 2.1.103 (M65 `pj3hrslu`): only with `code-write`.
   [IMPLEMENTATION_TOOLS_SERVER]: implementationToolsMountCondition,
   // M66 (`8icfbtzp`): only in a thread with `workflow_step_pin`.

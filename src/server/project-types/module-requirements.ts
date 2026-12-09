@@ -12,7 +12,7 @@
  */
 import { BRIEFS_CAPABILITY, PAGES_CAPABILITY } from './capabilities.js';
 import { satisfies } from '../../shared/project-types.js';
-import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 const PAGES = PAGES_CAPABILITY.name;
 const BRIEFS = BRIEFS_CAPABILITY.name;
@@ -56,6 +56,9 @@ export const MODULE_REQUIREMENTS: Readonly<Record<string, readonly string[]>> = 
   // 2.1.103 (M65 `kku0ujzx`): Brief Implementation exists only in a project with
   // `code-write` (its own capability, which depends on `code-root`).
   M65: [CODE_WRITE_CAPABILITY_NAME],
+  // 2.1.129 (M70 `ihwrqlz4`): Workflow Description exists only in a project with
+  // `workflow` (its own capability).
+  M70: [WORKFLOW_CAPABILITY_NAME],
 });
 
 /** `true` when the project's capability set meets the module's `Moduł wymaga` list. */

@@ -30,7 +30,8 @@ import { hasDotSegment } from './page-files.js';
  * Kinds contributed by the modules: M02 (pages), M10 (plans), M21 (briefs), M23
  * (patches), M29 (entities), M17 (releases), M52 (skills — 2.1.9, `i5frb6it`),
  * M62 (sources — 2.1.89, `fxwttx2v`), M66 (workflow-runs — `quedwol5`,
- * `zqxu0hmm`). 2.1.115: M65's `implementations` kind is gone.
+ * `zqxu0hmm`), M70 (workflow — 2.1.129, `bl2pozns`). 2.1.115: M65's
+ * `implementations` kind is gone.
  */
 export type RootKind =
   | 'pages'
@@ -41,7 +42,8 @@ export type RootKind =
   | 'releases'
   | 'skills'
   | 'sources'
-  | 'workflow-runs';
+  | 'workflow-runs'
+  | 'workflow';
 
 /** The kind every `config.roots[]` entry has. */
 export const PAGES_KIND = 'pages' as const;
@@ -59,6 +61,22 @@ export const CODE_ROOT_CAPABILITY_NAME = 'code-root' as const;
  * `code-root`. 2.1.115: it brings no root kind.
  */
 export const CODE_WRITE_CAPABILITY_NAME = 'code-write' as const;
+
+/**
+ * 2.1.129 — the name of M70's capability (`workflow`, `oo6ingwv`): the
+ * `workflow` kind with its root, the workflow description operations with the
+ * `workflow-description-tools` server and `/api/workflow-description`. The
+ * `workflow` kind's gate, the host's capability declaration and the module's
+ * `Moduł wymaga` all read it.
+ */
+export const WORKFLOW_CAPABILITY_NAME = 'workflow' as const;
+
+/**
+ * 2.1.129 (M70 `bl2pozns`) — the name of the one file of the `workflow` kind's
+ * file map: the project's workflow description. Consumers take it from the
+ * kind's declaration ({@link workflowDescriptionFileName}), never spell it.
+ */
+const WORKFLOW_DESCRIPTION_FILE = 'workflow.json';
 
 /**
  * A kind whose single root is registered in code (`source: 'code'`). The list
@@ -437,7 +455,37 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
     flags: { release: false, references: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },
+  // M70 (bl2pozns) — one root, reserved id `workflow`, fixed dir
+  // `.claude4spec/workflow` (no config key), only with the `workflow`
+  // capability. Hidden in the sidebar (the description is seen on the graph),
+  // so no facade. One entry: `workflow.json` — the workflow description
+  // (code-snippet `schemat-opisu-workflow`), json, track `HEAD`. Flags:
+  // `release` tak (the description file enters the release's `files`
+  // dimension, M17 `sst7382i`), `references` nie, `agentDirectFs` nie (the dir
+  // is on every turn's deny-list — only the write operation changes the file),
+  // `zapis` tak (that operation writes through the root's store, and the root
+  // is in the release commit's staging set). No reactions; the implementor adds
+  // the base one.
+  workflow: {
+    kind: 'workflow',
+    source: 'code',
+    name: 'Workflow',
+    capability: WORKFLOW_CAPABILITY_NAME,
+    sidebar: 'hidden',
+    fileMap: [{ pattern: WORKFLOW_DESCRIPTION_FILE, format: 'json', track: 'HEAD' }],
+    flags: { release: true, references: false, agentDirectFs: false, zapis: true },
+    reactions: [],
+  },
 };
+
+/**
+ * 2.1.129 (M70 `glixc8kp`, No-hardcode assert) — the name of the workflow
+ * description file, read from the file map of the `workflow` kind's
+ * declaration (its one entry).
+ */
+export function workflowDescriptionFileName(): string {
+  return KIND_DECLARATIONS.workflow.fileMap[0]!.pattern;
+}
 
 /**
  * Every kind whose single root is registered in code — every declaration with

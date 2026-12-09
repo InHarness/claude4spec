@@ -38,8 +38,10 @@ describe('M57 L19 — capability registry (2.1.77)', () => {
       ['code-root', 'M62', []],
       // 2.1.103 (M65 `x2soqpwu`): `code-write`, depending on `code-root`.
       ['code-write', 'M65', ['code-root']],
+      // 2.1.129 (M70 `oo6ingwv`): `workflow`, depending on nothing.
+      ['workflow', 'M70', []],
     ]);
-    expect(HOST_CAPABILITY_DECLARATIONS).toHaveLength(7);
+    expect(HOST_CAPABILITY_DECLARATIONS).toHaveLength(8);
   });
 
   it('[ac:ac-deklaracje-mozliwosci-tworzace-cykl-z] capability declarations forming a dependency cycle are refused with PROJECT_TYPE_REGISTRY_INVALID naming the declaration', () => {

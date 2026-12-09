@@ -1868,6 +1868,11 @@ describe("the catalogue against the window's 80 records", () => {
     'run-tools': ['src/server/mcp/run-tools.ts'],
     // The server name is a constant of the schema module (`CODE_TOOLS_SERVER`).
     'code-tools': ['src/server/mcp/code-tools.ts', 'src/server/code-root/code-tools-schema.ts'],
+    // 2.1.129 (M70): the server name is a constant of the schema module.
+    'workflow-description-tools': [
+      'src/server/mcp/workflow-description-tools.ts',
+      'src/server/workflow-description/workflow-description-tools-schema.ts',
+    ],
     'release-tools': ['src/server/mcp/release-tools/index.ts'],
     'endpoint-tools': ['plugins/c4s-plugin-api-contracts/src/entity/endpoint/backend/mcp.ts'],
     'spreadsheet-tools': ['plugins/c4s-plugin-spreadsheets/src/entity/spreadsheet/mcp.ts'],
@@ -1905,9 +1910,9 @@ describe("the catalogue against the window's 80 records", () => {
 
   const byName = new Map(SPEC_OPERATION_RECORDS.map((r) => [r.nazwa, r]));
 
-  it('every one of the 99 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs), and every other row is a plugin row the window has no record for', () => {
-    expect(SPEC_OPERATION_RECORDS).toHaveLength(99);
-    expect(byName.size).toBe(99);
+  it('every one of the 100 records has its row (2.1.97: reject_shadow; 2.1.98: shadow_conflict; 2.1.99: save_external_skills_locally; 2.1.106: shadow_file_diff; 2.1.114: run_workflow, stop_workflow; 2.1.118: spec_project_release_show; 2.1.121: get_spec_project_scope in, list_spec_project_briefs and get_spec_project_brief out; 2.1.124: list_runs; 2.1.129: get_workflow_description), and every other row is a plugin row the window has no record for', () => {
+    expect(SPEC_OPERATION_RECORDS).toHaveLength(100);
+    expect(byName.size).toBe(100);
     for (const record of SPEC_OPERATION_RECORDS) expect(CATALOG.has(record.nazwa), record.nazwa).toBe(true);
     const withoutRecord = CATALOG.list()
       .filter((op) => !byName.has(op.name))

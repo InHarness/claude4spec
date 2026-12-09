@@ -28,6 +28,8 @@ export const OPERATION_RULES: Readonly<Record<string, readonly RuleCitation[]>> 
   get_code_commit: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   get_code_diff: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
   get_code_blame: [{ id: 'error-code-once' }, { id: 'echo-free', exclusion: 'nie mutuje' }],
+  // 2.1.129 (M70 `robuufo2`) — the read of the workflow description.
+  get_workflow_description: [{ id: 'echo-free', exclusion: 'nie mutuje' }],
   abort_turn: [{ id: 'echo-free' }, { id: 'error-code-once' }, { id: 'explicit-addressing' }],
   accept_shadow: [
     { id: 'destructive-declared' },

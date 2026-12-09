@@ -830,6 +830,14 @@ export interface GitServiceScope {
    */
   sourceRootDirs?: string[];
   /**
+   * 2.1.129 (M28 `mm4bidri`, `m28l13rt`, `9k88kd4v`): dirs of the root of kind
+   * `workflow` (M70, only with the `workflow` capability) — probed by
+   * `detect()` beside the page roots and the code root, so a Workflow project
+   * (no `pages`) detects its repository by its description root. A member of
+   * the staging set by its kind's flags (`zapis` and `release` = tak).
+   */
+  workflowRootDirs?: string[];
+  /**
    * Does the project have the `pages` capability? 2.1.111 (M28): no gate of
    * the service reads it — every gate is a detected repository, with or
    * without pages. 2.1.121 (M28 `88mvpxhp`): the shadow list does not read it
@@ -944,11 +952,13 @@ export class GitService {
   ) {
     this.pageRootDirs = pageRootDirs.map((d) => path.resolve(cwd, d));
     const sourceRootDirs = (scope.sourceRootDirs ?? []).map((d) => path.resolve(cwd, d));
-    this.detectRootDirs = [...new Set([...this.pageRootDirs, ...sourceRootDirs])];
+    const workflowRootDirs = (scope.workflowRootDirs ?? []).map((d) => path.resolve(cwd, d));
+    this.detectRootDirs = [...new Set([...this.pageRootDirs, ...sourceRootDirs, ...workflowRootDirs])];
     this.registryRoots = [
       ...this.pageRootDirs.map((dir) => ({ dir, kind: 'pages' as RootKind })),
       ...SYSTEM_ROOTS.map((r) => ({ dir: path.resolve(cwd, r.dir), kind: r.kind as RootKind })),
       ...sourceRootDirs.map((dir) => ({ dir, kind: 'sources' as RootKind })),
+      ...workflowRootDirs.map((dir) => ({ dir, kind: 'workflow' as RootKind })),
     ];
   }
 
@@ -1073,8 +1083,8 @@ export class GitService {
   }
 
   /**
-   * Probe the roots of kind `pages` and (2.1.89, M28 mm4bidri) the root of kind
-   * `sources` for a git worktree root path. Detected when ANY of them is inside
+   * Probe the roots of kind `pages`, (2.1.89, M28 mm4bidri) the root of kind
+   * `sources` and (2.1.129) the root of kind `workflow` for a git worktree root path. Detected when ANY of them is inside
    * a worktree; the first such root wins. Never
    * throws — git missing (ENOENT), no repo, or a root outside any worktree
    * (exit 128) all resolve to `null`. Shared by `detect()` and every

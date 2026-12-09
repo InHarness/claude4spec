@@ -67,6 +67,7 @@ import { GET_RUN_ERROR_CODES, RUN_READ_ERROR_CODES } from '../runs/run-read.js';
 import { CANCEL_RUN_SUMMARY, GET_RUN_SUMMARY, RUN_ID_INPUT_SCHEMA } from '../runs/run-read-schema.js';
 import { LIST_RUNS_ERROR_CODES } from '../runs/run-list.js';
 import * as CODE from '../code-root/code-tools-schema.js';
+import * as WFD from '../workflow-description/workflow-description-tools-schema.js';
 import {
   RUN_WORKFLOW_ERROR_CODES,
   RUN_WORKFLOW_INPUT_SCHEMA,
@@ -3546,6 +3547,39 @@ export function registerCoreOperations(): void {
 
   registerCodeRootOperations();
   registerCodeSpecProjectsOperations();
+  registerWorkflowDescriptionOperations();
+}
+
+/**
+ * 2.1.129 (M70 `robuufo2`, spec-operation `get-workflow-description`) — the
+ * read of the project's workflow description from its working state, with its
+ * hash and the errors of the workflow registry's rules. Class `read`, project
+ * scope, direct, effect `none`, idempotent, no error code of its own (`n/d`),
+ * the rule `echo-free` (excluded: it does not mutate). Rendered in `internal`
+ * by the `workflow-description-tools` server and in `rest` as the graph view's
+ * route (`GET /api/workflow-description`); `cli` and `mcp` are `n/a` with the
+ * record's `powody`, verbatim. Owning core: `readWorkflowDescription`
+ * (`src/server/workflow-description/workflow-description.ts`).
+ */
+function registerWorkflowDescriptionOperations(): void {
+  registerRow({
+    name: 'get_workflow_description',
+    summary: WFD.GET_WORKFLOW_DESCRIPTION_SUMMARY,
+    scope: 'project',
+    mediation: 'direct',
+    opClass: 'read',
+    inputSchema: WFD.GET_WORKFLOW_DESCRIPTION_INPUT_SCHEMA,
+    errorCodes: [...WFD.GET_WORKFLOW_DESCRIPTION_ERROR_CODES],
+    sideEffects: ['none'],
+    idempotent: true,
+    channels: {
+      internal: direct(),
+      cli: na('opis czyta człowiek na grafie, a agent narzędziem w wątku edytora workflowu'),
+      mcp: na('zewnętrzny harness nie pracuje z opisem workflowu w v1'),
+      rest: direct(),
+    },
+    renderings: { internal: [`${WFD.WORKFLOW_DESCRIPTION_TOOLS_SERVER}.get_workflow_description`] },
+  });
 }
 
 /**

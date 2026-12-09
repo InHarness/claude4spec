@@ -20,7 +20,7 @@
  * file only collects the declarations (name, owner, dependencies).
  */
 
-import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME } from '../../shared/root-kinds.js';
+import { CODE_ROOT_CAPABILITY_NAME, CODE_WRITE_CAPABILITY_NAME, WORKFLOW_CAPABILITY_NAME } from '../../shared/root-kinds.js';
 
 export const PROJECT_TYPE_REGISTRY_INVALID = 'PROJECT_TYPE_REGISTRY_INVALID';
 
@@ -104,6 +104,18 @@ export const CODE_WRITE_CAPABILITY_DECLARATION: CapabilityDeclaration = {
   dependsOn: [CODE_ROOT_CAPABILITY_NAME, BRIEFS_CAPABILITY.name],
 };
 
+/**
+ * 2.1.129 — M70 (`Wnoszone możliwości`, `oo6ingwv`): the `workflow` kind with
+ * its root, the description operations with the `workflow-description-tools`
+ * server and `/api/workflow-description`, the graph view and the
+ * `workflow_editor` value. `Zależy od: —`.
+ */
+export const WORKFLOW_CAPABILITY_DECLARATION: CapabilityDeclaration = {
+  name: WORKFLOW_CAPABILITY_NAME,
+  owner: 'M70',
+  dependsOn: [],
+};
+
 /** The host's declarations, in registration order. */
 export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   PAGES_CAPABILITY,
@@ -113,6 +125,7 @@ export const HOST_CAPABILITY_DECLARATIONS: readonly CapabilityDeclaration[] = [
   SKILL_EXPOSURE_CAPABILITY,
   CODE_ROOT_CAPABILITY_DECLARATION,
   CODE_WRITE_CAPABILITY_DECLARATION,
+  WORKFLOW_CAPABILITY_DECLARATION,
 ];
 
 /** The validated capability registry. Immutable after construction. */

@@ -158,6 +158,9 @@ import {
   type OpenThreadAndRunTurnResult,
 } from '../services/server-turn.js';
 import { codeRouter } from '../routes/code.js';
+import { workflowDescriptionRouter } from '../routes/workflow-description.js';
+import { workflowDescriptionReader, type WorkflowDescriptionReader } from '../workflow-description/workflow-description.js';
+import { buildWorkflowDescriptionToolsServer, type WorkflowDescriptionToolsFactory } from '../mcp/workflow-description-tools.js';
 import { codeSpecProjectsRouter } from '../routes/code-spec-projects.js';
 import { runsRouter } from '../routes/runs.js';
 import { hostProjectTypeRegistry } from '../project-types/registry.js';
@@ -1545,6 +1548,9 @@ async function buildInner(
         .list()
         .filter((root) => root.kind === 'sources')
         .map((root) => rootDirAbs(cwd, root)),
+      // 2.1.129 (M28 `mm4bidri`, `9k88kd4v`): with the `workflow` capability,
+      // `detect()` also probes the root of kind `workflow` (a Workflow project has no `pages`).
+      workflowRootDirs: rootRegistry.byKind('workflow').map((root) => rootDirAbs(cwd, root)),
       hasPages,
     },
   );
@@ -2004,6 +2010,20 @@ async function buildInner(
       ? { build: () => buildCodeToolsServer({ reader: codeReader, projectId, specProjects: specProjectReads }) }
       : undefined;
   /**
+   * 2.1.129 (M70 `glixc8kp`, `eaej3gkh`) — the description read over the
+   * registry root of kind `workflow`, found by kind (never by id or a config
+   * key). The root exists only with the `workflow` capability, so without it
+   * there is no reader, no `/api/workflow-description` route and no
+   * `workflow-description-tools` factory.
+   */
+  const workflowRoot = mounted('M70') ? rootRegistry.byKind('workflow')[0] : undefined;
+  const workflowDescription: WorkflowDescriptionReader | undefined = workflowRoot
+    ? workflowDescriptionReader(cwd, workflowRoot)
+    : undefined;
+  const workflowDescriptionTools: WorkflowDescriptionToolsFactory | undefined = workflowDescription
+    ? { build: () => buildWorkflowDescriptionToolsServer({ reader: workflowDescription, projectId }) }
+    : undefined;
+  /**
    * 2.1.103 (M65 `pj3hrslu`, completes `implementation-data`): the
    * `implementation-tools` factory — only where M65 is mounted (`code-write`),
    * over the `sources` root as the code root, the patch filed through M64's
@@ -2169,6 +2189,7 @@ async function buildInner(
     specSkillTools,
     runTools,
     codeTools,
+    workflowDescriptionTools,
     implementationTools,
     workflowTools,
     // 2.1.70 (M55): every runner-host record the supervisor tracks, connected or not.
@@ -2258,6 +2279,9 @@ async function buildInner(
   // 2.1.89 (M62 `o8822o99`): `/api/code` — the code preview's file window, only
   // with a root of kind `sources` (the `code-root` capability).
   if (codeReader) router.use('/code', codeRouter(codeReader));
+  // 2.1.129 (M70 `3qm86zd4`, `oo6ingwv`): `/api/workflow-description` — the graph
+  // view's read of the description, only with a root of kind `workflow`.
+  if (workflowDescription) router.use('/workflow-description', workflowDescriptionRouter(workflowDescription));
   // 2.1.93 (M64 `fvuiw20u`, `mj4u0rz8`): `/api/code-spec-projects` — the list
   // of specification projects, only with `code-root`. Every source is read per
   // request: the config key (`per-operacja`), the composition, the states.

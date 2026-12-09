@@ -38,6 +38,10 @@ import { buildWorkspaceToolsServer } from '../mcp/workspace-tools.js';
 import { SPEC_SKILL_TOOLS_SERVER, type SpecSkillTools } from '../mcp/spec-skill-tools.js';
 import { RUN_TOOLS_SERVER, type RunToolsFactory } from '../mcp/run-tools.js';
 import { CODE_TOOLS_SERVER, type CodeToolsFactory } from '../mcp/code-tools.js';
+import {
+  WORKFLOW_DESCRIPTION_TOOLS_SERVER,
+  type WorkflowDescriptionToolsFactory,
+} from '../mcp/workflow-description-tools.js';
 import { IMPLEMENTATION_TOOLS_SERVER, type ImplementationToolsFactory } from '../mcp/implementation-tools.js';
 import { WORKFLOW_TOOLS_SERVER, type WorkflowToolsFactory } from '../mcp/workflow-tools.js';
 import { interactionRulesForTurn } from '../services/interaction-rules.js';
@@ -214,6 +218,14 @@ export interface AgentTurnDeps {
    * outside the pool, for a value whose row names it. Absent ⇒ not mounted.
    */
   codeTools?: CodeToolsFactory;
+  /**
+   * 2.1.129 (M70 `eaej3gkh`): the `workflow-description-tools` server — the
+   * operations over the project's one workflow description. Built by the
+   * project context only when the registry has a root of kind `workflow` (the
+   * `workflow` capability); mounted outside the pool, for a value whose row
+   * names it (`workflow_editor`). Absent ⇒ not mounted.
+   */
+  workflowDescriptionTools?: WorkflowDescriptionToolsFactory;
   /**
    * 2.1.103 (M65 `pj3hrslu`, `g6kq8zug`): the `implementation-tools` server of a
    * role thread, built per query from the thread's pin. Built by the project
@@ -1790,6 +1802,10 @@ export async function runAgentTurn(
         [RUN_TOOLS_SERVER]: () => (deps.runTools ? deps.runTools.build(thread.id) : null),
         // 2.1.89 (M62 `hi30kf0r`) code-tools: outside the pool, only with `code-root` (its owner's condition).
         [CODE_TOOLS_SERVER]: () => (deps.codeTools ? deps.codeTools.build() : null),
+        // 2.1.129 (M70 `eaej3gkh`) workflow-description-tools: outside the pool, only with
+        // `workflow` (its owner's condition), for a value whose row names it.
+        [WORKFLOW_DESCRIPTION_TOOLS_SERVER]: () =>
+          deps.workflowDescriptionTools ? deps.workflowDescriptionTools.build() : null,
         // 2.1.103 (M65 `pj3hrslu`) implementation-tools: only on a `brief_implementation` workflow
         // sub-thread (2.1.115), with the whole set whatever the node (2.1.122, M65 `1zgve19j`);
         // only with `code-write` (its owner's condition). A `code_reader` thread never has it —
