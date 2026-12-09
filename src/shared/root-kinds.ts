@@ -432,7 +432,9 @@ export const KIND_DECLARATIONS: Readonly<Record<RootKind, KindDeclaration>> = {
       { pattern: '**/*.{png,jpg,jpeg,gif,webp,ico,svg}', format: 'raw', track: 'HEAD' },
       { pattern: '**/*', format: 'text', track: 'HEAD' },
     ],
-    exclusions: ['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore'],
+    // `.git` at any depth (2.1.134, M62 `fxwttx2v`): a nested repository is not
+    // the project's code.
+    exclusions: ['**/.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore'],
     flags: { release: true, references: false, agentDirectFs: false, zapis: false },
     reactions: [],
   },

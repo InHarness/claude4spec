@@ -1058,7 +1058,7 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
       const r = await call(client, 'write_code_file', { path: p, content: 'nope\n' });
       expect(r.isError, p).toBe(true);
       expect(r.body.code, p).toBe('CODE_PATH_EXCLUDED');
-      expect(r.body.scope.exclusions, p).toEqual(['.git/**', '**/.git/**', '**/.claude4spec/**', '**/node_modules/**']);
+      expect(r.body.scope.exclusions, p).toEqual(['**/.git/**', '**/.claude4spec/**', '**/node_modules/**']);
     }
     expect(treeSnapshot(w.root)).toEqual(before);
     expect(git(w.root, '--no-optional-locks', 'status', '--porcelain')).toBe(status);
@@ -1073,6 +1073,21 @@ describe('implementation-tools — the builder\'s code changes (mcp-tool records
     expect(r.body.code).toBe('CODE_PATH_EXCLUDED');
     expect(r.body.realPath).toBe(path.join(fs.realpathSync(path.join(w.root, '.git', 'hooks')), 'pre-commit'));
     expect(fs.existsSync(path.join(w.root, '.git', 'hooks', 'pre-commit'))).toBe(false);
+  });
+
+  it('[ac:ac-write-code-file-do-git-hooks-w-podkat] write_code_file to `.git/hooks` in a subdirectory refuses CODE_PATH_EXCLUDED and writes no hook', async () => {
+    const { client } = await builder(w);
+    fs.mkdirSync(path.join(w.root, 'vendor', 'lib', '.git', 'hooks'), { recursive: true });
+    const before = treeSnapshot(w.root);
+    for (const p of ['vendor/lib/.git/hooks/pre-commit', 'vendor/lib/.GIT/hooks/post-checkout', 'vendor/new/.git/hooks/pre-commit']) {
+      const r = await call(client, 'write_code_file', { path: p, content: '#!/bin/sh\nexit 0\n' });
+      expect(r.isError, p).toBe(true);
+      expect(r.body.code, p).toBe('CODE_PATH_EXCLUDED');
+      expect(r.body.scope.exclusions, p).toContain('**/.git/**');
+    }
+    expect(fs.existsSync(path.join(w.root, 'vendor', 'lib', '.git', 'hooks', 'pre-commit'))).toBe(false);
+    expect(fs.existsSync(path.join(w.root, 'vendor', 'new'))).toBe(false);
+    expect(treeSnapshot(w.root)).toEqual(before);
   });
 
   it('[ac:ac-write-code-file-ze-sciezka-absolutna] write_code_file with an absolute path inside the root writes the same file as the relative path', async () => {

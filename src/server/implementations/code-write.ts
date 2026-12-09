@@ -21,8 +21,9 @@ import { smartReplaceText, type MatchMode, type SmartEditReport, type SmartTextE
  *   code reads.
  * - **Write scope.** The code root minus the `sources` kind's exclusions, read
  *   from the kind's declaration (never a list here), WITHOUT the `.gitignore`
- *   value: the builder creates and changes files git ignores. A root-anchored
- *   exclusion (`.git/**`) applies at any depth ({@link writeScopeExclusions}).
+ *   value: the builder creates and changes files git ignores
+ *   ({@link writeScopeExclusions}). The declaration excludes `.git` at any
+ *   depth (M62 `fxwttx2v`), so a nested repository's `.git` is out of scope.
  * - **Paths.** `./`, both separators and an absolute path inside the root are
  *   accepted. Scope and exclusions are checked on the logical path and on the
  *   real path of the deepest existing ancestor, case-insensitively; a path
@@ -227,25 +228,17 @@ export interface CodeWriterOptions {
 }
 
 /**
- * The write scope's exclusions, from the `sources` kind's declaration: the
- * `.gitignore` value dropped (the builder writes ignored files), and every
- * pattern anchored at the root (`.git/**`) also applied at any depth
- * (`**\/.git/**`), so a nested repository's `.git` (its hooks, its config, a
+ * The write scope's exclusions: the `sources` kind's declaration with the
+ * `.gitignore` value dropped (the builder writes ignored files). The
+ * declaration already excludes `.git` at any depth (`**\/.git/**`, M62
+ * `fxwttx2v`), so a nested repository's `.git` (its hooks, its config, a
  * submodule's `gitdir:` file) is out of scope like the root's.
- *
- * ASSUMPTION:code-write-nested-git — the declaration anchors `.git/**` at the
- * root because the code reads see one repository; for writes, a nested `.git`
- * is the same hazard (a planted hook runs on the next git command there).
  */
 export function writeScopeExclusions(declared: readonly string[]): string[] {
   const out: string[] = [];
   for (const p of declared) {
     if (p === GITIGNORE_EXCLUSION) continue;
     if (!out.includes(p)) out.push(p);
-    if (!p.startsWith('**/')) {
-      const deep = `**/${p}`;
-      if (!out.includes(deep)) out.push(deep);
-    }
   }
   return out;
 }

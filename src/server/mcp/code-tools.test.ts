@@ -489,6 +489,23 @@ describe('code-tools — logic of each tool', () => {
     expect((await call(client, 'get_code_file', { path: 'node_modules/pkg/index.js', ref: 'main' })).body.code).toBe('CODE_PATH_EXCLUDED');
   });
 
+  it('[ac-get-code-file-dla-sciezki-wewnatrz-gi] get_code_file for a path inside `.git` in a subdirectory refuses CODE_PATH_EXCLUDED', async () => {
+    const { reader, cwd } = project({ repo: true });
+    write(cwd, 'vendor/lib/.git/config', '[core]\n');
+    write(cwd, 'vendor/lib/.git/hooks/pre-commit', '#!/bin/sh\nexit 0\n');
+    write(cwd, 'vendor/lib/index.ts', 'export const lib = 1;\n');
+    const { client } = await connect(reader);
+    for (const p of ['vendor/lib/.git/config', 'vendor/lib/.git/hooks/pre-commit', './vendor/lib/.git/config']) {
+      const { isError, body } = await call(client, 'get_code_file', { path: p });
+      expect(isError, p).toBe(true);
+      expect(body.code, p).toBe('CODE_PATH_EXCLUDED');
+    }
+    // The rest of the nested tree is code; the tree does not show the nested `.git`.
+    expect((await call(client, 'get_code_file', { path: 'vendor/lib/index.ts' })).body.totalLines).toBe(1);
+    const tree = await call(client, 'list_code_tree', { path: 'vendor/lib' });
+    expect(entryPaths(tree.body)).toEqual(['vendor/lib/index.ts']);
+  });
+
   it('[ac-get-code-file-dla-symlinku-prowadzace] get_code_file for a symlink leading outside the root refuses CODE_PATH_NOT_FOUND', async () => {
     const { reader, cwd } = project();
     const outside = tmp('c4s-outside-');

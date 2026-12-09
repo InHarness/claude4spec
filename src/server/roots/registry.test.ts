@@ -294,7 +294,7 @@ describe('2.1.89 — M62 fxwttx2v: the `sources` kind declaration', () => {
     expect(fileMapEntryOf('sources', 'assets/logo.svg')).toMatchObject({ format: 'raw' });
     expect(fileMapEntryOf('sources', 'src/index.ts')).toMatchObject({ format: 'text' });
     expect(fileMapEntryOf('sources', 'README.md')).toMatchObject({ format: 'text' });
-    expect(decl.exclusions).toEqual(['.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore']);
+    expect(decl.exclusions).toEqual(['**/.git/**', '**/.claude4spec/**', '**/node_modules/**', '.gitignore']);
     expect(decl.flags).toEqual({ release: true, references: false, agentDirectFs: false, zapis: false });
     expect(decl.reactions).toEqual([]);
     // The registry: no `sources` root without the capability; with it, id `sources` at `.`.
