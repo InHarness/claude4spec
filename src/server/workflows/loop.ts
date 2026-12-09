@@ -68,7 +68,6 @@ import {
   type WorkflowRunFile,
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
-import { rootDirAbs } from '../roots/registry.js';
 import { runCommandSet } from '../implementations/run-commands.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
@@ -90,6 +89,7 @@ import {
 import {
   commitScopePaths,
   filesChangedSince,
+  filesToCommitSince,
   scopeSnapshot,
   snapshotChanges,
   stepPrecondition,
@@ -111,7 +111,7 @@ import {
   writeWorkflowRunFile,
   type WorkflowRunsRoot,
 } from './run-file.js';
-import { changedPaths, fileAtHead, repoRelative, runCommits, type WorkflowTreeReader } from './run-git.js';
+import { changedPaths, fileAtHead, runCommits, type WorkflowTreeReader } from './run-git.js';
 import { loopRunOf, releaseLoopLock, type LoopRunHandle } from './run-state.js';
 import {
   admitWorkflowStart,
@@ -776,8 +776,13 @@ function write(ctx: RunCtx, file: WorkflowRunFile): void {
   writeWorkflowRunFile(ctx.runsRoot, file);
 }
 
+/**
+ * The commit scope of the run (M66 `g7e2ozoz`): a run of a description has no
+ * declared paths — the whole tree of the commit repository, the run file and
+ * the records directory left out.
+ */
 function scopeOf(ctx: RunCtx): WorkflowCommitScopePaths {
-  return commitScopePaths(ctx.decl, ctx.wctx, ctx.id);
+  return commitScopePaths(null, ctx.wctx, ctx.id);
 }
 
 // ── the loop ──────────────────────────────────────────────────────────────────
@@ -1220,17 +1225,15 @@ async function runOneCheck(ctx: RunCtx, check: ImplementationCheck): Promise<Che
 
 type CommitNode = Extract<WorkflowDescriptionNode, { type: 'commit' }>;
 
-/** The files changed since the run's last commit (M66 `g7e2ozoz`), the roots of `exceptKinds` aside. */
+/**
+ * The files changed since the run's last commit (M66 `g7e2ozoz`), in any
+ * project of the commit repository, the roots of `exceptKinds` aside (they
+ * stay in the tree).
+ */
 async function filesToCommit(ctx: RunCtx, at: WorkflowInstancePath, exceptKinds: readonly string[] = []): Promise<string[]> {
-  const changed = await filesChangedSince(ctx.walk.file.treeSnapshot ?? {}, scopeOf(ctx), ctx.repoRoot, ctx.git);
+  const changed = await filesToCommitSince(ctx.walk.file.treeSnapshot ?? {}, scopeOf(ctx), ctx.wctx, exceptKinds, ctx.git);
   if (!changed.ok) throw new NodeWaiting('unclear-state', at, `The tree could not be read at ${at}: ${changed.message}. Take the current tree and HEAD as expected?`);
-  const excepted = exceptKinds.flatMap((kind) =>
-    ctx.wctx.roots
-      .byKind(kind)
-      .map((r) => repoRelative(ctx.repoRoot, rootDirAbs(ctx.wctx.projectDir, r)))
-      .filter((p): p is string => p !== null),
-  );
-  return changed.paths.filter((p) => !excepted.some((e) => e === '.' || p === e || p.startsWith(`${e}/`)));
+  return changed.paths;
 }
 
 /**

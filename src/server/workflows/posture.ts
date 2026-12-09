@@ -67,9 +67,13 @@ export interface WorkflowCommitScopePaths {
  * declaration that still names `Ścieżki`) its roots plus the `workflow-runs`
  * roots. A root outside the repository is left out. 2.1.121: no commit is
  * made of `paths`; they narrow only the reading of `get_run_diff`.
+ *
+ * 2.1.129 (M66 `g7e2ozoz`): a run of a workflow description has no
+ * declaration — `decl` `null` (or omitted) is the whole tree, the run file and
+ * the records directory left out.
  */
 export function commitScopePaths(
-  decl: Pick<WorkflowDeclaration, 'commitScope'>,
+  decl: Pick<WorkflowDeclaration, 'commitScope'> | null | undefined,
   ctx: Pick<WorkflowStartContext, 'projectDir' | 'roots' | 'repoRoot' | 'remoteRunRecordsDir'>,
   runId: string,
 ): WorkflowCommitScopePaths {
@@ -83,7 +87,7 @@ export function commitScopePaths(
   const recordsRel = ctx.remoteRunRecordsDir ? repoRelative(ctx.repoRoot, ctx.remoteRunRecordsDir) : null;
   const excluded = recordsRel !== null && recordsRel !== '.' ? [recordsRel] : [];
 
-  const scope = decl.commitScope.paths;
+  const scope = decl?.commitScope.paths;
   // 2.1.121: a declaration without `Ścieżki` reads the whole tree.
   if (!scope || scope.kind === 'whole-tree') return { paths: ['.'], runFile, excluded };
   const selected = [...scope.select(ctx.roots as Pick<RootRegistry, 'byKind' | 'list'>), ...runsRoots];
@@ -288,6 +292,54 @@ export async function filesChangedSince(
     (p) => !excluded.some((e) => under(p, e)),
   );
   return { ok: true, paths };
+}
+
+/**
+ * 2.1.129 (M66 `g7e2ozoz`): the repository-relative directories of the
+ * project's roots of the kinds in `exceptKinds` — the roots a commit node
+ * leaves out. The roots come from the registry's answers by kind; a root
+ * outside the repository is left out.
+ */
+export function exceptKindsPaths(
+  ctx: Pick<WorkflowStartContext, 'projectDir' | 'roots' | 'repoRoot'>,
+  exceptKinds: readonly string[] = [],
+): string[] {
+  const rels = exceptKinds.flatMap((kind) =>
+    ctx.roots
+      .byKind(kind)
+      .map((r) => repoRelative(ctx.repoRoot, rootDirAbs(ctx.projectDir, r)))
+      .filter((p): p is string => p !== null),
+  );
+  return [...new Set(rels)].sort();
+}
+
+/** 2.1.129 (M66 `g7e2ozoz`): `paths` without those lying under a root of a kind in `exceptKinds`. */
+export function withoutExceptKinds(
+  paths: readonly string[],
+  ctx: Pick<WorkflowStartContext, 'projectDir' | 'roots' | 'repoRoot'>,
+  exceptKinds: readonly string[] = [],
+): string[] {
+  const excepted = exceptKindsPaths(ctx, exceptKinds);
+  return paths.filter((p) => !excepted.some((e) => under(p, e)));
+}
+
+/**
+ * 2.1.129 (M66 `g7e2ozoz`): the files to commit — the tree's difference
+ * against `snapshot` (taken at the run's last commit), in any project of the
+ * commit repository; ignored files, the run file, the records directory and
+ * the roots of the kinds in `exceptKinds` never. What is excepted stays in the
+ * tree.
+ */
+export async function filesToCommitSince(
+  snapshot: WorkflowTreeSnapshot,
+  scope: Pick<WorkflowCommitScopePaths, 'runFile' | 'excluded'>,
+  ctx: Pick<WorkflowStartContext, 'projectDir' | 'roots' | 'repoRoot'>,
+  exceptKinds: readonly string[] = [],
+  git?: WorkflowTreeReader,
+): Promise<{ ok: true; paths: string[] } | { ok: false; message: string }> {
+  const changed = await filesChangedSince(snapshot, scope, ctx.repoRoot, git);
+  if (!changed.ok) return changed;
+  return { ok: true, paths: withoutExceptKinds(changed.paths, ctx, exceptKinds) };
 }
 
 /** A snapshot of the tree before a role (the run file and the records directory left out). */
