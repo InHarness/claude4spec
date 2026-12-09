@@ -21,7 +21,7 @@
  *    `brief_implementation` threads — instructed by the
  *    first message (`./role-instructions.ts`; 2.1.122: the host skill
  *    `brief-implementation` is gone), results checked against the `result`
- *    of the node in the description (`./node-results.ts`; 2.1.122: the
+ *    of the node in the description (`../workflows/result-schema.ts`; 2.1.122: the
  *    separate role result schemas are gone). The role tools' mount is `implementation-tools`'
  *    (M65 `1zgve19j`): the builder files deviations with `create_patch`.
  *    2.1.122 (M65 `zz8f1kjj`): every role's first message is the prompt of its
@@ -83,7 +83,7 @@ import { relativeArtifactPath } from '../workflows/declaration.js';
 import { describedNodes, type WorkflowDescription } from '../workflows/description.js';
 import BRIEF_IMPLEMENTATION_DESCRIPTION_FILE from './brief-implementation.json' with { type: 'json' };
 import { briefImplementationSpecFor, type BriefContent, type BriefRef } from './brief-spec.js';
-import { nodeResultSchema, schemaProblems } from './node-results.js';
+import { nodeResultSchema, schemaProblems } from '../workflows/result-schema.js';
 import {
   FINALIZE_ROLE,
   ROLE_INSTRUCTIONS,

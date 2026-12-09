@@ -1,20 +1,12 @@
 /**
- * 2.1.113 — M66 (Workflow Runs): a role's result (`4wjznbrz`, `rj12047l`),
- * the step commit's subject (`g7e2ozoz`) and the report (`6eai970x`).
+ * 2.1.113 — M66 (Workflow Runs): the step commit's subject (`g7e2ozoz`) and
+ * the report (`6eai970x`). 2.1.129: a node's result (`4wjznbrz`) is tested in
+ * `./role-results.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
-import type { WorkflowDeclaration, WorkflowRole, WorkflowStartContext } from './declaration.js';
+import type { WorkflowDeclaration, WorkflowRole } from './declaration.js';
 import { stepSubject } from './loop.js';
 import { failedWorkflowReport, reportOutcome, stepResultsReport, workflowRunReport } from './report.js';
-import {
-  NO_CHANGES,
-  PendingWorkflowResults,
-  RESULT_ALREADY_SUBMITTED,
-  submitWorkflowResult,
-  validateWorkflowResult,
-  validateWorkflowResultDraft,
-  workflowPinKey,
-} from './role-results.js';
 import { newWorkflowRunFile } from './run-file.js';
 import type { WorkflowStep } from '../../shared/workflow-runs.js';
 
@@ -55,8 +47,6 @@ function declaration(over: Partial<WorkflowDeclaration> = {}): WorkflowDeclarati
   };
 }
 
-const ctx = { projectId: 'p', projectDir: '/tmp/p', roots: { byKind: () => [], list: () => [] }, repoRoot: '/tmp/p', input: { kind: 'plan', projectId: 'p', path: 'a.md' } } as unknown as WorkflowStartContext;
-
 function file() {
   return newWorkflowRunFile({ id: 'r1', workflow: 'demo-flow', input: { kind: 'plan', projectId: 'p', path: 'a.md' }, createdBy: 'user', baseSha: 'abc', settings: {} });
 }
@@ -64,45 +54,6 @@ function file() {
 function step(over: Partial<WorkflowStep> = {}): WorkflowStep {
   return { id: 's1', fields: {}, status: 'committed', round: 1, baseSha: 'abc', result: null, findings: [], ...over };
 }
-
-describe('role results (M66 4wjznbrz, rj12047l)', () => {
-  it('the planning result carries the skeleton with the engine envelope, checked by the plan validator', async () => {
-    const ok = await validateWorkflowResult(declaration(), planner, { steps: [{ id: 'a', goal: 'x' }] }, ctx);
-    expect(ok.ok).toBe(true);
-    if (ok.ok) expect(ok.accepted.steps?.[0]).toMatchObject({ id: 'a', status: 'pending', round: 0, baseSha: null, findings: [] });
-    const bad = await validateWorkflowResult(declaration(), planner, { steps: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }, ctx);
-    expect(bad).toMatchObject({ ok: false, problems: [{ message: 'at most two steps' }] });
-  });
-
-  it('a writing result needs a status, an assessing result a declared verdict', async () => {
-    expect((await validateWorkflowResult(declaration(), executor, {}, ctx)).ok).toBe(false);
-    expect((await validateWorkflowResult(declaration(), reviewer, { verdict: 'maybe' }, ctx)).ok).toBe(false);
-    const v = await validateWorkflowResult(declaration(), reviewer, { verdict: 'changes', findings: ['fix it'] }, ctx);
-    expect(v).toMatchObject({ ok: true, accepted: { verdict: 'changes', findings: ['fix it'] } });
-  });
-
-  it('a second valid result in the same turn is RESULT_ALREADY_SUBMITTED; validate_result never hands over', async () => {
-    const store = new PendingWorkflowResults();
-    const pin = { runPath: 'r1.json', role: 'reviewer' };
-    const key = workflowPinKey('/tmp/p', pin);
-    store.register(key, { decl: declaration(), role: reviewer, ctx, pin, snapshot: null, takeSnapshot: null });
-    expect(await validateWorkflowResultDraft(key, { verdict: 'approve' }, store)).toEqual([]);
-    expect(store.has('t1')).toBe(false);
-    await expect(submitWorkflowResult('t1', key, { verdict: 'approve' }, {}, store)).resolves.toEqual({ accepted: true });
-    await expect(submitWorkflowResult('t1', key, { verdict: 'approve' }, {}, store)).rejects.toMatchObject({ code: RESULT_ALREADY_SUBMITTED });
-    expect(store.take('t1')).toMatchObject({ role: 'reviewer', verdict: 'approve' });
-  });
-
-  it('a writing `finished` with no change is NO_CHANGES unless confirmNoChanges', async () => {
-    const store = new PendingWorkflowResults();
-    const pin = { runPath: 'r1.json', role: 'executor', stepId: 's1' };
-    const key = workflowPinKey('/tmp/p', pin);
-    const snap = { head: 'abc', files: {} };
-    store.register(key, { decl: declaration(), role: executor, ctx, pin, snapshot: snap, takeSnapshot: async () => snap });
-    await expect(submitWorkflowResult('t2', key, { status: 'finished' }, {}, store)).rejects.toMatchObject({ code: NO_CHANGES });
-    await expect(submitWorkflowResult('t2', key, { status: 'finished' }, { confirmNoChanges: true }, store)).resolves.toEqual({ accepted: true });
-  });
-});
 
 describe('step commit subject (M66 g7e2ozoz)', () => {
   it('never starts with `run <runId>: `', () => {
