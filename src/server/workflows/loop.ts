@@ -69,6 +69,7 @@ import {
   type WorkflowStepPin,
 } from '../../shared/workflow-runs.js';
 import { rootDirAbs } from '../roots/registry.js';
+import { runCommandSet } from '../implementations/run-commands.js';
 import { CHECK_COMMAND_NOT_FOUND, runCheck as defaultRunCheck, type CheckRunResult, type RunCheckOptions } from './check-runner.js';
 import { projectlessGit, type GitServiceProjectless } from '../services/git.js';
 import type { CreateWorkflowThreadInput, OpenThreadAndRunTurnInput, OpenThreadAndRunTurnResult } from '../services/server-turn.js';
@@ -547,17 +548,15 @@ export function markRunDone(file: WorkflowRunFile, endAt: WorkflowInstancePath |
   file.instanceSnapshot = null;
 }
 
-/** M66 `rj12047l`: the checks of `kind` — the commands of that kind of the run's command set, in the registry's order. */
-export function checkCommandsOf(settings: Readonly<Record<string, unknown>>, kind: string): ImplementationCheck[] {
-  const raw = settings.commands;
-  if (!Array.isArray(raw)) return [];
-  return raw.flatMap((c): ImplementationCheck[] => {
-    if (!c || typeof c !== 'object') return [];
-    const o = c as Record<string, unknown>;
-    if (o.kind !== kind || typeof o.run !== 'string' || o.run.trim() === '') return [];
-    const name = typeof o.id === 'string' && o.id ? o.id : o.run;
-    return [{ name, run: o.run, timeoutSeconds: typeof o.timeoutSeconds === 'number' ? o.timeoutSeconds : 600 }];
-  });
+/**
+ * M66 `rj12047l`: the checks of `kind` — the commands of that kind of the
+ * run's command set ({@link runCommandSet}, the set the run froze in its
+ * `settings`), in the registry's order. A check's `name` is the command's `id`.
+ */
+export function checkCommandsOf(settings: Readonly<Record<string, unknown>> | null | undefined, kind: string): ImplementationCheck[] {
+  return runCommandSet(settings as Record<string, unknown> | null | undefined)
+    .filter((c) => c.kind === kind)
+    .map((c) => ({ name: c.id, run: c.run, timeoutSeconds: c.timeoutSeconds }));
 }
 
 /**
